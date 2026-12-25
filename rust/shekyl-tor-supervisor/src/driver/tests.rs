@@ -221,6 +221,7 @@ fn a_refused_pin_is_one_class_for_the_core_and_the_posture() {
             owner: 1001,
         },
         TorBinaryError::WritableByOthers(tor()),
+        TorBinaryError::ExtendedAccessList(tor()),
         TorBinaryError::VersionUnread {
             path: tor(),
             why: AskFailure::Unfinished,

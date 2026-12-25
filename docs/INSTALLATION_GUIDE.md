@@ -339,8 +339,8 @@ failing service shows in syslog instead, as the daemon's refusal followed
 by a `shekyld-supervise` line naming the exit code, every 30 seconds.
 
 Before every start of its Tor the node checks the packaged tor: it and every
-directory above it are owned by root and writable by no one else, it is
-release 0.4.9.2 or later, and it was built with onion proof of work. A tor
+directory above it are owned by root, writable by no one else and carry no
+access-list entry beyond their mode, it is release 0.4.9.2 or later, and it was built with onion proof of work. A tor
 that fails is not run; the node starts without it, and its log says why and
 names `pkg install tor` or `pkg upgrade tor`. `pkg upgrade` keeps tor current;
 the node starts the new tor at its next Tor start. Do not enable the package's

@@ -211,6 +211,7 @@ pub fn classify_pin(error: &TorBinaryError) -> PinClass {
         | TorBinaryError::HashMismatch { .. }
         | TorBinaryError::NotSystemOwned { .. }
         | TorBinaryError::WritableByOthers(_)
+        | TorBinaryError::ExtendedAccessList(_)
         | TorBinaryError::VersionUnread { .. }
         | TorBinaryError::BelowFloor { .. }
         | TorBinaryError::NoProofOfWork { .. } => PinClass {

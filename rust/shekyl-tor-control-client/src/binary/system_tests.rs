@@ -202,6 +202,66 @@ mod on_disk {
         );
     }
 
+    /// Let the account `nobody` write `path` through an NFSv4 access-list
+    /// entry (ZFS, as FreeBSD installs it), and check that the mode does not
+    /// show it, so only the access list can refuse it.
+    #[cfg(target_os = "freebsd")]
+    fn grant_nobody_write(path: &Path, permission: &str) {
+        let granted = std::process::Command::new("setfacl")
+            .args(["-m", &format!("user:nobody:{permission}::allow")])
+            .arg(path)
+            .status()
+            .expect("run setfacl");
+        assert!(
+            granted.success(),
+            "setfacl on {}: {granted}",
+            path.display()
+        );
+        let mode = std::fs::metadata(path).expect("stat").mode();
+        assert_eq!(
+            mode & 0o022,
+            0,
+            "{}: the entry is in the mode {mode:o}",
+            path.display()
+        );
+    }
+
+    /// The mode is not the whole of who may write: an access-list entry
+    /// letting another account write the tor, or add a file to a directory
+    /// above it, is refused, and the refusal names that component (Rick,
+    /// 2026-12-25). Red edit: drop the access-list read from `owned_by`,
+    /// and the walk passes both.
+    #[cfg(target_os = "freebsd")]
+    #[test]
+    fn a_component_with_an_extra_write_entry_is_refused_and_named() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let owner = me(base.path());
+
+        // On the tor itself.
+        let file_case = base.path().join("file");
+        std::fs::create_dir(&file_case).expect("mkdir");
+        let tor = tor_answering(&file_case, "0.4.9.18", "yes");
+        grant_nobody_write(&tor, "write_data");
+        assert_eq!(
+            owned_by(&tor, owner),
+            Err(TorBinaryError::ExtendedAccessList(tor.clone()))
+        );
+
+        // On a directory above it: the tor is clean, the directory holding
+        // it lets `nobody` add a file.
+        let dir_case = base.path().join("dir");
+        std::fs::create_dir(&dir_case).expect("mkdir");
+        std::fs::set_permissions(&dir_case, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let tor = tor_answering(&dir_case, "0.4.9.18", "yes");
+        grant_nobody_write(&dir_case, "add_file");
+        assert_eq!(
+            owned_by(&tor, owner),
+            Err(TorBinaryError::ExtendedAccessList(
+                std::fs::canonicalize(&dir_case).expect("canonical")
+            ))
+        );
+    }
+
     #[test]
     fn a_file_the_system_does_not_own_is_refused_before_it_is_run() {
         let dir = tempfile::tempdir().expect("tempdir");

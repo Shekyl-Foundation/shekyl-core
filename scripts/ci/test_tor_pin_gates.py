@@ -491,7 +491,15 @@ def _(b):
         ({"files": []}, "'files' belongs to a pinned row"),
         (
             {"os": "windows", "gitian_host": WIN_HOST},
-            "a system row is for a Unix target",
+            "a system row is for FreeBSD",
+        ),
+        (
+            {"os": "linux", "arch": "aarch64", "gitian_host": "aarch64-linux-gnu"},
+            "a system row is for FreeBSD",
+        ),
+        (
+            {"os": "macos", "arch": "aarch64", "gitian_host": MAC_HOST},
+            "a system row is for FreeBSD",
         ),
     ]
     for overrides, message in refusals:

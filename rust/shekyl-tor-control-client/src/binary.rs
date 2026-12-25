@@ -441,6 +441,10 @@ pub enum TorBinaryError {
     /// A system tor, or a directory above it, is writable by its group or by
     /// other users.
     WritableByOthers(PathBuf),
+    /// A system tor, or a directory above it, carries an access-list entry
+    /// beyond its mode: an entry the mode does not show could let another
+    /// account write it (FreeBSD's access lists; Rick, 2026-12-25).
+    ExtendedAccessList(PathBuf),
     /// A system tor did not say what it is: `--version` or `--list-modules`
     /// failed, or answered as tor does not.
     VersionUnread {
@@ -577,6 +581,12 @@ impl std::fmt::Display for TorBinaryError {
             Self::WritableByOthers(path) => write!(
                 f,
                 "{} is writable by its group or by other users, so another account could \
+                 replace the tor beneath it. Install tor from the system's packages",
+                path.display()
+            ),
+            Self::ExtendedAccessList(path) => write!(
+                f,
+                "{} has an access-list entry beyond its mode, which could let another account \
                  replace the tor beneath it. Install tor from the system's packages",
                 path.display()
             ),

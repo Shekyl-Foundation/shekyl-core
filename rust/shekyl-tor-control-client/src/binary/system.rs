@@ -12,9 +12,11 @@
 //! process. What the check holds instead of the pin:
 //!
 //! 1. **Who can change it.** The canonical file, and every directory above
-//!    it, is owned by the system (root) and writable by no group and no other
-//!    user. A package install gives exactly that; a tor an ordinary account
-//!    could replace does not pass. No library path is set: the loader takes
+//!    it, is owned by the system (root), writable by no group and no other
+//!    user, and carries no access-list entry beyond its mode (an entry could
+//!    let another account write what the mode keeps closed). A package
+//!    install gives exactly that; a tor an ordinary account could replace
+//!    does not pass. No library path is set: the loader takes
 //!    tor's libraries from the root-written hints.
 //! 2. **What it is.** `tor --version` names a release at or above the
 //!    row's floor, and `tor --list-modules` reports `pow: yes`. Both options
@@ -24,9 +26,10 @@
 //!    version, so a re-pin elsewhere cannot lock this target out.
 //! 3. **That it stayed what was checked.** The witness carries the version
 //!    text tor printed. The launch compares it with the running tor's own
-//!    `GETINFO version` and refuses a difference, which catches a file
-//!    replaced between the check and the exec (`pkg upgrade tor` under a
-//!    running daemon).
+//!    `GETINFO version` and refuses a difference. That guards against a
+//!    `pkg upgrade tor` between the check and the exec. It does not guard
+//!    against root replacing the file with one that reports the same
+//!    version: what root installs is trusted, as the package is.
 //!
 //! The supervisor runs this before every launch, each respawn included,
 //! as it runs the pin.
@@ -312,7 +315,8 @@ fn judge(path: &Path, uid: u32, mode: u32, owner: u32) -> Result<(), TorBinaryEr
 }
 
 /// Check that `path` and every directory above it, to the root, are owned
-/// by `owner` and writable by no group and no other user.
+/// by `owner`, writable by no group and no other user, and carry no
+/// access-list entry beyond their mode.
 ///
 /// `path` is canonical, so no component is a symlink: a symlinked install
 /// was resolved before this walk, and the walk checks where it points,
@@ -322,13 +326,39 @@ fn owned_by(path: &Path, owner: u32) -> Result<(), TorBinaryError> {
     use std::os::unix::fs::MetadataExt;
 
     for component in path.ancestors() {
-        let meta = std::fs::symlink_metadata(component).map_err(|e| TorBinaryError::Io {
+        let io = |e: std::io::Error| TorBinaryError::Io {
             path: component.to_path_buf(),
             kind: e.kind(),
-        })?;
+        };
+        let meta = std::fs::symlink_metadata(component).map_err(io)?;
         judge(component, meta.uid(), meta.mode(), owner)?;
+        if extended_access_list(component).map_err(io)? {
+            return Err(TorBinaryError::ExtendedAccessList(component.to_path_buf()));
+        }
     }
     Ok(())
+}
+
+/// Whether a component's access list says more than its mode. The mode bits
+/// [`judge`] reads are not the whole of who may write a file where the file
+/// system keeps access lists: one entry can let another account write while
+/// the mode passes (Rick, 2026-12-25). FreeBSD's are read.
+#[cfg(target_os = "freebsd")]
+fn extended_access_list(component: &Path) -> std::io::Result<bool> {
+    shekyl_os_account::has_extended_access_list(component)
+}
+
+/// Only FreeBSD carries a system row (`build.rs` refuses one elsewhere),
+/// because its access lists are the ones read; another Unix's walk runs
+/// only in this crate's tests, on the mode alone. A Unix that gains a system
+/// row gains its access-list read here first.
+#[cfg(all(unix, not(target_os = "freebsd")))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as FreeBSD's read, which can fail"
+)]
+fn extended_access_list(_component: &Path) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 /// No target off Unix has a system row (`build.rs` refuses one), so no

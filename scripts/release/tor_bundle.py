@@ -311,8 +311,11 @@ def load_pins(path):
             continue
         if row["disposition"] == "system":
             # TB-14, the same rules as build.rs `system_expr`.
-            if row["os"] == "windows":
-                raise Refused(f"{where}: a system row is for a Unix target")
+            if row["os"] != "freebsd":
+                raise Refused(
+                    f"{where}: a system row is for FreeBSD, the one target whose access "
+                    "lists the system check reads"
+                )
             for key in PINNED_ONLY_KEYS:
                 if key in row:
                     raise Refused(

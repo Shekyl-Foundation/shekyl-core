@@ -246,13 +246,16 @@ fn checked_command<'a>(row: &'a Value, key: &str, context: &str) -> &'a str {
 }
 
 /// A `system` row (TB-14): the operating system packages tor, and the
-/// launch runs that tor, checked in place of a pin. Only a Unix target has
-/// one: the check is file ownership and modes, which other systems do not
-/// have, and `/usr/local/bin/tor`-style paths are Unix paths.
+/// launch runs that tor, checked in place of a pin. Only FreeBSD has one:
+/// the check is file ownership, modes and access lists, and FreeBSD's
+/// access lists are the ones `src/binary/system.rs` reads; another Unix
+/// would pass a component whose access list lets another account write it
+/// (Rick, 2026-12-25). Windows ships its pinned bundle.
 fn system_expr(row: &Value, os: &str, context: &str) -> String {
     assert!(
-        os != "windows",
-        "{context}: a system row is for a Unix target; Windows ships its pinned bundle"
+        os == "freebsd",
+        "{context}: a system row is for FreeBSD, the one target whose access lists the \
+         system check reads"
     );
     for key in [
         "bundle_version",
