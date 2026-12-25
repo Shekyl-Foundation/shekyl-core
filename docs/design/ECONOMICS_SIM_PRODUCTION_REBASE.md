@@ -6999,6 +6999,38 @@ traces including a cycle below one bp and a step at a window boundary.
 | Fine, original | `5d5008e226` | `94c8c1ea871b9e43b066bd43e3c734726b1f3c228eea933225d2e8e2d18eb181` |
 | Fine, extended | `853f585ac4` | `c44d4228e41af0b2f10676901877738a04c360941782539cb86dd644775f8269` |
 
+### 5.50 Market observations for archive attacks
+
+**Predictions, 2026-12-25, before the run.** Start at `374f0a3ef0`.
+Use the §5.47 baseline with placement selected in years 1, 10 and 30.
+Each result assumes **fresh yearly placement, one holding size at a
+time, zero operating cost**. Use staggered wallet arrivals and all
+three seeds. Assume every bonded market holder serves. Carry no
+portfolios between years. These milestones sample the early supply
+ceiling, the year-10 market and a year with empty shards. They do
+not measure a crossing date.
+
+1. The historical table assigns 10%, 70%, 15% and 5% of shards to
+   2, 6, 12 and 30 holders. From §5.47's minima I expect every shard
+   above 30 holders for claim capacity and the 4,096 control at all
+   three dates. For ten shards I expect all above 30 in year 1, most
+   between 12 and 30 inclusive in year 10, then most between 3 and 7
+   inclusive in year 30 with some empty. I expect fewer than half
+   at exactly six in year 30.
+2. Compare honest credited work with the existing age-zero table on
+   the same eligible shards, grouping the historical replicas at
+   the tested size. Scarcity roughly cancels replication over all
+   holders of a shard. The shipped age term should lift total work
+   by about 100% in years 1 and 10 and 80% in year 30, within 20
+   percentage points in either direction. Late archive growth puts
+   more weight on young shards.
+3. Flooring per persona should cost less than 0.1% of pooled work
+   in the larger portfolios. I expect the fraction to exceed 1%
+   for ten shards in year 1, where hundreds of holders share each
+   shard, then to fall below 1% in years 10 and 30. I expect all
+   pair, age and band checks to reconcile and existing selected
+   readings to reproduce exactly.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
