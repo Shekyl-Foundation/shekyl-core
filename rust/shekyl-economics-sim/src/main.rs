@@ -140,6 +140,9 @@ const NAMED_RUNS: &[&str] = &[
     "--draw-capacity",
     "--gate7",
     "--goal6",
+    "--placement",
+    "--placement-year",
+    "--placement-role",
     "--miner-net",
     "--seed-spread",
     "--control-flat-fee",
@@ -157,7 +160,11 @@ fn sole_run_conflict<'a>(
     own: &str,
     args: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'static str> {
-    let args: Vec<&str> = args.into_iter().collect();
+    // A modifier with an inline value conflicts by option name.
+    let args: Vec<&str> = args
+        .into_iter()
+        .map(|arg| arg.split_once('=').map_or(arg, |(key, _)| key))
+        .collect();
     if !args.contains(&own) {
         return None;
     }
@@ -724,6 +731,19 @@ mod tests {
     }
 
     #[test]
+    fn placement_values_conflict_with_standalone_runs() {
+        for mode in ["--growth-trace", "--economies", "--economies-slice"] {
+            for (arg, name) in [
+                ("--placement=off", "--placement"),
+                ("--placement-year=30", "--placement-year"),
+                ("--placement-role=claim-capacity", "--placement-role"),
+            ] {
+                assert_eq!(sole_run_conflict(mode, [mode, arg]), Some(name));
+            }
+        }
+    }
+
+    #[test]
     fn growth_trace_runs_alone() {
         assert_eq!(growth_trace_conflict(["shekyl-economics-sim"]), None);
         assert_eq!(growth_trace_conflict(["--growth-trace"]), None);
@@ -752,6 +772,9 @@ mod tests {
                 "--draw-capacity",
                 "--gate7",
                 "--goal6",
+                "--placement",
+                "--placement-year",
+                "--placement-role",
                 "--miner-net",
                 "--seed-spread",
                 "--control-flat-fee",
