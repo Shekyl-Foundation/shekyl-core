@@ -1441,7 +1441,9 @@ mod tests {
         )
         .into();
         assert_eq!(managed.tor_binary.library_dir(), None);
-        assert_eq!(managed.tor_binary.expected_version(), Some("0.4.9.18"));
+        assert!(managed.tor_binary.running_version_holds(Some("0.4.9.18")));
+        assert!(!managed.tor_binary.running_version_holds(None));
+        assert!(!managed.tor_binary.running_version_holds(Some("0.4.9.17")));
         let environment = LaunchEnvironment::resolve(&managed).expect("launch environment");
         let pair = ControlPair::new().expect("control pair");
         let cmd = managed_tor_command(&managed, pair.tor_end(), &environment);
@@ -1779,7 +1781,19 @@ fn main() {
             _ = child.wait() => LaunchVerdict::Exited,
             answered = async {
                 let mut framer = super::super::framing::ReplyFramer::default();
-                super::super::actor::confirm_driveable(&mut read, &mut write, &mut framer, super::super::actor::HandshakeWait::Bounded, None).await
+                // A pinned witness holds for any version. This ask is whether
+                // tor answered, which is what a 250 to `GETINFO version` is.
+                let accepts_any_version =
+                    VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor"))
+                        .into();
+                super::super::actor::confirm_driveable(
+                    &mut read,
+                    &mut write,
+                    &mut framer,
+                    super::super::actor::HandshakeWait::Bounded,
+                    &accepts_any_version,
+                )
+                .await
             } => if answered.is_ok() {
                 LaunchVerdict::CameUp
             } else {

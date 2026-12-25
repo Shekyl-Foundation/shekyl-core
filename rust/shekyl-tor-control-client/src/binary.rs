@@ -222,14 +222,17 @@ impl TorBinary {
         }
     }
 
-    /// The version text the running tor's `GETINFO version` must equal: a
-    /// system tor's, as its check read it. A pinned tor's bytes were hashed,
-    /// so it has none to compare.
+    /// Whether `reported`, the running tor's `GETINFO version` value, is
+    /// this witness.
+    ///
+    /// A pinned tor holds for any report, including none: its identity is
+    /// the pin. A system tor holds only when `reported` is the text its
+    /// check read, so a missing line is a different tor (TB-14).
     #[must_use]
-    pub fn expected_version(&self) -> Option<&str> {
+    pub fn running_version_holds(&self, reported: Option<&str>) -> bool {
         match self {
-            Self::Pinned(_) => None,
-            Self::System(binary) => Some(binary.version()),
+            Self::Pinned(_) => true,
+            Self::System(binary) => reported == Some(binary.version()),
         }
     }
 }

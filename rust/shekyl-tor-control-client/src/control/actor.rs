@@ -1224,22 +1224,17 @@ impl TorControlClient {
         let (read, write, framer, child) = match launch {
             TorLaunch::Managed(mut managed) => {
                 let wait = std::mem::replace(&mut managed.handshake, HandshakeWait::Bounded);
-                // A system tor's check read its version; its first reply must name
-                // the same, or the file changed after the check (TB-14).
-                let expected = managed.tor_binary.expected_version().map(str::to_owned);
+                // The witness answers whether the first reply names it. A
+                // system tor's check read a version; a pinned tor's identity
+                // is the pin (TB-14).
+                let binary = managed.tor_binary.clone();
                 let (mut child, mut read, mut write) = spawn_managed_tor(managed).await?;
                 let mut framer = ReplyFramer::default();
                 // A managed child is reaped explicitly on a failed start, uniform with
                 // every other failure path; tokio prefers an explicit `wait` to
                 // `kill_on_drop`'s best-effort reap.
-                if let Err(e) = confirm_driveable(
-                    &mut read,
-                    &mut write,
-                    &mut framer,
-                    wait,
-                    expected.as_deref(),
-                )
-                .await
+                if let Err(e) =
+                    confirm_driveable(&mut read, &mut write, &mut framer, wait, &binary).await
                 {
                     kill_and_reap(&mut child.child).await;
                     return Err(e);
@@ -1480,15 +1475,14 @@ async fn spawn_managed_tor(
 /// connection answers with a non-`250` status. Neither waits out a timeout for a file
 /// that will never appear.
 ///
-/// `expected` is a system tor's version as its check read it (TB-14): the reply's
-/// `version=` value must equal it, byte for byte, or the launch fails with
-/// [`ControlError::VersionChanged`]. A pinned tor passes `None`.
+/// `binary` says whether the reply names the tor that was checked (TB-14).
+/// A difference fails the launch with [`ControlError::VersionChanged`].
 pub(crate) async fn confirm_driveable(
     read: &mut ControlRead,
     write: &mut ControlWrite,
     framer: &mut ReplyFramer,
     wait: HandshakeWait,
-    expected: Option<&str>,
+    binary: &TorBinary,
 ) -> Result<(), ControlError> {
     write_line(write, "GETINFO version").await?;
     let reply = match wait {
@@ -1499,22 +1493,20 @@ pub(crate) async fn confirm_driveable(
         },
     };
     let reply = status_is(reply, 250)?;
-    running_version_is(&reply, expected)
+    running_version_holds(&reply, binary)
 }
 
-/// Whether the launched tor is the one its check read: the reply's
-/// `version=` value equals `expected` byte for byte. `None` (a pinned tor,
-/// whose identity is its hashes) holds for any reply.
-fn running_version_is(reply: &ControlReply, expected: Option<&str>) -> Result<(), ControlError> {
-    match expected {
-        None => Ok(()),
-        Some(expected) => reply
-            .lines()
-            .iter()
-            .any(|line| line.strip_prefix(VERSION_KEY) == Some(expected))
-            .then_some(())
-            .ok_or(ControlError::VersionChanged),
-    }
+/// Whether the launched tor is the witness: the reply's `version=` value,
+/// or its absence, judged by [`TorBinary::running_version_holds`].
+fn running_version_holds(reply: &ControlReply, binary: &TorBinary) -> Result<(), ControlError> {
+    let reported = reply
+        .lines()
+        .iter()
+        .find_map(|line| line.strip_prefix(VERSION_KEY));
+    binary
+        .running_version_holds(reported)
+        .then_some(())
+        .ok_or(ControlError::VersionChanged)
 }
 
 /// The key of `GETINFO version`'s one value line.
@@ -1935,38 +1927,58 @@ mod tests {
             .expect("one reply")
     }
 
-    /// **A system tor is the one its check read** (TB-14): the launch
-    /// compares the running tor's `version=` with what `tor --version`
-    /// said, byte for byte, so a package upgraded between the check and the
-    /// launch is refused, not run unchecked. A pinned tor (`None`) is its
-    /// hashes and passes any reply. Red edit: compare a prefix, or accept a
-    /// reply with no `version=` line.
+    /// A pinned witness holds for any report. A system witness holds for the
+    /// text its check read.
+    fn system_tor(version: &str) -> TorBinary {
+        crate::binary::VerifiedSystemTor::unchecked_for_test(
+            PathBuf::from("/usr/local/bin/tor"),
+            version.to_owned(),
+        )
+        .into()
+    }
+
+    fn pinned_tor() -> TorBinary {
+        crate::binary::VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor"))
+            .into()
+    }
+
+    /// **A system tor is the one its check read** (TB-14): the launch asks
+    /// the witness whether the running tor's `version=` is the text
+    /// `tor --version` printed, so a package upgraded between the check and
+    /// the launch is refused. A pinned tor is its hashes and holds for any
+    /// reply, including one with no `version=` line. Red edit: compare a
+    /// prefix, or accept a system tor's reply with no `version=` line.
     #[test]
     fn a_system_tor_s_launch_holds_the_version_its_check_read() {
         let reply = version_reply("250-version=0.4.9.18\r\n");
-        assert!(running_version_is(&reply, Some("0.4.9.18")).is_ok());
-        assert!(running_version_is(&reply, None).is_ok());
+        let system = system_tor("0.4.9.18");
+        let pinned = pinned_tor();
+        assert!(running_version_holds(&reply, &system).is_ok());
+        assert!(running_version_holds(&reply, &pinned).is_ok());
         for other in ["0.4.9.1", "0.4.9.180", "0.4.9.18 ", "0.4.9"] {
             assert!(
                 matches!(
-                    running_version_is(&reply, Some(other)),
+                    running_version_holds(&reply, &system_tor(other)),
                     Err(ControlError::VersionChanged)
                 ),
                 "{other:?} passed against 0.4.9.18"
             );
         }
         let noted = version_reply("250-version=0.4.9.2-alpha (git-a1b2c3d4e5f6a7b8)\r\n");
-        assert!(running_version_is(&noted, Some("0.4.9.2-alpha (git-a1b2c3d4e5f6a7b8)")).is_ok());
+        assert!(
+            running_version_holds(&noted, &system_tor("0.4.9.2-alpha (git-a1b2c3d4e5f6a7b8)"))
+                .is_ok()
+        );
         assert!(matches!(
-            running_version_is(&noted, Some("0.4.9.2-alpha")),
+            running_version_holds(&noted, &system_tor("0.4.9.2-alpha")),
             Err(ControlError::VersionChanged)
         ));
         let silent = version_reply("");
         assert!(matches!(
-            running_version_is(&silent, Some("0.4.9.18")),
+            running_version_holds(&silent, &system),
             Err(ControlError::VersionChanged)
         ));
-        assert!(running_version_is(&silent, None).is_ok());
+        assert!(running_version_holds(&silent, &pinned).is_ok());
     }
 
     /// The actor went away without `on_stop`, so the watcher's stop request was dropped:
