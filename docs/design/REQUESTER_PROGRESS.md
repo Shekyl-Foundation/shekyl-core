@@ -1,11 +1,13 @@
 # Requester progress: the fetch client acknowledges what it reads
 
-**Status:** OPEN, Round 0 (rule 126) — PROPOSED 2026-12-24. Rick opened
-the round and gave its frame on 2026-12-24 (§0.2). `RQP-1` to `RQP-10`
-are proposed and not ruled. `RQP-Q1` to `RQP-Q5` are open. Nothing is
-built. One part is measured, the end of a response (§2, §3.10); §8
-lists what the pre-flight still owes before the first production
-commit.
+**Status:** OPEN, Round 0 (rule 126). Rick opened the round and gave
+its frame on 2026-12-24 (§0.2), ruled its five questions on 2026-12-25
+(§6), and ruled `RQP-10` the same day on the pull request: `RQP-1`,
+`RQP-7`, `RQP-8` and `RQP-10` are RULED, the 64 KiB step of `RQP-2` is an
+Assumption the pre-flight confirms, and the other proposals stay
+PROPOSED. The round aims for alpha.14, gated on the
+pre-flight, which is authorized (§8). Nothing is built. One part is
+measured, the end of a response (§2, §3.10).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -57,7 +59,8 @@ Rick, 2026-12-24. These are the round's inputs, not its proposals:
    review; it amends the frame's "held until this is built"). Over TCP
    a Windows host cuts readers below about 70,000 bytes a second,
    challenges included, and this round is the fix for that.
-7. Whether this makes alpha.14 comes to Rick with the round (`RQP-Q3`).
+7. Whether this makes alpha.14 comes to Rick with the round (`RQP-Q3`,
+   RULED 2026-12-25: aim for alpha.14, gated on the pre-flight).
 
 Item 5 was given with "(invariant 7)". Two rules meet there, and the
 round holds both. Invariant 7
@@ -72,16 +75,16 @@ mechanism, so a holder cannot tell which it is answering.
 
 | Item | Proposal | Where |
 | --- | --- | --- |
-| `RQP-1` — PROPOSED | An acknowledgement is one fixed byte the client writes on the same connection, after the request head, for each step of the response it has read | §3.1 |
-| `RQP-2` — PROPOSED | The step is 64 KiB of response body, counted where the client reads its socket | §3.2 |
+| `RQP-1` — RULED (`RQP-Q2`) | An acknowledgement is one fixed byte the client writes on the same connection, after the request head, for each step of the response it has read | §3.1 |
+| `RQP-2` — PROPOSED; the 64 KiB is an Assumption (`RQP-Q4`) | The step is 64 KiB of response body, counted where the client reads its socket | §3.2 |
 | `RQP-3` — PROPOSED | The holder never has more than the window, 512 KiB, sent and not acknowledged | §3.3 |
 | `RQP-4` — PROPOSED | The stall rule: 30 s in which an acknowledgement is owed and none arrives ends the connection, and so does 30 s without room when none is owed. The 600 s bound on the whole response stays | §3.4 |
 | `RQP-5` — PROPOSED | The acknowledgement stream is untrusted input: one byte value, a checked count, and a close with nothing said for anything else | §3.5 |
 | `RQP-6` — PROPOSED | No caller and no persona can acknowledge differently: the step, the window and the clock are constants, and the client's callers cannot reach them | §3.6 |
-| `RQP-7` — PROPOSED | No negotiation. The route's contract changes on one release for every node (`RQP-Q1`) | §3.7 |
-| `RQP-8` — PROPOSED | The endpoint's send-buffer rule stops carrying the stall rule, and what happens to it is decided on measurements (`RQP-Q5`) | §3.8 |
+| `RQP-7` — RULED (`RQP-Q1`) | No negotiation. The route's contract changes on one release for every node | §3.7 |
+| `RQP-8` — RULED (`RQP-Q5`) | The endpoint's send-buffer rule stops carrying the stall rule; the 64 KiB send buffer stays | §3.8 |
 | `RQP-9` — PROPOSED | On Windows, this is what stops slow requesters being cut; Windows serves meanwhile | §3.9 |
-| `RQP-10` — PROPOSED | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
+| `RQP-10` — RULED (Rick, 2026-12-25) | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
 
 ---
 
@@ -173,14 +176,14 @@ Not measured, and owed before this round's figures can be trusted (§8):
   holds a single byte back (Tor's cell packing, the SOCKS hop).
 
 The 512 KiB window is the frame's starting figure. The 64 KiB step is
-this round's. Neither has a measured basis yet, and rule 126 does not
-let them be built without one.
+an Assumption (`RQP-Q4`). Neither has a measured basis yet, and rule 126
+does not let them be built without one: the pre-flight gives it (§8).
 
 ---
 
 ## 3. The design
 
-### 3.1 `RQP-1` — PROPOSED: what an acknowledgement is
+### 3.1 `RQP-1` — RULED: what an acknowledgement is
 
 After its request head, the client writes one byte for each step of the
 response body it has read. Every acknowledgement is the same byte. The
@@ -228,6 +231,9 @@ acknowledgement's journey back. The pre-flight measures that journey;
 if 16.9 s is not enough margin on a slow circuit, the step shrinks, the
 bound does not grow.
 
+**Assumption (`RQP-Q4`, Rick, 2026-12-25):** the step is 64 KiB until
+§8 item 2, the acknowledgement's journey, confirms it.
+
 ### 3.3 `RQP-3` — PROPOSED: the window
 
 The holder writes body bytes only while the bytes it has written, less
@@ -267,7 +273,7 @@ stops it if none is.
   everything it is sent and reads none of it. Nothing is owed, so the
   first clock is off, and without this arm it would hold a slot until
   the 600 s bound for the price of a few bytes. An honest reader cannot
-  meet this arm if the claim in §8 item 5 holds: with less than a step
+  meet this arm if the claim in §8 item 6 holds: with less than a step
   unread anywhere between the two ends, the endpoint's socket has room.
   That claim is not measured, and the arm is not built until it is.
   `WRITE_STALL_TIMEOUT` keeps its value and times both arms.
@@ -346,14 +352,16 @@ reader has to take the whole response to hold one that long.
   another by how far it sends ahead or by when it cuts.
 - **Logging (invariant 5).** Nothing about acknowledgements is logged:
   not their count, not their timing, not that a connection was ended for
-  one. The endpoint's counters gain nothing for each request.
+  one. The endpoint keeps one aggregate count of the connections its
+  stall rule has ended (Rick, 2026-12-25), as it counts responses
+  served, and nothing for each request.
 
 One thing does become visible that was not: a holder now sees, a step at
 a time, how fast a requester reads. It could already estimate that from
 its own writes. The pattern is the same for every caller, so it tells a
 holder the circuit's pace and nothing about who is asking.
 
-### 3.7 `RQP-7` — PROPOSED: no negotiation, one release
+### 3.7 `RQP-7` — RULED: no negotiation, one release
 
 The route has no way to say which contract a peer speaks, and gaining
 one would add a distinguishing mark to a request that was built to have
@@ -369,24 +377,24 @@ What happens when they meet:
 So neither half works against the other: a new holder serves only new
 clients, and a new client loses the end of each response it fetches
 from an old holder. That is measured for the late acknowledgement, not
-run as the two programs (§8 item 6).
+run as the two programs (§8 item 7).
 
 The proposal is that the client and the endpoint change in one release and every node takes it, a coordinated upgrade
 under rule 175, and that
 [`ARCHIVAL_SERVING_ROUTE.md`](ARCHIVAL_SERVING_ROUTE.md) records it as
-the route's named reopening. `RQP-Q1` asks whether that is acceptable
-or whether the new contract should be a second path beside the first.
+the route's named reopening. Ruled so (`RQP-Q1`, Rick, 2026-12-25):
+one release, not a second path beside the first.
 
-### 3.8 `RQP-8` — PROPOSED: the send buffer stops carrying the rule
+### 3.8 `RQP-8` — RULED: the send buffer stops carrying the rule
 
 Today's assertion ties the endpoint's send buffer to the stall bound,
 and `SH-Q4` restates it on the effective size. Once the stall rule reads
 acknowledgements, no size of that buffer can make the rule wrong. The
 buffer still decides how much the endpoint hands the kernel at once.
 
-The proposal is to restate the const assertion on the step (§3.2) and
-to decide whether the per-connection send buffer stays on the
-pre-flight's throughput figures (`RQP-Q5`). `SH-11` stays as ruled for
+The const assertion is restated on the step (§3.2). The per-connection
+send buffer stays at 64 KiB (`RQP-Q5`, Rick, 2026-12-25), and so does
+`SH-Q4`'s test of its effective size, which is the test of that buffer. `SH-11` stays as ruled for
 the Unix build until this round is built: the Unix socket build does not
 wait for it.
 
@@ -401,7 +409,7 @@ can be written for Windows as it is for the Unix socket. `SH-14`, who
 may connect to the Windows serve port, is separate
 (`SERVE_TARGET_SOCKET.md` §4.2).
 
-### 3.10 `RQP-10` — PROPOSED: the holder ends the stream after the last acknowledgement
+### 3.10 `RQP-10` — RULED (Rick, 2026-12-25): the holder ends the stream after the last acknowledgement
 
 A response of `n` whole steps owes `n` acknowledgements. The client
 sends exactly those, as it reads, and nothing after the last: a part
@@ -421,7 +429,10 @@ it still held. With 262,144 bytes unread the requester got about
 915,000 of 1,048,576, in 10 requests of 10. Reading on at the holder
 after the end did not help. Keeping the stream open until the holder had
 read the byte saved every body, 10 of 10, over TCP and over the Unix
-socket.
+socket. A byte the holder has not read when it closes is the drain's
+job (`SERVE_TARGET_SOCKET.md` §5.3). A byte a client sends after the
+stream has ended costs that client the end of its own response, and
+nothing at the holder changes that.
 
 **What it bounds.** Nothing new. After the body is written, the slot is
 held by §3.4's one clock. An owed acknowledgement that does not arrive
@@ -485,27 +496,37 @@ measurements: it would cut honest slow holders. That stands.
 
 ---
 
-## 6. Questions for Rick
+## 6. Questions, and their rulings
 
-- **`RQP-Q1` — OPEN — how the contract changes.** One release that
+All five ruled by Rick on 2026-12-25, in session.
+
+- **`RQP-Q1` — RULED: one release.** How the contract changes. One release that
   every node takes, with the route's path unchanged (proposed), or a
   second path under `/shard/` that both callers use, served beside the
   first until the first is retired. The second lets old and new run
   together and costs a request that says which contract it speaks,
   which is a mark on the wire for as long as both exist.
-- **`RQP-Q2` — OPEN — the acknowledgement's form.** One fixed byte for
-  each step (proposed), or a cumulative count in a fixed-width field.
-- **`RQP-Q3` — OPEN — alpha.14.** The change is small in code: the
+- **`RQP-Q2` — RULED: one fixed byte per step.** The acknowledgement's
+  form: one fixed byte for each step (proposed), or a cumulative count
+  in a fixed-width field.
+- **`RQP-Q3` — RULED: aim for alpha.14, gated on the pre-flight.** The
+  pre-flight is authorized, and its first item is a slow fetch from a
+  Windows holder through real Tor (§8 item 1), which replaced the
+  alpha.13 record of the Windows host's persona when that record held
+  nothing (Rick, 2026-12-25). If this misses alpha.14, the
+  release notes carry the limit: a Windows serving host cuts a requester
+  slower than about 70,000 bytes a second (§3.9). The change is small in code: the
   client's body reader, the endpoint's write loop, and their tests. It
   is not small in what it needs first: measurements through real Tor
   circuits on three systems (§8), and a release every node takes. The
   Unix socket build does not depend on it. Whether alpha.14 waits for it
   decides whether alpha.14's Windows holders cut slow requesters.
-- **`RQP-Q4` — OPEN — the step.** 64 KiB is proposed because it is the
+- **`RQP-Q4` — RULED: 64 KiB, as an Assumption the pre-flight
+  confirms (§3.2).** The step: 64 KiB is proposed because it is the
   size both ends already read and write in, and it leaves 16.9 s of the
   bound for an acknowledgement's journey at the floor pace. A smaller
   step gives more margin and more bytes on the way back.
-- **`RQP-Q5` — OPEN — the send buffer.** Whether `SEND_BUFFER_BYTES`
+- **`RQP-Q5` — RULED: the 64 KiB send buffer stays (§3.8).** Whether `SEND_BUFFER_BYTES`
   and its effective-size test (`SH-Q4`) stay once the stall rule no
   longer reads them, decided on the pre-flight's figures.
 
@@ -515,44 +536,55 @@ measurements: it would cut honest slow holders. That stands.
 
 | Alternative | Status | Why | Reopens if |
 | --- | --- | --- | --- |
-| A cumulative byte count in each acknowledgement | NOT PROPOSED (`RQP-Q2`) | the same fact with a field to bound, a direction to check and a width to choose | the step needs to vary within one response |
+| A cumulative byte count in each acknowledgement | REJECTED (`RQP-Q2`) | the same fact with a field to bound, a direction to check and a width to choose | the step needs to vary within one response |
 | Acknowledging at the transaction, where the client has checked the bytes | NOT PROPOSED | the acknowledgement would then wait on the check and on the sink by design, and a transaction can be larger than a step, so the step would no longer bound the wait | the frame is changed to acknowledge verified bytes |
 | Clients acknowledge one release before holders enforce | REJECTED | measured not to work: a client that acknowledges, against a holder that ends the stream when the body is written, loses the end of each response it has not read (§3.7, §3.10) | never, while the stream's end is Tor's |
 | A response header that announces the window | REJECTED | the client refuses unknown response headers, and the header set is a fingerprint | never, while the header set is closed |
-| A request header that asks for the new contract | REJECTED | the endpoint ignores unknown request headers, so an old holder would not refuse it; and it marks the request | `RQP-Q1` chooses a second contract by another means |
+| A request header that asks for the new contract | REJECTED | the endpoint ignores unknown request headers, so an old holder would not refuse it; and it marks the request | a second contract is ever chosen over `RQP-Q1`'s one release |
+| The client stops acknowledging once the window covers the rest of the body, and the holder ends the stream as soon as it is written | NOT PROPOSED | it has no late byte either: the holder can write the rest only after reading the acknowledgement that let it, so nothing is unread at its end, and it frees the slot sooner. Not chosen, on reasoning and not on a measurement: the client would have to know the window to know when to stop, so the window, an unmeasured starting figure, would become part of the client's contract and any later change to it a release every node takes; with the holder waiting, the client acknowledges every step and the window stays the holder's alone (§3.3). And the last window would be watched only by §3.4's second arm, the kernel's report of room, which §8 item 6 measures with less than one step unacknowledged, not with a window's worth | the window is fixed for good, and §8 item 6 is extended to a full window unacknowledged and the second arm holds there on every system and transport |
 | A deadline fixed at admission, as the link layer's | REJECTED (`SV-D11`) | cuts honest slow holders on the measurements kept there | the slowest honest fetch is shown to be far above the floor |
 | A longer stall bound on Windows | REJECTED | a timer stretched to fit a structural fault; and a persona would differ by platform | never |
 | Acknowledgements on a second connection | NOT PROPOSED | a second circuit for one read, and a way to tie two circuits together | the client's stream cannot be written while it is read |
 
 ---
 
-## 8. The pre-flight — PROPOSED, not authorized
+## 8. The pre-flight — AUTHORIZED (Rick, 2026-12-25)
 
 Each item is run and recorded before the first production commit
-(rule 126).
+(rule 126). Whether the round makes alpha.14 is gated on it (`RQP-Q3`).
 
-1. **The acknowledgement's journey.** Through a real Tor onion circuit,
+1. **A slow fetch from a Windows holder.** A fetch throttled to about
+   5,000 bytes a second, through real Tor, against a Windows holder: is
+   it cut, and when. This replaces the alpha.13 record, which has
+   nothing to give (Rick, 2026-12-25): no host logged a fetch or a
+   challenge, and the Windows host's persona's stake expired on
+   2026-12-22. The cut stands on the 213.8 s measured over Windows TCP
+   loopback (`SERVE_TARGET_SOCKET.md` §2) until this item runs. So that
+   a later testnet does have a record, the endpoint gains an aggregate
+   count of the connections its stall rule ends, with no per-request
+   structure (invariant 5, §3.6); it is built ahead of this round.
+2. **The acknowledgement's journey.** Through a real Tor onion circuit,
    on Linux, macOS and Windows: the time from a client's one-byte write
    to the holder's read of it, while the circuit carries a response the
    other way, with the client reading at 5,000 bytes a second and at
    full speed. Enough circuits that one slow one cannot void the run.
    The step and the bound are checked against the slowest.
-2. **What the window costs.** Whole-shard fetches through Tor with and
+3. **What the window costs.** Whole-shard fetches through Tor with and
    without a 512 KiB window, to see what the window does to an honest
    fast fetch.
-3. **A single byte is not held back.** That the client's byte leaves at
+4. **A single byte is not held back.** That the client's byte leaves at
    once. The Tor lane's reading, not checked against the pinned source:
    Tor packages a lone byte as its own cell within milliseconds, and the
    delay to look for is the client's own socket holding a small write
    back (Nagle's algorithm, tens to hundreds of milliseconds). The
    client's SOCKS socket does not set no-delay today; the build sets it,
    and this item measures with and without.
-4. **Both ends can read and write at once.** The client holds one
+5. **Both ends can read and write at once.** The client holds one
    unsplit stream; confirm the shape that writes the acknowledgement
    between reads without a second task. The endpoint must read
    acknowledgements while a write is waiting for room, over TCP and
    over the Unix socket.
-5. **No room means unread bytes.** With a requester that reads and
+6. **No room means unread bytes.** With a requester that reads and
    acknowledges honestly at 5,000 bytes a second and at full speed, on
    each system and each local transport: the longest time a write finds
    no room while less than a step is unacknowledged. §3.4's second arm
@@ -561,22 +593,22 @@ Each item is run and recorded before the first production commit
    the record shows whether the window or Tor's own flow control is the
    bound at each pace. The Tor lane expects the window to bind at slow
    paces.
-6. **A new client against today's endpoint.** §3.7 now says it loses
+7. **A new client against today's endpoint.** §3.7 now says it loses
    the end of the response, from the close probe's late-byte rows, which
    used a Python server and client. Run the two programs against each
    other and confirm it, at the floor pace and at full speed.
-7. **The end of a response, on Windows.** The close probe ran through
+8. **The end of a response, on Windows.** The close probe ran through
    Tor on Linux, where the late byte costs the requester its unread
    tail, and on macOS, where it costs nothing. Windows, where a reset
-   may also drop bytes Tor delivered to the requester, comes with
-   Windows serving.
-8. **The self-probe.** The persona's own reachability probe is a
+   may also drop bytes Tor delivered to the requester, runs on the
+   estate's Windows host through the pinned Tor.
+9. **The self-probe.** The persona's own reachability probe is a
    request on this route; confirm its response is shorter than one step,
    so it owes no acknowledgement.
-9. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
+10. **The route's freeze.** `ARCHIVAL_SERVING_ROUTE.md`'s freeze clock is
    read against the tree as it stands, and the reopening is written
    there.
-10. **The tests that pin today's bytes.** The list of tests that fix the
+11. **The tests that pin today's bytes.** The list of tests that fix the
    client's bytes and the endpoint's reading, each marked as kept,
    extended or replaced.
 
@@ -589,9 +621,10 @@ Each item is run and recorded before the first production commit
 - A registry of route versions that a change to this route must bump.
   The persisted-format rule does not cover the route.
 - A measured basis for 512 KiB or for 64 KiB. Both are stated as
-  unmeasured above.
+  unmeasured above; 64 KiB is an Assumption (`RQP-Q4`).
 - A way for old clients and new holders to work together without a
   mark on the wire.
 
-One ruling in this document was given in session and is quoted from it:
-the frame in §0.2.
+Two sets of rulings in this document were given in session and are
+quoted from it: the frame in §0.2 (2026-12-24, amended on this round's
+review) and the questions in §6 (2026-12-25).

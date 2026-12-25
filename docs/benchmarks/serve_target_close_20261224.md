@@ -265,7 +265,7 @@ bounded by the sender's buffer.
    requester the end of the body; reading on after the end does not
    help (`wait`); keeping the stream open until the acknowledgements are
    read does (`hold`). It is measured on Linux and not on macOS, where
-   no loss was seen; a requester on Linux is enough to need the rule. `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`) proposes
+   no loss was seen; a requester on Linux is enough to need the rule. `REQUESTER_PROGRESS.md` §3.10 (`RQP-10`, RULED 2026-12-25) is
    the rule: the holder ends the stream only after it has read every
    acknowledgement the response owes. The same rows say that a client
    that acknowledges, against a holder that does not wait for it, loses
@@ -276,12 +276,15 @@ bounded by the sender's buffer.
 - **macOS, the later probes:** `unix_close_wait.py` and
   `unix_close_hold.py` ran on Linux only. On macOS the first probe saw
   no loss to separate.
-- **Tor on FreeBSD:** there is no pinned Tor to run. Whether FreeBSD's
-  package Tor connects to a Unix-socket target, and what it does on the
+- **Tor on FreeBSD:** there is no pinned Tor to run; FreeBSD's Tor is
+  its package's (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`). Whether that Tor
+  connects to a Unix-socket target, and what it does on the
   close, is not known. On FreeBSD the far end of a close with unread
   bytes reads to a plain end, which is the case Tor handles without
   loss; a late write fails there as it does on Linux.
-- **Windows.** The serve target there is TCP and is held. The Tor lane
+- **Windows.** The serve target there is TCP loopback
+  (`SERVE_TARGET_SOCKET.md` §4.2), and the run is item 8 of
+  `REQUESTER_PROGRESS.md`'s pre-flight. The Tor lane
   notes that Windows discards an unread receive buffer on a reset, so a
   requester on Windows may lose bytes its Tor did deliver. Not measured.
 - **The Rust endpoint.** The probe's server is Python. The build's own
