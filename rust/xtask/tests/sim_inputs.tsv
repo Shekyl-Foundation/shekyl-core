@@ -230,6 +230,7 @@ assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
 assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
 assessment	E/goal6.rs::Probe<'p>::trace	+:1
 assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
 diagnostics	E/growth_gate.rs::admits_one_more	==:0

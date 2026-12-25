@@ -6813,6 +6813,43 @@ history byte for byte after removing the placement fields. The selected
 wallet observations should equal §5.47's for the same cells. A sparse
 sample cannot establish first years across the full history.
 
+**Running a subset.** Plain `--goal6` keeps §5.47's full placement
+and JSON layout. The following modifiers change only the placement
+stage. Each example runs the baseline with the same economic fold and
+the same two original portfolio prices through the last valid year.
+
+```sh
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement=off
+cargo run --release -p shekyl-economics-sim -- --goal6 \
+    --placement-year=13 --placement-year=30 --placement-role=accessibility
+cargo run --release -p shekyl-economics-sim -- --goal6 --placement-role=claim-capacity
+```
+
+- `--placement=off` bypasses placement entirely. The output records
+  `placement_scope.mode` as `off` and `placement` as null. The flat
+  fee control still reports its separate reason for an unavailable
+  market.
+- `--placement-year` takes one year from the assessment horizon.
+  Repeat it for more years. Only completed years dispatch work,
+  in chronological order. A requested year beyond an early stop
+  remains visible in `placement_scope.years` and absent from the
+  observations. With any explicit year list, `first_years` is null.
+  The sample keeps milestone comparisons in years 1, 10 and 30
+  when selected. It never triggers comparisons on a presumed first
+  crossing.
+- `--placement-role` takes `accessibility`, `claim-capacity` or
+  `wire-maximum-control`. Repeat it for more roles. An omitted role
+  generates neither a cell nor an unavailable reading. Excluding
+  claim capacity also avoids its extra pricing search. With only a
+  role filter the first years and their comparisons still cover the
+  full completed history for those roles.
+
+An omitted dimension selects all its values. The filters combine
+by intersection. Duplicate selections and filters with placement
+off are refused before the fold. A year sample can screen an idea.
+It cannot establish continuous coverage, even if every sampled
+year has three market holders everywhere.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
