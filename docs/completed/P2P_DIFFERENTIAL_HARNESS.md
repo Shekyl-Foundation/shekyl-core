@@ -5,8 +5,10 @@ describes is deleted.** The scripted peer, the seam host, the transcript
 comparator, `check-goldens` and the goldens compared a frame codec no node
 runs; the link layer's cells are the only framing
 ([`LINK_LAYER_LAYOUT.md`](../design/LINK_LAYER_LAYOUT.md)).
-`shekyl-p2p-harness` is the chain-sync loopback harness (`CS-Q11`). Owns no
-open residue. Do not implement from this record.
+`shekyl-p2p-harness` is the chain-sync loopback harness (`CS-Q11`). The
+six names under "Expected divergences" were a list in the comparator and
+are deleted with it; the transport's own tests hold what they named. Do
+not implement from this record.
 
 The epee recording host is deleted. CI is
 `check-goldens` against the parity goldens (`p2p-harness-seeds`), on

@@ -318,6 +318,13 @@ support is that someone recalls deciding it is **bucket 4**, not bucket 2.
 
 ### 4.A Levin framing
 
+> **UPDATE 2026-12-25 — the frame these rows describe is deleted.** A p2p
+> connection carries the link layer's cells
+> ([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md)): no signature, no bucket
+> header, no fragments. The rows stand as the census of the frame that was
+> replaced; its layout is in
+> [`LEVIN_PROTOCOL.md`](../completed/LEVIN_PROTOCOL.md).
+
 | ID | Commitment | Evidence | Class | B | Seeds |
 | --- | --- | --- | --- | --- | --- |
 | PWC-A1 | `LEVIN_SIGNATURE` is the fixed 8-byte constant `0x0101_0101_0101_2101`, first field of every bucket, connection-fatal on mismatch | `header.rs:14`, `:152-155`; wire-byte test `:189-195` | `none` | 4 | PW-9 |

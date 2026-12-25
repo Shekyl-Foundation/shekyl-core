@@ -1164,8 +1164,8 @@ stranger's request costs.
 is the record rows below. `crypto_bench_levin_frame_read`
 (`BucketReader::feed` and `next_message`, 130,871 instructions as last
 captured) is retired 2026-12-25 with the bucket reader it timed.
-`replaced_by`: the CPU test of the cell receive path
-(`shekyl_link::Receiver`; `WIRE_SIZE_SYSTEM.md` `WSZ-8` step 5).
+`replaced_by`: the CPU test of many small cells that `WSZ-1` owes
+(`WIRE_SIZE_SYSTEM.md`; run at `WSZ-8` step 5), which has no `BA-` row yet.
 
 **A block template (`BA-T46`).** `crypto_bench_block_template_build`, in
 `shekyl-chain-ingest` `benches/block_template_iai.rs`:

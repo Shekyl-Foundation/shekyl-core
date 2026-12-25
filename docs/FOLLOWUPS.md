@@ -974,11 +974,11 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
   - Owner: [`SHEKYL_P2P_PROTOCOL.md`](design/SHEKYL_P2P_PROTOCOL.md) PWD-T7
   
-- **Measure the body response's byte budget on the floor device.** `BODIES_RESPONSE_BYTES` is 8 MiB as an `Assumption` (`P2P_3_CHAIN_SYNC_BRIEF.md`, constants table): what a body response adds after the first held block. The measurement is bodies per second and peak memory during an initial sync on the floor device; it confirms the figure or moves it, and 2014's cap follows it.
+- **Measure the body response's byte budget on the floor device.** `BODIES_RESPONSE_BYTES` is 8 MiB as an `Assumption` (`P2P_3_CHAIN_SYNC_BRIEF.md`, constants table): what a body response adds after the first held block. The measurement is bodies per second and peak memory during an initial sync on the floor device; it confirms the figure or moves it.
   - Target: pre-genesis
   - Owner: [`P2P_3_CHAIN_SYNC_BRIEF.md`](design/P2P_3_CHAIN_SYNC_BRIEF.md) CS-Q11
 
-- **Check the compact-block announce cap against C2-R2's signed `margin`.** The consensus round signed `margin(k) = min(2^k, S·LTEM/EM)` for announce lag `k`, both operands receiver-local, with S the ratified surge factor ([`CONSENSUS_C2_R2_WEIGHT_FEES.md`](completed/CONSENSUS_C2_R2_WEIGHT_FEES.md) §6). Its one consumer is 2008's cap, which follows the tip (`new_compact_block_cap`, `rust/shekyl-levin`). The cap carries the function and never a literal multiplier; a receiver further behind than the assumed lag recovers by block sync.
+- **Check the compact-block announce cap against C2-R2's signed `margin`.** The consensus round signed `margin(k) = min(2^k, S·LTEM/EM)` for announce lag `k`, both operands receiver-local, with S the ratified surge factor ([`CONSENSUS_C2_R2_WEIGHT_FEES.md`](completed/CONSENSUS_C2_R2_WEIGHT_FEES.md) §6). Its one consumer is 2008's cap (`new_compact_block_cap`, `rust/shekyl-levin`), which is sized from the largest block a compact block may carry and the tip's section sizes and names no `margin`. The check is whether that cap admits every block `margin` allows at the assumed lag, or whether the function is still owed there; a literal multiplier is not the answer.
   - Target: pre-genesis
   - Owner: [`CONSENSUS_RULE_CENSUS.md`](design/CONSENSUS_RULE_CENSUS.md) CEN-G6, CEN-G6b (the consensus lane), with the record at [`CONSENSUS_C2_R2_WEIGHT_FEES.md`](completed/CONSENSUS_C2_R2_WEIGHT_FEES.md) §6
 
