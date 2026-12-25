@@ -330,6 +330,12 @@ async fn staking_fields_project_live_nonzero_values_through_the_handlers() {
         rewards.to_string(),
         "{info}"
     );
+    // The serving cut totals are `staking_info`'s detailed level and
+    // nowhere else (STS-Q8): the block `get_wallet_info` carries has none.
+    assert!(
+        info["result"]["staking"].get("serving_cuts").is_none(),
+        "{info}"
+    );
 }
 
 // ---------------------------------------------------------------------------

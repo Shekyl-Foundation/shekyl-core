@@ -588,6 +588,53 @@ async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
     );
 }
 
+/// **The cut totals are the running host's, and clear when it stops.**
+/// `staking_info` shows the endpoint's two cut totals at the detailed
+/// level (`STAKING_SERVICE.md` STS-Q8). They are readable from the moment
+/// the host has pinned, at zero, which is a reading; after teardown the
+/// handle reports none, because no host is up to have cut anything.
+/// Red edits: drop the send at the pin (the totals never appear), or the
+/// clear at teardown (a stopped host still reports totals).
+#[tokio::test]
+async fn the_cut_totals_track_the_host_and_clear_on_shutdown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let alarms = Arc::new(OperatorAlarms::new());
+    let handle = spawn_serving_task(
+        churning_tor(&dir),
+        serving_identity(),
+        pinner(false),
+        Arc::clone(&alarms),
+        immediate(),
+        site(store_path()),
+        claim(),
+    );
+
+    let mut started = false;
+    for _ in 0..200 {
+        if handle.posture().is_some() {
+            started = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(started, "the host never came up");
+    assert_eq!(
+        handle.status().cuts,
+        Some(ServingCuts {
+            stall: 0,
+            whole_response: 0,
+        }),
+        "a host that is up has cut totals, and zero is a reading"
+    );
+
+    let after_shutdown = handle.cuts.clone();
+    handle.shutdown().await;
+    assert!(
+        after_shutdown.borrow().is_none(),
+        "teardown must clear the cut totals: a stopped host has none"
+    );
+}
+
 /// **A persona has no posture until its bond is mined, and then it has the
 /// bond's.** Over the production pinner: a host can be up before the bond it
 /// will serve is connected, and while it is, the persona is obligated to

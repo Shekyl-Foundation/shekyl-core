@@ -1285,6 +1285,10 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | verb | stake | the method that applies to a stake at its stage, or null | |
 | found | file | the format version a file carries | |
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
+| serving | stake | the persona's serving endpoint, which answers requesters for the shards it holds | |
+| cuts | serving | connections the serving endpoint ended because the requester read too slowly, a count since its host started (`REQUESTER_PROGRESS.md` §3.6) | |
+| stall | cuts | ended because one write found no room for 30 seconds | |
+| response | cuts | ended because the response was still being written after 600 seconds | |
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
 

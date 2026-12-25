@@ -475,10 +475,13 @@ async fn staking_reads_on_fresh_wallet_at_the_tip_are_zero() {
         result.get("serving_priority_not_lowered") == Some(&Value::Null),
         "{info}"
     );
+    // The detailed level (STS-Q8): no host is up, so no cut totals.
+    assert!(result.get("serving_cuts") == Some(&Value::Null), "{info}");
     assert_eq!(result.get("outcomes"), Some(&json!([])));
-    let typed: shekyl_wallet_rpc::types::StakingInfoResult =
+    let typed: shekyl_wallet_rpc::types::StakingInfoDetailResult =
         serde_json::from_value(info["result"].clone()).expect("the reply decodes as its type");
-    assert!(typed.in_flight.is_empty() && typed.outcomes.is_empty());
+    assert!(typed.staking.in_flight.is_empty() && typed.staking.outcomes.is_empty());
+    assert_eq!(typed.detail.serving_cuts, shekyl_rpc_types::Nullable::NULL);
 
     // A fresh wallet has no endings, so there is nothing to clear.
     let ack = rpc(

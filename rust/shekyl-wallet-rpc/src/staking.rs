@@ -43,7 +43,8 @@ use crate::params::{parse_optional_object, parse_required_object, require_empty_
 use crate::tenant::{require_open_engine, AtTip, Gated, TenantState};
 use crate::types::{
     AtomicUnitsString, GetStakedBalanceResult, GetStakedOutputsResult, InFlightEntry,
-    StakedOutputView, StakingInfoResult, StakingOutcomeEntry,
+    ServingCutsView, StakedOutputView, StakingDetail, StakingInfoDetailResult, StakingInfoResult,
+    StakingOutcomeEntry,
 };
 
 /// Params for `get_staked_outputs`.
@@ -161,8 +162,36 @@ pub(crate) async fn staking_info(
     require_empty_object(params, "staking_info")?;
     let gated = at_tip.reached().await?;
     let (view, serving) = read_view_with_serving(tenants, &gated).await?;
-    serde_json::to_value(staking_info_result(&view, serving))
+    serde_json::to_value(staking_info_detail_result(&view, serving))
         .map_err(|e| WalletRpcError::InternalError(format!("serialize staking_info: {e}")))
+}
+
+/// `staking_info`'s reply: the shared staking block and the detailed level
+/// (`STAKING_SERVICE.md` STS-Q8). `get_wallet_info` takes only the block.
+/// Both halves come from one [`ServingStatus`], so the cut totals belong to
+/// the lifecycle the posture does.
+pub(crate) fn staking_info_detail_result(
+    view: &StakingReadView,
+    serving: Option<ServingStatus>,
+) -> StakingInfoDetailResult {
+    StakingInfoDetailResult {
+        staking: staking_info_result(view, serving),
+        detail: StakingDetail {
+            serving_cuts: serving_cuts_wire(serving).into(),
+        },
+    }
+}
+
+/// The wire cut totals from one [`ServingStatus`]: absent when no lifecycle
+/// is parked or its host is not up, the same span as a `null` posture
+/// after teardown.
+pub(crate) fn serving_cuts_wire(status: Option<ServingStatus>) -> Option<ServingCutsView> {
+    status
+        .and_then(|status| status.cuts)
+        .map(|cuts| ServingCutsView {
+            stall: cuts.stall,
+            response: cuts.whole_response,
+        })
 }
 
 /// Compute the authoritative view from an already-held engine read guard.
@@ -388,6 +417,7 @@ mod tests {
             serving_wire(Some(ServingStatus {
                 posture: None,
                 priority_not_lowered: 0,
+                cuts: None,
             })),
             (None, Some(0)),
             "a parked lifecycle that has not published a posture still has a count"
@@ -396,8 +426,87 @@ mod tests {
             serving_wire(Some(ServingStatus {
                 posture: Some(ServingPosture::Market),
                 priority_not_lowered: 3,
+                cuts: None,
             })),
             (Some("market".to_owned()), Some(3))
+        );
+    }
+
+    /// **The cut totals are at the detailed level and nowhere else**
+    /// (`STAKING_SERVICE.md` STS-Q8). `staking_info` carries them;
+    /// `get_wallet_info`'s staking block, the same projection without the
+    /// detailed level, does not. A host that is not up answers `null`, and
+    /// zero is a reading. Red edits: put `serving_cuts` on the shared block
+    /// (the `get_wallet_info` half fails), or map a host that is not up to
+    /// zeros (the `null` half fails).
+    #[test]
+    fn the_cut_totals_are_on_staking_info_and_not_on_the_wallet_info_block() {
+        use shekyl_engine_core::{ServingCuts, StakedBalance};
+        let view = StakingReadView {
+            staking_enabled: true,
+            balance: StakedBalance::ZERO,
+            outputs: Vec::new(),
+            pscan_synced_height: None,
+            recovery_pending_reopen: false,
+            in_flight: Vec::new(),
+            outcomes: Vec::new(),
+        };
+        let up = Some(ServingStatus {
+            posture: Some(ServingPosture::Market),
+            priority_not_lowered: 0,
+            cuts: Some(ServingCuts {
+                stall: 4,
+                whole_response: 1,
+            }),
+        });
+
+        let detailed =
+            serde_json::to_value(staking_info_detail_result(&view, up)).expect("encodes");
+        assert_eq!(
+            detailed["serving_cuts"],
+            json!({ "stall": 4, "response": 1 })
+        );
+        assert_eq!(
+            detailed["posture"], "market",
+            "the shared block is all there"
+        );
+
+        let block = serde_json::to_value(staking_info_result(&view, up)).expect("encodes");
+        assert!(
+            block.get("serving_cuts").is_none(),
+            "get_wallet_info's staking block must not carry the cut totals: {block}"
+        );
+
+        for not_up in [
+            None,
+            Some(ServingStatus {
+                posture: None,
+                priority_not_lowered: 0,
+                cuts: None,
+            }),
+        ] {
+            let detailed =
+                serde_json::to_value(staking_info_detail_result(&view, not_up)).expect("encodes");
+            assert_eq!(
+                detailed.get("serving_cuts"),
+                Some(&Value::Null),
+                "no host up is `null`, never zeros"
+            );
+        }
+        let idle = Some(ServingStatus {
+            posture: Some(ServingPosture::Market),
+            priority_not_lowered: 0,
+            cuts: Some(ServingCuts {
+                stall: 0,
+                whole_response: 0,
+            }),
+        });
+        let detailed =
+            serde_json::to_value(staking_info_detail_result(&view, idle)).expect("encodes");
+        assert_eq!(
+            detailed["serving_cuts"],
+            json!({ "stall": 0, "response": 0 }),
+            "zero is a reading"
         );
     }
 
