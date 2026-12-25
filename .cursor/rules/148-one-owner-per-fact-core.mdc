@@ -20,14 +20,17 @@ that rebuild each view.
 
 One row for each persisted block, table, cell or file. **Kind** is one of
 the rule's four (`chain`, `view`, `record`, `secret`) or one of two
-that name a breach:
+that the four do not settle:
 
 - `mixed`: the block holds more than one kind. The fourth column says
   which parts are which.
 - `unclassified`: none of the four kinds names it as the rule is worded.
   The last column says who decides.
 
-**Owner** is the one program that stores it. For a view the fourth column
+**Owner** is the one program that stores it. `wallet` is the wallet
+engine in whichever binary runs it: the CLI, the wallet server, or the
+graphical wallet, which runs the engine in its own process and keeps the
+files of its own in its repository's inventory. For a view the fourth column
 gives its stamp; for a record, why the chain cannot supply it and what
 its loss costs. The last column lists each known breach of rule 48 in
 that block and the lane that owns its fix. The rule does not wait for
