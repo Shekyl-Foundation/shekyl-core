@@ -6,7 +6,8 @@ the round's frame on 2026-12-23 (§0.2) and its five questions on
 `SH-Q5` are RULED. `SH-Q2` and `SH-Q1`(b) are RULED on the Windows
 measurements (Rick, 2026-12-24, §4.2): Windows stays on TCP loopback,
 its host serves only the Tor it launched (`SH-14`), and Windows serving
-is held until requester progress is built, which is a round of its own.
+is not held: until requester progress, a round of its own, is built, a
+slow requester can be cut there (Rick, 2026-12-24).
 The Unix-side build is authorized (Rick, 2026-12-24): the new socket
 crate, then the rest of the pre-flight, as `SH-4` to `SH-13` propose
 it. It does not wait for Windows. Nothing is built yet.
@@ -104,7 +105,7 @@ its proposals:
 | Item | Proposal | Where |
 | --- | --- | --- |
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
-| `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is held until requester progress is built | §4.2 |
+| `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is not held; slow requesters can be cut there until requester progress is built | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
@@ -112,8 +113,8 @@ its proposals:
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
-| `SH-13` — PROPOSED; its crate RULED (`SH-Q5`) | The socket helpers move to a new small crate for the owner-only socket and pipe | §4.8 |
-| `SH-14` — RULED (`SH-Q2`); to be verified on Windows | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
+| `SH-13` — PROPOSED; its crate RULED (`SH-Q5`, amended 2026-12-25) | The socket helpers move to a new small crate for the owner-only socket; the pipe's helpers stay in `shekyl-win-sec` | §4.8 |
+| `SH-14` — RULED (`SH-Q2`); verified on Windows, closed (Rick, 2026-12-25) | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
 
 ---
 
@@ -204,7 +205,13 @@ port mapping for port 80 which is unsupported on this platform. Ignoring
 it.", the listener sees no connection, and the fetch fails (§4.2). On
 that build the `250` means the line parsed, and nothing more.
 
-Not measured: FreeBSD; and a real Tor as the slow peer on any system.
+On FreeBSD the same probe gave 0.9 s over the Unix socket, with every
+refill the sender's own 65,536 bytes, and 5.2 s over TCP loopback
+([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)).
+
+Not measured: a real Tor as the slow peer on any system; and FreeBSD's
+packaged Tor (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`) carrying a fetch to
+a Unix-socket target (§10).
 
 ---
 
@@ -245,8 +252,8 @@ that check: the serve path no longer holds an address it could test.
 `OnionPort` does not grow a constructor. It stays the renderer inside
 `shekyl-tor-control-client`. Its one public constructor, `loopback`,
 keeps every TCP onion: the daemon's P2P onion, which this round does not
-touch, and the Windows serve target once Windows serves (§4.2: it is
-held until requester progress is built).
+touch, and the Windows serve target, which stays on TCP loopback
+(§4.2).
 `DaemonTorPublishError::TargetNotLoopback` stays on
 `ControlAsker::add_onion`'s `SocketAddr` argument, which is that TCP
 path. A serve target on Unix is a `PortLinePath`. The host builds it
@@ -275,9 +282,9 @@ accepts a quoted target was not tested, and nothing here depends on it.
 
 **The endpoint's handlers.** `read_head` becomes generic over
 `AsyncRead`, as `write_bounded` already is over `AsyncWrite`.
-`close_gracefully` stays on `TcpStream`: its drain exists for a TCP
-reset (§5.3), and the Unix connection shuts its write half down and
-drops until the pre-flight says the drain is owed there too.
+`close_gracefully` is written over the connection's type too: the
+pre-flight measured that a Unix connection closed without the drain
+loses the end of the response behind Tor (§5.3).
 `shekyl-p-serve/src/serve.rs` is 1,230 lines. The bind, `ServeTarget`,
 and the send buffer set on each accepted socket (§5.2) go in a new
 `listen` module beside it. The HTTP exchange stays in `serve.rs`.
@@ -343,7 +350,8 @@ Rick.
    accepts a connection only when the other end belongs to the managed
    Tor it launched, found by the owning process of the connection's
    other end (`GetExtendedTcpTable`), and closes any other before
-   reading. This is verified on Windows before it is relied on.
+   reading. This is verified on Windows before it is relied on. It is
+   (Rick, 2026-12-25: closed by the `LocalService` run, below).
 3. **`SH-Q1`(b) follows:** on Windows, invariant 4 holds in the form
    "only the owner's Tor is served".
 4. **The Unix-side build starts**, the new socket crate and then the
@@ -355,10 +363,14 @@ Rick.
    views and challenges acknowledge identically (invariant 7). This
    round's stall rule (`SH-11`) is what the Unix build ships until that
    one is ruled and built.
-6. **Windows serving is held until requester progress is built**,
-   because over TCP it cuts readers below about 70,000 bytes a second,
-   challenges included. Whether requester progress makes alpha.14 comes
-   to Rick with its round.
+6. **Windows serving is not held** (Rick, 2026-12-24, on the review of
+   requester progress; it amends this item's "held until requester
+   progress is built"). Over TCP a Windows host cuts readers below about
+   70,000 bytes a second, challenges included, with the 30 s stall rule
+   unchanged. That is a known limit until requester progress is built,
+   which aims for alpha.14, gated on its pre-flight (Rick, 2026-12-25,
+   `REQUESTER_PROGRESS.md` `RQP-Q3`); if it misses, the release notes
+   carry the limit.
 
 The 70,000 is derived from the measurement, not measured as a pace: one
 refill took 2,097,152 bytes, and a peer must read that inside the 30 s
@@ -385,8 +397,17 @@ mechanism; these are its conditions as this round reads them:
   whose process was gone. Through the pinned Tor, the connection to a
   TCP onion target was owned by the `tor.exe` the listener launched,
   three times in three. One lookup took 1 ms to 2 ms.
-- **Still to verify:** the same lookup under the service account, which
-  needs an elevated run. `SH-14` is not relied on until it is in.
+- **Verified under a service account** (2026-12-25, the same record):
+  on an estate Windows host, as the built-in `LocalService`, not
+  elevated, the lookup gave the same answers, told a process of another
+  account from the one the listener launched, and found the pinned Tor's
+  connection owned by the `tor.exe` it launched, three times in three.
+  The account the staking service runs as on Windows is not named yet;
+  `LocalService` is the most restricted of the built-in ones. This run
+  closes `SH-14`, and it may be relied on (Rick, 2026-12-25).
+- **Build condition** (Rick, 2026-12-25): the staking service's Windows
+  install test repeats the check under the service's own account once
+  that account is named.
 - **What the run adds to the rule.** A connection is served only when
   the lookup finds exactly one row and its process is the host's Tor;
   no row, or any other process, closes it. A client that connected and
@@ -395,9 +416,6 @@ mechanism; these are its conditions as this round reads them:
   against a Tor the host holds a handle to, alive, and the ID is dropped
   when that Tor ends. The run measured `127.0.0.1`; the Windows serve
   target binds IPv4 loopback and no other.
-
-How the hold is built (what a Windows host does when asked to serve,
-and what the operator is told) is not ruled here.
 
 What the results fix:
 
@@ -414,8 +432,8 @@ What the results fix:
   bound). The frame's item 7 asks for a test on each system that such a
   reader is never cut; over TCP loopback against a peer that sets
   nothing, as Tor sets nothing, that test cannot pass on Windows (§5.4).
-  That is why Windows serving is held, and requester progress is what
-  lets the test be written there.
+  Requester progress is what lets the test be written there; until
+  then Windows serves with that limit.
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -467,7 +485,7 @@ separator:
 | --- | --- | --- | --- |
 | Linux, `/run/user/4294967295` | 20 | 63 | 107 |
 | macOS, the user temporary directory, as measured | 48 | 91 | 103 |
-| The fixed service directories | named by `STAKING_SERVICE.md` | must come to 103 or less | 103 |
+| The staking service's directories, `STAKING_SERVICE.md` §3 | 26 at most | 69 at most | 103 |
 
 The fixed service directories are constants, and a constant assertion
 beside them holds each to the limit, so a directory that is too long
@@ -607,16 +625,16 @@ that holds the Unix socket's directory check, stale-socket check and
 bind and nothing else, so the serving endpoint takes them without a
 network client in its graph.
 
-**RULED (Rick, 2026-12-23, `SH-Q5`):** a new small crate for the
-owner-only socket and pipe: the directory check, the stale-socket check
-and the bind. `shekyl-rpc-transport`'s copy moves into it.
-`shekyl-os-account` stays as ruled, a leaf with no network stack.
+**RULED (Rick, 2026-12-23, `SH-Q5`; amended 2026-12-25):** a new small
+crate for the owner-only socket: the directory check, the stale-socket
+check and the bind. `shekyl-rpc-transport`'s copy moves into it.
+`shekyl-os-account` stays as ruled, a leaf with no network stack. The
+Windows pipe's helpers stay in `shekyl-win-sec`, where the RPC lane's
+pipe listener uses them.
 
-The Unix half is built: the wallet RPC, the daemon's owner socket and
-console leg, and the tunnel bind through `shekyl-owner-socket`, with no
-change of behaviour. The Windows pipe's helpers are in `shekyl-win-sec`,
-where the RPC lane's pipe listener uses them; the pipe's half of the
-ruling is not built.
+It is built: the wallet RPC, the daemon's owner socket and console leg,
+and the tunnel bind through `shekyl-owner-socket`, with no change of
+behaviour.
 
 The helpers use blocking calls with a bounded probe, as every listener
 that uses them today does. The endpoint binds once at start.
@@ -665,17 +683,24 @@ applies where the target is a Unix socket and is deleted there.
   is gone on the measured systems: the sender was refilled by exactly its
   own buffer, 131,072 and 65,536. The bound tightens; the tests that pin
   it are restated with two terms on Unix.
-- **`close_gracefully`'s drain.** It exists because a TCP socket dropped
-  with unread bytes sends a reset that discards the response still
-  queued, and it stays a function of `TcpStream`. What a Unix stream
-  socket's peer sees when the socket is closed with unread bytes has
-  not been measured here on any system, and it decides how Tor ends the
-  requester's stream. Until that measurement, the Unix connection shuts
-  its write half down and drops: the TCP drain is not parameterized
-  onto a socket it was not written for. The build's pre-flight measures
-  the close on Linux, macOS and FreeBSD and records the result beside
-  the constant. A Unix peer that loses the response is what would put
-  the drain on that path too.
+- **`close_gracefully`'s drain is owed on the Unix path too.** It
+  exists because a TCP socket dropped with unread bytes sends a reset
+  that discards the response still queued. Measured on Linux
+  ([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)):
+  a Unix stream socket closed with unread bytes delivers every byte to
+  its far end and then a reset, and the far end is Tor, which drops what
+  it has not yet sent on when its read fails. Through the pinned Tor the
+  requester lost the end of the response in 10 requests of 10 for a
+  1,120-byte body and in 5 of 10 for 1 MiB. Shutting the write half down
+  and dropping, which this section proposed for the Unix connection
+  until the measurement, loses it the same way (10 of 10 and 7 of 10).
+  With the drain every body was whole, 10 of 10 in each case. So
+  `close_gracefully` is written over the connection's type and runs on
+  both. A requester that sends nothing after its request, as the fetch
+  client does, lost nothing under any close. On macOS, through the
+  pinned Tor, and on FreeBSD with the two ends alone, the far end of
+  such a close reads to a plain end and nothing was lost: the loss is
+  Linux's, and one endpoint serves all three, so it drains on all.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -691,9 +716,8 @@ applies where the target is a Unix socket and is deleted there.
   Its red edit is dropping the per-connection send buffer.
 - **Where each runs.** Linux runs it in CI. On Windows the target is
   TCP loopback, and a requester that sets nothing on its end, as the
-  Unix test's does and as Tor does, is cut there, so Windows serving is
-  held (§4.2) and the Windows form of this test comes with requester
-  progress. No CI job runs
+  Unix test's does and as Tor does, is cut there, so the Windows form
+  of this test comes with requester progress (§4.2). No CI job runs
   tests on a Mac. The round proposes that the macOS run of
   `shekyl-p-serve`'s tests is made on the estate's Mac, by hand, for the
   build's pull request and for every later change to the endpoint's
@@ -744,7 +768,7 @@ on this round's design.
 | **Someone who can choose the host's data directory** | nothing | nothing: the socket is not under it (§4.3) |
 | **A stale-file removal turned on another file** | not applicable | the host removes one derived name, only when it is a socket this account owns that refuses a connection, through the held directory |
 | **A requester through the onion** | sees the endpoint's responses | sees the same bytes; the local transport is not visible to it (§5.4, "through a real Tor") |
-| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: not served at all, because Windows serving is held until requester progress is built (§4.2) |
+| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: still cut until requester progress is built (§4.2) |
 
 ---
 
@@ -763,9 +787,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
   bytes hold; Tor's connect and the fetch fail, because the pinned
   Windows Tor ignores a Unix-socket port mapping. On those results:
   Windows stays on TCP loopback; its host serves only the Tor it
-  launched (`SH-14`); Windows serving is held until requester progress,
-  a round of its own, is built; and the Unix-side build starts without
-  waiting for Windows (§4.2).
+  launched (`SH-14`); Windows serving is not held, and slow requesters
+  can be cut there until requester progress, a round of its own, is
+  built (Rick, 2026-12-24, amending "held"); and the Unix-side build
+  starts without waiting for Windows (§4.2).
 - **`SH-Q3` — RULED — what the socket's name hashes.** As proposed, on
   the condition that the name exists only in a directory the host has
   verified owner-only and unlistable by others, with no bind anywhere
@@ -773,8 +798,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
 - **`SH-Q4` — RULED — the buffer.** `SEND_BUFFER_BYTES` is the effective
   buffer, 64 KiB; the ask is derived per platform; the assertion is on
   the effective size; a test reads it back (§5.2).
-- **`SH-Q5` — RULED — where the socket helpers live.** A new small crate
-  for the owner-only socket and pipe; `shekyl-os-account` stays as ruled
+- **`SH-Q5` — RULED, amended 2026-12-25 — where the socket helpers
+  live.** A new small crate for the owner-only socket; the pipe's
+  helpers stay in `shekyl-win-sec`; `shekyl-os-account` stays as ruled
   (§4.8).
 
 ---
@@ -795,8 +821,8 @@ All ruled by Rick on 2026-12-23, on the pull request.
 
 ## 10. The build, in order — the Unix side AUTHORIZED (Rick, 2026-12-24)
 
-1. The new crate for the owner-only socket and pipe, and the helpers'
-   move into it (§4.8). No behaviour changes.
+1. The new crate for the owner-only socket, and the helpers' move into
+   it (§4.8). No behaviour changes. Built.
 2. The build's pre-flight (rule 126), each item run and recorded before
    the first production commit:
    - **Windows, first** (`SH-Q2`): the pinned Tor connects to a Unix
@@ -806,24 +832,42 @@ All ruled by Rick on 2026-12-23, on the pull request.
      Rick ruled on them (§4.2);
    - Windows, `SH-14`: the owning process of a loopback connection's
      other end, read at accept without elevation. Run 2026-12-24 under a
-     user account, and it holds; the service account's run is owed
-     (§4.2);
-   - FreeBSD: the room probe over a Unix socket, and the pinned Tor
-     carrying a fetch to a Unix-socket target. `SH-4` names FreeBSD on
-     the strength of Linux and macOS alone until then;
+     user account, and it holds. The service account's run (Rick,
+     2026-12-25) ran the same day under `LocalService` on an estate
+     Windows host, and it holds; it closes `SH-14` (§4.2);
+   - FreeBSD: the room probe over a Unix socket, and a Tor carrying a
+     fetch to a Unix-socket target. The room probe ran 2026-12-24 and
+     holds (§2). FreeBSD's Tor is the one its operator installs from
+     FreeBSD's packages, run as a managed Tor
+     (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`; no source build, Rick,
+     2026-12-25), so the Tor half runs with that package's tor, and
+     `SH-10` holds on FreeBSD as elsewhere: the supervisor launches it;
    - what a Unix socket's peer sees on a close with unread bytes, on
-     Linux, macOS and FreeBSD (§5.3);
-   - the wallet-contract codes for §4.6;
+     Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux and macOS
+     through the pinned Tor, and on FreeBSD with the two ends alone; the
+     drain is owed on the Unix path, for Linux;
+   - the wallet-contract codes for §4.6. Read 2026-12-24: no start
+     failure has a wallet code. The wallet's serving task turns a
+     refused bind into the operator alarm for a failing serve-set
+     refresh, which a socket's failures are not: they are the operator's
+     to fix (a directory that is not the account's alone, a live socket,
+     a path too long). The cutover gives the serve target's start its
+     own alarm, carrying the variant of §4.6, as a Tor instance that
+     does not start has one. That is a change to the wallet contract and
+     has a GUI half;
    - the service directories named in `STAKING_SERVICE.md` and held to
-     §4.3's bound and its characters.
+     §4.3's bound and its characters. Named there in §3, under "Its
+     runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
+     all three hold only the bytes §4.1 allows and the longest path is
+     69 bytes. The constant assertion lands with the constants.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
    and `send_add`; `read_head` over `AsyncRead`; the host's three start
    variants (§4.6); every caller of the endpoint's address (below); the
    tests of §5.4; invariant 4's comments reworded for the new target.
-   `close_gracefully` stays on `TcpStream` unless step 2's close
-   measurement puts the drain on the Unix path. `OnionPort::loopback` and
+   `close_gracefully` over the connection's type, so that the Unix
+   connection drains as the TCP one does (§5.3). `OnionPort::loopback` and
    `TargetNotLoopback` stay for a TCP onion.
 
 **Callers of the endpoint's address**, all of which change in step 3:

@@ -227,6 +227,15 @@ The full starts retained their original random portfolios throughout. Their cove
 
 ### Entry timing results, 2026-12-17
 
+**Free entry, 2026-12-24.** The earlier inference that entry decides
+coverage independently of the bond changes on the
+[yearly population](ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population).
+With ten shards at zero operating cost, staggered entry first leaves
+a shard below three in year 13. Shortfall first closes those gaps at
+the same price. By year 35 even the balanced upper bound on the
+minimum is below three on every seed. Placement and the number of
+supported pairs both matter. The bond stayed fixed throughout.
+
 **Scope, 2026-12-19.** Every shortfall and overlap percentage here
 and in the selection controls uses the fixed market. The idle-bond
 experiment isolates a change in the wallet's operand. Its direction
@@ -1114,7 +1123,10 @@ count and show the one-epoch upper bound. No age cutoff or deep
 pass line applies inside this prefix. Count market holders only.
 
 Divide pairs by eligible shards. The remainder has one additional
-holder. Report the minimum and the counts at zero, one and two.
+holder. This balanced minimum and its margin are **upper bounds**
+at fixed pair count. The counts at zero, one and two describe that
+allocation. [Goal 6 placement](ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population)
+uses the resulting population for a fresh wallet draw at every year.
 Portfolios sample actual shard identifiers at age-stratum midpoints.
 Pool the more crowded slots into maximal overlaps, one possible
 mixed remainder and the rest. This preserves pair counts. It

@@ -1,0 +1,79 @@
+bundle.tar.gz: OK
+stage/tor/tor: OK
+05c8eec2ecd7909b4b90e452a78d7ad125a919ced722cc80e25b640f71b2c47d  unix_close_hold.py
+Linux-6.12.117+deb13-amd64-x86_64-with-glibc2.41 x86_64 3.13.5
+start 2026-12-24T21:54:29Z
+part 1: the two ends alone, 20 requests an arm
+tcp   size=1120     when=none          close=wait   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=none          close=hold   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=wait   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=hold   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1048576  when=none          close=wait   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=none          close=hold   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=before        close=wait   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=before        close=hold   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=after/4096    close=wait   whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+tcp   size=1048576  when=after/4096    close=hold   whole body 20/20 least=1048576  endings=eof:20 server done first 0/20
+unix  size=1120     when=none          close=wait   whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=none          close=hold   whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=before        close=wait   whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=before        close=hold   whole body 20/20 least=1120     endings=eof:20
+unix  size=1048576  when=none          close=wait   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=none          close=hold   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=before        close=wait   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=before        close=hold   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=after/4096    close=wait   whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+unix  size=1048576  when=after/4096    close=hold   whole body 20/20 least=1048576  endings=eof:20 server done first 0/20
+RESULT part 1: control without unread bytes: every body whole
+RESULT part 1: control, late bytes with the stream already ended: no loss seen here
+RESULT part 1: Unix socket, unread bytes before, close=wait: every body whole
+RESULT part 1: Unix socket, unread bytes before, close=hold: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=wait: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=hold: every body whole
+part 1 end 2026-12-24T21:58:43Z
+part 2 start 2026-12-24T21:58:43Z
+part 2: through tor, 10 requests an arm
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+the probe's tor is pid 3454993
+bootstrap: done
+ADD_ONION, tcp target -> 250 OK
+ADD_ONION, unix target -> 250 OK
+descriptor uploads seen: 2 of 2
+tcp   size=1120     when=none          close=wait   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=none          close=hold   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=wait   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=hold   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1048576  when=none          close=wait   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=none          close=hold   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=before        close=wait   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=before        close=hold   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=after/4096    close=wait   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10 (1 failed before the onion answered)
+tcp   size=1048576  when=after/4096    close=hold   whole body 10/10 least=1048576  endings=eof:10 server done first 0/10
+tcp   size=1048576  when=after/262144  close=wait   whole body  0/10 least=916330   endings=ECONNRESET:10 server done first 10/10
+tcp   size=1048576  when=after/262144  close=hold   whole body 10/10 least=1048576  endings=eof:10 server done first 0/10
+unix  size=1120     when=none          close=wait   whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=none          close=hold   whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=before        close=wait   whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=before        close=hold   whole body 10/10 least=1120     endings=eof:10
+unix  size=1048576  when=none          close=wait   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=none          close=hold   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=before        close=wait   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=before        close=hold   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=after/4096    close=wait   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/4096    close=hold   whole body 10/10 least=1048576  endings=eof:10 server done first 0/10
+unix  size=1048576  when=after/262144  close=wait   whole body  0/10 least=914982   endings=ECONNRESET:10 server done first 10/10
+unix  size=1048576  when=after/262144  close=hold   whole body 10/10 least=1048576  endings=eof:10 server done first 0/10
+tor warnings: 1
+  Dec 24 16:58:43.206 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+body bytes that reached the requester through tor: 165262100
+arms not run for the time limit: 0
+part 2 end 2026-12-24T22:23:52Z
+RESULT part 2: control without unread bytes: every body whole
+RESULT part 2: control, late bytes with the stream already ended: loss seen
+RESULT part 2: Unix socket, unread bytes before, close=wait: every body whole
+RESULT part 2: Unix socket, unread bytes before, close=hold: every body whole
+RESULT part 2: Unix socket, unread bytes after, close=wait: body lost in size=1048576 tail=262144
+RESULT part 2: Unix socket, unread bytes after, close=hold: every body whole
+server notes: none
+end 2026-12-24T22:23:52Z
+rc=0

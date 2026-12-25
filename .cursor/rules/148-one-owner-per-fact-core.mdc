@@ -1,0 +1,215 @@
+---
+description: "shekyl-core's part of one-owner-per-fact (48): the inventory of every persisted block, table, cell and file with its kind and owner, the gate that holds it to the schema snapshots, and the tests that rebuild each view."
+globs:
+  - rust/shekyl-engine-state/**
+  - rust/shekyl-engine-file/**
+  - rust/shekyl-chain-store/**
+  - rust/shekyl-peerlist/**
+  - scripts/ci/check_fact_inventory.py
+scope: core
+---
+
+# One owner per fact: shekyl-core's part
+
+Estate rule [`48-one-owner-per-fact`](48-one-owner-per-fact.mdc) holds in
+every Shekyl repository that persists anything. This rule holds the part
+of it that only shekyl-core has: the inventory, its gate, and the tests
+that rebuild each view.
+
+## How to read the inventory
+
+One row for each persisted block, table, cell or file. **Kind** is one of
+the rule's five (`chain`, `view`, `record`, `secret`, `cache`) or one of
+three the inventory adds:
+
+- `mixed`: the block holds more than one kind. The fourth column says
+  which parts are which.
+- `foreign`: the store of another program that one of ours runs. Its owner
+  is that program. We do not classify what is inside. The row names which
+  of our programs runs it, says what its loss costs, and says whether any
+  secret of ours is in it, in a sentence that starts `Secrets of ours:`.
+- `unclassified`: none of the five kinds names it as the rule is worded.
+  The last column says who decides. No row uses it today.
+
+**Owner** is the one program that stores it. `wallet` is the wallet
+engine in whichever binary runs it: the CLI, the wallet server, or the
+graphical wallet, which runs the engine in its own process and keeps the
+files of its own in its repository's inventory. For a view the fourth column
+gives its stamp; for a record, why the chain cannot supply it and what
+its loss costs; for a cache, what fetching it again costs, in a sentence
+that starts `Fetching it again:`. The last column lists each known breach of rule 48 in
+that block and the lane that owns its fix. The rule does not wait for
+those fixes.
+
+The wallet rows are the wallet lane's classification, read at `dev`
+`16f05837e0`. The daemon rows were read at the same commit from the
+store's own table and cell catalogues and its schema documentation.
+
+## The wallet: `shekyl-engine-state`
+
+Six of these are files of their own: `wallet_ledger` (`.wallet`),
+`group_wallet_ledger`, `pscan_state` (`.wallet.pscan`),
+`pending_post_block` (`.wallet.pending`), `staking_outcomes` and
+`multisig_state`. The other eight are blocks inside them.
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `engine-state/wallet_ledger` | mixed | wallet | Its `ledger` block carries the stamp; the file as a whole has none | The solo wallet's `.wallet` file: a view (`ledger`), records (`bookkeeping`, `sync_state`, `staking`, `send_journal`) and a secret (`tx_meta`'s keys) in one file, so the view cannot be deleted without the records. Wallet lane |
+| `engine-state/ledger_block` | view | wallet | `tip`: height and block hash, with `reorg_blocks` as the rewind window. A rescan rebuilds it | `receive_attribution`'s `ManualMatch` and `Disputed` are a user's decision inside a view (no writer today); `fcmp_precomputed_path` has no writer; a caught-up ledger does not compare its tip hash with the daemon's (read, not tested). Wallet lane |
+| `engine-state/bookkeeping_block` | record | wallet | A payment request is the user's intent, made before any payment, so the chain cannot supply it. Lost: the requests are gone; a payment still arrives and shows as an ordinary receipt | The request's match fields are a view inside a record, unstamped; `primary_label` and `address_book` have no writer. Wallet lane |
+| `engine-state/tx_meta_block` | mixed | wallet | `tx_notes`: the user's text; lost, the notes are gone. `tx_keys`: lost, that transaction's outbound proof cannot be made | `tx_keys` is a secret kept in `.wallet` and not in the keys file; `scanned_pool_txs` has no writer. Wallet lane |
+| `engine-state/sync_state_block` | record | wallet | `restore_from_height` is the wallet's birthday, set at creation; lost, a scan from genesis costs time and no funds. `pending_tx_hashes` is what was submitted and not yet seen, written before broadcast | The birthday is also in the keys file; `pending_tx_hashes` repeats the send journal; `creation_anchor_hash` has no writer. Wallet lane |
+| `engine-state/staking_block` | mixed | wallet | `staking_enabled`, `p_slot`, `bonded_slots`: saved before a bond is signed, and adopted again from bond posts on a restore (`SIGNATURE_ALIGNMENT.md` SA-R-6). `stopped_slots`: the user's unstake. `persona_id_cache` is derived from the seed alone, so deleting it loses nothing | `bond_sightings` is a view with a height and no hash, kept by a rescan; `stopped_slots` holds a height the daemon claimed, with no hash; loss statements owed for the block and for `stopped_slots`. Wallet lane |
+| `engine-state/send_journal_block` | record | wallet | Recipients and amounts are hidden on chain, so the chain cannot supply them. Written before broadcast. Lost: the wallet still sees the spend, and not whom it paid nor the outbound proof's inputs | A row's `Confirmed`, `PresumedDead` and `OutOfView` are a view inside a record; `fee`, `tx_bytes`, `reference_height` and `lock_baseline` repeat chain facts once the transaction is mined. Wallet lane |
+| `engine-state/group_wallet_ledger` | mixed | wallet | As `wallet_ledger`, for a group wallet | The same one-file breach. No shipped binary opens a group wallet today. The lane that wires the group wallet into a binary |
+| `engine-state/group_ledger_block` | view | wallet | `tip`: height and block hash | It never rewinds: the type has no truncate or fork method. The lane that wires the group wallet into a binary |
+| `engine-state/multisig_state` | record | wallet | Reservations, approvals and seen seeds; the loss of each is stated in the type's documentation | `save_multisig_state` has no caller outside tests. The lane that wires the group wallet into a binary |
+| `engine-state/pscan_state` | mixed | wallet | Its `cursor` carries the stamp. A refused or missing file scans again from genesis | `retired_records` and `watch_floors` are the wallet's own events kept in a view's file; whether a scan from genesis makes them again is not shown, and the rebuild test holds neither. Wallet lane today, the staking service lane when the scan moves to the service |
+| `engine-state/pscan_cursor` | view | wallet | Height (the exclusive end) and frontier hash, checked block by block | On a hash mismatch the persona scan halts and does not rewind; its height convention is not the ledger's. Wallet lane today, the staking service lane when the scan moves |
+| `engine-state/pending_post_block` | record | wallet | Stake decisions and their signed bytes, saved before dispatch; the chain has them only after | Loss statement owed; heights the daemon claimed are saved with no hash; `slashed_exits` keeps a finding read from the daemon's bond record. Wallet lane |
+| `engine-state/staking_outcomes` | record | wallet | How each staking record ended, written before the save that removes the record. Lost: the wallet opens and stakes as if it held none |  |
+
+## The daemon: `shekyl-chain-store` tables
+
+The daemon is the owner of kind 1. Forty-three of its tables are the
+chain or an index its block connect derives from the chain. Four hold
+what peers sent and no block has yet settled.
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `chain-store/table/alt_block_bodies` | cache | daemon | The bodies of `alt_blocks`, written with them. Fetching it again: nothing local rebuilds it. A peer supplies the block when a later block on that branch arrives and sync asks for the missing parent. Until then the daemon also lacks the blocks a past reorg demoted, so a switch back to them waits on a peer |  |
+| `chain-store/table/alt_blocks` | cache | daemon | A competing block a peer sent, kept until it wins or ages out, and the blocks a reorg demoted. The store's own documentation says it is not chain state; fork choice checks it against the chain at each arrival. Fetching it again: nothing local rebuilds it. A peer supplies the block when a later block on that branch arrives and sync asks for the missing parent. Until then the daemon also lacks the blocks a past reorg demoted, so a switch back to them waits on a peer |  |
+| `chain-store/table/archival_block_draws` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_bond` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_budget` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_budget_accruing` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_bundle_body` | cache | daemon | The bytes of a queued bundle, and of the bundles recent blocks and alternative blocks name. Fetching it again: no peer sends it a second time, because a bundle is relayed only when first admitted. This daemon's block templates cannot carry it. It still lands if another producer that holds it puts it in a block, and this daemon then asks the sender for the body. If no block carries it inside its window, the block it answers for issues nothing |  |
+| `chain-store/table/archival_bundle_queue` | cache | daemon | A bundle a peer relayed, or this daemon's own producer filed, that passed the bundle rule against the tip and waits for a block. The store's own documentation says it is not chain state. Fetching it again: no peer sends it a second time, because a bundle is relayed only when first admitted. This daemon's block templates cannot carry it. It still lands if another producer that holds it puts it in a block, and this daemon then asks the sender for the body. If no block carries it inside its window, the block it answers for issues nothing |  |
+| `chain-store/table/archival_bundle_references` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_drawable_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_issued_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_issued_draw` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_r_market` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_release_journal` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_settlement` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_sigma_work` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_slash_applied` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_slash_log` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_support_block` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_support_issued` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_support_settlement` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/block_burn` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/block_heights` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/block_info` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/block_pow` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/blocks` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/curve_tree_layers` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/curve_tree_leaf_counts` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/curve_tree_leaves` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/curve_tree_meta` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/curve_tree_roots` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/leaf_to_output` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/output_amounts` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/output_to_leaf` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/output_txs` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/properties` | mixed | daemon | The table that holds the property cells. Each cell has its own row in the next section: two are folded from the chain and six are the store's own records | No breach: one program holds both kinds, and each cell is classified below. DRS lane |
+| `chain-store/table/rule_set_in_force` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/spent_keys` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/tx_indices` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/tx_outputs` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_archival_len` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_pqc_auth_hash` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_pqc_auths` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_prunable` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_prunable_hash` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/txs_pruned` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/undo_log` | chain | daemon | The chain, or an index the block connect derives from it | |
+
+## The daemon: `shekyl-chain-store` property cells
+
+The catalogue itself says which cells are chain state and which are the
+store's own (`engine_local`).
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `chain-store/cell/apply_policy` | record | daemon | Which archival applies a batch skipped; it only grows. Lost with the store | |
+| `chain-store/cell/archival_last_slash_epoch` | chain | daemon | Folded from the chain's blocks | |
+| `chain-store/cell/following_degraded` | record | daemon | A latch the daemon raises when it sees a heavier chain it refused; cleared only by a resync. Lost with the store | |
+| `chain-store/cell/rule_coverage_gaps` | record | daemon | Which rules were not evaluated when a block connected; it only grows. Lost with the store | |
+| `chain-store/cell/schema_version` | record | daemon | The store's own format version, sealed at creation. Lost with the store, which is then built again from the network | |
+| `chain-store/cell/settlement_epoch_blocks` | record | daemon | The epoch length this store was created with, checked at every open. Lost with the store | |
+| `chain-store/cell/total_burned` | chain | daemon | Folded from the chain's blocks | |
+| `chain-store/cell/undo_log_floor` | record | daemon | How far the undo log has been pruned. Lost with the store | |
+
+## The daemon: the peer address file
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `peerlist/address_file` | record | daemon | Which peers this node has met, written every thirty minutes and at stop. No other party is the authority for that. A file of another version is dropped whole. Lost: the node starts from the compiled seeds until its lists refill, which narrows who it first meets; a network with no compiled seeds starts with no peers |  |
+
+## Files no snapshot pins
+
+Listed by hand. The gate below does not find these: a file a program
+starts to keep, with no schema snapshot, gets no red until someone adds
+its row here.
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `file/wallet/keys` | secret | wallet | The sealed keys file: the seed and the network. It also holds the wallet's birthday hint | The birthday is a record kept in a second place (`engine-state/sync_state_block`). Wallet lane |
+| `file/wallet/curvetree` | view | wallet | The membership tree, built from public chain data, with the hash of each block it holds; reconciled by block hash and rebuilt when deleted. Its owned-output tables are a view under the wallet's keys |  |
+| `file/wallet/pstore` | cache | wallet | Shard bodies the staker keeps to serve, encrypted, each checked against the persona scan's seal when it is filled. The owner is the wallet today and the staking service once the store moves. Fetching it again: the store is made empty at open and each owed shard is filled from the wallet's daemon, or through the daemon from a holder over Tor when the daemon has discarded it. Until a shard is back the persona answers its draw with nothing, which is a miss. An epoch with too few passes is missed and earns no reward share, and a run of missed epochs is slashed |  |
+| `file/wallet/tor` | foreign | tor | Run by the wallet for the staker's serving; it moves to the staking service. Tor's data directory, kept across sessions: its guard state and vanguards. Beside it is one file of ours, the vanguard set. Lost: Tor chooses new guards and a new vanguard set. Secrets of ours: none. The persona's onion key is derived from the seed, held in memory and handed to Tor on its control connection with the flag that stops Tor returning it; our code writes it nowhere and configures no onion directory. No test holds that today; the one ruled under STS-Q7 will hold it for the service |  |
+| `file/wallet/rpc-client-key` | secret | wallet | The wallet side's channel key, one per network, shared by the CLI, the wallet server and the graphical wallet |  |
+| `file/daemon/network-marker` | record | daemon | Which network this data directory was created for. Lost: nothing on disk says which network the directory was made for |  |
+| `file/daemon/rpc-channel-key` | secret | daemon | The daemon's channel key; its public bundle is derived from it |  |
+| `file/daemon/rpc-console-key` | secret | daemon | The console's channel key, kept only where the daemon runs as a service |  |
+| `file/daemon/rpc-enrollments` | record | daemon | Which client keys are enrolled, with what grants, when and by whom, and a mark the console key's reset leaves for the next start to log. The chain holds none of it. Lost: every client enrols again. It also holds the console key's fingerprint, which the key file holds too; the daemon brings the two into agreement at every start. That is one fact in two places inside one program, which rule 48 as worded does not reach |  |
+| `file/daemon/rpc-service-record` | record | daemon | Where a local client finds the daemon's channel: the bound address and the public bundle. Written at every start and removed at a clean stop. Lost: nothing, the next start writes it again |  |
+| `file/daemon/tor` | foreign | tor | Run by the daemon. Tor runs in a new directory each start; kept across starts are the public directory cache and, for a persistent onion, Tor's guard state with one file of ours beside it, the vanguard set. Lost: Tor downloads the directory again and chooses new guards. Secrets of ours: none. The onion key is made in memory each start, or read from the operator's own key file, and handed to Tor on its control connection; our code writes it nowhere and configures no onion directory. No test holds that today |  |
+| `file/tunnel/key` | secret | tunnel | The tunnel's channel key |  |
+
+## Breaches that are not one block's
+
+| Breach | Lane |
+| --- | --- |
+| The ledger and the persona scan follow the daemon through two pieces of code. They share the block fetch, the block type and the bond-post watch; the tip read, the retry, the linkage check, the fork handling, the stamp type and the depth are each written twice. The curve tree's ingest has a third walk of its own | wallet lane, and the staking service lane when the persona scan moves to the service |
+| The persona scan halts on a block-hash mismatch and does not rewind, where rule 48 has a view rewind and scan again | wallet lane, then the staking service lane |
+| Three paths cross between the two views: the ledger's refresh reads the persona scan's file, the persona scan writes the ledger when it retires a slot, and the open heals the ledger's bonded slots from the persona scan's evidence | wallet lane, then the staking service lane |
+| A slot's life is spread over three files saved separately: `.wallet`, `.wallet.pscan` and `.wallet.pending` | wallet lane |
+| A reply about the chain does not carry the height and block hash it was read at. Of the reads the wallet and the persona scan make, one reply is stamped from the snapshot it was answered from; the others carry no hash, or a height alone, and where the wire does carry the hash the client drops it. Keeping the height read's hash also closes the caught-up ledger's breach in `engine-state/ledger_block`: a ledger at the tip compares that hash with its own stamp | DRS lane for the daemon's replies, wallet lane for keeping the stamp and using it |
+| Heights saved inside records with no block hash: the stop tip, plan and admission heights, a send's lock baseline, bond sightings | wallet lane |
+
+## The gate
+
+[`scripts/ci/check_fact_inventory.py`](../../scripts/ci/check_fact_inventory.py)
+reads the subjects from the schema snapshots of rule
+[`142-serialization-policy`](142-serialization-policy.mdc): each
+`.snap` under `rust/shekyl-engine-state/schemas/` and
+`rust/shekyl-peerlist/schemas/`, each table in the chain store's
+`tables.snap` and each cell in its `properties.snap`. It fails when a
+subject has no row here or two, when a row names a subject no snapshot
+holds, when a kind is not one this rule defines, when a record has no
+loss statement, when a cache does not say what fetching it again costs,
+when a foreign store does not say whether a secret of ours is in it, and
+when a `mixed` or `unclassified` row names no lane. It asserts its subject
+(rule 47): a missing snapshot directory, a catalogue whose stated count
+is not its row count, or a tree below its floor is a failure, not an
+empty pass. Its self-test plants each of those and requires the failure.
+
+A new persisted block therefore lands with its row, in the same change
+that adds its snapshot.
+
+## The tests that rebuild a view
+
+One for each program that holds a view today. Each deletes the view,
+starts again and compares whole state.
+
+| Program | View | Test |
+| --- | --- | --- |
+| wallet | the ledger | `the_ledger_view_rebuilds_from_the_chain` in `rust/shekyl-engine-core/src/engine/refresh/start_refresh_integration_tests.rs` |
+| wallet | the persona scan | `a_persona_scan_rebuilds_from_the_chain` in `rust/shekyl-engine-core/src/engine/pscan/task_tests.rs` |
+
+The ledger's view is deleted by the production rescan reset, because the
+view and the wallet's records share one file. The persona scan's is
+deleted as a file. The staking service will hold the persona scan; its
+test moves with the scan. The daemon holds no view.

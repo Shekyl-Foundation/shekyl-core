@@ -53,7 +53,7 @@ will enter or how long they will stay.
 | Reservation of 2% per epoch | **Sweep** zero and the historical 2% (`--reservation=baseline`). | Measure the change in participation separately from carry. The positive-margin test now reprices the whole population. |
 | 240 slots and 80 actors | **Production basis** from actual simulated closure counts and the pruning rule (ABS §13, S `free_entry::run`). | Use the two-epoch lower bound on the eligible prefix and report the upper bound. Entry determines population. The thin sample is a stress. |
 | Storage of 22 or 10, half rich | **Production bounds** from `MAX_HOLDINGS_SHARDS` and claim fit. [Zone §4](ZONE_DECISION_TABLE.md#4-the-three-holder-comparison) prices the actual basket in `free_entry/zone::capacity`. | Size the large comparison at claim capacity for the chosen schedule. The wire maximum alone does not imply a 12-epoch claim fits. ABS §13's maximum-size control remains distinct. |
-| Uniform depth, unit size and five reporting bands | **Production basis** from `SHARD_LENGTH` and closure history in the simulated purse (Rebase §6.4, ABS §13). | Sample actual shard identifiers at age-stratum midpoints. Placement within a class remains approximate. Report counts on the eligible prefix. |
+| Uniform depth, unit size and five reporting bands | **Production basis** from `SHARD_LENGTH` and closure history in the simulated purse (Rebase §6.4, ABS §13). | Price the midpoint basket. For Goal 6 draw every seat on the eligible prefix and report the actual counts in bands derived from the span of closure epochs. |
 | 80 wallets rotated over three capitals | **Sweep** separate small and large marginal markets, plus small entry at the large boundary (ABS §13). | Quote traffic, net and recovery conditionally for each. No weights for a population average. |
 | Six arrivals and three epochs of patience | **Sweep** population on each side of the last paying entrant (S `Market::bracket`, ABS §13). | The economic boundary replaces arrival and exit timing for the support calculation. It says nothing about churn. |
 | 96 epochs and two 24-epoch stability windows | **Sweep** the same boundary and its neighbours (S `Market::report`). | Preserve non-monotone and supply-censored results. The test concerns marginal affordability, with no stability threshold. |
@@ -229,8 +229,15 @@ now share the [Goal 6 fold](ECONOMICS_SIM_PRODUCTION_REBASE.md#546-goal-6-yearly
 It reads the ratified structural horizon, the existing schedules, the
 ESR-10 fee ceiling, the release window and the §5.37 adversaries.
 Market pricing uses zero carry and the existing portfolio, cost and seed
-sweeps. The minimum and margin are upper bounds under balanced placement.
-Neither budget target is set. No assessment result was generated here.
+sweeps. The balanced book bounds the global minimum and margin from above.
+[Yearly entry](ECONOMICS_SIM_PRODUCTION_REBASE.md#547-entry-on-the-yearly-free-entry-population)
+uses the same two-epoch eligible prefix, the existing five reporting
+bands over closure ages, and the claim-capacity search at the scheduled
+period. The `selection` class covers the production weight and gap, the
+two visibility controls and the one-idle-bond probe. The shortfall
+comparison follows the flat three-holder ruling. The `assessment`
+years 1, 10 and 30 and the first observed crossing select comparisons.
+No placement count feeds the purse. Neither budget target is set.
 
 ## December 19 inventory (historical)
 
