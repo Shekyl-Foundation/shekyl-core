@@ -40,14 +40,13 @@ use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, PeerlistEntry, ResponseTxpoolComplement, StemTransaction,
 };
 use shekyl_miner::{FoundBlocks, JobBoard};
-use shekyl_p2p_session::harness::PaceDriver;
 use shekyl_p2p_session::{
     AdvertisedTip, Asked, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals,
     Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RequestId,
     SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
+use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::{CloseKind, ConnectorId, DialEnd, Direction, Sockets};
 
 use super::chain::{own_hasher, Chain};
@@ -165,7 +164,7 @@ pub struct Node {
     recorder: Arc<Recorder>,
     /// Moves the clock to each paced cell's instant: a body of many cells
     /// leaves without the test stepping for it.
-    _pace: PaceDriver,
+    _pace: Box<dyn Send + Sync>,
     engine: EngineService<ManualClock>,
     running: Option<Running>,
     /// What this node claims to its peers, as the layer sends it; the
@@ -174,11 +173,21 @@ pub struct Node {
     next_ip: u8,
 }
 
+/// Starts what moves a node's hand clock to the instant each paced cell is
+/// due, and returns it to be held for the node's life. A session paces its
+/// cells on the engine's clock, and on a hand clock only a message's first
+/// cell would leave. The caller builds it from the session crate's rig
+/// (`shekyl_p2p_session::harness::PaceDriver`), which is test-only and so
+/// is not this library's to name.
+pub type Pace =
+    fn(SessionLayer<ManualClock>, ManualClock, OwnerHandle<ManualClock>) -> Box<dyn Send + Sync>;
+
 impl Node {
     /// Start a node over a fresh store under `rules`, holding the `before`
     /// steps first. `rng` is the sync owner's draw; `session_rng` is the
     /// session layer's, for its nonces and timed-sync jitter. They are two
-    /// sequences: the layer's is not the owner's. Call from inside a
+    /// sequences: the layer's is not the owner's. `pace` keeps the hand
+    /// clock at the send pace ([`Pace`]). Call from inside a
     /// multi-thread runtime.
     ///
     /// # Panics
@@ -191,12 +200,13 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
+        pace: Pace,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
     {
-        Self::start_seated(tag, rules, before, permits, rng, session_rng, None).await
+        Self::start_seated(tag, rules, before, permits, rng, session_rng, pace, None).await
     }
 
     /// [`Node::start`], with the tip follower's job seated: templates pay
@@ -205,6 +215,10 @@ impl Node {
     /// # Panics
     ///
     /// A part does not start.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a node's parts, each its own: none is another's default"
+    )]
     pub async fn start_mining<R, S>(
         tag: &str,
         rules: shekyl_chain_ingest::ChainRules,
@@ -212,15 +226,30 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
+        pace: Pace,
         keys: MinerKeys,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
     {
-        Self::start_seated(tag, rules, before, permits, rng, session_rng, Some(keys)).await
+        Self::start_seated(
+            tag,
+            rules,
+            before,
+            permits,
+            rng,
+            session_rng,
+            pace,
+            Some(keys),
+        )
+        .await
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a node's parts, each its own: none is another's default"
+    )]
     async fn start_seated<R, S>(
         tag: &str,
         rules: shekyl_chain_ingest::ChainRules,
@@ -228,6 +257,7 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
+        pace: Pace,
         keys: Option<MinerKeys>,
     ) -> Self
     where
@@ -360,7 +390,7 @@ impl Node {
         let running = span
             .in_scope(|| owner::spawn(parts))
             .expect("the owner row");
-        let pace = PaceDriver::start(
+        let pace = pace(
             layer.clone(),
             clock.clone(),
             timing

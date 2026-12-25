@@ -186,9 +186,9 @@ impl Session {
             .unwrap_or_else(DialEnd::local_close_after_channel)
     }
 
-    /// [`Self::close_end`]'s D12 cause: [`CloseKind::PeerClosed`] only when
+    /// [`Self::close_end`]'s D12 cause: [`shekyl_transport_layer::CloseKind::PeerClosed`] only when
     /// the connector saw end-of-file and stored that end, and
-    /// [`CloseKind::LocalClose`] when nothing was stored.
+    /// [`shekyl_transport_layer::CloseKind::LocalClose`] when nothing was stored.
     #[must_use]
     pub fn close_cause(&self) -> CloseCause {
         self.close_end().cause()

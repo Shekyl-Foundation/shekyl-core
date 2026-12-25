@@ -94,6 +94,7 @@ async fn a_fresh_node_behind_reads_no_view_then_behind_then_synced() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (kinds, watcher) = record(&node);
@@ -122,6 +123,7 @@ async fn a_node_at_the_tip_reads_no_view_then_synced_and_asks_nothing() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (kinds, watcher) = record(&node);
@@ -160,6 +162,7 @@ async fn a_liar_holds_the_opening_until_the_header_deadline_and_no_longer() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (count, work, top) = node.chain.tip().expect("a chain");
@@ -245,6 +248,7 @@ async fn during_the_opening_a_local_block_connects_and_is_not_relayed() {
         2,
         rng(),
         session_rng(),
+        support::pace,
         keys,
     )
     .await;
