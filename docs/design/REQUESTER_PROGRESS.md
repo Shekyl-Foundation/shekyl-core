@@ -423,21 +423,20 @@ after the end did not help. Keeping the stream open until the holder had
 read the byte saved every body, 10 of 10, over TCP and over the Unix
 socket.
 
-**What it bounds.** Nothing new. The wait for the last acknowledgements
-is the owed-acknowledgement clock of §3.4: 30 s for each, and 600 s for
-the whole response. A requester that withholds its last acknowledgement
-holds the slot for 30 s after the body is written, as one that stops
-reading does, and loses only its own tail.
+**What it bounds.** Nothing new. After the body is written, the slot is
+held by §3.4's one clock. An owed acknowledgement that does not arrive
+within 30 s ends the connection. An acknowledgement that arrives while
+another is still owed starts that clock again, and `WRITE_TIMEOUT`
+(600 s) still bounds the whole response. A requester that sends none of
+the acknowledgements still owed is cut when that clock runs out, as one
+that stops reading is. A requester that sends them and withholds the
+last starts the clock again with each one, as one that acknowledges
+just often enough does. Either loses only its own tail.
 
 **What it costs the holder.** The slot is held while the last steps
 travel to the requester and the acknowledgements travel back, instead of
 being freed when the last byte enters the kernel. With a 512 KiB window
 that is at most eight steps in flight.
-
-**It also keeps the holder's close clean.** The holder never closes with
-an acknowledgement unread, which is the other loss the record shows: a
-connection closed with unread bytes resets its far end, the service's
-Tor, which then drops what it had not yet put into a cell.
 
 ---
 
