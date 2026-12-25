@@ -26,6 +26,7 @@ use shekyl_wire::{
 use shekyl_crypto_pq::{
     kem::{HybridCiphertext, HYBRID_KEM_CT_LEN, ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN},
     key_image::KeyImage,
+    leaf_commitment::PQC_LEAF_POINT_LEN,
     output::{compute_output_key_image, scan_output_recover_with_ml_kem_dk},
 };
 use shekyl_curve_generators::biased_hash_to_point;
@@ -293,6 +294,12 @@ pub struct RecoveredWalletOutput {
     /// classification, not secret.
     #[zeroize(skip)]
     pub(crate) unspendable: Option<UnspendableReason>,
+    /// Whether a mismatched `0x07` entry differs from the wallet's own
+    /// derivation in its 32-byte record alone, its leaf point `CM` being
+    /// the derived one. `false` when the entry matches, is absent, or
+    /// publishes another point. Public classification, not secret.
+    #[zeroize(skip)]
+    pub(crate) leaf_record_alone_differs: bool,
 }
 
 impl Zeroize for RecoveredWalletOutput {
@@ -318,6 +325,16 @@ impl RecoveredWalletOutput {
     /// The scan-time received-but-unspendable verdict (`PL-D3` §6.2).
     pub fn unspendable(&self) -> Option<UnspendableReason> {
         self.unspendable
+    }
+    /// Whether the published `0x07` entry carries the leaf point this
+    /// wallet derives and a record it does not. The point is what a spend
+    /// signs for; the record is what `REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`
+    /// leaves outside the registered hash. [`Self::unspendable`] is
+    /// [`UnspendableReason::PqcLeafMismatch`] in that case and in the case
+    /// of another point alike, so a caller that treats the two differently
+    /// reads this beside it.
+    pub fn leaf_record_alone_differs(&self) -> bool {
+        self.leaf_record_alone_differs
     }
     pub fn ho(&self) -> &[u8; 32] {
         &self.ho
@@ -397,6 +414,7 @@ impl RecoveredWalletOutput {
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
             unspendable: None,
+            leaf_record_alone_differs: false,
         }
     }
 }
@@ -641,15 +659,21 @@ impl Receive for SoloReceive {
         // by its transaction, never selectable (rule 82). Constant-time
         // compare for the same reason as the ownership check above: the
         // derived entry is a function of secret scan material.
-        let unspendable = {
+        let (unspendable, leaf_record_alone_differs) = {
             let derived_entry = recovered.pqc_leaf.entry_bytes();
             match extra.pqc_leaf_entry(o) {
-                None => Some(UnspendableReason::PqcLeafEntryAbsent),
+                None => (Some(UnspendableReason::PqcLeafEntryAbsent), false),
                 Some(published) => {
                     if bool::from(published.ct_eq(&derived_entry)) {
-                        None
+                        (None, false)
                     } else {
-                        Some(UnspendableReason::PqcLeafMismatch)
+                        // The entry is `CM ‖ record`. Which half differs is
+                        // read in constant time too, for the same reason.
+                        let point_matches = bool::from(
+                            published[..PQC_LEAF_POINT_LEN]
+                                .ct_eq(&derived_entry[..PQC_LEAF_POINT_LEN]),
+                        );
+                        (Some(UnspendableReason::PqcLeafMismatch), point_matches)
                     }
                 }
             }
@@ -728,6 +752,7 @@ impl Receive for SoloReceive {
             amount_tag: amount_tag_on_chain,
             label_plaintext: recovered.label_plaintext,
             unspendable,
+            leaf_record_alone_differs,
         }))
     }
 }
@@ -1216,6 +1241,31 @@ impl Scanner {
         self.0
             .scan_with_cancel(block, is_cancelled)
             .map(ScanOutcome::from_tx_scan)
+    }
+
+    /// Scan one transaction for outputs belonging to this wallet.
+    ///
+    /// For a caller that already knows which transaction to read: the
+    /// wallet's exit-key scan reads a release it knows by its bond input,
+    /// and no other transaction (`STAKING_SERVICE.md` `STS-F18`).
+    /// `first_output_index` is the chain-wide index of the transaction's
+    /// first output. The work is at most [`MAX_OUTPUTS`] outputs: a
+    /// transaction with more is refused before any output is read, as in
+    /// a block scan.
+    pub fn scan_transaction(
+        &self,
+        first_output_index: u64,
+        tx_hash: TxHash,
+        tx: &Transaction,
+    ) -> Result<Vec<RecoveredWalletOutput>, ScanError> {
+        match self
+            .0
+            .scan_transaction_with_cancel(first_output_index, tx_hash, tx, &mut || false)?
+        {
+            TxScan::Completed(outputs) => Ok(outputs),
+            // The closure never cancels.
+            TxScan::Cancelled => Ok(Vec::new()),
+        }
     }
 }
 

@@ -115,6 +115,7 @@ pub(crate) mod ledger_ops {
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
             unspendable: None,
+            leaf_record_alone_differs: false,
         }
     }
 
@@ -521,6 +522,7 @@ mod ledger_proptest {
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
             unspendable: None,
+            leaf_record_alone_differs: false,
         }
     }
 
@@ -716,6 +718,7 @@ mod sync_bookkeeping {
             amount_tag: 0,
             label_plaintext: shekyl_crypto_pq::label::sentinel_plaintext(),
             unspendable: None,
+            leaf_record_alone_differs: false,
         }
     }
 
