@@ -579,8 +579,10 @@ fn holds_body(node: &Node, reference: &BundleRef) -> bool {
 /// B from a body it fetches: the 2016 and its 2017 between two real nodes
 /// (`SCS-P27`; the owner's `ask_bundle_bodies` and
 /// `bundle_bodies_answered`). A files the bundle while it has no session,
-/// so no 2015 goes out and B's queue and body store never hold it. The
-/// two are then linked, and A mines the job that names the bundle. The
+/// so no 2015 goes out. B then dials A, and A sends its own bundles again
+/// only on a session it dialed (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5), so
+/// B's queue and body store never hold it. A mines the job that names the
+/// bundle. The
 /// block reaches B as a 2008, references only. B's store does not answer
 /// the section, so B sends A one 2016; A serves it from its own store and
 /// replies with a 2017 under the request's id; B's owner matches the
@@ -630,13 +632,15 @@ async fn a_block_naming_a_bundle_the_receiver_lacks_is_connected_from_a_fetched_
         matches!(filed, BundleOffered::Queued { h: queued_h, .. } if queued_h == h),
         "A's queue admits its own bundle: {filed:?}"
     );
+    // B dials A: A holds an inbound session, on which nothing is sent
+    // again.
     let Link {
-        a_id,
-        b_id,
-        from_a,
-        from_b,
+        a_id: b_id,
+        b_id: a_id,
+        from_a: from_b,
+        from_b: from_a,
         ..
-    } = link(&mut a, &mut b).await;
+    } = link(&mut b, &mut a).await;
 
     let naming = SectionRoot::from_bytes(
         section_root(std::slice::from_ref(&reference)).expect("one reference is a section"),
