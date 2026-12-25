@@ -417,9 +417,8 @@ fn one_size(len: usize) {
 /// Every cell is [`SEND_CELL_LEN`] bytes: a one-cell message's, an
 /// opening cell's and a last cell's, at every edge.
 ///
-/// Red edit: in `Held::cut`, build a last cell's header for its own
-/// bytes (`for_body(flags, id, carried.len() + header bytes)`) and drop
-/// `out.resize(end, 0)`: the last cell is sent short.
+/// Red edit: in `Cutting::cut`, drop `out.resize(end, 0)`: the last cell
+/// is sent short.
 #[test]
 fn every_cell_is_one_size_at_the_edges() {
     assert_eq!(SEND_CELL_BODY, SEND_CELL_LEN - CELL_HEADER_LEN);
@@ -767,7 +766,7 @@ fn a_window_that_ends_a_message_is_filled_with_dummies() {
 /// its cells, paced traffic leaves at the instants it leaves at without
 /// them, and the backlog's age does not read the carried message.
 ///
-/// Red edit: in `Sender::carry`, `self.join(message, now)`: the carried
+/// Red edit: in `Sender::carry`, `self.join(message, place, now)`: the carried
 /// message then counts as backlog.
 #[test]
 fn a_window_does_not_move_the_pace() {
@@ -1043,7 +1042,7 @@ fn a_deadline_does_not_run_while_this_node_holds_the_bytes() {
 /// message's runs from its hand-over to the carrier.
 ///
 /// Red edit: in `Sender::push`, hold a waiting message with
-/// `self.hold(message, now)` and expire it with the rest.
+/// `self.hold(message, place, now)` and expire it with the rest.
 #[test]
 fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let mut sender = sender();

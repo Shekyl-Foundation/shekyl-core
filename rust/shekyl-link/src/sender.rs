@@ -425,6 +425,15 @@ struct Room {
 /// // No place is made but by a sender.
 /// let place = Place { class: todo!(), taken: todo!() };
 /// ```
+///
+/// A sender gives one:
+///
+/// ```
+/// # use std::time::Duration;
+/// # use shekyl_link::{Class, Place, Sender};
+/// # let mut sender = Sender::new(1, &[1], Duration::ZERO);
+/// let place: Place = sender.place(Class::new(0)).unwrap();
+/// ```
 #[derive(Debug)]
 pub struct Place {
     class: Class,
@@ -641,6 +650,18 @@ impl Sender {
     /// // A message is not handed over without a place.
     /// sender.push(Duration::ZERO, message, None);
     /// ```
+    ///
+    /// With a place, the same hand-over builds:
+    ///
+    /// ```
+    /// # use std::{sync::Arc, time::Duration};
+    /// # use shekyl_link::{Cap, Class, Command, Declared, MessageId, Outgoing, Sender};
+    /// # let mut sender = Sender::new(1, &[1], Duration::ZERO);
+    /// # let message = Outgoing::new(MessageId::new(1), false, Command::new(1), Arc::from([0u8].as_slice()))
+    /// #     .unwrap().under(Cap::new(Declared::new(1))).unwrap();
+    /// let place = sender.place(Class::new(0)).unwrap();
+    /// sender.push(Duration::ZERO, place, message, None);
+    /// ```
     pub fn push(&mut self, now: Duration, place: Place, message: Placed, after: Option<MessageId>) {
         match after.filter(|&id| self.holds(Name { id, reply: false })) {
             Some(after) => self.waiting.push(Waiting {
@@ -680,6 +701,16 @@ impl Sender {
     /// let first = room.poll(Duration::ZERO);
     /// // A cell is not asked for twice on one acknowledgement.
     /// let second = room.poll(Duration::ZERO);
+    /// ```
+    ///
+    /// Asked once, it builds:
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use shekyl_link::Sender;
+    /// # let mut sender = Sender::new(1, &[1], Duration::ZERO);
+    /// let room = sender.cell_taken();
+    /// let first = room.poll(Duration::ZERO);
     /// ```
     pub const fn cell_taken(&mut self) -> CellRoom<'_> {
         self.leaving_cell = None;

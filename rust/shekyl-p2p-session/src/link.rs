@@ -41,8 +41,8 @@ use std::time::Duration;
 
 use shekyl_capped_stream::{Lane, PushError, QueueRoom, SendHalf};
 use shekyl_levin::{
-    Command, PayloadCap, TipCaps, TipCommand, LEVIN_SIGNATURE, LINK_COMMANDS,
-    MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
+    Command, TipCaps, TipCommand, LEVIN_SIGNATURE, LINK_COMMANDS, MAX_UNFINISHED_MESSAGES,
+    REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
 };
 use shekyl_link::{
     Cap, Charge, Close, Entitlement, Event, Late, Message, MessageId, Name, Outgoing, Place,
@@ -474,6 +474,7 @@ impl LinkState {
     /// at the owner's bound.
     #[cfg(any(test, feature = "harness"))]
     pub(crate) fn send_bound(&self) -> u64 {
+        use shekyl_levin::PayloadCap;
         let started = self.caps.on_link().started_bound();
         let replies = Command::ALL.iter().map(|command| {
             let owed = LINK_COMMANDS.owed(command.link());
@@ -962,7 +963,10 @@ mod tests {
     /// No red edit: the pump cannot ask for a cell without the
     /// acknowledgement (`Sender::cell_taken` returns the one way to ask),
     /// so the fault this test was written for does not build. It stays as
-    /// the writer and the pump run against each other.
+    /// the writer and the pump run against each other. That the pump
+    /// acknowledges only when the lane has room is held by
+    /// `a_cell_taken_before_its_deadline_is_not_late_at_the_wake`: in
+    /// `LinkState::pump`, `loop` for `while send.fits(..)` turns it red.
     #[test]
     fn a_cell_the_writer_takes_mid_pump_is_acknowledged() {
         const PUMPS: u32 = 20_000;
