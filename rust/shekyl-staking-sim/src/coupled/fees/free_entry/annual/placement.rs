@@ -54,9 +54,9 @@ fn cohorts(y: &Snapshot) -> Result<Vec<Cohort>, String> {
     Ok(ages)
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Role {
+pub enum Role {
     Accessibility,
     ClaimCapacity,
     WireMaximumControl,
@@ -259,6 +259,7 @@ impl Cell {
 pub fn place_year<'a>(
     input: &MarketYear,
     readings: impl Iterator<Item = &'a Reading>,
+    selected: impl Fn(Role) -> bool,
 ) -> Result<PlacementYear, String> {
     input.validate()?;
     let y = &input.snapshot;
@@ -308,14 +309,18 @@ pub fn place_year<'a>(
             Reading::Priced(p) => p.size,
             Reading::Unavailable { size, .. } => *size,
         };
-        add(
-            if size == SMALL {
-                Role::Accessibility
-            } else {
-                Role::WireMaximumControl
-            },
-            reading,
-        )?;
+        let role = if size == SMALL {
+            Role::Accessibility
+        } else {
+            Role::WireMaximumControl
+        };
+        if selected(role) {
+            add(role, reading)?;
+        }
+    }
+    // Capacity has its own search. Avoid pricing it at all when excluded.
+    if !selected(Role::ClaimCapacity) {
+        return Ok(out);
     }
     if let Some(size) = zone::capacity(experiment(y, shards, SEEDS[0]), period, false) {
         let mut rows = Vec::new();
@@ -342,8 +347,20 @@ struct First {
 #[derive(Serialize)]
 pub struct Placement {
     basis: &'static str,
-    first_years: Vec<First>,
+    first_years: Option<Vec<First>>,
     years: Vec<PlacementYear>,
+}
+
+const BASIS: &str = "fresh_draw_each_year_market_only_exact_without_replacement";
+
+/// A gap in the sampled years precludes both a first crossing and
+/// comparisons triggered by that crossing. Milestone comparisons stay.
+pub fn sample(years: Vec<PlacementYear>) -> Placement {
+    Placement {
+        basis: BASIS,
+        first_years: None,
+        years,
+    }
 }
 
 pub fn history(inputs: &[&MarketYear], mut years: Vec<PlacementYear>) -> Result<Placement, String> {
@@ -392,8 +409,8 @@ pub fn history(inputs: &[&MarketYear], mut years: Vec<PlacementYear>) -> Result<
         }
     }
     Ok(Placement {
-        basis: "fresh_draw_each_year_market_only_exact_without_replacement",
-        first_years: firsts.into_values().collect(),
+        basis: BASIS,
+        first_years: Some(firsts.into_values().collect()),
         years,
     })
 }

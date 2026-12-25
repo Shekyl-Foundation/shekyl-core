@@ -6,6 +6,7 @@
 //! Goal 6, one named history at a time. This manual instrument fixes
 //! every annual purse before it starts the free-entry search.
 
+mod selection;
 use crate::chain_cursor::Traffic;
 use crate::economy::TemplateRule;
 use crate::engine::{ScenarioConfig, SimParams};
@@ -17,6 +18,7 @@ use crate::scenarios::{all_scenarios, BASELINE_STEADY_STATE, STUFFING_ATTACK_BLO
 use crate::stage2::{a1_year_aggs_probed, A1YearAgg, BlockSeen, FoldEdge, FoldProbe};
 use crate::step_response::{step_scenario, TRACE_AFTER};
 use crate::whole_economy::{adversaries, slow_adoption, Adversaries, Snapshot, HORIZON_YEARS};
+use selection::PlacementScope;
 use serde::Serialize;
 use shekyl_economics::params::TX_VOLUME_WINDOW;
 use std::collections::{BTreeMap, VecDeque};
@@ -25,12 +27,13 @@ use std::time::Instant;
 pub(crate) fn select(
     mut params: SimParams,
     args: &[String],
-) -> Result<(SimParams, ScenarioConfig), String> {
+) -> Result<(SimParams, ScenarioConfig, PlacementScope), String> {
     let mut name = None;
     for arg in args {
         match arg.as_str() {
             "--goal6" | "--control-steady-traffic" | "--control-flat-fee" => (),
             "--miner-net" => params.economy.template = TemplateRule::MinerNet,
+            _ if arg.starts_with("--placement") => continue,
             _ => {
                 let Some(value) = arg.strip_prefix("--scenario=") else {
                     return Err(format!("unexpected Goal 6 argument {arg}"));
@@ -48,7 +51,7 @@ pub(crate) fn select(
         .find(|s| s.name == name)
         .ok_or_else(|| format!("unknown Goal 6 scenario {name}"))?;
     scenario.sim_years = HORIZON_YEARS;
-    Ok((params, scenario))
+    Ok((params, scenario, PlacementScope::parse(args)?))
 }
 
 /// Annual budget inputs stay unset until the two derivations are ruled.
@@ -75,6 +78,8 @@ pub(crate) struct Report {
     incomplete_horizon: bool,
     stop: Option<Stop>,
     market_unavailable: Option<&'static str>,
+    #[serde(skip_serializing_if = "PlacementScope::full")]
+    placement_scope: PlacementScope,
     placement: Option<shekyl_staking_sim::placement::Placement>,
     years: Vec<Year>,
 }
@@ -264,6 +269,7 @@ pub(crate) fn run(
     params: &SimParams,
     scenario: &ScenarioConfig,
     targets: BudgetTargets,
+    scope: PlacementScope,
 ) -> Result<(Report, String), String> {
     let started = Instant::now();
     let mut report = fold(params, scenario, targets);
@@ -281,17 +287,9 @@ pub(crate) fn run(
     let pricing_time = pricing.elapsed();
     let placement = Instant::now();
     if report.market_unavailable.is_none() {
-        let markets: Vec<_> = report
-            .years
-            .iter()
-            .filter_map(|y| y.market.as_ref())
-            .collect();
-        let years = crate::parallel::map(&markets, |m| m.placement())
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?;
-        let inputs: Vec<_> = markets.iter().map(|m| &m.input).collect();
-        report.placement = Some(shekyl_staking_sim::placement::history(&inputs, years)?);
+        report.placement = scope.place(report.years.iter().filter_map(|y| y.market.as_ref()))?;
     }
+    report.placement_scope = scope;
     let timing = format!(
         "fold and yearly measures {:.3}s, market pricing {:.3}s, placement {:.3}s, through year {}",
         fold_time.as_secs_f64(),
@@ -370,6 +368,7 @@ fn fold(params: &SimParams, scenario: &ScenarioConfig, targets: BudgetTargets) -
         incomplete_horizon,
         stop: probe.stop,
         market_unavailable: flat.then_some("flat ordinary fee supplies no Standard persona quote"),
+        placement_scope: PlacementScope::default(),
         placement: None,
         years,
     }
@@ -384,14 +383,15 @@ mod tests {
     #[test]
     fn every_schedule_uses_the_horizon_and_only_the_requested_arm() {
         let base = SimParams::default();
-        let (default, schedule) = select(base.clone(), &["--goal6".into()]).unwrap();
+        let (default, schedule, scope) = select(base.clone(), &["--goal6".into()]).unwrap();
+        assert!(scope.full());
         assert_eq!(schedule.name, BASELINE_STEADY_STATE);
         assert_eq!(default.economy.template, TemplateRule::Gross);
         for name in crate::esr10::every_scenario(&base).into_iter().chain([
             crate::whole_economy::SLOW_ADOPTION.into(),
             crate::step_response::STEP.into(),
         ]) {
-            let (net, s) = select(
+            let (net, s, _) = select(
                 base.clone(),
                 &[
                     "--goal6".into(),
@@ -415,7 +415,7 @@ mod tests {
     fn recovery_covers_both_directions_and_the_intra_year_padding_edge() {
         let params = SimParams::default();
         let edges = |name| {
-            let (_, scenario) = select(params.clone(), &[format!("--scenario={name}")]).unwrap();
+            let (_, scenario, _) = select(params.clone(), &[format!("--scenario={name}")]).unwrap();
             Probe::new(&params, &scenario).edges
         };
         assert_eq!(edges(BOOM_BUST_CYCLE).len() as u64, HORIZON_YEARS - 1);
