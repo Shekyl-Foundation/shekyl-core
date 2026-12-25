@@ -235,6 +235,7 @@ mod tests {
         wallet.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: shekyl_engine_state::KeySet::Principal,
                 dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
                 reference_height: shekyl_types::BlockHeight::from_raw(20),
                 fee: 5,
@@ -313,6 +314,7 @@ mod tests {
                 guard.ledger.send_journal.rows.insert(
                     confirmed,
                     SendRecord {
+                        signer: shekyl_engine_state::KeySet::Principal,
                         dispatched_at_height: shekyl_types::BlockHeight::from_raw(20),
                         reference_height: shekyl_types::BlockHeight::from_raw(20),
                         fee: 5,

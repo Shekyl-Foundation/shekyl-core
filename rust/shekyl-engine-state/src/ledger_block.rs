@@ -235,6 +235,32 @@ pub struct LedgerBlock {
     pub reorg_blocks: ReorgBlocks,
 }
 
+/// One of the wallet's key sets.
+///
+/// Named by what the keys are for, so that an operation which today
+/// serves one set can serve another without a second operation. It holds
+/// no key: it says which list of [`LedgerBlock`] an output is in
+/// ([`LedgerBlock::outputs_of`]) and which keys sign for it.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    postcard_schema::Schema,
+)]
+pub enum KeySet {
+    /// The wallet's own keys: the address the user gives out.
+    Principal,
+    /// The exit keys of one staking slot.
+    ExitSlot(u32),
+}
+
 /// One output a release paid to a slot's exit keys
 /// (`REGISTERED_EXIT_OUTPUTS.md`; `STAKING_SERVICE.md` §7).
 ///
@@ -404,12 +430,31 @@ impl LedgerBlock {
         &self.transfers
     }
 
-    /// Number of tracked transfers.
     /// The outputs releases paid to this wallet's exit keys.
     pub fn exit_transfers(&self) -> &[ExitTransfer] {
         &self.exit_transfers
     }
 
+    /// The outputs `key_set` owns: the one place a key set is turned into
+    /// a list. An output is in exactly one of them, so a reader that names
+    /// its key set never finds another set's output.
+    pub fn outputs_of(&self, key_set: KeySet) -> impl Iterator<Item = &TransferDetails> + '_ {
+        let (own, exit) = match key_set {
+            KeySet::Principal => (Some(self.transfers.iter()), None),
+            KeySet::ExitSlot(slot) => (
+                None,
+                Some(
+                    self.exit_transfers
+                        .iter()
+                        .filter(move |held| held.slot == slot)
+                        .map(|held| &held.details),
+                ),
+            ),
+        };
+        own.into_iter().flatten().chain(exit.into_iter().flatten())
+    }
+
+    /// Number of tracked transfers.
     pub fn transfer_count(&self) -> usize {
         self.transfers.len()
     }

@@ -275,7 +275,7 @@ impl Engine<SoloSigner> {
         // The exit keys of every slot the release watch covers go in with
         // it. They are derived here, where the seed's borrow already is,
         // and never sent in a message (`key_set`).
-        let exit_keys = crate::engine::key_set::ExitKeySets::derive(
+        let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(
             master_seed,
             network,
             ledger.staking.persona_id_cache.keys().copied(),

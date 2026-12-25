@@ -44,6 +44,7 @@ use shekyl_address::MultisigAddressPayload;
 use shekyl_types::{BlockCount, BlockHeight};
 
 use crate::group_payee::{GroupFingerprint, StoredGroupAddress};
+use crate::ledger_block::KeySet;
 use crate::pending_post_block::end_date;
 
 #[path = "send_state.rs"]
@@ -97,7 +98,13 @@ pub use send_state::{AbandonEdge, SendState, WatchOrigin};
 /// it left when a later scan sees them. Discriminant 5 is unchanged; the
 /// origin byte follows it. Strict-equality gating, pre-genesis, no
 /// migration: a version-8 wallet is restored from its seed.
-pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 10;
+/// Version `11` (2026-12-25): [`SendRecord::signer`] — the key set the
+/// send's inputs are owned under, so every later read of those inputs
+/// goes to that set's list and to no other
+/// ([`LedgerBlock::outputs_of`](crate::LedgerBlock::outputs_of)).
+/// Strict-equality gating, pre-genesis, no migration: a version-10 wallet
+/// is restored from its seed.
+pub const SEND_JOURNAL_BLOCK_VERSION: u32 = 11;
 
 /// The wallet's own outputs that must not be spent again yet, keyed by
 /// `global_output_index`: for each, a transaction spending it is already
@@ -275,6 +282,17 @@ pub struct SendInputRef {
     pub amount: u64,
 }
 
+/// The inputs a send spends, with the key set that owns them: what a
+/// dispatch hands the journal. One transaction's inputs have one owner, so
+/// the two travel together and no writer takes one without the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentInputs {
+    /// The key set the inputs are owned under ([`SendRecord::signer`]).
+    pub signer: KeySet,
+    /// The inputs, in transaction order ([`SendRecord::inputs`]).
+    pub refs: Vec<SendInputRef>,
+}
+
 /// One recorded send, keyed by canonical txid in
 /// [`SendJournalBlock::rows`].
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
@@ -300,6 +318,10 @@ pub struct SendRecord {
     /// The dispatched input set — carried across a rescan wipe so the
     /// F14 locks re-derive (SJ-DQ-4 inversion).
     pub inputs: Vec<SendInputRef>,
+    /// The key set [`Self::inputs`] are owned under: the wallet's own for
+    /// a payment, one slot's exit keys for that slot's drain. One
+    /// transaction has one.
+    pub signer: KeySet,
     /// F14 lock baseline: `Some(height)` once an accepting verdict
     /// placed the lock (fresh accept → wallet height at accept;
     /// `AlreadyInChain` → the daemon-claimed height, F40 §2.5(a));
@@ -596,7 +618,7 @@ impl SendJournalBlock {
         heights: DispatchHeights,
         fee: u64,
         recipients: Vec<JournalRecipient>,
-        inputs: Vec<SendInputRef>,
+        inputs: SentInputs,
         tx_bytes: Vec<u8>,
     ) {
         let recipients = recipients
@@ -625,9 +647,13 @@ impl SendJournalBlock {
         heights: DispatchHeights,
         fee: u64,
         recipients: Vec<SendRecipient>,
-        inputs: Vec<SendInputRef>,
+        inputs: SentInputs,
         tx_bytes: Vec<u8>,
     ) {
+        let SentInputs {
+            signer,
+            refs: inputs,
+        } = inputs;
         let sent =
             sum_recipient_amounts(&recipients).expect("recipient amounts sum without overflow");
         let input_total = inputs
@@ -648,6 +674,7 @@ impl SendJournalBlock {
                 recipients,
                 change_amount,
                 inputs,
+                signer,
                 lock_baseline: None,
                 state: SendState::Dispatched,
                 tx_bytes: Some(tx_bytes),

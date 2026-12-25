@@ -205,6 +205,8 @@ where
     TS: TransactionSubmitter,
 {
     async fn build(&self, request: TxRequest) -> Result<PendingTx, SendError> {
+        // A payment spends the wallet's own outputs.
+        let source = shekyl_engine_state::KeySet::Principal;
         // Refusals that need the wallet's network but no daemon and no
         // permit run first. An empty list, an address that cannot be
         // paid, or an unechoable rid is a malformed request
@@ -319,7 +321,7 @@ where
             .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
         let view = self
             .ledger
-            .spend_view(tree_gate.clone())
+            .spend_view(source, tree_gate.clone())
             .await
             .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
             .ok_or_else(|| fail_build_after_attempted(self.sink.as_ref(), SendError::NotSynced))?;
@@ -377,7 +379,7 @@ where
         // its path. A refusal drops the cleanup, which releases the locks.
         let assemble_inputs = self
             .ledger
-            .hold_inputs(picks.clone(), horizon, tree_gate, meta.tip_hash)
+            .hold_inputs(source, picks.clone(), horizon, tree_gate, meta.tip_hash)
             .await
             .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
             .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
@@ -449,13 +451,19 @@ where
         // refused, not mis-signed; the paths never enter the question.
         let spend_inputs = self
             .ledger
-            .spend_inputs(assemble_inputs)
+            .spend_inputs(source, assemble_inputs)
             .await
             .map_err(|stopped| fail_build_after_attempted(self.sink.as_ref(), stopped.into()))?
             .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
-        let tx_to_sign =
-            assemble_tx_to_sign(self.network, &request, spend_inputs, &paths, fee_directive)
-                .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
+        let tx_to_sign = assemble_tx_to_sign(
+            self.network,
+            &request,
+            source,
+            spend_inputs,
+            &paths,
+            fee_directive,
+        )
+        .map_err(|err| fail_build_after_attempted(self.sink.as_ref(), err))?;
         let signed = self
             .signer
             .sign_transfer(TransferSigningContext::from_tx(tx_to_sign))
@@ -572,6 +580,7 @@ where
                 .expect("empty fingerprint is constructible"),
                 tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
                 inputs: Vec::new(),
+                source: shekyl_engine_state::KeySet::Principal,
             },
         );
     }

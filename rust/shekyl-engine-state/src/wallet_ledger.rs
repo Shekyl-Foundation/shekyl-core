@@ -57,8 +57,8 @@ use crate::{
     error::WalletLedgerError,
     ledger_block::LedgerBlock,
     send_journal_block::{
-        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendInputRef,
-        SendJournalBlock, SendRecord, SendState, WatchOrigin,
+        AbandonEdge, DispatchHeights, JournalRecipient, SendEndRule, SendJournalBlock, SendRecord,
+        SendState, SentInputs, WatchOrigin,
     },
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
@@ -492,7 +492,7 @@ impl WalletLedger {
         heights: DispatchHeights,
         fee: u64,
         recipients: Vec<JournalRecipient>,
-        inputs: Vec<SendInputRef>,
+        inputs: SentInputs,
         tx_bytes: Vec<u8>,
     ) {
         self.send_journal
@@ -1376,6 +1376,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -1415,6 +1416,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -1796,6 +1798,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -1879,7 +1882,10 @@ mod tests {
             },
             0,
             Vec::new(),
-            Vec::new(),
+            crate::SentInputs {
+                signer: crate::KeySet::Principal,
+                refs: Vec::new(),
+            },
             vec![0xAA],
         );
         assert!(w.send_journal.rows.contains_key(&txid));
@@ -1920,10 +1926,13 @@ mod tests {
                 amount: 1,
                 rid: None,
             }],
-            vec![SendInputRef {
-                gindex: 300,
-                amount: 10,
-            }],
+            crate::SentInputs {
+                signer: crate::KeySet::Principal,
+                refs: vec![SendInputRef {
+                    gindex: 300,
+                    amount: 10,
+                }],
+            },
             vec![0xAA],
         );
         assert!(
@@ -1982,6 +1991,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2048,6 +2058,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2113,6 +2124,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2162,6 +2174,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -2223,6 +2236,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(20),
                     reference_height: BlockHeight::from_raw(20),
                     fee: 5,
@@ -2290,6 +2304,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2338,6 +2353,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2400,6 +2416,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(15),
                 reference_height: BlockHeight::from_raw(15),
                 fee: 5,
@@ -2450,6 +2467,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(10),
                 reference_height: BlockHeight::from_raw(10),
                 fee: 5,
@@ -2503,6 +2521,7 @@ mod tests {
             w.send_journal.rows.insert(
                 txid,
                 SendRecord {
+                    signer: crate::KeySet::Principal,
                     dispatched_at_height: BlockHeight::from_raw(10),
                     reference_height: BlockHeight::from_raw(10),
                     fee: 5,
@@ -2555,6 +2574,7 @@ mod tests {
         w.send_journal.rows.insert(
             sibling,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(10),
                 reference_height: BlockHeight::from_raw(10),
                 fee: 5,
@@ -2641,6 +2661,7 @@ mod tests {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(reference),
                 reference_height: BlockHeight::from_raw(reference),
                 fee: 5,

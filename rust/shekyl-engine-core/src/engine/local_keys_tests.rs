@@ -1401,7 +1401,7 @@ async fn sign_transaction_rejects_empty_inputs() {
             fee_no_change: 0,
             fee_with_change: Some(0),
         },
-        signer: crate::engine::key_set::KeySet::Principal,
+        signer: crate::engine::key_actor::key_set::KeySet::Principal,
     };
     let err = keys
         .sign_transaction(tx)

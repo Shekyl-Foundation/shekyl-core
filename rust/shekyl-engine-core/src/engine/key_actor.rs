@@ -71,10 +71,8 @@ use kameo::message::{Context, Message};
 
 use shekyl_crypto_pq::handle::OutputHandle;
 
+pub(crate) mod key_set;
 use super::error::{KeyEngineError, KeyOwnerStopped};
-use super::key_set::{
-    recognize_exit_outputs, ExitKeySets, KeySet, OutputCandidates, RecognizedOutput,
-};
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
 use super::sign_bridge;
@@ -83,6 +81,7 @@ use super::traits::key::MAX_OUTPUT_POSITIONS;
 use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputPositions, TxSignatures, TxToSign,
 };
+use key_set::{ExitKeySets, KeySet, OutputCandidates, RecognizeOutputs, RecognizedOutput};
 
 // ---------------------------------------------------------------------------
 // Actor
@@ -192,39 +191,6 @@ impl Message<SignTransaction> for KeyActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         sign_bridge::sign_tx(&self.local, &self.exit, &msg.tx)
-    }
-}
-
-/// Actor message for the outputs of one transaction that a key set owns
-/// ([`KeyEngineHandle::recognize_outputs`]).
-///
-/// The candidates are public chain data, at most
-/// [`MAX_OUTPUT_CANDIDATES`](super::key_set::MAX_OUTPUT_CANDIDATES) outputs
-/// by their type, and the reply is the rows the ledger keeps for the
-/// outputs found. No view or spend secret crosses the mailbox.
-///
-/// It serves [`KeySet::ExitSlot`]: the wallet's exit-key scan offers a
-/// release it knows by its bond input, and nothing else
-/// (`STAKING_SERVICE.md` `STS-F18`). [`KeySet::Principal`] is refused with
-/// [`KeyEngineError::KeySetNotServed`]; the ledger's scan finds the
-/// wallet's own outputs.
-pub(crate) struct RecognizeOutputs {
-    pub(crate) key_set: KeySet,
-    pub(crate) candidates: OutputCandidates,
-}
-
-impl Message<RecognizeOutputs> for KeyActor {
-    type Reply = Result<Vec<RecognizedOutput>, KeyEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: RecognizeOutputs,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        match msg.key_set {
-            KeySet::Principal => Err(KeyEngineError::KeySetNotServed),
-            KeySet::ExitSlot(slot) => recognize_exit_outputs(self.exit.of(slot)?, &msg.candidates),
-        }
     }
 }
 
@@ -740,7 +706,7 @@ mod tests {
 
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let answered = handle
             .output_handles(one_batch(&asked))
@@ -769,7 +735,7 @@ mod tests {
         ];
         let mine = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         )
         .output_handles(one_batch(&asked))
         .await
@@ -779,7 +745,7 @@ mod tests {
 
         let strangers = KeyEngineHandle::spawn(
             checked(make_blob(STRANGER_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         )
         .output_handles(one_batch(&asked))
         .await
@@ -830,7 +796,7 @@ mod tests {
         const ROUNDS: usize = 200;
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let asked = positions(MAX_OUTPUT_POSITIONS);
         let mut micros = Vec::with_capacity(ROUNDS);
@@ -878,7 +844,7 @@ mod tests {
     async fn account_public_address_resolves_after_stop() {
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let oracle = LocalKeys::from_test_seed(TEST_SEED);
         let oracle_addr = oracle.account_public_address().clone();
@@ -919,7 +885,7 @@ mod tests {
                 fee_no_change: 0,
                 fee_with_change: Some(0),
             },
-            signer: crate::engine::key_set::KeySet::Principal,
+            signer: crate::engine::key_actor::key_set::KeySet::Principal,
         }
     }
 
@@ -994,7 +960,7 @@ mod tests {
         PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
 
         let reply = handle
@@ -1022,7 +988,7 @@ mod tests {
     async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let asked = positions(3);
 
@@ -1066,7 +1032,7 @@ mod tests {
     async fn sign_transaction_live_rejects_empty_inputs() {
         let handle = KeyEngineHandle::spawn(
             checked(make_blob(TEST_SEED)),
-            crate::engine::key_set::ExitKeySets::none(),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let err = handle
             .sign_transaction(dummy_tx_to_sign())
@@ -1107,8 +1073,10 @@ mod tests {
             ml_kem_ct: input.ciphertext.ml_kem.clone(),
         };
 
-        let handle =
-            KeyEngineHandle::spawn(checked(blob), crate::engine::key_set::ExitKeySets::none());
+        let handle = KeyEngineHandle::spawn(
+            checked(blob),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
+        );
         let proof = handle
             .generate_inbound_proof(InboundProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,
@@ -1154,8 +1122,10 @@ mod tests {
             enc_amount: input.enc_amount,
         };
 
-        let handle =
-            KeyEngineHandle::spawn(checked(blob), crate::engine::key_set::ExitKeySets::none());
+        let handle = KeyEngineHandle::spawn(
+            checked(blob),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
+        );
         let proof = handle
             .generate_reserve_proof(ReserveProofRequest {
                 network_id: shekyl_network::HARNESS_NETWORK_ID,

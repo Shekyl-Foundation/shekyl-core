@@ -89,7 +89,7 @@ use crate::{
     },
     engine::{
         error::KeyEngineError,
-        key_set::KeySet,
+        key_actor::key_set::KeySet,
         ledger_owner::{LedgerHandle, LedgerStopped, MergeSeal},
         local_ledger::LedgerState,
         traits::{

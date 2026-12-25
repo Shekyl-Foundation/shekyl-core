@@ -175,7 +175,7 @@ use super::traits::daemon::DaemonEngine;
 use super::traits::refresh::RefreshEngine;
 use super::view_material::ViewMaterial;
 use crate::engine::bond_watch::{release_slots_in, sightings_in};
-use crate::engine::key_set::OutputCandidates;
+use crate::engine::key_actor::key_set::OutputCandidates;
 use crate::scan::ExitReleaseObserved;
 use crate::scan::{
     BondSightingObserved, DetectedTransfer, KeyImageObserved, OwnedTxLeaves, ReorgRewind,

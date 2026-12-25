@@ -196,6 +196,9 @@ pub(super) struct BuiltPendingMeta {
     pub(super) tip_hash: BlockHash,
     /// Output locks are held from assembly until `consumer_held` commit.
     pub(super) reservation_id: ReservationId,
+    /// The key set the selected inputs are owned under
+    /// ([`SpendView::source`]).
+    pub(super) source: shekyl_engine_state::KeySet,
 }
 
 /// The output of the synchronous selection phase (CT-5c): the reserved inputs
@@ -574,6 +577,7 @@ where
                 synced,
                 tip_hash,
                 reservation_id,
+                source: view.source,
             },
             funds,
         })
@@ -625,7 +629,7 @@ where
         let SignedTransfer { tx_bytes, tx_key } = signed;
         let fail = |err: SendError| fail_build_after_attempted(self.sink.as_ref(), err);
         self.ledger
-            .inputs_unspent(inputs.iter().map(|held| held.input).collect())
+            .inputs_unspent(meta.source, inputs.iter().map(|held| held.input).collect())
             .await
             .map_err(|stopped| fail(stopped.into()))?
             .map_err(fail)?;
@@ -681,6 +685,7 @@ where
                 fingerprint,
                 tx_key,
                 inputs,
+                source: meta.source,
             },
         );
         drop(state);
@@ -764,7 +769,7 @@ where
             // captured at lock₀: a concurrent re-anchor can advance it while the
             // prover runs, so it is re-read authoritatively at lock₂ (§4 F-G) to
             // keep content_gen monotonic.
-            let (request, held_inputs) = {
+            let (request, held_inputs, source) = {
                 let state = self.state.lock().map_err(|_| {
                     ReanchorError::Failed(SendError::BuildInvariant {
                         reason: "pending-tx state lock poisoned",
@@ -777,7 +782,7 @@ where
                 ))?;
                 // Reprove keeps the same inputs, in the same order: the ones
                 // the entry was built and signed over.
-                (held.request.clone(), held.inputs.clone())
+                (held.request.clone(), held.inputs.clone(), held.source)
             };
             let stopped = |stopped: LedgerStopped| ReanchorError::Failed(stopped.into());
 
@@ -928,13 +933,19 @@ where
             // never mis-signed.
             let spend_inputs = self
                 .ledger
-                .spend_inputs(assemble_inputs)
+                .spend_inputs(source, assemble_inputs)
                 .await
                 .map_err(stopped)?
                 .map_err(ReanchorError::Failed)?;
-            let tx_to_sign =
-                assemble_tx_to_sign(self.network, &request, spend_inputs, &paths, fee_directive)
-                    .map_err(ReanchorError::Failed)?;
+            let tx_to_sign = assemble_tx_to_sign(
+                self.network,
+                &request,
+                source,
+                spend_inputs,
+                &paths,
+                fee_directive,
+            )
+            .map_err(ReanchorError::Failed)?;
             let signed = self
                 .signer
                 .sign_transfer(TransferSigningContext::from_tx(tx_to_sign))
@@ -1219,6 +1230,7 @@ where
                 fee: wire_fee(&held.tx_bytes),
                 tx_bytes: held.tx_bytes.clone(),
                 inputs,
+                signer: held.source,
                 retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
                 recipients: held.request.journal_recipients(),
                 reference_height: held.reference.height,

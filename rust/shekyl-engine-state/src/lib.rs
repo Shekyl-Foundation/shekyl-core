@@ -73,7 +73,7 @@ pub use group_ledger::{
 };
 pub use group_payee::{GroupFingerprint, StoredGroupAddress};
 pub use ledger_block::{
-    BlockchainTip, ExitTransfer, LedgerBlock, ReorgBlocks, LEDGER_BLOCK_VERSION,
+    BlockchainTip, ExitTransfer, KeySet, LedgerBlock, ReorgBlocks, LEDGER_BLOCK_VERSION,
 };
 pub use ledger_indexes::LedgerIndexes;
 pub use local_label::{LocalLabel, SecretStr};
@@ -98,7 +98,7 @@ pub use safety_constants::{
 pub use send_journal_block::{
     AbandonEdge, DispatchHeights, InFlightSpendLocks, JournalPayee, JournalRecipient,
     SendDestination, SendEndRule, SendInputRef, SendJournalBlock, SendRecipient, SendRecord,
-    SendState, WatchOrigin, SEND_JOURNAL_BLOCK_VERSION,
+    SendState, SentInputs, WatchOrigin, SEND_JOURNAL_BLOCK_VERSION,
 };
 pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};

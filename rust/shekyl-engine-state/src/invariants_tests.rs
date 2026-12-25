@@ -187,6 +187,7 @@ fn tx_key_referenced_by_abandoned_journal_row_is_accepted() {
         StakingBlock::empty(),
     );
     let row = |state| SendRecord {
+        signer: crate::KeySet::Principal,
         dispatched_at_height: BlockHeight::from_raw(20),
         reference_height: BlockHeight::from_raw(20),
         fee: 5,
@@ -309,6 +310,7 @@ fn tx_key_referenced_by_dispatched_journal_row_is_accepted() {
         w.send_journal.rows.insert(
             txid,
             SendRecord {
+                signer: crate::KeySet::Principal,
                 dispatched_at_height: BlockHeight::from_raw(20),
                 reference_height: BlockHeight::from_raw(20),
                 fee: 5,
@@ -557,10 +559,13 @@ fn paying_a_group(fingerprint: crate::GroupFingerprint) -> WalletLedger {
             amount: 2,
             rid: None,
         }],
-        vec![crate::SendInputRef {
-            gindex: 9,
-            amount: 3,
-        }],
+        crate::SentInputs {
+            signer: crate::KeySet::Principal,
+            refs: vec![crate::SendInputRef {
+                gindex: 9,
+                amount: 3,
+            }],
+        },
         vec![0xAB],
     );
     w

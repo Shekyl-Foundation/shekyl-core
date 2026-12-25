@@ -9,11 +9,11 @@
 //! set of exit keys for each staking slot (`STAKING_SERVICE.md` §7). A
 //! release pays a slot's exit keys, and only those keys recognise and
 //! spend what it paid. Two operations of the key owner
-//! ([`KeyActor`](super::key_actor::KeyActor)) therefore take a [`KeySet`]:
+//! ([`KeyActor`](super::KeyActor)) therefore take a [`KeySet`]:
 //!
 //! - recognising a transaction's outputs
-//!   ([`RecognizeOutputs`](super::key_actor::RecognizeOutputs)), and
-//! - signing a spend ([`TxToSign::signer`](super::traits::key::TxToSign)).
+//!   ([`RecognizeOutputs`]), and
+//! - signing a spend ([`TxToSign::signer`](super::super::traits::key::TxToSign)).
 //!
 //! # Where the exit keys come from
 //!
@@ -33,6 +33,8 @@
 
 use std::collections::BTreeMap;
 
+use kameo::message::{Context, Message};
+
 use curve25519_dalek::{edwards::CompressedEdwardsY, Scalar};
 use shekyl_address::Network;
 use shekyl_crypto_pq::{
@@ -47,21 +49,10 @@ use shekyl_types::{BlockHeight, TxHash};
 use shekyl_wire::transaction::Transaction;
 use zeroize::Zeroizing;
 
-use super::error::KeyEngineError;
+use super::super::error::KeyEngineError;
+use super::KeyActor;
 
-/// One of the wallet's key sets.
-///
-/// Named by what the keys are for, so that an operation which today
-/// serves one set can serve another without a second operation
-/// (ownership package 3 gives the wallet's own scan and the persona scan
-/// [`RecognizeOutputs`](super::key_actor::RecognizeOutputs)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum KeySet {
-    /// The wallet's own keys: the address the user gives out.
-    Principal,
-    /// The exit keys of one staking slot.
-    ExitSlot(u32),
-}
+pub(crate) use shekyl_engine_state::KeySet;
 
 /// The exit keys the key owner holds, by slot.
 ///
@@ -108,7 +99,7 @@ impl ExitKeySets {
 /// transaction's, which the wire bounds.
 ///
 /// The cost of one full batch on the floor device is stated on
-/// [`RecognizeOutputs`](super::key_actor::RecognizeOutputs).
+/// [`RecognizeOutputs`].
 pub(crate) const MAX_OUTPUT_CANDIDATES: usize = shekyl_wire::transaction::MAX_OUTPUTS;
 
 /// One transaction whose outputs the key owner is asked to recognise: at
@@ -255,4 +246,37 @@ pub(crate) fn recognize_exit_outputs(
             }
         })
         .collect())
+}
+
+/// Actor message for the outputs of one transaction that a key set owns
+/// ([`KeyEngineHandle::recognize_outputs`](super::KeyEngineHandle::recognize_outputs)).
+///
+/// The candidates are public chain data, at most
+/// [`MAX_OUTPUT_CANDIDATES`](MAX_OUTPUT_CANDIDATES) outputs
+/// by their type, and the reply is the rows the ledger keeps for the
+/// outputs found. No view or spend secret crosses the mailbox.
+///
+/// It serves [`KeySet::ExitSlot`]: the wallet's exit-key scan offers a
+/// release it knows by its bond input, and nothing else
+/// (`STAKING_SERVICE.md` `STS-F18`). [`KeySet::Principal`] is refused with
+/// [`KeyEngineError::KeySetNotServed`]; the ledger's scan finds the
+/// wallet's own outputs.
+pub(crate) struct RecognizeOutputs {
+    pub(crate) key_set: KeySet,
+    pub(crate) candidates: OutputCandidates,
+}
+
+impl Message<RecognizeOutputs> for KeyActor {
+    type Reply = Result<Vec<RecognizedOutput>, KeyEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: RecognizeOutputs,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        match msg.key_set {
+            KeySet::Principal => Err(KeyEngineError::KeySetNotServed),
+            KeySet::ExitSlot(slot) => recognize_exit_outputs(self.exit.of(slot)?, &msg.candidates),
+        }
+    }
 }

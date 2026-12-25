@@ -105,7 +105,7 @@ fn test_signer_handle() -> KeyEngineHandle {
     KeyEngineHandle::spawn(
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
-        crate::engine::key_set::ExitKeySets::none(),
+        crate::engine::key_actor::key_set::ExitKeySets::none(),
     )
 }
 
@@ -4444,7 +4444,7 @@ fn spend_input_rejects_missing_key_image() {
         let asked = assemble_input(td);
         (
             td.key_image.is_some(),
-            spend_input_of(block.transfers(), &asked).map(|_| ()),
+            spend_input_of(block, shekyl_engine_state::KeySet::Principal, &asked).map(|_| ()),
         )
     });
     assert!(!had_key_image, "a scan-only row has no key image");
@@ -5253,7 +5253,12 @@ async fn balance_and_selection(
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             wallet.ledger.height().expect("the wallet has scanned"),
         );
-        crate::engine::ledger_spend::spend_facts_of(wallet, horizon, &gate)
+        crate::engine::ledger_spend::spend_facts_of(
+            wallet,
+            shekyl_engine_state::KeySet::Principal,
+            horizon,
+            &gate,
+        )
     });
     let partition = super::candidates::CandidatePartition::of(&facts, &HashSet::new());
     (balance, partition, fresh)

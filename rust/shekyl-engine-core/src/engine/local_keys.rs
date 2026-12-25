@@ -249,7 +249,7 @@ impl LocalKeys {
 
 /// The secrets of the key set a spend's inputs are owned under: the
 /// wallet's own, or one slot's exit keys
-/// ([`KeySet`](super::key_set::KeySet)). Borrowed inside the key owner for
+/// ([`KeySet`](super::key_actor::key_set::KeySet)). Borrowed inside the key owner for
 /// one signing and never sent.
 pub(crate) struct SignerSecrets<'a> {
     pub(crate) view_sk: &'a ViewSecret,
@@ -419,7 +419,7 @@ impl KeyEngine for LocalKeys {
     }
 
     async fn sign_transaction(&self, tx: TxToSign) -> Result<TxSignatures, Self::Error> {
-        super::sign_bridge::sign_tx(self, &super::key_set::ExitKeySets::none(), &tx)
+        super::sign_bridge::sign_tx(self, &super::key_actor::key_set::ExitKeySets::none(), &tx)
     }
 }
 

@@ -27,7 +27,7 @@ use shekyl_units::AtomicUnits;
 
 use super::error::KeyEngineError;
 use super::fee_variant::{fee_and_change, FeeVariantFault};
-use super::key_set::{ExitKeySets, KeySet};
+use super::key_actor::key_set::{ExitKeySets, KeySet};
 use super::local_keys::{LocalKeys, SignerSecrets};
 use super::pending::TxDestination;
 use super::traits::key::{

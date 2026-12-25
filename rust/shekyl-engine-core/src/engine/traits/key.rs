@@ -83,7 +83,7 @@ use shekyl_units::AtomicUnits;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::engine::error::KeyEngineError;
-use crate::engine::key_set::KeySet;
+use crate::engine::key_actor::key_set::KeySet;
 use shekyl_types::{BlockHash, OutputIndexInTx, TxHash};
 
 // --- Trait-surface message shapes (§3.3 Sub-bundle B) ----------------------
@@ -820,7 +820,7 @@ mod tests {
                 fee_no_change: 0,
                 fee_with_change: Some(0),
             },
-            signer: crate::engine::key_set::KeySet::Principal,
+            signer: crate::engine::key_actor::key_set::KeySet::Principal,
         };
         let rendered = format!("{tx:?}");
         assert!(

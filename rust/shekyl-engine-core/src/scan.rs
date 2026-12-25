@@ -214,7 +214,7 @@ pub struct ExitReleaseObserved {
     /// The slot the release's bond input names.
     pub(crate) slot: u32,
     /// The release's outputs, and where the transaction sits on the chain.
-    pub(crate) candidates: crate::engine::key_set::OutputCandidates,
+    pub(crate) candidates: crate::engine::key_actor::key_set::OutputCandidates,
 }
 
 // Which slot a transaction released is a row of the persona's history, as
