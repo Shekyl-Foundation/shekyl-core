@@ -28,7 +28,6 @@
 //! This module renders. `main.rs --fee-ladder` writes.
 
 use core::fmt::Write as _;
-use std::collections::BTreeSet;
 
 use serde::Serialize;
 use shekyl_economics::params::{SCALE, TX_VOLUME_WINDOW};
@@ -41,7 +40,7 @@ use shekyl_economics::{
 };
 use shekyl_units::AtomicUnits;
 
-use crate::fee_bar::CONVERGED_AMPLITUDE_BP;
+use crate::fee_bar::{trace, Stop, Trace, CONVERGED_AMPLITUDE_BP, LIMIT};
 use crate::fee_floor::whole_transactions;
 use crate::fee_signal::{registered_models, AnchoredReduction};
 use crate::volume_window::VolumeWindow;
@@ -92,10 +91,6 @@ const DEMAND_SCALES: [u64; 3] = [50, 100, 400];
 /// A displaced start is this many times the demand scale. At every
 /// registered scale the product is the start the convergence probe used.
 const DISPLACED_START_FACTOR: u64 = 8;
-
-/// Blocks in one feedback trace, and the tail the settlement test reads.
-const FEEDBACK_TRACE_BLOCKS: u64 = 30_000;
-const FEEDBACK_TAIL_BLOCKS: u64 = 3_000;
 
 // ---------------------------------------------------------------------------
 // Correction factor
@@ -393,18 +388,9 @@ pub struct FeedbackResult {
     /// Fixed point of `v = D·(f/f_D)^(−ε)`.
     pub demand_scale: u64,
     pub start_volume: u64,
-    /// Distinct standard-rung fees over the tail. `1` has settled.
-    pub distinct_fees_tail: u64,
-    /// Value changes over the tail.
-    pub tail_transitions: u64,
-    /// The window operand's whole-block mean over the tail: `Σ tx / W`.
-    pub v_avg_tail_min: u64,
-    pub v_avg_tail_max: u64,
-    pub fee_tail_min: u64,
-    pub fee_tail_max: u64,
-    /// `fee_tail_max / fee_tail_min − 1`, basis points: FL-C7's reading,
-    /// scored against [`CONVERGED_AMPLITUDE_BP`].
-    pub tail_amplitude_bp: u64,
+    /// Paid Standard fee in atomic units per byte.
+    #[serde(flatten)]
+    pub trace: Trace,
     /// The cell's reading against the bar ([`settlement`]).
     pub settled: Settlement,
 }
@@ -416,10 +402,8 @@ pub enum Settlement {
     Converged,
     /// Above the bar, and the tail toggles between two standard-rung
     /// values exactly one served-floor unit apart: the served rate's
-    /// whole-atomic-unit resolution acting as an output quantizer where `F`
-    /// is small, not loop instability (FL-V12,
-    /// `FEE_LADDER_DERIVATION.md` §2). The same loop converges at
-    /// `fee_floor.rs`'s finer resolution.
+    /// whole-atomic-unit resolution (FL-V12). This describes the
+    /// observed range without diagnosing its cause.
     ResolutionCell,
     /// Above the bar in any other shape: an oscillation this instrument
     /// does not explain.
@@ -451,12 +435,12 @@ fn standard_units_per_floor_unit(params: &EconomicParams) -> u64 {
 fn settlement(
     tail_amplitude_bp: u64,
     distinct_fees_tail: u64,
-    fee_tail: (u64, u64),
+    fee_tail: (u128, u128),
     floor_unit: u64,
 ) -> Settlement {
     if tail_amplitude_bp <= CONVERGED_AMPLITUDE_BP {
         Settlement::Converged
-    } else if distinct_fees_tail == 2 && fee_tail.1 - fee_tail.0 == floor_unit {
+    } else if distinct_fees_tail == 2 && fee_tail.1 - fee_tail.0 == u128::from(floor_unit) {
         Settlement::ResolutionCell
     } else {
         Settlement::Oscillating
@@ -489,16 +473,8 @@ fn feedback_scenario(
         window.push(start_volume);
     }
 
-    let mut fee_min = u64::MAX;
-    let mut fee_max = 0u64;
-    let mut v_min = u64::MAX;
-    let mut v_max = 0u64;
-    let mut tail_fees = BTreeSet::new();
-    let mut tail_transitions = 0u64;
-    let mut last_tail_fee: Option<u64> = None;
     let mut ag = st.ag;
-    let tail_from = FEEDBACK_TRACE_BLOCKS - FEEDBACK_TAIL_BLOCKS;
-    for t in 0..FEEDBACK_TRACE_BLOCKS {
+    let trace = trace(LIMIT, |t| {
         let volume = window.operand();
         let fee = standard_fee(volume, ag, st.height + t, median, params);
         ag = advance_traced_state(ag, volume, params);
@@ -507,45 +483,22 @@ fn feedback_scenario(
         // boundary: the next block's whole transactions.
         let demand = (demand_scale as f64) * (fee as f64 / f_ref as f64).powf(-eps);
         window.push(whole_transactions(demand));
-        if t >= tail_from {
-            fee_min = fee_min.min(fee);
-            fee_max = fee_max.max(fee);
-            let v_avg = volume.tx_count_sum() / volume.blocks().max(1);
-            v_min = v_min.min(v_avg);
-            v_max = v_max.max(v_avg);
-            tail_fees.insert(fee);
-            if let Some(prev_fee) = last_tail_fee {
-                if fee != prev_fee {
-                    tail_transitions += 1;
-                }
-            }
-            last_tail_fee = Some(fee);
-        }
-    }
-
-    let distinct_fees_tail = u64::try_from(tail_fees.len()).expect("tail cardinality fits");
-    let tail_amplitude_bp =
-        u64::try_from(u128::from(fee_max) * 10_000 / u128::from(fee_min.max(1)) - 10_000)
-            .expect("amplitude fits u64");
+        (u128::from(fee), volume)
+    });
+    let tail = &trace.last;
     FeedbackResult {
         age_years: st.height / params.blocks_per_year(),
         median,
         elasticity_milli: eps_milli,
         demand_scale,
         start_volume,
-        distinct_fees_tail,
-        tail_transitions,
-        v_avg_tail_min: v_min,
-        v_avg_tail_max: v_max,
-        fee_tail_min: fee_min,
-        fee_tail_max: fee_max,
-        tail_amplitude_bp,
         settled: settlement(
-            tail_amplitude_bp,
-            distinct_fees_tail,
-            (fee_min, fee_max),
+            tail.tail_amplitude_bp,
+            tail.distinct_fees_tail,
+            (tail.fee_tail_min, tail.fee_tail_max),
             floor_unit,
         ),
+        trace,
     }
 }
 
@@ -806,12 +759,23 @@ pub fn render_summary(r: &FeeLadderReport, out: &mut String) {
     let worst_amplitude = r
         .feedback
         .iter()
-        .map(|fb| fb.tail_amplitude_bp)
+        .map(|fb| fb.trace.last.tail_amplitude_bp)
+        .max()
+        .unwrap_or(0);
+    let limited = r
+        .feedback
+        .iter()
+        .filter(|fb| fb.trace.stop == Stop::Limit)
+        .count();
+    let worst_residual = r
+        .feedback
+        .iter()
+        .map(|fb| fb.trace.residual)
         .max()
         .unwrap_or(0);
     let _ = writeln!(
         out,
-        "fee-ladder: feedback grid = {} cells; converged_amplitude_bp={}; worst_tail_amplitude_bp={worst_amplitude}; {} converged; {} FL-V12 resolution cells (the tail toggles one served-floor unit, {} standard-rung units: the served rate's whole-unit resolution, not loop instability); {} oscillating",
+        "fee-ladder: feedback grid = {} cells; converged_amplitude_bp={}; worst_tail_amplitude_bp={worst_amplitude}; {} within bar; {} FL-V12 resolution cells ({} standard-rung units); {} oscillating; limit={limited} worst_residual_atomic_per_byte={worst_residual}",
         r.feedback.len(),
         r.converged_amplitude_bp,
         count(Settlement::Converged),
@@ -830,19 +794,22 @@ pub fn render_summary(r: &FeeLadderReport, out: &mut String) {
         };
         let _ = writeln!(
             out,
-            "fee-ladder: feedback {label} age={} M={} eps={} D={} start={} distinct_tail={} transitions={} tail_amplitude_bp={} v_tail=[{},{}] fee_tail=[{},{}]",
+            "fee-ladder: feedback {label} age={} M={} eps={} D={} start={} distinct_tail={} transitions={} tail_amplitude_bp={} v_tail=[{},{}] fee_tail=[{},{}] blocks={} stop={:?} residual_atomic_per_byte={}",
             fb.age_years,
             fb.median,
             fb.elasticity_milli,
             fb.demand_scale,
             fb.start_volume,
-            fb.distinct_fees_tail,
-            fb.tail_transitions,
-            fb.tail_amplitude_bp,
-            fb.v_avg_tail_min,
-            fb.v_avg_tail_max,
-            fb.fee_tail_min,
-            fb.fee_tail_max
+            fb.trace.last.distinct_fees_tail,
+            fb.trace.last.tail_transitions,
+            fb.trace.last.tail_amplitude_bp,
+            fb.trace.last.v_avg_tail_min,
+            fb.trace.last.v_avg_tail_max,
+            fb.trace.last.fee_tail_min,
+            fb.trace.last.fee_tail_max,
+            fb.trace.blocks,
+            fb.trace.stop,
+            fb.trace.residual
         );
     }
     for fs in &r.fee_signal_bits {
@@ -964,6 +931,35 @@ mod tests {
     /// `CONVERGED_AMPLITUDE_BP` a cell has settled; above it, a tail that
     /// toggles one served-floor unit is an FL-V12 resolution cell, and any
     /// other shape oscillates.
+    #[test]
+    fn the_served_grid_distinguishes_a_transient_tick_from_a_persistent_one() {
+        let params = EconomicParams::default();
+        let run = |eps| {
+            feedback_scenario(
+                eps,
+                400,
+                3_200,
+                age_state(12, &params),
+                50 * FULL_REWARD_ZONE,
+                standard_units_per_floor_unit(&params),
+                &params,
+            )
+        };
+        let transient = run(500);
+        assert_eq!(transient.trace.at_30000.tail_amplitude_bp, 322);
+        assert_eq!(transient.trace.blocks, 66_000);
+        assert_eq!(transient.trace.stop, Stop::Flat);
+        assert_eq!(transient.trace.last.fee_tail_min, 128);
+        assert_eq!(transient.trace.residual, 0);
+        assert_eq!(transient.settled, Settlement::Converged);
+
+        let persistent = run(3_000);
+        assert_eq!(persistent.trace.at_30000.tail_amplitude_bp, 322);
+        assert_eq!(persistent.trace.stop, Stop::Limit);
+        assert_eq!(persistent.trace.residual, 4);
+        assert_eq!(persistent.settled, Settlement::ResolutionCell);
+    }
+
     #[test]
     fn settlement_is_scored_on_the_shared_bar_and_the_floor_unit() {
         let params = EconomicParams::default();

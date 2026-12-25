@@ -85,6 +85,11 @@ fixed seed, `POISSON_TRACE_SEED`. `--stage2`, the default mode, `--gate7` and
 `--fb1c-c2` draw from neither: their demand is the scenarios' deterministic
 closures, so they are deterministic.
 
+**Historical checkpoint.** The FL-E1 and FL-C7 counts on this page
+refer to 30,000 blocks. [The 2026-12-25 extension](ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces) supersedes
+their interpretation as steady prices. The seed sweep concerns the
+independent slew grid.
+
 **`--fee-floor`, five seeds** (the pinned seed and four others, set through
 an uncommitted probe that overrides `POISSON_TRACE_SEED` and was reverted):
 
