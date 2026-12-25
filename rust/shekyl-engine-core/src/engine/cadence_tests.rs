@@ -61,6 +61,7 @@ struct RecordingLeg {
     log: Arc<Mutex<Vec<(&'static str, u64)>>>,
     parked: WatchedRows,
     panic_on_fire: bool,
+    follows_top: bool,
 }
 
 impl RecordingLeg {
@@ -73,6 +74,22 @@ impl RecordingLeg {
             log: Arc::clone(log),
             parked: WatchedRows::NONE,
             panic_on_fire: false,
+            follows_top: false,
+        })
+    }
+
+    /// [`Self::recording`] for a leg that also follows the daemon's top, as
+    /// the sync leg does: each top it is handed is logged as `("top", count)`.
+    fn following(
+        name: &'static str,
+        log: &Arc<Mutex<Vec<(&'static str, u64)>>>,
+    ) -> Box<dyn CadenceLeg> {
+        Box::new(Self {
+            name,
+            log: Arc::clone(log),
+            parked: WatchedRows::NONE,
+            panic_on_fire: false,
+            follows_top: true,
         })
     }
 }
@@ -84,6 +101,18 @@ impl CadenceLeg for RecordingLeg {
 
     fn park_conditions(&self) -> WatchedRows {
         self.parked
+    }
+
+    fn follow_top(
+        &mut self,
+        top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        let log = Arc::clone(&self.log);
+        self.follows_top.then(|| {
+            Box::pin(async move {
+                log.lock().expect("test log lock").push(("top", top.count));
+            }) as Pin<Box<dyn Future<Output = ()> + Send + 'static>>
+        })
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -114,6 +143,13 @@ impl CadenceLeg for Witness {
 
     fn park_conditions(&self) -> WatchedRows {
         self.inner.park_conditions()
+    }
+
+    fn follow_top(
+        &mut self,
+        top: ObservedTop,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>> {
+        self.inner.follow_top(top)
     }
 
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
@@ -156,11 +192,11 @@ async fn fires_only_on_height_advance_first_reading_included() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let handle = drive(
         vec![
-            TipPoll::Height(10),  // first reading: fires (post-open backlog)
-            TipPoll::Height(10),  // no advance: quiet
+            TipPoll::at(10),      // first reading: fires (post-open backlog)
+            TipPoll::at(10),      // no advance: quiet
             TipPoll::Unavailable, // no advance: quiet
-            TipPoll::Height(9),   // below last fired (reorg view): quiet
-            TipPoll::Height(11),  // advance: fires
+            TipPoll::at(9),       // below last fired (reorg view): quiet
+            TipPoll::at(11),      // advance: fires
         ],
         vec![RecordingLeg::recording("leg", &log)],
         CHAIN_STALL_HORIZON,
@@ -170,14 +206,179 @@ async fn fires_only_on_height_advance_first_reading_included() {
     assert_eq!(*log.lock().expect("log"), vec![("leg", 10), ("leg", 11)]);
 }
 
+/// A synchronized poll whose count did not rise is handed to the legs that
+/// follow the daemon's top, every time and not only when the top changed,
+/// at the count the poll read; the advance mark stays where it was, so a
+/// leg that does not follow the top stays quiet until the count passes the
+/// last one it fired at. An unsynchronized poll reaches no follower: a
+/// syncing daemon below the wallet is not a fork. Red edits: fire every leg
+/// at such a poll; reach none; hand over an unsynchronized top.
+#[tokio::test]
+async fn a_poll_that_does_not_advance_reaches_only_the_legs_that_follow_the_top() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let other_top = ObservedTop {
+        count: 10,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
+    };
+    let mut handle = drive(
+        vec![
+            TipPoll::at(10), // first reading: every leg fires
+            TipPoll::at(10), // the same top: the follower is handed it
+            TipPoll::Tip {
+                top: other_top,
+                synchronized: true,
+            }, // another top at the same count: the follower
+            TipPoll::Tip {
+                top: other_top,
+                synchronized: false,
+            }, // not synchronized: nobody
+            TipPoll::at(9),  // shorter: the follower
+            TipPoll::Unavailable, // nobody
+            TipPoll::at(11), // an advance: every leg fires
+        ],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![
+            ("leg", 10),
+            ("sync", 10),
+            ("top", 10),
+            ("top", 10),
+            ("top", 9),
+            ("leg", 11),
+            ("sync", 11),
+        ]
+    );
+}
+
+/// A shorter synchronized count replaces the accepted length. The next
+/// taller count, still below the old peak, is an advance: every leg fires.
+/// An unsynchronized shorter count does not replace it, so a count that is
+/// still below the old peak is not an advance. Red edit: in
+/// [`step_accepted_count`](super::step_accepted_count), keep `prev` instead
+/// of `prev.min(top.count)`, or replace the length when the poll is not
+/// synchronized.
+#[test]
+fn a_shorter_synchronized_count_replaces_the_accepted_one() {
+    let hash = shekyl_types::BlockHash::from_bytes([0x11; 32]);
+    let top = |count| ObservedTop {
+        count,
+        top_hash: hash,
+    };
+    assert_eq!(
+        step_accepted_count(None, top(4), false),
+        AcceptedCountStep::Advance(4),
+        "the first poll is an advance"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(13), false),
+        AcceptedCountStep::Advance(13),
+        "a taller count is an advance"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(9), true),
+        AcceptedCountStep::Follow {
+            top: top(9),
+            accepted: 9,
+        },
+        "a synchronized shrink replaces the accepted length"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(12), true),
+        AcceptedCountStep::Follow {
+            top: top(12),
+            accepted: 12,
+        },
+        "an equal count leaves the length and still follows the top"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(9), false),
+        AcceptedCountStep::Quiet,
+        "an unsynchronized shorter count is not the chain shrinking"
+    );
+}
+
+/// Polls at 12, then 9, then 10. The advance-only leg fires at 10: the
+/// shrink replaced the accepted length, and 10 is above 9. Red edit: in
+/// [`step_accepted_count`](super::step_accepted_count), keep the longer
+/// count. The leg then stays quiet at 10, because 10 is still below 12.
+#[tokio::test]
+async fn a_block_below_the_old_peak_is_an_advance_after_a_shrink() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const NEXT: u64 = 10;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut handle = drive(
+        vec![TipPoll::at(PEAK), TipPoll::at(SHORTER), TipPoll::at(NEXT)],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![
+            ("leg", PEAK),
+            ("sync", PEAK),
+            ("top", SHORTER),
+            ("leg", NEXT),
+            ("sync", NEXT),
+        ]
+    );
+}
+
+/// A syncing daemon reporting a shorter count does not move the accepted
+/// length. The next synchronized count, still below the old peak, reaches
+/// the follower and does not fire the other legs. Red edit: replace the
+/// length on an unsynchronized poll. The count 10 then fires every leg.
+#[tokio::test]
+async fn an_unsynchronized_shorter_poll_keeps_the_accepted_count() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const STILL_BELOW: u64 = 10;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let shorter = ObservedTop {
+        count: SHORTER,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
+    };
+    let mut handle = drive(
+        vec![
+            TipPoll::at(PEAK),
+            TipPoll::Tip {
+                top: shorter,
+                synchronized: false,
+            },
+            TipPoll::at(STILL_BELOW),
+        ],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![("leg", PEAK), ("sync", PEAK), ("top", STILL_BELOW)]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn watchdog_raises_on_stall_and_clears_on_resume() {
     // A schedule the test can step over paused time: fixed rate at the
     // production poll, with the stall horizon set to two polls.
     let log = Arc::new(Mutex::new(Vec::new()));
-    let mut polls = vec![TipPoll::Height(5)];
+    let mut polls = vec![TipPoll::at(5)];
     polls.extend((0..4).map(|_| TipPoll::Unavailable));
-    polls.push(TipPoll::Height(6));
+    polls.push(TipPoll::at(6));
     polls.push(TipPoll::Unavailable); // one read of the cleared board
     let alarms = Arc::new(OperatorAlarms::new());
     let clock = hand_clock();
@@ -223,7 +424,7 @@ async fn stall_alarm_carries_last_height_and_duration() {
         scripted_on(
             clock,
             vec![
-                TipPoll::Height(42),
+                TipPoll::at(42),
                 TipPoll::Unavailable,
                 TipPoll::Unavailable,
                 TipPoll::Unavailable,
@@ -268,7 +469,7 @@ async fn a_sleep_counts_toward_the_stall() {
     let alarms = Arc::new(OperatorAlarms::new());
     let clock = hand_clock();
     let slept = clock.clone();
-    let mut script: VecDeque<TipPoll> = vec![TipPoll::Height(42), TipPoll::Height(42)].into();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::at(42), TipPoll::at(42)].into();
     let handle = spawn_cadence_loop_on(
         Arc::new(clock.clone()),
         EagerSchedule,
@@ -308,11 +509,70 @@ async fn a_sleep_counts_toward_the_stall() {
     }
 }
 
+/// A synchronized shrink does not reset the stall clock. The alarm names
+/// the shorter length the driver accepted, and the age still covers the
+/// horizon. Red edit: set `last_advance` in the follow arm of the driver
+/// loop. The age is then one second and the alarm is not raised.
+#[tokio::test]
+async fn a_shrink_does_not_reset_the_stall_clock() {
+    use shekyl_timing_engine::Clock;
+    /// Longer than the horizon this test arms, counted in the clock's
+    /// nanoseconds, sleep included.
+    const PAST_THE_HORIZON_NS: u64 = 8 * 3_600 * 1_000_000_000;
+    const PEAK: u64 = 42;
+    const SHORTER: u64 = 40;
+    const HORIZON: Duration = Duration::from_secs(120);
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let clock = hand_clock();
+    let slept = clock.clone();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::at(PEAK), TipPoll::at(SHORTER)].into();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
+        EagerSchedule,
+        move || {
+            if script.len() == 1 {
+                slept.sleep(PAST_THE_HORIZON_NS);
+                slept.set(shekyl_timing_engine::Tick::new(
+                    slept.now().get() + 1_000_000_000,
+                ));
+            }
+            std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+        },
+        Vec::new(),
+        Arc::clone(&alarms),
+        HORIZON,
+        ServingSlot::default(),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let mut handle = handle;
+    handle.join.take().expect("join").await.expect("loop exit");
+
+    let board = alarms.board();
+    match board
+        .condition(AlarmCondition::ChainProgress)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    {
+        Some(OperatorAlarm::ChainProgressStalled {
+            last_height,
+            stalled_for_secs,
+        }) => {
+            assert_eq!(last_height, SHORTER, "the alarm names the accepted length");
+            assert!(
+                stalled_for_secs >= HORIZON.as_secs(),
+                "a shrink must not restart the stall clock, got {stalled_for_secs}"
+            );
+        }
+        other => panic!("a shrink after a stall did not leave the alarm raised, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn legs_fire_in_registration_order_every_advance() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let handle = drive(
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         vec![
             RecordingLeg::recording("retire", &log),
             RecordingLeg::recording("assemble", &log),
@@ -340,11 +600,12 @@ async fn panicking_leg_parks_with_condition_and_others_keep_firing() {
         log: Arc::clone(&log),
         parked: WatchedRows::parked_by(CadencePark::Claim),
         panic_on_fire: true,
+        follows_top: false,
     });
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = drive_on(
         Arc::clone(&alarms),
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         vec![panicker, RecordingLeg::recording("survivor", &log)],
         CHAIN_STALL_HORIZON,
     );
@@ -396,7 +657,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     })
     .collect();
     let handle = drive(
-        vec![TipPoll::Height(1), TipPoll::Height(2)],
+        vec![TipPoll::at(1), TipPoll::at(2)],
         legs,
         CHAIN_STALL_HORIZON,
     );
@@ -433,6 +694,32 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         ],
         "registration order must be preserved per tick"
     );
+}
+
+/// Of the production legs, the sync leg alone follows the daemon's top:
+/// it checks the ledger's stamp against it (rule 48), and no other leg has
+/// anything to do at a count it has already seen. Red edit: drop
+/// `SyncLeg`'s `follow_top`.
+#[tokio::test]
+async fn only_the_production_sync_leg_follows_the_top() {
+    let dead: Weak<RwLock<Engine<super::super::signer::SoloSigner>>> = Weak::new();
+    let mut legs = production_legs(
+        dead,
+        &crate::engine::sync::SyncPort::default(),
+        &crate::TorFile::discover(),
+        &ServingSlot::default(),
+        &Arc::new(OperatorAlarms::new()),
+        &crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let top = ObservedTop {
+        count: 1,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
+    };
+    let following: Vec<&'static str> = legs
+        .iter_mut()
+        .filter_map(|leg| leg.follow_top(top).map(|_| leg.name()))
+        .collect();
+    assert_eq!(following, ["sync"]);
 }
 
 #[tokio::test]

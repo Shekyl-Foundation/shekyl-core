@@ -920,6 +920,79 @@ async fn reorg_past_the_rewind_budget_aborts_as_reorg_storm() {
     }
 }
 
+/// A synchronized daemon whose chain ends more than the finality depth
+/// below the ledger's tip is refused, and nothing is dropped: the heights
+/// it no longer serves count as disagreements, so a walk that begins below
+/// the ledger's tip has the same bound as one that begins at it.
+///
+/// Red edit: in `fork_under_the_daemon_top`, start the walk at the
+/// daemon's top without counting the heights above it; the walk then runs
+/// off the ledger's record inside the bound and returns a rewind.
+#[tokio::test(start_paused = true)]
+async fn a_daemon_shorter_than_the_finality_depth_below_the_ledger_is_refused() {
+    const DAEMON_COUNT: u64 = 10;
+    const SYNCED: u64 = DAEMON_COUNT + shekyl_curve_tree::FINALITY_DEPTH_BLOCKS + 1;
+
+    let refresh = make_local_refresh();
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, linear_chain(DAEMON_COUNT));
+    let anchor = make_synthetic_block(SYNCED, BlockHash::NULL);
+
+    let sink = AssertionSink::new();
+    let (progress_tx, _progress_rx) = fresh_progress_channel();
+    let outcome = refresh
+        .produce_scan_result(
+            snapshot_at_anchor(&anchor, SYNCED),
+            &daemon,
+            RefreshOptions::default(),
+            CancellationToken::new(),
+            progress_tx,
+            &sink,
+        )
+        .await;
+    match outcome {
+        Err(LocalRefreshError::PastFinality(_)) => {}
+        Err(other) => panic!("expected PastFinality, got {other:?}"),
+        Ok(result) => panic!(
+            "a daemon past the finality depth below the ledger must be refused, got a scan \
+             with rewind {:?}",
+            result.reorg_rewind.map(|rewind| rewind.fork_height)
+        ),
+    }
+}
+
+/// A `daemon_status` reply whose top is not the block the daemon serves at
+/// that height read a daemon that moved between the two reads. The ledger
+/// agrees with the block it fetched, so nothing is dropped and the scan
+/// ends empty at the ledger's tip; the next poll reads the top again.
+///
+/// Red edit: drop the `fork_height > synced` guard in
+/// `fork_under_the_daemon_top`, and the scan carries a rewind to the
+/// height above the ledger's tip.
+#[tokio::test(start_paused = true)]
+async fn a_status_top_the_fetched_block_contradicts_drops_nothing() {
+    const COUNT: u64 = 12;
+    const SYNCED: u64 = COUNT - 1;
+
+    let refresh = make_local_refresh();
+    let chain = linear_chain(COUNT);
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain.clone());
+    let other_top = divergent_tail(&chain, SYNCED, COUNT)[0].block.hash();
+    daemon.set_status_top_hash(other_top);
+    let ledger = ledger_at_anchor(&chain[usize::try_from(SYNCED).unwrap()], SYNCED);
+
+    let result = scan_once(&refresh, &ledger, &daemon).await;
+    assert_eq!(
+        result.reorg_rewind.map(|rewind| rewind.fork_height),
+        None,
+        "the block the daemon serves at the ledger's tip is the ledger's"
+    );
+    assert_eq!(
+        result.processed_height_range,
+        BlockHeight::from_raw(COUNT)..BlockHeight::from_raw(COUNT),
+        "the scan ends empty at the ledger's tip"
+    );
+}
+
 /// Fresh empty [`LedgerSnapshot`] anchored at `synced_height = 0`
 /// with an empty reorg window. Matches the
 /// `EngineCreateParams::for_test_full` starting state used across

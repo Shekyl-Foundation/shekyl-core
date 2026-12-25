@@ -618,21 +618,51 @@ impl RefreshEngine for LocalRefresh {
             // chunk and saves before the next produce, so a scan never runs
             // further than a chunk ahead of what the wallet has saved.
             // `None` scans to the node's tip: one produce, the caller's.
-            let tip = chain_tip.next_height();
+            let mut tip = chain_tip.next_height();
+            // With no block above the tip there is no parent to check, so
+            // the ledger's stamp is checked against the daemon's top
+            // instead (`fork::fork_under_the_daemon_top`). A top that moved
+            // without growing is a fork: the scan restarts at it, under a
+            // rewind, up to the daemon's own count.
+            let mut start = scan_start;
+            let mut opening_rewind: Option<ReorgRewind> = None;
+            if !chain_tip.has_block(scan_start) {
+                match fork::fork_under_the_daemon_top(
+                    daemon,
+                    &snapshot,
+                    &cancel,
+                    &mut emit_state,
+                    diagnostics,
+                )
+                .await?
+                {
+                    None => {
+                        let parent_hash = parent_hash_for_start(&snapshot, scan_start);
+                        return Ok(ScanResult::empty_at(scan_start, parent_hash));
+                    }
+                    Some((fork_height, daemon_count)) => {
+                        warn!(
+                            fork_height = fork_height.to_raw(),
+                            daemon_count = daemon_count.to_raw(),
+                            "LocalRefresh: the daemon's top no longer matches the ledger's \
+                             tip and the chain did not grow past it; rewinding to the fork",
+                        );
+                        start = fork_height;
+                        tip = daemon_count.next_height();
+                        opening_rewind = Some(ReorgRewind { fork_height });
+                    }
+                }
+            }
             let scan_end = match opts.chunk {
-                Some(chunk) => scan_start
+                Some(chunk) => start
                     .checked_add(chunk)
                     .map_or(tip, |chunk_end| chunk_end.min(tip)),
                 None => tip,
             };
-            if !chain_tip.has_block(scan_start) {
-                let parent_hash = parent_hash_for_start(&snapshot, scan_start);
-                return Ok(ScanResult::empty_at(scan_start, parent_hash));
-            }
 
             // Per-block scan loop with checkpoint-5 per-output
             // cancellation via Scanner::scan_with_cancel.
-            let mut effective_start = scan_start;
+            let mut effective_start = start;
             let mut block_hashes: Vec<(BlockHeight, BlockHash)> = Vec::new();
             let mut new_transfers: Vec<DetectedTransfer> = Vec::new();
             let mut spent_key_images: Vec<KeyImageObserved> = Vec::new();
@@ -644,8 +674,9 @@ impl RefreshEngine for LocalRefresh {
             // is always the correct one — `fork::find_fork_point` re-measures divergence
             // from the fixed persisted window each call). `reorg_rewinds` bounds how
             // many times detection may re-fire this attempt (termination).
-            let mut reorg_rewind: Option<ReorgRewind> = None;
-            let mut reorg_rewinds: u32 = 0;
+            // A rewind found at the top counts against the attempt's budget.
+            let mut reorg_rewinds: u32 = u32::from(opening_rewind.is_some());
+            let mut reorg_rewind: Option<ReorgRewind> = opening_rewind;
             // CT-5 §3.2 transit fields (A1 frozen-contract): the full per-block
             // leaf set and the consensus header `curve_tree_root`, materialized
             // here where the `ScannableBlock` is in hand and carried on
@@ -653,7 +684,7 @@ impl RefreshEngine for LocalRefresh {
             let mut block_leaves: Vec<(BlockHeight, Vec<OwnedTxLeaves>)> = Vec::new();
             let mut block_curve_tree_roots: Vec<(BlockHeight, CurveTreeRoot)> = Vec::new();
 
-            let mut h = scan_start;
+            let mut h = start;
             while h < scan_end {
                 // Per-block boundary: clear per-block emission
                 // counters (F13-S latches remain set).
@@ -993,7 +1024,7 @@ impl RefreshEngine for LocalRefresh {
                 _ = progress.send(RefreshProgress::phase_only(
                     Some(h),
                     block_hashes.len() as u64,
-                    scan_end.saturating_sub(scan_start).to_raw(),
+                    scan_end.saturating_sub(start).to_raw(),
                     RefreshPhase::Scanning,
                 ));
 

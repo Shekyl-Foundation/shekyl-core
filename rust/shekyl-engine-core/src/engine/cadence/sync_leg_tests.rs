@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use shekyl_crypto_pq::account::SEED_BYTES;
 use shekyl_scanner::ScannableBlock;
-use shekyl_types::{BlockCount, BlockHash, ChainCount};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 use tempfile::TempDir;
 use tokio::sync::RwLock;
 
-use super::SyncLeg;
-use crate::engine::cadence::CadenceLeg;
+use super::{ledger_off_the_top, SyncLeg};
+use crate::engine::cadence::{CadenceLeg, ObservedTop};
 use crate::engine::lifecycle::EngineCreateParams;
 use crate::engine::sync::{
     scanned_count, wait_bound, TipPass, TipPosition, TipRefusal, SCAN_CHUNK_BLOCKS,
@@ -91,6 +91,28 @@ impl Rig {
     /// The driver's poll found the daemon at `tip`.
     async fn advance(&mut self, tip: u64) {
         self.leg.as_mut().expect("the leg runs").fire(tip).await;
+    }
+
+    /// The driver's poll found a synchronized daemon at `top` without its
+    /// count rising.
+    async fn follow_top(&mut self, top: ObservedTop) {
+        self.leg
+            .as_mut()
+            .expect("the leg runs")
+            .follow_top(top)
+            .expect("the sync leg follows the top")
+            .await;
+    }
+
+    /// Wait until no pass holds the scan slot.
+    async fn idle(&self) {
+        tokio::time::sleep(SETTLE).await;
+        within("the pass", async {
+            while self.engine.read().await.scanner.is_claimed() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
     }
 
     async fn wallet_count(&self) -> u64 {
@@ -558,5 +580,274 @@ async fn a_rescan_after_the_gate_refuses_the_read_until_it_is_back_at_the_tip() 
         pass.check(&*rig.engine.read().await).await.is_ok(),
         "back at the tip the gate passed at"
     );
+    rig.stop_leg().await;
+}
+
+/// Blocks at heights `fork..len` on a branch that leaves `base` at `fork`:
+/// each differs from `base`'s block at its height.
+fn branch(base: &[ScannableBlock], fork: u64, len: u64) -> Vec<ScannableBlock> {
+    let kept = usize::try_from(fork).expect("test height fits in usize");
+    let mut parent = base[..kept]
+        .last()
+        .map_or(BlockHash::NULL, |b| b.block.hash());
+    let mut blocks = Vec::new();
+    for height in fork..len {
+        let mut block = make_synthetic_block(height, parent);
+        block.block.header.nonce = 1;
+        parent = block.block.hash();
+        blocks.push(block);
+    }
+    blocks
+}
+
+impl Rig {
+    /// The hash the ledger holds at `height`.
+    async fn ledger_hash_at(&self, height: u64) -> Option<BlockHash> {
+        let snapshot = self.engine.read().await.ledger.snapshot_now();
+        snapshot.block_hash_at(BlockHeight::from_raw(height))
+    }
+
+    /// Fire at `count` and wait until the wallet holds `want` at `height`.
+    async fn follow_until_hash(&mut self, count: u64, height: u64, want: Option<BlockHash>) {
+        self.advance(count).await;
+        within("the ledger to follow the daemon", async {
+            while self.ledger_hash_at(height).await != want {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+    }
+}
+
+/// A daemon whose top block is replaced while its count stays the same is
+/// on another chain, and the ledger follows it (rule 48: a view whose stamp
+/// no longer matches the chain rewinds). Fork choice is by cumulative
+/// work, so this happens on a live network. The ledger keeps nothing above
+/// the scan to read a parent from, so only its stamp shows the move. The
+/// curve tree follows too. Red edit: return the empty result in the
+/// producer without checking the top (`fork_under_the_daemon_top`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_top_replaced_at_the_same_count_moves_the_ledger_to_it() {
+    const COUNT: u64 = 12;
+    let served = linear_chain(COUNT);
+    let mut rig = Rig::new(&served).await;
+    let first_top = served.last().map(|b| b.block.hash());
+    rig.follow_until_hash(COUNT, COUNT - 1, first_top).await;
+
+    let heavier = branch(&served, COUNT - 1, COUNT);
+    let new_top = heavier.last().map(|b| b.block.hash());
+    assert_ne!(new_top, first_top, "the branch's top is another block");
+    rig.daemon.replace_chain_from(COUNT - 1, heavier);
+
+    rig.follow_until_hash(COUNT, COUNT - 1, new_top).await;
+    assert_eq!(rig.wallet_count().await, COUNT);
+    assert_eq!(
+        rig.ledger_hash_at(COUNT - 2).await,
+        Some(
+            served[usize::try_from(COUNT - 2).expect("fits")]
+                .block
+                .hash()
+        ),
+        "the block below the fork stays"
+    );
+    let tree = rig.engine.read().await.curve_tree.clone();
+    assert_eq!(
+        tree.block_hash_at(BlockHeight::from_raw(COUNT - 1))
+            .await
+            .expect("the tree holds the top"),
+        new_top.expect("a top"),
+        "the curve tree holds the new top, not the replaced one"
+    );
+    rig.stop_leg().await;
+}
+
+/// A synchronized daemon shorter than the ledger no longer serves the
+/// ledger's top blocks, and the ledger drops them: a heavier branch with
+/// fewer blocks, or an operator's `pop_blocks` on a node that syncs from no
+/// peer. The blocks the
+/// daemon still serves are kept, and the curve tree drops the same blocks.
+/// Red edits: return the empty result in the producer without checking the
+/// top; skip the tree's rollback on a rewind that scanned nothing
+/// (`curve_tree_ingest_scan_result`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_daemon_shorter_than_the_ledger_takes_the_ledger_back_to_it() {
+    const COUNT: u64 = 12;
+    const SHORTER: u64 = 9;
+    let served = linear_chain(COUNT);
+    let mut rig = Rig::new(&served).await;
+    let first_top = served.last().map(|b| b.block.hash());
+    rig.follow_until_hash(COUNT, COUNT - 1, first_top).await;
+
+    rig.daemon.replace_chain_from(SHORTER, Vec::new());
+    rig.follow_until_hash(SHORTER, COUNT - 1, None).await;
+    assert_eq!(rig.wallet_count().await, SHORTER);
+    assert_eq!(
+        rig.ledger_hash_at(SHORTER - 1).await,
+        Some(
+            served[usize::try_from(SHORTER - 1).expect("fits")]
+                .block
+                .hash()
+        ),
+        "the daemon's own top stays"
+    );
+    let tree = rig.engine.read().await.curve_tree.clone();
+    assert_eq!(
+        tree.ingested_tip_height().await.expect("the tree answers"),
+        Some(BlockHeight::from_raw(SHORTER - 1)),
+        "the curve tree drops the blocks the daemon no longer serves"
+    );
+    rig.stop_leg().await;
+}
+
+/// A block that arrives after a shrink is scanned at that count. The
+/// wallet does not wait until the chain has grown back past the count it
+/// rewound from. The driver is what fires this leg at the new count: a
+/// shorter synchronized poll replaces the accepted length
+/// (`a_block_below_the_old_peak_is_an_advance_after_a_shrink`). Red edit:
+/// return `None` from `fork_under_the_daemon_top`. The wallet keeps the
+/// old top, and the new block's height still holds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_after_a_shrink_is_scanned_before_the_old_peak_returns() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const NEXT: u64 = SHORTER + 1;
+    let served = linear_chain(PEAK);
+    let mut rig = Rig::new(&served).await;
+    let old_top = served.last().map(|block| block.block.hash());
+    rig.follow_until_hash(PEAK, PEAK - 1, old_top).await;
+
+    let kept = usize::try_from(SHORTER - 1).expect("fits");
+    rig.daemon.replace_chain_from(SHORTER, Vec::new());
+    rig.follow_top(ObservedTop {
+        count: SHORTER,
+        top_hash: served[kept].block.hash(),
+    })
+    .await;
+    within("the ledger to drop the popped blocks", async {
+        while rig.wallet_count().await != SHORTER {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    let grown = make_synthetic_block(SHORTER, served[kept].block.hash());
+    let grown_hash = grown.block.hash();
+    rig.daemon.replace_chain_from(SHORTER, vec![grown]);
+    rig.advance(NEXT).await;
+    within("the ledger to take the block after the shrink", async {
+        while rig.ledger_hash_at(SHORTER).await != Some(grown_hash) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(rig.wallet_count().await, NEXT);
+    assert_eq!(
+        rig.ledger_hash_at(PEAK - 1).await,
+        None,
+        "the block the shrink dropped stays dropped"
+    );
+    rig.stop_leg().await;
+}
+
+/// A daemon that is still syncing sits below the wallet for a reason that
+/// is not a fork, so the ledger keeps what it holds: a restarted daemon
+/// does not take the wallet back block by block as it catches up. Red
+/// edit: read the daemon's top without the synchronized check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_syncing_daemon_below_the_ledger_does_not_take_it_back() {
+    const COUNT: u64 = 12;
+    const SHORTER: u64 = 9;
+    let served = linear_chain(COUNT);
+    let mut rig = Rig::new(&served).await;
+    let first_top = served.last().map(|b| b.block.hash());
+    rig.follow_until_hash(COUNT, COUNT - 1, first_top).await;
+
+    rig.daemon.set_daemon_syncing(true);
+    rig.daemon.replace_chain_from(SHORTER, Vec::new());
+    rig.advance(SHORTER).await;
+    tokio::time::sleep(SETTLE).await;
+    within("the pass", async {
+        while rig.engine.read().await.scanner.is_claimed() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(rig.wallet_count().await, COUNT, "nothing was dropped");
+    assert_eq!(rig.ledger_hash_at(COUNT - 1).await, first_top);
+    rig.stop_leg().await;
+}
+
+/// The leg asks for a pass only while the ledger is off a synchronized
+/// daemon's top: ahead of it, or on another block at its count. A ledger on
+/// the top costs the poll nothing past the in-memory read; one behind it is
+/// the advance's to scan. Red edit: answer `true` for every stamp.
+#[test]
+fn the_ledger_is_off_the_top_only_ahead_of_it_or_on_another_block_at_its_count() {
+    let a = BlockHash::from_bytes([0x01; 32]);
+    let b = BlockHash::from_bytes([0x02; 32]);
+    let top = |count| ObservedTop { count, top_hash: a };
+    let stamp = |count, hash| Some((ChainCount::from_raw(count), hash));
+    assert!(
+        !ledger_off_the_top(stamp(10, Some(a)), top(10)),
+        "on the top"
+    );
+    assert!(
+        ledger_off_the_top(stamp(10, Some(b)), top(10)),
+        "another block at the daemon's count"
+    );
+    assert!(
+        ledger_off_the_top(stamp(10, None), top(10)),
+        "no hash recorded at the ledger's own tip"
+    );
+    assert!(ledger_off_the_top(stamp(11, Some(a)), top(10)), "ahead");
+    assert!(
+        !ledger_off_the_top(stamp(9, Some(b)), top(10)),
+        "behind: the advance scans it"
+    );
+    assert!(!ledger_off_the_top(None, top(10)), "nothing scanned");
+    assert!(
+        !ledger_off_the_top(stamp(3, Some(a)), top(0)),
+        "a daemon with no blocks"
+    );
+}
+
+/// A top check the pass declined is asked again at the next poll. The
+/// daemon replaced its top at the same count, and the pass read it while
+/// the daemon said it was not synchronized, so the ledger kept its top.
+/// The next poll hands the leg the same top, and the ledger follows it once
+/// the daemon is synchronized. Red edit: in `SyncLeg::follow_top`, hand a
+/// top over only when it differs from the last one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declined_top_check_is_asked_again_at_the_next_poll() {
+    const COUNT: u64 = 12;
+    let served = linear_chain(COUNT);
+    let mut rig = Rig::new(&served).await;
+    let first_top = served.last().map(|b| b.block.hash());
+    rig.follow_until_hash(COUNT, COUNT - 1, first_top).await;
+
+    let heavier = branch(&served, COUNT - 1, COUNT);
+    let new_top = heavier.last().map(|b| b.block.hash()).expect("a top");
+    rig.daemon.replace_chain_from(COUNT - 1, heavier);
+    rig.daemon.set_daemon_syncing(true);
+    let top = ObservedTop {
+        count: COUNT,
+        top_hash: new_top,
+    };
+    rig.follow_top(top).await;
+    rig.idle().await;
+    assert_eq!(
+        rig.ledger_hash_at(COUNT - 1).await,
+        first_top,
+        "a daemon that is not synchronized takes nothing back"
+    );
+
+    rig.daemon.set_daemon_syncing(false);
+    rig.follow_top(top).await;
+    within("the ledger to follow the daemon", async {
+        while rig.ledger_hash_at(COUNT - 1).await != Some(new_top) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
     rig.stop_leg().await;
 }

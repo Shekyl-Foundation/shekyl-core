@@ -258,6 +258,7 @@ fn healthy() -> DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 10_000,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     }
 }
 
@@ -356,6 +357,7 @@ fn health_gates_the_ladder() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
         height: 5_000,
         synchronized: false,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     assert_eq!(
         escape_ladder_step(&h, 0, behind, cfg()),
@@ -376,6 +378,7 @@ fn health_gates_the_ladder() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
         height: 6_000,
         synchronized: true,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     assert_eq!(
         escape_ladder_step(&h, 0, peerless, cfg()),
@@ -390,6 +393,7 @@ fn health_gates_the_ladder() {
             p2p: crate::engine::traits::daemon::DaemonP2p::Offline,
             height: 6_000,
             synchronized,
+            top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
         };
         assert_eq!(
             escape_ladder_step(&h, 0, offline, cfg()),
@@ -455,6 +459,7 @@ fn a_daemon_with_peers_reaches_the_probe_not_the_peerless_alarm() {
                 p2p: health.p2p,
                 height: health.height,
                 synchronized: health.synchronized,
+                top_hash: health.top_hash,
             },
             cfg(),
         )
@@ -699,6 +704,7 @@ fn behind_and_peerless_alarms_peerless_not_syncing() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
         height: 5_000,
         synchronized: false,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     assert_eq!(
         escape_ladder_step(&h, 0, behind_and_peerless, cfg()),
@@ -732,8 +738,9 @@ fn the_ladder_and_the_constructor_read_the_same_flag() {
             p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
             height,
             synchronized,
+            top_hash: hash,
         };
-        let minted = SyncedChainFacts::from_health(health, hash).is_some();
+        let minted = SyncedChainFacts::from_health(health).is_some();
         let step = escape_ladder_step(&published, cfg().published_unmined_blocks, health, cfg());
         let ladder_waits_on_sync = matches!(step, WatchdogStep::Wait(WaitReason::DaemonSyncing));
         assert_eq!(
@@ -752,6 +759,7 @@ fn in_chain_under_the_ceiling_ignores_health() {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
         height: 5_000,
         synchronized: false,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     assert_eq!(
         escape_ladder_step(&tx, 1_000, peerless, cfg()),
