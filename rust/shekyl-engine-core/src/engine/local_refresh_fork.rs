@@ -94,7 +94,9 @@ async fn find_fork_point<R: DaemonEngine>(
 /// chain rewinds). The daemon's chain can change without growing past the
 /// ledger: fork choice is by cumulative work, so a heavier branch can be
 /// shorter (`shekyl-chain-ingest` `switch.rs`), and an operator's
-/// `pop_blocks` shortens it.
+/// `pop_blocks` shortens it. A node with peers on a longer chain reports
+/// `Behind` after a pop and syncs back, so the pop the wallet follows is
+/// on a node that syncs from no peer.
 ///
 /// The top is read from one `daemon_status` reply, height and hash
 /// together, and only from a daemon that says it is synchronized. A

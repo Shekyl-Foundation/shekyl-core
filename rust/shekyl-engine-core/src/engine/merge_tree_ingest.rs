@@ -388,8 +388,8 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start).await?;
 
     // A rewind that scanned nothing read a daemon whose chain ends at the
-    // block the rewind keeps: an operator's pop, or a heavier branch with
-    // fewer blocks. The ledger dropped everything above that block, and the
+    // block the rewind keeps: a heavier branch with fewer blocks, or an
+    // operator's pop on a node that syncs from no peer. The ledger dropped everything above that block, and the
     // tree drops it too. The reconcile cannot see this, because the scan
     // names no block above `keep` to disagree with; it has already checked
     // that the tree holds the scan's block at `keep`, or rolled it back

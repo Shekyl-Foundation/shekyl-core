@@ -177,7 +177,9 @@ poll reads the count and the top hash from one reply. When the hash
 changed and the count did not rise, the daemon's chain changed without
 growing past what the driver saw: fork choice is by cumulative work, so
 a heavier branch can have the same number of blocks or fewer, and an
-operator can pop blocks. The ledger is a view stamped with the top it
+operator can pop blocks on a node that syncs from no peer (a node with
+peers on a longer chain reports itself behind after a pop and syncs
+back). The ledger is a view stamped with the top it
 followed (rule 48), so the driver fires the legs that follow a moved
 top (`CadenceLeg::follows_a_moved_top`), which is the sync leg and no
 other. This is not an advance: the stall clock runs on, and no other

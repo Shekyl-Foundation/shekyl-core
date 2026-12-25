@@ -640,8 +640,9 @@ async fn a_top_replaced_at_the_same_count_moves_the_ledger_to_it() {
 }
 
 /// A synchronized daemon shorter than the ledger no longer serves the
-/// ledger's top blocks, and the ledger drops them: an operator's
-/// `pop_blocks`, or a heavier branch with fewer blocks. The blocks the
+/// ledger's top blocks, and the ledger drops them: a heavier branch with
+/// fewer blocks, or an operator's `pop_blocks` on a node that syncs from no
+/// peer. The blocks the
 /// daemon still serves are kept, and the curve tree drops the same blocks.
 /// Red edits: return the empty result in the producer without checking the
 /// top; skip the tree's rollback on a rewind that scanned nothing

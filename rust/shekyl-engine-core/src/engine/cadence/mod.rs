@@ -34,7 +34,8 @@
 //! while its count did not rise fires the legs that follow a moved top
 //! ([`CadenceLeg::follows_a_moved_top`]), which is the sync leg alone. The
 //! daemon's chain can change without growing (fork choice is by cumulative
-//! work; an operator pops blocks), and the ledger is a view stamped with
+//! work; an operator pops blocks on a node that syncs from no peer), and
+//! the ledger is a view stamped with
 //! the top it followed, so it has to hear of the change (rule 48). The
 //! stall clock is not reset by it, and no other leg fires.
 //!
@@ -132,7 +133,7 @@ pub(crate) enum TipPoll {
         count: u64,
         /// The hash of the daemon's newest block. A change with no rise in
         /// `count` is a top that moved without the chain growing: a
-        /// heavier, shorter branch or a pop.
+        /// heavier, shorter branch or a pop on a node that syncs from no peer.
         top_hash: BlockHash,
     },
     /// The daemon did not answer (transport error, timeout). Counts as
@@ -185,7 +186,8 @@ pub(crate) trait CadenceLeg: Send + 'static {
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
     /// Whether this leg also fires when the daemon's top moved and its
-    /// count did not rise: a heavier branch that is shorter, or a pop.
+    /// count did not rise: a heavier branch that is shorter, or a pop on a
+    /// node that syncs from no peer.
     ///
     /// Every other leg fires only on an advance (§2), so none acts on a view
     /// that went back. The sync leg is the exception: its pass is what checks

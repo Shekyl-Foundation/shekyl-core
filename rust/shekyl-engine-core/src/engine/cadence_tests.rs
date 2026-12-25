@@ -199,7 +199,8 @@ async fn fires_only_on_height_advance_first_reading_included() {
 /// follow it, at the count the poll read, and leaves the advance mark where
 /// it was: a leg that does not follow the top stays quiet until the count
 /// passes the last one it fired at. A heavier branch can be shorter, and a
-/// pop shortens the chain, so both reach the sync leg, whose pass rewinds
+/// pop on a node that syncs from no peer shortens the chain, so both reach
+/// the sync leg, whose pass rewinds
 /// the ledger (rule 48). Red edits: fire every leg on a moved top; fire
 /// none.
 #[tokio::test]
