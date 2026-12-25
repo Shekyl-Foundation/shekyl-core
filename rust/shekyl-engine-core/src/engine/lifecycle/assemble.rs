@@ -268,9 +268,8 @@ impl Engine<SoloSigner> {
         // value. After this point no `&AllKeysBlob` is reachable from the
         // orchestrator — every public read resolves from the handle's
         // construction-time projections, and every secret-touching op routes
-        // through the actor's message protocol (§4.1–4.2). The spawn requires an
-        // ambient runtime (`KeyEngineHandle::spawn` asserts `Handle::try_current`;
-        // §4.2 require-ambient disposition — no engine-owned nested runtime).
+        // through the actor's message protocol (§4.1–4.2). The owner runs on a
+        // runtime of its own (`OWNERSHIP_ROUND.md` `OW-R3`).
         //
         // The exit keys of every slot the release watch covers go in with
         // it. They are derived here, where the seed's borrow already is,

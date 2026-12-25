@@ -280,13 +280,7 @@ pub mod fee_query;
 pub(crate) mod fee_snapshot;
 // The ladder fee a leftover pays, and the change that fee leaves.
 pub(crate) mod fee_variant;
-/// GF-7 leg-(b) sealing re-run harness (`ARCHIVAL_BOND_WI4_MEASUREMENT.md`
-/// §19.8): drives the **production** P-scan task + dispatch driver
-/// (`start_pscan_sealing_run`, production config/cadence, real sleeps)
-/// against a live `shekyld --regtest` and writes the receipts artifact that
-/// `shekyl-staking-sim --gf7-seal` grades. `#[ignore]`d; requires
-/// `SHEKYLD_BIN` and the non-default `gf7-hooks` feature; multi-hour by
-/// design (§19.8.2 wall-clock budget).
+// The GF-7 sealing re-run harness; its module docs say what it runs and how.
 #[cfg(all(test, feature = "gf7-hooks"))]
 mod gf7_sealing_run;
 pub(crate) mod group_destination;
@@ -313,6 +307,7 @@ pub(crate) mod merge_projection_bench;
 pub mod message_signing;
 pub mod network;
 pub mod output_selector;
+pub(crate) mod owner_home;
 pub(crate) mod ownership;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each
 // leg's weight from its shape (bond post, claim, drain, exit, the funding).

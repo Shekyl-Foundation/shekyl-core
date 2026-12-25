@@ -39,6 +39,36 @@ the original reasoning and assume it was arbitrary.
 
 ---
 
+## 2026-12-25 — The key owner runs on a runtime of its own; supersedes 2026-05-31's require-ambient
+
+**Decision.** `KeyActor` runs on a one-worker runtime of its own
+(`OwnerHome`, `shekyl-engine-core/src/engine/owner_home.rs`), as the ledger
+owner does, and its spawn needs no runtime of the caller's. This supersedes
+[2026-05-31 — KeyActor runtime hosting: require-ambient, not
+engine-owned](#2026-05-31--keyactor-runtime-hosting-require-ambient-not-engine-owned)
+for the key owner. The curve-tree actor and the stake engine keep the
+require-ambient spawn until their own packages move them.
+
+**Rationale.** Rick's `OW-R3` (2026-12-12, `OWNERSHIP_ROUND.md`) rules that
+an owner doing CPU-bound or blocking work runs on a thread of its own, and
+`OW-R5` package 3 moves the key owner first: it signs, and the scanner's
+secret steps move into it. The 2026-05-31 entry rejected an owned runtime
+for two reasons, and each is now met:
+
+- *Dropping a runtime inside async code panics.* The home stops with
+  `Pool::shutdown_background`, which waits for nothing and is safe there;
+  the ledger owner has run on such a home since `OW-R5` package 1.
+- *An abandoned task skips the stop step's wipe.* The wallet's close stops
+  the key owner and waits for its stop step (`KeyEngineHandle::shutdown`,
+  last in `Engine::release`), so on that path the wipe runs before the
+  engine drops. A handle dropped without a close stops the home; the
+  owner's task is dropped with it, and its key material wipes on drop.
+
+**Alternatives rejected.** Keeping the key owner on the caller's runtime:
+it would scan and prove on a worker every other wallet task shares, which
+`OW-R3` rules out.
+
+
 ## 2026-12-23 — A wallet's files are its account's alone at every open; a loose one is tightened
 
 **Decision.** Rick ruled on 2026-12-23 that mode `0600` is an invariant

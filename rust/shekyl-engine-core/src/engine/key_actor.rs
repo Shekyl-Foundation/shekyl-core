@@ -74,6 +74,7 @@ use shekyl_crypto_pq::handle::OutputHandle;
 pub(crate) mod key_set;
 use super::error::{KeyEngineError, KeyOwnerStopped};
 use super::local_keys::{CheckedKeys, LocalKeys};
+use super::owner_home::OwnerHome;
 use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
 use super::sign_bridge;
 #[cfg(doc)]
@@ -101,6 +102,9 @@ pub(crate) struct KeyActor {
     /// ([`ExitKeySets`]).
     exit: ExitKeySets,
 }
+
+/// OS thread name and ledger label of the key owner's runtime.
+const KEY_THREAD_NAME: &str = "sk-keys";
 
 /// What the key owner is started with: the wallet's checked keys and its
 /// exit keys. Both are moved in, and neither is ever sent again.
@@ -322,43 +326,24 @@ pub(crate) struct KeyEngineHandle {
     /// the cheap classical outer half; this covers the expensive PQ half
     /// in front of it.
     sign_permit: Arc<tokio::sync::Semaphore>,
+    /// Keeps the owner's runtime alive for as long as a handle does: held
+    /// for its drop, never read.
+    _home: Arc<OwnerHome>,
 }
 
 impl KeyEngineHandle {
     /// Derive the handle's projections from `&keys`, then spawn the actor
-    /// (consuming `keys` so no `&AllKeysBlob` escapes the actor task).
+    /// (consuming `keys` so no `&AllKeysBlob` escapes the actor task) on an
+    /// [`OwnerHome`] of its own.
     ///
-    /// **Runtime hosting — require-ambient (§4.2).** A [`KeyActor`] is an async
-    /// task; spawning one *requires* a Tokio runtime, full stop. Introducing the
-    /// actor therefore forecloses the lifecycle layer's prior runtime-agnosticism
-    /// for the open path — it does not preserve it. Rather than hide that behind
-    /// an engine-owned nested runtime (which would be a drop-panic landmine the
-    /// moment an `Engine` owning it is dropped inside the production async server,
-    /// and which would abandon the actor task via `shutdown_background` —
-    /// skipping the `on_stop` blob wipe), `spawn` makes the requirement explicit:
-    /// it asserts an ambient runtime is present. Production satisfies this by
-    /// construction (the wallet-RPC server, async CLI, and GUI all call into
-    /// `Engine::create` from inside their runtime); tests satisfy it with
-    /// `#[tokio::test]` (any flavor — `kameo`'s spawn is `tokio::spawn`, which a
-    /// current-thread runtime hosts fine).
-    ///
-    /// # Panics
-    ///
-    /// - Panics if called with **no ambient Tokio runtime**. This is the
-    ///   require-ambient contract: the panic message names the fix
-    ///   (`#[tokio::test]` / run inside a runtime) so a missing-runtime caller
-    ///   fails loudly at the call site rather than via `kameo`'s lower-level
-    ///   "no reactor running" panic.
+    /// **Its own thread (`OWNERSHIP_ROUND.md` `OW-R3`).** The owner signs and
+    /// proves, which is CPU-bound work, so it runs on a one-worker runtime of
+    /// its own and holds no worker of the runtime the wallet's other tasks
+    /// share. The spawn needs no runtime of the caller's. The home stops when
+    /// the last handle goes; the wallet's close stops the owner first and
+    /// waits for its wipe ([`Self::shutdown`]), and a home dropped without a
+    /// close drops the owner's state, whose key material wipes on drop.
     pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets) -> Self {
-        assert!(
-            tokio::runtime::Handle::try_current().is_ok(),
-            "KeyEngineHandle::spawn requires an ambient Tokio runtime: the \
-             KeyActor is an async task and must be spawned inside a runtime. \
-             Production (wallet-RPC / async CLI / GUI) calls Engine::create from \
-             inside its runtime; tests must use #[tokio::test] (or wrap the call \
-             in one). See STAGE_2_KEY_ENGINE_ACTOR.md §4.2."
-        );
-
         // Derive the public projection from `&keys` BEFORE moving it into the actor.
         let blob = keys.keys();
         let public = Arc::new(KeyPublicProjection {
@@ -368,16 +353,22 @@ impl KeyEngineHandle {
             },
         });
 
-        // Ambient runtime asserted above; `KeyActor::spawn` (kameo) schedules the
-        // actor task via `tokio::spawn` onto it. The blob moves into the actor
-        // here — no `&AllKeysBlob` escapes (the §binding-constraint by-
-        // construction property).
-        let actor = KeyActor::spawn(KeyActorArgs { keys, exit });
+        // The blob moves into the actor here: no `&AllKeysBlob` escapes (the
+        // by-construction property of `STAGE_2_KEY_ENGINE_ACTOR.md`).
+        let home = OwnerHome::start(KEY_THREAD_NAME);
+        let (started, owner) = std::sync::mpsc::sync_channel(1);
+        home.runtime().spawn(async move {
+            started
+                .send(KeyActor::spawn(KeyActorArgs { keys, exit }))
+                .expect("the spawning task is still waiting for its owner");
+        });
+        let actor = owner.recv().expect("the key runtime accepted its owner");
 
         Self {
             actor,
             public,
             sign_permit: Arc::new(tokio::sync::Semaphore::new(1)),
+            _home: Arc::new(home),
         }
     }
 
@@ -431,6 +422,22 @@ impl KeyEngineHandle {
         {
             Ok(found) => Ok(found),
             Err(refused) => Err(collapse_send_error(refused)),
+        }
+    }
+
+    /// Stop the owner after the messages already in its inbox, and wait until
+    /// its stop step has wiped the key material. A handle used afterwards
+    /// answers that the owner has stopped. The wallet's close calls it.
+    pub(crate) async fn shutdown(&self) {
+        // `stop_gracefully` errs only when the owner is no longer running,
+        // which is a stop already under way; the wait below covers both.
+        if let Err(not_running) = self.actor.stop_gracefully().await {
+            tracing::debug!(?not_running, "the key owner is already stopping");
+        }
+        // `wait_for_shutdown_result`, not `wait_for_shutdown`: the latter
+        // resolves when the mailbox closes, before `on_stop` has wiped.
+        if let Err(hook) = self.actor.wait_for_shutdown_result().await {
+            tracing::warn!(?hook, "the key owner's stop hook failed");
         }
     }
 
@@ -523,649 +530,4 @@ impl KeyEngine for KeyEngineHandle {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
-    //! Stage-2 Step-1 contract tests for [`KeyActor`] / [`KeyEngineHandle`],
-    //! per `STAGE_2_KEY_ENGINE_ACTOR.md` §5.2. No mocks: every test runs a real
-    //! [`KeyActor`] over a real [`AllKeysBlob`] (`account_from_seed`
-    //! against a deterministic testnet seed — the same fixture shape
-    //! `LocalKeys` tests use) and exercises it through real messages.
-    //!
-    //! `AllKeysBlob` is not `Clone` (V3.0 not-clone discipline), so tests that
-    //! need the *same* key material on both the actor side and the `LocalKeys`
-    //! oracle side build **two** blobs from the **same** seed; rederivation is
-    //! deterministic, so the two blobs are byte-identical. The detection input
-    //! is built from the actor-side blob's public keys and is valid for both.
-    //!
-    //! ## Zeroize observability
-    //!
-    //! The actor owns a real `AllKeysBlob` directly (not a test fixture
-    //! wrapper), so the byte-level wipe-on-drop is owned by `shekyl-crypto-pq`'s
-    //! `AllKeysBlob` tests, not re-tested here. What these tests pin is (a) the
-    //! *type-level* wipe contract ([`zeroize_on_drop_contract`]); (b) the
-    //! *lifecycle* behavior that triggers the drop — clean stop and
-    //! panic-fail-stop both terminate the actor task, at which point
-    //! `AllKeysBlob`'s `ZeroizeOnDrop` (plus the explicit `on_stop` wipe) runs;
-    //! and (c) the *reply-path* wipe ([`reply_path_wipes_on_drop`]), the
-    //! Stage-2-specific surface where a secret-bearing reply traverses kameo's
-    //! channel and must wipe when the channel drops it (e.g. ask-cancellation).
-    //! A fixture-drop-counter that observed the *blob* wipe firing at actor-stop
-    //! would require making `KeyActor` generic over the blob type, distorting
-    //! the production shape for a property the dependency already tests; that is
-    //! deliberately not done. The reply-path observation does *not* need that —
-    //! it routes a dedicated instrumented `ZeroizeOnDrop` reply through the
-    //! mailbox without touching `KeyActor`'s production shape.
-
-    use super::*;
-
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    use shekyl_crypto_pq::account::{account_from_seed, AllKeysBlob, Network};
-    use shekyl_crypto_pq::handle::derive_output_handle;
-    use shekyl_crypto_pq::kem::HybridCiphertext;
-    use shekyl_crypto_pq::key_image::KeyImage;
-    use shekyl_crypto_pq::output::{
-        compute_output_key_image, construct_output, scan_output_recover,
-    };
-    use shekyl_curve_generators::biased_hash_to_point;
-    use shekyl_types::{OutputIndexInTx, TxHash};
-    use zeroize::{Zeroize, ZeroizeOnDrop};
-
-    use crate::engine::local_keys::LocalKeys;
-    use crate::engine::traits::key::{OutputPosition, MAX_OUTPUT_POSITIONS};
-
-    /// Deterministic seed shared by the actor side and the `LocalKeys` oracle.
-    const TEST_SEED: [u8; 32] = [7u8; 32];
-    /// A different wallet's seed — used to build an output the test wallet does
-    /// not own (the `NotMine` case).
-    const STRANGER_SEED: [u8; 32] = [9u8; 32];
-    /// Sender-side tx-key secret for `construct_output`; its value does not
-    /// affect receiver-side recovery (the recipient only sees the ciphertext).
-    const TEST_TX_KEY_SECRET: [u8; 32] = [11u8; 32];
-
-    /// Rederive a fresh [`AllKeysBlob`] from `seed` (testnet).
-    fn make_blob(seed: [u8; 32]) -> AllKeysBlob {
-        let (_master_seed, blob) = account_from_seed(&seed, Network::Testnet)
-            .expect("test derivation succeeds for a testnet seed");
-        blob
-    }
-
-    fn checked(blob: AllKeysBlob) -> crate::engine::local_keys::CheckedKeys {
-        crate::engine::local_keys::CheckedKeys::check(blob)
-            .expect("a seed derives a valid spend key")
-    }
-
-    /// A synthetic on-chain output paid to a wallet's primary address: what
-    /// the proof tests read off the chain.
-    struct PaidOutput {
-        ciphertext: HybridCiphertext,
-        output_key: [u8; 32],
-        commitment: [u8; 32],
-        view_tag: u8,
-        enc_amount: [u8; 8],
-        amount_tag_on_chain: u8,
-        enc_label: [u8; 8],
-        label_tag_on_chain: u8,
-        output_index: u64,
-    }
-
-    /// Build a synthetic on-chain output paid to `recipient`'s primary address.
-    fn build_output_paid_to(recipient: &AllKeysBlob, output_index: u64, amount: u64) -> PaidOutput {
-        let constructed = construct_output(
-            shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET)
-                .output_positions(usize::try_from(output_index).unwrap() + 1)
-                .at(output_index)
-                .unwrap(),
-            &recipient.x25519_pk,
-            &recipient.ml_kem_ek,
-            recipient.spend_pk.as_canonical_bytes(),
-            amount,
-        )
-        .expect("construct_output succeeds for synthetic output");
-
-        PaidOutput {
-            ciphertext: HybridCiphertext {
-                x25519: constructed.kem_ciphertext_x25519,
-                ml_kem: constructed.kem_ciphertext_ml_kem.clone(),
-            },
-            output_key: constructed.output_key,
-            commitment: constructed.commitment,
-            view_tag: constructed.view_tag_prefilter,
-            enc_amount: constructed.enc_amount_bytes(),
-            amount_tag_on_chain: constructed.amount_tag(),
-            enc_label: constructed.enc_label_bytes(),
-            label_tag_on_chain: constructed.label_tag(),
-            output_index,
-        }
-    }
-
-    /// The wallet's canonical key image for `paid`, `KI = (ho + b) * Hp(O)`,
-    /// by the receive primitives the scanner runs.
-    fn canonical_key_image(owner: &AllKeysBlob, paid: &PaidOutput) -> KeyImage {
-        let recovered = scan_output_recover(
-            owner.view_sk.as_canonical_bytes(),
-            owner.ml_kem_dk.as_canonical_bytes(),
-            &paid.ciphertext.x25519,
-            &paid.ciphertext.ml_kem,
-            &paid.output_key,
-            &paid.commitment,
-            &paid.enc_amount,
-            paid.amount_tag_on_chain,
-            &paid.enc_label,
-            paid.label_tag_on_chain,
-            paid.view_tag,
-            paid.output_index,
-        )
-        .expect("the owner recovers its own output");
-        let hp_bytes = biased_hash_to_point(paid.output_key).compress().to_bytes();
-        compute_output_key_image(
-            &recovered.combined_ss,
-            paid.output_index,
-            owner.spend_sk.as_canonical_bytes(),
-            &hp_bytes,
-        )
-        .expect("the key image computes")
-        .key_image
-    }
-
-    /// `count` distinct output positions.
-    fn positions(count: usize) -> Vec<OutputPosition> {
-        (0..count)
-            .map(|i| {
-                let i = u64::try_from(i).expect("a test count fits u64");
-                let mut tx_hash = [0u8; 32];
-                tx_hash[..8].copy_from_slice(&i.to_le_bytes());
-                (
-                    TxHash::from_bytes(tx_hash),
-                    OutputIndexInTx::from_raw(i % 16),
-                )
-            })
-            .collect()
-    }
-
-    /// The one batch `positions` makes; panics when it makes another number.
-    fn one_batch(positions: &[OutputPosition]) -> OutputPositions {
-        let mut parts = OutputPositions::parts(positions);
-        let batch = parts.next().expect("positions make a batch");
-        assert!(parts.next().is_none(), "positions make one batch");
-        batch
-    }
-
-    // The key owner's handles are the derivation's, one per position in
-    // order, and the same as `LocalKeys` derives with no mailbox.
-    #[tokio::test]
-    async fn the_key_owners_handles_are_the_derivations_in_order() {
-        let view_secret = *make_blob(TEST_SEED).view_sk.as_canonical_bytes();
-        let asked = positions(40);
-        let expected: Vec<OutputHandle> = asked
-            .iter()
-            .map(|(tx_hash, index)| derive_output_handle(&view_secret, tx_hash, index.to_raw()))
-            .collect();
-
-        let local = LocalKeys::from_keys_blob(checked(make_blob(TEST_SEED)));
-        assert_eq!(local.output_handles(&one_batch(&asked)), expected);
-
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let answered = handle
-            .output_handles(one_batch(&asked))
-            .await
-            .expect("the key owner runs");
-        assert_eq!(answered, expected);
-
-        // Asked again, the same handles: the merge of a re-scanned block
-        // names its outputs as the first merge did.
-        let again = handle
-            .output_handles(one_batch(&asked))
-            .await
-            .expect("the key owner runs");
-        assert_eq!(again, expected);
-    }
-
-    // A handle belongs to one wallet and one position: another transaction,
-    // another index or another wallet's view secret gives another handle.
-    #[tokio::test]
-    async fn a_handle_is_one_wallets_for_one_position() {
-        let tx = TxHash::from_bytes([3u8; 32]);
-        let asked = vec![
-            (tx, OutputIndexInTx::from_raw(0)),
-            (tx, OutputIndexInTx::from_raw(1)),
-            (TxHash::from_bytes([4u8; 32]), OutputIndexInTx::from_raw(0)),
-        ];
-        let mine = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        )
-        .output_handles(one_batch(&asked))
-        .await
-        .expect("the key owner runs");
-        assert_ne!(mine[0], mine[1], "another index, another handle");
-        assert_ne!(mine[0], mine[2], "another transaction, another handle");
-
-        let strangers = KeyEngineHandle::spawn(
-            checked(make_blob(STRANGER_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        )
-        .output_handles(one_batch(&asked))
-        .await
-        .expect("the key owner runs");
-        for (ours, theirs) in mine.iter().zip(&strangers) {
-            assert_ne!(ours, theirs, "another wallet, another handle");
-        }
-    }
-
-    // The bound is the type's: positions are cut into parts of at most
-    // `MAX_OUTPUT_POSITIONS`, in order, with nothing lost or repeated.
-    #[test]
-    fn positions_are_cut_at_the_bound_in_order() {
-        assert_eq!(OutputPositions::parts(&[]).count(), 0, "nothing to ask");
-
-        let full = positions(MAX_OUTPUT_POSITIONS);
-        let parts: Vec<OutputPositions> = OutputPositions::parts(&full).collect();
-        assert_eq!(parts.len(), 1, "a batch at the bound is one message");
-        assert_eq!(parts[0].as_slice(), full.as_slice());
-
-        let over = positions(2 * MAX_OUTPUT_POSITIONS + 1);
-        let parts: Vec<OutputPositions> = OutputPositions::parts(&over).collect();
-        assert_eq!(
-            parts
-                .iter()
-                .map(|part| part.as_slice().len())
-                .collect::<Vec<_>>(),
-            [MAX_OUTPUT_POSITIONS, MAX_OUTPUT_POSITIONS, 1],
-            "no part is over the bound"
-        );
-        let rejoined: Vec<OutputPosition> = parts
-            .iter()
-            .flat_map(|part| part.as_slice().iter().copied())
-            .collect();
-        assert_eq!(rejoined, over, "every position once, in order");
-    }
-
-    // The key owner's longest handle step, for the figure the rustdoc of
-    // `MAX_OUTPUT_POSITIONS` states. Run on the floor device:
-    //
-    //   cargo test --release -p shekyl-engine-core --lib \
-    //       the_largest_handle_batch_on_this_machine -- --ignored --nocapture
-    //
-    // It asserts only that the batch is answered whole; the time is read.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "a wall-clock measurement for the floor device, read by a person"]
-    async fn the_largest_handle_batch_on_this_machine() {
-        const ROUNDS: usize = 200;
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let asked = positions(MAX_OUTPUT_POSITIONS);
-        let mut micros = Vec::with_capacity(ROUNDS);
-        for _ in 0..ROUNDS {
-            let batch = one_batch(&asked);
-            let started = std::time::Instant::now();
-            let answered = handle
-                .output_handles(batch)
-                .await
-                .expect("the key owner runs");
-            micros.push(started.elapsed().as_micros());
-            assert_eq!(answered.len(), MAX_OUTPUT_POSITIONS);
-        }
-        micros.sort_unstable();
-        println!(
-            "handle batch of {MAX_OUTPUT_POSITIONS}: rounds={ROUNDS} min={}us median={}us p99={}us max={}us",
-            micros[0],
-            micros[ROUNDS / 2],
-            micros[ROUNDS * 99 / 100],
-            micros[ROUNDS - 1],
-        );
-    }
-
-    // §5.2 test 2 — Mailbox `Send` contract (structural): message + reply types
-    // are `Send` as kameo requires.
-    #[test]
-    fn message_and_reply_types_are_send() {
-        fn assert_send<T: Send>() {}
-        assert_send::<DeriveOutputHandles>();
-        assert_send::<Vec<OutputHandle>>();
-        assert_send::<SignTransaction>();
-    }
-
-    // §5.2 (zeroize observability, type layer) — the actor's secret-bearing
-    // owned types satisfy the wipe-on-drop contract at compile time.
-    #[test]
-    fn zeroize_on_drop_contract() {
-        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
-        assert_zeroize_on_drop::<AllKeysBlob>();
-    }
-
-    // §5.2 test 3 — `account_public_address` resolves after the actor is stopped
-    // (no actor interaction; served from the public projection).
-    #[tokio::test]
-    async fn account_public_address_resolves_after_stop() {
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let oracle = LocalKeys::from_test_seed(TEST_SEED);
-        let oracle_addr = oracle.account_public_address().clone();
-
-        handle
-            .actor
-            .stop_gracefully()
-            .await
-            .expect("graceful stop signalled");
-        handle.actor.wait_for_shutdown().await;
-        assert!(!handle.actor.is_alive(), "actor is stopped");
-
-        let addr = handle.account_public_address();
-        assert_eq!(addr.pqc_public_key, oracle_addr.pqc_public_key);
-        assert_eq!(
-            addr.classical_address_bytes,
-            oracle_addr.classical_address_bytes
-        );
-    }
-
-    /// Minimal [`TxToSign`] for actor dispatch tests (no inputs).
-    fn dummy_tx_to_sign() -> TxToSign {
-        use crate::engine::traits::key::{FcmpPlusPlusContext, FeeDirective};
-        use shekyl_address::Network;
-        use shekyl_tx_builder::TreeContext;
-        TxToSign {
-            network: Network::Mainnet,
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-            fcmp_plus_plus_context: FcmpPlusPlusContext {
-                tree: TreeContext {
-                    reference_block: shekyl_types::BlockHash::NULL,
-                    tree_root: shekyl_types::CurveTreeRoot::from_bytes([0; 32]),
-                    tree_depth: 1,
-                },
-            },
-            fee: FeeDirective {
-                fee_no_change: 0,
-                fee_with_change: Some(0),
-            },
-            signer: crate::engine::key_actor::key_set::KeySet::Principal,
-        }
-    }
-
-    /// Test-only message whose handler panics, to exercise the §4.5 fail-stop
-    /// path. Not gated out of the production surface beyond `#[cfg(test)]`.
-    struct InjectPanic;
-
-    impl Message<InjectPanic> for KeyActor {
-        type Reply = ();
-
-        async fn handle(
-            &mut self,
-            _msg: InjectPanic,
-            _ctx: &mut Context<Self, Self::Reply>,
-        ) -> Self::Reply {
-            panic!("test-injected panic: exercise fail-stop");
-        }
-    }
-
-    // --- Finding 4 reply-path wipe probe ---------------------------------
-    //
-    // The Stage-2-specific zeroization surface is the reply channel: a
-    // secret-bearing reply moved through kameo's bounded mailbox / oneshot can
-    // leave a copy in a freed channel allocation if the type does not wipe on
-    // drop. No reply of the key owner carries a secret today (handles,
-    // signatures and proofs are not secrets); the scan steps `OW-R5` package 3
-    // moves here will. This harness proves the *mechanism* such a reply
-    // relies on — that routing a `ZeroizeOnDrop` reply through the actor and
-    // dropping it (exactly what the channel does to an un-taken reply on
-    // ask-cancellation) runs the zeroizing `Drop`.
-    static PROBE_REPLY_WIPED: AtomicBool = AtomicBool::new(false);
-
-    /// Observable stand-in for a reply's secret fields: its `Zeroize`
-    /// flips the global flag, so the derived `ZeroizeOnDrop` `Drop` is visible.
-    struct ProbeDropFlag;
-    impl Zeroize for ProbeDropFlag {
-        fn zeroize(&mut self) {
-            PROBE_REPLY_WIPED.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[derive(ZeroizeOnDrop)]
-    struct ProbeReplyVal {
-        // The `ZeroizeOnDrop` derive's `Drop` calls `flag.zeroize()`.
-        flag: ProbeDropFlag,
-    }
-
-    struct ProbeReply;
-    impl Message<ProbeReply> for KeyActor {
-        // `Result<T, E>` is `kameo::Reply` for any `T: Send + 'static`, so the
-        // probe reply need not implement `Reply` itself — the
-        // `Result<_, KeyEngineError>` shape of the signing and proof replies.
-        type Reply = Result<ProbeReplyVal, KeyEngineError>;
-
-        async fn handle(
-            &mut self,
-            _msg: ProbeReply,
-            _ctx: &mut Context<Self, Self::Reply>,
-        ) -> Self::Reply {
-            Ok(ProbeReplyVal {
-                flag: ProbeDropFlag,
-            })
-        }
-    }
-
-    // §5.2 test 4 (Finding 4) — the actor reply path wipes on drop. Routes a
-    // `ZeroizeOnDrop` reply through the mailbox, confirms it is intact while the
-    // caller holds it, then drops it (modelling the channel dropping an un-taken
-    // reply on `ask`-cancellation) and asserts the zeroizing `Drop` ran.
-    #[tokio::test]
-    async fn reply_path_wipes_on_drop() {
-        PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-
-        let reply = handle
-            .actor
-            .ask(ProbeReply)
-            .await
-            .expect("probe reply resolves");
-        assert!(
-            !PROBE_REPLY_WIPED.load(Ordering::SeqCst),
-            "reply must not be wiped while the caller still holds it"
-        );
-
-        drop(reply);
-        assert!(
-            PROBE_REPLY_WIPED.load(Ordering::SeqCst),
-            "dropping the reply runs its zeroizing Drop — the same Drop the \
-             channel runs on an un-taken reply at ask-cancellation"
-        );
-    }
-
-    // §5.2 test 4 — Panic → fail-stop → terminal. A handle ask answers
-    // `KeyOwnerStopped`; a sign ask answers `KeyActorUnavailable`. Neither
-    // recovers on retry (§2.6).
-    #[tokio::test]
-    async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let asked = positions(3);
-
-        // Sanity: a live ask works before the panic.
-        assert!(handle.output_handles(one_batch(&asked)).await.is_ok());
-
-        // Inject the panic. kameo catches it via on_panic → Break (fail-stop);
-        // the panicking ask itself resolves to a transport error (the reply
-        // channel is dropped as the actor dies). The contract under test is
-        // what happens *after* death.
-        let panic_ask = handle.actor.ask(InjectPanic).await;
-        assert!(
-            panic_ask.is_err(),
-            "ask whose handler panics resolves to a transport error"
-        );
-        handle.actor.wait_for_shutdown().await;
-        assert!(!handle.actor.is_alive(), "panic fail-stops the actor");
-
-        // Terminal + non-retryable: every subsequent handle ask is
-        // `KeyOwnerStopped`, no matter how many times we retry.
-        for attempt in 0..3 {
-            let err = handle
-                .output_handles(one_batch(&asked))
-                .await
-                .expect_err("post-death ask fails");
-            assert_eq!(err, KeyOwnerStopped, "attempt {attempt}");
-        }
-
-        // sign_transaction against the dead actor is likewise unavailable
-        // (not the stub error — the actor never runs the handler).
-        let sign_err = handle
-            .sign_transaction(dummy_tx_to_sign())
-            .await
-            .expect_err("post-death sign fails");
-        assert!(matches!(sign_err, KeyEngineError::KeyActorUnavailable));
-    }
-
-    // §5.2 test 3 (continued) — sign_transaction on a live actor rejects an
-    // empty input list before touching secrets.
-    #[tokio::test]
-    async fn sign_transaction_live_rejects_empty_inputs() {
-        let handle = KeyEngineHandle::spawn(
-            checked(make_blob(TEST_SEED)),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let err = handle
-            .sign_transaction(dummy_tx_to_sign())
-            .await
-            .expect_err("empty inputs are rejected");
-        assert!(matches!(err, KeyEngineError::Primitive { .. }));
-    }
-
-    // --- WI-RPC-3 proof bridge (actor-mailbox round trips) -----------------
-
-    use crate::engine::proof_bridge::{
-        InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
-    };
-    use shekyl_proofs::reserve_proof::{verify_reserve_proof, ReserveOnChainOutput};
-    use shekyl_proofs::tx_proof::{verify_inbound_proof, OnChainOutput};
-
-    /// Synthetic canonical address bytes for proof binding — the proofs
-    /// crate treats the address as opaque challenge input, so any stable
-    /// byte string exercises the binding.
-    const TEST_ADDRESS_BYTES: &[u8] = b"shekyl-test-canonical-address";
-    const TEST_MESSAGE: &[u8] = b"WI-RPC-3 proof bridge round trip";
-
-    // Actor-generated INBOUND proof verifies wallet-lessly against the
-    // wallet's public keys and the on-chain output data.
-    #[tokio::test]
-    async fn inbound_proof_via_actor_round_trips() {
-        let tx_hash = [21u8; 32];
-        let blob = make_blob(TEST_SEED);
-        let view_pk = *blob.view_pk.as_canonical_bytes();
-        let spend_pk = *blob.spend_pk.as_canonical_bytes();
-        let input = build_output_paid_to(&blob, 0, 5_000);
-
-        let on_chain = OnChainOutput {
-            output_key: input.output_key,
-            commitment: input.commitment,
-            enc_amount: input.enc_amount,
-            x25519_eph_pk: input.ciphertext.x25519,
-            ml_kem_ct: input.ciphertext.ml_kem.clone(),
-        };
-
-        let handle = KeyEngineHandle::spawn(
-            checked(blob),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let proof = handle
-            .generate_inbound_proof(InboundProofRequest {
-                network_id: shekyl_network::HARNESS_NETWORK_ID,
-                txid: tx_hash,
-                address_bytes: TEST_ADDRESS_BYTES.to_vec(),
-                message: TEST_MESSAGE.to_vec(),
-                outputs: vec![InboundProofOutput {
-                    vout_index: 0,
-                    ciphertext: input.ciphertext.clone(),
-                }],
-            })
-            .await
-            .expect("actor generates the inbound proof");
-
-        let verified = verify_inbound_proof(
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &proof,
-            &tx_hash,
-            TEST_ADDRESS_BYTES,
-            TEST_MESSAGE,
-            &view_pk,
-            &spend_pk,
-            &[on_chain],
-        )
-        .expect("verifier accepts the actor-generated proof");
-        assert_eq!(verified.len(), 1);
-        assert_eq!(verified[0].amount, 5_000, "decrypted amount round-trips");
-    }
-
-    // Actor-generated reserve proof verifies wallet-lessly and discloses
-    // the claimed key image; a tampered challenge message is rejected.
-    #[tokio::test]
-    async fn reserve_proof_via_actor_round_trips_and_binds_message() {
-        let blob = make_blob(TEST_SEED);
-        let spend_pk = *blob.spend_pk.as_canonical_bytes();
-        let input = build_output_paid_to(&blob, 0, 9_000);
-        // The wallet's canonical key image for the output.
-        let key_image = canonical_key_image(&blob, &input);
-
-        let on_chain = ReserveOnChainOutput {
-            output_key: input.output_key,
-            commitment: input.commitment,
-            enc_amount: input.enc_amount,
-        };
-
-        let handle = KeyEngineHandle::spawn(
-            checked(blob),
-            crate::engine::key_actor::key_set::ExitKeySets::none(),
-        );
-        let proof = handle
-            .generate_reserve_proof(ReserveProofRequest {
-                network_id: shekyl_network::HARNESS_NETWORK_ID,
-                address_bytes: TEST_ADDRESS_BYTES.to_vec(),
-                message: TEST_MESSAGE.to_vec(),
-                outputs: vec![ReserveProofOutput {
-                    vout_index: 0,
-                    ciphertext: input.ciphertext.clone(),
-                    key_image,
-                    output_key: input.output_key,
-                }],
-            })
-            .await
-            .expect("actor generates the reserve proof");
-
-        let verified = verify_reserve_proof(
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &proof,
-            TEST_ADDRESS_BYTES,
-            TEST_MESSAGE,
-            &spend_pk,
-            std::slice::from_ref(&on_chain),
-        )
-        .expect("verifier accepts the actor-generated proof");
-        assert_eq!(verified.len(), 1);
-        assert_eq!(verified[0].amount, 9_000, "decrypted amount round-trips");
-        assert_eq!(
-            verified[0].key_image, key_image,
-            "the disclosed key image is the wallet's canonical one"
-        );
-
-        // Message binding: a different challenge message must not verify.
-        verify_reserve_proof(
-            &shekyl_network::HARNESS_NETWORK_ID,
-            &proof,
-            TEST_ADDRESS_BYTES,
-            b"a different challenge",
-            &spend_pk,
-            std::slice::from_ref(&on_chain),
-        )
-        .expect_err("tampered challenge message is rejected");
-    }
-}
+mod tests;
