@@ -402,9 +402,11 @@ unenforced miner's zero-fee row beside the relay stuffer's.
   EUP-4's (`FOLLOWUPS.md`). §12.4.1's A1, A4, A5 and A6 rows give the
   current run.
 - `FEE_LADDER_DERIVATION.md` §11.7 is the dated run at `5574be2ea`. The
-  current `--fee-floor` runs FL-E1 on the exact window only: 600 cells,
-  4 not converged, worst 87 bp, all at age 12, `ε` = 3, `D` = 400,
-  displaced start.
+  exact-window `--fee-floor` checkpoint at 30,000 blocks had four of 600
+  above 50 bp, worst 87 bp, all at age 12, `ε` = 3, `D` = 400,
+  displaced start. [§5.49](#549-fee-feedback-over-longer-traces)
+  supersedes that reading. None exceeded 50 bp at the longer horizon,
+  yet all 600 still moved.
 - Appendix A is deleted; Appendix A2 names each row's subject.
 
 The falsifier holds over the documents in scope: no current-tense
@@ -6903,6 +6905,98 @@ separate from the stopping rule.
 3. Some prices will still move at the limit despite meeting the 50 bp
    criterion. The reward changes along the trace. The static ladder,
    slew and other independent readings should be unchanged.
+
+**Results, 2026-12-25.** [Every cell and signed change](data/fee-feedback.tsv)
+is keyed by instrument, starting age in years, median in bytes, elasticity
+in thousandths, demand scale and initial volume. The readings supersede
+the 30,000-block conclusions in FL-V12 and ESR-9. They describe a moving
+chain. Even two flat windows only establish local price stability.
+
+| Paid Standard rate | Above 50 bp at 30,000 → final | Worst tail in bp | Two flat tails | Still moving at 120,000 | Changed fee range |
+| --- | --- | --- | --- | --- | --- |
+| Served ladder | 18 → 8 (−10) | 833 → 833 (0) | 282 | 318 | 329 / 600 |
+| Fine floor | 4 → 0 (−4) | 87 → 22 (−65) | 0 | 600 | 600 / 600 |
+
+Of 354 served tails that initially moved, 317 changed range. Another
+12 of the 246 initially flat tails subsequently changed price. All 600
+fine tails initially moved. No cell crossed from inside to outside the
+50 bp band. Among the 918 unresolved traces, 910 ended inside the band
+and 210 even printed zero whole basis points. At age zero, median
+300,000 and constant demand 50, for example, the served fee fell from
+115,868–115,888 to 115,312–115,332 while the amplitude stayed at 1 bp.
+Demand was constant throughout. The reward and correction can still move.
+
+**All 18 served exceptions in FL-V12.** Each row covers both starts
+(`D` and `8D`) at every listed elasticity. Median is a multiple of
+300,000 bytes. Prices and residuals are atomic units per byte. Changes
+are final minus original for the low and high ends respectively.
+
+| Age | Median | D | ε | Cells | Fee at 30,000 → final | Δ low / high | Amplitude in bp (Δ) | Blocks | Residual |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 50× | 50 | 2, 3 | 4 | 48–52 → 48–52 | 0 / 0 | 833 → 833 (0) | 120,000 | 4 |
+| 12 | 50× | 400 | 0.5 | 2 | 124–128 → 128 | +4 / 0 | 322 → 0 (−322) | 66,000 | 0 |
+| 12 | 50× | 400 | 1 | 2 | 124–128 → 128 | +4 / 0 | 322 → 0 (−322) | 111,000 | 0 |
+| 12 | 50× | 400 | 2, 3 | 4 | 124–128 → 124–128 | 0 / 0 | 322 → 322 (0) | 120,000 | 4 |
+| 30 | 10× | 100 | 1, 2 | 4 | 664–668 → 664 | 0 / −4 | 60 → 0 (−60) | 66,000 | 0 |
+| 30 | 10× | 100 | 3 | 2 | 664–668 → 664 | 0 / −4 | 60 → 0 (−60) | 99,000 | 0 |
+
+**All four fine exceptions in ESR-9.** Age 12, ε = 3, D = 400,
+start 3,200. Each moved from 87 to 0 whole bp (−87) at 120,000
+blocks. Each price still moved. The table converts the scaled integers
+to atomic units per byte. The new grid maximum of 22 bp is at age 4,
+ε = 1, D = 400, start 3,200 at all four medians.
+
+| Median | Fee at 30,000 | Fee at 120,000 | Δ low / high | Residual |
+| --- | --- | --- | --- | --- |
+| 1× | 714225.941100–720481.908704 | 726666.090092–726703.186092 | +12440.148992 / +6221.277388 | 487.142440 |
+| 3× | 79358.437900–80053.545408 | 80740.676676–80744.798452 | +1382.238776 / +691.253044 | 54.126936 |
+| 10× | 7142.259408–7204.819084 | 7266.660900–7267.031860 | +124.401492 / +62.212776 | 4.871424 |
+| 50× | 285.690376–288.192760 | 290.666436–290.681272 | +4.976060 / +2.488512 | 0.194856 |
+
+**How to read the output.** The JSON keeps the original tail under
+`at_30000` and puts the final tail at the top of each feedback row.
+The TSV uses those two ranges in native units, with integer deltas.
+For `ladder` one unit is one atomic unit per byte. For `floor` divide by
+`SCALE` (1,000,000). The amplitude in each tail is the integer part
+of 10,000 × (high − low) / low. The historical `settled` and
+`converged` fields classify that amplitude. `stop` records whether
+the price was flat across the two final windows. The residual is their
+combined maximum less their combined minimum. A price step between two
+individually flat windows therefore counts.
+
+The ladder fixes the demand reference price at `D`. The fine instrument
+fixes it at the initial volume. For displaced starts the comparison
+between instruments cannot isolate rounding. The eight persistent
+served exceptions each span one floor tick. Their cause cannot be
+established just by matching coordinates across the two grids.
+The dated §11.7 run at `5574be2ea` used an earlier model (77 → 34 bp
+worst on its exact arm). Its retired integer-window comparison and
+the earlier quantized designs remain historical measurements.
+
+**Predictions 1–3 held.** Each old feedback field reproduced at the
+checkpoint, including the historical classification recomputed from
+that tail. FL-R23 lookback grace remains a fixed 30,000-block comparison
+(maxima 421, 554, 684 bp at G = 3, 4, 5). All output outside feedback
+matched field for field. The static quotes, Poisson slew, annual
+economy, zone and placement runs do not consume these tails.
+
+**Reproduction.** From `rust`, run
+`cargo build --locked --release -p shekyl-economics-sim`, then
+`target/release/shekyl-economics-sim --fee-ladder` and separately
+`target/release/shekyl-economics-sim --fee-floor` without overrides.
+The grids drive their own deterministic demand. The independent slew
+grid uses the pinned seed. Compare stdout JSON by the keys above.
+Predictions were committed at `b0121fc00c`. The full extended grids
+run outside PR CI. CI checks the existing fine grid at the original
+checkpoint plus one comparison, individual extended cells and synthetic
+traces including a cycle below one bp and a step at a window boundary.
+
+| Instrument | Code | SHA-256 of stdout |
+| --- | --- | --- |
+| Served, original | `5d5008e226` | `f10175ba473ec76253389b8f49f07d8e70b76b565e6a3729c8cb4b30f5a11250` |
+| Served, extended | `853f585ac4` | `e19d08801dcc90d5e530eb71899cf8f60db2eb53072c4b7f7c79c4d19183eba4` |
+| Fine, original | `5d5008e226` | `94c8c1ea871b9e43b066bd43e3c734726b1f3c228eea933225d2e8e2d18eb181` |
+| Fine, extended | `853f585ac4` | `c44d4228e41af0b2f10676901877738a04c360941782539cb86dd644775f8269` |
 
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
