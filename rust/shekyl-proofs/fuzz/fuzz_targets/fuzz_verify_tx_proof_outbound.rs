@@ -5,6 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use shekyl_crypto_pq::tx_key::DisclosedTxKey;
 use shekyl_proofs::tx_proof::{verify_outbound_proof, OnChainOutput};
 
 fuzz_target!(|data: &[u8]| {
@@ -35,11 +36,23 @@ fuzz_target!(|data: &[u8]| {
         ml_kem_ct: vec![0u8; 1088],
     }];
 
+    // The verifier refuses a proof whose disclosed seed does not make the
+    // transaction's public key, so give it the key that seed makes and let
+    // the input reach the rest of the verifier.
+    let tx_public_key = match proof_bytes.get(1..33) {
+        Some(seed) => DisclosedTxKey::from_bytes(seed.try_into().expect("32 bytes"))
+            .public()
+            .compress()
+            .to_bytes(),
+        None => [0u8; 32],
+    };
+
     let _ = verify_outbound_proof(
         // Any id: the verifier frames under whichever network it is given.
         &[0u8; 16],
         proof_bytes,
         &txid,
+        &tx_public_key,
         address,
         msg,
         &spend_pubkey,

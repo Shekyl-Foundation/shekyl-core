@@ -12,9 +12,8 @@ the store is.
 `shekyl-crypto-pq`'s `exit_outputs`, `archival_p` and `output` modules
 are read at `dev` `50624175bc`, the merge of #2032. Where §7 and the code
 disagree, the code wins, and §6 lists each place. #2032's hash has
-REO-Q3's coverage. Its vectors move once more, when #2031 makes a
-transaction key a 32-byte seed; until then this document cites no hash
-value as final.
+REO-Q3's coverage, and its vectors (`ARCHIVAL_EXIT_DERIVE_V1`) are
+recorded under the release's transaction seed (`OKC-Q2`).
 
 **Identifier family:** `REO-` (registered here and in
 [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2 at birth, rule
@@ -85,9 +84,9 @@ the exit keys and the release key (`derive_exit_keys`,
 hash with `release_outputs_ahead` before the join, and puts it in the
 post. The release is built under that same transaction key, so its
 outputs are the registered ones. The harness, the rules fixture and the
-forge do the same. #2031 makes a transaction key a 32-byte seed and
-turns `TxKey::from_release_seed` into the seed constructor, and the
-registered bytes move with it.
+forge do the same. A transaction key is a 32-byte seed (`OKC-Q2`), and
+`TxKey::from_release_seed` takes the slot's
+`shekyl-archival-p-release-tx-seed-v1` output as that seed.
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.
@@ -98,14 +97,13 @@ small chain, the producer plan, the bond-post vector and the bench
 corpora are in-tree and regenerate in the PR. The shard-fill chain holds
 no join (`plans/shard-fill.toml`) and parses unchanged; whether the
 schema bump moves the store digest its trace carries is checked in the
-build. Crypto Audit's #2031 (the transaction key from a seed) lands
-first of the OKC work and moves every network's genesis. So this PR's
-chains are forged on #2031's genesis, after #2031's own re-forge, and
-are forged once.
+build. The transaction seed (`OKC-Q2`, #2031) moved every network's
+genesis, so this PR's chains are forged on that genesis, and are forged
+once.
 
 The `-v2` leaf record and the claim-key anchor (OKC-Q1) are not started
-(Crypto Audit on #2031, 2026-12-24): OKC Round 1 begins after #2031
-merges, then the build, with no date. This PR's chains do not wait for
+(Crypto Audit on #2031, 2026-12-24): OKC Round 1 comes next, then the
+build, with no date. This PR's chains do not wait for
 it. When it lands every chain is forged again, since each `0x07` record
 changes, but the registered bytes do not move: the hash covers the leaf
 point, which neither the amount nor the anchor enters, and no other
@@ -205,8 +203,7 @@ the record bind it. `exit_outputs_hash` on `dev` has this coverage:
   output's hashed bytes therefore leave out the 32-byte record
   (REO-D7). A release may carry the registered point with a wrong
   record: the same class of risk as REO-Q1 (REO-T7). #2032's hash has
-  this coverage; its vectors move once more with #2031's seed
-  constructor. How the wallet handles an output with a wrong
+  this coverage. How the wallet handles an output with a wrong
   record (sweep it, not refuse it) belongs to Crypto Audit's Round 1 for
   #2027, and is not part of this document.
 

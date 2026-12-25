@@ -186,6 +186,36 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "never a signing nonce. Made only by IntentSeed::rerandomization_seed, per input in "
         "the intent's input order, by HKDF under shekyl/multisig-intent-rerandomize-v1 from "
         "the intent's group-secret seed (PQC_MULTISIG.md §9.5); no caller passes one in"),
+    # The transaction key (tx_key.rs). `TxKey::from_seed` is not a generator: it
+    # is the one place a transaction's 32-byte seed is split, by HKDF-SHA-512
+    # under separate labels, into the scalar r, the KEM root and the output
+    # order's stream. Each caller is listed with where its seed comes from. r
+    # signs at most an outbound payment proof, whose nonce schnorr::sign draws
+    # apart from it; no seed below is a signing or proving nonce.
+    ("shekyl-crypto-pq/src/tx_key.rs", "from_genesis_seed"): (
+        "G1", 1, "the genesis transaction's seed: the envelope frame of the network's "
+        "name_id and its recipients (shekyl/genesis-tx-seed-v1). Public by design (NI-R12: "
+        "anyone rebuilds genesis from the recipients file), so the genesis outputs' shared "
+        "secrets are public too, and the key is no nonce: nothing is signed with it, and "
+        "what guards a genesis output is its recipient's spend key"),
+    ("shekyl-crypto-pq/src/tx_key.rs", "from_intent_seed"): (
+        "G1", 1, "a multisig spend's transaction seed: HKDF under "
+        "shekyl/multisig-intent-tx-seed-v1 from the intent's group-secret seed "
+        "(IntentSeed::tx_seed, PQC_MULTISIG.md §9.5), so every member builds the same "
+        "outputs; no caller passes one in"),
+    ("shekyl-crypto-pq/src/tx_key.rs", "from_release_seed"): (
+        "G1", 1, "a persona's release transaction seed: HKDF under "
+        "shekyl-archival-p-release-tx-seed-v1 from the master seed and the slot "
+        "(derive_release_tx_key_seed, STAKING_SERVICE.md STS-F19), so any restore rebuilds "
+        "the two outputs the bond post registered; no caller passes one in"),
+    ("shekyl-crypto-pq/src/tx_key.rs", "open"): (
+        "G1", 1, "the seed the wallet stored for this transaction (StoredTxKey, written only "
+        "by TxKey::store): the one `random` drew or `from_intent_seed` derived, read back to "
+        "prove a payment. The proof path refuses a record whose key does not make the "
+        "transaction's R"),
+    ("shekyl-crypto-pq/src/tx_key.rs", "random"): (
+        "G0", 1, "32 bytes from OsRng on the spot: every transaction a wallet builds and "
+        "the coinbase template"),
     ("shekyl-crypto-pq/src/output.rs", "solo_output_ahead"): (
         "G1", 1, "the output's ML-DSA seed, derived from the transaction secret's shared secret"),
     ("shekyl-crypto-pq/src/output.rs", "keygen_from_seed_bytes"): (

@@ -1054,7 +1054,7 @@ Cooperative labels are **advisory**; cryptographic floor is **on-demand**
 
 | Direction | API | Use |
 |-----------|-----|-----|
-| Sender proves payment | `generate_outbound_proof` / `verify_outbound_proof` | Tier 3 dispute, wrong-label grief: proves "I created output O, amount A" via `tx_key_secret`-backed Schnorr proof against chain data |
+| Sender proves payment | `generate_outbound_proof` / `verify_outbound_proof` | Tier 3 dispute, wrong-label grief: proves "I created output O, amount A" via a Schnorr proof by the transaction's key, with its seed disclosed, against chain data |
 | Recipient proves receipt | `generate_inbound_proof` / `verify_inbound_proof` | Refund disputes, "I never got paid" |
 
 Voluntary disclosure to the counterparty only — not third-party visible.

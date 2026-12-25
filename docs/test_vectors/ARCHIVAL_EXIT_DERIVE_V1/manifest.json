@@ -30,8 +30,8 @@
     "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)"
   ],
   "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_archival_exit_derive_v1 kat_regenerate_archival_exit_derive_v1 -- --ignored --nocapture",
-  "regeneration_decision": "2026-12-24 The hash covers the leaf point and not the leaf record (REGISTERED_EXIT_OUTPUTS REO-Q3, Rick 2026-12-24): each output's encoding loses 32 bytes and every hash moves; the derivations are unchanged",
+  "regeneration_decision": "2026-12-24 the release key goes through the transaction seed's split (OKC-Q2): its slot label is shekyl-archival-p-release-tx-seed-v1, 32 bytes, so the release seed, R, the outputs built ahead and their hash move",
   "tier1_count": 30,
   "tier2_count": 5,
-  "vectors_sha256_hex": "fff4f4d0411ff648993d200d1616ca8a65fcb163af32cefb6bf08456a98a7f6e"
+  "vectors_sha256_hex": "be0b51c2360158a066bff322612ae455f3c7af7fdb8748777d3ea49a3ae166e7"
 }

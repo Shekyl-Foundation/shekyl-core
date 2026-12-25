@@ -25,9 +25,9 @@ impl From<ProofsError> for WalletRpcError {
                 WalletRpcError::ProofMalformed
             }
             ProofsError::TxSecretUnavailable => WalletRpcError::ProofTxSecretUnavailable,
-            ProofsError::TxSecretUnreadable(detail) => {
-                tracing::warn!(detail = %detail, "retained tx secret does not open");
-                WalletRpcError::InternalError("retained tx secret does not open".into())
+            ProofsError::TxSecretMismatch => {
+                tracing::warn!("retained tx secret is not the transaction's");
+                WalletRpcError::InternalError("retained tx secret is not the transaction's".into())
             }
             ProofsError::NoProvableOutputs(detail) => {
                 tracing::info!(detail = %detail, "proof request had no provable outputs");
@@ -121,9 +121,7 @@ mod tests {
                 WalletRpcErrorCode::InternalError,
             ),
             (
-                ProofsError::TxSecretUnreadable(
-                    shekyl_crypto_pq::tx_key::StoredKeyError::NotCanonical,
-                ),
+                ProofsError::TxSecretMismatch,
                 WalletRpcErrorCode::InternalError,
             ),
         ];
