@@ -499,8 +499,8 @@ def check_estate_consumer(root: str, against: str, repo: str) -> int:
     also = ""
     if elsewhere:
         also = (
-            f" {len(elsewhere)} more are for other repositories:"
-            f" {len(held)} held here and exact, {len(elsewhere) - len(held)} not held."
+            f" Listed for other repositories: {len(elsewhere)}"
+            f" ({len(held)} held here and exact, {len(elsewhere) - len(held)} not held)."
         )
     return check_listed(root, required, ESTATE_NAME, extras, also=also)
 
