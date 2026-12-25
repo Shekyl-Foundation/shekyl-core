@@ -874,10 +874,15 @@ no live check, so an output whose record alone is wrong is spendable.
 | Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it, as today |
 | The point equal, the record different | Owned, and marked to be moved | The live spend works; a claim after a break would not |
 
-The third row is a new persisted reason, its own variant with its
-version bump (rule 142), never folded into `PqcLeafMismatch`. #2060
-builds the split for exit outputs; the build extends it to every key
-set the wallet scans.
+#2060 makes the split for exit outputs alone: the scanner still says
+`PqcLeafMismatch` for both kinds of mismatch and adds
+`RecoveredOutput::leaf_record_alone_differs()`, and the key owner turns a
+record-only mismatch into a spendable exit row with
+`ExitTransfer.record_differs` set (`LEDGER_BLOCK_VERSION` 17). The
+wallet's own rows have no split. The build makes the third row one
+persisted state for every key set the wallet scans, never folded into
+`PqcLeafMismatch`, with its version bump (rule 142); on exit rows it
+replaces `record_differs`, a ledger-block bump of its own.
 
 **The balance counts it.** It is spendable, and it is the user's.
 
