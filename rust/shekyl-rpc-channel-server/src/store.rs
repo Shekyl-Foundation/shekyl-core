@@ -4,9 +4,9 @@
 // BSD-3-Clause
 
 //! The enrolled set (RT-O34; `RPC_CHANNEL.md` §5): a redb store of its own
-//! in the network's data directory, owned by the RPC channel, changed only
-//! through the enrollment methods and the console key's reset. There is no
-//! file to edit behind the daemon's back.
+//! in the server's data directory, owned by the RPC channel, changed only
+//! through the host's enrollment methods and the console key's reset. There
+//! is no file to edit behind the server's back.
 //!
 //! The file is the account's alone, as the channel's key files are
 //! ([`crate::files::create_private`]): created owner-only on a first start
@@ -55,8 +55,8 @@ pub const RECORD_VERSION: u8 = 1;
 /// Who enrolled a client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Enroller {
-    /// The daemon's owner, on the owner's socket or pipe, or a plaintext
-    /// listener at the host's authority.
+    /// The server's owner, by a way in that is the machine's own: for the
+    /// daemon, its owner's socket or pipe.
     Host,
     /// The console key.
     Console,
@@ -250,7 +250,7 @@ impl<G: Grants> Store<G> {
     /// The read-only check of the store in `data_dir`: what
     /// [`open`](Self::open) refuses on the file itself, with nothing written
     /// (a writable open rewrites redb's header even when nothing else
-    /// changes). A daemon checks every store this way before it opens any.
+    /// changes). A server checks every store this way before it opens any.
     /// An absent file passes (the open creates it), as does one redb must
     /// repair first (only a writable open can). A file the open could not
     /// write is refused; the probe opens it without creating, truncating or
@@ -337,7 +337,7 @@ impl<G: Grants> Store<G> {
         Ok(removed)
     }
 
-    /// The console key's fingerprint, when this daemon has one.
+    /// The console key's fingerprint, when this server has one.
     ///
     /// # Errors
     ///

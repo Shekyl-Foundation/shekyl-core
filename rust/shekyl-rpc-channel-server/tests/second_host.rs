@@ -228,7 +228,7 @@ async fn open(
 ) -> Option<(RecordStream<TcpStream>, [u8; PAYLOAD_LEN])> {
     let mut tcp = TcpStream::connect(served.addr).await.expect("connect");
     let (awaiting, message1) =
-        Client::start(&NETWORK, client, served.host.server.key.public()).expect("message 1");
+        Client::start(&NETWORK, client, served.host.server.public()).expect("message 1");
     tcp.write_all(&message1).await.expect("message 1 sent");
     let mut message2 = vec![0u8; MESSAGE2_LEN];
     tcp.read_exact(&mut message2).await.expect("message 2");
@@ -290,7 +290,7 @@ async fn a_second_vocabulary_is_admitted_clamped_and_served() {
 /// **A key that is not enrolled gets no message 4**, and one enrolled in
 /// the store is not admitted by a payload of another vocabulary: the
 /// daemon's request is not read as this host's. Red edit: accept any
-/// version byte in `Three::from_payload`, and the daemon's `ALL` is served
+/// version byte in `Three::from_payload`, and the daemon's grant is served
 /// as this vocabulary's bits.
 #[tokio::test]
 async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
@@ -302,8 +302,11 @@ async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
 
     let client = StaticKeypair::generate().expect("a key");
     served.enroll(&client, Three::ALL);
-    let daemons = shekyl_rpc_grants::GrantSet::ALL.to_payload();
-    let (mut stream, _) = open(&served, &client, &daemons)
+    // One grant of the daemon's, whose bits this vocabulary also defines:
+    // the payload's version byte is what refuses it.
+    let daemons = shekyl_rpc_grants::GrantSet::of(&[shekyl_rpc_grants::Grant::ALL[0]]);
+    assert!(Three::from_bits(daemons.bits()).is_some());
+    let (mut stream, _) = open(&served, &client, &daemons.to_payload())
         .await
         .expect("message 4: the request is read after the first record");
     assert_eq!(ask(&mut stream).await, None);

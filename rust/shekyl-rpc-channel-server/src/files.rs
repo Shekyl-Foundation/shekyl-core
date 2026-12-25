@@ -3,14 +3,14 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The channel's files in the network's data directory, the one the
-//! exclusive lock covers (RT-O34; Rick, 2026-11-14): the daemon's key, its
+//! The channel's files in the server's data directory, the one its
+//! exclusive lock covers (RT-O34; Rick, 2026-11-14): the server's key, its
 //! public bundle, a service's console key, and the enrolled set's store.
 //!
-//! Each is readable by the daemon's account alone, written and checked by
+//! Each is readable by the serving account alone, written and checked by
 //! `shekyl-os-account`'s [`private_file`], the rule the tunnel's and a
 //! remote CLI's keys follow too. A key file anyone else can read is refused
-//! at start, never repaired: whoever can read it is the daemon.
+//! at start, never repaired: whoever can read it is the server.
 
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,7 @@ pub use shekyl_rpc_rendezvous::{
 pub enum FileRefused {
     /// It could not be read or written.
     Io(PathBuf, std::io::Error),
-    /// Someone other than the daemon's account can read it, or it is not
+    /// Someone other than the serving account can read it, or it is not
     /// the account's.
     Exposed(PathBuf, String),
     /// It is not a key file this build reads.
@@ -179,7 +179,7 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), FileRefused> {
 }
 
 /// Log that `path` was written but its save is not confirmed to survive a
-/// power loss, and why (Rick, 2026-11-19). The daemon goes on: its
+/// power loss, and why (Rick, 2026-11-19). The server goes on: its
 /// supported storage is a local NTFS volume on Windows or a local disk on
 /// Unix (`INSTALLATION_GUIDE.md`, "Supported storage"), and on anything
 /// else it says so here rather than silently.

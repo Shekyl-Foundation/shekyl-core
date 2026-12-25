@@ -71,7 +71,7 @@ impl Closing {
     /// Resolves when the session's fingerprint is removed, or its ceiling
     /// lowered, and only then. The session leaving the index by its own
     /// drop is not a close: it is how [`Counted`] gives up its place before
-    /// its transport closes, and the node then still sends its close
+    /// its transport closes, and the server then still sends its close
     /// record. That drop takes the signal's sender with it, which the
     /// channel reports as an error; a removal says `true` before then.
     pub async fn closed(&mut self) {
@@ -87,7 +87,7 @@ impl Closing {
 /// shut the session down, and at drop, where the place is the first field
 /// to go. That covers a record stream that is never built (a first record
 /// refused) as well as one that is. A client frees its own place when it
-/// reads the transport's end, so by then the node counts the session no
+/// reads the transport's end, so by then the server counts the session no
 /// more, and a session the client dials into that place is not refused at
 /// the cap.
 pub struct Counted<T> {
@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// **A session's own drop is not its close**: `Counted` gives up its
-    /// place before its transport closes, and the node then still sends its
+    /// place before its transport closes, and the server then still sends its
     /// close record, so the serve loop must not read that drop as a removal.
     /// A removal is read. Red edit: in `Closing::closed`, resolve when the
     /// signal's sender is gone.

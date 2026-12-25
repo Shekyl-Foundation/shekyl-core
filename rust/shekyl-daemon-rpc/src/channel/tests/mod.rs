@@ -217,7 +217,7 @@ impl Served {
     }
 
     fn bundle(&self) -> StaticPublic {
-        self.channel.server.key.public().clone()
+        self.channel.server.public().clone()
     }
 
     fn enroll(&self, client: &StaticKeypair, ceiling: &[CeilingWord]) {

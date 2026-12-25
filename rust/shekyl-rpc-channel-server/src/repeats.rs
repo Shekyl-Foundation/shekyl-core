@@ -33,7 +33,7 @@ pub(crate) enum Kind {
     NotAccepted,
     /// Message 1 was answered busy.
     Busy,
-    /// A deadline passed while the node waited for this.
+    /// A deadline passed while the server waited for this.
     OutOfTime(Awaited),
     /// The client asked for more than its ceiling.
     Clamped,
@@ -105,7 +105,7 @@ struct Places {
     of_many: HashMap<Kind, Place>,
 }
 
-/// What the listener has written lately. One per daemon.
+/// What the listeners have written lately. One per server.
 #[derive(Default)]
 pub(crate) struct Repeats(Mutex<Places>);
 

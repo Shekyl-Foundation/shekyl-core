@@ -227,7 +227,7 @@ impl Channel {
     #[must_use]
     pub fn bundle_show(&self) -> wire_rpc::Bundle {
         wire_rpc::Bundle {
-            bundle: Bytes(bundle(&self.server.key)),
+            bundle: Bytes(self.server.bundle()),
         }
     }
 

@@ -39,7 +39,7 @@ use std::future::Future;
 use std::time::Instant;
 
 use shekyl_rpc_channel::budget::HandshakeBudget;
-use shekyl_rpc_channel::handshake::{StaticKeypair, PAYLOAD_LEN};
+use shekyl_rpc_channel::handshake::{StaticKeypair, StaticPublic, PAYLOAD_LEN};
 use shekyl_rpc_channel::NetworkId;
 use shekyl_rpc_stream::RecordStream;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -153,11 +153,15 @@ impl<G: Grants> Admitted<G> {
 /// One server's channel state: its key, what it admits and what it holds
 /// open. One per serving program, shared by its listeners.
 pub struct Server<G> {
-    /// The server's static identity.
-    pub key: StaticKeypair,
+    /// The server's static identity. The private half is read by the
+    /// handshake alone.
+    key: StaticKeypair,
     /// The network the handshake's prologue binds.
     pub network_id: NetworkId,
-    /// The enrolled set.
+    /// The enrolled set. A host changes an enrollment only inside
+    /// [`Sessions::change`] on [`Self::sessions`], so that a session
+    /// registering at the same moment sees the change or is seen by it;
+    /// the console key's cell is written before the server serves.
     pub store: Store<G>,
     /// The live sessions, by fingerprint. Every change to the enrolled set
     /// is made under this index's lock ([`Sessions::change`]).
@@ -181,6 +185,18 @@ impl<G: Grants> Server<G> {
             budget: HandshakeBudget::new(Instant::now()),
             repeats: repeats::Repeats::default(),
         }
+    }
+
+    /// The public half of the server's key, which a client pins.
+    #[must_use]
+    pub fn public(&self) -> &StaticPublic {
+        self.key.public()
+    }
+
+    /// The server's public bundle as it travels ([`bundle`]).
+    #[must_use]
+    pub fn bundle(&self) -> Vec<u8> {
+        bundle(&self.key)
     }
 
     /// What `fingerprint` is admitted as, if anything.

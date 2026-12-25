@@ -361,7 +361,7 @@ pub fn start(
                 .iter()
                 .map(crate::bind::BoundChannelListener::local_addr)
                 .collect();
-            let bundle = shekyl_rpc_channel_server::bundle(&channel.server.key);
+            let bundle = channel.server.bundle();
             let views: Vec<SocketAddr> = view.iter().map(BoundListener::local_addr).collect();
             Some(
                 crate::channel::rendezvous::ServiceRendezvous::publish(
