@@ -4,7 +4,8 @@
 # BSD-3-Clause
 #
 # Self-test for the two Tor pin gates: scripts/release/tor_bundle.py (what the
-# packaging job runs) and scripts/ci/check_tor_pin_targets.py. Each refusal is
+# packaging job runs; it loads tor_pins.py, the pin-file reader) and
+# scripts/ci/check_tor_pin_targets.py. Each refusal is
 # bitten red by the one edit that should cause it, starting from a state that
 # passes, so a gate that has stopped looking is seen here and not in a release.
 #
@@ -29,6 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 TOR_BUNDLE = REPO / "scripts" / "release" / "tor_bundle.py"
+TOR_PINS = REPO / "scripts" / "release" / "tor_pins.py"
 TOR_MACHO = REPO / "scripts" / "release" / "tor_macho.py"
 TOR_PE = REPO / "scripts" / "release" / "tor_pe.py"
 TARGETS_GATE = REPO / "scripts" / "ci" / "check_tor_pin_targets.py"
@@ -1045,6 +1047,7 @@ def targets_tree(tmp, pins=None, hosts=("x86_64-linux-gnu riscv64-linux-gnu",),
     (root / "docs").mkdir()
     release = root / "scripts" / "release"
     shutil.copy(TOR_BUNDLE, release / TOR_BUNDLE.name)
+    shutil.copy(TOR_PINS, release / TOR_PINS.name)
     shutil.copy(TOR_MACHO, release / TOR_MACHO.name)
     shutil.copy(TOR_PE, release / TOR_PE.name)
     shutil.copy(TARGETS_GATE, root / "scripts" / "ci" / TARGETS_GATE.name)
