@@ -3,3 +3,5 @@
 - **A measurement build's size record is one line per cell** (`shekyl-clearnet`, `measurement-spans`): the direction, the session's local number, the cell's length, its kind and its message id, and at an opening cell the declared length, the reply flag, whether the cell is the whole message, and the command class. A release build records nothing, as before.
 - **`crypto_bench_levin_frame_read` is retired** with the reader it timed; `crypto_bench_levin_bodies_decode` stays under `BA-T45`.
 - `docs/LEVIN_PROTOCOL.md` and `docs/design/P2P_DIFFERENTIAL_HARNESS.md` are archived under `docs/completed/`.
+- **`utils/carrier/count_windows.py` and its tests are deleted.** The counter found carrier windows in a capture by the old frame's signature, so on a cell wire it counted nothing.
+- The FOLLOWUPS row on the Levin bucket header's length field is closed, resolved by the header's deletion; the body response's byte budget (`CS-Q11`) and the announce cap's `margin` (C2-R2) each have a row under their owner.

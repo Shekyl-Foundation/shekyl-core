@@ -1314,10 +1314,12 @@ merged timestamp series, which would read four healthy channels as a
 metronome. Tests in `utils/carrier/test_count_windows.py` fail if the size
 filter is widened by a byte, if `m_cb == WINDOW_BYTES` is accepted, if
 `HEADER_SIZE` reverts to the pre-PWD-B5 33, or if the summary jitter is
-computed on the merge. UPDATE 2026-12-25: the counter reads the Levin
-frame, which no node writes since the link layer's cells; a capture of a
-cell wire holds no signature and counts no window, so `--expect-zero` on
-such a capture shows nothing.
+computed on the merge. UPDATE 2026-12-25: the counter and its tests are
+deleted. They read the Levin frame, which no node writes since the link
+layer's cells, so on a cell wire they counted nothing and `--expect-zero`
+passed on any capture. A carrier window on cells is twenty dummy cells
+(`rust/shekyl-link`); a count of them on this leg has no instrument, and
+the run that needs one builds it on cells.
 
 **Arm A rehearsal (2026-09-10, seedusw).** Carrier off, `--expect-zero`:
 `windows=0 payload_bytes=0 flows=13`, 20 877 packets captured, 0 dropped by
