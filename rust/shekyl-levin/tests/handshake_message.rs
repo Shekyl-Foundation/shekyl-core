@@ -147,13 +147,34 @@ fn a_refused_cell_never_completes() {
     );
 }
 
-/// The framing before the cell layer is not cells: its handshake bucket
-/// never ends the wait.
+/// A handshake frame of the framing before the cell layer, as a fixed
+/// literal: its 29-byte header (signature, a payload length of 40, the
+/// expect-response byte, command 1001, the request flag, version 1) and a
+/// 40-byte payload. Nothing in the tree builds or reads this framing.
+const OLD_FRAME: [u8; 69] = {
+    let header: [u8; 29] = [
+        0x01, 0x21, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, // signature
+        40, 0, 0, 0, 0, 0, 0, 0, // payload length
+        1, // expect response
+        0xe9, 0x03, 0, 0, // command 1001
+        1, 0, 0, 0, // flags: request
+        1, 0, 0, 0, // protocol version
+    ];
+    let mut frame = [7u8; 69];
+    let mut i = 0;
+    while i < header.len() {
+        frame[i] = header[i];
+        i += 1;
+    }
+    frame
+};
+
+/// Bytes that are not cells never end the wait: here, a handshake in the
+/// framing before the cell layer.
 #[test]
-fn a_levin_bucket_never_completes() {
-    let bucket = shekyl_levin::invoke(shekyl_levin::COMMAND_HANDSHAKE, &[7; 40]);
+fn a_frame_that_is_not_cells_never_completes() {
     let mut seen = HandshakeMessage::new(HandshakeKind::Request);
-    assert!(!seen.feed(&bucket));
+    assert!(!seen.feed(&OLD_FRAME));
     assert!(!seen.feed(&handshake_request(4)));
 }
 

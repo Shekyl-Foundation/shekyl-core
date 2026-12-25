@@ -220,11 +220,10 @@ members = [
     # See docs/design/SHEKYL_P2P_PROTOCOL.md, PWD-B7.
     "shekyl-peer-policy",
 
-    # Levin p2p framing layer (bucket header, fragments, noise) — the
-    # byte-exact Rust skeleton of docs/LEVIN_PROTOCOL.md, KAT'd against the
-    # pinned C++ epee::levin vectors. Framing and the portable-storage maps;
-    # no sockets. The session layer (`shekyl-p2p-session`) is its one
-    # production reader and writer since the p2p cutover (2026-11-05).
+    # The p2p command set: each command's payload codec (the
+    # portable-storage maps and the chain-sync bodies) and the cap on its
+    # size. It frames nothing and opens no socket; the link layer's cells
+    # (`shekyl-link`) carry its payloads.
     "shekyl-levin",
 
     # LV-2a: binary portable_storage codec. Limits are a parameter so HTTP
@@ -440,10 +439,9 @@ members = [
     # stop order, the RPC's facts from the board (brief §2). The node builds
     # one `Network`.
     "shekyl-p2p",
-    # P2P conformance harness (P2P_DIFFERENTIAL_HARNESS.md). The scripted
-    # peer, the seam host, the transcript comparator, and check-goldens.
-    # Nothing in the production graph depends on it. The epee recording
-    # binary is deleted and is not linked into this crate.
+    # The chain-sync loopback harness (CS-Q11): scripted sync peers over
+    # the link layer's cells against real nodes. Nothing in the production
+    # graph depends on it.
     "shekyl-p2p-harness",
 
     # P's serving body store: chunk-sealed shard_frame bodies under

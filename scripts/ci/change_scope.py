@@ -1321,7 +1321,7 @@ def selftest():
 BUILD_SELFTEST = [
     ("rust/shekyl-units/src/lib.rs", "run"),                    # a package: the builds compile it
     ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "skip"),        # a fuzz harness: the fuzz jobs build it
-    ("rust/shekyl-levin/fuzz/Cargo.lock", "skip"),              # read by the fuzz and Rust jobs' scripts, not the builds
+    ("rust/shekyl-link/fuzz/Cargo.lock", "skip"),               # read by the fuzz and Rust jobs' scripts, not the builds
     ("docs/test_vectors/PQC_HYBRID_V2_KAT.json", "run"),        # read by crates' tests
     ("rust/Cargo.lock", "run"),
     ("config/anything.h", "run"),
@@ -1457,7 +1457,7 @@ RUST_SELFTEST = [
     ("config/consensus_constants.json", "run", "all"),
     ("config/relay_policy.json", "run", "all"),
     ("rust/shekyl-wire/fuzz/Cargo.toml", "run", "none"),                   # a fuzz crate: no crate's test; the crypto closure step reads it
-    ("rust/shekyl-levin/fuzz/Cargo.lock", "run", "none"),                  # likewise its lockfile
+    ("rust/shekyl-link/fuzz/Cargo.lock", "run", "none"),                   # likewise its lockfile
     ("rust/shekyl-fcmp/fuzz/fuzz_targets/x.rs", "skip", "none"),           # a harness: fuzz-harness.yml builds it, no crate tests it
     ("rust/shekyl-mempool/Cargo.toml", "run", {"shekyl-mempool"}),         # a dependency edit: rdeps covers the consumers
     ("rust/Cargo.toml", "run", "all"),
@@ -1728,7 +1728,7 @@ BENCH_SELFTEST = [
     # the wallet read.
     ("rust/shekyl-chain-sync-runtime/src/serve.rs", {"shekyl-chain-ingest::serve_bodies_iai", "shekyl-chain-ingest::levin_bodies_iai"}, {"shekyl-engine-state::ledger_iai", "shekyl-p2p-transport::c5_iai", "shekyl-chain-ingest::block_path_iai", "shekyl-chain-ingest::block_template_iai", "shekyl-chain-ingest::wallet_block_read_iai"}),
     ("rust/shekyl-daemon-rpc/src/reads.rs", {"shekyl-chain-ingest::wallet_block_read_iai"}, {"shekyl-engine-state::ledger_iai", "shekyl-p2p-transport::c5_iai", "shekyl-chain-ingest::block_path_iai", "shekyl-chain-ingest::serve_bodies_iai", "shekyl-chain-ingest::levin_bodies_iai", "shekyl-chain-ingest::block_template_iai"}),
-    ("rust/shekyl-levin/src/reader.rs", {"shekyl-chain-ingest::levin_bodies_iai", "shekyl-chain-ingest::serve_bodies_iai", "shekyl-chain-ingest::block_path_iai", "shekyl-chain-ingest::block_template_iai", "shekyl-chain-ingest::wallet_block_read_iai"}, {"shekyl-engine-state::ledger_iai", "shekyl-p2p-transport::c5_iai"}),
+    ("rust/shekyl-levin/src/ingress.rs", {"shekyl-chain-ingest::levin_bodies_iai", "shekyl-chain-ingest::serve_bodies_iai", "shekyl-chain-ingest::block_path_iai", "shekyl-chain-ingest::block_template_iai", "shekyl-chain-ingest::wallet_block_read_iai"}, {"shekyl-engine-state::ledger_iai", "shekyl-p2p-transport::c5_iai"}),
     ("rust/shekyl-block-template/src/lib.rs", {"shekyl-chain-ingest::block_template_iai", "shekyl-chain-ingest::block_path_iai", "shekyl-chain-ingest::serve_bodies_iai", "shekyl-chain-ingest::levin_bodies_iai", "shekyl-chain-ingest::wallet_block_read_iai"}, {"shekyl-engine-state::ledger_iai", "shekyl-p2p-transport::c5_iai"}),
     # Noise reaches the transport, and through it the runtime and the RPC
     # server; since RT-W11 it reaches `shekyl-rpc-transport` too (the RPC

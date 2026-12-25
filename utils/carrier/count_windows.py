@@ -29,7 +29,9 @@ import json
 import struct
 import sys
 
-# rust/shekyl-levin/src/header.rs / docs/LEVIN_PROTOCOL.md — little-endian.
+# The frame a capture taken before the link layer's cells holds
+# (docs/completed/LEVIN_PROTOCOL.md) — little-endian. A capture of a cell
+# wire holds no such frame and this counter finds no window in it.
 # PWD-B5 deleted the inherited i32 return_code; the live header is 29 bytes.
 # 33 was the pre-B5 size: it made need = 33 + m_cb, so every real window
 # (m_cb = WINDOW_BYTES - 29 = 20 451) was scored as 20 484 and dropped.

@@ -40,6 +40,11 @@ use shekyl_levin::CoreSyncData;
 use shekyl_p2p_harness::sync::{own_hasher, Bodies, Chain, Corpus, Node, ServingPeer, Step};
 use shekyl_types::{BlockHash, BlockHeight};
 
+// This file takes the pace driver only; the loopback tests use the rest.
+#[allow(dead_code)]
+#[path = "chain_sync/support.rs"]
+mod support;
+
 const LIMIT: Duration = Duration::from_secs(48 * 60 * 60);
 
 /// Proofs per slot in one timed job.

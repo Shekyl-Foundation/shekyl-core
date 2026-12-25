@@ -12,7 +12,7 @@ use crate::common::{
     Rig, Settings, NETWORK, OTHER_NETWORK, OUR_HEIGHT, PEER_HEIGHT,
 };
 use crate::session_test;
-use shekyl_levin::{NewTransactions, PortableMap, CAP_BEFORE_SESSION};
+use shekyl_levin::{NewTransactions, PortableMap};
 use shekyl_p2p_session::{
     ClaimCarrier, CloseCause, CloseKind, Command, ConnectorId, DialAim, DialEnd, DialOutcome,
     Direction,
@@ -239,26 +239,10 @@ session_test!(
     }
 );
 
-// What the next test's rule rests on: a node on the framing before the
-// cell layer refuses this node's opening cells at their first bytes, so it
-// closes on a dial and answers nothing. Its reader is still in the tree
-// (`shekyl_levin::BucketReader`), and is asked here.
-#[test]
-fn the_framing_before_cells_refuses_a_dials_opening_cells() {
-    let cells = handshake_request(NETWORK, [7; 32]);
-    let mut reader = shekyl_levin::BucketReader::new();
-    assert!(
-        reader.feed(&cells).is_err() || reader.next_message().is_err(),
-        "the old reader took a cell for a frame"
-    );
-}
-
-// The same over bytes that are not a cell: during this node's own
-// handshake they are the dialed peer's refusal too. A node on the framing
-// before the cell layer never sends them here: it reads this node's cells,
-// closes, and the dial ends as the peer's close. So what answers a dial
-// with bytes that are not a cell is judged, where the same bytes opening
-// an accepted connection are another framing and judge nobody.
+// Bytes that are not a cell, in answer to this node's own handshake, are
+// the dialed peer's refusal. So what answers a dial with bytes that are
+// not a cell is judged, where the same bytes opening an accepted
+// connection are another framing and judge nobody.
 //
 // Red edit: in `route::refused_end`, answer `framing_mismatch()` whatever
 // the phase.
@@ -286,7 +270,7 @@ session_test!(
 /// A 2002 carrying one blob, larger than the cap that holds the one
 /// message admitted before the session.
 fn new_transactions_above_the_initial_limit() -> Vec<u8> {
-    let blob = usize::try_from(CAP_BEFORE_SESSION).expect("fits usize") + 1024;
+    let blob = usize::try_from(common::handshake_cap()).expect("fits usize") + 1024;
     let payload = NewTransactions {
         txs: vec![vec![7; blob]],
         padding: Vec::new(),
@@ -294,7 +278,7 @@ fn new_transactions_above_the_initial_limit() -> Vec<u8> {
     .store()
     .expect("batch stores");
     assert!(
-        u64::try_from(payload.len()).expect("fits u64") > CAP_BEFORE_SESSION,
+        u64::try_from(payload.len()).expect("fits u64") > common::handshake_cap(),
         "the message is above the pre-handshake cap"
     );
     common::notice(Command::NewTransactions, &payload)

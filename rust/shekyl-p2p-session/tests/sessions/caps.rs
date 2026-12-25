@@ -16,7 +16,7 @@ use crate::common::{
     timed_sync_response, Event, Rig, Settings, Wire,
 };
 use crate::session_test;
-use shekyl_levin::{PortableMap, RequestBodies, ResponseBodies, TipCaps, CAP_BEFORE_SESSION};
+use shekyl_levin::{PortableMap, RequestBodies, ResponseBodies, TipCaps};
 use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals, Request, RequestId};
 
 /// A 2014 payload carrying `missed` hashes: past the handshake's cap from
@@ -31,7 +31,7 @@ fn response_bodies(missed: usize) -> Vec<u8> {
     .store()
     .expect("stores");
     assert!(
-        u64::try_from(payload.len()).expect("small") > CAP_BEFORE_SESSION,
+        u64::try_from(payload.len()).expect("small") > crate::common::handshake_cap(),
         "the answer must be past the handshake's cap"
     );
     payload

@@ -53,8 +53,7 @@ pub(crate) const fn form_end(phase: Phase, connector: ConnectorId) -> DialEnd {
 ///
 /// - **On a connection this node accepted**, they are a framing failure
 ///   with no ban and no score (`handshake::framing_mismatch`): this
-///   node's own close, and nobody is judged. Every node before the cell
-///   layer opens that way.
+///   node's own close, and nobody is judged.
 /// - **On a connection this node dialed**, they mean the address is not a
 ///   node on this wire. That is what a refused dial is
 ///   (`handshake::handshake_refused`), and the dialer's one failure judge
