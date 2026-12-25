@@ -73,6 +73,8 @@ use std::io::Write;
 ///
 /// `--goal6` reads one full history. Select it with `--scenario=NAME`
 /// (baseline by default). `--miner-net` tests the alternative template.
+/// Keep yearly pricing with `--placement=off`, or restrict placement
+/// with repeatable `--placement-year=YEAR` and `--placement-role=ROLE`.
 /// The long run is manual only.
 ///
 /// `--gate7` runs the gate-7 locked-supply re-pricing set
@@ -228,15 +230,23 @@ fn main() {
     // takes no other mode, no control flag and no spread.
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|arg| arg == "--goal6") {
-        let (params, scenario) =
+        let (params, scenario, placement) =
             goal6::select(params, &argv).unwrap_or_else(|reason| refuse(&reason));
-        let (report, timing) = goal6::run(&params, &scenario, goal6::BudgetTargets::default())
-            .unwrap_or_else(|reason| refuse(&reason));
+        let (report, timing) = goal6::run(
+            &params,
+            &scenario,
+            goal6::BudgetTargets::default(),
+            placement,
+        )
+        .unwrap_or_else(|reason| refuse(&reason));
         eprintln!("--goal6 {timing}");
         let mut out = std::io::stdout().lock();
         serde_json::to_writer(&mut out, &report).expect("write Goal 6 readings");
         writeln!(out).expect("write failed");
         return;
+    }
+    if argv.iter().any(|arg| arg.starts_with("--placement")) {
+        refuse("placement options require --goal6");
     }
     if argv
         .iter()
