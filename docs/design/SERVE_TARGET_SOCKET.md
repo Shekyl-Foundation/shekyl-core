@@ -246,8 +246,8 @@ that check: the serve path no longer holds an address it could test.
 `OnionPort` does not grow a constructor. It stays the renderer inside
 `shekyl-tor-control-client`. Its one public constructor, `loopback`,
 keeps every TCP onion: the daemon's P2P onion, which this round does not
-touch, and the Windows serve target once Windows serves (§4.2: it is
-held until requester progress is built).
+touch, and the Windows serve target, which stays on TCP loopback
+(§4.2).
 `DaemonTorPublishError::TargetNotLoopback` stays on
 `ControlAsker::add_onion`'s `SocketAddr` argument, which is that TCP
 path. A serve target on Unix is a `PortLinePath`. The host builds it
