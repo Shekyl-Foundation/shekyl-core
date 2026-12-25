@@ -506,13 +506,13 @@ impl SalSigningParams {
         Ok(params)
     }
 
-    /// The output being spent, as `prove_with_sal` takes it.
+    /// The output being spent, as `SpendWitness::from_sal_pairs` takes it.
     #[must_use]
     pub fn output(&self) -> Output {
         self.output
     }
 
-    /// The input's rerandomization, as `prove_with_sal` takes it.
+    /// The input's rerandomization, as `SpendWitness::from_sal_pairs` takes it.
     #[must_use]
     pub fn rerandomized(&self) -> &RerandomizedOutput {
         &self.rerandomized

@@ -33,7 +33,7 @@ use shekyl_crypto_pq::multisig_intent::{IntentSeed, INTENT_SEED_LEN};
 use shekyl_fcmp::frost_sal::{
     complete, preprocess, sign, Ed25519T, Participant, SalSigningParams, SpentOutput, ThresholdKeys,
 };
-use shekyl_fcmp::proof::{prove_with_sal, verify};
+use shekyl_fcmp::proof::{prove_with_sal, verify, SpendWitness};
 use shekyl_fcmp::{PqcKeyScalar, SpendAuthAndLinkability};
 use shekyl_types::TxSignableHash;
 
@@ -129,21 +129,24 @@ fn spend(n: u8, m: u8, signer_indices: &[u8]) {
 
     let chunks = &paid.chunks;
     let proved = prove_with_sal(
-        params
-            .iter()
-            .map(|p| p.rerandomized().input())
-            .zip(sals)
-            .collect(),
-        &params
-            .iter()
-            .map(SalSigningParams::output)
-            .collect::<Vec<_>>(),
-        &params
-            .iter()
-            .map(|p| p.rerandomized().clone())
-            .collect::<Vec<_>>(),
-        chunks,
-        depth,
+        SpendWitness::from_sal_pairs(
+            params
+                .iter()
+                .map(|p| p.rerandomized().input())
+                .zip(sals)
+                .collect(),
+            &params
+                .iter()
+                .map(SalSigningParams::output)
+                .collect::<Vec<_>>(),
+            &params
+                .iter()
+                .map(|p| p.rerandomized().clone())
+                .collect::<Vec<_>>(),
+            chunks,
+            depth,
+        )
+        .unwrap(),
     )
     .unwrap();
 
