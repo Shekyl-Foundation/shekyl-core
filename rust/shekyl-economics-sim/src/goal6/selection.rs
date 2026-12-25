@@ -151,6 +151,45 @@ mod tests {
     }
 
     #[test]
+    fn observes_only_selected_zero_cost_wallets_even_when_no_one_enters() {
+        let mut market = tiny_market();
+        market.price(Purpose::Yearly).unwrap();
+        let run = |args: &[&str]| {
+            let mut summaries = Vec::new();
+            scope(args)
+                .unwrap()
+                .place(
+                    std::iter::once(&market),
+                    &SimParams::default(),
+                    &mut summaries,
+                )
+                .unwrap();
+            to_value(summaries).unwrap()
+        };
+        for arg in [
+            "--placement=off",
+            "--placement-year=2",
+            "--placement-role=claim-capacity",
+        ] {
+            assert_eq!(run(&[arg]), json!([]));
+        }
+        let summary = run(&["--placement-year=1", "--placement-role=accessibility"]);
+        assert_eq!(summary.as_array().unwrap().len(), 3);
+        for row in summary.as_array().unwrap() {
+            assert_eq!(row["role"], "accessibility");
+            assert_eq!(row["size"], 10);
+            assert_eq!(row["personas"], 0);
+            assert_eq!(row["pairs"], 0);
+            assert_eq!(row["holder_counts_by_age_epochs"], json!({"2": {"0": 10}}));
+            assert_eq!(row["persona_work_milli"], json!({}));
+            assert_eq!(row["credited_milli"], 0);
+            assert_eq!(row["pooled_milli"], 0);
+            assert_eq!(row["rounding_bound_milli"], 0);
+            assert_eq!(row["historical_age_zero_milli"], 10_000);
+        }
+    }
+
+    #[test]
     fn filters_restrict_dispatch_and_withhold_first_years_on_samples() {
         let mut market = tiny_market();
         market.price(Purpose::Yearly).unwrap();

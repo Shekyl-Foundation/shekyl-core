@@ -10,7 +10,7 @@ use shekyl_standoff::bounded_uniform;
 // Slow reference for small books. Re-read the whole publication log on
 // every request and walk the candidates in shard order. Share only the
 // uniform proposals, the production weights and the request schedule.
-fn direct(ages: &[u64], p: &Price, timing: Timing) -> Vec<u64> {
+fn direct(ages: &[u64], p: &Price, timing: Timing) -> (Vec<u64>, Vec<u32>) {
     let (mut draw, mut gap) = streams(p.seed);
     let mut posts = Vec::new();
     let mut held = vec![0; ages.len()];
@@ -51,7 +51,7 @@ fn direct(ages: &[u64], p: &Price, timing: Timing) -> Vec<u64> {
             }
         }
     }
-    held
+    (held, posts.into_iter().map(|(_, id)| id as u32).collect())
 }
 
 #[test]
@@ -86,9 +86,28 @@ fn exact_book_matches_replaying_all_publications_for_every_timing() {
                 after_fees_skl_per_held_gb_year: None,
             };
             for timing in [Timing::Concurrent, Timing::Staggered, Timing::Sequential] {
-                let expected = direct(&age, &price, timing);
-                let placed = draw::place(&ages, &price, EntryPolicy::Wallet, timing, None).unwrap();
+                let (expected, portfolios) = direct(&age, &price, timing);
+                let mut picks = Vec::new();
+                let placed =
+                    draw::place(&ages, &price, EntryPolicy::Wallet, timing, Some(&mut picks))
+                        .unwrap();
                 assert_eq!(placed, expected);
+                assert_eq!(picks, portfolios);
+                let market =
+                    MarketObservation::new(&y, Role::Accessibility, &price, &ages, &placed, picks)
+                        .unwrap();
+                for (ids, _) in market.personas() {
+                    for &id in ids {
+                        let shard = &market.shards[id as usize];
+                        let boundaries = y
+                            .closed_at_least_epochs_ago
+                            .iter()
+                            .filter(|&&count| count > id as u64)
+                            .count();
+                        assert_eq!(shard.epochs, boundaries as u64 - 1);
+                        assert_eq!(shard.holders, expected[id as usize]);
+                    }
+                }
                 let c = measure(&ages, &price, EntryPolicy::Wallet, timing, false, None).unwrap();
                 assert_eq!(c.minimum, *expected.iter().min().unwrap());
                 assert_eq!(
@@ -178,4 +197,67 @@ fn scheduled_capacity_fits_with_the_reserve_and_stops_at_the_next_holding() {
     };
     assert!(fits(size));
     assert!(!fits(size + 1));
+}
+
+#[test]
+fn portfolios_use_final_counts_and_floor_once_per_persona() {
+    let mut y = table().series[0].snapshots[0].clone();
+    y.reward_close_height = 10 * table().epoch_blocks;
+    y.closed_shards = 7;
+    y.closed_at_least_epochs_ago = vec![7, 7, 7, 4, 3, 2, 0, 0, 0, 0, 0];
+    let price = Price {
+        seed: SEEDS[0],
+        size: 4,
+        cost_fraction: 0.,
+        eligible_pruned: 7,
+        book: Book::new(7, 4, 3),
+        market_holders_per_shard: 12. / 7.,
+        supply_ceiling: false,
+        nonmonotone_sample: false,
+        after_fees_skl_per_held_gb_year: None,
+    };
+    let mut ages = cohorts(&y).unwrap();
+    let picks = vec![0, 3, 4, 5, 1, 3, 4, 5, 2, 3, 4, 5];
+    let held = [1, 1, 1, 3, 3, 3, 0];
+    let read = |ages: &[Cohort], held: &[u64], picks| {
+        MarketObservation::new(&y, Role::ClaimCapacity, &price, ages, held, picks)
+    };
+    let market = read(&ages, &held, picks.clone()).unwrap();
+    // At depth 10 the common shards give 533333 + 466666 + 466666
+    // micro. Each persona also has one private shard. Pooling the
+    // three remainders would add one milli. Shard 6 is unheld.
+    let work: Vec<_> = market.personas().collect();
+    assert_eq!(
+        work,
+        [
+            (&picks[..4], 3466),
+            (&picks[4..8], 3466),
+            (&picks[8..], 3266)
+        ]
+    );
+    assert_eq!(market.credited_milli, 10_198);
+    assert_eq!(market.pooled_milli, 10_199);
+    assert_eq!(market.rounding_bound_milli, 2);
+    let shards: Vec<_> = market
+        .shards
+        .iter()
+        .map(|s| (s.epochs, s.holders, s.work_micro_per_holder))
+        .collect();
+    assert_eq!(
+        shards,
+        [
+            (5, 1, 2_000_000),
+            (5, 1, 2_000_000),
+            (4, 1, 1_800_000),
+            (3, 3, 533_333),
+            (2, 3, 466_666),
+            (2, 3, 466_666),
+            (2, 0, 0),
+        ]
+    );
+    // Preserve the pair sum but move a holder to the wrong ordinal.
+    assert!(read(&ages, &[0, 2, 1, 3, 3, 3, 0], picks.clone()).is_err());
+    assert!(read(&ages, &held, picks[1..].to_vec()).is_err());
+    ages[0].epochs -= 1;
+    assert!(read(&ages, &held, picks).is_err());
 }
