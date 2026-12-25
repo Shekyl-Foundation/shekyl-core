@@ -396,8 +396,13 @@ mechanism; these are its conditions as this round reads them:
   whose process was gone. Through the pinned Tor, the connection to a
   TCP onion target was owned by the `tor.exe` the listener launched,
   three times in three. One lookup took 1 ms to 2 ms.
-- **Still to verify:** the same lookup under the service account, which
-  needs an elevated run. `SH-14` is not relied on until it is in.
+- **Verified under a service account** (2026-12-25, the same record):
+  on an estate Windows host, as the built-in `LocalService`, not
+  elevated, the lookup gave the same answers, told a process of another
+  account from the one the listener launched, and found the pinned Tor's
+  connection owned by the `tor.exe` it launched, three times in three.
+  The account the staking service runs as on Windows is not named yet;
+  `LocalService` is the most restricted of the built-in ones.
 - **What the run adds to the rule.** A connection is served only when
   the lookup finds exactly one row and its process is the host's Tor;
   no row, or any other process, closes it. A client that connected and
@@ -822,9 +827,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
      Rick ruled on them (§4.2);
    - Windows, `SH-14`: the owning process of a loopback connection's
      other end, read at accept without elevation. Run 2026-12-24 under a
-     user account, and it holds. The service account's run is ruled
-     (Rick, 2026-12-25): the lookup under the service account, elevated,
-     on an estate Windows host, and recorded (§4.2);
+     user account, and it holds. The service account's run (Rick,
+     2026-12-25) ran the same day under `LocalService` on an estate
+     Windows host, and it holds (§4.2);
    - FreeBSD: the room probe over a Unix socket, and a Tor carrying a
      fetch to a Unix-socket target. The room probe ran 2026-12-24 and
      holds (§2). FreeBSD's Tor is the one its operator installs from

@@ -1,7 +1,9 @@
 # The serve target on Windows: who owns the other end of a loopback connection. Run of 2026-12-24
 
 **State of this record: run 2026-12-24 on one Windows 11 machine, under a
-user account. The same lookup under a service account is not run.** It is
+user account, and 2026-12-25 on an estate Windows host under the built-in
+service account `LocalService`, not elevated (below). The lookup holds
+under both.** It is
 the verification [`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md)
 §4.2 owes before `SH-14` is relied on (Rick, 2026-12-24: "Verify that on
 Windows before relying on it"). It was not registered before the run: it
@@ -68,11 +70,51 @@ table. All class: median 1.314 ms, 95th percentile 1.548 ms, longest
 the run before it, without Tor and with fewer rows (137 to 609): medians
 0.436 ms and 0.793 ms.
 
+## The service account's run, 2026-12-25
+
+Rick, 2026-12-25: "SH-14: run the lookup under the service account,
+elevated, on an estate Windows host, and record it."
+
+**Method.** `tcp_owner.py` as this record's captures hold it (SHA-256
+`aafc3a7e…66ce4792`, the file above with the Foundation's header), Python 3.14.10,
+on one of the estate's Windows hosts (Windows Server 2025, build 26100),
+where a node runs; the node, its task and its Tor were not touched. An
+elevated session registered a one-shot scheduled task that ran the probe
+as `NT AUTHORITY\LOCAL SERVICE` (S-1-5-19): the probe's token was not
+elevated and ran at system integrity. Part 2's process the listener did
+not launch was a PowerShell process under the elevated session's own
+account, another account than the probe's, which connected and sent its
+process ID. Part 5 used the host's installed `tor.exe`, whose SHA-256 is
+the `windows-x86_64` pin's (`67a4e82a…925abf43`), as its own instance
+with its own data directory. The node's own account could not be used:
+the scheduler refused to register a task for it without its password,
+and its password was not at hand.
+
+`tcp-owner-localservice.out.txt`, 04:33:32Z to 04:34:03Z.
+
+| Case | Under `LocalService` |
+| --- | --- |
+| A child the listener launched, 200 short connections for each class, looked up at accept | exactly one row 200 times, the child's process ID 200 times, in both classes |
+| A process of another account | its own process ID, which it also sent, in both classes; not the listener's child |
+| The client closed after the accept, or before it, its process running | the row is there in `FIN_WAIT2` with the client's process ID |
+| The client's process exited before the accept, or was killed after it | no row; the read fails with a reset |
+| The pinned Tor's connection to a TCP onion target, three fetches | owned by the `tor.exe` the listener launched, three times in three; each fetch returned the 1,080 bytes sent |
+| What the table shows this token | 520 rows and 17 owning processes in the all class, 16 of them processes the token cannot open |
+
+One lookup: connections class median 1.403 ms, longest 3.489 ms, with 32
+to 242 rows; all class median 2.072 ms, longest 10.741 ms, with 263 to
+518 rows.
+
+So the table is not filtered by account for a service account's token
+either, and the lookup tells the Tor the listener launched from a
+process of another account.
+
 ## What the record does not show
 
-- **The lookup under a service account.** The staking service runs as
-  its own account. The run was a user account's. A run as the local
-  service account needs elevation and is not made.
+- **The node's own account.** The run was `LocalService`'s, the most
+  restricted of Windows' built-in service accounts. The account the
+  staking service will run as on Windows is not named yet
+  (`STAKING_SERVICE.md` §3), and the node's account was not used (above).
 - **Process ID reuse.** The probe holds a handle to every child it
   launched, which is what keeps Windows from giving the ID to another
   process while it is compared. Nothing here measures a comparison
