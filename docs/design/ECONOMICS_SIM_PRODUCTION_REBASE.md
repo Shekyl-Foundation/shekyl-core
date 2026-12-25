@@ -7031,6 +7031,190 @@ not measure a crossing date.
    pair, age and band checks to reconcile and existing selected
    readings to reproduce exactly.
 
+**Method.** Predictions are in `9944a85da2`. In the manual release
+run at `65015256d3`, select years with the existing §5.48 switches.
+Leaving the role filter empty selects ten shards, scheduled claim
+capacity and the wire maximum (4,096). The three original seeds stay
+separate. Neither the historical table nor the observed portfolios
+affect pricing. A3, A4 and their controls retain their existing inputs.
+
+```sh
+cargo build --locked --release -p shekyl-economics-sim
+target/release/shekyl-economics-sim --goal6 \
+    --placement-year=1 --placement-year=10 --placement-year=30
+```
+
+Placement still runs the requested cells at all its registered costs
+and timings. Only the zero-cost staggered wallet draw is observed for H.
+As each request finishes, append its shard ordinals in arrival order.
+Once all requests have drawn, resolve each ordinal against the final
+holder counts, including posts that later entrants could not see.
+The eligible prefix includes empty shards. A vacant market has an
+empty work distribution. An unavailable role has no observation.
+
+The staking simulator passes a borrowed `MarketObservation` to the
+economics simulator in the same process. Its `personas()` iterator
+yields each portfolio and its credited work. The shared ordinal table
+holds age in settlement epochs, market holders and micro work per
+serving holder. The flat list costs four bytes per pair per active
+year and is dropped after that cell. Only aggregates reach the existing
+Goal 6 report. In `market_observations`, `holder_counts_by_age_epochs`
+maps each exact age to a histogram of holder count → shards.
+`persona_work_milli` maps credited milli → personas. There is no
+population file, weighting across sizes or second draw.
+
+**Work and bound.** Use production's `shard_age_milli` through the
+same closure history as pricing. Pass that relative age, the shipped
+age weight and final market count to `scarcity_micro`. Sum micro work
+over each persona's holdings, floor once with `work_milli_from_micro`
+and call `credited_work_milli` for a serving market bond. Separately
+multiply each shard's micro work per holder by its holder count and
+sum over shards. The two micro sums must agree exactly. With linear
+credit each of P personas discards at most 999 micro when converting
+to milli. The pooled floor minus the sum of individual credits is
+therefore between zero and ⌊999 P / 1,000⌋ milli, including P = 0.
+This bound concerns the final per-bond floor. The earlier truncation
+inside `scarcity_micro` is common to both routes.
+
+The historical comparison uses `honest_sigma_work_milli` with
+`DQ2H_TAIL`, linear credit, age zero, the same eligible shard count and
+the same holding size, including a final partial bond. Both the replica
+counts and ages change together. The comparison cannot attribute a
+difference to either alone.
+
+**Results pending review, 2026-12-25.** Every result below assumes
+**fresh yearly placement, one holding size at a time, zero operating
+cost**. All use the staggered wallet. Ranges give the extremes over
+three seeds. The claim-capacity portfolios hold 555, 496 and 492
+shards respectively. In year 1 both larger portfolios reach the
+supply ceiling, so their counts reflect that constraint. In each year
+the roles are separate markets. Adding their holders would count
+the same opportunity several times.
+
+**Holder distributions.** Medians are the first values at which
+cumulative counts reach half of the shards in the group. Youngest
+means exactly two epochs old. Oldest means 26, 262 and 788 epochs
+in years 1, 10 and 30. Each row uses a fresh yearly placement at the
+stated size and zero cost.
+
+| Year | Size | Min holders | Median | Max | Youngest median | Oldest median | Empty shards |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 594–625 | 879–950 | 1,153–1,247 | 661–718 | 1,051–1,139 | 0 |
+| 1 | 555 | 9,649–9,706 | 13,279–13,282 | 16,297–16,377 | 9,986–9,998 | 15,897–15,908 | 0 |
+| 1 | 4,096 | 9,837–9,855 | 13,284–13,295 | 16,063–16,134 | 10,112–10,117 | 15,753–15,765 | 0 |
+| 10 | 10 | 6–8 | 26–28 | 65–76 | 19–20 | 32–34 | 0 |
+| 10 | 496 | 603–639 | 954–1,011 | 1,302–1,363 | 682–722 | 1,165–1,234 | 0 |
+| 10 | 4,096 | 390–450 | 633–729 | 880–1,001 | 455–523 | 773–889 | 0 |
+| 30 | 10 | 0 | 5–6 | 20–24 | 3–4 | 7–8 | 398–2,183 |
+| 30 | 492 | 107–115 | 195–206 | 341–354 | 152–161 | 259–274 | 0 |
+| 30 | 4,096 | 67–79 | 129–149 | 226–260 | 101–116 | 171–198 | 0 |
+
+**Prediction 1 held.** Every shard had more than 30 holders in both
+larger markets, even at year 30. In the ten-shard market every shard
+exceeded 30 in year 1. In year 10, 65.93–76.82% had 12 through 30.
+In year 30, 70.53–76.22% had three through seven. The observed shares
+at exactly 2, 6, 12 and 30 were then 4.03–8.37%, 14.31–16.21%,
+0.39–1.21% and 0%, against the assumed 10%, 70%, 15% and 5%.
+The median at six or less coexisted with hundreds of empty shards.
+
+**Work distributions.** Fresh yearly placement at the stated size
+and zero cost. Work is in milli. Quantiles are the first credits at
+which cumulative persona counts reach the indicated percent. The
+historical column is the age-zero table at the same size and number
+of eligible shards. Change compares aggregate credit to that column.
+
+| Year | Size | Persona p10 | p50 | p90 | Total credited | Historical | Change |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 20–22 | 21–23 | 22–24 | 42,261,818–42,339,373 | 21,251,746 | 98.86–99.23% |
+| 1 | 555 | 84 | 85 | 86 | 42,881,066–42,881,860 | 21,259,723 | 101.70% |
+| 1 | 4,096 | 629 | 631 | 632 | 43,098,951–43,099,861 | 21,259,896 | 102.72–102.73% |
+| 10 | 10 | 642–690 | 711–766 | 787–850 | 455,916,704–455,939,516 | 228,193,007 | 99.79–99.80% |
+| 10 | 496 | 980–1,038 | 989–1,048 | 999–1,058 | 455,895,198–455,914,863 | 228,280,059 | 99.71–99.72% |
+| 10 | 4,096 | 11,282–12,986 | 11,327–13,043 | 11,379–13,108 | 456,136,505–456,150,389 | 228,280,886 | 99.81–99.82% |
+| 30 | 10 | 2,466–2,914 | 2,908–3,471 | 3,570–4,343 | 1,879,369,063–1,881,514,871 | 1,053,385,051 | 78.41–78.62% |
+| 30 | 492 | 4,107–4,335 | 4,158–4,391 | 4,227–4,468 | 1,881,965,078–1,881,982,946 | 1,053,780,360 | 78.59% |
+| 30 | 4,096 | 47,530–54,670 | 48,044–55,318 | 48,968–56,572 | 1,882,201,890–1,882,215,017 | 1,053,790,846 | 78.61% |
+
+**Prediction 2 held.** Total honest credit rose 98.86–102.73% in
+year 1, 99.71–99.82% in year 10 and 78.41–78.62% in year 30.
+The very different holder counts produce similar aggregate work
+within a year. An additional holder shares the credit of a shard
+already served. An unheld shard contributes no work.
+
+**Rounding.** Fresh yearly placement at the stated size and zero
+cost. Loss is the pooled floor less credited work, in milli. Bounds
+are calculated separately for each seed before reporting the range.
+Percentages use the pooled floor as denominator.
+
+| Year | Size | Personas | Loss | Bound | Loss as % of pooled work |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 1,852,450–2,005,494 | 925,154–1,002,002 | 1,850,597–2,003,488 | 2.1384–2.3160% |
+| 1 | 555 | 504,353 | 252,231–252,427 | 503,848 | 0.5848–0.5852% |
+| 1 | 4,096 | 68,338 | 34,025–34,210 | 68,269 | 0.0789–0.0793% |
+| 10 | 10 | 593,533–639,190 | 296,584–319,159 | 592,939–638,550 | 0.0650–0.0700% |
+| 10 | 496 | 434,933–460,706 | 217,089–230,462 | 434,498–460,245 | 0.0476–0.0505% |
+| 10 | 4,096 | 34,945–40,239 | 17,424–20,234 | 34,910–40,198 | 0.0038–0.0044% |
+| 30 | 10 | 526,898–632,277 | 263,793–315,980 | 526,371–631,644 | 0.0140–0.0168% |
+| 30 | 492 | 427,927–451,933 | 213,513–225,716 | 427,499–451,481 | 0.0113–0.0120% |
+| 30 | 4,096 | 33,960–39,106 | 17,060–19,509 | 33,926–39,066 | 0.0009–0.0010% |
+
+**Prediction 3 missed in one market.** In year 1 at claim capacity
+the loss was 0.5848–0.5852%, above the predicted 0.1%. Median credit
+was only 85 milli per persona, so discarding roughly half a milli
+per bond mattered even at 555 shards. Ten-shard portfolios lost
+2.14–2.32% in year 1 and under 0.1% in the later samples. The wire
+control stayed below 0.1% throughout. All cells respected the bound.
+
+**Six checks.** The counts below describe the validation workload on
+fresh yearly placements, each at a single size and zero operating
+cost. They do not describe one combined market.
+
+1. In every one of 27 observations, portfolio lengths, the sum of
+   final holder counts and the priced book agreed. The checks covered
+   13,930,628 portfolios and 4,020,438,487 pairs across the runs.
+2. For each ordinal the cumulative closure counts bracketed its
+   epoch of closure. Differencing those counts reproduced all 25,
+   261 and 787 nonempty closure cohorts per market in the three years,
+   including shards with no holder.
+3. Recounting the portfolio lists matched every ordinal's original
+   holder count. Regrouping the age histograms reproduced all 135
+   bands in §5.47's matching cells, including shard and pair totals,
+   minima, maxima and counts at zero, one and two.
+4. Both routes agreed exactly in micro. Summing each work histogram
+   by credit reproduced the persona total. Each of the 27 differences
+   after flooring fell within the bound above.
+5. Removing selection, placement and observations reproduced the
+   original §5.46 JSON byte for byte and field for field through year
+   135. The sparse selection had null first years as in §5.48.
+   All 297 selected cells, including every cost, timing and milestone
+   comparison, matched §5.47 field for field. All four Stage 2 fixtures
+   matched on standard and steady traffic across both fee arms.
+6. In the small exact test at depth ten epochs, all three personas
+   hold one shard aged three and two aged two. Their shared work is
+   533,333 + 466,666 + 466,666 = 1,466,665 micro each. Each also has
+   a private shard aged five, five and four respectively. A seventh
+   shard is empty. The three credits are 3,466, 3,466 and 3,266 milli.
+   Their sum is 10,198 against a pooled floor of 10,199 and a bound
+   of two. A changed cohort, missing pick and misassigned holder each
+   fail reconciliation. The independent small-book replay also
+   reproduced every pick across 27 combinations of size, seed and
+   timing.
+
+**Cost.** The manual release run took 4,666.698 s (77 min 46.698 s)
+on eight logical CPUs including output and excluding compilation.
+The fold took 267.774 s, annual pricing 100.635 s and placement
+4,292.642 s. Only three years dispatched placement. The shared
+machine also ran checks during the measurement. This is elapsed time
+for the selected run, not a measure of the added cost of observation.
+
+PR CI uses the existing simulator change scopes. It runs small tests,
+never the three-year measurement. The affected nextest selection
+under the CI profile took 0.663, 0.663 and 0.418 s before H (eight
+tests) and 0.689, 0.666 and 0.613 s with H (ten tests), excluding
+compilation. The median increase of 0.003 s is inside run-to-run
+variation. The two new tests exercise the observer and the placement
+filters. The census and integer-only work checks introduce no new job.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch

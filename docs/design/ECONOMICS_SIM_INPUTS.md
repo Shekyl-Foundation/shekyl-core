@@ -104,6 +104,38 @@ archives. Report the annual minimum, signed margin above three and count
 of shards below three. Zero margin is the edge. Any reliance on the
 backstop means the economic model failed to support that shard.
 
+### Input disposition sequence
+
+Order agreed 2026-12-25. Each letter has one validation surface. The
+ruling numbers refer to the table above. The observation and its four
+readers (H through L) assume **fresh yearly placement, one holding size
+at a time and zero operating cost**. Each year starts over with the
+priced population. There is no model of continuing incumbents.
+
+| Order | PR | Ruling | Scope | Status |
+| --- | --- | --- | --- | --- |
+| 1 | M | 10 | Continue fee traces and measure residual movement | Done in #2067 |
+| 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Implemented here, readings pending review |
+| 3 | I | 8 | Rebuild A3 stranding on the observations, retaining the historical size control | Open |
+| 4 | J | 8 | Rebuild A4 archive stuffing on the observations, retaining age zero as the attacker's bound | Open |
+| 5 | K | 6 | Bracket A4 replication response at once and never | Open |
+| 6 | L | 9 | Sweep attacker holdings from one through the production maximum per bond | Open |
+| 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
+| 8 | D | 5 | Measure tail share and the crossing height | Open |
+| 9 | E | 5 | Derive the ratchet offer from feasible block weights | Open |
+| 10 | F | 5 | Derive archive age bands from closure history | Open |
+| 11 | G | 6 | Sweep the A1 ramp | Open |
+| 12 | A | 1 | Report incident-conditional losses and retire unsupported annual frequencies | Open |
+| 13 | C | 3 | Sweep the cost split from storage only to serving only | Open |
+| 14 | N | 11 | Apply measured retrieval inputs and bracket remaining conditions including uptime | Waiting for the full link capture |
+
+[The market and outside-value change](ECONOMICS_SIM_PRODUCTION_REBASE.md#544-outside-values-and-the-market-holder-floor-2026-12-23)
+in #2005 removed the assumed capital schedule (4) and fiat tariffs (7)
+and separated zero carry from the 2% attacker sensitivity (9). #2021
+connected the two simulators. #2043, #2053 and #2054 added yearly
+pricing, placement against three market holders and selection of years
+and roles (7). Assessment preparation follows the remaining dispositions.
+
 ## Outside-value audit before removal
 
 **SUPERSEDED goal 6 basis (Rick, 2026-12-22).** At the audit head
@@ -464,7 +496,7 @@ already classified still requires reviewing the changed row.
 | `goal` | Ruled accessibility capital and three-holder floor in ABS §§9 and 13. |
 | `entry` | ABS §13 free-entry design and sensitivities, including the balanced placement approximation, bracket search, claim opportunities and exit funding. |
 | `claims` | Persona shapes, quote and policy controls of ABS §§11–13. The keyed period is provisional. |
-| `selection` | ABS §§6 and 9 bond and selection designs, including timing and masking controls. |
+| `selection` | ABS §§6 and 9 bond and selection designs, including timing and masking controls. H counts the existing zero-cost staggered draws, checks their closure ages and applies production work rounding. |
 | `actors` | Fixed population, activation, costs, payout, sampling and diagnostic filters. Reproduction of the earlier coupled controls only. |
 | `thin` | ABS §11 thin fee cohorts, rotations and offered-traffic controls. |
 | `incidents` | Correlated incident stresses and domain groupings. No measured occurrence probabilities. See the decision list above. |

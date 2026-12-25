@@ -15,6 +15,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
+- **Set the fee-rate unit before freezing the wire format.** In [#2067's extended grid](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces), all eight served exceptions still above 50 bp spanned one floor step (four Standard atomic units per byte). Check the reachable rates and wire precision separately from the minimum fee.
+  - Owner: economics and wire lanes with Rick, [floor basis](design/FEE_LADDER_DERIVATION.md) FL-R13 and FL-V12
+  - Target: pre-genesis
+
 - **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Row 10 now [reports residual movement](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces). Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
   - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
