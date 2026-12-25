@@ -471,6 +471,23 @@ where
     ]
 }
 
+/// The drain leg, as [`production_legs`] builds it, for a walk that fires
+/// it itself.
+#[cfg(test)]
+pub(crate) fn exit_drain_leg<S, D, E, R, P>(
+    engine: WeakEngine<S, D, LedgerHandle, E, R, P, WalletFile>,
+) -> Box<dyn CadenceLeg>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync + 'static,
+{
+    Box::new(exit_drain::ExitDrainLeg { engine })
+}
+
 /// Convenience for production spawns: the default fixed-rate poll.
 pub(crate) fn production_schedule() -> FixedRateSchedule {
     FixedRateSchedule::new(DEFAULT_CADENCE_POLL)
