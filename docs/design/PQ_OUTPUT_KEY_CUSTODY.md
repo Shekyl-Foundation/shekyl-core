@@ -802,6 +802,16 @@ anchor. A claim reveals `a_1 … a_n` and at least `m` members' claim
 keys, and carries a signature under each of those, of the kind V4
 chooses. `m` and `n` are one byte each, as in the payload.
 
+**The members' anchors are distinct.** The dealer refuses a setup in
+which two members send the same anchor, and a wallet refuses a
+descriptor that repeats one, as the group already refuses a repeated
+member key (`MultisigReceiveError::DuplicateKeyHash`,
+`rust/shekyl-crypto-pq/src/multisig_output.rs:465`;
+`PqcVerifyError::DuplicateKeys`, `rust/shekyl-crypto-pq/src/multisig.rs:603`).
+A repeated anchor would let one member's claim keys count twice toward
+`m`. V4's claim rule refuses the same: `m` signatures under `m`
+distinct anchors.
+
 **Why `B_group` and `Y_group` are in it.** §12.7's second finding: a
 multisig output's `T` part holds `y_group`, which no hash pins, so
 after a break the split of `B_group + Y_group` into a `G` part and a
@@ -844,13 +854,15 @@ Each persona slot has two anchors, each over its own pair of claim
 keys, derived from the master seed under the slot labels of §12.2:
 
 - **The persona destination's anchor**, for outputs paid to the
-  persona (an emission claim's outputs). The persona builds those
-  outputs itself, so its creator is its recipient, and the anchor's work
-  here is to hold the staking service, which holds the persona's spend
-  keys, off a claim.
+  persona (an emission claim's outputs). The staking service builds
+  those claims from the slot's bundle, without the master seed
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-F2, STS-F4), so it cannot
+  derive this anchor: the handoff carries it beside the exit keys'
+  anchor, both public. The anchor's work here is to hold the service,
+  which holds the persona's spend keys, off a claim.
 - **The exit keys' anchor**, for the release's outputs. The service
   builds the release and holds the exit keys' public keys and this
-  anchor, never the claim keys ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
+  anchor, never the claim keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
   §7).
 
 Neither anchor is the account's, and they are not the same as each
@@ -869,8 +881,11 @@ speaks of message signing and is corrected with the build.
 ### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
 
 **The scan's three outcomes.** Today the scanner compares the 64-byte
-entry as one unit (`rust/shekyl-scanner/src/scan.rs:644-655`), and the
-transaction builder checks only the leaf point
+entry as one unit (`rust/shekyl-scanner/src/scan.rs:644-655`), as does
+a group's receive check, which turns any difference into
+`MultisigReceiveError::LeafMismatch`
+(`open_multisig_entry`, `rust/shekyl-crypto-pq/src/multisig_output.rs:473`),
+and the transaction builder checks only the leaf point
 (`rust/shekyl-tx-builder/src/sign.rs:784-793`). The record is read by
 no live check, so an output whose record alone is wrong is spendable.
 
@@ -885,9 +900,10 @@ no live check, so an output whose record alone is wrong is spendable.
 `RecoveredOutput::leaf_record_alone_differs()`, and the key owner turns a
 record-only mismatch into a spendable exit row with
 `ExitTransfer.record_differs` set (`LEDGER_BLOCK_VERSION` 17). The
-wallet's own rows have no split. The build makes the third row one
-persisted state for every key set the wallet scans, never folded into
-`PqcLeafMismatch`, with its version bump (rule 142); on exit rows it
+wallet's own rows and a group's have no split. The build makes the
+third row one persisted state for every key set the wallet scans and
+for a group's receive check, never folded into `PqcLeafMismatch` or
+`LeafMismatch`, with its version bump (rule 142); on exit rows it
 replaces `record_differs`, a ledger-block bump of its own.
 
 **The balance counts it.** It is spendable, and it is the user's.
@@ -924,7 +940,10 @@ choice to move it now:
   the user's to show.
 - A sweep, drawn or chosen, takes every such output of the key set held
   at that moment, in one transaction to a new output of the same key
-  set, at the standard fee tier.
+  set, at the standard fee tier. Past the input cap (`MAX_FCMP_INPUTS`,
+  `rust/shekyl-wire/src/transaction.rs:157`) the rest go in further
+  transactions at the same moment. Each persona slot and the Principal
+  are separate key sets, so each sweeps its own.
 
 **Why coin selection does not take it first.** Spending it first would
 make its spend the wallet's next send, so the sender, who recognises
@@ -991,9 +1010,12 @@ does not exist before V4, and V4's switch moves what is left.
 
 ### 12.6 `OKC-D6` — the proof verifiers read the `0x07` entry (`OKC-F8`)
 
-**`OKC-F8`: no proof verifier reads the `0x07` entry.** The outbound,
-inbound and reserve verifiers re-derive each output's shared secret
-and check the output key, the commitment and the amount
+**`OKC-F8`: no proof verifier reads the `0x07` entry.** The outbound
+verifier re-derives each output's shared secret from the disclosed
+transaction key; the inbound and reserve verifiers take `ho`, `y` and
+the amount key from the proof (`ProofSecrets`,
+`rust/shekyl-crypto-pq/src/output.rs:1501`), never the shared secret.
+Each checks the output key, the commitment and the amount
 (`rust/shekyl-proofs/src/tx_proof.rs:338`, `:580`;
 `rust/shekyl-proofs/src/reserve_proof.rs:405`); `OnChainOutput` carries
 no entry (`tx_proof.rs:312`). So a payer can already prove a payment
@@ -1120,7 +1142,7 @@ the amount.
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | Read the `0x07` entry (§12.6) |
-| Persona keys | Two anchors per slot (§12.4) |
+| Persona keys and the handoff | Two anchors per slot, both in the handoff (§12.4) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
 | Genesis and every forged chain | Move again, with the recipients file's anchors (§5.4) |
 
@@ -1131,3 +1153,4 @@ the amount.
 | `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7); the switch moves outputs whose record is wrong before it takes effect (§12.5) | Yes |
 | [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | With the build, which adds the member file's field |
 | [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
+| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The handoff carries the persona destination's anchor beside the exit keys' (§12.4) | With the build, which adds the handoff's field |
