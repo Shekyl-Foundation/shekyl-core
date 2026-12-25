@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn a_transfers_outputs_and_extra_are_pinned_for_a_fixed_tx_key() {
         const SEED: [u8; 32] = [21u8; 32];
-        // A canonical scalar, so `seeded`'s reduction leaves it as it is.
+        // These bytes are the transaction's seed.
         let tx_key = TxKey::seeded(Scalar::from(23u64).to_bytes());
 
         let recipient_keys = LocalKeys::from_test_seed(SEED);
@@ -669,7 +669,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(shekyl_crypto_hash::keccak256(&transcript)),
-            "47afa9549cb26dd7d1fbaf3107f86ee64cebf0828377922c3acc016ceef4984e"
+            "3c582cdb9713baf99c3ef953a73a3ff9b3042d1cbdfbb2ced827dd0c871e4ba0"
         );
     }
 

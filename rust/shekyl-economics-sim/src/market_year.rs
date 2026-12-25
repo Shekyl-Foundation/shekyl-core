@@ -90,10 +90,14 @@ impl AnnualMarket {
         Ok(())
     }
 
-    pub fn placement(&self) -> Result<shekyl_staking_sim::placement::PlacementYear, String> {
+    pub fn placement(
+        &self,
+        selected: impl Fn(shekyl_staking_sim::placement::Role) -> bool,
+    ) -> Result<shekyl_staking_sim::placement::PlacementYear, String> {
         shekyl_staking_sim::placement::place_year(
             &self.input,
             self.readings.iter().map(|o| &o.reading),
+            selected,
         )
     }
 
@@ -244,11 +248,10 @@ impl FoldProbe for History<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn joint_year_keeps_zero_seats_distinct_from_an_unavailable_portfolio() {
+    pub(crate) fn tiny_market() -> AnnualMarket {
         let params = SimParams::default();
         let blocks_per_year = params.blocks_per_year();
         let schedule = params.archival().schedule();
@@ -257,7 +260,7 @@ mod tests {
         // Ten eligible shards, no capital. Only the smaller portfolio fits.
         let mut counts = vec![0; (close / epoch_blocks + 1) as usize];
         counts[..3].fill(10);
-        let mut market = AnnualMarket::new(MarketYear {
+        AnnualMarket::new(MarketYear {
             blocks_per_year,
             epoch_blocks,
             bond_floor_atomic: params.archival().bond_floor_atomic,
@@ -276,7 +279,12 @@ mod tests {
                 closed_at_least_epochs_ago: counts,
                 closures_per_epoch: 10. * epoch_blocks as f64 / blocks_per_year as f64,
             },
-        });
+        })
+    }
+
+    #[test]
+    fn joint_year_keeps_zero_seats_distinct_from_an_unavailable_portfolio() {
+        let mut market = tiny_market();
         // Keep the staking-only CI selection on this small pricing test.
         // The 135-year Goal 6 measurement runs only by explicit request.
         let mut yearly = market.clone();
@@ -301,7 +309,7 @@ mod tests {
             }
         }
         let before = serde_json::to_value(&yearly).unwrap();
-        let placement = serde_json::to_value(yearly.placement().unwrap()).unwrap();
+        let placement = serde_json::to_value(yearly.placement(|_| true).unwrap()).unwrap();
         assert_eq!(placement["cells"].as_array().unwrap().len(), 3 * 11);
         assert_eq!(
             placement["unavailable"],

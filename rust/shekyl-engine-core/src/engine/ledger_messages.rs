@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kameo::message::{Context, Message};
-use shekyl_crypto_pq::tx_key::StoredKeyError;
 use shekyl_crypto_pq::TxKey;
 use shekyl_engine_state::{
     ExitTransfer, FundingFate, PaymentRequest, PaymentRequestId, TransferDetails,
@@ -235,7 +234,7 @@ pub(crate) struct OpenTxKey {
 }
 
 impl Message<OpenTxKey> for LedgerActor {
-    type Reply = Answer<Option<Result<TxKey, StoredKeyError>>>;
+    type Reply = Answer<Option<TxKey>>;
 
     async fn handle(&mut self, msg: OpenTxKey, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(self
@@ -659,11 +658,8 @@ impl LedgerHandle {
 
     /// The retained secret key of `txid`, opened, or `None` when this wallet
     /// did not send it. The key is wiped on drop and moves without copying
-    /// its scalar ([`TxKey`]).
-    pub(crate) async fn open_tx_key(
-        &self,
-        txid: TxHash,
-    ) -> Result<Option<Result<TxKey, StoredKeyError>>, LedgerStopped> {
+    /// its seed ([`TxKey`]).
+    pub(crate) async fn open_tx_key(&self, txid: TxHash) -> Result<Option<TxKey>, LedgerStopped> {
         self.ask(OpenTxKey { txid }).await
     }
 

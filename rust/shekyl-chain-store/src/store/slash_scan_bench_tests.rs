@@ -861,9 +861,13 @@ impl SlashedChain {
 /// `8599229fdd92c1470f338585e10c7d4e4513e858ca59c3db214650d3c740c2b2`
 /// (until `CF-R29`, 2026-11-22, which re-forged the shard fill with every
 /// transaction paying the daemon's standard rung, moving the fees the
-/// budget rows carry).
+/// budget rows carry);
+/// `c2b995df36c0049dae8500de0d432dc357d57519db232200b9f1e0d05617e804`
+/// (25 216 bytes, 56 rows, until `OKC-Q2`, 2026-12-24, whose transaction
+/// seed moved regtest's genesis and network id, and with them the shard
+/// fill forged on it).
 const SLASHED_SNAPSHOT_BODY_KECCAK: &str =
-    "c2b995df36c0049dae8500de0d432dc357d57519db232200b9f1e0d05617e804";
+    "2de0ef93b1f86f8e12143ae3195e9f19cbb62100036fc500a4d82b070d1f9d23";
 
 /// Each family's byte range inside a body, walked by the record framing
 /// alone (`n_rows u64`, then `len u32 ‖ row` each) — the test's own

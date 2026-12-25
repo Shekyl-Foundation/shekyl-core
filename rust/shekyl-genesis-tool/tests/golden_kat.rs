@@ -25,14 +25,19 @@ use shekyl_wire::tx_extra::{
 };
 
 // --- pinned vectors ---
-// The tx key is `frame(shekyl/genesis-txkey-v3, name_id, [recipients])` over
-// the fixture recipients, whose keys are `account_from_seed` under the salt
-// `name_id ‖ shekyl-master-derive-v3`. Every value below commits to the tx key
-// or the recipients (the tx secret and pubkey, the serialized bytes, the tx
-// hash, the block id); the length commits to the layout alone.
-const KAT_TX_SECRET_HEX: &str = "32391db417db663258cc1048850a1661bd59d54b925d60fb738d3b63d9363206";
-const KAT_TX_PUB_HEX: &str = "27d4877662de088dab66440c7c610e10f5ab3ccb0bf95437eded16db52c293ed";
-// Re-pinned 2026-10-11 with `SO-D12i` (`ARCHIVAL_SETTLEMENT_WRITER.md` §16.8):
+// The transaction's seed is `frame(shekyl/genesis-tx-seed-v1, name_id,
+// [recipients])` over the fixture recipients, whose keys are
+// `account_from_seed` under the salt `name_id ‖ shekyl-master-derive-v3`; its
+// key is the seed's, split as any transaction's is. Every value below commits
+// to the seed or the recipients (the seed and the pubkey, the serialized
+// bytes, the tx hash, the block id); the length commits to the layout alone.
+//
+// Re-pinned 2026-12-23 with the transaction seed: the pinned secret is the
+// seed where it was the scalar, the KEM ciphertexts derive from the seed's
+// KEM root and never from the scalar, and every value but the length moved.
+const KAT_TX_SEED_HEX: &str = "440e8893f1f98f19485e954109828347b0b7da914d2efc390f97e7c08f84945f";
+const KAT_TX_PUB_HEX: &str = "0e766098a1acead84a07051fc7df518a23589477e2524203ddcbb759799704bb";
+// Before that, 2026-10-11 with `SO-D12i` (`ARCHIVAL_SETTLEMENT_WRITER.md` §16.8):
 // the genesis extra gained the `0x0C` draw commitment (32 zero bytes) after the
 // nonce, +33 bytes (tag ‖ 32), so the blob, its sha256, the tx hash and the
 // block id all moved. Before that, 2026-09-23 with `TXE-Q6′` (`TX_EXTRA_RUST_CUTOVER.md` §6): the
@@ -40,16 +45,16 @@ const KAT_TX_PUB_HEX: &str = "27d4877662de088dab66440c7c610e10f5ab3ccb0bf95437ed
 // the pubkey, +10 bytes (tag ‖ length ‖ 8), so the blob, its sha256, the tx
 // hash and the block id all moved. Before that, 2026-09-14 with `PL-D3`
 // (`docs/V3_WALLET_DECISION_LOG.md`): the `0x07` field grew from 32 to 64
-// bytes per output. tx secret / pubkey were unchanged by those layout moves.
+// bytes per output.
 const KAT_BLOB_LEN: usize = 6466;
 const KAT_BLOB_SHA256_HEX: &str =
-    "a5dd684467a665612b46781d267a4035f7259d881e4618de8e01dbe19b659dba";
-const KAT_TX_HASH_HEX: &str = "95c3042a529d4be98de3d5c0cc5d6007936ffaf85c5162d630e6863b22e2f747";
+    "e8b5f8fdc8c9f026840177cf52a5de89bc4a838cd1167e554f0bd6f873fc2b5f";
+const KAT_TX_HASH_HEX: &str = "0838618bb73ebfe133b53259b67a4ef7b4ad967e577e99e89a9ae7496c4407dc";
 // The block id is the genesis header over the tx: the KAT's fixed mint time
 // (NI-R18), nonce 0 on every network (NI-Q1), and last the empty section's
 // root (SCS-P34); the tx pins above do not depend on the header.
 const KAT_MINT_TIME: u64 = 1_790_000_000;
-const KAT_BLOCK_ID_HEX: &str = "8d69e176639d49e558d8ee4e1d750d92045a942100b0f037743e1439c6784fd6";
+const KAT_BLOCK_ID_HEX: &str = "a6fc717c7a8b6f9e6ab406efaeed156811d53780aaad78cabbbc7e9dc1dbbc99";
 // ----------------------------------------------------------------------------
 
 fn fixture_recipients() -> Vec<Recipient> {
@@ -92,18 +97,18 @@ fn golden_kat() {
     eprintln!("tx_hash        = {}", hex::encode(built.tx_hash));
     eprintln!("block_id       = {}", hex::encode(block.hash()));
 
-    // The derived key's scalar is the pinned one: `R = r·G` is one-to-one
-    // on canonical scalars, so the key whose scalar is the pinned bytes has
-    // the derived point exactly when the two scalars are one. The key hands
-    // out no bytes (R-21), so the secret is held through its point.
-    let pinned: [u8; 32] = hex::decode(KAT_TX_SECRET_HEX)
+    // The derived key's seed is the pinned one, held through its point: the
+    // key hands out no bytes (R-21), and the key whose seed is the pinned
+    // bytes has the derived point. The serialized bytes below hold the rest
+    // of the seed's split, the KEM root, through every ciphertext.
+    let pinned: [u8; 32] = hex::decode(KAT_TX_SEED_HEX)
         .expect("hex")
         .try_into()
         .expect("32 bytes");
     assert_eq!(
         TxKey::seeded(pinned).public_bytes(),
         tx_pub,
-        "tx secret drift"
+        "tx seed drift"
     );
     assert_eq!(hex::encode(tx_pub), KAT_TX_PUB_HEX, "tx pubkey drift");
     assert_eq!(blob.len(), KAT_BLOB_LEN, "serialized length drift");

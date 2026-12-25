@@ -608,7 +608,7 @@ mod check_workflows {
 
         // One concatenated hybrid KEM blob (x25519 ‖ ml_kem per
         // output, vout order) in a single 0x06 extra field — the
-        // layout `on_chain_outputs_of` slices at the scanner's
+        // layout `chain_tx_of` slices at the wire `0x06` field's
         // offsets — plus the 0x07 leaf entries the same transaction must
         // carry (CEN-I19: one field of each, 1120·n and 64·n). The KEM
         // payloads are the real per-output ciphertexts this test needs;
@@ -621,7 +621,10 @@ mod check_workflows {
             kem_blob.extend_from_slice(&od.kem_ciphertext_ml_kem);
             leaf_blob.extend_from_slice(&od.pqc_leaf.entry_bytes());
         }
-        let mut extra = ExtraField::PqcKemCiphertext(kem_blob).serialize();
+        // `R` first, as the builder writes it: an OUTBOUND proof's seed is
+        // checked against it.
+        let mut extra = ExtraField::PublicKey(tx_key.public()).serialize();
+        extra.extend_from_slice(&ExtraField::PqcKemCiphertext(kem_blob).serialize());
         extra.extend_from_slice(&ExtraField::PqcLeafEntries(leaf_blob).serialize());
 
         let tx = Transaction {
@@ -1317,7 +1320,7 @@ mod check_workflows {
         let fetched = fetch_proof_tx(&fx.rpc, fx.txid)
             .await
             .expect("fixture tx fetches");
-        let on_chain = on_chain_outputs_of(&fetched.tx).expect("outputs project");
+        let on_chain = chain_tx_of(&fetched.tx).expect("outputs project").outputs;
 
         let discovered = discover_recipient_outputs(
             &shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET),
@@ -1358,6 +1361,7 @@ mod check_workflows {
             &shekyl_network::HARNESS_NETWORK_ID,
             &with_secrets,
             &fx.txid,
+            &shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET).public_bytes(),
             &address_bytes,
             MSG.as_bytes(),
             keys.spend_pk.as_canonical_bytes(),
@@ -1429,26 +1433,24 @@ mod check_workflows {
         assert_eq!(outputs.len(), 2);
     }
 
-    /// A retained record that is not a canonical scalar loads with the
-    /// ledger but does not open, and the proof is refused by name.
+    /// A retained record that is not this transaction's key opens (any 32
+    /// bytes are a seed) but does not make the transaction's `R`, and the
+    /// proof is refused by name.
     #[tokio::test]
-    async fn a_retained_key_that_does_not_open_is_refused() {
+    async fn a_retained_key_that_is_not_the_transactions_is_refused() {
         let fx = make_fixture(vec![]);
         // The record's bytes, read as the ledger reads any record (its
         // serialized form is the 32 bytes); only `TxKey::store` writes one in
         // code.
-        let unreadable: shekyl_engine_state::TxSecretKey =
+        let anothers: shekyl_engine_state::TxSecretKey =
             serde_json::from_value(serde_json::json!([0xFFu8; 32].to_vec()))
                 .expect("the record reads");
-        let err = outbound_from_ledger(&fx, Some(unreadable))
+        let err = outbound_from_ledger(&fx, Some(anothers))
             .await
-            .expect_err("a record that does not open proves nothing");
+            .expect_err("another transaction's record proves nothing");
         assert!(
-            matches!(
-                err,
-                ProofsError::TxSecretUnreadable(StoredKeyError::NotCanonical)
-            ),
-            "expected TxSecretUnreadable, got {err:?}"
+            matches!(err, ProofsError::TxSecretMismatch),
+            "expected TxSecretMismatch, got {err:?}"
         );
     }
 

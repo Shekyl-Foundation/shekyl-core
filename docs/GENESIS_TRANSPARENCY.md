@@ -215,9 +215,10 @@ testnet the five 20,000 SKL founder outputs and the six 60 SKL seed-node
 outputs; on regtest five published test wallets. The genesis coinbase is
 built by the Rust `geblock` tool (`rust/shekyl-genesis-tool`) from the
 committed recipients files `config/genesis_recipients.{mainnet,testnet,stagenet,regtest}.json`,
-with a **deterministic transaction key** derived from the recipients file
+with a **deterministic transaction seed** derived from the recipients file
 itself under the network's `name_id` (the signing envelope's frame,
-customization `shekyl/genesis-txkey-v3`; full spec in the tool's `txkey`
+customization `shekyl/genesis-tx-seed-v1`; the seed splits into the
+transaction's key and its KEM root as any transaction's does; full spec in the tool's `txkey`
 module and `GENESIS_ALLOCATIONS.md` §3). Genesis is transparent by
 design — CT type Null, cleartext amounts, published recipients — so the
 public derivation discloses nothing beyond this document, and it makes

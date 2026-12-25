@@ -79,9 +79,9 @@ genesis below is not the one mainnet launches with.
 Genesis identity:
 
 ```text
-tx hash        a517e1f6ed7061676afcd3459ab6a0ca447e091fd1b7f08946d37f8d3e74a639
+tx hash        91ee9cc4f217add7c0bfdfdfbe9010414e8cd40c6ca450c3d30a173da897cff9
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       2b2250825467eecac807038476e262baa635985f21daee6220eb71b30ac08f7e
+block id       1fa14a4f7846f6e6451fb449ad8abbfaa02d8d5e886478740c6f5abb2e1143ea
 ```
 
 ### stagenet
@@ -105,9 +105,9 @@ Source of truth: [`config/genesis_recipients.stagenet.json`](../config/genesis_r
 Genesis identity:
 
 ```text
-tx hash        d0008ea7db636a3de9a18167113a43569bb9899237221db5172850203ca4c606
+tx hash        6652546468f83732bce47dab79747d330321bfcec2349579aef210271f5c0171
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       51ca013c0071caf822dfcd7d7d112a81bc7b13cee809dfa3738cf4987aa657e9
+block id       8867ba9e194c155ad0fe1f7bfdf1c613fea362c088aabab4c2766faf81ea8df2
 ```
 
 ### testnet
@@ -131,9 +131,9 @@ Source of truth: [`config/genesis_recipients.testnet.json`](../config/genesis_re
 Genesis identity:
 
 ```text
-tx hash        fee4bfafe89a085bcf8e1177fc73a798fa0ff6fb9b62efcd349dbad3246b4887
+tx hash        4edb1095fd0122f46109d0ddcbe5ce0116abb9e8b06e5e0b36ea240ba8eb6510
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       4383cf5b79b0b54b0d24364c1bac4164a86bddea5cd1df6bfebb816810415011
+block id       014031ca93932f67f46d9526c51ba76eca565e8533f8768e3167187f67f18de0
 ```
 
 ### regtest
@@ -156,9 +156,9 @@ value and exist on no other network.
 Genesis identity:
 
 ```text
-tx hash        3a96f09b3b1cabc7b4bf7e3b0d91dbd9410f3f7180ee0874ec26503be1753b6e
+tx hash        a5ca12760a3c9869a3867d3a7b40a88c8260c5bafcbbc3b8a6adf2671cfb7d72
 minted         1794760828 (2026-11-15 16:40:28 UTC)
-block id       5a6ab91ea03c27ccf27aef62a3a5b4552625a5a2def4bf2566f63f62fbd24fe9
+block id       c54053ed3e2e73bf574ed2935eaf51ea3300281fcf173e522ff7659a8b49cd57
 ```
 
 Addresses are truncated above for readability only — the full strings are
@@ -210,9 +210,12 @@ R = varint(n_recipients)
         ‖ varint(len(ek)) ‖ ek              ML-KEM-768 encap key
         ‖ amount_atomic as u64 little-endian
 
-seed      = frame("shekyl/genesis-txkey-v3", name_id, [R])     32 bytes
-tx_secret = seed reduced mod ℓ
+seed      = frame("shekyl/genesis-tx-seed-v1", name_id, [R])   32 bytes
+tx_secret = wide_reduce(HKDF-SHA-512(no salt, seed)
+              .expand("shekyl/tx-seed-key-v1", 64))            mod ℓ
 tx_pub    = tx_secret · G                   (the tx_extra 0x01 field)
+kem_root  = HKDF-SHA-512(no salt, seed)
+              .expand("shekyl/tx-seed-kem-root-v1", 32)
 ```
 
 `frame` is the signing envelope's: cSHAKE256 under the customization,

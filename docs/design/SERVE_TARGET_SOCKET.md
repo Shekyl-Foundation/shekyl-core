@@ -208,10 +208,13 @@ that build the `250` means the line parsed, and nothing more.
 On FreeBSD the same probe gave 0.9 s over the Unix socket, with every
 refill the sender's own 65,536 bytes, and 5.2 s over TCP loopback
 ([`serve_target_close_20261224.md`](../benchmarks/serve_target_close_20261224.md)).
+FreeBSD's packaged Tor (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`), 0.4.9.13,
+answers `250` to the Unix-socket port line, connects to the socket and
+carries the fetch: every request that sent nothing after its request
+got its whole body
+([`serve_target_freebsd_tor_20261225.md`](../benchmarks/serve_target_freebsd_tor_20261225.md)).
 
-Not measured: a real Tor as the slow peer on any system; and FreeBSD's
-packaged Tor (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`) carrying a fetch to
-a Unix-socket target (§10).
+Not measured: a real Tor as the slow peer on any system.
 
 ---
 
@@ -698,9 +701,10 @@ applies where the target is a Unix socket and is deleted there.
   `close_gracefully` is written over the connection's type and runs on
   both. A requester that sends nothing after its request, as the fetch
   client does, lost nothing under any close. On macOS, through the
-  pinned Tor, and on FreeBSD with the two ends alone, the far end of
-  such a close reads to a plain end and nothing was lost: the loss is
-  Linux's, and one endpoint serves all three, so it drains on all.
+  pinned Tor, and on FreeBSD with the two ends alone and through its
+  packaged Tor, the far end of such a close reads to a plain end and
+  nothing was lost: the loss is Linux's, and one endpoint serves all
+  three, so it drains on all.
 - **"Closed with no HTTP bytes."** An incomplete head and an arrival
   over capacity are closed with nothing written. Unchanged: it is the
   endpoint's own behaviour and uses no TCP call.
@@ -841,7 +845,12 @@ All ruled by Rick on 2026-12-23, on the pull request.
      FreeBSD's packages, run as a managed Tor
      (`TOR_BUNDLE_DISTRIBUTION.md` `TB-14`; no source build, Rick,
      2026-12-25), so the Tor half runs with that package's tor, and
-     `SH-10` holds on FreeBSD as elsewhere: the supervisor launches it;
+     `SH-10` holds on FreeBSD as elsewhere: the supervisor launches it.
+     The Tor half ran 2026-12-25 with the package's tor 0.4.9.13, and
+     it holds: the tor connects to the Unix-socket target and carries
+     the fetch
+     ([`serve_target_freebsd_tor_20261225.md`](../benchmarks/serve_target_freebsd_tor_20261225.md)).
+     The supervisor's launch of it is `TB-14`'s test;
    - what a Unix socket's peer sees on a close with unread bytes, on
      Linux, macOS and FreeBSD (§5.3). Run 2026-12-24 on Linux and macOS
      through the pinned Tor, and on FreeBSD with the two ends alone; the

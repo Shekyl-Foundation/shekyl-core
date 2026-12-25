@@ -16,12 +16,11 @@
 //! crate (RFC 5869 and RFC 8032 by hand, anchored). The docs gates run the
 //! oracle; this test holds the Rust to the same file.
 
-use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-use curve25519_dalek::Scalar;
 use rand::RngCore as _;
 use serde_json::Value;
 use shekyl_crypto_pq::multisig_intent::{IntentSeed, INTENT_SEED_LEN};
 use shekyl_crypto_pq::seeded_rng::SeededRng;
+use shekyl_crypto_pq::tx_key::DisclosedTxKey;
 use shekyl_crypto_pq::TxKey;
 
 const VECTORS: &str = include_str!("../../../docs/test_vectors/MULTISIG_INTENT_DERIVE_V1.json");
@@ -48,19 +47,18 @@ fn the_intent_derivations_match_the_oracle() {
         let inputs = usize::try_from(v["inputs"].as_u64().expect("an input count")).unwrap();
         let expected = &v["expected"];
 
-        // The key hands out no bytes, so `r` is held through its point:
-        // the vector's `r` is canonical and its `r·G` is the vector's `R`,
-        // and the derived key's `R` is that point. `r ↦ r·G` is one-to-one
-        // on canonical scalars, so this pins `r` byte for byte.
-        let r = Option::<Scalar>::from(Scalar::from_canonical_bytes(bytes32(
-            &expected["tx_key_secret_hex"],
-        )))
-        .unwrap_or_else(|| panic!("vector {n}: r is not a canonical scalar"));
+        // The key hands out no bytes, so it is held through its point: the
+        // vector's transaction seed, read as a proof would disclose it,
+        // gives the vector's `R`, and the derived key's `R` is that point.
+        // The seed's own split is `TX_SEED_V1.json`'s to pin.
         let public = bytes32(&expected["tx_key_public_hex"]);
         assert_eq!(
-            (&r * ED25519_BASEPOINT_TABLE).compress().to_bytes(),
+            DisclosedTxKey::from_bytes(&bytes32(&expected["tx_seed_hex"]))
+                .public()
+                .compress()
+                .to_bytes(),
             public,
-            "vector {n}: the vector's R is its r·G"
+            "vector {n}: the vector's R is its seed's"
         );
         assert_eq!(
             TxKey::from_intent_seed(&seed).public_bytes(),

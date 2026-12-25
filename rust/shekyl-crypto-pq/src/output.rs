@@ -442,14 +442,14 @@ pub(crate) fn encapsulate_deterministic(
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<Encapsulated, CryptoError> {
-    encapsulate_from(tx_key.ikm(), x25519_pk, ml_kem_ek, output_index)
+    encapsulate_from(&tx_key.kem_root(), x25519_pk, ml_kem_ek, output_index)
 }
 
-/// The encapsulation over a transaction key's bytes: the sender's
-/// ([`encapsulate_deterministic`]) and an outbound proof verifier's
-/// ([`rederive_combined_ss`]) are the same derivation.
+/// The encapsulation over a transaction's KEM root (`crate::tx_key`): the
+/// sender's ([`encapsulate_deterministic`]) and an outbound proof
+/// verifier's ([`rederive_combined_ss`]) are the same derivation.
 fn encapsulate_from(
-    tx_key_secret: &[u8; 32],
+    kem_root: &[u8; 32],
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     output_index: u64,
@@ -459,7 +459,7 @@ fn encapsulate_from(
     // `derive_kem_seed` accepts any bytes.
     let ek = parse_recipient_kem(x25519_pk, ml_kem_ek)?;
 
-    let per_output_seed = derive_kem_seed(tx_key_secret, x25519_pk, ml_kem_ek, output_index);
+    let per_output_seed = derive_kem_seed(kem_root, x25519_pk, ml_kem_ek, output_index);
 
     // `eph_scalar` is the per-output X25519 ephemeral secret (sender side) and
     // `x25519_raw_ss` the raw ECDH shared secret; both are secret-derived and
@@ -1516,19 +1516,19 @@ impl std::fmt::Debug for ProofSecrets {
     }
 }
 
-/// Re-derive `combined_ss` from a transaction key's bytes and the
+/// Re-derive `combined_ss` from a transaction's KEM root and the
 /// recipient's public keys: the combined shared secret plus the X25519
 /// ephemeral public key and ML-KEM ciphertext, for checking against the
 /// chain. Reached only through [`TxKey::rederive_combined_ss`] (the sender)
 /// and [`crate::tx_key::DisclosedTxKey::rederive_combined_ss`] (an outbound
 /// proof's verifier).
 pub(crate) fn rederive_combined_ss(
-    tx_key_secret: &[u8; 32],
+    kem_root: &[u8; 32],
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     output_index: u64,
 ) -> Result<(SharedSecret, [u8; 32], Vec<u8>), CryptoError> {
-    let e = encapsulate_from(tx_key_secret, x25519_pk, ml_kem_ek, output_index)?;
+    let e = encapsulate_from(kem_root, x25519_pk, ml_kem_ek, output_index)?;
     Ok((e.combined_ss, e.x25519_ct, e.ml_kem_ct))
 }
 

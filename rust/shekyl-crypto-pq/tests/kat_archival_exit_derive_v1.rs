@@ -43,7 +43,7 @@ use shekyl_crypto_pq::archival_p::{
     derive_control_key, derive_exit_keys, derive_release_tx_key_seed,
     derive_slot_intermediate_for_tests, ArchivalPLabelRef, ARCHIVAL_P_CONTROL_ED_INFO,
     ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
-    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_KEY_INFO,
+    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO,
 };
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::TxKey;
@@ -82,8 +82,8 @@ const INTERMEDIATES: &[(&str, ArchivalPLabelRef)] = &[
         ArchivalPLabelRef::Seed(ARCHIVAL_P_CONTROL_ML_DSA_INFO),
     ),
     (
-        "release_tx_key_seed",
-        ArchivalPLabelRef::Wide(ARCHIVAL_P_RELEASE_TX_KEY_INFO),
+        "release_tx_seed",
+        ArchivalPLabelRef::Seed(ARCHIVAL_P_RELEASE_TX_SEED_INFO),
     ),
 ];
 

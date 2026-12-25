@@ -9,7 +9,8 @@ value a member derives from an intent's `kem_randomness_seed`
 (`shekyl-crypto-pq` `multisig_intent.rs`), each as the design states it:
 HKDF-SHA-512 with no salt and the seed as IKM, and
 
-    tx key r          = wide(expand("shekyl/multisig-intent-tx-key-v1", 64)), R = r·G
+    tx seed           = expand("shekyl/multisig-intent-tx-seed-v1", 32); the
+                        transaction key is that seed's (tx_seed_oracle.py): R = r·G
     blind j (j < n-1) = wide(expand("shekyl/multisig-intent-pseudo-out-blind-v1" ‖ u64_le(j), 64))
     blind n-1         = Σ output masks − Σ blinds 0..n-2   (mod ℓ)
     rerandomize j     = expand("shekyl/multisig-intent-rerandomize-v1" ‖ u64_le(j), 32)
@@ -45,9 +46,13 @@ _SPEC = importlib.util.spec_from_file_location(
 ad = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ad)
 
+_TS_SPEC = importlib.util.spec_from_file_location("tx_seed_oracle", _HERE / "tx_seed_oracle.py")
+ts = importlib.util.module_from_spec(_TS_SPEC)
+_TS_SPEC.loader.exec_module(ts)
+
 VECTORS = ad.ROOT / "docs/test_vectors/MULTISIG_INTENT_DERIVE_V1.json"
 
-LABEL_TX_KEY = b"shekyl/multisig-intent-tx-key-v1"
+LABEL_TX_SEED = b"shekyl/multisig-intent-tx-seed-v1"
 LABEL_PSEUDO_OUT_BLIND = b"shekyl/multisig-intent-pseudo-out-blind-v1"
 LABEL_RERANDOMIZE = b"shekyl/multisig-intent-rerandomize-v1"
 LABEL_SEED_FINGERPRINT = b"shekyl/multisig-intent-seed-fingerprint-v1"
@@ -75,14 +80,15 @@ def indexed(label: bytes, j: int) -> bytes:
 
 
 def derive(seed: bytes, inputs: int, masks: list[int]) -> dict:
-    r = ad.scalar_from_wide(expand(seed, LABEL_TX_KEY, WIDE_LEN))
+    tx_seed = expand(seed, LABEL_TX_SEED, OUT_LEN)
+    r = ts.tx_scalar(tx_seed)
     blinds = [
         ad.scalar_from_wide(expand(seed, indexed(LABEL_PSEUDO_OUT_BLIND, j), WIDE_LEN))
         for j in range(inputs - 1)
     ]
     blinds.append((sum(masks) - sum(blinds)) % ad.L)
     return {
-        "tx_key_secret_hex": ad.scalar_bytes(r).hex(),
+        "tx_seed_hex": tx_seed.hex(),
         "tx_key_public_hex": ad.scalar_base_mult(r).hex(),
         "pseudo_out_blinds_hex": [ad.scalar_bytes(b).hex() for b in blinds],
         "rerandomization_seeds_hex": [
@@ -96,7 +102,7 @@ def vectors() -> dict:
     return {
         "description": (
             "Multisig intent derivations (R-14, PQC_MULTISIG.md §9.5): from an intent's "
-            "kem_randomness_seed, the transaction key, each input's pseudo-out blind (the "
+            "kem_randomness_seed, the transaction's seed and its key's point, each input's pseudo-out blind (the "
             "last balancing the output masks) and rerandomization seed, and the seed's "
             "replay fingerprint. Written by scripts/kat/multisig_intent_derive_oracle.py; "
             "checked by shekyl-crypto-pq tests/kat_multisig_intent_derive.rs (the derived "
