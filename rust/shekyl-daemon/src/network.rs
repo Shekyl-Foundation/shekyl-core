@@ -258,6 +258,7 @@ mod tests {
     use shekyl_daemon_config::platform::Platform;
     use shekyl_daemon_config::Network as DaemonNet;
     use shekyl_daemon_config::{after_file, TABLE};
+    use shekyl_daemon_rpc::conn_limit::default_connection_cap;
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -346,6 +347,25 @@ mod tests {
         assert_eq!(reserved_descriptors(&offline), connections_held_max(7));
         assert_eq!(connections_held_max(7), 15);
         assert!(connectors(&offline).is_empty());
+    }
+
+    /// The unset cap is [`default_connection_cap`]. The default node's
+    /// reservation (managed Tor, clearnet on, not mining) and the RPC's
+    /// share of it are the totals `RPC_CHANNEL.md` §6.3 quotes. The
+    /// composition of that reservation is the test above.
+    #[test]
+    fn the_default_reservation_matches_the_quoted_total() {
+        let bare = config(&[]);
+        assert_eq!(
+            u64::from(bare.rpc.connections_max.get()),
+            default_connection_cap()
+        );
+        assert_eq!(reserved_descriptors(&bare), 100, "§6.3 quotes this total");
+        assert_eq!(
+            connections_held_max(default_connection_cap()),
+            33,
+            "§6.3 quotes the RPC's share"
+        );
     }
 
     /// Clearnet's linger cap joins the reservation when clearnet is on, so

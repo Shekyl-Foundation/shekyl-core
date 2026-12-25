@@ -390,7 +390,8 @@ toolchain moved to rustc 1.97.1 (`71b51abfaa`). Its capture is
 The stranger step has no pass line. It records memory, descriptors and
 the enrolled probe at each N, beside the daemon's memory in the second
 before that N's strangers arrive. The memory share is ruled from those
-results (Rick, 2026-12-10).
+results (Rick, 2026-12-10). **Ruled 2026-12-24:** the default is
+`default_connection_cap` (`RPC_CHANNEL.md` §6.3).
 
 **Statistics.** Nearest-rank median, 90th and 99th percentiles and maximum
 of each interval, by `scripts/bench/rt_p10_summary.py`. The script refuses
@@ -756,12 +757,12 @@ second.
   fail nothing. `scripts/bench/rt_p10_summary.py` reads the line as this
   run registered it; the run that registers the new reading changes the
   script and its test with the registration.
-- **`rpc-connections-max` keeps 25, now derived** (`RT-O9.4`,
-  `INPUT_GRAMMAR.md` IG-Q12; `RPC_CHANNEL.md` §6.3). A held connection is
-  counted at 32 kB, the upper reading, and one descriptor. Neither binds
-  on the floor device, so the cap is what it serves: five clients, which
-  is an Assumption and not this run's finding, at four sessions each and
-  five connections to spare.
+- **`rpc-connections-max` keeps its default, now `default_connection_cap`**
+  (`RT-O9.4`, `INPUT_GRAMMAR.md` IG-Q12; `RPC_CHANNEL.md` §6.3). This
+  step's input to that ruling is one descriptor and 18 to 32 kB for a
+  held connection, counted at 32 kB. Neither binds on the floor device.
+  How many clients the default serves is the Assumption named there, not
+  a finding of this run.
 
 ## The first two attempts, and the driver's fault (2026-12-24)
 
