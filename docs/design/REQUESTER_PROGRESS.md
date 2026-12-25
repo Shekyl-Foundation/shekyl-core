@@ -352,9 +352,13 @@ reader has to take the whole response to hold one that long.
   another by how far it sends ahead or by when it cuts.
 - **Logging (invariant 5).** Nothing about acknowledgements is logged:
   not their count, not their timing, not that a connection was ended for
-  one. The endpoint keeps one aggregate count of the connections its
-  stall rule has ended (Rick, 2026-12-25), as it counts responses
-  served, and nothing for each request.
+  one. The endpoint keeps two aggregate counts, of the connections its
+  stall rule has ended and of those its 600 s whole-response bound has
+  ended, a connection in one count only (Rick, 2026-12-25), as it counts
+  responses served, and nothing for each request. They are read at the
+  detailed level of the staking service's status read, under the status
+  grant (`STAKING_SERVICE.md` STS-Q8), and nowhere else, and nothing is
+  logged when they move.
 
 One thing does become visible that was not: a holder now sees, a step at
 a time, how fast a requester reads. It could already estimate that from
@@ -561,8 +565,10 @@ Each item is run and recorded before the first production commit
    2026-12-22. The cut stands on the 213.8 s measured over Windows TCP
    loopback (`SERVE_TARGET_SOCKET.md` §2) until this item runs. So that
    a later testnet does have a record, the endpoint gains an aggregate
-   count of the connections its stall rule ends, with no per-request
-   structure (invariant 5, §3.6); it is built ahead of this round.
+   count of the connections its stall rule ends, and one of those its
+   whole-response bound ends, with no per-request structure (invariant
+   5, §3.6); they are built ahead of this round, and read where §3.6
+   says.
 2. **The acknowledgement's journey.** Through a real Tor onion circuit,
    on Linux, macOS and Windows: the time from a client's one-byte write
    to the holder's read of it, while the circuit carries a response the
