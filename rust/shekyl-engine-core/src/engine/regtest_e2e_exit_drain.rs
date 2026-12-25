@@ -412,7 +412,8 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         other => daemon.panic_with_log("the node admits the release", format!("{other:?}")),
     };
     mine_until_pool_drains(&daemon, "the release paying the exit keys", 1).await;
-    let release_height = daemon.height().await;
+    // The node's height is its block count: the tip is one below.
+    let release_height = daemon.height().await - 1;
     let record_rpc = client.bounded(Duration::from_secs(10));
     assert_eq!(
         fetch_claim_source_for(&record_rpc, persona)
@@ -557,7 +558,8 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
 
     // 5. The drain lands: two outputs, both to the wallet's own address.
     mine_until_pool_drains(&daemon, "the drain from the exit keys", 1).await;
-    let drain_height = daemon.height().await;
+    // The node's height is its block count: the tip is one below.
+    let drain_height = daemon.height().await - 1;
     let drain_hash = TxHash::from_bytes(drain_txid);
     let (drain_tx, _) = served_transaction(&arc, drain_height, drain_hash).await;
     assert_eq!(drain_tx.prefix.outputs.len(), 2, "a drain has two outputs");
