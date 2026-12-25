@@ -1,0 +1,1 @@
+- **The wallet finds what a release paid to a slot's exit keys, and returns it to the Principal.** The ledger view lists those outputs apart from the wallet's own, so an ordinary send cannot select one. A wallet file written by an earlier build is refused and restored from its seed (`LEDGER_BLOCK_VERSION` 17, `WALLET_LEDGER_FORMAT_VERSION` 34).
