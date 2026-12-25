@@ -616,7 +616,9 @@ p_slot: u32      // wallet derivation index; the next persona is the next index,
 genesis reserve slot. Replacing a persona burns the old index's operational use and derives
 `P_new` at `p_slot' = p_slot + 1` (or the next free index per wallet policy — numeric
 rule pinned at implementation; minimum requirement: **new index ⇒ new keys**). Consensus
-sees only the resulting `P_canonical_id`. The genesis reserve list is REJECTED 2026-12-09
+sees only the resulting `P_canonical_id`, and refuses that id a second join for the life
+of the chain (CEN-J14 over SI-19; ruled 2026-12-24,
+[`V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md)), so an index is bonded once. The genesis reserve list is REJECTED 2026-12-09
 (§3).
 
 ### 9.3 HKDF pipeline (mirrors `account.rs`)
@@ -3352,7 +3354,8 @@ an R5 S-2 ledger row. R4 remains open on conditions (i) and (ii) only — F-D1 a
   wallet-default-closeable crossing classes (`HoldingsUpdate`-add, credit-bearing
   `Reinstate`; the common standing-only `Reinstate` moves no value by Pin 2), **zero**
   observable exits (voluntary refund CT-hidden in-tx; terminal slash emits no transaction),
-  rejoin unmodeled (self-harm class, slot-indexed derivation). The geometric-collapse
+  rejoin refused (*was* "unmodeled (self-harm class, slot-indexed derivation)"; ruled
+  2026-12-24: a persona id joins once, CEN-J14 over SI-19). The geometric-collapse
   clause and §13.3's `σ_L` routing do not survive; the S-2 routing survives narrowed. A
   near-miss is recorded in the same section (§16.3): cross-persona intersection (`q^k`)
   was raised and withdrawn for want of a linking key — funding sources FCMP++-hidden,
