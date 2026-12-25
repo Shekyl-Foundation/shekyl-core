@@ -387,6 +387,28 @@ pub(super) async fn curve_tree_ingest_scan_result<D: DaemonEngine>(
     // orphaned fork as caught up and leave it in place.
     reconcile_overlapping_tree(curve_tree, daemon, &claimed, range_start).await?;
 
+    // A rewind that scanned nothing read a daemon whose chain ends at the
+    // block the rewind keeps: an operator's pop, or a heavier branch with
+    // fewer blocks. The ledger dropped everything above that block, and the
+    // tree drops it too. The reconcile cannot see this, because the scan
+    // names no block above `keep` to disagree with; it has already checked
+    // that the tree holds the scan's block at `keep`, or rolled it back
+    // below.
+    if let Some(keep) = rewind_keep {
+        if range_start == range_end {
+            let tip = curve_tree
+                .ingested_tip_height()
+                .await
+                .map_err(|e| map_curve_tree_handle_error(&e))?;
+            if tip.is_some_and(|tip| tip > keep) {
+                curve_tree
+                    .rollback_to_fork(keep)
+                    .await
+                    .map_err(|e| map_curve_tree_handle_error(&e))?;
+            }
+        }
+    }
+
     // Ownership: after any rollback, before the first fold (`ownership.rs`).
     // Returned, because what it cost is the only evidence of when it ran.
     let ownership = curve_tree_offer(curve_tree, owned).await?;

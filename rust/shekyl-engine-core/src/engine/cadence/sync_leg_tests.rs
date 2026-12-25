@@ -642,8 +642,10 @@ async fn a_top_replaced_at_the_same_count_moves_the_ledger_to_it() {
 /// A synchronized daemon shorter than the ledger no longer serves the
 /// ledger's top blocks, and the ledger drops them: an operator's
 /// `pop_blocks`, or a heavier branch with fewer blocks. The blocks the
-/// daemon still serves are kept. Red edit: return the empty result in the
-/// producer without checking the top.
+/// daemon still serves are kept, and the curve tree drops the same blocks.
+/// Red edits: return the empty result in the producer without checking the
+/// top; skip the tree's rollback on a rewind that scanned nothing
+/// (`curve_tree_ingest_scan_result`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_shorter_than_the_ledger_takes_the_ledger_back_to_it() {
     const COUNT: u64 = 12;
@@ -664,6 +666,12 @@ async fn a_daemon_shorter_than_the_ledger_takes_the_ledger_back_to_it() {
                 .hash()
         ),
         "the daemon's own top stays"
+    );
+    let tree = rig.engine.read().await.curve_tree.clone();
+    assert_eq!(
+        tree.ingested_tip_height().await.expect("the tree answers"),
+        Some(BlockHeight::from_raw(SHORTER - 1)),
+        "the curve tree drops the blocks the daemon no longer serves"
     );
     rig.stop_leg().await;
 }
