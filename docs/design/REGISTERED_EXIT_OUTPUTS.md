@@ -61,7 +61,7 @@ carry nothing new.
 
 **REO-D2: the record keeps it.** `BondRecord` gains `exit_outputs`,
 written by `join` alone and never by an update. The codec writes it,
-`SCHEMA_VERSION` goes to 37, and `bond_record.snap` changes with it
+`SCHEMA_VERSION` goes up one, and `bond_record.snap` changes with it
 (rule 142). `ExitOutputsHash` lives in `shekyl-types`, beside the record:
 `shekyl-types` and `shekyl-store-codec` cannot depend on
 `shekyl-crypto-pq`, which depends on `shekyl-types` (rule 118). It is

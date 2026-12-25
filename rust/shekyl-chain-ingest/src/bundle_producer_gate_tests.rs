@@ -217,7 +217,7 @@ async fn start(
     let seat = ProducerSeat::new(Arc::clone(ring), read, START_SPREAD, Arc::new(|| None));
     let parts = ProducerParts {
         connector: scenario.connector().clone(),
-        filed: tokio::sync::broadcast::Sender::new(crate::connector::FILED_FEED_CAPACITY),
+        filed: crate::connector::FiledSignal::new(),
         store,
         rules: rules(),
     };

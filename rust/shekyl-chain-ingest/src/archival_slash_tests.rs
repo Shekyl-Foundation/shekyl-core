@@ -712,7 +712,11 @@ impl SlashChain {
                     .drive
                     .scenario
                     .connector()
-                    .ask(OfferBundle { reference, body })
+                    .ask(OfferBundle {
+                        reference,
+                        body,
+                        source: shekyl_chain_store::store::BundleSource::ThisNode,
+                    })
                     .await
                     .expect("the connector answers");
                 assert!(

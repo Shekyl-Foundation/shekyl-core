@@ -28,6 +28,7 @@ use shekyl_bundle_producer::{
     WitnessRing, READ_START_SPREAD,
 };
 use shekyl_chain_rules::CenRow;
+use shekyl_chain_store::store::BundleSource;
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridSecretKey, HybridEd25519FnDsa};
 use shekyl_types::archival::DrawCommitment;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, PCanonicalId, ShardId};
@@ -106,14 +107,37 @@ async fn committed(name: &str, witness: &Witness, before: u64) -> (Scenario<Free
 }
 
 async fn offer(scenario: &Scenario<FreeHash>, bundle: (BundleRef, BundleBody)) -> BundleOffered {
+    offer_from(scenario, bundle, BundleSource::ThisNode).await
+}
+
+async fn offer_from(
+    scenario: &Scenario<FreeHash>,
+    bundle: (BundleRef, BundleBody),
+    source: BundleSource,
+) -> BundleOffered {
     scenario
         .connector()
         .ask(OfferBundle {
             reference: bundle.0,
             body: bundle.1,
+            source,
         })
         .await
         .expect("the connector answers")
+}
+
+/// The heights of this node's own open bundles, and of its own-bundle
+/// marks.
+fn own(scenario: &Scenario<FreeHash>) -> (Vec<BlockHeight>, Vec<BlockHeight>) {
+    let store = scenario.store();
+    let snap = store.begin_read().expect("snapshot");
+    let open = snap
+        .own_open_bundles()
+        .expect("the own bundles read")
+        .into_iter()
+        .map(|entry| entry.h)
+        .collect();
+    (open, snap.filed_heights().expect("the marks read"))
 }
 
 fn queued(scenario: &Scenario<FreeHash>) -> Vec<shekyl_chain_store::store::QueueEntry> {
@@ -259,6 +283,107 @@ async fn a_restart_keeps_the_queue() {
     ));
     scenario.reopen(|_| {}).await;
     assert_eq!(queued(&scenario).len(), 1);
+    assert_eq!(
+        own(&scenario),
+        (vec![ours.height], vec![ours.height]),
+        "the reopened store still knows the bundle is this node's own"
+    );
+    scenario.close().await;
+}
+
+/// Only a bundle this node filed is marked its own: the same bundle a peer
+/// relays is queued with no mark. Red edit: write the mark for every
+/// queued bundle — the peer's bundle reads as this node's own.
+#[tokio::test]
+async fn a_peers_bundle_is_queued_with_no_own_mark() {
+    let witness = Witness::new(0x37);
+    let (scenario, ours) = committed("bundle-own-peer", &witness, 3).await;
+    assert!(matches!(
+        offer_from(
+            &scenario,
+            witness.bundle(ours.height, witness.seed),
+            BundleSource::Peer
+        )
+        .await,
+        BundleOffered::Queued { .. }
+    ));
+    assert_eq!(queued(&scenario).len(), 1);
+    assert_eq!(own(&scenario), (vec![], vec![]));
+    scenario.close().await;
+}
+
+/// An own-bundle mark outlives its entry by the reorg cap: a pop that far
+/// could reopen the window and return the bundle, and it must still be
+/// this node's own. Then it leaves. Red edits: sweep the mark when the
+/// window closes — it is gone while a pop could still need it; drop the
+/// sweep — it is still there past the cap.
+#[tokio::test]
+async fn an_own_mark_leaves_once_no_pop_can_reopen_its_window() {
+    let witness = Witness::new(0x38);
+    let (mut scenario, ours) = committed("bundle-own-window", &witness, 3).await;
+    assert!(matches!(
+        offer(&scenario, witness.bundle(ours.height, witness.seed)).await,
+        BundleOffered::Queued { .. }
+    ));
+    assert_eq!(own(&scenario), (vec![ours.height], vec![ours.height]));
+    // The tip is `h + 1`; at tip `h + W₂` the window has closed.
+    scenario.mine(w2().to_raw() - 1).await;
+    assert_eq!(
+        own(&scenario),
+        (vec![], vec![ours.height]),
+        "the window closed and the entry left; the mark stays"
+    );
+    let reorg_cap = RULES.in_force(BlockHeight::ZERO).reorg_cap().to_raw();
+    scenario.mine(reorg_cap - 1).await;
+    assert_eq!(
+        own(&scenario).1,
+        vec![ours.height],
+        "a pop could still reopen it"
+    );
+    scenario.mine(1).await;
+    assert_eq!(own(&scenario), (vec![], vec![]), "no pop can reopen it now");
+    scenario.close().await;
+}
+
+/// A block that admits the own bundle takes the entry out of the queue and
+/// leaves the mark; a pop of that block returns the entry, and it is this
+/// node's own again. A pop of the bundle's own block drops the mark. Red
+/// edits: keep the mark on the queue row — the returned entry is not own;
+/// skip `forget_filed` in `pop` — the mark outlives its block.
+#[tokio::test]
+async fn an_own_mark_survives_admission_and_return_and_leaves_with_its_block() {
+    let witness = Witness::new(0x39);
+    let (mut scenario, ours) = committed("bundle-own-pop", &witness, 3).await;
+    assert!(matches!(
+        offer(&scenario, witness.bundle(ours.height, witness.seed)).await,
+        BundleOffered::Queued { .. }
+    ));
+    // `committed` mined one block past the bundle's: the tip the
+    // admitting block is popped back to.
+    let tip = BlockHeight::from_raw(ours.height.to_raw() + 1);
+    let (_, admitted) = scenario
+        .mine_admitting(Vec::new())
+        .await
+        .unwrap_or_else(|outcome| panic!("the admitting block lands: {outcome}"));
+    assert_eq!(admitted.len(), 1, "the block admits the bundle");
+    assert_eq!(
+        own(&scenario),
+        (vec![], vec![ours.height]),
+        "admitted: out of the queue, still marked"
+    );
+
+    scenario.rewind_to(tip).await.expect("the rewind lands");
+    assert_eq!(
+        own(&scenario),
+        (vec![ours.height], vec![ours.height]),
+        "returned by the pop, and this node's own again"
+    );
+
+    scenario
+        .rewind_to(BlockHeight::from_raw(ours.height.to_raw() - 1))
+        .await
+        .expect("the rewind lands");
+    assert_eq!(own(&scenario), (vec![], vec![]), "its block was popped");
     scenario.close().await;
 }
 

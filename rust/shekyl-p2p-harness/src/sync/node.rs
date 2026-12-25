@@ -195,7 +195,7 @@ impl Node {
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
     {
-        Self::start_seated(tag, rules, before, permits, rng, session_rng, None).await
+        Self::start_seated(tag, rules, before, permits, rng, session_rng, None, None).await
     }
 
     /// [`Node::start`], with the tip follower's job seated: templates pay
@@ -217,9 +217,42 @@ impl Node {
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
     {
-        Self::start_seated(tag, rules, before, permits, rng, session_rng, Some(keys)).await
+        Self::start_seated(
+            tag,
+            rules,
+            before,
+            permits,
+            rng,
+            session_rng,
+            Some(keys),
+            None,
+        )
+        .await
     }
 
+    /// Stop this node and start it again over the same store, as a daemon
+    /// restarts: the store holds what it held, and the sync owner, the
+    /// session layer and every session start empty. `rng` and
+    /// `session_rng` are the new run's. A node started with
+    /// [`Node::start_mining`] restarts without its miner.
+    ///
+    /// # Panics
+    ///
+    /// A part does not stop, or does not start again.
+    pub async fn restart<R, S>(self, tag: &str, permits: usize, rng: R, session_rng: S) -> Self
+    where
+        R: RelayRng + Send + 'static,
+        S: RelayRng + Send + 'static,
+    {
+        let rules = self.chain.rules;
+        let dir = self.stop_keeping().await;
+        Self::start_seated(tag, rules, &[], permits, rng, session_rng, None, Some(dir)).await
+    }
+
+    // CLIPPY: too_many_arguments — the two public starts and the restart
+    // differ only in the miner's keys and the store they open; one body
+    // assembles all three.
+    #[allow(clippy::too_many_arguments)]
     async fn start_seated<R, S>(
         tag: &str,
         rules: shekyl_chain_ingest::ChainRules,
@@ -228,6 +261,7 @@ impl Node {
         rng: R,
         session_rng: S,
         keys: Option<MinerKeys>,
+        reopen: Option<tempfile::TempDir>,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
@@ -271,7 +305,10 @@ impl Node {
                 )
             }
         };
-        let chain = Chain::empty_following(tag, rules, own, follow);
+        let chain = match reopen {
+            None => Chain::empty_following(tag, rules, own, follow),
+            Some(dir) => Chain::following_in(dir, rules, own, follow),
+        };
         chain.apply(before).await;
 
         let clock = ManualClock::new(Tick::new(1));
@@ -616,7 +653,15 @@ impl Node {
     }
 
     /// Stop the owner, the layer and the service, and remove the store.
-    pub async fn stop(mut self) {
+    pub async fn stop(self) {
+        self.stop_keeping()
+            .await
+            .close()
+            .expect("remove the store's directory");
+    }
+
+    /// [`Self::stop`], keeping the store's directory for a restart.
+    async fn stop_keeping(mut self) -> tempfile::TempDir {
         if let Some(running) = self.running.take() {
             tokio::task::spawn_blocking(move || running.stop(Duration::from_secs(10)))
                 .await
@@ -625,6 +670,6 @@ impl Node {
         self.layer.shutdown();
         self.engine.close();
         let Self { chain, .. } = self;
-        chain.stop().await;
+        chain.stop_keeping().await
     }
 }

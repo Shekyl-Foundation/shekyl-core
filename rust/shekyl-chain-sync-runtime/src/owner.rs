@@ -56,9 +56,18 @@
 //!   peer's 2015 whose body is its reference's goes to the queue's
 //!   admission through the door, off this task, with its permit held to
 //!   the verdict; a bundle the queue admitted goes on as 2015 to every
-//!   established session but its supplier. A bundle this node filed
-//!   arrives on the door's feed and goes to every established session. A
-//!   2016 is served from the body store like any other request. When the
+//!   established session but its supplier, once. A bundle this node filed
+//!   is read from the store: the door's wake ([`FiledSignal`]) carries
+//!   nothing, and the owner sends each of this node's own open bundles
+//!   ([`ReadSnapshot::own_open_bundles`](shekyl_chain_store::store::ReadSnapshot::own_open_bundles))
+//!   that it has not yet relayed to every established session. A session
+//!   this node dialed is also sent every own open bundle it has not had
+//!   each time it states its height (its claim), so a bundle filed with no
+//!   peer, or with peers the relay gate held back, reaches a peer dialed
+//!   later. Only this node's own bundles are ever sent again, and never on
+//!   a session the peer opened (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5,
+//!   "Resend"; the tag of `SCS-P28`). A 2016 is served from the body store
+//!   like any other request. When the
 //!   model asks for a block's bundle bodies (`RequestBundleBodies`), what
 //!   the body store holds goes back at once and the rest is asked of the
 //!   sender as 2016; its 2017 answers the ask whose request id it
@@ -75,19 +84,19 @@
 //!   reply to any other request the model does not await is dropped, with
 //!   no fault to the peer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use shekyl_chain_ingest::connector::{BundleOffered, FiledBundle};
+use shekyl_chain_ingest::connector::{BundleOffered, FiledSignal};
 use shekyl_chain_ingest::service::{
     Alarm, ArrivalTag, BoundArrival as EntryArrival, Door, Frontier, Reply, SessionId,
 };
 use shekyl_chain_ingest::{ChainRules, TipChanged};
 use shekyl_chain_rules::{DrawableMemo, Tip};
 use shekyl_chain_store::codec::FollowingDegraded;
-use shekyl_chain_store::store::{ChainStore, SnapshotView};
+use shekyl_chain_store::store::{ChainStore, QueueEntry, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
@@ -101,7 +110,7 @@ use shekyl_p2p_session::{
 };
 use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
-use shekyl_transport_layer::{declaration, Assessment};
+use shekyl_transport_layer::{declaration, Assessment, Direction};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
 use shekyl_warning::{Edge, Weighing};
 use shekyl_wire::{BlockBody, TxBody};
@@ -745,6 +754,47 @@ struct Owner<C: Clock + Clone, R> {
     clock: ClockWatch,
     /// What the operator is being warned of.
     warnings: Warnings,
+    /// Which of this node's own open bundles have gone where.
+    own: OwnSent,
+}
+
+/// Which of this node's own bundles the owner has sent, by the height of
+/// the block each is for, in memory only (module docs).
+///
+/// - A session's height leaves its set when the entry leaves the queue, so
+///   a bundle a pop returns goes to each dialed session again at its next
+///   claim.
+/// - A relayed height stays while the store still marks the bundle this
+///   node's own, which is past any pop that could return it. A returned
+///   bundle is therefore never fanned out a second time, to a session the
+///   peer opened or any other.
+///
+/// After a restart the session sets are empty, so each dialed session is
+/// sent the own open bundles once more. The relayed set is filled from the
+/// marks at start, so a restart fans out no old bundle.
+#[derive(Default)]
+struct OwnSent {
+    /// Fanned out to every established session on a wake.
+    relayed: BTreeSet<BlockHeight>,
+    /// Sent on each session, by either path.
+    on: HashMap<Session, BTreeSet<BlockHeight>>,
+}
+
+impl OwnSent {
+    /// Keep only the session heights `open` still holds, and the relayed
+    /// heights `marked` still holds.
+    fn prune(&mut self, open: &[QueueEntry], marked: &[BlockHeight]) {
+        let held = |h: &BlockHeight| open.iter().any(|entry| entry.h == *h);
+        for sent in self.on.values_mut() {
+            sent.retain(held);
+        }
+        self.relayed.retain(|h| marked.contains(h));
+    }
+
+    /// Whether `session` has been sent the bundle for `h`.
+    fn has(&self, session: Session, h: BlockHeight) -> bool {
+        self.on.get(&session).is_some_and(|sent| sent.contains(&h))
+    }
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -813,7 +863,7 @@ where
     let base = (Instant::now(), timer.clock().now());
     let timer = Arc::new(timer);
     let wakes = Arc::clone(&timer);
-    let mut filed = Some(door.filed());
+    let filed: FiledSignal = door.filed();
     let mut owner = Owner {
         sync: Model::new(rules.trust(), schedule)
             .with_requesting(requesting)
@@ -842,7 +892,13 @@ where
         named_stall: None,
         clock: ClockWatch::default(),
         warnings: Warnings::new(),
+        own: OwnSent::default(),
     };
+    // What the last run filed was relayed then, or found no peer: it goes
+    // to the sessions this node dials, never fanned out again.
+    if let Some(marked) = owner.own_marked() {
+        owner.own.relayed = marked.into_iter().collect();
+    }
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
         frontier: BlockHeight::ZERO,
@@ -883,10 +939,8 @@ where
                 let set = latch.borrow_and_update().is_some();
                 owner.latch(set);
             },
-            bundle = next_filed(&mut filed), if filed.is_some() => {
-                if let Some(bundle) = bundle {
-                    owner.relay_filed(&bundle);
-                }
+            () = filed.wait() => {
+                owner.relay_own();
             },
             inbound_one = inbound.recv() => {
                 let Some(inbound_one) = inbound_one else {
@@ -926,26 +980,6 @@ where
     };
     let _gone = owner.timer.deregister();
     how
-}
-
-/// The next bundle this node filed. A receiver that fell behind skips the
-/// bundles it missed and says how many; a feed whose sender is gone is
-/// the service stopping, and is not read again.
-async fn next_filed(
-    filed: &mut Option<tokio::sync::broadcast::Receiver<FiledBundle>>,
-) -> Option<FiledBundle> {
-    let receiver = filed.as_mut()?;
-    match receiver.recv().await {
-        Ok(bundle) => Some(bundle),
-        Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-            tracing::warn!(missed, "the relay fell behind the bundles this node filed");
-            None
-        }
-        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-            *filed = None;
-            None
-        }
-    }
 }
 
 /// Whether the timing engine has delivered a wake. `Some` takes it, so the
@@ -1226,6 +1260,7 @@ where
                 let session = self.opened(&session);
                 self.claim(session, &sync, carrier);
                 drop(taken);
+                self.give_own(session);
             }
             Inbound::Message {
                 session,
@@ -1244,6 +1279,7 @@ where
                 self.transit.forget_session(session);
                 self.serving.remove(&session);
                 self.asks.remove(&session);
+                self.own.on.remove(&session);
                 self.door.session_closed(SessionId(session.socket().get()));
                 self.event(Event::SessionClosed { session });
             }
@@ -1641,21 +1677,105 @@ where
         }
     }
 
-    /// Relay a bundle this node filed (2015) to every established session.
-    fn relay_filed(&mut self, filed: &FiledBundle) {
-        match encode_notice(&relay_message(&filed.reference, &filed.body)) {
-            Ok(encoded) => {
-                let h = filed.reference.h();
-                relay::fan_out(
-                    self.sessions.iter(),
-                    None,
-                    &encoded,
-                    relay::Relayed::Bundle(h),
-                    &self.sync.rules_at(h),
-                    |session| self.sync.claimed_count(session),
-                );
+    /// This node's own open bundles, read from the store, with the sent
+    /// sets pruned against them and the marks of the same snapshot. `None`
+    /// when the store could not be read: the send waits for the next wake
+    /// or claim.
+    fn own_open(&mut self) -> Option<Vec<QueueEntry>> {
+        let read = self
+            .store
+            .begin_read()
+            .and_then(|snap| Ok((snap.own_open_bundles()?, snap.filed_heights()?)));
+        match read {
+            Ok((open, marked)) => {
+                self.own.prune(&open, &marked);
+                Some(open)
             }
-            Err(err) => tracing::error!(%err, "a filed bundle did not encode"),
+            Err(err) => {
+                tracing::error!(%err, "the store did not answer this node's own bundles");
+                None
+            }
+        }
+    }
+
+    /// The heights the store marks as this node's own bundles. `None` when
+    /// the store could not be read.
+    fn own_marked(&self) -> Option<Vec<BlockHeight>> {
+        match self
+            .store
+            .begin_read()
+            .and_then(|snap| snap.filed_heights())
+        {
+            Ok(marked) => Some(marked),
+            Err(err) => {
+                tracing::error!(%err, "the store did not answer this node's own bundle marks");
+                None
+            }
+        }
+    }
+
+    /// The wake: this node filed a bundle. Each own open bundle not yet
+    /// relayed goes as 2015 to every established session the relay gate
+    /// lets it reach and that has not had it (module docs).
+    fn relay_own(&mut self) {
+        let Some(open) = self.own_open() else {
+            return;
+        };
+        let sessions: Vec<Session> = self.sessions.keys().copied().collect();
+        for entry in &open {
+            if !self.own.relayed.insert(entry.h) {
+                continue;
+            }
+            for session in &sessions {
+                self.send_own(*session, entry);
+            }
+        }
+    }
+
+    /// `session` stated its height. A session this node dialed is sent each
+    /// own open bundle it has not had; a session the peer opened is sent
+    /// nothing (module docs).
+    fn give_own(&mut self, session: Session) {
+        let dialed = self
+            .sessions
+            .get(&session)
+            .is_some_and(|established| established.direction() == Direction::Outbound);
+        if !dialed {
+            return;
+        }
+        let Some(open) = self.own_open() else {
+            return;
+        };
+        for entry in &open {
+            self.send_own(session, entry);
+        }
+    }
+
+    /// Send `entry` as 2015 on `session`, unless it had it or the relay
+    /// gate holds it back. A sent height is recorded for the session.
+    fn send_own(&mut self, session: Session, entry: &QueueEntry) {
+        if self.own.has(session, entry.h) {
+            return;
+        }
+        let reaches = relay::Relayed::Bundle(entry.h).reaches(
+            self.sync.claimed_count(session),
+            &self.sync.rules_at(entry.h),
+        );
+        if !reaches {
+            return;
+        }
+        let Some(handle) = self.sessions.get(&session) else {
+            return;
+        };
+        let encoded = match encode_notice(&relay_message(&entry.queued.reference, &entry.body)) {
+            Ok(encoded) => encoded,
+            Err(err) => {
+                tracing::error!(%err, h = entry.h.to_raw(), "an own bundle did not encode");
+                return;
+            }
+        };
+        if handle.send_encoded(&encoded).is_ok() {
+            self.own.on.entry(session).or_default().insert(entry.h);
         }
     }
 

@@ -454,6 +454,13 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          has a holder (SI-41). Absent from LMDB for the reason archival_bundle_queue is. Not \
          chain state: Excluded from every digest",
     ),
+    (
+        "archival_bundle_filed",
+        "which queued bundles this node filed itself (§7.5): the height of the block this node \
+         produced, to the prunable hash of the bundle it filed for it. The relay resends only \
+         these, and only to sessions this node dialed. Absent from LMDB for the reason \
+         archival_bundle_queue is. Not chain state: Excluded from every digest",
+    ),
 ];
 
 /// One table's identity as redb records it in the file: name and the
@@ -849,7 +856,7 @@ tables! {
     /// entry per `h`, the first valid one; at most `W₂` entries, since an
     /// entry leaves when its window closes. Not chain state: written
     /// outside any pop recording, as `alt_blocks` is. Its body is in
-    /// [`ARCHIVAL_BUNDLE_BODY`] (SI-41). Appended last but one (ordinal 45).
+    /// [`ARCHIVAL_BUNDLE_BODY`] (SI-41). Ordinal 45.
     pub const ARCHIVAL_BUNDLE_QUEUE: TableDefinition<u64, Coded<QueuedBundle>> =
         TableDefinition::new("archival_bundle_queue");
 
@@ -858,9 +865,22 @@ tables! {
     /// by the hash its reference names (§7.5). Every body has a holder
     /// (SI-41): in 4c the queue; an alternative block and a main-chain
     /// block not past `D_max` are 4b's holders. Not chain state, as the
-    /// queue is not. Appended last (ordinal 46).
+    /// queue is not. Ordinal 46.
     pub const ARCHIVAL_BUNDLE_BODY: TableDefinition<[u8; 32], Coded<QueuedBody>> =
         TableDefinition::new("archival_bundle_body");
+
+    /// `archival_bundle_filed` — **Rust-only** ([`RUST_ONLY_TABLES`]);
+    /// height `h` → the [`PrunableHash`] of the bundle this node filed for
+    /// the block it produced at `h` (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5).
+    /// Written in the write that queues that bundle, and only for a bundle
+    /// this node filed. It outlives the queue entry: a connect takes the
+    /// entry out and a pop puts it back, and the row still names it. It
+    /// leaves when its block is popped, or when no legal pop can reopen its
+    /// window: past `h + W₂` by more than the reorg cap. At most one row
+    /// per height in that span. Not chain state, as the queue is not.
+    /// Appended last (ordinal 47).
+    pub const ARCHIVAL_BUNDLE_FILED: TableDefinition<u64, Coded<PrunableHash>> =
+        TableDefinition::new("archival_bundle_filed");
 }
 
 #[cfg(test)]
@@ -957,6 +977,8 @@ mod tests {
             // body store.
             ("archival_bundle_queue", 45),
             ("archival_bundle_body", 46),
+            // Layout 37: which queued bundles this node filed.
+            ("archival_bundle_filed", 47),
         ];
         for &(name, index) in pinned {
             assert_eq!(

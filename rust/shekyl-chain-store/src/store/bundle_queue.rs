@@ -13,6 +13,9 @@
 //!   ([`QueuedBundle`]).
 //! - `archival_bundle_body[prunable_hash]` — that bundle's prunable bytes
 //!   ([`QueuedBody`]).
+//! - `archival_bundle_filed[h]` — the prunable hash of the bundle this node
+//!   filed for the block it produced at `h`: which queued bundles are this
+//!   node's own ([`BundleSource::ThisNode`]).
 //!
 //! They are in the chain store and not the pool because a body must always
 //! have a holder, and the holders the specification names — the queue, an
@@ -30,6 +33,21 @@
 //! the connector rewrites the tip on an entry it still admits
 //! ([`WriteBatch::retip_bundle`]) and removes the ones the rule now
 //! refuses; when an entry's window closes it removes that one too.
+//!
+//! # This node's own bundles
+//!
+//! The relay resends a bundle only if this node filed it
+//! (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, "Resend"), so which bundles those
+//! are is stored, and a restart keeps it. The mark is a table of its own,
+//! not a field on the queue row: a connect takes the entry out and a pop
+//! puts it back from the block's references alone, and the mark must
+//! survive both. [`ReadSnapshot::own_open_bundles`] answers with the queue
+//! entries whose bundle the mark names: an entry for `h` with another
+//! body is not this node's, whatever the mark says. A mark leaves when its
+//! block is popped ([`WriteBatch::forget_filed`] from the pop), or when no
+//! legal pop can reopen its window any more (the connector's upkeep, past
+//! `h + W₂` by more than the reorg cap). It is not a holder of anything:
+//! SI-41 does not read it.
 //!
 //! # SI-41: every body has a holder
 //!
@@ -58,8 +76,10 @@ use redb::{ReadableTable, ReadableTableMetadata};
 use shekyl_archival_retention::{BundleBody, BundleRef};
 use shekyl_types::{BlockHash, BlockHeight};
 
+use shekyl_types::PrunableHash;
+
 use crate::codec::{Canonical, Coded, QueuedBody, QueuedBundle};
-use crate::schema::{ARCHIVAL_BUNDLE_BODY, ARCHIVAL_BUNDLE_QUEUE};
+use crate::schema::{ARCHIVAL_BUNDLE_BODY, ARCHIVAL_BUNDLE_FILED, ARCHIVAL_BUNDLE_QUEUE};
 
 use super::chain_reads::{undecodable, ReadFault, ReadTables};
 use super::error::{BodyHolderFault, EngineError, QueueCannot, StoreError, StoreInvariant};
@@ -71,6 +91,18 @@ use super::write::WriteBatch;
 pub(super) const QUEUE_CELL: &str = "archival_bundle_queue";
 /// The body table as faults name it.
 pub(super) const BODY_CELL: &str = "archival_bundle_body";
+/// The own-bundle table as faults name it.
+const FILED_CELL: &str = "archival_bundle_filed";
+
+/// Where a bundle offered to the queue came from. Only this node's own are
+/// resent (module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleSource {
+    /// This node's producer filed it, for a block this node produced.
+    ThisNode,
+    /// A peer relayed it.
+    Peer,
+}
 
 /// One queued bundle, read back whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,6 +160,37 @@ fn bundle_body<T: ReadTables>(
     Ok(Some(body.0))
 }
 
+/// The entries this node filed, ascending by `h`: each queue entry whose
+/// prunable hash is the one `archival_bundle_filed` holds for its `h`.
+fn own_open_bundles<T: ReadTables>(txn: &T) -> Result<Vec<QueueEntry>, ReadFault> {
+    let filed = filed_bundles(txn)?;
+    if filed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut own = queued_bundles(txn)?;
+    own.retain(|entry| {
+        filed.iter().any(|(h, hash)| {
+            *h == entry.h && hash.as_bytes() == entry.queued.reference.prunable_hash()
+        })
+    });
+    Ok(own)
+}
+
+/// Every own-bundle mark, ascending by `h`.
+fn filed_bundles<T: ReadTables>(txn: &T) -> Result<Vec<(BlockHeight, PrunableHash)>, ReadFault> {
+    let filed = txn.table(ARCHIVAL_BUNDLE_FILED)?;
+    let mut out = Vec::new();
+    for item in filed.range::<u64>(..)? {
+        let (k, v) = item?;
+        let hash = v
+            .value()
+            .decode()
+            .map_err(|cause| undecodable(FILED_CELL, cause))?;
+        out.push((BlockHeight::from_raw(k.value()), hash));
+    }
+    Ok(out)
+}
+
 /// Every entry, ascending by `h`, with the bodies held to them (SI-41).
 fn queued_bundles<T: ReadTables>(txn: &T) -> Result<Vec<QueueEntry>, ReadFault> {
     let queue = txn.table(ARCHIVAL_BUNDLE_QUEUE)?;
@@ -177,6 +240,17 @@ impl WriteBatch<'_, '_> {
             .map_err(|e| EngineError::Table(e).into())
     }
 
+    /// The own-bundle table, under [`Self::queue_table`]'s rule.
+    fn filed_table(&self) -> Result<redb::Table<'_, u64, Coded<PrunableHash>>, StoreError> {
+        assert!(
+            !self.journal().is_recording(),
+            "the own-bundle marks are not chain state and must not be written inside a connect"
+        );
+        self.txn()
+            .open_table(ARCHIVAL_BUNDLE_FILED)
+            .map_err(|e| EngineError::Table(e).into())
+    }
+
     /// The body table, under [`Self::queue_table`]'s rule.
     pub(super) fn body_table(
         &self,
@@ -191,7 +265,9 @@ impl WriteBatch<'_, '_> {
     }
 
     /// Queue a bundle the caller admitted against the tip `(tip_height,
-    /// tip_hash)` of this batch, with its body.
+    /// tip_hash)` of this batch, with its body. A bundle from
+    /// [`BundleSource::ThisNode`] is marked this node's own in the same
+    /// write (module docs).
     ///
     /// The caller is the queue's admission: it ran the bundle rule over
     /// this batch's view and only then calls here. `capacity` is `W₂`, the
@@ -214,6 +290,7 @@ impl WriteBatch<'_, '_> {
         &self,
         reference: &BundleRef,
         body: &BundleBody,
+        source: BundleSource,
         tip_height: BlockHeight,
         tip_hash: BlockHash,
         capacity: u64,
@@ -249,7 +326,30 @@ impl WriteBatch<'_, '_> {
         self.body_table()?
             .insert(*reference.prunable_hash(), stored.as_encoded())
             .map_err(EngineError::Storage)?;
+        if source == BundleSource::ThisNode {
+            let mark = PrunableHash::from_bytes(*reference.prunable_hash()).encoded();
+            check_row::<Coded<PrunableHash>>(FILED_CELL, &mark.as_encoded())?;
+            self.filed_table()?
+                .insert(queue_key(h), mark.as_encoded())
+                .map_err(EngineError::Storage)?;
+        }
         Ok(())
+    }
+
+    /// Drop the own-bundle mark for `h`, if there is one: its block was
+    /// popped, or no legal pop can reopen its window (module docs).
+    /// Whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Engine faults.
+    pub fn forget_filed(&self, h: BlockHeight) -> Result<bool, StoreError> {
+        let removed = self
+            .filed_table()?
+            .remove(queue_key(h))
+            .map_err(EngineError::Storage)?
+            .is_some();
+        Ok(removed)
     }
 
     /// Rewrite the tip the entry for `h` was judged against. The body stays.
@@ -461,6 +561,29 @@ impl ReadSnapshot<'_> {
     /// decode; engine faults.
     pub fn queued_bundles(&self) -> Result<Vec<QueueEntry>, StoreError> {
         queued_bundles(self.txn()).map_err(ReadFault::into_plain)
+    }
+
+    /// The queue entries this node filed itself, ascending by `h`, each
+    /// with its body (module docs): what the relay sends again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::queued_bundles`]; SI-7 for a mark that does not decode.
+    pub fn own_open_bundles(&self) -> Result<Vec<QueueEntry>, StoreError> {
+        own_open_bundles(self.txn()).map_err(ReadFault::into_plain)
+    }
+
+    /// The heights this node holds an own-bundle mark for, ascending,
+    /// whether or not the queue still holds the bundle: the connector's
+    /// upkeep drops a mark no legal pop can bring back into its window.
+    ///
+    /// # Errors
+    ///
+    /// SI-7 for a mark that does not decode; engine faults.
+    pub fn filed_heights(&self) -> Result<Vec<BlockHeight>, StoreError> {
+        filed_bundles(self.txn())
+            .map(|marks| marks.into_iter().map(|(h, _)| h).collect())
+            .map_err(ReadFault::into_plain)
     }
 
     /// Whether the queue holds a bundle for `h`: a point read of the queue

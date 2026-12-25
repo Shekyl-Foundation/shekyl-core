@@ -61,6 +61,11 @@ const EXCLUDED_TABLES: &[(&str, &str)] = &[
          drawn",
     ),
     (
+        "archival_bundle_filed",
+        "an own-bundle mark holds the filed bundle's prunable hash: the hash \
+         of a body with drawn bytes",
+    ),
+    (
         "archival_bundle_queue",
         "a queue entry holds the filed reference and body; the queue is empty \
          at the end of either run, and a held entry would carry drawn bytes",

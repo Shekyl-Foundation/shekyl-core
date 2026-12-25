@@ -424,8 +424,17 @@ use super::{Canonical, CodecError};
 ///   its bit unchanged. A `35` file is refused at open. Rebuild from the block corpus, as at
 ///   every bump.
 ///
+/// - `37` — the relay resends this node's own bundles
+///   (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, "Resend"; ruled 2026-12-24), so
+///   which queued bundles this node filed is stored:
+///   `archival_bundle_filed` (`h → prunable_hash`), Rust-only, appended at
+///   ordinal 47 and `Excluded` from every digest. No row's bytes move. A
+///   `36` binary would open a `37` file and never drop a mark, so the bump
+///   refuses it at open. `tables.snap` gains the row. Rebuild from the
+///   block corpus, as at every bump.
+///
 /// [`FamilySet`]: crate::family_set::FamilySet
-pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(36);
+pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(37);
 
 /// A layout version as stored in the `schema_version` cell.
 ///
@@ -482,10 +491,10 @@ mod tests {
         // Moves with every layout bump, on purpose: the history list above
         // this constant is the record, and this line is what makes a bump
         // without a history entry visible in review.
-        assert_eq!(SCHEMA_VERSION, SchemaVersion::new(36));
-        assert_eq!(SCHEMA_VERSION.encode(), [36, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(SCHEMA_VERSION, SchemaVersion::new(37));
+        assert_eq!(SCHEMA_VERSION.encode(), [37, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
-            SchemaVersion::decode(&[36, 0, 0, 0, 0, 0, 0, 0]),
+            SchemaVersion::decode(&[37, 0, 0, 0, 0, 0, 0, 0]),
             Ok(SCHEMA_VERSION)
         );
     }

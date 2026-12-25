@@ -2665,7 +2665,7 @@ reasons row for row** — two instruments, one field, cross-checked:
 
 | Group | Tables | Why replay cannot produce them |
 | --- | --- | --- |
-| **Not chain state** | ~~`txpool_meta`, `txpool_blob`~~ (**moved out of this file 2026-09-24, S-POOL, layout 12** — the boundary this row predicted, drawn: they are `pool_meta` / `pool_blob` in `shekyl-chain-store::pool`'s own file and cannot be in a digest over this one), `alt_blocks` (an alternative block's bundle references ride its row: one row, one lifetime), `archival_bundle_queue` and `archival_bundle_body` (the bundles filed and not yet admitted, and the bodies a queue entry, an alternative block or a main-chain block not past `D_max` holds, SI-41) | Replaying **main-chain** blocks produces the main chain. The pool is unconfirmed by definition and the alt surface is by definition what the chain did not take; two honest nodes at one height legitimately differ. Slice A excludes these from **all future digests** on the same ground. Slice C's §5.1 pick moves the pool out of the consensus store file entirely, which makes this a boundary rather than an exception — **built by S-POOL**; the alt surface's file was S-ALT's question (`SPL-Q2`'s reopener) and was **answered the other way** 2026-09-25 — it stays in this file, `Excluded`, because a switch is one transaction with `connect`/`pop` or it is not a switch (`DRS_E1_SALT.md` SAL-1, SAL-10); the boundary is now **enforced** by a test, not only declared (SAL-15) |
+| **Not chain state** | ~~`txpool_meta`, `txpool_blob`~~ (**moved out of this file 2026-09-24, S-POOL, layout 12** — the boundary this row predicted, drawn: they are `pool_meta` / `pool_blob` in `shekyl-chain-store::pool`'s own file and cannot be in a digest over this one), `alt_blocks` (an alternative block's bundle references ride its row: one row, one lifetime), `archival_bundle_queue` and `archival_bundle_body` (the bundles filed and not yet admitted, and the bodies a queue entry, an alternative block or a main-chain block not past `D_max` holds, SI-41), `archival_bundle_filed` (which of those bundles this node filed itself, layout 37) | Replaying **main-chain** blocks produces the main chain. The pool is unconfirmed by definition and the alt surface is by definition what the chain did not take; two honest nodes at one height legitimately differ. Slice A excludes these from **all future digests** on the same ground. Slice C's §5.1 pick moves the pool out of the consensus store file entirely, which makes this a boundary rather than an exception — **built by S-POOL**; the alt surface's file was S-ALT's question (`SPL-Q2`'s reopener) and was **answered the other way** 2026-09-25 — it stays in this file, `Excluded`, because a switch is one transaction with `connect`/`pop` or it is not a switch (`DRS_E1_SALT.md` SAL-1, SAL-10); the boundary is now **enforced** by a test, not only declared (SAL-15) |
 | **Node-local by prune policy** | `txs_prunable` (`txs_prunable_tip` and `output_metadata` were in this class until their deletion, 2026-09-22) | Rebuildable **only from bytes a pruning node has deliberately discarded**. Replay cannot recreate what the local corpus no longer holds, and D10's own premise is *local* blocks |
 | **Dead** | none: `txs` (DRS-W4) and `hf_starting_heights` (DRS-W5) left the catalogue at layout 34 | — |
 
@@ -2859,9 +2859,11 @@ row.
 The switch's other tables are not corpus. `archival_support_block` is
 derived at connect, one row per block stepping the carry from its parent's
 (SI-43), removed by pop and retired with the draw rows on their floor
-(SI-34). `archival_bundle_queue` and `archival_bundle_body` are not chain
-state (§11.2's first group): the queue holds bundles filed and not yet
-admitted, and a body is kept while something holds it (SI-41).
+(SI-34). `archival_bundle_queue`, `archival_bundle_body` and
+`archival_bundle_filed` are not chain state (§11.2's first group): the
+queue holds bundles filed and not yet admitted, a body is kept while
+something holds it (SI-41), and a mark says which queued bundles this node
+filed itself.
 
 **Consequence, stated rather than patched.** D10 reads *"All non-block-corpus
 tables must be rebuildable by replaying local blocks through `apply_block`"*.

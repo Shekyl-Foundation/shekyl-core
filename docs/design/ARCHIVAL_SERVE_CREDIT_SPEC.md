@@ -778,6 +778,42 @@ Dandelion++ stem: `0x0C` already makes its author public, and the
 producer's node broadcast block `h` with no origin protection
 (`SCS-P25`).
 
+**Resend** (ruled 2026-12-24). A node relays a peer's bundle once, when
+its queue first admits it. Its own bundles, filed for blocks it
+produced, it sends again:
+
+- **Which bundles are its own is stored**, beside the queue
+  (`archival_bundle_filed`, store layout 37), so a restart keeps it. The
+  mark outlives the queue entry: a block that admits the bundle takes the
+  entry out, a pop puts it back, and the mark still names it. It leaves
+  when the bundle's block is popped, or once no legal pop can reopen the
+  window: past `h + W₂` by more than the reorg cap.
+- **A filing wakes the relay**, and the wake carries nothing. The relay
+  reads the node's own open bundles from the store and sends each it has
+  not relayed to every established session. Two filings while the relay
+  is busy cost it nothing: the store holds both.
+- **A session this node dialed is sent every own open bundle it has not
+  had**, each time it states its height: at the handshake, and at each
+  timed sync. Not when it opens: the relay gate reads the session's
+  claimed height, and before the claim it would refuse quietly. A bundle
+  filed with no peer, or that the gate held back, reaches the next peer
+  this node dials.
+- **The relay remembers what it sent, in memory**, by height, per
+  session. A session forgets a height when its entry leaves the queue, so
+  a bundle a pop returns goes to each dialed session again. What the wake
+  fanned out is remembered while the mark lasts, so a returned bundle is
+  never fanned out twice. After a restart the per-session memory is
+  empty, so each dialed session is sent the own open bundles once more; a
+  peer that already holds a bundle for that height drops the copy, keeps
+  the session and passes nothing on.
+- **Never a peer's bundle, and never on a session the peer opened.** The
+  miner of `h` can make two valid bundles for `h` (`SCS-P28`). A variant
+  given to one node alone over clearnet is a tag: a node that sent its
+  whole queue again would carry that tag to every onion it dials for
+  `W₂` blocks, linking the node to those onions. A node's own bundles
+  carry no such tag, and their authorship is already public (`SCS-P25`).
+  A session the peer opened is sent a bundle only by its first relay.
+
 ### 7.6 Retention and sync
 
 **Implementation gap, 2026-12-17.** The shard placement below is the
@@ -2016,6 +2052,7 @@ One row at least for each item of §13.5 to §13.8.
 | `SCS-P27` | Fill the body store with junk | A body is stored only if a block with valid proof of work references it or the queue admitted it; the reference's bitmap bounds its size; every stored body has a holder |
 | `SCS-P28` | Flood the queue with bundles | One per `h`, at most `W₂` entries. Before the producer releases a bundle nobody else can open that block's `0x0C`. After, a forged body costs a node one witness-signature verification and no receipt verification, only for heights whose valid bundle it does not yet hold (§9.1) |
 | `SCS-P28` | Send a second valid bundle for `h` to displace the first | The first valid one wins in a queue; the block's reference decides which body a node needs |
+| `SCS-P28` | Give a second valid bundle for `h` to one node alone over clearnet, then watch for that variant at onions: each one it reaches is linked to that node | A node sends again only bundles it filed itself, and only on sessions it dialed (§7.5, "Resend"). A peer's bundle is relayed once, when first admitted, so the tagged variant is not carried to the onions the node dials over the window |
 | `SCS-P29` | Mine a zero-fee transaction, then orphan the block to get it into every pool | No fee-floor bypass by arrival path; the returned transaction meets the same policy as any other |
 | `SCS-P30` | "Retired by ruling" read as "dropped", so the `DEL-008` gate opens on rows nobody implemented | The retired status names successor rows, and the gate reads each as `Implemented` or `ByConstruction` |
 | `SCS-P32` | On a short-epoch rule set, a reorg above `h` changes an anchor's hash and voids an honest bundle | Not constructible: `anchor_height < h` is checked, and every rule set asserts `W₂ + L ≤` anchor depth |
