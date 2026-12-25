@@ -86,7 +86,7 @@ use super::launch;
 use super::onion::{AddOnion, ServiceId};
 use super::safecookie::verify_server_hash;
 use super::vanguards::{HsLayerPins, RelayFingerprint};
-use crate::binary::VerifiedTorBinary;
+use crate::binary::TorBinary;
 
 /// Per-read bound on a hung control port — a handshake read that does not complete
 /// in this window fails the spawn (DQ-T0.6) rather than hanging the actor.
@@ -202,6 +202,11 @@ pub enum ControlError {
     /// started. The code is the OS error, or the call returned a length that cannot
     /// name a directory.
     SystemDirectory(SystemDirectoryError),
+    /// A system tor's first reply named a version other than the one its check
+    /// read (TB-14): the file changed between the check and the exec, as
+    /// `pkg upgrade tor` under a running node does. The child was killed and
+    /// reaped; the next launch checks the new file. Carries neither version.
+    VersionChanged,
 }
 
 impl std::fmt::Display for ControlError {
@@ -236,6 +241,10 @@ impl std::fmt::Display for ControlError {
             Self::SystemDirectory(SystemDirectoryError::UnusableLength) => {
                 write!(f, "managed tor system directory length was unusable")
             }
+            Self::VersionChanged => write!(
+                f,
+                "managed tor named a version other than the one its check read"
+            ),
         }
     }
 }
@@ -750,14 +759,15 @@ impl SocksTimeout {
 /// discover a data directory — that is how wallet P and daemon Principal can
 /// share this spawn path without sharing a Tor.
 pub struct ManagedTor {
-    /// The `tor` binary to spawn — **only a hash-pin-verified witness is accepted**
-    /// (SP-T0c). The sole production mints are `binary::discover_and_verify` /
+    /// The `tor` binary to spawn — **only a checked witness is accepted**: the
+    /// hash pin's (SP-T0c) or, on a system target, the system check's (TB-14).
+    /// The sole production mints are `binary::discover_and_verify` /
     /// `binary::discover_and_verify_at`, so a spawn path *cannot* skip verification:
     /// the gate is enforced by this type, not by convention (the same structural
-    /// posture as `disable_network` below). Tests inject an unpinned tor via the
-    /// loudly-named `VerifiedTorBinary::unchecked_for_test` (this crate's own
-    /// tests, or a dev-dependency edge enabling `unpinned-tor-for-tests`).
-    pub tor_binary: VerifiedTorBinary,
+    /// posture as `disable_network` below). Tests inject an unchecked tor via the
+    /// loudly-named `unchecked_for_test` constructors (this crate's own tests, or a
+    /// dev-dependency edge enabling `unpinned-tor-for-tests`).
+    pub tor_binary: TorBinary,
     /// This instance's `DataDirectory`. The caller supplies it; two callers that
     /// pass the same path share an instance, which is the crossover PWD-E9
     /// forbids. Placement (wallet-adjacent and persistent vs daemon-ephemeral)
@@ -1214,12 +1224,23 @@ impl TorControlClient {
         let (read, write, framer, child) = match launch {
             TorLaunch::Managed(mut managed) => {
                 let wait = std::mem::replace(&mut managed.handshake, HandshakeWait::Bounded);
+                // A system tor's check read its version; its first reply must name
+                // the same, or the file changed after the check (TB-14).
+                let expected = managed.tor_binary.expected_version().map(str::to_owned);
                 let (mut child, mut read, mut write) = spawn_managed_tor(managed).await?;
                 let mut framer = ReplyFramer::default();
                 // A managed child is reaped explicitly on a failed start, uniform with
                 // every other failure path; tokio prefers an explicit `wait` to
                 // `kill_on_drop`'s best-effort reap.
-                if let Err(e) = confirm_driveable(&mut read, &mut write, &mut framer, wait).await {
+                if let Err(e) = confirm_driveable(
+                    &mut read,
+                    &mut write,
+                    &mut framer,
+                    wait,
+                    expected.as_deref(),
+                )
+                .await
+                {
                     kill_and_reap(&mut child.child).await;
                     return Err(e);
                 }
@@ -1458,11 +1479,16 @@ async fn spawn_managed_tor(
 /// fails at once with [`ControlError::ConnectionClosed`]; one that refused the
 /// connection answers with a non-`250` status. Neither waits out a timeout for a file
 /// that will never appear.
+///
+/// `expected` is a system tor's version as its check read it (TB-14): the reply's
+/// `version=` value must equal it, byte for byte, or the launch fails with
+/// [`ControlError::VersionChanged`]. A pinned tor passes `None`.
 pub(crate) async fn confirm_driveable(
     read: &mut ControlRead,
     write: &mut ControlWrite,
     framer: &mut ReplyFramer,
     wait: HandshakeWait,
+    expected: Option<&str>,
 ) -> Result<(), ControlError> {
     write_line(write, "GETINFO version").await?;
     let reply = match wait {
@@ -1472,8 +1498,27 @@ pub(crate) async fn confirm_driveable(
             _ = abandoned => return Err(ControlError::Abandoned),
         },
     };
-    status_is(reply, 250).map(|_| ())
+    let reply = status_is(reply, 250)?;
+    running_version_is(&reply, expected)
 }
+
+/// Whether the launched tor is the one its check read: the reply's
+/// `version=` value equals `expected` byte for byte. `None` (a pinned tor,
+/// whose identity is its hashes) holds for any reply.
+fn running_version_is(reply: &ControlReply, expected: Option<&str>) -> Result<(), ControlError> {
+    match expected {
+        None => Ok(()),
+        Some(expected) => reply
+            .lines()
+            .iter()
+            .any(|line| line.strip_prefix(VERSION_KEY) == Some(expected))
+            .then_some(())
+            .ok_or(ControlError::VersionChanged),
+    }
+}
+
+/// The key of `GETINFO version`'s one value line.
+const VERSION_KEY: &str = "version=";
 
 /// The bootstrap-readiness poll task (design §3b). Polls `GETINFO
 /// status/bootstrap-phase` through the actor's **public `ask`** and publishes
@@ -1880,6 +1925,49 @@ mod tests {
     // The actor's I/O paths (handshake, command correlation, event drain) are
     // covered by the live-Tor KATs (item 5); these pin the pure pieces — the wire
     // formatting and the content-free error rendering — in the unit gate.
+
+    fn version_reply(payload: &str) -> ControlReply {
+        let mut framer = super::super::framing::ReplyFramer::new();
+        framer.push_bytes(format!("{payload}250 OK\r\n").as_bytes());
+        framer
+            .next_reply()
+            .expect("well-formed")
+            .expect("one reply")
+    }
+
+    /// **A system tor is the one its check read** (TB-14): the launch
+    /// compares the running tor's `version=` with what `tor --version`
+    /// said, byte for byte, so a package upgraded between the check and the
+    /// launch is refused, not run unchecked. A pinned tor (`None`) is its
+    /// hashes and passes any reply. Red edit: compare a prefix, or accept a
+    /// reply with no `version=` line.
+    #[test]
+    fn a_system_tor_s_launch_holds_the_version_its_check_read() {
+        let reply = version_reply("250-version=0.4.9.18\r\n");
+        assert!(running_version_is(&reply, Some("0.4.9.18")).is_ok());
+        assert!(running_version_is(&reply, None).is_ok());
+        for other in ["0.4.9.1", "0.4.9.180", "0.4.9.18 ", "0.4.9"] {
+            assert!(
+                matches!(
+                    running_version_is(&reply, Some(other)),
+                    Err(ControlError::VersionChanged)
+                ),
+                "{other:?} passed against 0.4.9.18"
+            );
+        }
+        let noted = version_reply("250-version=0.4.9.2-alpha (git-a1b2c3d4e5f6a7b8)\r\n");
+        assert!(running_version_is(&noted, Some("0.4.9.2-alpha (git-a1b2c3d4e5f6a7b8)")).is_ok());
+        assert!(matches!(
+            running_version_is(&noted, Some("0.4.9.2-alpha")),
+            Err(ControlError::VersionChanged)
+        ));
+        let silent = version_reply("");
+        assert!(matches!(
+            running_version_is(&silent, Some("0.4.9.18")),
+            Err(ControlError::VersionChanged)
+        ));
+        assert!(running_version_is(&silent, None).is_ok());
+    }
 
     /// The actor went away without `on_stop`, so the watcher's stop request was dropped:
     /// the child is killed and reaped at once, not given the graceful window a stop gets.
@@ -2445,7 +2533,7 @@ mod live_tests {
         let (exit_tx, exit_rx) = oneshot::channel();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: dir.path().to_path_buf(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -2601,7 +2689,7 @@ mod live_tests {
         let (exit_tx, exit_rx) = oneshot::channel();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: data_dir.clone(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -2678,7 +2766,7 @@ mod live_tests {
         let (exit_tx, exit_rx) = oneshot::channel();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: dir.path().to_path_buf(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -2756,7 +2844,7 @@ mod live_tests {
         let (exit_tx, exit_rx) = oneshot::channel();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: data_dir.clone(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -2837,7 +2925,7 @@ mod live_tests {
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: dir.path().to_path_buf(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -2968,7 +3056,7 @@ mod live_tests {
         let (events, _events) = EventSink::bounded();
         let actor = TorControlClient::launch(TorControlClientConfig {
             launch: TorLaunch::Managed(ManagedTor {
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: dir.path().to_path_buf(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,
@@ -3090,7 +3178,7 @@ mod live_tests {
                 // The declared test bypass of the hash-pin gate: this lifecycle
                 // test injects an arbitrary tor (any version works — we are
                 // proving spawn/shutdown, not the pin).
-                tor_binary: crate::binary::VerifiedTorBinary::unchecked_for_test(tor_binary()),
+                tor_binary: crate::test_support::launch_binary(),
                 data_dir: dir.path().to_path_buf(),
                 socks_port: super::SocksPort::Fixed(free_port()),
                 socks_timeout: super::SocksTimeout::TorDefault,

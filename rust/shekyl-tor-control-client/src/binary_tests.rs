@@ -603,9 +603,28 @@ fn compiled_disposition_is_well_formed() {
                 }
             }
         }
+        TorDisposition::System(system) => {
+            assert!(Path::new(system.path).is_absolute());
+            assert!(!system.install.trim().is_empty());
+            assert!(!system.upgrade.trim().is_empty());
+        }
         TorDisposition::Unavailable { reason } => assert!(!reason.trim().is_empty()),
     }
     assert_eq!(TOR_SIGNING_KEY_FPR.len(), 40);
+}
+
+/// FreeBSD runs the tor its packages install (TB-14): its row is a system
+/// row naming the package's path, a floor and the `pkg` commands. Guards
+/// against the row flipping back to `unavailable` unnoticed.
+#[cfg(target_os = "freebsd")]
+#[test]
+fn freebsd_runs_the_systems_tor() {
+    let TorDisposition::System(system) = CURRENT_DISPOSITION else {
+        panic!("FreeBSD's disposition is the system's tor (TB-14)");
+    };
+    assert_eq!(system.path, "/usr/local/bin/tor");
+    assert_eq!(system.install, "pkg install tor");
+    assert_eq!(system.upgrade, "pkg upgrade tor");
 }
 
 /// On a target we ship a managed tor for, the disposition must be

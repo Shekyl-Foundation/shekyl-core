@@ -1,0 +1,28 @@
+{
+  "posture": {
+    "tor": "managed",
+    "clearnet": "off"
+  },
+  "origination": "connecting",
+  "sync_connector": [],
+  "tor_quiet": null,
+  "tor": {
+    "state": "usable",
+    "cause": null,
+    "age": 75,
+    "respawn_count": 0,
+    "progress": null,
+    "flagged": true,
+    "fix": [
+      "system-package"
+    ],
+    "onion": {
+      "state": "reachable",
+      "age": 4,
+      "cause": null,
+      "directory": "held"
+    },
+    "bootstrap": null,
+    "carriage": "carries"
+  }
+}

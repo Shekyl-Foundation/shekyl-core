@@ -19,7 +19,8 @@ packed, so a package that would be refused at first launch is refused here.
 
 Subcommands (a target is named by its gitian host triple, `--host`):
 
-  disposition  print `pinned` or `unavailable` for the host, and nothing else.
+  disposition  print `pinned`, `system` or `unavailable` for the host, and
+               nothing else.
   install-dir  print the system directory a package installs the bundle to,
                `/opt/shekyl/<bundle_version>-<bundle_target>`.
   tarball-url  print where the host's pinned tarball is published (its
@@ -61,7 +62,9 @@ directory. `tie --signed` is the signing host's check, run before the upload.
 An `unavailable` host is not an error: `fetch` and `stage` report it and do
 nothing, and the caller branches on `disposition`. `install-dir`,
 `tarball-url` and `verify` refuse it, because there is nothing for them to
-describe.
+describe. A `system` host (TB-14: FreeBSD runs the tor its packages install)
+is the same here: its artifact carries no tor, so there is nothing to fetch,
+stage or verify; the binary checks the system's tor before every launch.
 
 The tarball's OpenPGP signature is NOT checked here. That is the pin-time
 step (`docs/RELEASE_CHECKLIST.md`, "Bundled Tor pin current"): a maintainer
@@ -155,6 +158,44 @@ def is_work_item(value):
     `is_work_item`: `str.isalpha`/`isdigit` would also accept non-ASCII
     letters and digits that the build script refuses."""
     return isinstance(value, str) and WORK_ITEM_RE.fullmatch(value) is not None
+
+
+FLOOR_RE = re.compile(r"[0-9]{1,5}(\.[0-9]{1,5}){3}")
+
+
+def is_floor(value):
+    """A system row's floor: four dot-separated numbers, each fitting a
+    `u16`, as `build.rs`'s `floor_expr` and the binary's `TorVersion`
+    read one."""
+    return (
+        isinstance(value, str)
+        and FLOOR_RE.fullmatch(value) is not None
+        and all(int(part) <= 0xFFFF for part in value.split("."))
+    )
+
+
+def is_system_path(value):
+    """A system row's path: absolute, plain components, printable ASCII
+    with no space, the same rule as `build.rs`'s `system_expr`."""
+    return (
+        isinstance(value, str)
+        and value.startswith("/")
+        and all(part not in ("", ".", "..") for part in value.split("/")[1:])
+        and all("!" <= c <= "~" for c in value)
+    )
+
+
+def is_command(value):
+    """A system row's install or upgrade command: one line of printable
+    ASCII, as `build.rs`'s `checked_command` holds."""
+    return (
+        isinstance(value, str)
+        and value.strip() != ""
+        and all(" " <= c <= "~" for c in value)
+    )
+
+
+PINNED_ONLY_KEYS = ("bundle_version", "bundle_target", "tor_version", "tarball_sha256", "files", "executable")
 
 
 def is_plain_name(value):
@@ -268,8 +309,25 @@ def load_pins(path):
             if not isinstance(row.get("reason"), str) or not row["reason"].strip():
                 raise Refused(f"{where}: an unavailable target must state its reason; none is given")
             continue
+        if row["disposition"] == "system":
+            # TB-14, the same rules as build.rs `system_expr`.
+            if row["os"] == "windows":
+                raise Refused(f"{where}: a system row is for a Unix target")
+            for key in PINNED_ONLY_KEYS:
+                if key in row:
+                    raise Refused(
+                        f"{where}: {key!r} belongs to a pinned row; a system row carries no tor"
+                    )
+            if not is_system_path(row.get("path")):
+                raise Refused(f"{where}: path is an absolute path of plain components")
+            if not is_floor(row.get("floor")):
+                raise Refused(f"{where}: floor is four dot-separated numbers")
+            for key in ("install", "upgrade"):
+                if not is_command(row.get(key)):
+                    raise Refused(f"{where}: {key} is one line of printable ASCII")
+            continue
         if row["disposition"] != "pinned":
-            raise Refused(f"{where}: disposition is 'pinned' or 'unavailable'")
+            raise Refused(f"{where}: disposition is 'pinned', 'system' or 'unavailable'")
 
         for key in ("bundle_version", "bundle_target", "tor_version"):
             if not is_label(row.get(key)):
@@ -367,10 +425,17 @@ def row_for_host(doc, host):
     raise Refused(f"no row for host {host!r} in the pin file (known: {known})")
 
 
+def not_pinned(row):
+    """Why a row has no bundle, in words: its reason, or the system's tor."""
+    if row["disposition"] == "system":
+        return f"a system target, running the tor its packages install at {row['path']}"
+    return f"unavailable ({row['reason']})"
+
+
 def pinned_row(doc, host):
     row = row_for_host(doc, host)
     if row["disposition"] != "pinned":
-        raise Refused(f"{host} is unavailable ({row['reason']}); there is no bundle for it")
+        raise Refused(f"{host} is {not_pinned(row)}; there is no bundle for it")
     return row
 
 
@@ -917,7 +982,7 @@ def main(argv=None):
             )
             for row in rows:
                 if row["disposition"] != "pinned":
-                    print(f"{row['gitian_host']}: unavailable ({row['reason']}); nothing to fetch")
+                    print(f"{row['gitian_host']}: {not_pinned(row)}; nothing to fetch")
                     continue
                 tarball, signed_dir = fetch(doc, row, args.sources)
                 print(f"{row['gitian_host']}: {tarball}")
@@ -926,7 +991,7 @@ def main(argv=None):
         elif args.command == "stage":
             row = row_for_host(doc, args.host)
             if row["disposition"] != "pinned":
-                print(f"{args.host}: unavailable ({row['reason']}); nothing staged")
+                print(f"{args.host}: {not_pinned(row)}; nothing staged")
                 return 0
             stage(doc, row, args.sources, args.dest, args.licenses, offline=args.no_fetch)
             print(

@@ -93,7 +93,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         // A Tor that answered its launch, and answers nothing after it.
         let up = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
-                tor_binary: tor,
+                tor_binary: tor.into(),
                 dirs: crate::DataDirs::PerBoot,
                 root: drive
                     .claimed_root()
@@ -269,7 +269,7 @@ fn a_launch_that_cannot_make_its_directory_says_why() {
         std::fs::remove_dir_all(&path).expect("the root is removed");
         let spawned = DaemonTorControl::spawn_keeping(
             DaemonTorConfig {
-                tor_binary: tor,
+                tor_binary: tor.into(),
                 dirs: crate::DataDirs::PerBoot,
                 root,
                 events: drive.events.clone(),

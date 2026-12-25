@@ -7,6 +7,12 @@
 //! before it is handed to the launcher (SP-T0c, design doc DQ-T0.5; widened
 //! by `TOR_BUNDLE_DISTRIBUTION.md` TB-4 and TB-7 to TB-9).
 //!
+//! A target with no Expert Bundle whose operating system packages tor
+//! (FreeBSD) has a **system** row instead of a pin (TB-14): its tor is the
+//! one the package installs, checked by the [`system`] module in place of
+//! the digests. The launch takes either kind as a [`TorBinary`]; what follows
+//! is the pin's half.
+//!
 //! The 2d-2 firewall rests on *our* tor: a swapped or tampered `tor` binary
 //! defeats every downstream guarantee, so trusting the binary is a **mission #1
 //! precondition**, not a convenience. This module is the runtime half of that
@@ -89,6 +95,12 @@ use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+mod system;
+
+pub use system::{
+    AskFailure, SystemTor, TorVersion, VerifiedSystemTor, ASK_BOUND, ASK_OUTPUT_LIMIT,
+};
+
 /// The Tor Browser Developers OpenPGP key the Expert Bundle is verified against
 /// **at pin time** (see `docs/RELEASE_CHECKLIST.md`). The durable pin is *this
 /// key*, not any single hash: a version bump re-verifies the new bundle's
@@ -154,13 +166,16 @@ impl TorPin<'_> {
     }
 }
 
-/// What Shekyl does about Tor on a build target. There is no third state: a
-/// target is pinned, or it has been ruled out with a reason, and a target with
-/// no row in `config/tor_pins.json` does not compile (`build.rs`).
+/// What Shekyl does about Tor on a build target: one of three, and a target
+/// with no row in `config/tor_pins.json` does not compile (`build.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TorDisposition<'a> {
     /// Shekyl ships and launches this exact bundle.
     Pinned(TorPin<'a>),
+    /// Shekyl launches the tor the operating system's packages install, as a
+    /// managed Tor, checked by [`SystemTor`] in place of a pin
+    /// (`TOR_BUNDLE_DISTRIBUTION.md` TB-14).
+    System(SystemTor<'a>),
     /// Shekyl does not manage a tor on this target. The operator runs their
     /// own and attaches it; `reason` is the sentence shown to them.
     Unavailable {
@@ -174,11 +189,60 @@ pub enum TorDisposition<'a> {
 pub const CURRENT_DISPOSITION: TorDisposition<'static> =
     include!(concat!(env!("OUT_DIR"), "/tor_disposition.rs"));
 
-/// The pin for this build target, or the typed reason there is none.
-fn current_pin() -> Result<TorPin<'static>, TorBinaryError> {
-    match CURRENT_DISPOSITION {
-        TorDisposition::Pinned(pin) => Ok(pin),
-        TorDisposition::Unavailable { reason } => Err(TorBinaryError::Unavailable { reason }),
+/// The tor a launch runs: one that passed the pin, or a system tor that
+/// passed [`SystemTor`]'s check. The launch accepts nothing else, and each
+/// arm's witness has its own mints, so a pinned witness is never a system
+/// tor's and the reverse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TorBinary {
+    /// The pinned bundle, its whole directory checked.
+    Pinned(VerifiedTorBinary),
+    /// The operating system's tor (TB-14).
+    System(VerifiedSystemTor),
+}
+
+impl TorBinary {
+    /// The checked, canonical path: the spawn site's.
+    #[must_use]
+    pub fn as_path(&self) -> &Path {
+        match self {
+            Self::Pinned(binary) => binary.as_path(),
+            Self::System(binary) => binary.as_path(),
+        }
+    }
+
+    /// The directory the launcher may name to the loader: the pinned
+    /// bundle's. A system tor's libraries come from the system's own loader
+    /// configuration, so it has none.
+    #[must_use]
+    pub fn library_dir(&self) -> Option<&Path> {
+        match self {
+            Self::Pinned(binary) => Some(binary.library_dir()),
+            Self::System(_) => None,
+        }
+    }
+
+    /// The version text the running tor's `GETINFO version` must equal: a
+    /// system tor's, as its check read it. A pinned tor's bytes were hashed,
+    /// so it has none to compare.
+    #[must_use]
+    pub fn expected_version(&self) -> Option<&str> {
+        match self {
+            Self::Pinned(_) => None,
+            Self::System(binary) => Some(binary.version()),
+        }
+    }
+}
+
+impl From<VerifiedTorBinary> for TorBinary {
+    fn from(binary: VerifiedTorBinary) -> Self {
+        Self::Pinned(binary)
+    }
+}
+
+impl From<VerifiedSystemTor> for TorBinary {
+    fn from(binary: VerifiedSystemTor) -> Self {
+        Self::System(binary)
     }
 }
 
@@ -357,6 +421,54 @@ pub enum TorBinaryError {
         /// The pinned file that is not there.
         name: &'static str,
     },
+    /// No tor is installed at the system row's path (TB-14). `install` is the
+    /// command that installs it.
+    SystemNotFound {
+        /// The path the row names.
+        path: PathBuf,
+        /// The row's install command.
+        install: String,
+    },
+    /// A system tor, or a directory above it, is not owned by the system
+    /// (root): an account other than the operating system's could replace
+    /// it.
+    NotSystemOwned {
+        /// The file or directory.
+        path: PathBuf,
+        /// The account that owns it.
+        owner: u32,
+    },
+    /// A system tor, or a directory above it, is writable by its group or by
+    /// other users.
+    WritableByOthers(PathBuf),
+    /// A system tor did not say what it is: `--version` or `--list-modules`
+    /// failed, or answered as tor does not.
+    VersionUnread {
+        /// The file that was asked.
+        path: PathBuf,
+        /// How the asking failed.
+        why: AskFailure,
+    },
+    /// A system tor is older than the oldest release whose options and
+    /// control commands are all the launch's.
+    BelowFloor {
+        /// The file.
+        path: PathBuf,
+        /// The release it named.
+        found: TorVersion,
+        /// The oldest release the launch can drive.
+        floor: TorVersion,
+        /// The row's upgrade command.
+        upgrade: String,
+    },
+    /// A system tor was built without the module that defends an onion with
+    /// proof of work, which the launch's onions use.
+    NoProofOfWork {
+        /// The file.
+        path: PathBuf,
+        /// The row's upgrade command.
+        upgrade: String,
+    },
     /// A pinned file's SHA-256 does not match its pin. **The common cause is
     /// benign**: a system tor (a distro build can never hash-match the pinned
     /// Expert Bundle), a stale install, or a mistyped pin bump — tampering is
@@ -449,6 +561,47 @@ impl std::fmt::Display for TorBinaryError {
                 "the tor directory {} lacks the pinned file {name}",
                 dir.display()
             ),
+            Self::SystemNotFound { path, install } => write!(
+                f,
+                "no tor is installed at {}; install it with `{install}`, or name a tor that \
+                 passes its check with tor-file",
+                path.display()
+            ),
+            Self::NotSystemOwned { path, owner } => write!(
+                f,
+                "{} is owned by account {owner}, not by the system; a tor the system does not \
+                 own could be replaced by another account. Install tor from the system's \
+                 packages",
+                path.display()
+            ),
+            Self::WritableByOthers(path) => write!(
+                f,
+                "{} is writable by its group or by other users, so another account could \
+                 replace the tor beneath it. Install tor from the system's packages",
+                path.display()
+            ),
+            Self::VersionUnread { path, why } => write!(
+                f,
+                "{} did not say which tor it is ({why}); it is not run",
+                path.display()
+            ),
+            Self::BelowFloor {
+                path,
+                found,
+                floor,
+                upgrade,
+            } => write!(
+                f,
+                "{} is tor {found}, older than {floor}, the oldest this node can drive; \
+                 upgrade it with `{upgrade}`",
+                path.display()
+            ),
+            Self::NoProofOfWork { path, upgrade } => write!(
+                f,
+                "{} was built without its proof-of-work module, which this node's onion \
+                 uses; upgrade it with `{upgrade}`, or install the system's own package",
+                path.display()
+            ),
             Self::HashMismatch {
                 path,
                 expected,
@@ -470,9 +623,15 @@ impl std::fmt::Display for TorBinaryError {
 
 impl std::error::Error for TorBinaryError {}
 
-/// Discover a `tor` binary and verify its directory against the pin,
-/// returning a [`VerifiedTorBinary`] only if it passes.
+/// Discover a `tor` binary and check it as this target's disposition says,
+/// returning the launch's [`TorBinary`] only if it passes.
 ///
+/// **A system target** (TB-14) has one candidate, the path its row names,
+/// and [`SystemTor`]'s check in place of the pin: who can change the file,
+/// its version against the floor, its proof-of-work module. A missing file
+/// is [`TorBinaryError::SystemNotFound`], naming the row's install command.
+///
+/// **A pinned target:**
 /// Exactly **one** candidate is chosen, in this order, and it is the one
 /// verified (an operator who names a binary does so with the daemon's
 /// `tor-file` row, through [`discover_and_verify_at`]; nothing is read
@@ -501,27 +660,46 @@ impl std::error::Error for TorBinaryError {}
 /// This performs blocking file I/O (hashing the bundle, about 12 MiB, once at
 /// setup); call it before entering the actor's async hot path — from async
 /// code, wrap it in `tokio::task::spawn_blocking`.
-pub fn discover_and_verify() -> Result<VerifiedTorBinary, TorBinaryError> {
-    let pin = current_pin()?;
+pub fn discover_and_verify() -> Result<TorBinary, TorBinaryError> {
+    let pin = match CURRENT_DISPOSITION {
+        TorDisposition::Pinned(pin) => pin,
+        TorDisposition::System(system) => {
+            let path = Path::new(system.path);
+            if !path.is_file() {
+                return Err(TorBinaryError::SystemNotFound {
+                    path: path.to_path_buf(),
+                    install: system.install.to_owned(),
+                });
+            }
+            return system::verify(path, &system).map(TorBinary::System);
+        }
+        TorDisposition::Unavailable { reason } => {
+            return Err(TorBinaryError::Unavailable { reason });
+        }
+    };
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
     let well_known = well_known_candidate(&pin);
     let searched = candidates(exe_dir.as_deref(), well_known.as_deref(), pin.executable);
     let path = first_present(&searched).ok_or(TorBinaryError::NotFound { searched })?;
-    verify_candidate(&path, &pin)
+    verify_candidate(&path, &pin).map(TorBinary::Pinned)
 }
 
-/// Verify a caller-supplied tor path against the pin — the same gate as
-/// [`discover_and_verify`], minus discovery.
+/// Check a caller-supplied tor path as this target's disposition says — the
+/// same gate as [`discover_and_verify`], minus discovery: the pin on a
+/// pinned target, [`SystemTor`]'s check on a system target.
 ///
 /// This is the route for `tor-file`: the daemon's row and the wallet
 /// binaries' option. Nothing is read from the process environment. A
 /// missing or unpinned file fails this call; it is not replaced by a
 /// discovered binary.
-pub fn discover_and_verify_at(path: &Path) -> Result<VerifiedTorBinary, TorBinaryError> {
-    let pin = current_pin()?;
-    verify_candidate(path, &pin)
+pub fn discover_and_verify_at(path: &Path) -> Result<TorBinary, TorBinaryError> {
+    match CURRENT_DISPOSITION {
+        TorDisposition::Pinned(pin) => verify_candidate(path, &pin).map(TorBinary::Pinned),
+        TorDisposition::System(system) => system::verify(path, &system).map(TorBinary::System),
+        TorDisposition::Unavailable { reason } => Err(TorBinaryError::Unavailable { reason }),
+    }
 }
 
 /// Select the single `tor` candidate from explicit inputs — the pure core of

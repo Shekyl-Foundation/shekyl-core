@@ -19,7 +19,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use shekyl_tor_control_client::binary::VerifiedTorBinary;
+use shekyl_tor_control_client::binary::{SystemTor, TorDisposition, TorVersion, VerifiedTorBinary};
 use shekyl_tor_control_client::supervisor::{
     Action, Core, Input, OnionPath, PathReading, Policy, Report, RunState, SayAsk, Shown,
 };
@@ -29,7 +29,7 @@ use shekyl_tor_supervisor::HostInput;
 use super::coupled::{Coupled, Seen};
 use super::facts::{OwnTx, Syncing, TorQuiet};
 use super::{
-    own_tx, Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, OriginVerdict, Sessions,
+    fixes, own_tx, Connectors, DialTally, NodeEffect, NodeFact, NodeLayer, OriginVerdict, Sessions,
     TorCensus, TorSetting,
 };
 
@@ -68,7 +68,7 @@ fn socks() -> SocketAddr {
 /// The pin's acceptance, carrying a witness no test spawns.
 fn accepted() -> Input {
     Input::PinAccepted {
-        binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor")),
+        binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor")).into(),
     }
 }
 
@@ -994,12 +994,18 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
         ),
         (|| Input::ProcessEnded { exit_code: None }, "a death"),
     ];
+    // This build's own restore fix: a system Tor's package (FreeBSD,
+    // TB-14), else the bundled Tor.
+    let restore = match shekyl_tor_control_client::binary::CURRENT_DISPOSITION {
+        TorDisposition::System(_) => Fix::SystemPackage,
+        TorDisposition::Pinned(_) | TorDisposition::Unavailable { .. } => Fix::RestoreManaged,
+    };
     for clearnet_on in [true, false] {
         let today = if clearnet_on {
-            vec![Fix::RestoreManaged, Fix::Operator, Fix::ClearnetOnly]
+            vec![restore.clone(), Fix::Operator, Fix::ClearnetOnly]
         } else {
             vec![
-                Fix::RestoreManaged,
+                restore.clone(),
                 Fix::Operator,
                 Fix::ClearnetOn,
                 Fix::ClearnetOnly,
@@ -1024,5 +1030,79 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
             let fix = status.tor.expect("a managed Tor's part").fix;
             assert_eq!(fix, expected, "{row}, clearnet on: {clearnet_on}");
         }
+    }
+}
+
+/// A pinned disposition and a system one, for [`fixes`]: the node words
+/// the remedy for where its Tor comes from.
+const DISPOSITIONS: [(TorDisposition<'static>, &str); 2] = [
+    (
+        TorDisposition::Unavailable {
+            reason: "stands in for a pinned target: only `System` is told apart",
+        },
+        "bundled",
+    ),
+    (
+        TorDisposition::System(SystemTor {
+            path: "/usr/local/bin/tor",
+            floor: TorVersion {
+                major: 0,
+                minor: 4,
+                micro: 9,
+                patch: 2,
+            },
+            install: "pkg install tor",
+            upgrade: "pkg upgrade tor",
+        }),
+        "system",
+    ),
+];
+
+/// **A system Tor's install fixes name its package** (Rick, 2026-12-24,
+/// TB-14): `system-package` stands where `restore-managed` stands for a
+/// bundled Tor, before the same three. The edits that make this red: a
+/// system node offering the bundled restore, or a bundled node the package.
+#[test]
+fn a_system_tor_offers_its_package_in_place_of_the_bundle() {
+    use shekyl_tor_status::{Fix, TorCause};
+    let mut tor = usable_tor(1);
+    for cause in [TorCause::Missing, TorCause::InstallDefect] {
+        tor.cause = Some(cause.clone());
+        for (disposition, name) in DISPOSITIONS {
+            let restore = if name == "system" {
+                Fix::SystemPackage
+            } else {
+                Fix::RestoreManaged
+            };
+            assert_eq!(
+                fixes(&tor, &disposition, false),
+                [restore, Fix::Operator, Fix::ClearnetOn, Fix::ClearnetOnly],
+                "{cause:?}, {name}"
+            );
+        }
+    }
+}
+
+/// **The version flag carries its remedy as a fix** (Rick, 2026-12-24;
+/// the flag stays a flag, IG-Q70): upgrade the system's package for a
+/// system Tor, upgrade Shekyl for a bundled one, and nothing without the
+/// flag. An install cause's fixes stand in its place: a Tor that did not
+/// start has no version to flag. The edits that make this red: a flag with
+/// no remedy, the wrong remedy for the disposition, or a remedy without
+/// the flag.
+#[test]
+fn the_version_flag_carries_the_remedy_for_where_the_tor_comes_from() {
+    use shekyl_tor_status::Fix;
+    let mut tor = usable_tor(1);
+    for (disposition, name) in DISPOSITIONS {
+        tor.flagged = false;
+        assert_eq!(fixes(&tor, &disposition, true), [], "{name}: no flag");
+        tor.flagged = true;
+        let remedy = if name == "system" {
+            Fix::SystemPackage
+        } else {
+            Fix::UpgradeShekyl
+        };
+        assert_eq!(fixes(&tor, &disposition, true), [remedy], "{name}: flagged");
     }
 }

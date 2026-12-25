@@ -29,6 +29,7 @@
 //! This layer is sans-IO, like the instance's core: [`NodeEffect`]s come out,
 //! and its actor ([`actor`]) performs them.
 
+use shekyl_tor_control_client::binary::{TorDisposition, CURRENT_DISPOSITION};
 use shekyl_tor_control_client::supervisor::{
     age, OnionPath, PathReading, Report, RunState, SayAsk,
 };
@@ -209,7 +210,7 @@ impl NodeLayer {
                 },
             }),
             tor: tor.map(|tor| ManagedTor {
-                fix: fixes(tor.cause.as_ref(), self.connectors.clearnet_on),
+                fix: fixes(&tor, &CURRENT_DISPOSITION, self.connectors.clearnet_on),
                 ..tor
             }),
         }
@@ -337,21 +338,37 @@ impl NodeLayer {
     }
 }
 
-/// The fixes the node's status offers for the managed Tor's `cause`
-/// (`TOR_SUPERVISOR.md` §5): advice about this node's own settings, so the
-/// node layer gives it, never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`
-/// §0.3 item 8). Only an install cause carries fixes: the bundle missing,
-/// the pin refused, or no Tor for this platform. Turning clearnet on is
-/// offered only while it is off.
-fn fixes(cause: Option<&wire::TorCause>, clearnet_on: bool) -> Vec<wire::Fix> {
+/// The fixes the node's status offers for the managed Tor (`TOR_SUPERVISOR.md`
+/// §5): advice about this node's own settings, so the node layer gives it,
+/// never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8). The node
+/// knows where its Tor comes from, `disposition`, and words the remedy for it
+/// (Rick, 2026-12-24).
+///
+/// An install cause (the Tor missing, refused by its check, or none for this
+/// platform) carries the install fixes: restore the bundled Tor, or on a
+/// system Tor (TB-14) install or upgrade the system's package; then a Tor of
+/// the operator's, clearnet on (only while it is off), clearnet only. The
+/// version flag (IG-Q70), with no install cause, carries its remedy alone:
+/// upgrade the system's package, or upgrade Shekyl for a bundled Tor.
+fn fixes(tor: &ManagedTor, disposition: &TorDisposition<'_>, clearnet_on: bool) -> Vec<wire::Fix> {
+    let system = matches!(disposition, TorDisposition::System(_));
     let install = matches!(
-        cause,
+        tor.cause,
         Some(wire::TorCause::Missing | wire::TorCause::InstallDefect | wire::TorCause::Unavailable)
     );
     if !install {
-        return Vec::new();
+        return match (tor.flagged, system) {
+            (false, _) => Vec::new(),
+            (true, true) => vec![wire::Fix::SystemPackage],
+            (true, false) => vec![wire::Fix::UpgradeShekyl],
+        };
     }
-    let mut offered = vec![wire::Fix::RestoreManaged, wire::Fix::Operator];
+    let restore = if system {
+        wire::Fix::SystemPackage
+    } else {
+        wire::Fix::RestoreManaged
+    };
+    let mut offered = vec![restore, wire::Fix::Operator];
     if !clearnet_on {
         offered.push(wire::Fix::ClearnetOn);
     }

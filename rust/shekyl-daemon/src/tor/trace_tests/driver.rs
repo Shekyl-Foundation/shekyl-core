@@ -111,7 +111,8 @@ impl World {
                 _ => vec![Input::PinAccepted {
                     binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from(
                         "/opt/shekyl/tor/tor",
-                    )),
+                    ))
+                    .into(),
                 }],
             },
             Action::Publish(_) => {

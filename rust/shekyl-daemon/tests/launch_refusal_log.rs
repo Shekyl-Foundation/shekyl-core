@@ -99,7 +99,7 @@ fn an_abandoned_launch_is_not_logged_as_a_panic() {
         .claim_for_tests()
         .expect("the root is claimed");
     let config = DaemonTorConfig {
-        tor_binary: tor,
+        tor_binary: tor.into(),
         root: Arc::new(root),
         dirs: DataDirs::PerBoot,
         events: EventSink::unsubscribed(),

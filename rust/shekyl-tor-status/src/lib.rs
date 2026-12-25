@@ -168,10 +168,20 @@ keywords! {
 }
 
 keywords! {
-    /// A fix the operator may apply to an install cause.
+    /// A fix the operator may apply to an install cause, or the remedy for
+    /// the version flag. The node chooses them: it knows where its Tor
+    /// comes from (`TOR_BUNDLE_DISTRIBUTION.md` TB-14).
     Fix {
         /// Stay managed and restore a Tor that passes the check.
         RestoreManaged = "restore-managed",
+        /// Stay managed, and install or upgrade the operating system's Tor
+        /// package, which the node runs (TB-14). In place of
+        /// [`Fix::RestoreManaged`] on a system Tor, and the version flag's
+        /// remedy there.
+        SystemPackage = "system-package",
+        /// Upgrade Shekyl when a release updates the bundled Tor: the
+        /// version flag's remedy for a bundled Tor.
+        UpgradeShekyl = "upgrade-shekyl",
         /// Use a Tor the operator runs.
         Operator = "operator",
         /// Turn clearnet on and keep Tor managed.

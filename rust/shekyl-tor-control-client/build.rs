@@ -15,7 +15,9 @@
 //! **A build target with no row does not compile.** That is the point of the
 //! panic below: "nobody has decided yet" is not a state a shipped binary can
 //! be in. A new target is added by giving it a row — `pinned` with digests
-//! from a signature-verified bundle, or `unavailable` with the reason.
+//! from a signature-verified bundle, `system` with the path, floor and
+//! commands of the operating system's own tor (TB-14), or `unavailable`
+//! with the reason.
 
 use std::env;
 use std::fmt::Write as _;
@@ -210,6 +212,79 @@ fn pinned_expr(row: &Value, os: &str, context: &str) -> String {
     )
 }
 
+/// The release number a `system` row's floor names: four dot-separated
+/// numbers, each fitting a `u16`, as `TorVersion` in `src/binary/system.rs`
+/// reads tor's own. Rendered as the struct expression.
+fn floor_expr(row: &Value, context: &str) -> String {
+    let floor = str_field(row, "floor", context);
+    let parts: Vec<u16> = floor
+        .split('.')
+        .map(|part| {
+            assert!(
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()),
+                "{context}: floor is four dot-separated numbers, got {floor:?}"
+            );
+            part.parse()
+                .unwrap_or_else(|_| panic!("{context}: floor part {part:?} does not fit a u16"))
+        })
+        .collect();
+    let [major, minor, micro, patch] = parts[..] else {
+        panic!("{context}: floor is four dot-separated numbers, got {floor:?}");
+    };
+    format!("TorVersion {{ major: {major}, minor: {minor}, micro: {micro}, patch: {patch} }}")
+}
+
+/// A command a `system` row names for the operator: printable ASCII, no
+/// line break, so the sentence that quotes it stays one line.
+fn checked_command<'a>(row: &'a Value, key: &str, context: &str) -> &'a str {
+    let command = str_field(row, key, context);
+    assert!(
+        !command.trim().is_empty() && command.bytes().all(|b| (b' '..=b'~').contains(&b)),
+        "{context}: {key} is one line of printable ASCII, got {command:?}"
+    );
+    command
+}
+
+/// A `system` row (TB-14): the operating system packages tor, and the
+/// launch runs that tor, checked in place of a pin. Only a Unix target has
+/// one: the check is file ownership and modes, which other systems do not
+/// have, and `/usr/local/bin/tor`-style paths are Unix paths.
+fn system_expr(row: &Value, os: &str, context: &str) -> String {
+    assert!(
+        os != "windows",
+        "{context}: a system row is for a Unix target; Windows ships its pinned bundle"
+    );
+    for key in [
+        "bundle_version",
+        "bundle_target",
+        "tarball_sha256",
+        "files",
+        "executable",
+    ] {
+        assert!(
+            row.get(key).is_none(),
+            "{context}: {key:?} belongs to a pinned row; a system row carries no tor"
+        );
+    }
+    let path = str_field(row, "path", context);
+    assert!(
+        path.starts_with('/')
+            && path
+                .split('/')
+                .skip(1)
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && path.bytes().all(|b| b.is_ascii_graphic()),
+        "{context}: path is an absolute path of plain components, got {path:?}"
+    );
+    format!(
+        "TorDisposition::System(SystemTor {{ path: {path:?}, floor: {}, install: {:?}, \
+         upgrade: {:?} }})",
+        floor_expr(row, context),
+        checked_command(row, "install", context),
+        checked_command(row, "upgrade", context),
+    )
+}
+
 /// An identifier from a registered family, such as `TB-11` or `CA-1`: the
 /// form of a row's `pending` and `switched_off` fields, which a gate reads.
 /// ASCII uppercase, a hyphen, ASCII digits; `scripts/release/tor_bundle.py`
@@ -299,6 +374,13 @@ fn main() {
             );
             pinned_expr(row, &os, &context)
         }
+        "system" => {
+            assert!(
+                row.get("pending").is_none(),
+                "{context}: a system row is not pending"
+            );
+            system_expr(row, &os, &context)
+        }
         "unavailable" => {
             let reason = str_field(row, "reason", &context);
             assert!(!reason.trim().is_empty(), "{context}: an empty reason");
@@ -317,7 +399,9 @@ fn main() {
             }
             format!("TorDisposition::Unavailable {{ reason: {reason:?} }}")
         }
-        other => panic!("{context}: disposition is \"pinned\" or \"unavailable\", got {other:?}"),
+        other => panic!(
+            "{context}: disposition is \"pinned\", \"system\" or \"unavailable\", got {other:?}"
+        ),
     };
     let signing_key = str_field(&doc, "signing_key_fingerprint", &context);
     assert!(

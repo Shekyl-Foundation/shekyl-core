@@ -431,6 +431,78 @@ def _(b):
     expect(b.run("install-dir", "--host", "riscv64-linux-gnu"), 1, "is unavailable")
 
 
+FREEBSD_HOST = "x86_64-unknown-freebsd"
+
+
+def system_row(**overrides):
+    """A TB-14 system row: the target runs the tor its packages install."""
+    row = {
+        "os": "freebsd",
+        "arch": "x86_64",
+        "gitian_host": FREEBSD_HOST,
+        "disposition": "system",
+        "path": "/usr/local/bin/tor",
+        "floor": "0.4.9.2",
+        "install": "pkg install tor",
+        "upgrade": "pkg upgrade tor",
+    }
+    row.update(overrides)
+    return row
+
+
+@case("stage: a system host stages nothing and is not an error")
+def _(b):
+    b.pins["targets"].append(system_row())
+    b.write()
+    expect(b.run("disposition", "--host", FREEBSD_HOST), 0, "system")
+    expect(
+        b.stage(host=FREEBSD_HOST),
+        0,
+        "a system target, running the tor its packages install at /usr/local/bin/tor; "
+        "nothing staged",
+    )
+    assert not b.dest.exists()
+    expect(b.run("install-dir", "--host", FREEBSD_HOST), 1, "there is no bundle for it")
+    expect(
+        b.run("verify", "--host", FREEBSD_HOST, "--dir", str(b.dest)),
+        1,
+        "there is no bundle for it",
+    )
+
+
+@case("pin file: a system row's path, floor and commands are checked")
+def _(b):
+    refusals = [
+        ({"path": "usr/local/bin/tor"}, "path is an absolute path of plain components"),
+        ({"path": "/usr/local/../bin/tor"}, "path is an absolute path of plain components"),
+        ({"path": "/usr//local/bin/tor"}, "path is an absolute path of plain components"),
+        ({"path": "/usr/local/bin/my tor"}, "path is an absolute path of plain components"),
+        ({"path": "/"}, "path is an absolute path of plain components"),
+        ({"path": None}, "path is an absolute path of plain components"),
+        ({"floor": "0.4.9"}, "floor is four dot-separated numbers"),
+        ({"floor": "0.4.9.2-alpha"}, "floor is four dot-separated numbers"),
+        ({"floor": "0.4.9.65536"}, "floor is four dot-separated numbers"),
+        ({"floor": "0.4.9.\u0662"}, "floor is four dot-separated numbers"),
+        ({"floor": 4.9}, "floor is four dot-separated numbers"),
+        ({"install": ""}, "install is one line of printable ASCII"),
+        ({"install": "pkg\ninstall tor"}, "install is one line of printable ASCII"),
+        ({"upgrade": None}, "upgrade is one line of printable ASCII"),
+        ({"tor_version": "0.4.9.18"}, "'tor_version' belongs to a pinned row"),
+        ({"files": []}, "'files' belongs to a pinned row"),
+        (
+            {"os": "windows", "gitian_host": WIN_HOST},
+            "a system row is for a Unix target",
+        ),
+    ]
+    for overrides, message in refusals:
+        b.pins["targets"] = b.pins["targets"][:2] + [system_row(**overrides)]
+        b.write()
+        expect(b.run("disposition", "--host", HOST), 1, message)
+    b.pins["targets"] = b.pins["targets"][:2] + [system_row(floor="65535.0.0.0")]
+    b.write()
+    expect(b.run("disposition", "--host", FREEBSD_HOST), 0, "system")
+
+
 @case("stage: a host with no row is refused")
 def _(b):
     expect(b.stage(host="sparc-unknown-linux"), 1, "no row for host")
@@ -1117,6 +1189,18 @@ def pending_pins():
 def _(tmp):
     proc = targets_tree(tmp, pins=pending_pins())
     expect(proc, 0, "riscv64-linux-gnu is unavailable pending TB-11")
+
+
+@tcase("targets: a system row is reported with its path and floor, and passes")
+def _(tmp):
+    pins = base_pins("0" * 64)
+    pins["targets"].append(system_row())
+    proc = targets_tree(tmp, pins=pins, hosts=(f"x86_64-linux-gnu riscv64-linux-gnu {FREEBSD_HOST}",))
+    expect(
+        proc,
+        0,
+        f"{FREEBSD_HOST} runs the system's tor at /usr/local/bin/tor, 0.4.9.2 or later",
+    )
 
 
 def switched_off_pins(record="CA-1"):

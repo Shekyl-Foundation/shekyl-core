@@ -82,7 +82,8 @@ fn serve(drive: &mut TestDrive, actions: Vec<Action>, at: u64, served: &mut Serv
                 Ok(Acted::Stop) | Err(_) => Vec::new(),
             },
             Action::CheckPin => vec![Input::PinAccepted {
-                binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor")),
+                binary: VerifiedTorBinary::unchecked_for_test(PathBuf::from("/opt/shekyl/tor/tor"))
+                    .into(),
             }],
             Action::Spawn(_) => {
                 served.spawned = true;
