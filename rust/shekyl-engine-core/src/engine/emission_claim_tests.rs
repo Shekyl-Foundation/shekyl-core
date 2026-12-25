@@ -170,21 +170,22 @@ fn read_only_predicates_agree_with_connect_mutator() {
     }
 }
 
-/// Verify step 2's join bound, applied at derivation: a record whose
-/// join epoch is newer than the frozen rows' (retire-then-rejoin)
-/// defers pre-join epochs ([`EpochSkip::BeforeJoin`]) instead of
-/// assembling a batch the self-check — and the chain — would refuse
-/// whole (`EpochBeforeJoin` ⇒ cause-blind `SelfCheckFailed`), blocking
-/// the valid epochs behind it until the offender aged out.
+/// Verify step 2's join bound, applied at derivation: a source holding
+/// epochs at or before the record's join defers them
+/// ([`EpochSkip::BeforeJoin`]) instead of assembling a batch the
+/// self-check — and the chain — would refuse whole (`EpochBeforeJoin` ⇒
+/// cause-blind `SelfCheckFailed`), blocking the valid epochs behind it
+/// until the offender aged out. The two sources below are two records
+/// with different join epochs, not one record before and after a second
+/// join: a persona joins once (CEN-J14 over SI-19).
 #[test]
 fn join_bound_defers_pre_join_epochs() {
     let epochs = || vec![snapshot(4), snapshot(5), snapshot(6)];
 
-    // Rejoined at epoch 5: E ∈ {4, 5} predate/equal the record's join
-    // (the frozen rows still carry the shape's original join).
-    let mut rejoined = source_with(10, vec![], epochs());
-    rejoined.bond.as_mut().unwrap().join_settlement_epoch = 5;
-    let derived = derive_claimable_epochs(&rejoined).expect("epoch 6 claimable");
+    // Joined at epoch 5: E ∈ {4, 5} predate/equal the record's join.
+    let mut joined_late = source_with(10, vec![], epochs());
+    joined_late.bond.as_mut().unwrap().join_settlement_epoch = 5;
+    let derived = derive_claimable_epochs(&joined_late).expect("epoch 6 claimable");
     let selected: Vec<u64> = derived
         .claimable
         .iter()
@@ -197,19 +198,19 @@ fn join_bound_defers_pre_join_epochs() {
     );
 
     // Premise arm (the skip is load-bearing): the vin the builder
-    // would have assembled without the join bound — built against the
-    // pre-rejoin record, where all three epochs clear it — drives the
-    // landed verifier to `EpochBeforeJoin` when self-checked against
-    // the rejoined record, surfaced as the blind `SelfCheckFailed`.
-    let pre_rejoin = source_with(10, vec![], epochs());
-    let derived_pre = derive_claimable_epochs(&pre_rejoin).expect("all claimable");
+    // would have assembled without the join bound — built against a
+    // record that joined earlier, where all three epochs clear it —
+    // drives the landed verifier to `EpochBeforeJoin` when self-checked
+    // against the late joiner, surfaced as the blind `SelfCheckFailed`.
+    let joined_early = source_with(10, vec![], epochs());
+    let derived_pre = derive_claimable_epochs(&joined_early).expect("all claimable");
     let assembled =
         assemble_claims(&derived_pre, EMISSION_CLAIMS_SIZE_BUDGET, NO_FEE).expect("fits");
     let vin = dummy_leg_vin(&assembled);
-    self_check_claims(&pre_rejoin, &vin, assembled.total_reward, 0)
-        .expect("sanity: verifies against the pre-rejoin record");
+    self_check_claims(&joined_early, &vin, assembled.total_reward, 0)
+        .expect("sanity: verifies against the earlier joiner's record");
     assert!(matches!(
-        self_check_claims(&rejoined, &vin, assembled.total_reward, 0),
+        self_check_claims(&joined_late, &vin, assembled.total_reward, 0),
         Err(EmissionClaimError::SelfCheckFailed)
     ));
 }

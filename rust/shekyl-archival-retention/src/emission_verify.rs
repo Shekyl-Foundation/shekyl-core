@@ -337,9 +337,9 @@ pub struct EmissionVerified {
 
 /// True when `epoch` predates the bond record's market entry —
 /// step 2's `E ≥ E_join + 1` bound ([`EmissionVerifyError::EpochBeforeJoin`]),
-/// read against the **current record's** join epoch (a retire-then-rejoin
-/// lifecycle re-derives `E_join` from the rejoin height, so frozen per-epoch
-/// rows may carry an older join than the record that must sign the claim).
+/// read against the record's join epoch. A persona joins once (CEN-J14 over
+/// SI-19) and the join writes that epoch once, so the bound never moves for a
+/// record; the record is read, not a frozen row, because it signs the claim.
 ///
 /// Single source of the join boundary: the verify body and the wallet claim
 /// builder's step-1 derivation both resolve through this one predicate, so a
