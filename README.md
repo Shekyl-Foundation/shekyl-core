@@ -13,4 +13,4 @@ updated by the `ci/benchmarks` workflow on every push to
 - `baseline.iai.snapshot` — raw gungraun stdout
   corresponding to the same capture.
 
-Current source commit: `b1afd0add9dd520e8f13382e32b00fc39001f434`.
+Current source commit: `b2bbe3fbbd14a20297e07a07900a061e5bd54341`.
