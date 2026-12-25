@@ -402,7 +402,10 @@ mechanism; these are its conditions as this round reads them:
   account from the one the listener launched, and found the pinned Tor's
   connection owned by the `tor.exe` it launched, three times in three.
   The account the staking service runs as on Windows is not named yet;
-  `LocalService` is the most restricted of the built-in ones.
+  `LocalService` is the most restricted of the built-in ones. The ruling
+  asked for the service account, elevated; whether this run closes it
+  or the staking service's own account is run first is Rick's, and
+  `SH-14` is not relied on until he says.
 - **What the run adds to the rule.** A connection is served only when
   the lookup finds exactly one row and its process is the host's Tor;
   no row, or any other process, closes it. A client that connected and
