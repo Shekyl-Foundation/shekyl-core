@@ -499,8 +499,11 @@ journal, `pop_block` → `revert_archival_releases_at_height`, verify dispatch i
    shape) — the vin carries the *post*-state, so holdings are not reconstructible
    at pop without it.
 2. Record → `Exited` shape: `bonded_total_atomic = 0`, `holdings` = compact-and-empty
-   (the same exit shape the slash-to-zero path writes); the record **persists** for
-   backlog claims until `W` lapses (`p_slot` burn is a later, separate step).
+   (the same exit shape the slash-to-zero path writes); the record **persists**: backlog
+   claims read it until `W` lapses, and consensus keeps it after that and never deletes
+   it, so its persona cannot join again (CEN-J14 over SI-19; ruled 2026-12-24,
+   [`V3_WALLET_DECISION_LOG.md`](../V3_WALLET_DECISION_LOG.md)). The `p_slot` burn is the
+   wallet's mark, not a consensus step.
 3. `total_bonded_atomic -= bond_debit` (§4.5 release row; `circulating` needs no
    explicit write — the refund enters as ordinary hidden vouts, CT-balanced by the
    `bond_debit` source term; §2.4). **Counter-threading obligation:** the fold
@@ -638,8 +641,9 @@ closes it (`end_exclusive = E_reinstate + 1`: the partial reinstate epoch is for
 both directions, P2B-9 Pin 3, amending the earlier `E_reinstate` pin), and a clean
 `Release` appends the **zero-length** clean interval-close
 `[E_release, E_release)` — `good_through` skips it at every epoch (it can falsify
-nothing), so it is purely an event marker that records the exit settlement epoch
-for the later `W`-lapse / `p_slot`-burn step. `good_standing` stays a derived
+nothing), so it is purely an event marker that records the exit settlement epoch.
+Consensus has no later step: the record stays, and the `p_slot` burn after the `W`
+lapse is the wallet's mark (ruled 2026-12-24). `good_standing` stays a derived
 view of this log, never a stored flag.
 
 **`bond_spend_pk` — dedicated bond-debit authorizer (GF-1, gate-6 §9.6).** A `HybridPublicKey`
@@ -701,7 +705,9 @@ item 6 ("graceful-exit return") — now spec'd here.
 
 **FSM ([`PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md)):** `Exited` gains **Release**
 action; sub-condition **collateral in cooldown** until release cooldown elapses. Full
-retirement = **bond released** ∧ backlog exhausted or lapsed (`W`). `p_slot` burn follows.
+retirement = **bond released** ∧ backlog exhausted or lapsed (`W`). The wallet's `p_slot`
+burn follows; it is not a consensus step, and the record stays on the chain (ruled
+2026-12-24).
 
 ### 4.4 HoldingsUpdate — partial release principle (G4-6) — REJECTED 2026-09-20 (immutable bond)
 

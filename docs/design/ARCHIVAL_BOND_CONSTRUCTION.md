@@ -1015,5 +1015,6 @@ on CT-5.
   emission schedule; no coupling to the fee-only transition.
 - **V4 (lattice-only):** `archival_p` is hybrid (Ed25519 + ML-DSA-65) like the
   principal account; the V4 transition that retires the classical half applies
-  uniformly. `bond_spend_pk` rotation is already a full Release + re-JoinMarket
-  (§4.1), so a V4 re-key path exists by construction.
+  uniformly. A `bond_spend_pk` is replaced by a Release and then a JoinMarket by a
+  new persona at the next slot (§4.1; a persona id joins once, ruled 2026-12-24), so
+  a V4 re-key path exists by construction.

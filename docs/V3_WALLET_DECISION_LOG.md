@@ -7941,6 +7941,7 @@ challenged over the entire frozen corpus.
 **Reopen** only if `durability_count` comes to drive something an attacker
 could profit from, such as a reward or a pruning decision. A bonded
 `CompleteTree` record would then need a cost that scales with that profit.
+
 ## 2026-12-23 — A transaction draws a seed; `r` and the KEM root are its separate outputs
 
 **Decision** (Rick, 2026-12-23; `OKC-Q2`, `design/PQ_OUTPUT_KEY_CUSTODY.md`).
@@ -7972,3 +7973,39 @@ captured or forged on the previous regtest genesis is captured or forged
 again.
 
 **Reopen** only on a break of HKDF-SHA-512 as a pseudorandom function.
+
+## 2026-12-24 — A persona id joins once; rejoin and record deletion are REJECTED
+
+**Decision** (Rick, 2026-12-24, on #2033). A persona id joins once, for the
+life of the chain. It is a consensus rule: CEN-J14 refuses a JoinMarket for an
+id that has a record, with SI-19's insert-once beneath it in the store.
+REJECTED: a second join for a persona id. REJECTED: any deletion of a bond
+record that would let its id join again. A released record stays, with a zero
+total. Re-entry after a release or a terminal slash is a JoinMarket by a new
+persona at the next slot.
+
+This amends the reasoning of SA-R-6 (`design/SIGNATURE_ALIGNMENT.md` §2) and
+keeps its wallet half. SA-R-6 said consensus should not refuse slot reuse,
+because that would cost every verifier permanent state. The code already
+refuses it and already keeps that state: no post deletes a record. The wallet's
+slot mark stays for its own reason. A reused slot links the operator's
+personas, and an honest wallet should never reach the refusal.
+
+**Why.** The registered exit outputs rest on it
+(`design/REGISTERED_EXIT_OUTPUTS.md`, REO-D6). The exit keys and the release's
+transaction key are per slot. A second join by a released persona would
+register the same two outputs, and its release would pay the same one-time
+keys as the first. Those share a key image, so one of the two returned bonds
+could never be spent. The adversary is a faulty or taken-over staking service,
+or an agent that "finishes" a deletion step that comments and design text once
+described and consensus never had. The loss is one bond.
+
+**The cost.** One permanent record for each persona that ever joined. A later
+trim of a released record may drop everything but the id, since the id is what
+the refusal reads. That trim is not designed or built.
+
+**Reopen** only for a design that does both of these: it puts something per
+bond into the exit derivations and the registered hash, so two bonds under one
+slot pay different outputs; and it answers gate 6's finding that a new
+pseudonym on the same holdings re-links (T-A1,
+`design/ARCHIVAL_FIREWALL_GATE6.md`).
