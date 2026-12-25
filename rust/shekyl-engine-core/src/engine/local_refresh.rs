@@ -174,8 +174,7 @@ use super::refresh::{LedgerSnapshot, RefreshOptions, RefreshPhase, RefreshProgre
 use super::traits::daemon::DaemonEngine;
 use super::traits::refresh::RefreshEngine;
 use super::view_material::ViewMaterial;
-use crate::engine::bond_watch::{release_slots_in, sightings_in};
-use crate::engine::key_actor::key_set::OutputCandidates;
+use crate::engine::bond_watch::{exit_releases_in, sightings_in};
 use crate::scan::ExitReleaseObserved;
 use crate::scan::{
     BondSightingObserved, DetectedTransfer, KeyImageObserved, OwnedTxLeaves, ReorgRewind,
@@ -901,17 +900,9 @@ impl RefreshEngine for LocalRefresh {
                         first.checked_add(u64::try_from(tx.tx().prefix.outputs.len()).ok()?)
                     });
                     // Exit-key scan: a release of one of this wallet's
-                    // slots, known by its bond input (`STS-F18`). Its
-                    // outputs go to the merge, where the key owner reads
-                    // them under the slot's exit keys.
-                    for slot in release_slots_in(tx.tx(), &self.release_watch) {
-                        let candidates = first_output_index.and_then(|first| {
-                            OutputCandidates::of(*tx_hash, h, first, tx.tx().clone())
-                        });
-                        if let Some(candidates) = candidates {
-                            exit_releases.push(ExitReleaseObserved { slot, candidates });
-                        }
-                    }
+                    // slots goes to the merge (`STS-F18`).
+                    let at = first_output_index.map(|first| (*tx_hash, h, first));
+                    exit_releases.extend(exit_releases_in(tx.tx(), at, &self.release_watch));
                     for input in &tx.tx().prefix.inputs {
                         if let Input::ToKey { key_image, .. } = input {
                             spent_key_images.push(KeyImageObserved {

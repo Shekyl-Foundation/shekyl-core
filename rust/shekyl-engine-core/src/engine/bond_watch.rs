@@ -27,11 +27,12 @@
 use std::collections::BTreeMap;
 
 use shekyl_engine_state::StakingBlock;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{BlockHeight, PCanonicalId, TxHash};
 use shekyl_wire::transaction::{BondPostKind, Input, Transaction};
 
 use super::error::RefreshError;
-use crate::scan::{BondSightingObserved, ScanResult};
+use super::key_actor::key_set::OutputCandidates;
+use crate::scan::{BondSightingObserved, ExitReleaseObserved, ScanResult};
 
 /// One cleartext bond-post observation lifted from a transaction input:
 /// the posting persona's public canonical id and the wire post-kind byte.
@@ -138,6 +139,32 @@ pub(crate) fn release_slots_in<'a>(
     match_watch(tx, watch).filter_map(|(obs, slot)| {
         (obs.post_kind == shekyl_archival_retention::BondPostKind::Release as u8).then_some(slot)
     })
+}
+
+/// What the exit-key scan carries to the merge for `tx`: one entry for
+/// each slot whose release it is ([`release_slots_in`]), with the
+/// transaction's outputs for the key owner to read under that slot's exit
+/// keys.
+///
+/// `at` is the transaction's hash, its block's height and the chain-wide
+/// index of its first output. It is `None` when the node gave no index
+/// for the block, and then nothing is carried: the scanner reads nothing
+/// from such a block either. A transaction with more outputs than a batch
+/// holds is one no block can hold ([`OutputCandidates::of`]).
+pub(crate) fn exit_releases_in(
+    tx: &Transaction,
+    at: Option<(TxHash, BlockHeight, u64)>,
+    watch: &BTreeMap<PCanonicalId, u32>,
+) -> Vec<ExitReleaseObserved> {
+    let Some((tx_hash, height, first_output_index)) = at else {
+        return Vec::new();
+    };
+    release_slots_in(tx, watch)
+        .filter_map(|slot| {
+            let candidates = OutputCandidates::of(tx_hash, height, first_output_index, tx.clone())?;
+            Some(ExitReleaseObserved { slot, candidates })
+        })
+        .collect()
 }
 
 /// The release watch: the whole probe-id cache inverted (id → slot),
