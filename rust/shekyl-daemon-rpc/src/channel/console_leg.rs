@@ -105,8 +105,17 @@ pub fn bind(dir: &Path) -> Result<ConsoleListener, crate::run::StartFault> {
         .map_err(|e| format!("the console's pipe: {e}"))?;
     let path = place(dir);
     let replaced = shekyl_os_account::private_file::replace_console(&path, name.as_bytes())
-        .map_err(shekyl_rpc_channel_server::files::FileRefused::from)?;
-    shekyl_rpc_channel_server::files::note_replaced(&path, &replaced);
+        .map_err(|error| {
+            shekyl_rpc_channel_server::files::FileRefused::from_private(
+                error,
+                shekyl_rpc_channel_server::Program::DAEMON,
+            )
+        })?;
+    shekyl_rpc_channel_server::files::note_replaced(
+        &path,
+        &replaced,
+        shekyl_rpc_channel_server::Program::DAEMON,
+    );
     Ok(crate::owner::OwnerListener::from(listener))
 }
 

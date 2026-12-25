@@ -1284,10 +1284,11 @@ log**; the client's message names the possible causes it cannot tell
 apart and points there. End-user wording follows rule 81 (no protocol
 internals); the log may be specific.
 
-A sender can fail a handshake as often as it likes, so four of the lines
+A sender can fail a handshake as often as it likes, so five of the lines
 below are limited: a message 1 not accepted, a busy answer, a deadline
-passed, and a request past the ceiling. The first from an address (for the
-last, from a client) is written at once. Later ones within a minute are
+passed, a request past the ceiling, and an authenticated request the
+server does not read. The first from an address (for the last two, from a
+client) is written at once. Later ones within a minute are
 counted, and the next line after that says how many. The node remembers 64
 such places. When all are taken, one older than a minute is given up, its
 count with it; with none that old, the rest share one line a minute for each kind
@@ -1301,6 +1302,7 @@ the local proxy's.
 | Client fails the post-quantum confirmation (first record does not decrypt) | Yes — closed after message 4 | "The node rejected this client's identity. Its key files may be damaged; regenerate and re-enroll." | **Warning:** "client FINGERPRINT from IP passed classical authentication and failed post-quantum confirmation" — security-significant |
 | Message 2 does not decrypt at the client | Yes | "Something answered at ADDRESS that is not the node in daemon-bundle-file. Do not connect; check the address and obtain the bundle from your node." No retry | Nothing — a daemon with a different key never sends message 2 |
 | Requested grant exceeds the ceiling | Yes — message 4 carries the ceiling, and the client clamps its request to it | "Connected with GRANT; this client is enrolled for at most CEILING." | "client FINGERPRINT from IP requested REQUEST, granted GRANT" |
+| Authenticated request is not a grant this server reads | Yes — message 4 was sent, then the connection closes with nothing further | The connection ends on the next read | "client FINGERPRINT from IP authenticated, and its request is not a grant this node reads". A second server's line names that server where this one says "this node" |
 | A call for host-only data or an armed test lever from an enrolled key, whatever its ceiling | Yes | "METHOD is served only on the node's own computer, to its administrator." | — |
 | A request over a resource bound (§6.3) | Yes | "This request asks for N; the node serves at most LIMIT per request." Never truncated | — |
 | A session past its key's cap, `SESSIONS_PER_CLIENT` (§6.3, RT-O37) | Yes — the session's first request is answered `bound.sessions`, then the connection closes | "This client already holds N connections to the node, the most one client may hold." | "refused client FINGERPRINT from IP: it already holds N sessions" |

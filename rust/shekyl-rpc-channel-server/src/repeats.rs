@@ -37,6 +37,8 @@ pub(crate) enum Kind {
     OutOfTime(Awaited),
     /// The client asked for more than its ceiling.
     Clamped,
+    /// The authenticated request is not a grant this server reads.
+    Unreadable,
 }
 
 /// What a handshake was waiting for.

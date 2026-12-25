@@ -4,17 +4,16 @@
 // BSD-3-Clause
 
 //! Live channel sessions, indexed by client fingerprint (`RPC_CHANNEL.md`
-//! §5): `rpc_client_remove` closes every session the fingerprint holds, and
-//! so does an `rpc_client_set` that lowers its ceiling. There is no
-//! mid-session downgrade: the client connects again for the new grant.
+//! §5). Removing a fingerprint closes every session it holds, and so does
+//! lowering its ceiling. There is no mid-session downgrade: the client
+//! connects again for the new grant.
 //!
 //! **One lock decides.** Admission looks the fingerprint up before message 4,
 //! and the session joins this index only after its first record opens. A
 //! removal between the two would leave a session no index entry names. So
 //! a session registers under the index's lock, checking the enrollment again
-//! there ([`Sessions::register`]), and every change to an enrollment is made
-//! under the same lock ([`Sessions::change`]): whichever comes second sees
-//! the first.
+//! there ([`Sessions::register`]), and every enrollment write takes that
+//! lock's guard ([`Changing`]): whichever comes second sees the first.
 //!
 //! **A key holds at most `SESSIONS_PER_CLIENT` sessions** (RT-O37). The
 //! count is read under the same lock, so two sessions registering at once
@@ -148,14 +147,29 @@ impl Drop for Session {
     }
 }
 
-/// What a registration came to.
-pub enum Registration {
-    /// The session joined the index.
-    Registered(Session),
-    /// The enrollment no longer admits it: removed, or its ceiling lowered.
+/// What [`Sessions::register`] asks for under its lock, before it reads
+/// the cap.
+pub enum Admit<T, E> {
+    /// Still admitted. `T` is what the caller took in this same step.
+    Take(T),
+    /// Removed, or the ceiling no longer holds what message 4 carried.
+    Refuse,
+    /// The admission could not be read. Nothing is registered.
+    Unread(E),
+}
+
+/// What a registration came to. `T` is the value [`Admit::Take`] carried,
+/// and it is dropped when the key is at its cap.
+pub enum Registration<T, E> {
+    /// The session joined the index, with the value taken under the lock.
+    Registered(Session, T),
+    /// The enrollment no longer admits it.
     NotAdmitted,
-    /// The key already holds [`SESSIONS_PER_CLIENT`] sessions.
+    /// The key already holds [`SESSIONS_PER_CLIENT`] sessions. The value
+    /// taken under the lock was dropped.
     AtCap,
+    /// The admission could not be read. Nothing was registered.
+    Unread(E),
 }
 
 /// What a change under the lock asks of the index.
@@ -164,6 +178,12 @@ pub struct Changing<'a> {
 }
 
 impl Changing<'_> {
+    /// The lock is held. An enrollment write takes this guard so it cannot
+    /// run outside [`Sessions::change`].
+    pub fn held(&self) {
+        let _guard = &self.index;
+    }
+
     /// Close every session `fingerprint` holds. Returns how many.
     pub fn close(&mut self, fingerprint: &[u8; 32]) -> usize {
         let Some(open) = self.index.remove(fingerprint) else {
@@ -181,32 +201,40 @@ impl Sessions {
         self.index.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Register a session for `fingerprint` if `admitted` still says yes
-    /// and the key holds fewer than [`SESSIONS_PER_CLIENT`], both asked
-    /// under the index's lock.
-    pub fn register(
+    /// Register a session for `fingerprint` when `admit` says
+    /// [`Admit::Take`], and the key holds fewer than
+    /// [`SESSIONS_PER_CLIENT`]. Both are asked under the index's lock.
+    /// The value `Take` carries is returned with the session, and dropped
+    /// when the key is at its cap, still under the lock.
+    pub(crate) fn register<T, E>(
         self: &Arc<Self>,
         fingerprint: [u8; 32],
-        admitted: impl FnOnce() -> bool,
-    ) -> Registration {
+        admit: impl FnOnce() -> Admit<T, E>,
+    ) -> Registration<T, E> {
         let mut index = self.lock();
-        if !admitted() {
-            return Registration::NotAdmitted;
-        }
+        let taken = match admit() {
+            Admit::Take(taken) => taken,
+            Admit::Refuse => return Registration::NotAdmitted,
+            Admit::Unread(error) => return Registration::Unread(error),
+        };
         let open = index.entry(fingerprint).or_default();
         if open.len() >= SESSIONS_PER_CLIENT {
+            drop(taken);
             return Registration::AtCap;
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (close, closed) = watch::channel(false);
         open.push((id, close));
         drop(index);
-        Registration::Registered(Session {
-            sessions: Arc::clone(self),
-            fingerprint,
-            id,
-            closed,
-        })
+        Registration::Registered(
+            Session {
+                sessions: Arc::clone(self),
+                fingerprint,
+                id,
+                closed,
+            },
+            taken,
+        )
     }
 
     /// Change an enrollment under the index's lock: `change` writes the store
@@ -227,12 +255,17 @@ impl Sessions {
 mod tests {
     use super::*;
 
-    fn registered(registration: Registration) -> Session {
+    fn registered(registration: Registration<(), ()>) -> Session {
         match registration {
-            Registration::Registered(session) => session,
+            Registration::Registered(session, ()) => session,
             Registration::NotAdmitted => panic!("not admitted"),
             Registration::AtCap => panic!("at the cap"),
+            Registration::Unread(()) => panic!("unread"),
         }
+    }
+
+    fn take() -> Admit<(), ()> {
+        Admit::Take(())
     }
 
     /// **A session's own drop is not its close**: `Counted` gives up its
@@ -243,7 +276,7 @@ mod tests {
     #[tokio::test]
     async fn a_sessions_own_drop_is_not_its_close() {
         let sessions = Arc::new(Sessions::default());
-        let dropped = registered(sessions.register([8; 32], || true));
+        let dropped = registered(sessions.register([8; 32], take));
         let mut closing = dropped.closing();
         drop(dropped);
         assert!(
@@ -252,7 +285,7 @@ mod tests {
                 .is_err(),
             "the session's own drop read as a close"
         );
-        let removed = registered(sessions.register([8; 32], || true));
+        let removed = registered(sessions.register([8; 32], take));
         let mut closing = removed.closing();
         assert_eq!(sessions.change(|c| c.close(&[8; 32])), 1);
         drop(removed);
@@ -267,9 +300,9 @@ mod tests {
     #[tokio::test]
     async fn closing_a_fingerprint_closes_its_sessions_only() {
         let sessions = Arc::new(Sessions::default());
-        let mut a1 = registered(sessions.register([1; 32], || true));
-        let mut a2 = registered(sessions.register([1; 32], || true));
-        let b = registered(sessions.register([2; 32], || true));
+        let mut a1 = registered(sessions.register([1; 32], take));
+        let mut a2 = registered(sessions.register([1; 32], take));
+        let b = registered(sessions.register([2; 32], take));
         assert_eq!(sessions.change(|c| c.close(&[1; 32])), 2);
         tokio::time::timeout(std::time::Duration::from_secs(1), a1.closed())
             .await
@@ -332,7 +365,7 @@ mod tests {
     fn observed(sessions: &Arc<Sessions>) -> (Counted<Observed>, [Seen; 2]) {
         let fingerprint = [6; 32];
         let at = [Arc::default(), Arc::default()];
-        let session = registered(sessions.register(fingerprint, || true));
+        let session = registered(sessions.register(fingerprint, take));
         let io = Observed {
             sessions: Arc::clone(sessions),
             fingerprint,
@@ -375,7 +408,7 @@ mod tests {
     fn a_session_no_longer_admitted_is_not_registered() {
         let sessions = Arc::new(Sessions::default());
         assert!(matches!(
-            sessions.register([3; 32], || false),
+            sessions.register([3; 32], || Admit::<(), ()>::Refuse),
             Registration::NotAdmitted
         ));
         assert_eq!(sessions.open(&[3; 32]), 0);
@@ -388,18 +421,64 @@ mod tests {
     fn a_key_past_its_cap_is_refused_and_a_closed_session_frees_a_place() {
         let sessions = Arc::new(Sessions::default());
         let mut held: Vec<Session> = (0..SESSIONS_PER_CLIENT)
-            .map(|_| registered(sessions.register([4; 32], || true)))
+            .map(|_| registered(sessions.register([4; 32], take)))
             .collect();
         assert!(matches!(
-            sessions.register([4; 32], || true),
+            sessions.register([4; 32], take),
             Registration::AtCap
         ));
         assert_eq!(sessions.open(&[4; 32]), SESSIONS_PER_CLIENT);
-        let other = registered(sessions.register([5; 32], || true));
+        let other = registered(sessions.register([5; 32], take));
         held.pop();
-        let again = registered(sessions.register([4; 32], || true));
+        let again = registered(sessions.register([4; 32], take));
         assert_eq!(sessions.open(&[4; 32]), SESSIONS_PER_CLIENT);
         drop((held, other, again));
         assert_eq!(sessions.open(&[4; 32]), 0);
+    }
+
+    /// The value taken under the lock is the registration's, and at the cap
+    /// it is dropped before the refusal is returned. A fault registers
+    /// nothing. Red edit: return `AtCap` without dropping `taken`, and the
+    /// count stays zero; register on `Unread`, and the index names the key.
+    #[test]
+    fn the_value_taken_under_the_lock_is_the_registrations_and_drops_at_the_cap() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Token(Arc<AtomicUsize>);
+        impl Drop for Token {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let sessions = Arc::new(Sessions::default());
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let Registration::Registered(_, token) = sessions.register([9; 32], {
+            let dropped = Arc::clone(&dropped);
+            move || Admit::<_, ()>::Take(Token(Arc::clone(&dropped)))
+        }) else {
+            panic!("registered");
+        };
+        assert_eq!(dropped.load(Ordering::SeqCst), 0, "held with the session");
+        drop(token);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+
+        let held: Vec<Session> = (0..SESSIONS_PER_CLIENT)
+            .map(|_| registered(sessions.register([4; 32], take)))
+            .collect();
+        let at_cap = Arc::new(AtomicUsize::new(0));
+        let outcome = sessions.register([4; 32], {
+            let at_cap = Arc::clone(&at_cap);
+            move || Admit::<_, ()>::Take(Token(at_cap))
+        });
+        assert!(matches!(outcome, Registration::AtCap));
+        assert_eq!(at_cap.load(Ordering::SeqCst), 1, "dropped at the cap");
+        assert_eq!(sessions.open(&[4; 32]), SESSIONS_PER_CLIENT);
+        drop(held);
+
+        assert!(matches!(
+            sessions.register([3; 32], || Admit::<(), &str>::Unread("down")),
+            Registration::Unread("down")
+        ));
+        assert_eq!(sessions.open(&[3; 32]), 0);
     }
 }

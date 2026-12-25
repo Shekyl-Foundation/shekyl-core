@@ -231,36 +231,27 @@ async fn connection<S, H>(
     // Registered under the index's lock, admitted again there: a removal
     // or a lowered ceiling since message 4 is seen, and the session closed
     // as it would have been (§5). A raised ceiling keeps it: the grant it
-    // holds still lies within.
-    // What the host takes with the registration is taken under the same
-    // lock, so a key being removed never gets one after it gave its up.
-    let mut place = None;
-    let registered = match server.sessions.register(fingerprint, || {
-        let still = server
-            .admitted(&fingerprint)
-            .ok()
-            .flatten()
-            .is_some_and(|now| admitted.still(now));
-        if still {
-            place = Some(host.place(&fingerprint, admitted));
-        }
-        still
-    }) {
-        Registration::Registered(registered) => registered,
-        Registration::NotAdmitted => return,
-        Registration::AtCap => {
-            tracing::info!(
-                target: "global",
-                "refused client {} from {}: it already holds {SESSIONS_PER_CLIENT} sessions",
-                hex::encode(fingerprint),
-                peer.label
-            );
-            refuse_at_cap(&*host, io, session, first).await;
-            return;
-        }
-    };
-    // Taken by the admission the registration ran.
-    let Some(place) = place else { return };
+    // holds still lies within. The value the host takes comes back with
+    // the session, and is dropped under the lock when the key is at its cap.
+    let (registered, place) =
+        match server.register(fingerprint, admitted, || host.place(&fingerprint, admitted)) {
+            Registration::Registered(registered, place) => (registered, place),
+            Registration::NotAdmitted => return,
+            Registration::AtCap => {
+                tracing::info!(
+                    target: "global",
+                    "refused client {} from {}: it already holds {SESSIONS_PER_CLIENT} sessions",
+                    hex::encode(fingerprint),
+                    peer.label
+                );
+                refuse_at_cap(&*host, io, session, first).await;
+                return;
+            }
+            Registration::Unread(error) => {
+                tracing::error!(target: "global", "the RPC channel's enrolled set: {error}");
+                return;
+            }
+        };
     // The transport holds the session's place from here, and gives it up
     // before it is closed (`Counted`): at the record stream's shutdown, at
     // its drop, and when the first record is refused below.
@@ -315,6 +306,19 @@ async fn refuse_at_cap<S, H>(
 
 /// A handshake the client did not finish in time, and what the server was
 /// waiting for.
+/// An authenticated request this server's grants do not read. The client
+/// is known, so the line names it, and a repeat from that client is counted.
+fn note_unreadable<H: Host>(server: &Server<H::Grants>, peer: &Peer, client: &str) {
+    if let Some(said) = server.repeats.say(Kind::Unreadable, client, Instant::now()) {
+        tracing::info!(
+            target: "global",
+            "client {client} from {} authenticated, and its request is not a grant {} reads{said}",
+            peer.label,
+            H::NAME,
+        );
+    }
+}
+
 fn note_out_of_time<H: Host>(server: &Server<H::Grants>, peer: &Peer, awaited: Awaited) {
     let kind = Kind::OutOfTime(awaited);
     if let Some(said) = server.repeats.say(kind, &peer.source, Instant::now()) {
@@ -463,7 +467,10 @@ where
         );
         return None;
     };
-    let request = H::Grants::from_payload(&session.request)?;
+    let Some(request) = H::Grants::from_payload(&session.request) else {
+        note_unreadable::<H>(server, peer, &hex::encode(claim));
+        return None;
+    };
     let ceiling = admitted.ceiling();
     if !request.within(ceiling) {
         let client = hex::encode(claim);

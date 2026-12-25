@@ -30,6 +30,8 @@
 
 pub mod files;
 pub mod listener;
+
+pub use files::Program;
 mod repeats;
 pub mod sessions;
 pub mod store;
@@ -45,7 +47,7 @@ use shekyl_rpc_stream::RecordStream;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
-use sessions::{Closing, Counted, Sessions};
+use sessions::{Admit, Closing, Counted, Registration, Sessions};
 use store::{Store, StoreError};
 
 /// A host's vocabulary of grants: a set of them, as the handshake carries
@@ -158,13 +160,14 @@ pub struct Server<G> {
     key: StaticKeypair,
     /// The network the handshake's prologue binds.
     pub network_id: NetworkId,
-    /// The enrolled set. A host changes an enrollment only inside
-    /// [`Sessions::change`] on [`Self::sessions`], so that a session
-    /// registering at the same moment sees the change or is seen by it;
-    /// the console key's cell is written before the server serves.
+    /// The enrolled set. [`Store::put`] and [`Store::remove`] take the
+    /// guard from [`Sessions::change`] on [`Self::sessions`], so a session
+    /// registering at the same moment sees the write or is seen by it.
+    /// [`Store::remove`] closes that fingerprint's sessions. The console
+    /// key's cell is written before the server serves.
     pub store: Store<G>,
-    /// The live sessions, by fingerprint. Every change to the enrolled set
-    /// is made under this index's lock ([`Sessions::change`]).
+    /// The live sessions, by fingerprint. An enrollment write holds this
+    /// index's lock ([`Sessions::change`]).
     pub sessions: std::sync::Arc<Sessions>,
     /// The one budget every listener's message 1 is paid from.
     pub budget: HandshakeBudget,
@@ -212,6 +215,25 @@ impl<G: Grants> Server<G> {
             .store
             .get(fingerprint)?
             .map(|enrollment| Admitted::Client(enrollment.ceiling)))
+    }
+
+    /// Register a session for `fingerprint` when it is still admitted as
+    /// `then`. `place` runs under the index's lock only in that case,
+    /// before the cap is read, and its value comes back with the session.
+    /// At the cap the value is dropped and nothing is registered. A store
+    /// fault is [`Registration::Unread`], and nothing is registered.
+    pub fn register<T>(
+        &self,
+        fingerprint: [u8; 32],
+        then: Admitted<G>,
+        place: impl FnOnce() -> T,
+    ) -> Registration<T, StoreError> {
+        self.sessions
+            .register(fingerprint, || match self.admitted(&fingerprint) {
+                Ok(Some(now)) if then.still(now) => Admit::Take(place()),
+                Ok(_) => Admit::Refuse,
+                Err(error) => Admit::Unread(error),
+            })
     }
 }
 

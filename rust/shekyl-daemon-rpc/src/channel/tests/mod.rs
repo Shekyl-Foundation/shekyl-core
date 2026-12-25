@@ -684,9 +684,12 @@ fn tx_submit_post(body: &str) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_console_key_is_the_host_and_never_an_enrollment() {
     let served = Served::start(true).await;
-    let console = files::read_key(&served.data_dir.join(files::CONSOLE_KEY_FILE))
-        .expect("readable")
-        .expect("a service has a console key");
+    let console = files::read_key(
+        &served.data_dir.join(files::CONSOLE_KEY_FILE),
+        files::Program::DAEMON,
+    )
+    .expect("readable")
+    .expect("a service has a console key");
     let fingerprint = *console.public().fingerprint().as_bytes();
     let mut session = connect(&served, &console, GrantSet::ALL)
         .await
@@ -754,9 +757,12 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
         stopped,
     ));
 
-    let console = files::read_key(&served.data_dir.join(files::CONSOLE_KEY_FILE))
-        .expect("readable")
-        .expect("a service has a console key");
+    let console = files::read_key(
+        &served.data_dir.join(files::CONSOLE_KEY_FILE),
+        files::Program::DAEMON,
+    )
+    .expect("readable")
+    .expect("a service has a console key");
     let io = tokio::net::UnixStream::connect(&place).await.expect("dial");
     let (stream, ceiling) = open_over(io, &served.bundle(), &console, GrantSet::ALL)
         .await
@@ -927,17 +933,19 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
         channel
             .client_add(HOST, Enroller::Host, client_fp, &[CeilingWord::View])
             .unwrap();
-        files::read_key(&path).unwrap().expect("the console key")
+        files::read_key(&path, files::Program::DAEMON)
+            .unwrap()
+            .expect("the console key")
     };
 
     let written = super::reset_console_key(dir.path()).expect("reset, offline");
     assert_eq!(written, path);
-    let new = files::read_key(&path)
+    let new = files::read_key(&path, files::Program::DAEMON)
         .unwrap()
         .expect("the new console key");
     assert_ne!(new.public().fingerprint(), old.public().fingerprint());
     {
-        let store = super::Store::open(dir.path()).unwrap();
+        let store = super::Store::open(dir.path(), files::Program::DAEMON).unwrap();
         assert!(
             store.take_console_reset().unwrap().is_some(),
             "the note is left"
@@ -1010,7 +1018,7 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
     std::fs::remove_file(&store).unwrap();
     std::fs::remove_file(&console).unwrap();
     let channel = Channel::open(&setup).expect("both deleted");
-    let key = files::read_console_key(&console)
+    let key = files::read_console_key(&console, files::Program::DAEMON)
         .unwrap()
         .expect("a new console key");
     assert_eq!(

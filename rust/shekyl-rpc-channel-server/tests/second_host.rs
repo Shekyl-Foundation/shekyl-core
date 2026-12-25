@@ -10,7 +10,7 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
 use shekyl_rpc_channel::handshake::{
@@ -19,7 +19,7 @@ use shekyl_rpc_channel::handshake::{
 use shekyl_rpc_channel::NetworkId;
 use shekyl_rpc_channel_server::listener::{serve, Accept, Leg};
 use shekyl_rpc_channel_server::store::{Enroller, Enrollment, Store};
-use shekyl_rpc_channel_server::{Admitted, Grants, Host, Opened, Server};
+use shekyl_rpc_channel_server::{Admitted, Grants, Host, Opened, Program, Server};
 use shekyl_rpc_stream::RecordStream;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -175,7 +175,7 @@ struct Served {
 
 async fn served() -> Served {
     let dir = tempfile::tempdir().expect("a directory");
-    let store = Store::open(dir.path()).expect("the store opens");
+    let store = Store::open(dir.path(), Program::new("echo")).expect("the store opens");
     let key = StaticKeypair::generate().expect("a key");
     let host = Arc::new(Echo {
         server: Server::new(key, NETWORK, store),
@@ -204,18 +204,22 @@ async fn served() -> Served {
 
 impl Served {
     fn enroll(&self, client: &StaticKeypair, ceiling: Three) {
-        self.host
-            .server
-            .store
-            .put(
-                client.public().fingerprint().as_bytes(),
-                Enrollment {
-                    ceiling,
-                    enrolled_at: 0,
-                    by: Enroller::Host,
-                },
-            )
-            .expect("enrolled");
+        let server = &self.host.server;
+        let fingerprint = *client.public().fingerprint().as_bytes();
+        server.sessions.change(|held| {
+            server
+                .store
+                .put(
+                    held,
+                    &fingerprint,
+                    Enrollment {
+                        ceiling,
+                        enrolled_at: 0,
+                        by: Enroller::Host,
+                    },
+                )
+                .expect("enrolled");
+        });
     }
 }
 
@@ -287,13 +291,60 @@ async fn a_second_vocabulary_is_admitted_clamped_and_served() {
     assert_eq!(served.host.served.load(Ordering::SeqCst), 2);
 }
 
+/// Lines the listener writes under `global`, on this thread.
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<String>>>);
+
+impl Lines {
+    fn contains(&self, part: &str) -> bool {
+        self.0
+            .lock()
+            .expect("the lines")
+            .iter()
+            .any(|line| line.contains(part))
+    }
+}
+
+struct Message<'a>(&'a mut String);
+
+impl tracing::field::Visit for Message<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            *self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for Lines {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::Id {
+        tracing::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _span: &tracing::Id, _follows: &tracing::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        if event.metadata().target() == "global" {
+            let mut line = String::new();
+            event.record(&mut Message(&mut line));
+            self.0.lock().expect("the lines").push(line);
+        }
+    }
+    fn enter(&self, _span: &tracing::Id) {}
+    fn exit(&self, _span: &tracing::Id) {}
+}
+
 /// **A key that is not enrolled gets no message 4**, and one enrolled in
 /// the store is not admitted by a payload of another vocabulary: the
-/// daemon's request is not read as this host's. Red edit: accept any
-/// version byte in `Three::from_payload`, and the daemon's grant is served
-/// as this vocabulary's bits.
-#[tokio::test]
+/// daemon's request is not read as this host's, and the log names that
+/// client. Red edit: accept any version byte in `Three::from_payload`,
+/// and the daemon's grant is served; drop the line in `note_unreadable`,
+/// and this test finds none.
+#[tokio::test(flavor = "current_thread")]
 async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
+    let lines = Lines::default();
+    let _captured = tracing::subscriber::set_default(lines.clone());
     let served = served().await;
     let stranger = StaticKeypair::generate().expect("a key");
     assert!(open(&served, &stranger, &Three::ALL.to_payload())
@@ -312,6 +363,13 @@ async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
     assert_eq!(ask(&mut stream).await, None);
     assert_eq!(served.host.served.load(Ordering::SeqCst), 0);
     assert_eq!(served.host.places.load(Ordering::SeqCst), 0);
+    let fingerprint = hex::encode(client.public().fingerprint().as_bytes());
+    assert!(
+        lines.contains(&format!("client {fingerprint} from 127.0.0.1:"))
+            && lines.contains("not a grant the echo reads"),
+        "{:?}",
+        lines.0.lock().expect("the lines")
+    );
 }
 
 /// **A removal under the index's lock closes the key's sessions**, with
@@ -330,10 +388,13 @@ async fn a_removed_key_is_closed() {
     let fingerprint = *client.public().fingerprint().as_bytes();
     let server = &served.host.server;
     let closed = server.sessions.change(|changing| {
-        server.store.remove(&fingerprint).expect("removed");
-        changing.close(&fingerprint)
+        server
+            .store
+            .remove(changing, &fingerprint)
+            .expect("removed")
     });
-    assert_eq!(closed, 1);
+    assert!(closed.enrollment);
+    assert_eq!(closed.sessions, 1);
     assert_eq!(ask(&mut stream).await, None);
     assert!(open(&served, &client, &READ.to_payload()).await.is_none());
 }

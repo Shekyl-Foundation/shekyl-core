@@ -162,12 +162,12 @@ impl Channel {
     pub fn open(setup: &ChannelSetup) -> Result<Arc<Self>, StartFault> {
         let dir = &setup.data_dir;
         let key_path = dir.join(files::KEY_FILE);
-        let key = match files::read_created_key(&key_path)? {
+        let key = match files::read_created_key(&key_path, files::Program::DAEMON)? {
             Some(key) => key,
             None => {
                 let key = StaticKeypair::generate()
                     .map_err(|e| format!("the RPC channel's key could not be made: {e}"))?;
-                files::create_private(&key_path, &key.to_key_file())?;
+                files::create_private(&key_path, &key.to_key_file(), files::Program::DAEMON)?;
                 tracing::info!(
                     target: "global",
                     "the RPC channel's key was made at {}",
@@ -179,9 +179,9 @@ impl Channel {
         let bundle_path = dir.join(files::BUNDLE_FILE);
         let replaced =
             shekyl_os_account::private_file::replace_console(&bundle_path, &bundle(&key))
-                .map_err(files::FileRefused::from)?;
-        files::note_replaced(&bundle_path, &replaced);
-        let store = Store::open(dir).map_err(|e| e.to_string())?;
+                .map_err(|error| files::FileRefused::from_private(error, files::Program::DAEMON))?;
+        files::note_replaced(&bundle_path, &replaced, files::Program::DAEMON);
+        let store = Store::open(dir, files::Program::DAEMON).map_err(|e| e.to_string())?;
         // The console key's file and its cell are one change. A start
         // finishes a commit the last process did not rename, and only then
         // makes a key when the service has none (§5).
@@ -268,7 +268,7 @@ impl Channel {
     ) -> Result<(), RpcError> {
         let ceiling = within_caller(caller, CeilingWord::expand(ceiling))?;
         self.not_console(&fingerprint)?;
-        self.server.sessions.change(|_| {
+        self.server.sessions.change(|changing| {
             if self
                 .server
                 .store
@@ -285,6 +285,7 @@ impl Channel {
             self.server
                 .store
                 .put(
+                    changing,
                     &fingerprint,
                     Enrollment {
                         ceiling,
@@ -319,7 +320,7 @@ impl Channel {
             within_caller(caller, held.ceiling)?;
             self.server
                 .store
-                .put(&fingerprint, Enrollment { ceiling, ..held })
+                .put(changing, &fingerprint, Enrollment { ceiling, ..held })
                 .map_err(store_fault)?;
             if !held.ceiling.within(ceiling) {
                 changing.close(&fingerprint);
@@ -345,9 +346,8 @@ impl Channel {
             within_caller(caller, held.ceiling)?;
             self.server
                 .store
-                .remove(&fingerprint)
+                .remove(changing, &fingerprint)
                 .map_err(store_fault)?;
-            changing.close(&fingerprint);
             crate::submit::forget_client(&fingerprint);
             Ok(())
         })
@@ -391,7 +391,7 @@ pub fn unpadded_submission() -> RpcError {
 ///
 /// The refusal, in the operator's words ([`StartFault::Refused`]).
 pub fn check_store(data_dir: &Path) -> Result<(), StartFault> {
-    Store::check(data_dir).map_err(|e| StartFault::Refused(e.to_string()))
+    Store::check(data_dir, files::Program::DAEMON).map_err(|e| StartFault::Refused(e.to_string()))
 }
 
 /// Replace a service's console key. The new private half, the fingerprint
@@ -405,7 +405,7 @@ pub fn check_store(data_dir: &Path) -> Result<(), StartFault> {
 /// [`StartFault::HeldOpen`] when another program held the journal open past
 /// the wait; otherwise the refusal, in the operator's words.
 pub fn reset_console_key(data_dir: &Path) -> Result<PathBuf, StartFault> {
-    let store = Store::open(data_dir).map_err(|e| e.to_string())?;
+    let store = Store::open(data_dir, files::Program::DAEMON).map_err(|e| e.to_string())?;
     Ok(console::install(data_dir, &store, Some(now()))?)
 }
 

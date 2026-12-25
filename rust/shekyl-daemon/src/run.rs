@@ -277,6 +277,7 @@ pub(crate) fn sequence(
         shekyl_rpc_channel_server::files::warn_unconfirmed(
             &lock.data_dir().join(marker::MARKER_FILE),
             why,
+            shekyl_rpc_channel_server::Program::DAEMON,
         );
     }
 

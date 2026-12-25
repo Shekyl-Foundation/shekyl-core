@@ -353,7 +353,7 @@ finding was read at the ground. Paths under `engine/` are in
   (`rust/shekyl-rpc-channel/src/handshake.rs:524`), the key file, the
   client side, and from `shekyl-rpc-channel-server` the listener
   (`rust/shekyl-rpc-channel-server/src/listener.rs:129`), the enrolment
-  store (`rust/shekyl-rpc-channel-server/src/store.rs:34`) and the
+  store (`rust/shekyl-rpc-channel-server/src/store.rs:36`) and the
   session index (slice 3, §8). That server takes its grants from the
   program that hosts it and hands it each session's record stream. The
   daemon's grants are its twelve

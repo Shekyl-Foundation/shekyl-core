@@ -28,6 +28,8 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shekyl_os_account::private_file;
 use shekyl_store_image::new_store_bytes;
 
+use crate::files::Program;
+use crate::sessions::Changing;
 use crate::Grants;
 
 /// The store's file in the data directory.
@@ -126,8 +128,9 @@ pub enum StoreError {
     /// The store's file is exposed, or could not be created or read.
     File(crate::files::FileRefused),
     /// The file at this path is not a store redb reads, and why: it is
-    /// damaged, empty, or not a store.
-    NotAStore(PathBuf, String),
+    /// damaged, empty, or not a store. The program is who the line says
+    /// makes a new store.
+    NotAStore(PathBuf, String, Program),
     /// redb refused.
     Db(String),
     /// A record this build does not read.
@@ -138,13 +141,14 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::File(e) => write!(f, "the enrollment store: {e}"),
-            Self::NotAStore(path, why) => write!(
+            Self::NotAStore(path, why, program) => write!(
                 f,
                 "the enrollment store at {} cannot be read ({why}); it was left as it is. To \
                  start without it, delete that file, and also {} if there is one (its record was in \
-                 the store): the daemon makes new ones, and each client must be enrolled again",
+                 the store): the {noun} makes new ones, and each client must be enrolled again",
                 path.display(),
-                path.with_file_name(crate::files::CONSOLE_KEY_FILE).display()
+                path.with_file_name(crate::files::CONSOLE_KEY_FILE).display(),
+                noun = program.noun(),
             ),
             Self::Db(e) => write!(f, "the enrollment store: {e}"),
             Self::Corrupt => {
@@ -167,7 +171,7 @@ impl From<redb::Error> for StoreError {
 /// first is the writable open's to repair. Anything else redb will not open
 /// is refused, an empty file included, and so is a file holding either
 /// table under another type.
-fn judge_file(path: &Path) -> Result<(), StoreError> {
+fn judge_file(path: &Path, program: Program) -> Result<(), StoreError> {
     match redb::Builder::new().open_read_only(path) {
         Ok(read_only) => {
             let txn = read_only.begin_read().map_err(db_err)?;
@@ -175,9 +179,9 @@ fn judge_file(path: &Path) -> Result<(), StoreError> {
             table_fits(txn.open_table(SINGLES).map(drop))
         }
         Err(redb::DatabaseError::RepairAborted) => Ok(()),
-        Err(redb::DatabaseError::Storage(why)) if is_not_a_store(&why) => {
-            Err(StoreError::NotAStore(path.to_path_buf(), why.to_string()))
-        }
+        Err(redb::DatabaseError::Storage(why)) if is_not_a_store(&why) => Err(
+            StoreError::NotAStore(path.to_path_buf(), why.to_string(), program),
+        ),
         Err(refused) => Err(db_err(refused)),
     }
 }
@@ -213,6 +217,15 @@ fn db_err(e: impl std::fmt::Display) -> StoreError {
     StoreError::Db(e.to_string())
 }
 
+/// What [`Store::remove`] did under the session index's lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removal {
+    /// The enrollment record was present, and is gone.
+    pub enrollment: bool,
+    /// Live sessions of that fingerprint, closed with the record.
+    pub sessions: usize,
+}
+
 /// The enrolled set.
 pub struct Store<G> {
     db: Database,
@@ -230,15 +243,19 @@ impl<G: Grants> Store<G> {
     /// [`StoreError::NotAStore`] when the file there is not a store, an
     /// empty file included, which is left as it is; [`StoreError::Db`] when
     /// redb cannot open it.
-    pub fn open(data_dir: &Path) -> Result<Self, StoreError> {
+    pub fn open(data_dir: &Path, program: Program) -> Result<Self, StoreError> {
         let path = data_dir.join(STORE_FILE);
-        if private_file::created_file(&path).map_err(|e| StoreError::File(e.into()))? {
-            private_file::check_private(&path).map_err(|e| StoreError::File(e.into()))?;
+        if private_file::created_file(&path)
+            .map_err(|e| StoreError::File(crate::files::FileRefused::from_commit(e, program)))?
+        {
+            private_file::check_private(&path).map_err(|e| {
+                StoreError::File(crate::files::FileRefused::from_private(e, program))
+            })?;
         } else {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
-            crate::files::create_private(&path, &bytes).map_err(StoreError::File)?;
+            crate::files::create_private(&path, &bytes, program).map_err(StoreError::File)?;
         }
-        judge_file(&path)?;
+        judge_file(&path, program)?;
         let db = Database::open(&path).map_err(db_err)?;
         make_tables(&db)?;
         Ok(Self {
@@ -261,10 +278,10 @@ impl<G: Grants> Store<G> {
     /// [`StoreError::File`] when the file is exposed, or cannot be read or
     /// written; [`StoreError::NotAStore`] or [`StoreError::Db`] when redb
     /// refuses it.
-    pub fn check(data_dir: &Path) -> Result<(), StoreError> {
+    pub fn check(data_dir: &Path, program: Program) -> Result<(), StoreError> {
         let path = data_dir.join(STORE_FILE);
-        if crate::files::existing_private_store(&path).map_err(StoreError::File)? {
-            judge_file(&path)?;
+        if crate::files::existing_private_store(&path, program).map_err(StoreError::File)? {
+            judge_file(&path, program)?;
             std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -305,12 +322,21 @@ impl<G: Grants> Store<G> {
         Ok(out)
     }
 
-    /// Write `enrollment` for `fingerprint`, replacing any.
+    /// Write `enrollment` for `fingerprint`, replacing any. `held` is the
+    /// session index's lock: a session registering at the same moment sees
+    /// this write or is seen by it. The console key's cell is
+    /// [`Self::commit_console`], which runs before the server serves.
     ///
     /// # Errors
     ///
     /// [`StoreError`].
-    pub fn put(&self, fingerprint: &[u8; 32], enrollment: Enrollment<G>) -> Result<(), StoreError> {
+    pub fn put(
+        &self,
+        held: &Changing<'_>,
+        fingerprint: &[u8; 32],
+        enrollment: Enrollment<G>,
+    ) -> Result<(), StoreError> {
+        held.held();
         let txn = self.db.begin_write().map_err(db_err)?;
         {
             let mut table = txn.open_table(ENROLLMENTS).map_err(db_err)?;
@@ -321,20 +347,30 @@ impl<G: Grants> Store<G> {
         txn.commit().map_err(db_err)
     }
 
-    /// Remove `fingerprint`'s enrollment; whether there was one.
+    /// Remove `fingerprint`'s enrollment and close every session it holds.
+    /// Both happen under `held`, and the sessions close only after the
+    /// record's removal has committed.
     ///
     /// # Errors
     ///
-    /// [`StoreError`].
-    pub fn remove(&self, fingerprint: &[u8; 32]) -> Result<bool, StoreError> {
+    /// [`StoreError`]. The sessions stay open when the commit fails.
+    pub fn remove(
+        &self,
+        held: &mut Changing<'_>,
+        fingerprint: &[u8; 32],
+    ) -> Result<Removal, StoreError> {
         let txn = self.db.begin_write().map_err(db_err)?;
-        let removed = {
+        let enrollment = {
             let mut table = txn.open_table(ENROLLMENTS).map_err(db_err)?;
             let removed = table.remove(fingerprint).map_err(db_err)?.is_some();
             removed
         };
         txn.commit().map_err(db_err)?;
-        Ok(removed)
+        let sessions = held.close(fingerprint);
+        Ok(Removal {
+            enrollment,
+            sessions,
+        })
     }
 
     /// The console key's fingerprint, when this server has one.
@@ -420,6 +456,25 @@ mod tests {
     type Store = super::Store<GrantSet>;
     type Enrollment = super::Enrollment<GrantSet>;
 
+    const PROGRAM: Program = Program::DAEMON;
+
+    fn opened(dir: &Path) -> Result<Store, StoreError> {
+        Store::open(dir, PROGRAM)
+    }
+
+    fn checked(dir: &Path) -> Result<(), StoreError> {
+        Store::check(dir, PROGRAM)
+    }
+
+    fn written(store: &Store, fingerprint: &[u8; 32], enrollment: Enrollment) {
+        crate::sessions::Sessions::default()
+            .change(|held| store.put(held, fingerprint, enrollment).unwrap());
+    }
+
+    fn revoked(store: &Store, fingerprint: &[u8; 32]) -> Removal {
+        crate::sessions::Sessions::default().change(|held| store.remove(held, fingerprint).unwrap())
+    }
+
     /// The store is the account's alone, as a key file is: created
     /// owner-only, and refused when another account can read it. Red edit:
     /// drop the check in `Store::open`, and the exposed store opens.
@@ -429,13 +484,13 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(STORE_FILE);
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(
-            Store::open(dir.path()),
+            opened(dir.path()),
             Err(StoreError::File(crate::files::FileRefused::Exposed(..)))
         ));
     }
@@ -460,8 +515,8 @@ mod tests {
             std::fs::read(&path).unwrap(),
             std::fs::metadata(&path).unwrap().modified().unwrap(),
         );
-        assert!(matches!(Store::check(dir.path()), Err(StoreError::Db(_))));
-        assert!(matches!(Store::open(dir.path()), Err(StoreError::Db(_))));
+        assert!(matches!(checked(dir.path()), Err(StoreError::Db(_))));
+        assert!(matches!(opened(dir.path()), Err(StoreError::Db(_))));
         let after = (
             std::fs::read(&path).unwrap(),
             std::fs::metadata(&path).unwrap().modified().unwrap(),
@@ -478,14 +533,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(STORE_FILE);
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
         let before = (
             std::fs::read(&path).unwrap(),
             std::fs::metadata(&path).unwrap().modified().unwrap(),
         );
         let writable = std::fs::OpenOptions::new().write(true).open(&path).is_ok();
-        let checked = Store::check(dir.path());
+        let checked = checked(dir.path());
         assert_eq!(checked.is_ok(), writable, "{checked:?}");
         assert_eq!(
             (
@@ -495,7 +550,7 @@ mod tests {
             before,
             "the check wrote the store"
         );
-        assert_eq!(Store::open(dir.path()).is_ok(), writable);
+        assert_eq!(opened(dir.path()).is_ok(), writable);
     }
 
     /// The read-only check writes nothing, whatever it finds: an absent
@@ -512,20 +567,20 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(STORE_FILE);
-        Store::check(dir.path()).expect("an absent store passes");
+        checked(dir.path()).expect("an absent store passes");
         assert!(!path.exists(), "the check created the store");
 
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
         let before = snapshot(&path);
-        Store::check(dir.path()).expect("an opened store passes");
+        checked(dir.path()).expect("an opened store passes");
         assert_eq!(snapshot(&path), before, "the check wrote the store");
 
         std::fs::write(&path, b"these bytes were never a redb database").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let before = snapshot(&path);
-        let checked = Store::check(dir.path()).expect_err("a foreign file is refused");
+        let checked = checked(dir.path()).expect_err("a foreign file is refused");
         assert_eq!(snapshot(&path), before, "the check wrote a foreign file");
-        let Err(opened) = Store::open(dir.path()) else {
+        let Err(opened) = opened(dir.path()) else {
             panic!("the open accepted a file the check refused");
         };
         assert_eq!(
@@ -582,12 +637,12 @@ mod tests {
         for (what, leave) in left {
             let dir = tempfile::tempdir().unwrap();
             leave(dir.path());
-            Store::check(dir.path()).unwrap_or_else(|e| panic!("{what}: the check: {e}"));
-            let store = Store::open(dir.path()).unwrap_or_else(|e| panic!("{what}: {e}"));
+            checked(dir.path()).unwrap_or_else(|e| panic!("{what}: the check: {e}"));
+            let store = opened(dir.path()).unwrap_or_else(|e| panic!("{what}: {e}"));
             store.commit_console(&[3u8; 32], None).unwrap();
             drop(store);
             assert!(!staged(dir.path()).exists(), "{what}: a staged file stayed");
-            let store = Store::open(dir.path()).unwrap_or_else(|e| panic!("{what}, again: {e}"));
+            let store = opened(dir.path()).unwrap_or_else(|e| panic!("{what}, again: {e}"));
             assert_eq!(store.console().unwrap(), Some([3u8; 32]), "{what}");
         }
     }
@@ -603,17 +658,37 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(STORE_FILE);
             private_file::write_private(&path, bytes).unwrap();
-            let checked = Store::check(dir.path()).expect_err("the check");
-            let Err(opened) = Store::open(dir.path()) else {
+            let checked = checked(dir.path()).expect_err("the check");
+            let Err(opened) = opened(dir.path()) else {
                 panic!("the open took {} bytes that are no store", bytes.len());
             };
             assert!(
-                matches!(&opened, StoreError::NotAStore(named, _) if *named == path),
+                matches!(&opened, StoreError::NotAStore(named, _, _) if *named == path),
                 "{opened:?}"
             );
             assert_eq!(checked.to_string(), opened.to_string());
+            assert!(
+                opened.to_string().contains("the daemon makes new ones"),
+                "{opened}"
+            );
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+    }
+
+    /// The refusal names the program that serves, which is the daemon's word
+    /// only when that program is the daemon. Red edit: write "the daemon"
+    /// back into `StoreError::NotAStore`'s line.
+    #[test]
+    fn a_refusal_names_the_program_that_serves() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STORE_FILE);
+        private_file::write_private(&path, b"never a store").unwrap();
+        let Err(refused) = Store::open(dir.path(), Program::new("echo")) else {
+            panic!("a file that is not a store was opened");
+        };
+        let said = refused.to_string();
+        assert!(said.contains("the echo makes new ones"), "{said}");
+        assert!(!said.contains("daemon"), "{said}");
     }
 
     /// Windows: the store is created with the owner-only, no-read-up
@@ -622,10 +697,10 @@ mod tests {
     #[test]
     fn the_store_is_created_owner_only_and_labelled() {
         let dir = tempfile::tempdir().unwrap();
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
         shekyl_win_sec::rendezvous::check_owner_only_labelled(&dir.path().join(STORE_FILE))
             .expect("owner-only and labelled");
-        drop(Store::open(dir.path()).unwrap());
+        drop(opened(dir.path()).unwrap());
     }
 
     /// An enrollment is stored as its expanded grants and reads back whole,
@@ -642,16 +717,20 @@ mod tests {
             by: Enroller::Client([9u8; 32]),
         };
         {
-            let store = Store::open(dir.path()).unwrap();
-            store.put(&fp, enrollment).unwrap();
+            let store = opened(dir.path()).unwrap();
+            written(&store, &fp, enrollment);
             store.commit_console(&[1u8; 32], None).unwrap();
         }
-        let store = Store::open(dir.path()).unwrap();
+        let store = opened(dir.path()).unwrap();
         assert_eq!(store.get(&fp).unwrap(), Some(enrollment));
         assert_eq!(store.list().unwrap(), vec![(fp, enrollment)]);
         assert_eq!(store.console().unwrap(), Some([1u8; 32]));
-        assert!(store.remove(&fp).unwrap());
-        assert!(!store.remove(&fp).unwrap());
+        let gone = revoked(&store, &fp);
+        assert!(gone.enrollment);
+        assert_eq!(gone.sessions, 0);
+        let again = revoked(&store, &fp);
+        assert!(!again.enrollment);
+        assert_eq!(again.sessions, 0);
         assert!(store.list().unwrap().is_empty());
         assert_eq!(store.console().unwrap(), Some([1u8; 32]));
     }
