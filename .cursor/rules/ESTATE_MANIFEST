@@ -1,7 +1,7 @@
 # The estate files, canonical in shekyl-core, copied verbatim into
 # shekyl-gui-wallet and shekyl-prism. sha256 and path, one per line; a rule's
-# line ends with its repos list, and a repository that list leaves out need
-# not hold the file.
+# line ends with its repos list, and a repository that the list leaves out
+# need not hold the file.
 # Generated: scripts/ci/check_estate_manifest.py --write. Never edit by hand.
 c662ff1e236697956c8cc13f0867b30da5286a0da014c73b771b19369acdf159  .cursor/rules/00-mission.mdc  core,gui,prism
 c9b4fa7ea4f2139d58e7fb032cb5b506e07e347a48754c7a9275049fab5dc659  .cursor/rules/05-system-thinking.mdc  core,gui,prism
@@ -37,6 +37,6 @@ ad31eab97c6ff4330513f1dcd9cb2f441261a776e2558ca8c16472b5656872a0  .cursor/rules/
 c2e35fd942e19ab49aa3ab16d380449671620eebb86df5f66df929477b201d60  .cursor/rules/93-legacy-symbol-migration.mdc  core,gui,prism
 ae70246e3a49f4cc224e0c46342cd15d69de957c6c7b032144fc166183dd89e6  .cursor/rules/95-documentation-lifecycle.mdc  core,gui,prism
 52e32367e35dad7e9fa945c0929e3b7205f02621ffd51bf435fff5b5d088e362  .cursor/rules/vacated-numbers.tsv
-16f1da7b3cd8b619d70fdb48987f4df0ccfcd995f1cc005f1fb9fe9a5302b65f  scripts/ci/check_estate_manifest.py
+25a6a35048a7197e4c2dc030fcf70e9e1c0b8da0e0ccb936f21ef495216cac95  scripts/ci/check_estate_manifest.py
 4f8b15534d4464e3e5dcf6b91f725a8aefe2866a1dc1098912dee38fa53017db  scripts/ci/check_rule_scope.py
 a958f1f631c9394f762919f5394149e660abf1ef1ace6b38af4dea22f1f21d51  scripts/ci/check_vacated_rule_numbers.py

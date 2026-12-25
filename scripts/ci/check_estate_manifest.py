@@ -21,6 +21,11 @@ still be exact. A row with no list is required everywhere: the companions,
 and a rule with no `repos:` line. The consumer takes the list from
 shekyl-core's manifest and never from its own copy (ruled 2026-12-25).
 
+A second `repos:` key is refused. The scope gate's parser keeps the last
+duplicate, so recording the bracketed one would let a consumer omit a
+rule that governs it. The drift line compares the whole row: a list that
+disagrees with the file is named even when the digest matches.
+
 The compare is one path. It hashes the file list it is given and holds that
 list to the manifest. Membership is decided before the compare. What the
 compare prints is a `SetName`: the `--set` key, the noun in the sentence,
@@ -57,10 +62,7 @@ import argparse
 import hashlib
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass
 
 RULES = ".cursor/rules"
@@ -81,7 +83,11 @@ MIN_ESTATE_MANIFEST_ROWS = MIN_ESTATE_RULES + len(COMPANIONS)
 # How many digest characters a drift line shows. The compare is on the
 # full digest; the prefix is only so the line stays readable.
 SHOWN_DIGEST_CHARS = 12
-# A `repos:` line this script reads: one line, a bracketed list of names.
+# The scope line and the repos line both sit in this prefix. One read
+# serves both, so the two scans cannot disagree about where frontmatter ends.
+FRONTMATTER_BYTES = 4096
+# Every repos key, and the one shape this script can write as a manifest field.
+REPOS_KEY = re.compile(r"^repos[ \t]*:", re.M)
 REPOS_LINE = re.compile(r"^repos:[ \t]*\[([^\]\n]*)\][ \t]*$", re.M)
 REPO_NAME = re.compile(r"[a-z][a-z0-9-]*")
 ESTATE_KEY = "estate"
@@ -89,8 +95,8 @@ ESTATE_NOUN = "estate"
 HEADER = (
     "# The estate files, canonical in shekyl-core, copied verbatim into\n"
     "# shekyl-gui-wallet and shekyl-prism. sha256 and path, one per line; a rule's\n"
-    "# line ends with its repos list, and a repository that list leaves out need\n"
-    "# not hold the file.\n"
+    "# line ends with its repos list, and a repository that the list leaves out\n"
+    "# need not hold the file.\n"
     "# Generated: scripts/ci/check_estate_manifest.py --write. Never edit by hand.\n"
 )
 CT_HEADER = (
@@ -112,6 +118,63 @@ def copy_member_fault(path: str) -> str | None:
     if any(part in ("", ".", "..") for part in parts):
         return "not a file under the set root"
     return None
+
+
+@dataclass(frozen=True)
+class Elsewhere:
+    """Rows listed for other repositories, and how many of those files this tree holds.
+
+    Built only for a pass, and only when at least one row is listed elsewhere.
+    ``held`` counts copies that are present. On the pass line each of them matched.
+    """
+
+    listed: int
+    held: int
+
+    def __post_init__(self) -> None:
+        if self.listed < 1:
+            raise SystemExit(f"elsewhere lists {self.listed}; listed must be at least one")
+        if not 0 <= self.held <= self.listed:
+            raise SystemExit(
+                f"elsewhere holds {self.held} of {self.listed}; held must sit within listed"
+            )
+
+
+@dataclass(frozen=True)
+class ManifestRow:
+    """One manifest row: the file's digest, and who must hold the file.
+
+    ``repos`` is None when the row has no list. No list means required in
+    every repository. An empty list is not that fact and is refused: it
+    would mean required nowhere.
+    """
+
+    digest: str
+    repos: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.repos is not None and len(self.repos) == 0:
+            raise SystemExit(
+                "a manifest row with an empty repos list must say None:"
+                " no list means required everywhere"
+            )
+
+    def governs(self, repo: str) -> bool:
+        """Whether ``repo`` must hold this file."""
+        return self.repos is None or repo in self.repos
+
+    def line(self, path: str) -> str:
+        """The manifest line for ``path``."""
+        written = f"{self.digest}  {path}"
+        if self.repos is not None:
+            written += "  " + ",".join(self.repos)
+        return written
+
+    def repos_phrase(self) -> str:
+        """The list as the drift line prints it."""
+        if self.repos is None:
+            return "no list"
+        return ",".join(self.repos)
 
 
 @dataclass(frozen=True)
@@ -139,8 +202,16 @@ class SetName:
     def canonical_ok(self, count: int) -> str:
         return f"OK: {self.label} matches the {count} {self.noun} files."
 
-    def consumer_ok(self, count: int) -> str:
-        return f"OK: {count} {self.noun} files match shekyl-core dev."
+    def consumer_ok(self, count: int, elsewhere: Elsewhere | None = None) -> str:
+        """The pass line. ``elsewhere`` adds the other-repositories clause."""
+        line = f"OK: {count} {self.noun} files match shekyl-core dev."
+        if elsewhere is not None:
+            absent = elsewhere.listed - elsewhere.held
+            line += (
+                f" Listed for other repositories: {elsewhere.listed}"
+                f" ({elsewhere.held} held here and exact, {absent} not held)."
+            )
+        return line
 
     def canonical_drift(self) -> str:
         return f"FAIL: {self.label} does not match the {self.noun} files:"
@@ -246,74 +317,94 @@ def sha256_file(path: str) -> str:
         return hashlib.sha256(fh.read()).hexdigest()
 
 
-def estate_rules(root: str) -> list[str]:
-    """Rule files under ``root`` whose frontmatter says ``scope: estate``."""
-    out = []
-    directory = os.path.join(root, RULES)
-    for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
-        if not name.endswith((".mdc", ".md")):
-            continue
-        with open(os.path.join(directory, name), encoding="utf-8") as fh:
-            head = fh.read(4096)
-        end = head.find("\n---\n", 4)
-        if head.startswith("---\n") and end > 0 and re.search(r"^scope:\s*estate\s*$", head[4:end], re.M):
-            out.append(f"{RULES}/{name}")
-    return out
-
-
 def frontmatter(path: str) -> str:
     """The frontmatter of a rule file, without its fences. Empty when it has none."""
     with open(path, encoding="utf-8") as fh:
-        head = fh.read(4096)
+        head = fh.read(FRONTMATTER_BYTES)
     end = head.find("\n---\n", 4)
     return head[4:end] if head.startswith("---\n") and end > 0 else ""
+
+
+def rule_fronts(root: str) -> list[tuple[str, str]]:
+    """Each rule file under ``root``, with the frontmatter of one read.
+
+    The frontmatter is empty when the file has none. A missing rules
+    directory is an empty list: the caller applies the floor.
+    """
+    directory = os.path.join(root, RULES)
+    if not os.path.isdir(directory):
+        return []
+    found = []
+    for name in sorted(os.listdir(directory)):
+        if name.endswith((".mdc", ".md")):
+            found.append((f"{RULES}/{name}", frontmatter(os.path.join(directory, name))))
+    return found
+
+
+def estate_front(front: str) -> bool:
+    """Whether ``front`` says ``scope: estate``."""
+    return re.search(r"^scope:\s*estate\s*$", front, re.M) is not None
+
+
+def estate_rules(root: str) -> list[str]:
+    """Rule files under ``root`` whose frontmatter says ``scope: estate``.
+
+    A repos line is not this scan's subject. The stray check uses it on a
+    consumer tree, where a broken repos line is still an estate file core
+    does not have.
+    """
+    return [path for path, front in rule_fronts(root) if estate_front(front)]
 
 
 def repo_list(text: str, where: str) -> tuple[str, ...]:
     """The names of a comma-separated list. An empty list, a repeat or a bad name is refused."""
     names = tuple(name.strip() for name in text.split(","))
-    if any(not REPO_NAME.fullmatch(name) for name in names) or len(set(names)) != len(names):
+    if any(REPO_NAME.fullmatch(name) is None for name in names) or len(set(names)) != len(names):
         raise SystemExit(f"FAIL: {where}: repos is not a list of distinct repository names: {text!r}")
     return names
 
 
-def rule_repos(root: str, path: str) -> tuple[str, ...] | None:
-    """The `repos:` list of the rule at ``path``, or None when it has no such line.
+def repos_of(front: str, where: str) -> tuple[str, ...] | None:
+    """The repos list in ``front``, or None when ``front`` has no repos key.
 
-    A `repos:` key this script cannot read as one bracketed line is refused
-    in shekyl-core, where the manifest is written: the row would otherwise
-    say "required everywhere" for a rule that says something else.
+    None means the file is required in every repository. The scope gate
+    owns which names are repositories (`check_rule_scope.py`'s `REPOS`).
+    This reader records the list. It refuses a key it cannot write as one
+    manifest field, and it refuses a second key: the scope gate's parser
+    keeps the last duplicate, so recording the bracketed one would let a
+    consumer omit a rule that governs it.
     """
-    front = frontmatter(os.path.join(root, path))
-    if not re.search(r"^repos[ \t]*:", front, re.M):
+    keys = REPOS_KEY.findall(front)
+    if not keys:
         return None
     found = REPOS_LINE.findall(front)
-    if len(found) != 1:
-        raise SystemExit(f"FAIL: {path}: repos must be one line, a bracketed list")
-    return repo_list(found[0], path)
+    if len(keys) != 1 or len(found) != 1:
+        raise SystemExit(f"FAIL: {where}: repos must be one line, a bracketed list")
+    return repo_list(found[0], where)
 
 
-def render(root: str, header: str, paths: list[str], repos: dict[str, tuple[str, ...]] | None = None) -> str:
+def render(
+    root: str, header: str, paths: list[str], repos: dict[str, tuple[str, ...]] | None = None,
+) -> str:
     """The manifest text for ``paths``, each hashed under ``root``.
 
-    A path in ``repos`` has its list as a third field.
+    A path in ``repos`` has its list as a third field. A path with no entry
+    has no list, which means required everywhere.
     """
     lines = []
     for path in sorted(paths):
-        line = f"{sha256_file(os.path.join(root, path))}  {path}"
-        if repos and path in repos:
-            line += "  " + ",".join(repos[path])
-        lines.append(line)
+        listed = repos[path] if repos and path in repos else None
+        lines.append(ManifestRow(sha256_file(os.path.join(root, path)), listed).line(path))
     return header + "\n".join(lines) + "\n"
 
 
-def parse_rows(text: str) -> dict[str, tuple[str, tuple[str, ...] | None]]:
-    """Digest and repos list by path. The list is None on a row without one.
+def parse_rows(text: str) -> dict[str, ManifestRow]:
+    """Rows by path. A row's repos list is None when the line has no third field.
 
     A line that is not a digest and a path, with or without a list, or a
     repeated path, is refused.
     """
-    rows: dict[str, tuple[str, tuple[str, ...] | None]] = {}
+    rows: dict[str, ManifestRow] = {}
     for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
@@ -323,24 +414,21 @@ def parse_rows(text: str) -> dict[str, tuple[str, tuple[str, ...] | None]]:
         digest, path = parts[0], parts[1]
         if path in rows:
             raise SystemExit(f"FAIL: manifest lists {path} twice")
-        rows[path] = (digest, repo_list(parts[2], path) if len(parts) == 3 else None)
+        listed = repo_list(parts[2], path) if len(parts) == 3 else None
+        rows[path] = ManifestRow(digest, listed)
     return rows
 
 
-def parse(text: str) -> dict[str, str]:
-    """Digest by path."""
-    return {path: digest for path, (digest, _) in parse_rows(text).items()}
-
-
-def load_rows(path: str) -> dict[str, tuple[str, tuple[str, ...] | None]]:
+def load_rows(path: str) -> dict[str, ManifestRow]:
     if not os.path.isfile(path):
         raise SystemExit(f"FAIL: {path} is missing")
     with open(path, encoding="utf-8") as fh:
         return parse_rows(fh.read())
 
 
-def load_manifest(path: str) -> dict[str, str]:
-    return {path_: digest for path_, (digest, _) in load_rows(path).items()}
+def digests(rows: dict[str, ManifestRow]) -> dict[str, str]:
+    """The digest map of ``rows``. The compare of bytes does not need the lists."""
+    return {path: row.digest for path, row in rows.items()}
 
 
 def read_text(path: str) -> str:
@@ -359,13 +447,25 @@ def first_missing(root: str, paths: list[str], prefix: str) -> str | None:
 
 
 def report_drift(title: str, have: str, want: str, fix: str) -> int:
-    got, expected = parse(have), parse(want)
+    """Name every row on which ``have`` and ``want`` disagree.
+
+    A digest mismatch names the digests. A row whose digest matches and
+    whose repos list does not names both lists. The verdict that called
+    this already compared the whole text.
+    """
+    got, expected = parse_rows(have), parse_rows(want)
     print(title)
     for path in sorted(set(got) | set(expected)):
-        if got.get(path) != expected.get(path):
-            manifest_digest = got.get(path, "absent")[:SHOWN_DIGEST_CHARS]
-            file_digest = expected.get(path, "absent")[:SHOWN_DIGEST_CHARS]
+        have_row, want_row = got.get(path), expected.get(path)
+        if have_row is None or want_row is None or have_row.digest != want_row.digest:
+            manifest_digest = "absent" if have_row is None else have_row.digest[:SHOWN_DIGEST_CHARS]
+            file_digest = "absent" if want_row is None else want_row.digest[:SHOWN_DIGEST_CHARS]
             print(f"  {path}: manifest {manifest_digest}, file {file_digest}")
+        elif have_row.repos != want_row.repos:
+            print(
+                f"  {path}: manifest repos {have_row.repos_phrase()},"
+                f" file repos {want_row.repos_phrase()}"
+            )
     print(fix)
     return 1
 
@@ -403,22 +503,27 @@ def check_canonical(
     if write:
         with open(manifest, "w", encoding="utf-8") as fh:
             fh.write(want)
-        print(f"wrote {name.label}: {len(parse(want))} files")
+        print(f"wrote {name.label}: {len(parse_rows(want))} files")
         return 0
     have = read_text(manifest)
     if have != want:
         return report_drift(name.canonical_drift(), have, want, name.fix_write())
-    print(name.canonical_ok(len(parse(want))))
+    print(name.canonical_ok(len(parse_rows(want))))
     return 0
 
 
 def check_listed(
-    set_root: str, want: dict[str, str], name: SetName, extras: list[str], *, also: str = "",
+    set_root: str,
+    want: dict[str, str],
+    name: SetName,
+    extras: list[str],
+    *,
+    elsewhere: Elsewhere | None = None,
 ) -> int:
     """Hold ``set_root`` to the digests in ``want``.
 
-    ``extras`` are failures the caller already found, and ``also`` is what
-    the caller adds to the line of a pass.
+    ``extras`` are failures the caller already found. ``elsewhere`` is the
+    pass line's account of rows listed for other repositories.
     """
     fails = hash_failures(set_root, want) + extras
     if fails:
@@ -427,35 +532,43 @@ def check_listed(
             print("  " + line)
         print(name.fix_copy())
         return 1
-    print(name.consumer_ok(len(want)) + also)
+    print(name.consumer_ok(len(want), elsewhere))
     return 0
 
 
-def estate_manifest_rejection(against: str, want: dict[str, str]) -> str | None:
+def estate_manifest_rejection(against: str, rows: dict[str, ManifestRow]) -> str | None:
     """Why ``against`` is not the estate manifest, or None when its shape can be checked.
 
     The row floor is the rule floor plus the companions. A file that clears
     the floor and still omits a companion is not the estate manifest either:
     those companions are part of the subject.
     """
-    if len(want) < MIN_ESTATE_MANIFEST_ROWS:
-        return f"FAIL: {against} lists {len(want)} files; not shekyl-core's estate manifest"
-    missing = [path for path in COMPANIONS if path not in want]
+    if len(rows) < MIN_ESTATE_MANIFEST_ROWS:
+        return f"FAIL: {against} lists {len(rows)} files; not shekyl-core's estate manifest"
+    missing = [path for path in COMPANIONS if path not in rows]
     if missing:
         return f"FAIL: {against} omits {missing}; not shekyl-core's estate manifest"
     return None
 
 
 def check_estate_canonical(root: str, write: bool) -> int:
-    found = estate_rules(root)
+    """Hold core's manifest to its estate files, or rewrite it.
+
+    Scope and repos come from one read of each rule. A repos key this
+    reader cannot record is refused before a row is written.
+    """
+    found: list[str] = []
+    repos: dict[str, tuple[str, ...]] = {}
+    for path, front in rule_fronts(root):
+        if not estate_front(front):
+            continue
+        found.append(path)
+        listed = repos_of(front, path)
+        if listed is not None:
+            repos[path] = listed
     if len(found) < MIN_ESTATE_RULES:
         print(f"FAIL: {len(found)} estate rules found under {RULES}; the manifest would describe nothing")
         return 1
-    repos = {}
-    for path in found:
-        listed = rule_repos(root, path)
-        if listed is not None:
-            repos[path] = listed
     return check_canonical(
         root, MANIFEST, HEADER, found + list(COMPANIONS), ESTATE_NAME, write, repos=repos,
     )
@@ -470,44 +583,42 @@ def check_estate_consumer(root: str, against: str, repo: str) -> int:
     when it is present.
     """
     rows = load_rows(against)
-    want = {path: digest for path, (digest, _) in rows.items()}
-    foreign = estate_manifest_rejection(against, want)
+    foreign = estate_manifest_rejection(against, rows)
     if foreign:
         print(foreign)
         return 1
-    named = {name for _, listed in rows.values() if listed for name in listed}
+    named = {name for row in rows.values() if row.repos for name in row.repos}
     if repo not in named:
         print(f"FAIL: no row of {against} lists the repository {repo!r}; it lists {sorted(named)}")
         return 1
-    required = {path: digest for path, (digest, listed) in rows.items() if listed is None or repo in listed}
+    required = {path: row for path, row in rows.items() if row.governs(repo)}
     # Fewer, and a green consumer would have been held to nothing (rule 47).
     if len(required) < MIN_ESTATE_MANIFEST_ROWS:
         print(f"FAIL: {against} requires {len(required)} files of {repo}; the check would describe nothing")
         return 1
-    elsewhere = {path: digest for path, digest in want.items() if path not in required}
-    held = {path: digest for path, digest in elsewhere.items() if os.path.isfile(os.path.join(root, path))}
+    other = {path: row for path, row in rows.items() if path not in required}
+    held = {
+        path: row for path, row in other.items() if os.path.isfile(os.path.join(root, path))
+    }
     extras = [
         f"{path}: differs from shekyl-core dev (not required of {repo}, but a copy here must be exact)"
-        for path, digest in sorted(held.items())
-        if sha256_file(os.path.join(root, path)) != digest
+        for path, row in sorted(held.items())
+        if sha256_file(os.path.join(root, path)) != row.digest
     ]
     extras += [
         f"{path}: says scope: estate but shekyl-core has no such estate file"
         for path in estate_rules(root)
-        if path not in want
+        if path not in rows
     ]
-    also = ""
-    if elsewhere:
-        also = (
-            f" Listed for other repositories: {len(elsewhere)}"
-            f" ({len(held)} held here and exact, {len(elsewhere) - len(held)} not held)."
-        )
-    return check_listed(root, required, ESTATE_NAME, extras, also=also)
+    clause = Elsewhere(len(other), len(held)) if other else None
+    return check_listed(root, digests(required), ESTATE_NAME, extras, elsewhere=clause)
 
 
-def fixed_manifest_rejection(spec: FixedCopy, against: str, want: dict[str, str]) -> str | None:
+def fixed_manifest_rejection(
+    spec: FixedCopy, against: str, rows: dict[str, ManifestRow],
+) -> str | None:
     """Why ``against`` is not this fixed set's manifest, or None when the paths match."""
-    found, expect = sorted(want), sorted(spec.files)
+    found, expect = sorted(rows), sorted(spec.files)
     if found != expect:
         return f"FAIL: {against} lists {found}; not shekyl-core's {spec.noun} manifest {expect}"
     return None
@@ -527,282 +638,28 @@ def check_fixed_canonical(repo_root: str, spec: FixedCopy, write: bool) -> int:
 
 def check_fixed_consumer(copy_root: str, spec: FixedCopy, against: str) -> int:
     rows = load_rows(against)
-    want = {path: digest for path, (digest, _) in rows.items()}
-    foreign = fixed_manifest_rejection(spec, against, want)
+    foreign = fixed_manifest_rejection(spec, against, rows)
     if foreign:
         print(foreign)
         return 1
-    if any(listed is not None for _, listed in rows.values()):
+    if any(row.repos is not None for row in rows.values()):
         print(f"FAIL: {against} gives a repos list; a fixed copy set is copied whole")
         return 1
-    return check_listed(copy_root, want, spec.name(), [])
+    return check_listed(copy_root, digests(rows), spec.name(), [])
 
 
 def selftest(root: str) -> int:
-    ok = True
-    me = os.path.abspath(__file__)
+    """Load the self-test that lives beside this file.
 
-    def note(name: str, passed: bool) -> None:
-        nonlocal ok
-        print(f"selftest: {name}: {'as required' if passed else 'WRONG'}")
-        ok = ok and passed
+    The self-test is not an estate file. Consumers copy this gate and do
+    not copy the proof.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import estate_manifest_selftest
 
-    def refused(name: str, call, needle: str) -> None:
-        try:
-            call()
-        except SystemExit as exc:
-            note(name, needle in str(exc))
-            return
-        note(name, False)
-
-    note(
-        "the fixed sets are the barrier, and the estate is not one of them",
-        ESTATE_KEY not in FIXED and FIXED.get(CT_BARRIER.key) is CT_BARRIER,
-    )
-    refused("a fixed set registered twice", lambda: collect_fixed(CT_BARRIER, CT_BARRIER), "already registered")
-    refused(
-        "a fixed set named estate",
-        lambda: FixedCopy(
-            key=ESTATE_KEY, noun="estate", manifest_rel="M", header="#\n", subdir="d", files=("a",),
-        ),
-        "estate set's name",
-    )
-    refused(
-        "a fixed set with no files",
-        lambda: FixedCopy(
-            key="empty", noun="empty", manifest_rel="M", header="#\n", subdir="d", files=(),
-        ),
-        "missing files",
-    )
-    refused(
-        "a fixed member that leaves the set root",
-        lambda: FixedCopy(
-            key="out", noun="out", manifest_rel="M", header="#\n", subdir="d", files=("../a",),
-        ),
-        "set root",
-    )
-    refused(
-        "a fixed member listed twice",
-        lambda: FixedCopy(
-            key="twice", noun="twice", manifest_rel="M", header="#\n", subdir="d", files=("a", "a"),
-        ),
-        "lists a twice",
-    )
-    estate_fix, barrier_fix = ESTATE_NAME.fix_write(), CT_BARRIER.name().fix_write()
-    note(
-        "the default set omits --set, and the barrier names itself",
-        "--set" not in estate_fix
-        and "estate edit" in estate_fix
-        and "--set ct-barrier" in barrier_fix
-        and "barrier edit" in barrier_fix,
-    )
-
-    def run(directory: str, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, me, "--root", directory, *args],
-            capture_output=True,
-            text=True,
-        )
-
-    def flip(path: str) -> None:
-        with open(path, "rb") as fh:
-            data = bytearray(fh.read())
-        data[-2] ^= 0x01
-        with open(path, "wb") as fh:
-            fh.write(bytes(data))
-
-    def canonical_cycle(
-        repo: str, args: tuple[str, ...], absent: str, clean: str, edited: str, edit_rel: str,
-    ) -> None:
-        steps = [(absent, run(repo, *args).returncode != 0)]
-        run(repo, *args, "--write")
-        steps.append((clean, run(repo, *args).returncode == 0))
-        with open(os.path.join(repo, edit_rel), "a", encoding="utf-8") as fh:
-            fh.write("x")
-        steps.append((edited, run(repo, *args).returncode != 0))
-        run(repo, *args, "--write")
-        for name, passed in steps:
-            note(name, passed)
-
-    with tempfile.TemporaryDirectory() as temporary:
-        core, consumer = os.path.join(temporary, "core"), os.path.join(temporary, "cons")
-        for directory in (core, consumer):
-            os.makedirs(os.path.join(directory, RULES))
-            os.makedirs(os.path.join(directory, "scripts/ci"))
-        for index in range(6):
-            body = (
-                "---\ndescription: d\nalwaysApply: true\nscope: estate\n"
-                "repos: [core, gui, prism]\n---\n"
-                f"# rule {index}\n"
-            )
-            with open(os.path.join(core, RULES, f"0{index}-r.mdc"), "w", encoding="utf-8") as fh:
-                fh.write(body)
-        with open(os.path.join(core, RULES, "106-core-only.mdc"), "w", encoding="utf-8") as fh:
-            fh.write("---\ndescription: d\nscope: core\n---\n")
-        # A rule that leaves prism out, and a rule with no repos line.
-        with open(os.path.join(core, RULES, "06-gui.mdc"), "w", encoding="utf-8") as fh:
-            fh.write("---\ndescription: d\nscope: estate\nrepos: [core, gui]\n---\n# for the GUI\n")
-        with open(os.path.join(core, RULES, "08-bare.mdc"), "w", encoding="utf-8") as fh:
-            fh.write("---\ndescription: d\nscope: estate\n---\n# no list\n")
-        for path in COMPANIONS:
-            with open(os.path.join(core, path), "w", encoding="utf-8") as fh:
-                fh.write(f"stand-in for {path}\n")
-        canonical_cycle(
-            core, (),
-            "core: no manifest",
-            "core: manifest written, clean",
-            "core: estate edited without --write",
-            os.path.join(RULES, "03-r.mdc"),
-        )
-        manifest_copy = os.path.join(temporary, "manifest")
-        prism = ("--repo", "prism")
-        shutil.copy(os.path.join(core, MANIFEST), manifest_copy)
-        with open(manifest_copy, encoding="utf-8") as fh:
-            listed = parse(fh.read())
-        for path in listed:
-            dest = os.path.join(consumer, path)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copy(os.path.join(core, path), dest)
-        rows = parse_rows(read_text(manifest_copy))
-        note(
-            "core: a rule's row carries its list, and a companion's and a bare rule's none",
-            rows[f"{RULES}/06-gui.mdc"][1] == ("core", "gui")
-            and rows[f"{RULES}/08-bare.mdc"][1] is None
-            and all(rows[path][1] is None for path in COMPANIONS),
-        )
-        block = os.path.join(core, RULES, "09-block.mdc")
-        with open(block, "w", encoding="utf-8") as fh:
-            fh.write("---\ndescription: d\nscope: estate\nrepos:\n  - core\n---\n")
-        unread = run(core)
-        note("core: a repos list this script cannot read", unread.returncode != 0 and "repos must be one line" in unread.stdout + unread.stderr)
-        os.remove(block)
-        gui_rule = os.path.join(consumer, RULES, "06-gui.mdc")
-        bare_rule = os.path.join(consumer, RULES, "08-bare.mdc")
-        exact = run(consumer, *prism, "--against", manifest_copy)
-        note(
-            "consumer: exact copies, the other repository's rule among them",
-            exact.returncode == 0 and "1 held here and exact, 0 not held" in exact.stdout,
-        )
-        flip(gui_rule)
-        note(
-            "consumer: one-byte edit in a rule for another repository",
-            run(consumer, *prism, "--against", manifest_copy).returncode != 0,
-        )
-        os.remove(gui_rule)
-        absent = run(consumer, *prism, "--against", manifest_copy)
-        note(
-            "consumer: a rule for another repository not held",
-            absent.returncode == 0 and "0 held here and exact, 1 not held" in absent.stdout,
-        )
-        note(
-            "consumer: the repository that rule is for must hold it",
-            run(consumer, "--repo", "gui", "--against", manifest_copy).returncode != 0,
-        )
-        os.remove(bare_rule)
-        note("consumer: a rule with no list missing", run(consumer, *prism, "--against", manifest_copy).returncode != 0)
-        shutil.copy(os.path.join(core, RULES, "08-bare.mdc"), bare_rule)
-        companion = os.path.join(consumer, COMPANIONS[0])
-        os.remove(companion)
-        note("consumer: a companion missing", run(consumer, *prism, "--against", manifest_copy).returncode != 0)
-        shutil.copy(os.path.join(core, COMPANIONS[0]), companion)
-        note("consumer: clean again", run(consumer, *prism, "--against", manifest_copy).returncode == 0)
-        unsaid = run(consumer, "--against", manifest_copy)
-        note("consumer: no repository named", unsaid.returncode != 0 and "needs --repo" in unsaid.stdout)
-        unknown = run(consumer, "--repo", "prsim", "--against", manifest_copy)
-        note(
-            "consumer: a repository no row lists",
-            unknown.returncode != 0 and "no row of" in unknown.stdout,
-        )
-        # Every rule moved to another repository: the companions and the
-        # bare rule alone are not a check of this one.
-        emptied = os.path.join(temporary, "emptied")
-        with open(emptied, "w", encoding="utf-8") as fh:
-            fh.write(read_text(manifest_copy).replace("  core,gui,prism\n", "  core,gui\n") + "0" * 64 + "  x.mdc  prism\n")
-        hollow = run(consumer, *prism, "--against", emptied)
-        note(
-            "consumer: a manifest that requires almost nothing of it",
-            hollow.returncode != 0 and "would describe nothing" in hollow.stdout,
-        )
-        note(
-            "the barrier's set given a repository",
-            run(consumer, "--repo", "prism", "--set", CT_BARRIER.key, "--against", manifest_copy).returncode != 0,
-        )
-        target = os.path.join(consumer, RULES, "02-r.mdc")
-        flip(target)
-        note("consumer: one-byte edit in a copy", run(consumer, *prism, "--against", manifest_copy).returncode != 0)
-        shutil.copy(os.path.join(core, RULES, "02-r.mdc"), target)
-        os.remove(os.path.join(consumer, RULES, "04-r.mdc"))
-        note("consumer: a copy missing", run(consumer, *prism, "--against", manifest_copy).returncode != 0)
-        shutil.copy(os.path.join(core, RULES, "04-r.mdc"), os.path.join(consumer, RULES, "04-r.mdc"))
-        stray = os.path.join(consumer, RULES, "07-stray.mdc")
-        with open(stray, "w", encoding="utf-8") as fh:
-            fh.write("---\ndescription: d\nalwaysApply: true\nscope: estate\nrepos: [gui]\n---\n")
-        note("consumer: an estate file core does not have", run(consumer, *prism, "--against", manifest_copy).returncode != 0)
-        os.remove(stray)
-        note("consumer: clean once the stray file is gone", run(consumer, *prism, "--against", manifest_copy).returncode == 0)
-
-        crate = os.path.join(core, CT_BARRIER.subdir)
-        os.makedirs(os.path.join(crate, "src"))
-        for path in CT_BARRIER.files:
-            with open(os.path.join(crate, path), "w", encoding="utf-8") as fh:
-                fh.write(f"stand-in for {path}\n")
-        barrier = ("--set", CT_BARRIER.key)
-        canonical_cycle(
-            core, barrier,
-            "ct-barrier core: no manifest",
-            "ct-barrier core: manifest written, clean",
-            "ct-barrier core: edited without --write",
-            os.path.join(CT_BARRIER.subdir, "src/lib.rs"),
-        )
-        barrier_manifest = os.path.join(temporary, "ct-manifest")
-        copy = os.path.join(temporary, "copy")
-        shutil.copy(os.path.join(crate, CT_BARRIER.manifest_rel), barrier_manifest)
-        os.makedirs(os.path.join(copy, "src"))
-        for path in CT_BARRIER.files:
-            shutil.copy(os.path.join(crate, path), os.path.join(copy, path))
-        note("ct-barrier consumer: exact copy", run(copy, *barrier, "--against", barrier_manifest).returncode == 0)
-        flip(os.path.join(copy, "AUDIT.md"))
-        note(
-            "ct-barrier consumer: one edited file",
-            run(copy, *barrier, "--against", barrier_manifest).returncode != 0,
-        )
-        shutil.copy(os.path.join(crate, "AUDIT.md"), os.path.join(copy, "AUDIT.md"))
-        os.remove(os.path.join(copy, "LICENSE"))
-        note(
-            "ct-barrier consumer: a file missing",
-            run(copy, *barrier, "--against", barrier_manifest).returncode != 0,
-        )
-        foreign_barrier = run(copy, *barrier, "--against", manifest_copy)
-        note(
-            "ct-barrier consumer: the estate manifest given",
-            foreign_barrier.returncode != 0 and "not shekyl-core's barrier manifest" in foreign_barrier.stdout,
-        )
-        tiny = os.path.join(temporary, "tiny-manifest")
-        with open(tiny, "w", encoding="utf-8") as fh:
-            fh.write("# not a manifest\n")
-        under_floor = run(consumer, *prism, "--against", tiny)
-        note(
-            "estate consumer: under the manifest floor",
-            under_floor.returncode != 0 and "lists 0 files" in under_floor.stdout,
-        )
-        barrier_as_estate = run(consumer, *prism, "--against", barrier_manifest)
-        note(
-            "estate consumer: the barrier manifest given",
-            barrier_as_estate.returncode != 0 and "lists 3 files" in barrier_as_estate.stdout,
-        )
-        with open(manifest_copy, encoding="utf-8") as fh:
-            kept = [line for line in fh if "check_rule_scope.py" not in line]
-        omitted = os.path.join(temporary, "omitted-companion")
-        with open(omitted, "w", encoding="utf-8") as fh:
-            fh.writelines(kept)
-        omitted_run = run(consumer, *prism, "--against", omitted)
-        note(
-            "estate consumer: a companion omitted",
-            omitted_run.returncode != 0
-            and "omits" in omitted_run.stdout
-            and "check_rule_scope.py" in omitted_run.stdout,
-        )
-    return 0 if ok else 1
+    return estate_manifest_selftest.run(root, __file__)
 
 
 def main() -> int:
