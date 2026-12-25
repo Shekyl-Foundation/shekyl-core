@@ -6,8 +6,8 @@ diagnostics	E/admission.rs::oq2_report	writeln!:1
 diagnostics	E/admission.rs::recommend_min_holding	worst:1
 diagnostics	E/admission.rs::split_credit_milli	m:1 total:0u64 >:0
 mechanics	E/baseline.rs::ECONOMIES_SLICE_READS	1_000_000
-mechanics	E/baseline.rs::ESR10_READS	all:0 all:24 i:0 j:0 +=:1 +=:1 all[j]:3 assert!:1
-mechanics	E/baseline.rs::INSTRUMENT_READS	all:0 all:23 i:0 j:0 +=:1 +=:1
+mechanics	E/baseline.rs::ESR10_READS	all:0 all:23 i:0 j:0 +=:1 +=:1 all[j]:3 assert!:1
+mechanics	E/baseline.rs::INSTRUMENT_READS	all:0 all:22 i:0 j:0 +=:1 +=:1
 mechanics	E/baseline.rs::KNEE	moves_at:1_000_000 only_if.companion:500_000
 mechanics	E/baseline.rs::ParamSet::ALL	3
 mechanics	E/baseline.rs::STAGE2_PRODUCTION_READS	more:2_000_000 more:8 more:4_000 more:5 all:0 all:27 i:0 +=:1 j:0 +=:1
