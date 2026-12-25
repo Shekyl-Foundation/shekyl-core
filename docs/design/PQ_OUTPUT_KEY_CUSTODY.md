@@ -2,7 +2,7 @@
 
 **Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
 posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
-(i), and the sweep's timing changed (§12.5). `OKC-Q1`: direction (a), with the record binding the amount
+(i), and the sweep's timing changed: a drawn delay or the user's choice moves such an output, and coin selection treats it like any other (§12.5). `OKC-Q1`: direction (a), with the record binding the amount
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
@@ -892,9 +892,11 @@ replaces `record_differs`, a ledger-block bump of its own.
 
 **The balance counts it.** It is spendable, and it is the user's.
 
-**When it moves** (ruled 2026-12-25). Coin selection takes it first,
-so the user's next ordinary send moves it at no extra cost. Otherwise
-it waits for a sweep that is not tied to the wallet's open:
+**When it moves** (ruled 2026-12-25). Coin selection treats it like
+any other output, in a solo wallet and in a group's: a send spends it
+only when it would have picked it anyway. What moves it is a sweep
+after a drawn delay, not tied to the wallet's open, or the user's
+choice to move it now:
 
 - When the output becomes spendable, the wallet draws a delay uniformly
   from `0` to `W` blocks, with the unbiased draw the staking entry
@@ -909,30 +911,45 @@ it waits for a sweep that is not tied to the wallet's open:
 - When the chain reaches that height and the wallet is open, it sweeps.
   If the wallet was closed at that height, it does **not** sweep at the
   open: it draws a new delay over the same window from the height it
-  opens at. A wallet open less often than that may carry the output
-  until its next ordinary send, which the warning says.
-- A sweep takes every such output of the key set held at that moment,
-  in one transaction to a new output of the same key set, at the
-  standard fee tier.
+  opens at.
+- **A wallet that opens briefly.** With a new draw at each open, a
+  session of `s` blocks, `s` under 5,040, sweeps with probability
+  `s`/5,040. A wallet open
+  for ten minutes a day, five blocks, has about one chance in a thousand
+  each day, and can carry the output indefinitely. So the wallet offers
+  an action that moves it now: the same sweep, at once (the CLI and GUI
+  lanes own its words). The draw and the redraw stay, because a sweep
+  at a moment the wallet picks, such as the open, tells a probing
+  sender that moment (the wargame below); a moment the user picks is
+  the user's to show.
+- A sweep, drawn or chosen, takes every such output of the key set held
+  at that moment, in one transaction to a new output of the same key
+  set, at the standard fee tier.
+
+**Why coin selection does not take it first.** Spending it first would
+make its spend the wallet's next send, so the sender, who recognises
+the spend (§13), would learn the moment of the wallet's next send, for
+one small output each time. All it would save is a sweep's fee.
 
 For exit outputs the drain to the Principal (#2060) already is that
-sweep, and needs nothing more. A multisig group cannot
-sweep without a ceremony, so its wallet shows the warning until the
-group's next spend; an intent that spends such an output is valid, and
-the wallet proposes it first.
+sweep, and needs nothing more. A multisig group cannot sweep without a
+ceremony, so its sweep is an intent like any other spend: a member's
+wallet proposes it when its drawn height arrives while it is running,
+or when the member chooses to move it now, and the members approve it
+as they do any intent. Until then the wallet shows the warning.
 
 **What it costs.** One standard-tier transaction's fee, shared by every
 output it sweeps (one fee, and an input's share for each further output). An output worth less than the fee its input adds is
 not swept: it stays counted, and goes in a send when coin selection
-takes it.
+picks it like any other.
 
 **The warning** (rule 81; the GUI and CLI lanes own the final words):
 
 > A payment you received was built incorrectly by its sender. It is in
-> your balance and you can spend it. Your wallet will move it to itself
-> the next time it sends, or on its own within about a week while it is
-> running, so that it stays fully yours if the network's signature
-> rules change. Moving it costs one network fee.
+> your balance, and it is safe to spend in the meantime. Your wallet
+> will move it on its own within about a week if it keeps running, or
+> now if you choose, so that it stays fully yours if the network's
+> signature rules change. Moving it costs one network fee.
 
 **Wargame.**
 
@@ -940,8 +957,9 @@ takes it.
 | --- | --- | --- |
 | A sender who wants the recipient to pay fees | Sends many small outputs with wrong records | Below the fee an input adds, nothing: they are not swept. Above it, one shared fee per sweep, while every output cost the sender its own amount and fee |
 | A sender who wants a claim on the output after a break | Writes its own anchor into the record | Nothing: the output is moved to one whose record the wallet built before any claim exists |
-| A sender who wants to know when the wallet runs | Sends one small output with a wrong record, and watches for its spend: the sender holds the shared secret and recognises the spend ([`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13) | Swept at the next open, it would learn when the wallet opened, again for every output it sends. With the drawn delay it learns one moment at which the wallet was running, up to seven days after the output became spendable, and never the open itself. Repeated, that samples the hours a wallet runs; a wallet that runs all the time shows nothing it does not already show |
-| The same sender, through coin selection | The same probe, waiting for the next ordinary send to spend it first | When the wallet next sent. Any sender learns when its own output is spent (§13); spending this one first makes that the next send. The cost of the probe is one small output and its fee each time |
+| A sender who wants to know when the wallet runs | Sends one small output with a wrong record, and watches for its spend: the sender holds the shared secret and recognises the spend ([`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §13) | Swept at the next open, it would learn when the wallet opened, again for every output it sends. With the drawn delay it learns one moment at which the wallet was running, up to seven days after the output became spendable, and never the open itself. Repeated, that samples the hours a wallet runs; a wallet that runs all the time shows nothing it does not already show. A wallet that opens briefly seldom sweeps, and shows nothing until its user moves the output, at a moment the user chose |
+| The same sender, if coin selection took it first | The same probe, waiting for the next ordinary send | The moment of the wallet's next send, each time, for one small output. That is why coin selection treats it like any other output: then it goes in a send only as often as any other output does, and any sender learns when its own output is spent (§13) |
+| A sender whose output the wallet never sweeps | Sends a wrong record to a wallet that runs briefly and whose user never moves it | Nothing until V4's switch. Until then no claim exists, and the output is counted and spendable like any other. At the switch it is an output whose record its recipient did not build, so the switch's own design must move such outputs before the switch takes effect (FOLLOWUPS, the V4 custody row) |
 | An observer | Watches for a sweep after a receipt | A transaction from someone at a uniformly random distance from a receipt; FCMP++ hides which output it spends |
 
 **What one combined sweep shows each sender.** Each sender recognises
@@ -968,8 +986,8 @@ for a closed wallet. This moves only an output whose record is wrong,
 which an honest sender never makes, and it is the only way to replace a
 record the recipient cannot correct otherwise. Its timing is drawn, not
 tied to the receipt or the open. The closed-wallet gap is the same: the
-output moves while the wallet runs, and a claim does not exist before
-V4.
+output moves while the wallet runs or when the user chooses, a claim
+does not exist before V4, and V4's switch moves what is left.
 
 ### 12.6 `OKC-D6` — the proof verifiers read the `0x07` entry (`OKC-F8`)
 
@@ -1100,7 +1118,7 @@ the amount.
 | Group descriptor, member file | The members' anchors; the member's 32-byte claim seed (§12.3, §12.8) |
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
-| Send path | Coin selection takes such outputs first; the sweep after a drawn delay (§12.5) |
+| Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | Read the `0x07` entry (§12.6) |
 | Persona keys | Two anchors per slot (§12.4) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
@@ -1110,6 +1128,6 @@ the amount.
 
 | Where | What it owes | In this change |
 | --- | --- | --- |
-| `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7) | Yes |
+| `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7); the switch moves outputs whose record is wrong before it takes effect (§12.5) | Yes |
 | [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | With the build, which adds the member file's field |
 | [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
