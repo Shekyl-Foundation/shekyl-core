@@ -297,6 +297,10 @@ struct State {
     /// (`WSS-Q14`). Drives the refusal bites on every consumer of
     /// `daemon_claimed_tip`.
     daemon_syncing: bool,
+    /// When `Some`, the top hash `daemon_status` names in place of the
+    /// served chain's: a daemon whose top moved between that reply and a
+    /// block fetch.
+    status_top_hash: Option<BlockHash>,
     /// What `archival_claim_show` answers, for a test that drives a claim.
     /// Unset, that call is refused as any other method without an override.
     claim_source: Option<serde_json::Value>,
@@ -381,6 +385,7 @@ impl State {
             daemon_height_cap: None,
             height_errors: VecDeque::new(),
             daemon_syncing: false,
+            status_top_hash: None,
             claim_source: None,
             block_errors: HashMap::new(),
             malformed_at: HashSet::new(),
@@ -717,6 +722,16 @@ impl TestDaemon {
             .daemon_syncing = syncing;
     }
 
+    /// Name `hash` as the top in every `daemon_status` reply, whatever the
+    /// served chain's top is: the reply and the block fetches then describe
+    /// two chains, as when the daemon moves between the two reads.
+    pub fn set_status_top_hash(&self, hash: BlockHash) {
+        self.state
+            .lock()
+            .expect("TestDaemon state poisoned")
+            .status_top_hash = Some(hash);
+    }
+
     /// Queue `n` errors to be returned by the next `n`
     /// `get_height` calls (oldest first). After the queue drains,
     /// `get_height` returns the canonical height. Models
@@ -909,7 +924,10 @@ impl Rpc for TestDaemon {
                     .map(|cap| cap.min(chain_len))
                     .unwrap_or(chain_len);
                 let top = h.saturating_sub(1);
-                (h, state.daemon_syncing, served_hash_at(&state.chain, top))
+                let top_hash = state
+                    .status_top_hash
+                    .unwrap_or_else(|| served_hash_at(&state.chain, top));
+                (h, state.daemon_syncing, top_hash)
             };
             Ok(result_envelope(&daemon_status_at(
                 height, syncing, top_hash,

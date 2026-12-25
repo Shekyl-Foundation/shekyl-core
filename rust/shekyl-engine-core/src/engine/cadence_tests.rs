@@ -137,6 +137,10 @@ impl CadenceLeg for Witness {
         self.inner.park_conditions()
     }
 
+    fn follows_a_moved_top(&self) -> bool {
+        self.inner.follows_a_moved_top()
+    }
+
     fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         self.log
             .lock()
@@ -500,6 +504,29 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
         ],
         "registration order must be preserved per tick"
     );
+}
+
+/// Of the production legs, the sync leg alone follows a top that moved
+/// without the count rising: it checks the ledger's stamp against the
+/// daemon's top (rule 48), and no other leg has anything to do at a count
+/// it has already seen. Red edit: drop `SyncLeg`'s `follows_a_moved_top`.
+#[tokio::test]
+async fn only_the_production_sync_leg_follows_a_moved_top() {
+    let dead: Weak<RwLock<Engine<super::super::signer::SoloSigner>>> = Weak::new();
+    let legs = production_legs(
+        dead,
+        &crate::engine::sync::SyncPort::default(),
+        &crate::TorFile::discover(),
+        &ServingSlot::default(),
+        &Arc::new(OperatorAlarms::new()),
+        &crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let following: Vec<&'static str> = legs
+        .iter()
+        .filter(|leg| leg.follows_a_moved_top())
+        .map(|leg| leg.name())
+        .collect();
+    assert_eq!(following, ["sync"]);
 }
 
 #[tokio::test]
