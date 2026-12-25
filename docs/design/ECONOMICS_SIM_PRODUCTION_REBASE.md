@@ -6850,6 +6850,37 @@ off are refused before the fold. A year sample can screen an idea.
 It cannot establish continuous coverage, even if every sampled
 year has three market holders everywhere.
 
+**Measured on 2026-12-24.** Both time predictions in `487455b34c`
+held. The first two commands above used the same 16 logical CPUs
+and baseline as §5.47. Wall time includes JSON output and excludes
+compilation. The full row reuses the recorded §5.47 result.
+
+| Placement work | Fold and measures, s | Annual pricing, s | Placement, s | Wall time, s |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 281.169 | 48.321 | 0.000 | 329.607 |
+| Ten shards, years 13 and 30 | 254.929 | 49.244 | 156.530 | 460.827 |
+| All roles and years, §5.47 | 261.966 | 51.673 | 14,995.597 | 15,309.903 |
+
+Ten serial runs at those rates would take about 55 minutes, 77 minutes
+or 42.5 hours respectively. That is a cost projection from one baseline.
+Different populations change the number of draws. No other economic
+design was run.
+
+**Equivalence prediction held.** Removing `placement_scope` and
+`placement` reproduced §5.46's JSON byte for byte in both runs. Every
+economic and pricing field also compared equal after parsing. All 66
+selected cells matched §5.47 across three seeds and eleven operating
+costs, including the year-30 comparisons. The full history triggered
+extra comparisons in six year-13 cells at their first crossing. The
+sample omitted those comparisons and reported no first years. The
+checks also exercised a role-only run and an unavailable portfolio on
+a small synthetic market. PR CI runs only the short tests.
+
+| Output | SHA-256 |
+| --- | --- |
+| Off | `c65770187a09637577bb69c2c3ec081e5971527d63eee43068752188a9f3cf2b` |
+| Ten shards, years 13 and 30 | `c1c09910cff0e489fa64a7f09fb5a16755727d1231bc32c43c0d1b157713ca33` |
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
