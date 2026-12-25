@@ -2,7 +2,7 @@
 
 **Status:** RULED (Rick) — Part A 2026-10-13 (§0–§9, IG-Q1…IG-Q20), Part B Part K (§32, IG-Q108…IG-Q111), the channel's clients and the tunnel, RULED 2026-11-15 (Rick), as recommended.
 2026-10-14 (§10–§15, IG-Q21…IG-Q39); IG-Q40, the inbound cap, 2026-10-14;
-IG-Q41, the Tor binary, 2026-10-15; Part C (§16–§20, IG-Q42…IG-Q57), the RPC wire's names, 2026-10-19; Part D (§21–§22, IG-Q58…IG-Q65), checking a configuration and the shipped file, RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157; Part E (§23–§24, IG-Q66…IG-Q72), the Tor status fields, RULED 2026-10-24 (Rick), with amendments; Part F (§25–§26, IG-Q73…IG-Q93), the wire at the rename, RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, RULED 2026-11-11 (Rick), as posed; Part M (§34, IG-Q115…IG-Q122), the wallet's operator alarm board, PROPOSED 2026-11-28, awaiting Rick's ruling. Part N (§35, IG-Q123…IG-Q125), the node's service on Windows and its tunnel, RULED 2026-12-11 (Rick), as proposed with `remove`. Part G (§27–§28, IG-Q95…IG-Q101), the Tor supervisor's states added since Part E, RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96. Part H (§29, IG-Q103…IG-Q105), the owner's socket and the service mode, RULED 2026-11-12 (Rick), as posed. Part I (§30, IG-Q106), the owning connection, RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. Part J (§31, IG-Q107), a block's draw count on the wire (RPC 4.5), RULED 2026-11-14 (Rick). Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
+IG-Q41, the Tor binary, 2026-10-15; Part C (§16–§20, IG-Q42…IG-Q57), the RPC wire's names, 2026-10-19; Part D (§21–§22, IG-Q58…IG-Q65), checking a configuration and the shipped file, RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157; Part E (§23–§24, IG-Q66…IG-Q72), the Tor status fields, RULED 2026-10-24 (Rick), with amendments; Part F (§25–§26, IG-Q73…IG-Q93), the wire at the rename, RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, RULED 2026-11-11 (Rick), as posed; Part M (§34, IG-Q115…IG-Q122), the wallet's operator alarm board, PROPOSED 2026-11-28, awaiting Rick's ruling. Part N (§35, IG-Q123…IG-Q125), the node's service on Windows and its tunnel, RULED 2026-12-11 (Rick), as proposed with `remove`. Part O (§36, IG-Q129…IG-Q135), the staking service `shekyl-stakerd`, PROPOSED 2026-12-25, not ruled. Part G (§27–§28, IG-Q95…IG-Q101), the Tor supervisor's states added since Part E, RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96. Part H (§29, IG-Q103…IG-Q105), the owner's socket and the service mode, RULED 2026-11-12 (Rick), as posed. Part I (§30, IG-Q106), the owning connection, RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. Part J (§31, IG-Q107), a block's draw count on the wire (RPC 4.5), RULED 2026-11-14 (Rick). Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
 Each question carries its ruling in
 its own line. The rules IG-1…IG-15 are the cursor rule
 [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc); this
@@ -1979,3 +1979,84 @@ gains the parent `rpc`.
 **IG-Q125 — the tunnel's service and pipe — RULED 2026-12-11 (Rick).** `shekyl-cli service tunnel install` and `service tunnel remove`; the tunnel's `listen-pipe`, a switch, to serve consumers on `\\.\pipe\shekyl-rpc-tunnel-<network>`; `listen-pipe-account`, repeated, of a new value kind `account`: a qualified Windows account name (`MACHINE\user`, `DOMAIN\user`, `NT SERVICE\name`), resolved to a SID once at load, an unqualified or unresolvable name refused with its own code, and each resolved SID logged at start; and the tunnel's `service` switch, a row in the tunnel's table. Glossary: `tunnel` (parent `service`), `pipe` (parent `listen`) and `account` (parent `pipe`) are new; `install` and `remove` gain `tunnel`. Built by RT-W14 step 4.
 
 As built, and not part of the ruling: the install makes the key as the service's own account, since a key is read only by the account that owns it: it starts the service once with the start argument `--rpc-key-create`, which makes the key or finds a kept one, writes the fingerprint beside it and stops. The service is then left stopped, since it has no configuration and no node holds its key. A start with any other argument is refused (`config.service.start-argument`). Codes: `config.value.account-unqualified`, `config.account.unknown`, `config.account.lookup`, `config.pipe.platform`, `config.service.platform`, and `service.key` for an install whose key was not made.
+
+---
+
+## 36. Part O — the staking service, `shekyl-stakerd`
+
+**PROPOSED 2026-12-25, awaiting Rick's ruling.** The staking service is a new binary ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-Q11), and a new binary is a new Part. Ruled before this Part: the binary is `shekyl-stakerd` and "staker" stays the word for the person (STS-Q11); it ships on Linux, macOS, Windows and FreeBSD as a system service under its own account (STS-Q5); the wallet reaches it over the RPC channel, with the service's own key and three grants of its own, on a loopback listener by default and with no control onion (STS-Q6); its keystore has no setting (STS-Q7). Open, and proposed here: its option table, its service words, the three grants' names, and the wallet's words for the handoff and the stop. Nothing in this Part is built, and no glossary row or table row elsewhere in this document changes until it is ruled.
+
+The service has no command words and no console. Like the tunnel, what it does once and exits is a switch (IG-Q109's shape).
+
+**IG-Q129 — the service's name in other binaries' names — PROPOSED.** A new subject, `staking`: this wallet's staking service, as `daemon` is the node a wallet binary talks to. `stake` stays the stake itself, the balance and the bond, and `staker` is not a term: it is the person. `staking` also takes the parent `service`, as `daemon` and `tunnel` do, for the words that install it (IG-Q133).
+
+**IG-Q130 — the three grants — PROPOSED.** `handoff`, `stop` and `status`.
+
+| Grant | What a key that holds it may ask | Also needs |
+|---|---|---|
+| `handoff` | hand a persona over: its keys, its exit keys' and control key's public halves, the release's transaction key and the registered hash; and ask which slots the service holds (STS-Q10) | the seed, to make one |
+| `stop` | stop a persona's serving, or end its plan before it is funded | a signature from the slot's control key over the service's challenge (STS-Q16); the grant admits the message and the signature authorizes it |
+| `status` | read staking state at both levels of detail, and the service's alarm record (STS-Q8) | nothing |
+
+The names are the service's vocabulary, not the daemon's: a daemon's ceiling is never read as a service's (the payload's version differs). `status` and `stop` are existing terms with their one meaning, the current state and to stop; `handoff` is new. There is no preset: three grants need no shorthand. The wallet asks for every grant and the service clamps the request to the key's ceiling, as every client of the node does (IG-Q108, as amended). A key enrolled for `status` alone reads and can change nothing.
+
+**IG-Q131 — enrolling the wallet's key — PROPOSED, and the one design question in this Part.** The node's first key is enrolled over a leg only the machine's administrator can open: the owner's socket, or a service's console key. The staking service has neither: STS-Q6 gives it one loopback listener and three grants, and none of the three enrolls. One service serves one wallet, so its enrolled set is one key.
+
+Proposed: the administrator enrolls that key through the service's own binary, run as the service's account while the service is stopped, as `rpc-console-key-reset` replaces a console key.
+
+- `rpc-client-fingerprint`, a hash as `rpc key show` prints it, command line only: record this fingerprint as the wallet's key, with all three grants, and exit. It walks `rpc client fingerprint`, as the install flag does (IG-Q124): no new term. A key already enrolled is replaced, and the line it prints names both. It runs under the data directory's lock, so it is refused while the service runs, naming that.
+- `rpc-bundle-show`, a switch: print the service's bundle (the `bytes` kind) and its fingerprint, and exit. It walks `rpc bundle show`.
+
+The wallet's key is the one it already has, one for each account and network (`rpc-client-<network>.key`, Part K as amended), so the CLI, the wallet server and the graphical wallet hold whatever the service grants it (STS-F23). `rpc key show` prints its fingerprint, unchanged.
+
+What this costs, and why it is still the proposal: replacing the wallet's key stops the service for the seconds the command runs. A second way in for a running service would be a fourth grant or a second leg, and each is a standing surface on a program that holds persona keys, kept for a step a person takes once. A stop of that length is one the service takes at every upgrade.
+
+**IG-Q132 — the service's table — PROPOSED.**
+
+| Name | Kind | Default | Surface | Notes |
+|---|---|---|---|---|
+| `help`, `version` | switch | | CLI | K |
+| `network` | one-of | `mainnet` | CLI | the daemon's row; chooses the file |
+| `service` | switch | off | CLI | Windows only, as the tunnel's row (IG-Q125): the service manager's start of the installed service. Elsewhere the platform's manager starts the binary as it is, and the name is refused (`config.service.platform`) |
+| `config-file` | path | `/etc/shekyl/shekyl-stakerd-<network>.toml` on Linux, FreeBSD and macOS, beside the daemon's (IG-13); the service's directory on Windows | CLI | IG-13 |
+| `config-verify` | switch | | CLI | IG-Q63: the checks a start makes, its keys and its keystore's wrapping key among them, then the effective configuration; creates, binds and connects to nothing |
+| `data-dir` | path | the service account's root (IG-13) + `<network>`; on Windows `%ProgramData%\shekyl-stakerd\<network>`, which only the installer creates | both | the daemon's row: exclusive lock, a network marker, no home refuses. It holds the keystore, the shard store, the plan, the enrolled set and the service's channel key (rule 148's rows) |
+| `rpc-listen` | list of endpoint | `127.0.0.1:<the network's staking port>` | both | the service's channel listener (STS-Q6). Any address, a wildcard included, as the daemon's row (RT-14): a wallet on another machine reaches it over the operator's own network. No onion and no plaintext listener exist to name |
+| `rpc-client-fingerprint` | hash | unset | CLI | IG-Q131: enrolls the wallet's key and exits |
+| `rpc-bundle-show` | switch | | CLI | IG-Q131: prints the service's bundle and exits |
+| `daemon-endpoint` | peer-endpoint | unset: "this computer" (RT-15) | both | IG-Q108: the node the service follows and posts through, over the channel |
+| `daemon-socks` | endpoint | unset | both | IG-Q108; required for an onion |
+| `daemon-bundle-file` | path | unset | both | IG-Q108 |
+| `rpc-key-file` | path | the data directory + `rpc-shekyl-stakerd-<network>.key` | both | IG-Q108: the key the service dials the node with, a client's key, apart from the key its own listener answers with |
+| `rpc-key-create`, `rpc-key-show` | switch | | CLI | IG-Q109: each acts on `rpc-key-file` and exits. The node's administrator enrolls the fingerprint with the `wallet` preset |
+| `tor-file` | path | unset: discovery, as the daemon's `tor-file` | both | the Tor binary the service runs for its personas' onions; the wallet binaries' row, which goes with the wallet's Tor manager (`STAKING_SERVICE.md` §8, slice 7) |
+| `log-file` | path | the default data directory + `shekyl-stakerd-<network>.log`, as the daemon's row | both | |
+| `log-level`, `log-category`, `log-size-max` | the daemon's kinds | `warn`, `none`, `1GiB` | both | read by the daemon's mapping (`shekyl_daemon_config::logging`) |
+
+Not rows, and why. No wallet, password or seed row: the service holds no Principal key and opens no wallet file. No keystore row (STS-Q7: no setting). No `rpc-connections-max`: one key holds at most `SESSIONS_PER_CLIENT` sessions and the listener's cap is a constant beside it. No `instance`: one service for each network on a machine; a second wallet's service on the same machine is not provided for, and would be this row. No `dev-` row yet; a regtest lever the walks need is added with the slice that needs it, under IG-8.
+
+The network's staking port is a number for each network, chosen with the service's shell (slice 5) beside the channel ports, not here.
+
+**IG-Q133 — the service words — PROPOSED.** `shekyl-cli service staking install [--rpc-client-fingerprint <fingerprint>]` and `service staking remove [--data]`, on Windows, as the node's and the tunnel's (IG-Q123, IG-Q125). `install` and `remove` gain the parent `staking`. The install makes the service's account, its directory and both keys, enrolls the fingerprint given, prints the service's fingerprint and the fingerprint the node's administrator must enroll, and starts the service. On macOS the installer is `shekyl-stakerd-install`, with the same flag (IG-Q124). A package for Linux or FreeBSD enrolls no one: it prints the two commands an administrator runs, `shekyl-stakerd --rpc-client-fingerprint` for the wallet's key and `rpc client add` on the node for the service's.
+
+`remove` refuses while the service holds a persona that is not released, with `--data` or without, and says which: the data directory holds the keys a live bond is served and released with, and removing it gives up the bond. `--data` removes the directory of a service that holds none.
+
+**IG-Q134 — the wallet's rows for its service — PROPOSED.** In `shekyl-cli` and `shekyl-wallet-rpc`, and the graphical wallet's settings under the same names:
+
+| Name | Kind | Default | Surface | Notes |
+|---|---|---|---|---|
+| `staking-endpoint` | endpoint | unset: "this computer", the service's machine-wide record, as the node's (RT-15) | both | a literal address and port; an onion is refused (STS-Q6: no control onion), so the kind is `endpoint` and there is no `staking-socks` |
+| `staking-bundle-file` | path | unset: the bundle the machine-wide record carries | both | the service's bundle as `rpc-bundle-show` prints it; required with an explicit `staking-endpoint`, as `daemon-bundle-file` is |
+
+The wallet's key is `rpc-key-file`'s, unchanged. `endpoint` and `bundle` gain the parent `staking`.
+
+**IG-Q135 — the wallet's words for the handoff and the stop — PROPOSED.** No word is renamed, and one is new.
+
+- **The handoff is part of making a stake.** `stake add` and `stake join` hand the new persona to the service as one of their steps, attended. The terms they show before `--yes` name the service by its fingerprint.
+- **The stop keeps its words.** `stake release` stops a serving persona for good, and `stake cancel` ends a stake before it is funded. Each is now a message to the service under the slot's control key (STS-Q16), so each needs the wallet open with its seed. `stake collect` is the drain from the exit keys, the wallet's own send.
+- **New: `stake handoff [--replace] [--yes]`.** It hands the open stake's persona to this wallet's service again: after the service's files were lost, or the service moved to another machine (`STAKING_SERVICE.md` §4.9). `handoff` is a verb under `stake`. Without `--replace` it is refused when the wallet's record names another service for the slot, and the refusal names that service's fingerprint. `--replace` is the person's word that the first service is gone (STS-Q10): it travels in the handoff, clears the new service's onion check, and its prompt says what two services with one persona do, publish one onion key, sign receipts with one key and post claims for the same epochs (`STAKING_SERVICE.md` §4.8), and when the old descriptor expires. `--yes` does not skip that prompt's text in a script's output. `replace` is a new term under `handoff`.
+- **`stake status`** reads the service under the `status` grant and stores nothing (STS-Q8): the short level as it prints today, and `stake status --detail` the detailed one, the serving endpoint's two cut totals among its lines. `detail` is a new term under `status`: the detailed level of a status read. `full` is not reused: its one meaning is the whole address. A service that cannot be reached is said as that, with the endpoint dialed.
+
+The wire's method names on the service's channel are not in this Part. Each is a row of Part C's kind, brought with the slice that builds it (`STAKING_SERVICE.md` §8, slices 6 to 8).
+
+**Glossary rows this Part would add, once ruled.** New terms: `staking` (subject; parent also `service`), `handoff` (under `stake`, a verb; also a grant's name), `replace` (under `handoff`), `detail` (under `status`). New parents: `install` and `remove` under `staking`; `endpoint` and `bundle` under `staking`; `show` under `bundle` and `fingerprint` under `client` as option paths of `shekyl-stakerd`, which they already walk.

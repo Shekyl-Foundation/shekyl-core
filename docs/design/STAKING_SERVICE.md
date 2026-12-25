@@ -879,7 +879,7 @@ its own status.
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
   words, the three grants' names and the words the wallet uses for the
   handoff and the stop. A new binary is a new Part there, carried by this
-  lane.
+  lane: Part O (§36), proposed and not ruled.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
