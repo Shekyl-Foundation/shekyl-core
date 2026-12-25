@@ -29,5 +29,6 @@ pub mod standoff;
 pub mod timing_cluster;
 mod transport;
 
+pub use coupled::fees::free_entry::annual::placement;
 pub use coupled::fees::free_entry::annual::{price_year, Locks, MarketYear, Price, Reading};
 pub use coupled::Snapshot;

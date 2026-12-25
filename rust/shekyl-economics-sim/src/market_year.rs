@@ -90,6 +90,13 @@ impl AnnualMarket {
         Ok(())
     }
 
+    pub fn placement(&self) -> Result<shekyl_staking_sim::placement::PlacementYear, String> {
+        shekyl_staking_sim::placement::place_year(
+            &self.input,
+            self.readings.iter().map(|o| &o.reading),
+        )
+    }
+
     fn observations(&self, purpose: Purpose<'_>) -> Result<Vec<Observation>, String> {
         let input = &self.input;
         let y = &input.snapshot;
@@ -293,7 +300,19 @@ mod tests {
                 *locks = serde_json::Value::Null;
             }
         }
-        assert_eq!(serde_json::to_value(yearly).unwrap()["readings"], expected);
+        let before = serde_json::to_value(&yearly).unwrap();
+        let placement = serde_json::to_value(yearly.placement().unwrap()).unwrap();
+        assert_eq!(placement["cells"].as_array().unwrap().len(), 3 * 11);
+        assert_eq!(
+            placement["unavailable"],
+            serde_json::json!(["wire_maximum_control", "claim_capacity"])
+        );
+        let cell = &placement["cells"][0];
+        assert_eq!(cell["staggered"]["minimum"], 0);
+        assert_eq!(cell["staggered"]["backstop_reliance_shards"], 10);
+        assert_eq!(cell["book"], expected[0]["book"]);
+        assert_eq!(serde_json::to_value(&yearly).unwrap(), before);
+        assert_eq!(before["readings"], expected);
         let last = rows.last().unwrap();
         assert!(last["unavailable"].is_string());
         assert!(last.get("book").is_none());

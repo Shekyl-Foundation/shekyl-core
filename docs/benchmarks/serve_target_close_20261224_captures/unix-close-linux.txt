@@ -1,0 +1,105 @@
+bundle.tar.gz: OK
+stage/tor/tor: OK
+dc9ed92f7d3459b0dd2869da2538d05f0cb987c91b609e7a46de338860ef6523  unix_close.py
+Linux-6.12.117+deb13-amd64-x86_64-with-glibc2.41 x86_64 3.13.5
+start 2026-12-24T20:51:41Z
+part 1: the two ends alone, 20 requests an arm
+tcp   size=1120     when=none          close=plain  whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=none          close=shut   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=none          close=drain  whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=plain  whole body 20/20 least=1120     endings=ECONNRESET:20
+tcp   size=1120     when=before        close=shut   whole body 20/20 least=1120     endings=eof:20
+tcp   size=1120     when=before        close=drain  whole body 20/20 least=1120     endings=eof:20
+tcp   size=1048576  when=none          close=plain  whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=none          close=shut   whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=none          close=drain  whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=before        close=plain  whole body  0/20 least=127104   endings=ECONNRESET:20
+tcp   size=1048576  when=before        close=shut   whole body  0/20 least=127104   endings=ECONNRESET:20
+tcp   size=1048576  when=before        close=drain  whole body 20/20 least=1048576  endings=eof:20
+tcp   size=1048576  when=after/4096    close=plain  whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+tcp   size=1048576  when=after/4096    close=shut   whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+tcp   size=1048576  when=after/4096    close=drain  whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+unix  size=1120     when=none          close=plain  whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=none          close=shut   whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=none          close=drain  whole body 20/20 least=1120     endings=eof:20
+unix  size=1120     when=before        close=plain  whole body 20/20 least=1120     endings=ECONNRESET:20
+unix  size=1120     when=before        close=shut   whole body 20/20 least=1120     endings=ECONNRESET:20
+unix  size=1120     when=before        close=drain  whole body 20/20 least=1120     endings=eof:20
+unix  size=1048576  when=none          close=plain  whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=none          close=shut   whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=none          close=drain  whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=before        close=plain  whole body 20/20 least=1048576  endings=ECONNRESET:20
+unix  size=1048576  when=before        close=shut   whole body 20/20 least=1048576  endings=ECONNRESET:20
+unix  size=1048576  when=before        close=drain  whole body 20/20 least=1048576  endings=eof:20
+unix  size=1048576  when=after/4096    close=plain  whole body 20/20 least=1048576  endings=send-EPIPE:20 server done first 20/20
+unix  size=1048576  when=after/4096    close=shut   whole body 20/20 least=1048576  endings=send-EPIPE:20 server done first 20/20
+unix  size=1048576  when=after/4096    close=drain  whole body 20/20 least=1048576  endings=eof:20 server done first 20/20
+RESULT part 1: control without unread bytes: every body whole
+RESULT part 1: control, TCP closed plainly with unread bytes: loss seen
+RESULT part 1: Unix socket, unread bytes before, close=plain: every body whole
+RESULT part 1: Unix socket, unread bytes before, close=shut: every body whole
+RESULT part 1: Unix socket, unread bytes before, close=drain: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=plain: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=shut: every body whole
+RESULT part 1: Unix socket, unread bytes after, close=drain: every body whole
+part 1 end 2026-12-24T20:57:59Z
+part 2 start 2026-12-24T20:57:59Z
+part 2: through tor, 10 requests an arm
+Tor version 0.4.9.18 (git-5c3821948ec0b73c).
+the probe's tor is pid 3451469
+bootstrap: done
+ADD_ONION, tcp target -> 250 OK
+ADD_ONION, unix target -> 250 OK
+descriptor uploads seen: 2 of 2
+tcp   size=1120     when=none          close=plain  whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=none          close=shut   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=none          close=drain  whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=plain  whole body  0/10 least=996      endings=eof:10
+tcp   size=1120     when=before        close=shut   whole body 10/10 least=1120     endings=eof:10
+tcp   size=1120     when=before        close=drain  whole body 10/10 least=1120     endings=eof:10
+tcp   size=1048576  when=none          close=plain  whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=none          close=shut   whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=none          close=drain  whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=before        close=plain  whole body  0/10 least=126970   endings=eof:10
+tcp   size=1048576  when=before        close=shut   whole body  0/10 least=126970   endings=eof:10
+tcp   size=1048576  when=before        close=drain  whole body 10/10 least=1048576  endings=eof:10
+tcp   size=1048576  when=after/4096    close=plain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+tcp   size=1048576  when=after/4096    close=shut   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+tcp   size=1048576  when=after/4096    close=drain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+tcp   size=1048576  when=after/262144  close=plain  whole body  6/10 least=914090   endings=ECONNRESET:4,eof:6 server done first 10/10
+tcp   size=1048576  when=after/262144  close=shut   whole body  5/10 least=910086   endings=ECONNRESET:5,eof:5 server done first 10/10
+tcp   size=1048576  when=after/262144  close=drain  whole body  4/10 least=915914   endings=ECONNRESET:6,eof:4 server done first 10/10
+unix  size=1120     when=none          close=plain  whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=none          close=shut   whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=none          close=drain  whole body 10/10 least=1120     endings=eof:10
+unix  size=1120     when=before        close=plain  whole body  0/10 least=996      endings=eof:10
+unix  size=1120     when=before        close=shut   whole body  0/10 least=996      endings=eof:10
+unix  size=1120     when=before        close=drain  whole body 10/10 least=1120     endings=eof:10
+unix  size=1048576  when=none          close=plain  whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=none          close=shut   whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=none          close=drain  whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=before        close=plain  whole body  5/10 least=1048270  endings=eof:10
+unix  size=1048576  when=before        close=shut   whole body  3/10 least=1048290  endings=eof:10
+unix  size=1048576  when=before        close=drain  whole body 10/10 least=1048576  endings=eof:10
+unix  size=1048576  when=after/4096    close=plain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/4096    close=shut   whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/4096    close=drain  whole body 10/10 least=1048576  endings=eof:10 server done first 10/10
+unix  size=1048576  when=after/262144  close=plain  whole body  1/10 least=908336   endings=ECONNRESET:9,eof:1 server done first 10/10
+unix  size=1048576  when=after/262144  close=shut   whole body  0/10 least=913676   endings=ECONNRESET:10 server done first 10/10
+unix  size=1048576  when=after/262144  close=drain  whole body  4/10 least=903718   endings=ECONNRESET:6,eof:4 server done first 10/10
+tor warnings: 1
+  Dec 24 15:57:59.288 [warn] ControlPort is open, but no authentication method has been configured.  This means that any program on your computer can reconfigure your Tor.  That's bad!  You should upgrade your Tor controller as soon as possible.
+body bytes that reached the requester through tor: 228156082
+arms not run for the time limit: 0
+part 2 end 2026-12-24T21:20:19Z
+RESULT part 2: control without unread bytes: every body whole
+RESULT part 2: control, TCP closed plainly with unread bytes: loss seen
+RESULT part 2: Unix socket, unread bytes before, close=plain: body lost in size=1120 tail=0, size=1048576 tail=0
+RESULT part 2: Unix socket, unread bytes before, close=shut: body lost in size=1120 tail=0, size=1048576 tail=0
+RESULT part 2: Unix socket, unread bytes before, close=drain: every body whole
+RESULT part 2: Unix socket, unread bytes after, close=plain: body lost in size=1048576 tail=262144
+RESULT part 2: Unix socket, unread bytes after, close=shut: body lost in size=1048576 tail=262144
+RESULT part 2: Unix socket, unread bytes after, close=drain: body lost in size=1048576 tail=262144
+server notes: none
+end 2026-12-24T21:20:20Z
+rc=0

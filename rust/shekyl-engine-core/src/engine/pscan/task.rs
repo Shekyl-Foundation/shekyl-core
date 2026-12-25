@@ -796,10 +796,7 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
     Sched: ScanSchedule,
     D: DispatchTick,
 {
-    let mut accrual = match initial {
-        Some(state) => PScanAccrual::from_state(&state),
-        None => PScanAccrual::genesis(),
-    };
+    let mut accrual = accrual_from_stored(initial.as_ref());
     let mut retired_this_session: BTreeSet<PCanonicalId> = BTreeSet::new();
 
     loop {
@@ -845,6 +842,18 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
             // tick. A blip must not kill the firewalled scan.
             Err(e) => tracing::warn!(error = %e, "P-scan sweep failed; retrying next tick"),
         }
+    }
+}
+
+/// Where a persona scan starts: at the stored state's frontier, or at
+/// genesis when there is none. A missing or refused file is the second case,
+/// which is what makes the scan's state a view of the chain (rule 48): the
+/// chain and the persona keys rebuild it, and the task takes this one path to
+/// do so.
+fn accrual_from_stored(stored: Option<&PScanState>) -> PScanAccrual {
+    match stored {
+        Some(state) => PScanAccrual::from_state(state),
+        None => PScanAccrual::genesis(),
     }
 }
 

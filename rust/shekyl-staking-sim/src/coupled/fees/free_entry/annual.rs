@@ -4,7 +4,9 @@
 // BSD-3-Clause
 
 //! Price the economics simulator's annual purses with the same free-entry
-//! search as the snapshot control. A floor probe never enters this path.
+//! search as the snapshot control. Placement uses a floor probe only
+//! to size the scheduled claim. It never sets the population.
+pub mod placement;
 use super::*;
 use shekyl_tx_weight::SpendLayers;
 
@@ -176,54 +178,62 @@ pub fn price_year(input: &MarketYear) -> Result<Vec<Reading>, String> {
         .ok_or("missing pruning history")?;
     let mut rows = Vec::new();
     for size in [SMALL, MAX_HOLDINGS_SHARDS] {
-        if shards < size as u64 {
-            rows.push(Reading::Unavailable {
-                size,
-                unavailable: "fewer eligible shards than portfolio",
-            });
-            continue;
-        }
-        for seed in SEEDS {
-            let exp = Experiment {
-                y,
-                shards,
-                seed,
-                shape: Shape::default(),
-                arm: Arm {
-                    policy: KEYED,
-                    window: archival_params().max_claim_age_w as usize,
-                    offline_pct: 0,
-                },
-                terms: Terms::default(),
-                life: epochs(1),
-                carry: CapitalCarry::Off,
-                reservation: 0.,
-                exact_minimum: false,
-            };
-            let mut market = Market::new(exp, size);
-            let crossings = COSTS.map(|cost| market.bracket(cost));
-            for (cost, (n, cap)) in COSTS.into_iter().zip(crossings) {
-                let book = market.book(n);
-                let fees = market
-                    .points
-                    .get(&n)
-                    .and_then(|p| p.after_fees(book, exp.life));
-                let nonmonotone = market.nonmonotone(n, cost);
-                rows.push(Reading::Priced(Price {
-                    seed,
-                    size,
-                    cost_fraction: cost,
-                    eligible_pruned: shards,
-                    book,
-                    market_holders_per_shard: book.pairs as f64 / shards as f64,
-                    supply_ceiling: n == cap,
-                    nonmonotone_sample: nonmonotone,
-                    after_fees_skl_per_held_gb_year: fees,
-                }));
-            }
-        }
+        price_size(y, shards, size, &mut rows);
     }
     Ok(rows)
+}
+
+fn experiment(y: &Snapshot, shards: u64, seed: u64) -> Experiment<'_> {
+    Experiment {
+        y,
+        shards,
+        seed,
+        shape: Shape::default(),
+        arm: Arm {
+            policy: KEYED,
+            window: archival_params().max_claim_age_w as usize,
+            offline_pct: 0,
+        },
+        terms: Terms::default(),
+        life: epochs(1),
+        carry: CapitalCarry::Off,
+        reservation: 0.,
+        exact_minimum: false,
+    }
+}
+
+fn price_size(y: &Snapshot, shards: u64, size: usize, rows: &mut Vec<Reading>) {
+    if shards < size as u64 {
+        rows.push(Reading::Unavailable {
+            size,
+            unavailable: "fewer eligible shards than portfolio",
+        });
+        return;
+    }
+    for seed in SEEDS {
+        let exp = experiment(y, shards, seed);
+        let mut market = Market::new(exp, size);
+        let crossings = COSTS.map(|cost| market.bracket(cost));
+        for (cost, (n, cap)) in COSTS.into_iter().zip(crossings) {
+            let book = market.book(n);
+            let fees = market
+                .points
+                .get(&n)
+                .and_then(|p| p.after_fees(book, exp.life));
+            let nonmonotone = market.nonmonotone(n, cost);
+            rows.push(Reading::Priced(Price {
+                seed,
+                size,
+                cost_fraction: cost,
+                eligible_pruned: shards,
+                book,
+                market_holders_per_shard: book.pairs as f64 / shards as f64,
+                supply_ceiling: n == cap,
+                nonmonotone_sample: nonmonotone,
+                after_fees_skl_per_held_gb_year: fees,
+            }));
+        }
+    }
 }
 
 #[cfg(test)]

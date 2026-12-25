@@ -5,10 +5,10 @@
 
 //! Price the honest zone snapshots at the three-holder floor.
 
-#![cfg(test)]
-
 use super::*;
+#[cfg(test)]
 use shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as CAP;
+#[cfg(test)]
 use shekyl_wire::transaction::{COINBASE_RESERVE, TX_WEIGHT_LIMIT};
 
 fn quote(exp: Experiment<'_>, size: usize, n: usize, actual: bool) -> Option<(Tx, u64)> {
@@ -18,21 +18,29 @@ fn quote(exp: Experiment<'_>, size: usize, n: usize, actual: bool) -> Option<(Tx
     let p = m
         .basket
         .trace(exp.y, b, sigma, b.extra.min(size as u64), exp.seed, n)
-        .unwrap();
-    let prices = Prices::new(exp.y, exp.y.standard_rate_atomic)
-        .with_claim_limit(exp.terms.claim_limit.unwrap());
+        .ok()?;
+    let prices = Prices::new(exp.y, exp.y.standard_rate_atomic);
+    #[cfg(test)]
+    let prices = exp
+        .terms
+        .claim_limit
+        .map_or(prices, |limit| prices.with_claim_limit(limit));
     let tx = prices.zone_quote(&p.holdings, &p.earned, actual)?;
     Some((tx, p.earned[0].amount * n as u64))
 }
 
 // The size is bounded by both the claim framing and the holdings list.
 // Price the actual midpoint basket again at each candidate size.
-fn capacity(exp: Experiment<'_>, n: usize, actual: bool) -> usize {
+pub(super) fn capacity(exp: Experiment<'_>, n: usize, actual: bool) -> Option<usize> {
     let fits = |size| quote(exp, size, n, actual).is_some();
-    if fits(MAX_HOLDINGS_SHARDS) {
-        return MAX_HOLDINGS_SHARDS;
+    let maximum = exp.shards.min(MAX_HOLDINGS_SHARDS as u64) as usize;
+    if maximum == 0 {
+        return None;
     }
-    let (mut low, mut high) = (0, MAX_HOLDINGS_SHARDS);
+    if fits(maximum) {
+        return Some(maximum);
+    }
+    let (mut low, mut high) = (0, maximum);
     while high - low > 1 {
         let mid = low + (high - low) / 2;
         if fits(mid) {
@@ -41,9 +49,12 @@ fn capacity(exp: Experiment<'_>, n: usize, actual: bool) -> usize {
             high = mid;
         }
     }
-    assert!(low > 0 && fits(low));
+    if low == 0 {
+        return None;
+    }
+    assert!(fits(low));
     assert!(!fits(low + 1));
-    low
+    Some(low)
 }
 
 #[test]
@@ -58,6 +69,7 @@ fn volume_book() {
     books("J_PURSE", 15);
 }
 
+#[cfg(test)]
 fn books(input: &str, expected: usize) {
     let path = std::env::var(input).unwrap();
     let rows = std::fs::read_to_string(path).unwrap();
@@ -92,18 +104,18 @@ fn books(input: &str, expected: usize) {
             let Policy::Scheduled { period } = KEYED else {
                 unreachable!()
             };
-            let large = capacity(exp, period, false);
+            let large = capacity(exp, period, false).unwrap();
             let sizes = [
                 large,
-                capacity(exp, period, true),
-                capacity(exp, CAP, false),
-                capacity(exp, CAP, true),
+                capacity(exp, period, true).unwrap(),
+                capacity(exp, CAP, false).unwrap(),
+                capacity(exp, CAP, true).unwrap(),
             ];
             // An extra epoch repeats the work but shares one holdings list.
             // Check the best product over all legal credit spans.
             for (actual, top) in [(false, sizes[2]), (true, sizes[3])] {
                 if top < MAX_HOLDINGS_SHARDS {
-                    assert!((1..CAP).all(|n| n * capacity(exp, n, actual) <= CAP * top));
+                    assert!((1..CAP).all(|n| n * capacity(exp, n, actual).unwrap() <= CAP * top));
                 }
             }
             for size in [1, SMALL, large] {
