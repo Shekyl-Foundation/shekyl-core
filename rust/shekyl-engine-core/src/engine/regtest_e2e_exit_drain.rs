@@ -30,7 +30,7 @@ use shekyl_crypto_pq::archival_p::{
 };
 use shekyl_crypto_pq::exit_outputs::{release_outputs_ahead, RELEASE_OUTPUTS};
 use shekyl_crypto_pq::label::sentinel_plaintext;
-use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
+use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, HybridSecretKey, SignatureScheme as _};
 use shekyl_crypto_pq::TxKey;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::send_journal_block::SendState;
@@ -40,7 +40,7 @@ use shekyl_tx_builder::{
     open_spend, sign_transaction_with_terms, tx_prefix_hash_from_parts_with_extra, AuthSlots,
     SpendLayout,
 };
-use shekyl_types::{PCanonicalId, TxHash};
+use shekyl_types::{PCanonicalId, SigningPayloadHash, TxHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
 use tokio::sync::RwLock;
@@ -275,17 +275,10 @@ async fn release_paying_the_exit_keys(
         &network_id,
     )
     .expect("the spend opens");
-    let bond_sig = HybridEd25519MlDsa
-        .sign(
-            &keys.bond_spend_sk,
-            shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-            open.sole_extra_payload()
-                .expect("the bond slot's payload")
-                .as_bytes(),
-        )
-        .expect("the bond slot signs")
-        .to_canonical_bytes()
-        .expect("the signature encodes");
+    let bond_sig = bond_slot_signature(
+        &keys.bond_spend_sk,
+        open.sole_extra_payload().expect("the bond slot's payload"),
+    );
     let wire = open.seal(vec![bond_sig]).expect("the spend seals");
     let bytes = finalize_bond_tx(persona, &wire)
         .expect("the release encodes")
@@ -608,4 +601,19 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the drain landed at {drain_height}: {received} to the wallet's own address, fee {}",
         drain_row.fee
     );
+}
+
+/// The bond slot's signature over the payload the open spend names for
+/// it, under the transaction-authorization domain, as the exit's own
+/// signing step makes it.
+fn bond_slot_signature(bond_spend_sk: &HybridSecretKey, payload: &SigningPayloadHash) -> Vec<u8> {
+    HybridEd25519MlDsa
+        .sign(
+            bond_spend_sk,
+            shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
+            payload.as_bytes(),
+        )
+        .expect("the bond slot signs")
+        .to_canonical_bytes()
+        .expect("the signature encodes")
 }
