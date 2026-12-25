@@ -135,7 +135,9 @@ session_test!(
         const STEP: Duration = Duration::from_secs(6);
         let mut rig = Rig::manual(Settings {
             intervals: Intervals {
-                timed_sync_min: Duration::from_secs(20),
+                // Several fall inside the deadline, so the peer has
+                // answered more than one whichever turn each leaves on.
+                timed_sync_min: Duration::from_secs(10),
                 timed_sync_jitter: Duration::ZERO,
             },
             ..Settings::default()
