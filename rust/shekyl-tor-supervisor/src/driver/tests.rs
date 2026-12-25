@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::*;
+use crate::classify_pin;
 use shekyl_tor_control_client::binary::{AskFailure, TorVersion};
 use shekyl_tor_control_client::supervisor::{wire_cause, Cause};
 use shekyl_tor_status::TorCause;

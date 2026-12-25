@@ -1643,7 +1643,16 @@ stopped, a directory retired. So
 a status ask (`Supervisor::status`) and the stop are taken in the next pass
 whatever Tor is doing, which is when an operator asks what is wrong
 (`a_status_ask_and_the_stop_are_taken_while_tor_does_not_answer`). The
-one wait the loop makes is the only one classified for a sleep.
+inbox wait is the only wait classified for a sleep.
+
+The binary check is the drain's own wait, not a control request and not
+that inbox wait (`driver/pin.rs`). It hashes a pinned directory, or runs a
+system tor's `--version` and `--list-modules` up to their bound (TB-14).
+Either one on the driver's task would hold the runtime's worker. The check
+runs on the blocking pool; the loop awaits it and folds its input before
+the drain continues, so a launch the check queues still follows it in that
+pass. A stop posted during the check is taken when the drain returns to
+the inbox. The check takes no in-flight number.
 
 Three orderings the awaiting loop gave are the queue's own. The onion's
 service and its upload rounds are set when `ADD_ONION` is sent, since Tor

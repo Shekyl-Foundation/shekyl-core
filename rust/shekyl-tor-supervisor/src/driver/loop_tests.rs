@@ -170,7 +170,7 @@ fn the_driver_reports_beside_it_and_says_its_lines() {
         // This step is the report alone. Performing the pin check that the
         // start left queued would move the phase before the line is asked.
         drive.step.items = vec![Produced::Report(running)];
-        let _performed = drive.perform();
+        let _performed = drive.perform().await;
         assert_eq!(recorded.reports(), [running]);
         drop(recorded.said());
         for (action, posture) in [(Action::Announce, true), (Action::SayProgress, false)] {

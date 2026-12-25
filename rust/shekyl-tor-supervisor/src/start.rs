@@ -36,6 +36,10 @@ pub enum OnionSource {
 }
 
 /// Where the binary a launch runs comes from.
+///
+/// Cloned onto the blocking pool for the pin check: the check reads it and
+/// the driver keeps its own (`driver/pin.rs`).
+#[derive(Clone)]
 pub enum PinSource {
     /// Discovered and checked as the target's disposition says: against
     /// the pin, or a system tor's check (TB-14). At this path, or where the

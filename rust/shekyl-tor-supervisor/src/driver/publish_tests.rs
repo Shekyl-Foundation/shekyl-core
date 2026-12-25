@@ -79,6 +79,10 @@ fn serve(drive: &mut TestDrive, actions: Vec<Action>, at: u64, served: &mut Serv
             | Action::TakeDown
             | Action::StopRoute => match drive.act(action) {
                 Ok(Acted::Fold(inputs)) => inputs,
+                // This stand-in answers `CheckPin` itself, above.
+                Ok(Acted::CheckPin) => {
+                    unreachable!("CheckPin is answered above, not through act")
+                }
                 Ok(Acted::Stop) | Err(_) => Vec::new(),
             },
             Action::CheckPin => vec![Input::PinAccepted {
