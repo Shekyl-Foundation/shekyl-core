@@ -472,7 +472,7 @@ separator:
 | --- | --- | --- | --- |
 | Linux, `/run/user/4294967295` | 20 | 63 | 107 |
 | macOS, the user temporary directory, as measured | 48 | 91 | 103 |
-| The fixed service directories | named by `STAKING_SERVICE.md` | must come to 103 or less | 103 |
+| The staking service's directories, `STAKING_SERVICE.md` §3 | 26 at most | 69 at most | 103 |
 
 The fixed service directories are constants, and a constant assertion
 beside them holds each to the limit, so a directory that is too long
@@ -843,9 +843,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
      does not start has one. That is a change to the wallet contract and
      has a GUI half;
    - the service directories named in `STAKING_SERVICE.md` and held to
-     §4.3's bound and its characters. Read 2026-12-24: that document
-     names none yet. Its lane has the bound, a directory of 60 bytes or
-     less, and the characters, and names them in its own pull request.
+     §4.3's bound and its characters. Named there in §3, under "Its
+     runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
+     all three hold only the bytes §4.1 allows and the longest path is
+     69 bytes. The constant assertion lands with the constants.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
