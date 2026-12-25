@@ -141,7 +141,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         for blob in reply.txs {
             let state = Arc::clone(&state);
             door.offer(
-                blob,
+                &blob,
                 Arrival::Refill,
                 Box::new(move |admit| lock(&state).answered(admit)),
             );

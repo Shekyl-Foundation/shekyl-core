@@ -34,12 +34,11 @@ pub enum NamedSeed {
     Concurrent = 20,
     CloseMid = 30,
     Refuse = 31,
-    SendOver = 32,
     Backpressure = 40,
 }
 
 impl NamedSeed {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Handshake,
         Self::SplitHeader,
         Self::SplitEachByte,
@@ -48,7 +47,6 @@ impl NamedSeed {
         Self::Concurrent,
         Self::CloseMid,
         Self::Refuse,
-        Self::SendOver,
         Self::Backpressure,
     ];
 
@@ -68,16 +66,11 @@ pub const PROPERTY_SEEDS: Range<u64> = 100..116;
 /// channel under.
 pub(crate) const SEAM_NETWORK_ID: [u8; 16] = [0x11; 16];
 
-/// The seam host's send queue. One byte past it does not fit.
+/// The seam host's send queue.
 pub const SEND_QUEUE_BYTES: usize = 64 * 1024;
 
 /// How long a backpressure host stops reading. A harness pause, not a deadline.
 pub const READ_PAUSE: Duration = Duration::from_millis(400);
-
-/// How long a send-over host in another process than its peer lets the
-/// handshake response leave before the cap refusal closes the queue. In one
-/// process the host waits for the peer's word instead ([`crate::run_seam`]).
-pub const SEND_OVER_SETTLE: Duration = Duration::from_millis(50);
 
 const CLOSE_AFTER: usize = 10;
 /// Larger than this host's TCP window (`tcp_rmem` max is 6 MiB), so a write
@@ -92,8 +85,6 @@ pub enum AfterHandshake {
     None,
     /// Queue a `COMMAND_TIMED_SYNC` notify of the bytes `relay`.
     Follow,
-    /// Queue one byte past [`SEND_QUEUE_BYTES`].
-    SendOver,
     /// Stop reading for [`READ_PAUSE`].
     Pause,
 }
@@ -103,7 +94,6 @@ impl AfterHandshake {
         match self {
             Self::None => "none",
             Self::Follow => "follow",
-            Self::SendOver => "send-over",
             Self::Pause => "pause",
         }
     }
@@ -112,7 +102,6 @@ impl AfterHandshake {
         match text {
             "none" => Ok(Self::None),
             "follow" => Ok(Self::Follow),
-            "send-over" => Ok(Self::SendOver),
             "pause" => Ok(Self::Pause),
             _ => Err(Error::new(format!("unknown after {text}"))),
         }
@@ -141,22 +130,18 @@ impl Script {
     pub fn version(&self) -> TranscriptVersion {
         match self.after {
             AfterHandshake::Pause => TranscriptVersion::V2,
-            AfterHandshake::None | AfterHandshake::Follow | AfterHandshake::SendOver => {
-                TranscriptVersion::V1
-            }
+            AfterHandshake::None | AfterHandshake::Follow => TranscriptVersion::V1,
         }
     }
 
     pub fn follow_bytes(&self) -> Option<Vec<u8>> {
         match self.after {
             AfterHandshake::Follow => Some(timed_sync_relay()),
-            AfterHandshake::None | AfterHandshake::SendOver | AfterHandshake::Pause => None,
+            AfterHandshake::None | AfterHandshake::Pause => None,
         }
     }
 
     /// What the peer should read if both stacks follow the plan.
-    ///
-    /// Seed 32 may then see a suffix the epee host accepted past the seam cap.
     pub fn expected_recv(&self) -> Vec<u8> {
         let mut out = self.invoke_reply.clone();
         if let Some(follow) = self.follow_bytes() {
@@ -166,9 +151,7 @@ impl Script {
     }
 
     pub fn recv_matches(&self, recv: &[u8]) -> bool {
-        let expected = self.expected_recv();
-        recv == expected.as_slice()
-            || (self.after == AfterHandshake::SendOver && recv.starts_with(&expected))
+        recv == self.expected_recv().as_slice()
     }
 }
 
@@ -288,17 +271,6 @@ fn named_script(named: NamedSeed) -> Result<Script, Error> {
                 vec![invoke.len()],
             ))
         }
-        NamedSeed::SendOver => Ok(Script {
-            phases: vec![Phase {
-                write: base.invoke.clone(),
-                splits: vec![base.invoke.len()],
-                read_messages: 1,
-                close_after: None,
-            }],
-            invoke_reply: base.response,
-            after: AfterHandshake::SendOver,
-            end: End::Established,
-        }),
         NamedSeed::Backpressure => {
             let chunk = notify(NOTIFY_NEW_COMPACT_BLOCK, &vec![0u8; BACKPRESSURE_CHUNK]);
             let mut blob = Vec::with_capacity(chunk.len() * BACKPRESSURE_CHUNKS);
@@ -421,7 +393,6 @@ mod tests {
         for after in [
             AfterHandshake::None,
             AfterHandshake::Follow,
-            AfterHandshake::SendOver,
             AfterHandshake::Pause,
         ] {
             assert_eq!(

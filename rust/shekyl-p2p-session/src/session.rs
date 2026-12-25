@@ -32,15 +32,15 @@ use shekyl_capped_stream::Session;
 use shekyl_levin::{
     Command, CoreSyncData, PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps,
 };
-use shekyl_link::{whole, Charge, Message, MessageId};
+use shekyl_link::{Charge, Message, MessageId};
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
-use crate::handle::{Asked, Control, Established, SendRefused};
+use crate::handle::{refused, Control, Established, SendRefused};
 use crate::handshake;
 use crate::layer::{DialAim, DialOutcome, Shared, SESSION_QUEUE_DEPTH};
-use crate::link::{self, Link, Read, Refused, Unasked, Unread};
+use crate::link::{self, under, Link, Owed, Read, Refused, Unasked, Under, Unread};
 use crate::nonce::{InFlightNonce, NonceTake};
 use crate::owners::{ClaimCarrier, ProbeArrival, Taken};
 use crate::route::{self, Phase, Route, Unrouted};
@@ -263,7 +263,11 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         };
         let deadlines = Deadlines::new(owner);
         let caps = advertised.floor(shared.tip.borrow().caps);
-        let link = Arc::new(Link::new(caps, link::at(deadlines.now())));
+        let link = Arc::new(Link::new(
+            caps,
+            link::at(deadlines.now()),
+            session.send_half(),
+        ));
         Ok(Self {
             shared,
             id,
@@ -301,10 +305,22 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         link::at(self.deadlines.now())
     }
 
-    /// Arm the wake for the link's first deadline as it stands.
+    /// Move the cells that are due into the connector's queue, and arm
+    /// the wakes for the link's first deadline and the send scheduler's
+    /// next instant as they stand.
     fn arm_link(&mut self) {
-        let next = self.link.lock().receiver.next_deadline();
+        let now = self.link_now();
+        let (next, pumped) = {
+            let mut link = self.link.lock();
+            let pumped = link.pump(now, &self.link.send);
+            (link.receiver.next_deadline(), pumped)
+        };
         self.deadlines.set_link(next.map(link::tick));
+        #[cfg(feature = "harness")]
+        self.shared
+            .note_send_due(self.id, pumped.due.map(link::tick));
+        let send = [pumped.due, pumped.deadline].into_iter().flatten().min();
+        self.deadlines.set_send(send.map(link::tick));
     }
 
     /// Arm the opening deadline and send the opening request, then read
@@ -319,7 +335,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             State::Handshaking(Role::Outbound { request, .. }) => {
                 let request = std::mem::take(request);
                 // The reply's deadline is the link layer's, from here.
-                if let Err(refused) = self.ask(Command::Handshake, &request) {
+                if let Err(refused) = self.ask(Command::Handshake, under::HANDSHAKE, &request) {
                     self.unsent(&refused);
                 }
             }
@@ -329,14 +345,20 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     }
 
     /// Send one of the session layer's own requests, 1001 or 1002: its
-    /// reply's entitlement is registered before its bytes are queued, and
-    /// withdrawn if the queue refuses them. The reply is held to the
-    /// command's own cap.
-    fn ask(&mut self, command: Command, payload: &[u8]) -> Result<MessageId, SendRefused> {
+    /// reply's entitlement is registered before the send scheduler has
+    /// it, and withdrawn if the scheduler refuses it. The reply is held to
+    /// the command's own cap, and its deadline runs from here, whether or
+    /// not the peer takes the request's bytes.
+    fn ask(
+        &mut self,
+        command: Command,
+        under: Under,
+        payload: &[u8],
+    ) -> Result<MessageId, SendRefused> {
         let now = self.link_now();
         let id = {
             let mut link = self.link.lock();
-            let id = match link.ask(command, now) {
+            let id = match link.ask(command, under, now) {
                 Ok(id) => id,
                 Err(Unasked::IdsSpent) => {
                     drop(link);
@@ -348,11 +370,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     return Err(SendRefused::Closed);
                 }
             };
-            let cells = whole(id, false, command.link(), payload)
-                .expect("a payload within a fixed cap is within what a message declares");
-            if let Err(refused) = self.shared.send_bytes(self.id, cells) {
+            if let Err(untaken) = link.start(now, id, command, payload.into(), under) {
                 link.receiver.withdraw(id);
-                return Err(refused);
+                link.unmint(id);
+                return Err(refused(command, payload.len(), untaken));
             }
             id
         };
@@ -360,16 +381,23 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         Ok(id)
     }
 
-    /// Answer the peer's request `asked` with `payload`, whole.
+    /// Answer the peer's request with `payload`, into the place `owed` its
+    /// delivery took. The task arms what the answer changed on its next
+    /// turn.
     fn answer_request(
         &self,
-        asked: &Asked,
+        owed: Owed,
         command: Command,
+        under: Under,
         payload: &[u8],
     ) -> Result<(), SendRefused> {
-        let cells = whole(asked.id(), true, command.link(), payload)
-            .expect("a payload within a fixed cap is within what a message declares");
-        self.shared.send_bytes(self.id, cells)
+        let now = self.link_now();
+        self.link
+            .lock()
+            .answer(now, owed, command, payload.into(), under)
+            .map_err(|untaken| refused(command, payload.len(), untaken))?;
+        self.link.rearm.notify_one();
+        Ok(())
     }
 
     async fn read_loop(&mut self, stop: &Notify) -> Stop {
@@ -394,11 +422,20 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     self.arm_link();
                     continue;
                 }
+                () = self.link.send.turned() => {
+                    self.arm_link();
+                    continue;
+                }
                 permit = Arc::clone(&self.permits).acquire_owned() => {
-                    permit.expect("the session's semaphore is never closed")
+                    // Nothing closes the semaphore; were it closed, no
+                    // message could be handed over, and the session ends.
+                    let Ok(permit) = permit else {
+                        return Stop::Told;
+                    };
+                    permit
                 }
             };
-            let (message, charge) = loop {
+            let (message, charge, owed) = loop {
                 // Before every parse, not only when bytes arrive: one
                 // delivery can carry several messages, and the tip can
                 // move while an owner holds the first, so the next opening
@@ -413,7 +450,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                 };
                 self.arm_link();
                 match read {
-                    Ok(Read::Message(message, charge)) => break (message, charge),
+                    Ok(Read::Message(message, charge, owed)) => break (message, charge, owed),
                     Ok(Read::More) => {}
                     Err(refused) => {
                         tracing::debug!(id = ?self.id, ?refused, "the link layer closes the session");
@@ -434,6 +471,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                         }
                     }
                     () = self.link.rearm.notified() => self.arm_link(),
+                    () = self.link.send.turned() => self.arm_link(),
                     frame = self.session.recv() => {
                         let Some(frame) = frame else {
                             // The connector closed the inbound end and
@@ -450,7 +488,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                     }
                 }
             };
-            self.dispatch(message, charge, permit);
+            self.dispatch(message, charge, owed, permit);
         }
     }
 
@@ -487,17 +525,15 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         }
     }
 
-    /// A send this task made did not queue. A full queue is the layer's
-    /// close, with the stamped end recorded, so the task stops. A closed
-    /// queue is the connector sealing the stream: it stored its end on the
-    /// inbound side, which the reader is about to deliver, so the task
-    /// keeps reading rather than ending on this node's close. A close of
-    /// this node's own has recorded its end and rung the stop already.
-    fn unsent(&mut self, refused: &SendRefused) {
-        tracing::debug!(id = ?self.id, %refused, "a message was not queued");
-        if matches!(refused, SendRefused::QueueFull) {
-            self.state = State::Closing;
-        }
+    /// A send this task made was not taken. Nothing closes for it here.
+    /// A closed queue is the connector sealing the stream: it stored its
+    /// end on the inbound side, which the reader is about to deliver, so
+    /// the task keeps reading rather than ending on this node's close. A
+    /// close of this node's own has recorded its end and rung the stop
+    /// already. The scheduler has a place for each of the session's own
+    /// messages (`link::SEND_ROOM`), so it refuses none of them for room.
+    fn unsent(&self, refused: &SendRefused) {
+        tracing::debug!(id = ?self.id, %refused, "a message was not taken");
     }
 
     /// Close with `end` and answer a dial whose role was already taken out
@@ -533,6 +569,17 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
                         return;
                     }
                 }
+                Due::Send => {
+                    let late = self
+                        .link
+                        .lock()
+                        .expire_sends(link::at(now), &self.link.send);
+                    if let Err(late) = late {
+                        tracing::debug!(id = ?self.id, %late, "a send deadline passed");
+                        self.close(handshake::send_stalled());
+                        return;
+                    }
+                }
                 Due::TimedSync => self.send_timed_sync(),
             }
         }
@@ -551,7 +598,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
-        match self.ask(Command::TimedSync, &payload) {
+        match self.ask(Command::TimedSync, under::TIMED_SYNC, &payload) {
             Ok(id) => {
                 self.sync_asked = Some(id);
                 self.advertised.timed_sync_sent(tip.caps);
@@ -588,7 +635,13 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     /// One whole message, by state, command and whether it is a reply.
     /// The permit and the charge go with the message to an owner as its
     /// lease, or are dropped here.
-    fn dispatch(&mut self, message: Message, charge: Charge, permit: OwnedSemaphorePermit) {
+    fn dispatch(
+        &mut self,
+        message: Message,
+        charge: Charge,
+        owed: Option<Owed>,
+        permit: OwnedSemaphorePermit,
+    ) {
         let Some(command) = Command::from_wire(u32::from(message.command.get())) else {
             // The link layer admits only the table's commands; a receiver
             // that let another through is a defect, and the session is
@@ -597,10 +650,12 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             return;
         };
         match std::mem::replace(&mut self.state, State::Closing) {
-            State::Handshaking(role) => self.handshaking(role, command, &message, charge, permit),
+            State::Handshaking(role) => {
+                self.handshaking(role, command, &message, charge, owed, permit);
+            }
             State::Established(session) => {
                 self.state = State::Established(session.clone());
-                self.established(&session, command, message, charge, permit);
+                self.established(&session, command, message, charge, owed, permit);
             }
             State::Closing => {}
         }
@@ -614,6 +669,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         command: Command,
         message: &Message,
         charge: Charge,
+        owed: Option<Owed>,
         permit: OwnedSemaphorePermit,
     ) {
         if !route::opens(role.phase(), command, message.reply) {
@@ -629,8 +685,12 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         }
         match role {
             Role::Inbound => {
-                let asked = Asked::new(message.id, Command::Handshake);
-                self.inbound_request(&asked, &message.payload, charge, permit);
+                // The request was delivered with its reply's place.
+                let Some(owed) = owed else {
+                    self.close(handshake::form_failure());
+                    return;
+                };
+                self.inbound_request(owed, &message.payload, charge, permit);
             }
             Role::Outbound {
                 nonce,
@@ -644,7 +704,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
 
     fn inbound_request(
         &mut self,
-        asked: &Asked,
+        owed: Owed,
         payload: &[u8],
         charge: Charge,
         permit: OwnedSemaphorePermit,
@@ -696,7 +756,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
-        if let Err(refused) = self.answer_request(asked, Command::Handshake, &response) {
+        if let Err(refused) =
+            self.answer_request(owed, Command::Handshake, under::HANDSHAKE, &response)
+        {
             self.unsent(&refused);
             return;
         }
@@ -799,10 +861,11 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         command: Command,
         message: Message,
         charge: Charge,
+        owed: Option<Owed>,
         permit: OwnedSemaphorePermit,
     ) {
         let reply = message.reply;
-        let route = match route::route(command, message) {
+        let route = match route::route(command, message, owed, session.handle()) {
             Ok(route) => route,
             Err(unrouted) => {
                 if unrouted == Unrouted::OffTable {
@@ -813,8 +876,8 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
         };
         let relay = &self.shared.owners.relay;
         match route {
-            Route::TimedSyncRequest(asked, payload) => {
-                self.timed_sync_request(session, &asked, &payload, charge, permit);
+            Route::TimedSyncRequest(owed, payload) => {
+                self.timed_sync_request(session, owed, &payload, charge, permit);
             }
             Route::TimedSyncReply(id, payload) => {
                 self.timed_sync_response(session, id, &payload, charge, permit);
@@ -859,7 +922,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
     fn timed_sync_request(
         &mut self,
         session: &Established,
-        asked: &Asked,
+        owed: Owed,
         payload: &[u8],
         charge: Charge,
         permit: OwnedSemaphorePermit,
@@ -874,7 +937,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static> Task<'a, C> {
             self.close(DialEnd::local_close_after_channel());
             return;
         };
-        if let Err(refused) = self.answer_request(asked, Command::TimedSync, &response) {
+        if let Err(refused) =
+            self.answer_request(owed, Command::TimedSync, under::TIMED_SYNC, &response)
+        {
             self.unsent(&refused);
             return;
         }

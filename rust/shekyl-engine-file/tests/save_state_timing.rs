@@ -121,10 +121,13 @@ fn ledger_of(transfers: usize) -> WalletLedger {
                 amount: 1,
                 rid: None,
             }],
-            vec![SendInputRef {
-                gindex: 1_000 + n,
-                amount: 1_000_000 + n,
-            }],
+            shekyl_engine_state::SentInputs {
+                signer: shekyl_engine_state::KeySet::Principal,
+                refs: vec![SendInputRef {
+                    gindex: 1_000 + n,
+                    amount: 1_000_000 + n,
+                }],
+            },
             vec![0xB7; SEND_BYTES],
         );
     }

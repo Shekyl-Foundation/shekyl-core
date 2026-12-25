@@ -248,7 +248,7 @@ pub(crate) fn prepare_funding_inputs(
 
 /// Re-derive the per-output spend-secrets bundle for a **P-owned** funding
 /// output — the persona analog of
-/// [`LocalKeys::derive_primary_source_secrets_bundle`]
+/// [`SignerSecrets::source_secrets_bundle`]
 /// (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3 actor step 1), over the same
 /// pipeline with `P`'s keys substituted for the principal's:
 ///
@@ -275,7 +275,7 @@ pub(crate) fn prepare_funding_inputs(
 /// borrowed [`ArchivalPKeys`], and the `AssembleBond` handler calls it per
 /// selected funding record before entering the proving offload.
 ///
-/// [`LocalKeys::derive_primary_source_secrets_bundle`]: crate::engine::local_keys::LocalKeys
+/// [`SignerSecrets::source_secrets_bundle`]: crate::engine::local_keys::LocalKeys
 /// [`recover_combined_ss`]: shekyl_crypto_pq::output::recover_combined_ss
 /// [`derive_output_secrets`]: shekyl_crypto_pq::derivation::derive_output_secrets
 pub(crate) fn derive_p_source_secrets_bundle(

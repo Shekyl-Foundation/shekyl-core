@@ -44,7 +44,18 @@ fn tcp_try_read(read: &OwnedReadHalf, buf: &mut [u8]) -> IoResult<usize> {
     read.try_read(buf)
 }
 
-/// Why [`read_granted`] produced no bytes.
+/// Why [`read_socket`] produced no bytes. A session read has no cancel:
+/// the connector stops it by closing the inbound end.
+#[derive(Debug)]
+pub enum SocketStop {
+    /// The peer closed the socket.
+    Eof,
+    /// The socket failed.
+    Failed,
+}
+
+/// Why [`read_granted`] produced no bytes. The handshake passes a wake;
+/// a session read uses [`read_socket`] and has no cancel arm.
 #[derive(Debug)]
 pub enum ReadStop<C> {
     /// `cancel` completed with this value.
@@ -59,8 +70,38 @@ pub enum ReadStop<C> {
 ///
 /// Returns how many bytes landed. Those bytes are already charged: the
 /// grant has been dropped, and the bucket holds only what the socket did
-/// not take. `cancel` is polled while waiting for the peer and while
-/// waiting for a grant. An empty `buf` reads nothing and charges nothing.
+/// not take. An empty `buf` reads nothing and charges nothing.
+pub async fn read_socket<R>(
+    read: &mut R,
+    buf: &mut [u8],
+    gate: &LinkGate,
+    conn: u64,
+    class: MessageClass,
+) -> Result<usize, SocketStop>
+where
+    R: ReadyRead + Unpin,
+{
+    if buf.is_empty() {
+        return Ok(0);
+    }
+    loop {
+        if read.wait_readable().await.is_err() {
+            return Err(SocketStop::Failed);
+        }
+        match after_ready(read, buf, gate, conn, class).await {
+            Turn::Bytes(n) => return Ok(n),
+            Turn::Stale => continue,
+            Turn::Stop(stop) => return Err(stop),
+        }
+    }
+}
+
+/// Read one slice into `buf` under the down budget, unless `cancel`
+/// completes first.
+///
+/// As [`read_socket`]. `cancel` is polled while waiting for the peer and
+/// while waiting for a grant, and not while the socket's bytes are taken:
+/// that take is synchronous once the grant is held.
 pub async fn read_granted<R, F, C>(
     read: &mut R,
     buf: &mut [u8],
@@ -91,14 +132,46 @@ where
             biased;
             value = &mut *cancel => return Err(ReadStop::Cancel(value)),
             grant = HeldGrant::acquire(gate, LinkDirection::Down, conn, class, want) => {
-                match consume(read, buf, grant) {
-                    Consume::Bytes(n) => return Ok(n),
-                    Consume::Stale => continue,
-                    Consume::Eof => return Err(ReadStop::Eof),
-                    Consume::Failed => return Err(ReadStop::Failed),
+                match taken(read, buf, grant) {
+                    Turn::Bytes(n) => return Ok(n),
+                    Turn::Stale => continue,
+                    Turn::Stop(SocketStop::Eof) => return Err(ReadStop::Eof),
+                    Turn::Stop(SocketStop::Failed) => return Err(ReadStop::Failed),
                 }
             }
         }
+    }
+}
+
+/// What one grant produced once the socket was readable.
+enum Turn {
+    /// Bytes landed.
+    Bytes(usize),
+    /// The readiness was stale, or the grant covered nothing. Read again.
+    Stale,
+    /// The socket ended the read.
+    Stop(SocketStop),
+}
+
+/// One grant after the socket is readable.
+async fn after_ready<R: ReadyRead>(
+    read: &mut R,
+    buf: &mut [u8],
+    gate: &LinkGate,
+    conn: u64,
+    class: MessageClass,
+) -> Turn {
+    let want = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+    let grant = HeldGrant::acquire(gate, LinkDirection::Down, conn, class, want).await;
+    taken(read, buf, grant)
+}
+
+fn taken<R: ReadyRead>(read: &mut R, buf: &mut [u8], grant: HeldGrant) -> Turn {
+    match consume(read, buf, grant) {
+        Consume::Bytes(n) => Turn::Bytes(n),
+        Consume::Stale => Turn::Stale,
+        Consume::Eof => Turn::Stop(SocketStop::Eof),
+        Consume::Failed => Turn::Stop(SocketStop::Failed),
     }
 }
 
@@ -134,14 +207,13 @@ fn consume<R: ReadyRead>(read: &mut R, buf: &mut [u8], mut grant: HeldGrant) -> 
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::future::pending;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::task::Waker;
 
     use shekyl_transport_layer::{LinkDirection, MessageClass};
 
-    use super::{read_granted, ReadStop, ReadyRead};
+    use super::{read_granted, read_socket, ReadStop, ReadyRead};
     use crate::gate::LinkGate;
 
     struct Pipe {
@@ -206,7 +278,7 @@ mod tests {
         }
     }
 
-    /// The bytes are charged before `read_granted` returns, and only the
+    /// The bytes are charged before `read_socket` returns, and only the
     /// bytes that landed: the rest of the bucket is free for someone else.
     #[tokio::test]
     async fn a_read_is_charged_before_it_returns() {
@@ -216,17 +288,9 @@ mod tests {
         gate.set_down(Some(RATE));
         let mut pipe = Pipe::with_bytes(&[1, 2, 3, 4]);
         let mut buf = [0u8; 8];
-        let mut cancel = pending::<()>();
-        let n = read_granted(
-            &mut pipe,
-            &mut buf,
-            &gate,
-            1,
-            MessageClass::Session,
-            &mut cancel,
-        )
-        .await
-        .expect("read");
+        let n = read_socket(&mut pipe, &mut buf, &gate, 1, MessageClass::Session)
+            .await
+            .expect("read");
         assert_eq!(n, 4);
         assert_eq!(&buf[..n], &[1, 2, 3, 4]);
         assert_eq!(gate.connection(1).bytes_down, 4);
@@ -253,18 +317,9 @@ mod tests {
             tried: Arc::clone(&tried),
         };
         let mut buf = [0u8; 32];
-        let mut cancel = pending::<()>();
         let gate_read = gate.clone();
         let task = tokio::spawn(async move {
-            read_granted(
-                &mut pipe,
-                &mut buf,
-                &gate_read,
-                1,
-                MessageClass::Session,
-                &mut cancel,
-            )
-            .await
+            read_socket(&mut pipe, &mut buf, &gate_read, 1, MessageClass::Session).await
         });
         until(&tried).await;
         let other = tokio::time::timeout(
@@ -289,18 +344,9 @@ mod tests {
         pipe.ready = Arc::clone(&ready);
         pipe.tried = Arc::clone(&tried);
         let mut buf = [0u8; 4];
-        let mut cancel = pending::<()>();
         let gate_read = gate.clone();
         let task = tokio::spawn(async move {
-            read_granted(
-                &mut pipe,
-                &mut buf,
-                &gate_read,
-                1,
-                MessageClass::Session,
-                &mut cancel,
-            )
-            .await
+            read_socket(&mut pipe, &mut buf, &gate_read, 1, MessageClass::Session).await
         });
         // The socket is readable. At rate zero the grant waits before
         // `try_read`, so the socket still holds every byte.

@@ -264,6 +264,9 @@ session_test!(
         });
         let (mut wire, _gap) = rig.accept(inbound_clearnet(36));
         let session = rig.establish_inbound(&mut wire).await;
+        // The handshake reply's cell has just left; a second on, the
+        // scheduler is idle and the request's cell leaves at once.
+        rig.step(Duration::from_secs(1));
         let deadline = owners_request(&session, &mut wire, 100_000).await;
         rig.step(crate::common::second_before(deadline));
         assert!(rig.no_event().await, "not late yet");
@@ -301,6 +304,9 @@ session_test!(
         });
         let (mut wire, _gap) = rig.accept(inbound_clearnet(38));
         let session = rig.establish_inbound(&mut wire).await;
+        // The handshake reply's cell has just left; a second on, the
+        // scheduler is idle and the request's cell leaves at once.
+        rig.step(Duration::from_secs(1));
         let deadline = owners_request(&session, &mut wire, 100_000).await;
 
         // Five seconds of the deadline run before the lease is taken.
@@ -351,6 +357,9 @@ session_test!(
         let mut rig = Rig::manual(Settings::default());
         let (mut wire, _gap) = rig.accept(inbound_clearnet(37));
         let session = rig.establish_inbound(&mut wire).await;
+        // The handshake reply's cell has just left; a second on, the
+        // scheduler is idle and the request's cell leaves at once.
+        rig.step(Duration::from_secs(1));
         let deadline = owners_request(&session, &mut wire, 100_000).await;
         wire.inject(new_transactions(1)).await;
         let Event::Relay(_, 1, taken) = rig.event().await else {

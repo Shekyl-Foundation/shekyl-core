@@ -90,8 +90,9 @@ pub use ledger_ext::{GroupLedgerBlockExt, LedgerIndexesExt, TransferDetailsExt, 
 pub use multisig_scan::{GroupScanned, GroupScannedOutput};
 pub use output::WalletOutput;
 pub use scan::{
-    GroupScanOutcome, GroupScanner, GuaranteedScanner, MultisigMemberScan, RecoveredWalletOutput,
-    ScanError, ScanOutcome, ScannableBlock, Scanner, Timelocked, MAX_OUTPUTS,
+    GroupScanOutcome, GroupScanner, GuaranteedScanner, LeafPublication, MultisigMemberScan,
+    RecoveredWalletOutput, ScanError, ScanOutcome, ScannableBlock, Scanner, Timelocked,
+    MAX_OUTPUTS,
 };
 pub use view_pair::{GuaranteedViewPair, ViewPair, ViewPairError};
 

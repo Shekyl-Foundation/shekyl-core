@@ -101,6 +101,7 @@ fn a_hold_answers_each_picks_identity() {
     let wallet = wallet_of(vec![output(1), output(2)]);
     let held = hold_inputs_of(
         &wallet,
+        shekyl_engine_state::KeySet::Principal,
         &[pick(2), pick(1)],
         horizon(),
         &TreeSpendGate::Unenforced,
@@ -120,6 +121,7 @@ fn a_hold_refuses_when_the_chain_moved_under_the_selection() {
     let wallet = wallet_of(vec![output(1)]);
     let answer = hold_inputs_of(
         &wallet,
+        shekyl_engine_state::KeySet::Principal,
         &[pick(1)],
         horizon(),
         &TreeSpendGate::Unenforced,
@@ -137,6 +139,7 @@ fn a_hold_refuses_a_pick_whose_amount_changed() {
     let (gindex, _) = pick(1);
     let answer = hold_inputs_of(
         &wallet,
+        shekyl_engine_state::KeySet::Principal,
         &[(gindex, AtomicUnits::from_raw(AMOUNT + 1))],
         horizon(),
         &TreeSpendGate::Unenforced,
@@ -153,6 +156,7 @@ fn a_hold_refuses_a_pick_spent_since_the_selection() {
     let wallet = wallet_of(vec![spent]);
     let answer = hold_inputs_of(
         &wallet,
+        shekyl_engine_state::KeySet::Principal,
         &[pick(1)],
         horizon(),
         &TreeSpendGate::Unenforced,
@@ -167,6 +171,7 @@ fn a_hold_refuses_a_pick_that_left_the_ledger() {
     let wallet = wallet_of(vec![output(1)]);
     let answer = hold_inputs_of(
         &wallet,
+        shekyl_engine_state::KeySet::Principal,
         &[pick(1), pick(2)],
         horizon(),
         &TreeSpendGate::Unenforced,
@@ -212,7 +217,7 @@ fn the_commit_check_refuses_each_identity_field_alone() {
     let wallet = wallet_of(vec![output(1)]);
     let asked = assemble_input(&output(1));
     assert!(
-        inputs_unspent_of(&wallet, &[asked]).is_ok(),
+        inputs_unspent_of(&wallet, shekyl_engine_state::KeySet::Principal, &[asked]).is_ok(),
         "the identity as assembled passes"
     );
     for (what, changed) in [
@@ -220,7 +225,11 @@ fn the_commit_check_refuses_each_identity_field_alone() {
         ("the commitment", with_other_commitment(asked)),
     ] {
         assert_eq!(
-            reason(inputs_unspent_of(&wallet, &[changed])),
+            reason(inputs_unspent_of(
+                &wallet,
+                shekyl_engine_state::KeySet::Principal,
+                &[changed]
+            )),
             "selected transfer shifted under the transaction before commit",
             "{what} alone differs"
         );
@@ -236,7 +245,11 @@ fn the_commit_check_refuses_an_input_spent_meanwhile() {
     spent.spent = true;
     let wallet = wallet_of(vec![spent]);
     assert_eq!(
-        reason(inputs_unspent_of(&wallet, &[asked])),
+        reason(inputs_unspent_of(
+            &wallet,
+            shekyl_engine_state::KeySet::Principal,
+            &[asked]
+        )),
         "a selected input was spent elsewhere during assembly"
     );
 }
@@ -247,7 +260,11 @@ fn the_commit_check_refuses_an_input_that_left_the_ledger() {
     let wallet = wallet_of(vec![output(1)]);
     let gone = assemble_input(&output(2));
     assert_eq!(
-        reason(inputs_unspent_of(&wallet, &[gone])),
+        reason(inputs_unspent_of(
+            &wallet,
+            shekyl_engine_state::KeySet::Principal,
+            &[gone]
+        )),
         "a selected input left the ledger before commit"
     );
 }
@@ -257,16 +274,134 @@ fn the_commit_check_refuses_an_input_that_left_the_ledger() {
 /// output's facts. Red edit: match the global index only.
 #[test]
 fn the_signing_read_refuses_each_identity_field_alone() {
-    let transfers = vec![output(1)];
+    let wallet = wallet_of(vec![output(1)]);
     let asked = assemble_input(&output(1));
     for (what, changed) in [
         ("the output key", with_other_key(asked)),
         ("the commitment", with_other_commitment(asked)),
     ] {
         assert_eq!(
-            reason(spend_input_of(&transfers, &changed)),
+            reason(spend_input_of(
+                &wallet.ledger,
+                shekyl_engine_state::KeySet::Principal,
+                &changed
+            )),
             "selected transfer shifted under the transaction during assembly",
             "{what} alone differs"
         );
     }
+}
+
+/// A wallet that holds output 1 under its own keys and output 2 under
+/// slot 3's exit keys.
+fn wallet_with_an_exit_output() -> WalletLedger {
+    let mut wallet = wallet_of(vec![output(1)]);
+    wallet
+        .ledger
+        .exit_transfers
+        .push(shekyl_engine_state::ExitTransfer {
+            slot: 3,
+            details: output(2),
+            record_differs: false,
+        });
+    wallet
+}
+
+/// Each key set's build counts its own outputs and no other set's.
+/// Red edit: read `transfers()` in `spend_facts_of` whatever the source.
+#[test]
+fn a_build_counts_only_its_own_key_sets_outputs() {
+    use shekyl_engine_state::KeySet;
+
+    let wallet = wallet_with_an_exit_output();
+    let counted = |source| -> Vec<GlobalOutputIndex> {
+        super::spend_facts_of(&wallet, source, horizon(), &TreeSpendGate::Unenforced)
+            .iter()
+            .map(|fact| fact.gindex)
+            .collect()
+    };
+    assert_eq!(counted(KeySet::Principal), vec![pick(1).0]);
+    assert_eq!(counted(KeySet::ExitSlot(3)), vec![pick(2).0]);
+    assert!(counted(KeySet::ExitSlot(4)).is_empty());
+}
+
+/// Every later question about a build's inputs goes to its key set's list:
+/// an output of another set is not found there, though the ledger holds it.
+/// Red edit: search both lists by global index in `transfers_by_gindex`.
+#[test]
+fn an_input_is_found_only_under_its_own_key_set() {
+    use shekyl_engine_state::KeySet;
+
+    let wallet = wallet_with_an_exit_output();
+    let hold = |source, seed| {
+        hold_inputs_of(
+            &wallet,
+            source,
+            &[pick(seed)],
+            horizon(),
+            &TreeSpendGate::Unenforced,
+            TIP_HASH,
+        )
+    };
+    assert_eq!(
+        hold(KeySet::ExitSlot(3), 2).expect("slot 3 holds output 2"),
+        vec![assemble_input(&output(2))]
+    );
+    for (source, seed) in [
+        (KeySet::Principal, 2),
+        (KeySet::ExitSlot(3), 1),
+        (KeySet::ExitSlot(4), 2),
+    ] {
+        assert_eq!(
+            reason(hold(source, seed)),
+            "a selected input left the ledger during selection",
+            "{source:?} asked for output {seed}"
+        );
+    }
+
+    let exit_input = assemble_input(&output(2));
+    assert!(inputs_unspent_of(&wallet, KeySet::ExitSlot(3), &[exit_input]).is_ok());
+    assert_eq!(
+        reason(inputs_unspent_of(&wallet, KeySet::Principal, &[exit_input])),
+        "a selected input left the ledger before commit"
+    );
+    assert_eq!(
+        reason(spend_input_of(
+            &wallet.ledger,
+            KeySet::Principal,
+            &exit_input
+        )),
+        "a selected input left the ledger during assembly"
+    );
+}
+
+/// The drain leg is told of a slot only while its exit keys hold an output
+/// that can be spent: a slot whose outputs are all spent is not named, and
+/// a wallet that has scanned nothing names none. Red edit: answer every
+/// slot with a row in `exit_slots_holding_of`.
+#[test]
+fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
+    let wallet = wallet_with_an_exit_output();
+    assert_eq!(
+        super::exit_slots_holding_of(&wallet),
+        std::collections::BTreeSet::from([3])
+    );
+
+    let mut spent = wallet_with_an_exit_output();
+    let row = &mut spent.ledger.exit_transfers[0].details;
+    row.spent = true;
+    row.spent_height = Some(BlockHeight::from_raw(TIP));
+    row.spending_tx_hash = Some(TxHash::from_bytes([0xD1; 32]));
+    assert!(super::exit_slots_holding_of(&spent).is_empty());
+
+    let mut unscanned = WalletLedger::empty();
+    unscanned
+        .ledger
+        .exit_transfers
+        .push(shekyl_engine_state::ExitTransfer {
+            slot: 3,
+            details: output(2),
+            record_differs: false,
+        });
+    assert!(super::exit_slots_holding_of(&unscanned).is_empty());
 }

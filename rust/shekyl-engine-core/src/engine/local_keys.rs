@@ -32,7 +32,7 @@
 //! `B' = O - ho*G - y*T` equals the wallet's primary spend public key
 //! `D = b*G` (`AllKeysBlob::spend_pk`). Signing uses the matching witness
 //! `x = ho + b` — the **base** spend key, **no claim offset** — via
-//! [`LocalKeys::derive_primary_source_secrets_bundle`]. (A witness of
+//! [`SignerSecrets::source_secrets_bundle`]. (A witness of
 //! `x = ho + b + m₀` has no matching `m₀·G` in the on-chain output key and
 //! breaks the SAL open; see `output_claim` module docs. The `m₀`
 //! derivation is retained genesis-locked only as the future multi-account
@@ -70,6 +70,7 @@ use shekyl_crypto_pq::account::AllKeysBlob;
 use shekyl_crypto_pq::derivation::derive_output_secrets;
 use shekyl_crypto_pq::handle::{derive_output_handle, OutputHandle};
 use shekyl_crypto_pq::kem::HybridCiphertext;
+use shekyl_crypto_pq::keys::{MlKem768DecapKey, SpendSecret, ViewSecret};
 use shekyl_crypto_pq::output::recover_combined_ss;
 use zeroize::Zeroizing;
 
@@ -236,6 +237,37 @@ impl LocalKeys {
         Self::from_keys_blob(CheckedKeys::check(blob).expect("a seed derives a valid spend key"))
     }
 
+    /// The wallet's own keys as a spend's signer ([`SignerSecrets`]).
+    pub(crate) fn signer_secrets(&self) -> SignerSecrets<'_> {
+        SignerSecrets {
+            view_sk: &self.keys.view_sk,
+            ml_kem_dk: &self.keys.ml_kem_dk,
+            spend_sk: &self.keys.spend_sk,
+        }
+    }
+}
+
+/// The secrets of the key set a spend's inputs are owned under: the
+/// wallet's own, or one slot's exit keys
+/// ([`KeySet`](super::key_actor::key_set::KeySet)). Borrowed inside the key owner for
+/// one signing and never sent.
+pub(crate) struct SignerSecrets<'a> {
+    pub(crate) view_sk: &'a ViewSecret,
+    pub(crate) ml_kem_dk: &'a MlKem768DecapKey,
+    pub(crate) spend_sk: &'a SpendSecret,
+}
+
+impl SignerSecrets<'_> {
+    /// The handle of the output at `(tx_hash, output_index)` under this key
+    /// set's view secret.
+    pub(crate) fn output_handle(
+        &self,
+        tx_hash: &shekyl_types::TxHash,
+        output_index: u64,
+    ) -> shekyl_crypto_pq::handle::OutputHandle {
+        derive_output_handle(self.view_sk.as_canonical_bytes(), tx_hash, output_index)
+    }
+
     /// Re-derive the per-input [`SourceSecretsBundle`] from the
     /// on-chain hybrid ciphertext and the engine-owned spend-secret
     /// material — the M3b D1 Layer-2 derivation per
@@ -304,21 +336,21 @@ impl LocalKeys {
     /// [`KeyEngineError`] are themselves `pub(crate)` per the M3a
     /// Round 4a visibility decision, and (b) the only legitimate
     /// consumers are inside `shekyl-engine-core` —
-    /// `LocalKeys::sign_transaction`'s body (M3b commit 7+) and the
+    /// the sign path (M3b commit 7+) and the
     /// byte-identical-derivation property test (M3b commit 8). No
     /// out-of-crate caller has a use case for this primitive.
     ///
     /// [`STAGE_1_PR_3_MIGRATION_PLAN.md`]: ../../../../../docs/design/STAGE_1_PR_3_MIGRATION_PLAN.md
     /// [`recover_combined_ss`]: shekyl_crypto_pq::output::recover_combined_ss
     /// [`SourceSecretsBundle`]: super::traits::key::SourceSecretsBundle
-    pub(crate) fn derive_primary_source_secrets_bundle(
+    pub(crate) fn source_secrets_bundle(
         &self,
         source_ciphertext: &HybridCiphertext,
         output_index: u64,
     ) -> Result<SourceSecretsBundle, KeyEngineError> {
         let combined_ss = recover_combined_ss(
-            self.keys.view_sk.as_canonical_bytes(),
-            self.keys.ml_kem_dk.as_canonical_bytes(),
+            self.view_sk.as_canonical_bytes(),
+            self.ml_kem_dk.as_canonical_bytes(),
             &source_ciphertext.x25519,
             &source_ciphertext.ml_kem,
         )?;
@@ -348,7 +380,7 @@ impl LocalKeys {
                 .expect("ho from wide_reduce is always canonical (per derive_output_secrets)"),
         );
         let b_scalar: Zeroizing<Scalar> = Zeroizing::new(Scalar::from_bytes_mod_order(
-            *self.keys.spend_sk.as_canonical_bytes(),
+            *self.spend_sk.as_canonical_bytes(),
         ));
         let x_scalar: Zeroizing<Scalar> = Zeroizing::new(*ho_scalar + *b_scalar);
         let spend_key_x = Zeroizing::new(x_scalar.to_bytes());
@@ -387,7 +419,7 @@ impl KeyEngine for LocalKeys {
     }
 
     async fn sign_transaction(&self, tx: TxToSign) -> Result<TxSignatures, Self::Error> {
-        super::sign_bridge::sign_tx(self, &tx)
+        super::sign_bridge::sign_tx(self, &super::key_actor::key_set::ExitKeySets::none(), &tx)
     }
 }
 

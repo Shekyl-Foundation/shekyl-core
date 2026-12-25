@@ -351,13 +351,19 @@ fn spend_is_final(held_at: BlockHeight, spent_at: BlockHeight) -> bool {
 /// result's own observation to judge ([`Engine::owned_outputs`]'s
 /// `finished_here`). At load `below` is `held_at`, past every recorded
 /// spend.
+///
+/// The rows are the wallet's own transfers and what releases paid to its
+/// exit keys: the tree registers an output by its place and its key, under
+/// whichever key set the wallet owns it.
 pub(crate) fn ledger_rows(
-    transfers: &[shekyl_engine_state::TransferDetails],
+    ledger: &shekyl_engine_state::LedgerBlock,
     below: BlockHeight,
     held_at: BlockHeight,
 ) -> Vec<LedgerRow> {
-    transfers
+    ledger
+        .transfers()
         .iter()
+        .chain(ledger.exit_transfers().iter().map(|held| &held.details))
         .filter(|td| td.block_height < below)
         .map(|td| {
             let spent = td.spent.then(|| {
@@ -528,7 +534,7 @@ fn held_at_load(ledger: &shekyl_engine_state::WalletLedger, seals: &PersonaSeals
     let held_at = ledger.ledger.height().map_or(BlockHeight::ZERO, |tip| {
         tip.saturating_add(shekyl_types::BlockCount::ONE)
     });
-    let rows = ledger_rows(ledger.ledger.transfers(), held_at, held_at);
+    let rows = ledger_rows(&ledger.ledger, held_at, held_at);
     OwnedSet::from_persisted(rows, |_| false, seals)
 }
 
@@ -693,6 +699,24 @@ impl<
                 .iter()
                 .filter(|detected| !finished_here(detected.output.key_image()))
                 .map(detected_output),
+        );
+        // Every output of a release this result carries for the exit-key
+        // scan. Which of them the exit keys own is the key owner's to say,
+        // at the merge, after the tree has passed these blocks; so all of
+        // them are offered now, by their public place and key. The next
+        // refresh offers only the rows the merge kept, and the tree drops
+        // the rest with its sweep.
+        set.outputs.extend(
+            result
+                .exit_releases
+                .iter()
+                .flat_map(|release| release.candidates.outputs())
+                .map(|(gindex, key)| {
+                    (
+                        shekyl_curve_tree::Gindex::from_raw(gindex),
+                        shekyl_curve_tree::OneTimePubkey::from_bytes(key),
+                    )
+                }),
         );
         Ok(set)
     }

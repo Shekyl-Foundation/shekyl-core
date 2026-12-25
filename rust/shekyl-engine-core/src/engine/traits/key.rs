@@ -52,7 +52,7 @@
 //! implementor reconstructs the per-input secret material internally
 //! via [`recover_combined_ss`] (Layer 1) composed with the engine-owned
 //! spend-secret material in
-//! `LocalKeys::derive_primary_source_secrets_bundle`
+//! `SignerSecrets::source_secrets_bundle`
 //! (Layer 2; lands in M3b commit 6). The bundle's *shape* documents
 //! the contract that
 //! [`shekyl_tx_builder::sign_transaction`] consumes; it stays stable
@@ -83,6 +83,7 @@ use shekyl_units::AtomicUnits;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::engine::error::KeyEngineError;
+use crate::engine::key_actor::key_set::KeySet;
 use shekyl_types::{BlockHash, OutputIndexInTx, TxHash};
 
 // --- Trait-surface message shapes (§3.3 Sub-bundle B) ----------------------
@@ -299,7 +300,7 @@ impl std::fmt::Debug for TxInputSigningContext {
 /// materials [`KeyEngine::sign_transaction`] needs to produce a
 /// signature against an FCMP++ input. Post-M3b this bundle never
 /// crosses the trait boundary; it is a Layer-2 derivation result
-/// returned by `LocalKeys::derive_primary_source_secrets_bundle`
+/// returned by `SignerSecrets::source_secrets_bundle`
 /// (composed from the Layer-1 [`recover_combined_ss`] primitive
 /// and the engine-owned spend-secret material) and consumed by
 /// the implementor's `sign_transaction` body before being dropped
@@ -412,6 +413,11 @@ pub(crate) struct TxToSign {
     pub fcmp_plus_plus_context: FcmpPlusPlusContext,
     /// Fee variant directive (F4/F8, §3.9).
     pub fee: FeeDirective,
+    /// The key set every input is owned under. The wallet's own for a
+    /// send; a slot's exit keys for the drain of what a release paid them.
+    /// One transaction has one signer: its inputs are never drawn from two
+    /// key sets.
+    pub signer: KeySet,
 }
 
 // CLIPPY: `inputs` redacts as a whole at the top level — defence in
@@ -626,7 +632,7 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// position and refuses [`KeyEngineError::HandleMismatch`] when the
     /// caller's handle differs. The spend material comes from the
     /// input's ciphertext
-    /// ([`LocalKeys::derive_primary_source_secrets_bundle`](crate::engine::local_keys::LocalKeys::derive_primary_source_secrets_bundle)),
+    /// ([`SignerSecrets::source_secrets_bundle`](crate::engine::local_keys::SignerSecrets::source_secrets_bundle)),
     /// not from the handle.
     ///
     /// # Validation contract
@@ -814,6 +820,7 @@ mod tests {
                 fee_no_change: 0,
                 fee_with_change: Some(0),
             },
+            signer: crate::engine::key_actor::key_set::KeySet::Principal,
         };
         let rendered = format!("{tx:?}");
         assert!(

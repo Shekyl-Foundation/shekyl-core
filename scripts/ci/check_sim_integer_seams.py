@@ -67,6 +67,7 @@ FOLD_FILES = [
     "stage2.rs",
     "record.rs",
     "burden.rs",
+    "fee_bar.rs",
     "fee_ladder.rs",
     "fee_floor.rs",
     "block_space.rs",

@@ -307,10 +307,13 @@ fn a_reserve_proof_includes_money_still_incoming() {
         },
         0,
         Vec::new(),
-        vec![SendInputRef {
-            gindex: 4,
-            amount: 400,
-        }],
+        shekyl_engine_state::SentInputs {
+            signer: shekyl_engine_state::KeySet::Principal,
+            refs: vec![SendInputRef {
+                gindex: 4,
+                amount: 400,
+            }],
+        },
         vec![0xAA],
     );
     assert!(journal.stamp_lock_baseline(&[9; 32], tip));
@@ -1386,6 +1389,7 @@ mod check_workflows {
         let key = KeyEngineHandle::spawn(
             crate::engine::local_keys::CheckedKeys::check(blob)
                 .expect("a seed derives a valid spend key"),
+            crate::engine::key_actor::key_set::ExitKeySets::none(),
         );
         let sender = LocalKeys::from_test_seed(SENDER_SEED);
         let ledger = LedgerHandle::empty_for_test();

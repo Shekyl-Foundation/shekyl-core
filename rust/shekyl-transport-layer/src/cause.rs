@@ -93,7 +93,11 @@ close_kinds! {
     (10, RecordRejected, ChannelExists),
     (11, SessionRefused, ChannelExists),
     (12, IoError, ChannelExists),
-    (13, SendQueueFull, ChannelExists),
+    // 13 is retired and not reused. It was the close of a session whose
+    // send queue passed its byte cap. The send scheduler holds a derived
+    // number of messages and refuses one more without closing
+    // (`LINK_LAYER_LAYOUT.md`, "The send side"); a peer that does not take
+    // what it is sent is closed under 26.
     (14, LocalClose, Every),
     (15, InboundNotAccepted, BeforeChannel),
     (16, ProxyUnavailable, BeforeChannel),
@@ -121,18 +125,30 @@ close_kinds! {
     // (`LINK_LAYER_LAYOUT.md`). This node's own close, judged against
     // nobody: the peer is not banned and not scored for it.
     (25, FramingMismatch, ChannelExists),
+    // A message this node was sending had not fully left within the total
+    // deadline a receiver would hold it to (`WSZ-5`; Rick, 2026-12-24):
+    // the peer takes bytes slower than the slowest honest link.
+    (26, SendStalled, ChannelExists),
+    // The peer made a request while this node already owed it as many
+    // replies of that request's answer as the command table lets a peer
+    // have waiting (`WSZ-5`; Rick, 2026-12-24, "close"). The capacities
+    // are the protocol's, the same on every node, and this node frees a
+    // reply's place before the peer can hold the reply whole, so a peer
+    // that keeps to the table never reaches it. A refusal of the
+    // session's form with its own kind ([`CloseKind::refuses_session`]).
+    (27, RequestPastTable, ChannelExists),
 }
 
 impl CloseKind {
     /// Whether this node closed the session because the peer broke the
     /// session's form: [`Self::SessionRefused`], and any refusal of that
-    /// class that carries a kind of its own. None does today. A reader
-    /// that treats `SessionRefused` as a class (the dialer's lists) asks
-    /// this, so a refusal given its own kind stays in the class it came
-    /// from.
+    /// class that carries a kind of its own, which
+    /// [`Self::RequestPastTable`] does. A reader that treats
+    /// `SessionRefused` as a class (the dialer's lists) asks this, so a
+    /// refusal given its own kind stays in the class it came from.
     #[must_use]
     pub const fn refuses_session(self) -> bool {
-        matches!(self, Self::SessionRefused)
+        matches!(self, Self::SessionRefused | Self::RequestPastTable)
     }
 }
 
@@ -209,21 +225,23 @@ mod tests {
             CloseKind::RecordRejected,
             CloseKind::SessionRefused,
             CloseKind::IoError,
-            CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::NetworkMismatch,
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
+            CloseKind::SendStalled,
+            CloseKind::RequestPastTable,
         ];
         let after = [
             CloseKind::PeerClosed,
             CloseKind::RecordRejected,
             CloseKind::SessionRefused,
             CloseKind::IoError,
-            CloseKind::SendQueueFull,
             CloseKind::LocalClose,
             CloseKind::InvokeTimeout,
             CloseKind::FramingMismatch,
+            CloseKind::SendStalled,
+            CloseKind::RequestPastTable,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -238,21 +256,25 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused` and nothing else: a
-    /// kind added to the table is outside the class until someone puts it
-    /// in. A framing mismatch is outside it: it is not a delivery an owner
-    /// declined.
+    /// The session-refusal class is `SessionRefused` and the one refusal
+    /// of that class with a kind of its own, a request past the command
+    /// table: a kind added to the table is outside the class until someone
+    /// puts it in. A framing mismatch is outside it: it is not a delivery
+    /// an owner declined.
     ///
-    /// Red edit: answer `false` for it in `refuses_session`; the dialer
-    /// then reads that close as an ordinary drop.
+    /// Red edit: answer `false` for either in `refuses_session`; the
+    /// dialer then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_one_kind() {
+    fn the_session_refusal_class_is_two_kinds() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
             .filter(|kind| kind.refuses_session())
             .collect();
-        assert_eq!(class, [CloseKind::SessionRefused]);
+        assert_eq!(
+            class,
+            [CloseKind::SessionRefused, CloseKind::RequestPastTable]
+        );
         for kind in class {
             assert!(kind.applies_in(Phase::Gap) && kind.applies_in(Phase::AfterChannel));
             assert!(!kind.applies_in(Phase::BeforeChannel));
@@ -278,7 +300,6 @@ mod tests {
             (10, CloseKind::RecordRejected),
             (11, CloseKind::SessionRefused),
             (12, CloseKind::IoError),
-            (13, CloseKind::SendQueueFull),
             (14, CloseKind::LocalClose),
             (15, CloseKind::InboundNotAccepted),
             (16, CloseKind::ProxyUnavailable),
@@ -286,12 +307,14 @@ mod tests {
             (18, CloseKind::NetworkMismatch),
             (19, CloseKind::InvokeTimeout),
             (25, CloseKind::FramingMismatch),
+            (26, CloseKind::SendStalled),
+            (27, CloseKind::RequestPastTable),
         ];
         assert_eq!(CloseKind::ALL.len(), numbers.len());
         for (code, kind) in numbers {
             assert_eq!(kind.code(), code, "{kind:?}");
         }
-        for retired in 20..=24 {
+        for retired in [13, 20, 21, 22, 23, 24] {
             assert_eq!(CloseKind::from_code(retired), None, "{retired}");
         }
         for kind in CloseKind::ALL {

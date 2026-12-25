@@ -266,11 +266,11 @@ handshaking session (§2 rule 2, PWD-B1/B2 held by type).
   `direction() -> Direction` (`Inbound | Outbound`),
   `endpoint() -> &Endpoint`;
 - `send(Message) -> Result<(), SendRefused>`: encodes the typed message in
-  `shekyl-levin` and queues the bucket on the connector's `SendHalf`. The
-  queue's byte bound is the connector's (`send_queue_bytes`); a full queue
-  is `SendRefused::QueueFull`, and the session layer closes the session
-  with the stamped end, as the seam did. A send on a closed session is
-  `SendRefused::Closed`;
+  `shekyl-levin` and hands it to the session's send scheduler, which
+  gives the connector's `SendHalf` one cell at a time
+  (`LINK_LAYER_LAYOUT.md` §8). A message its command has no place for is
+  `SendRefused::Full`, naming the command, and the session stays open. A
+  send on a closed session is `SendRefused::Closed`;
 - `close(CloseCause)`: asks for a close. The cause is
   `shekyl-peer-policy`'s typed value; the session layer records it as the
   first end if none is recorded, and only the session layer closes the

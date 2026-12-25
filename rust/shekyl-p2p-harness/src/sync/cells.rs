@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use shekyl_levin::{Command, PortableMap};
-use shekyl_link::{decode, whole, CellBody, Decoded, Flags, MessageHeader, MessageId};
+use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
 
 /// One whole message the node wrote, as the far side read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +80,12 @@ impl Reassembly {
             };
             self.bytes.drain(..consumed);
             if let Some(key) = done {
-                let (message, payload) = self.open.remove(&key).ok_or(NotCells)?;
+                let (message, mut payload) = self.open.remove(&key).ok_or(NotCells)?;
+                // A last cell is padded to the send length: what is past
+                // the declared length is not the message's.
+                if let Ok(declared) = usize::try_from(message.declared.get()) {
+                    payload.truncate(declared);
+                }
                 let command =
                     Command::from_wire(u32::from(message.command.get())).ok_or(NotCells)?;
                 return Ok(Some(Heard {
@@ -107,8 +112,15 @@ static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 #[must_use]
 pub fn request(command: Command, payload: &[u8]) -> (u32, Vec<u8>) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let cells = whole(MessageId::new(id), false, command.link(), payload).expect("a message");
+    let cells = cells(id, false, command.link(), payload);
     (id, cells)
+}
+
+/// The cells of one whole message, as a peer's scheduler cuts them.
+fn cells(id: u32, reply: bool, command: shekyl_link::Command, payload: &[u8]) -> Vec<u8> {
+    Outgoing::new(MessageId::new(id), reply, command, payload.into())
+        .expect("a message")
+        .cells()
 }
 
 /// [`request`] without its id: a notice, or a request whose reply the
@@ -129,13 +141,7 @@ pub fn message(command: Command, payload: &[u8]) -> Vec<u8> {
 #[must_use]
 pub fn message_numbered(command: u16, payload: &[u8]) -> Vec<u8> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    whole(
-        MessageId::new(id),
-        false,
-        shekyl_link::Command::new(command),
-        payload,
-    )
-    .expect("a message")
+    cells(id, false, shekyl_link::Command::new(command), payload)
 }
 
 /// The far side's reply of `command` to the node's request `id`, whole,
@@ -145,7 +151,7 @@ pub fn message_numbered(command: u16, payload: &[u8]) -> Vec<u8> {
 /// The payload is longer than a message declares.
 #[must_use]
 pub fn reply(id: u32, command: Command, payload: &[u8]) -> Vec<u8> {
-    whole(MessageId::new(id), true, command.link(), payload).expect("a message")
+    cells(id, true, command.link(), payload)
 }
 
 /// A message of `command` the far side starts, carrying `payload`.

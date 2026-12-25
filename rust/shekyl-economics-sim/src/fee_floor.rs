@@ -61,7 +61,7 @@ use shekyl_economics::{
     RELAY_FLOOR_REFERENCE_TX_WEIGHT,
 };
 
-use crate::fee_bar::CONVERGED_AMPLITUDE_BP;
+use crate::fee_bar::{trace, Stop, Trace, CHECKPOINT, CONVERGED_AMPLITUDE_BP, LIMIT};
 use crate::fee_ladder::{
     advance_traced_state, age_state, correction_factor_ratio, AgeState, FULL_REWARD_ZONE,
 };
@@ -254,14 +254,12 @@ pub struct FloorFeedbackResult {
     pub elasticity_milli: u64,
     pub demand_scale: u64,
     pub start_volume: u64,
-    /// Paid-fee range over the 3 000-block tail and its amplitude.
-    pub fee_tail_min: u128,
-    pub fee_tail_max: u128,
-    pub tail_amplitude_bp: u64,
-    pub tail_transitions: u64,
+    /// Standard fee in SCALE units per atomic unit per byte.
+    #[serde(flatten)]
+    pub trace: Trace,
+    /// FL-E1's historical amplitude classification on the final tail.
     pub converged: bool,
-    /// FL-R23 along the deterministic trace: the lookback grace, max and
-    /// mean in basis points, per `G` in [`LOOKBACK_SWEEP`].
+    /// FL-R23 lookback grace over the original 30,000 blocks only.
     pub grace_bp_max: [u64; 3],
     pub grace_bp_mean: [u64; 3],
 }
@@ -287,6 +285,7 @@ fn floor_feedback_scenario(
     st: AgeState,
     median: u64,
     params: &EconomicParams,
+    limit: u64,
 ) -> FloorFeedbackResult {
     let paid_at = |volume: TxVolume, ag: u64, height: u64| -> (u128, u128) {
         let base = base_block_reward(ag, params).expect("base along trace");
@@ -311,42 +310,28 @@ fn floor_feedback_scenario(
     let f_ref = paid_at(warm, st.ag, st.height).0;
 
     let eps = eps_milli as f64 / 1000.0;
-    let blocks: u64 = 30_000;
-    let tail: u64 = 3_000;
-    let mut floors: Vec<u128> = Vec::with_capacity(blocks as usize);
-    let (mut fee_min, mut fee_max) = (u128::MAX, 0u128);
-    let mut tail_transitions = 0u64;
-    let mut last_tail_fee: Option<u128> = None;
+    let mut floors = Vec::with_capacity(usize::try_from(CHECKPOINT).expect("checkpoint fits"));
     let mut ag = st.ag;
-    for t in 0..blocks {
+    let trace = trace(limit, |t| {
         let volume = window.operand();
         let (fee, f) = paid_at(volume, ag, st.height + t);
-        floors.push(f);
+        if t < CHECKPOINT {
+            floors.push(f);
+        }
         ag = advance_traced_state(ag, volume, params);
         let demand = (demand_scale as f64) * (fee as f64 / f_ref.max(1) as f64).powf(-eps);
         window.push(whole_transactions(demand));
-        if t >= blocks - tail {
-            fee_min = fee_min.min(fee);
-            fee_max = fee_max.max(fee);
-            if last_tail_fee.is_some_and(|p| p != fee) {
-                tail_transitions += 1;
-            }
-            last_tail_fee = Some(fee);
-        }
-    }
+        (fee, volume)
+    });
     let (grace_max, grace_mean) = grace_sweep(&floors);
-    let amplitude_bp = (fee_max * 10_000 / fee_min.max(1) - 10_000) as u64;
     FloorFeedbackResult {
         age_years: st.height / BLOCKS_PER_YEAR,
         median,
         elasticity_milli: eps_milli,
         demand_scale,
         start_volume,
-        fee_tail_min: fee_min,
-        fee_tail_max: fee_max,
-        tail_amplitude_bp: amplitude_bp,
-        tail_transitions,
-        converged: amplitude_bp <= CONVERGED_AMPLITUDE_BP,
+        converged: trace.last.tail_amplitude_bp <= CONVERGED_AMPLITUDE_BP,
+        trace,
         grace_bp_max: grace_max,
         grace_bp_mean: grace_mean,
     }
@@ -364,6 +349,10 @@ pub struct FeeFloorReport {
 /// Run the §11 set: the §1.8 age grid × [`SLEW_SCENARIOS`], and FL-C7's
 /// grid (medians, ε, demand scales, displaced starts).
 pub fn report() -> FeeFloorReport {
+    report_through(LIMIT)
+}
+
+fn report_through(limit: u64) -> FeeFloorReport {
     let params = EconomicParams::default();
     let zone = FULL_REWARD_ZONE;
     // The §1.8 age grid prices FL-E1's feedback cells. The slew traces run
@@ -397,6 +386,7 @@ pub fn report() -> FeeFloorReport {
                         st,
                         median,
                         &params,
+                        limit,
                     ));
                     // A displaced start probes convergence back to the
                     // fixed point, not just persistence at it.
@@ -407,6 +397,7 @@ pub fn report() -> FeeFloorReport {
                         st,
                         median,
                         &params,
+                        limit,
                     ));
                 }
             }
@@ -478,12 +469,18 @@ pub fn render_summary(r: &FeeFloorReport, out: &mut String) {
     {
         let cells = &r.feedback;
         let not_converged = cells.iter().filter(|f| !f.converged).count();
-        let worst_amp = cells.iter().map(|f| f.tail_amplitude_bp).max().unwrap_or(0);
+        let limited = cells.iter().filter(|f| f.trace.stop == Stop::Limit).count();
+        let worst_residual = cells.iter().map(|f| f.trace.residual).max().unwrap_or(0);
+        let worst_amp = cells
+            .iter()
+            .map(|f| f.trace.last.tail_amplitude_bp)
+            .max()
+            .unwrap_or(0);
         let worst_grace: [u64; 3] =
             core::array::from_fn(|i| cells.iter().map(|f| f.grace_bp_max[i]).max().unwrap_or(0));
         let _ = writeln!(
             out,
-            "fee-floor: FL-E1 cells={} not_converged={} worst_tail_amplitude_bp={} grace_bp_max[G=3,4,5]={:?}",
+            "fee-floor: FL-E1 cells={} above_bar={} worst_tail_amplitude_bp={} limit={limited} worst_residual_scaled={worst_residual} checkpoint_grace_bp_max[G=3,4,5]={:?}",
             cells.len(),
             not_converged,
             worst_amp,
@@ -492,16 +489,19 @@ pub fn render_summary(r: &FeeFloorReport, out: &mut String) {
         for f in cells.iter().filter(|f| !f.converged) {
             let _ = writeln!(
                 out,
-                "fee-floor: FL-E1 NOT-CONVERGED age={} M={} eps={} D={} start={} tail_amplitude_bp={} tail_transitions={} fee_tail=[{},{}]",
+                "fee-floor: FL-E1 ABOVE-BAR age={} M={} eps={} D={} start={} tail_amplitude_bp={} tail_transitions={} fee_tail=[{},{}] blocks={} stop={:?} residual_scaled={}",
                 f.age_years,
                 f.median,
                 f.elasticity_milli,
                 f.demand_scale,
                 f.start_volume,
-                f.tail_amplitude_bp,
-                f.tail_transitions,
-                f.fee_tail_min,
-                f.fee_tail_max
+                f.trace.last.tail_amplitude_bp,
+                f.trace.last.tail_transitions,
+                f.trace.last.fee_tail_min,
+                f.trace.last.fee_tail_max,
+                f.trace.blocks,
+                f.trace.stop,
+                f.trace.residual
             );
         }
     }
@@ -559,6 +559,26 @@ mod tests {
         assert_eq!(whole_transactions(0.0), 0);
     }
 
+    #[test]
+    fn a_sub_bp_fee_still_has_a_scaled_residual() {
+        let params = EconomicParams::default();
+        let cell = floor_feedback_scenario(
+            3_000,
+            400,
+            3_200,
+            age_state(12, &params),
+            FULL_REWARD_ZONE,
+            &params,
+            LIMIT,
+        );
+        assert_eq!(cell.trace.at_30000.tail_amplitude_bp, 87);
+        assert_eq!(cell.trace.last.tail_amplitude_bp, 0);
+        assert!(cell.converged);
+        assert_eq!(cell.trace.stop, Stop::Limit);
+        assert_eq!(cell.trace.residual, 487_142_440);
+        assert!(cell.trace.last.fee_tail_max > cell.trace.last.fee_tail_min);
+    }
+
     /// FL-E1 on the exact window, held by no test until Phase 0
     /// (`ECONOMICS_SIM_PHASE0.md` §P0.1): 600 cells on the §1.8 age grid,
     /// four of them not converged under the 50 bp bar, all at age 12 with
@@ -566,17 +586,27 @@ mod tests {
     /// 87 bp. The fee-floor report is this crate's instrument, not a fold.
     #[test]
     fn fl_e1_has_four_unconverged_cells_at_age_twelve_and_a_worst_of_87_bp() {
-        let report = report();
+        // Keep the 600-cell checkpoint pin in CI. Exercise one additional
+        // comparison here and the full stopping rule on individual traces.
+        let report = report_through(CHECKPOINT + crate::fee_bar::TAIL);
         assert_eq!(report.feedback.len(), 600);
-        let unconverged: Vec<_> = report.feedback.iter().filter(|f| !f.converged).collect();
+        let unconverged: Vec<_> = report
+            .feedback
+            .iter()
+            .filter(|f| f.trace.at_30000.tail_amplitude_bp > CONVERGED_AMPLITUDE_BP)
+            .collect();
         assert_eq!(unconverged.len(), 4);
         for cell in &unconverged {
             assert_eq!(cell.age_years, 12);
             assert_eq!(cell.elasticity_milli, 3_000);
             assert_eq!(cell.demand_scale, 400);
-            assert_eq!(cell.tail_amplitude_bp, 87);
+            assert_eq!(cell.trace.at_30000.tail_amplitude_bp, 87);
         }
-        let worst = report.feedback.iter().map(|f| f.tail_amplitude_bp).max();
+        let worst = report
+            .feedback
+            .iter()
+            .map(|f| f.trace.at_30000.tail_amplitude_bp)
+            .max();
         assert_eq!(worst, Some(87));
     }
 }

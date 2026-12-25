@@ -39,7 +39,6 @@ pub const NETWORK: [u8; 16] = *b"shekyl-test-net!";
 pub const OTHER_NETWORK: [u8; 16] = *b"another-network!";
 pub const PEER_HEIGHT: u64 = 41;
 pub const OUR_HEIGHT: u64 = 7;
-pub const SEND_CAP: usize = 1 << 20;
 
 pub use harness::{within, Answer, Loopback, Wire, SETTLE};
 
@@ -266,7 +265,6 @@ pub struct Rig<C: Clock + Clone = MonotonicClock> {
 pub struct Settings {
     pub handshake_within: Duration,
     pub intervals: Intervals,
-    pub send_cap: usize,
     pub disclosure: Vec<PeerlistEntry>,
 }
 
@@ -278,7 +276,6 @@ impl Default for Settings {
                 timed_sync_min: Duration::from_secs(30),
                 timed_sync_jitter: Duration::from_secs(1),
             },
-            send_cap: SEND_CAP,
             disclosure: vec![entry(1), entry(2)],
         }
     }
@@ -318,7 +315,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
             hold_claims: AtomicBool::new(false),
             held_claims: Mutex::new(Vec::new()),
         });
-        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING, settings.send_cap);
+        let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING);
         let engine = EngineService::start(clock.clone());
         let timing = engine.handle();
         let nudge = timing
@@ -392,18 +389,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
     /// Admit an inbound connection from `endpoint` and adopt it. Returns
     /// the far side and the gap's receiver.
     pub fn accept(&self, endpoint: Endpoint) -> (Wire, oneshot::Receiver<()>) {
-        self.accept_with_cap(endpoint, SEND_CAP, true)
+        self.accept_drained(endpoint, true)
     }
 
-    /// [`Self::accept`] with the session's send cap and whether the
-    /// writer drains it.
-    pub fn accept_with_cap(
-        &self,
-        endpoint: Endpoint,
-        send_cap: usize,
-        drain: bool,
-    ) -> (Wire, oneshot::Receiver<()>) {
-        let (wire, mut channel) = self.loopback.accept(endpoint, send_cap, drain);
+    /// [`Self::accept`], with whether a writer drains the session's queue:
+    /// without one the far side takes no bytes.
+    pub fn accept_drained(&self, endpoint: Endpoint, drain: bool) -> (Wire, oneshot::Receiver<()>) {
+        let (wire, mut channel) = self.loopback.accept(endpoint, drain);
         let (gap, gap_rx) = oneshot::channel();
         channel.gap = Some(gap);
         self.layer.adopt(channel);

@@ -25,6 +25,7 @@ use std::cell::{Cell, RefCell};
 use std::thread;
 use std::time::Duration;
 
+use shekyl_link::PLACES_A_COMMAND;
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::Command;
 use shekyl_relay::{embargo_fire_wait_secs, transit_ms, ConnectorId, WINDOW};
@@ -32,7 +33,7 @@ use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::{
     blob, carrier_rig, carrier_rig_from, id_of, new_transactions, Batch, Build, Draws, FixedDraw,
-    Rig, SEND_CAP, SETTLE, STEP,
+    Rig, SETTLE, STEP,
 };
 
 /// Long enough for any one embargo drawn in these tests to have fired.
@@ -53,7 +54,7 @@ fn read_all(rig: &Rig, wires: &mut [&mut Wire]) -> Vec<Batch> {
 fn spanning(tag: u8, windows: usize) -> Vec<u8> {
     let blob = vec![tag; (windows - 1) * WINDOW.bytes() + WINDOW.bytes() / 2];
     assert_eq!(
-        WINDOW.windows_for(blob.len() + 16),
+        shekyl_link::windows_for(blob.len() + 16),
         windows,
         "fixture: the notice takes {windows} windows"
     );
@@ -167,10 +168,7 @@ fn a_real_transaction_rides_the_carrier_and_is_recorded_when_its_window_goes_out
 /// the stem notice should be.
 #[test]
 fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let stems = rig.inbound(1);
@@ -246,10 +244,7 @@ fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
 /// peer before its timer).
 #[test]
 fn a_stem_whose_session_closes_waits_and_moves_to_the_other_stem_at_its_timer() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut wires = vec![rig.outbound(1), rig.outbound(2)];
     let sender = rig.inbound(1);
     let large = spanning(4, 5);
@@ -539,10 +534,7 @@ fn a_transaction_the_pool_drops_while_it_waits_is_never_sent() {
 /// (`Cmd::Departed` no longer drops it).
 #[test]
 fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
@@ -581,49 +573,182 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     drop(sender);
 }
 
-/// **A stem its session refuses is not sent whole elsewhere and is not
-/// fluffed: it waits, then takes the timer's path.** (The carrier is off
-/// here.) The stem notice is larger than its successor's send queue, so
-/// the session refuses it at the door. It is not shown and no other peer
-/// is tried: it is under one embargo. At that timer it goes to the other
-/// stem, which refuses it too; at the next it is shown and fluffed.
+/// **A stem its session refuses is unsent: it is not sent elsewhere and is
+/// not fluffed, it waits, then takes the timer's path.** (The carrier is
+/// off here.) The successor stops taking bytes. Its session then holds one
+/// stem notice in the connector's queue and two in its scheduler, one open
+/// and one waiting, which is every place the command has; the next stem
+/// is refused at the door, and the session stays open. The refused stem is
+/// not shown and no other peer is tried: it is under one embargo. At its
+/// timer it goes to the other stem; if that session has no place either,
+/// it waits again and its next timer shows it.
 ///
 /// What edit reds this: fluff in `not_sent` (it is shown before its
-/// timer); or try the refreshed stem map's successor at the door in
-/// `dispatch` (the other peer's session is closed by the oversize send
-/// before the timer, and the second embargo is never drawn).
+/// timer); try the refreshed stem map's successor at the door in
+/// `dispatch` (the other stem reads it before the timer); or treat the
+/// refusal as the session's end (the successor's row leaves the board).
 #[test]
 fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     let rig = Rig::build(Build::default());
-    let first = rig.outbound(1);
-    let second = rig.outbound(2);
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
-    let oversize = vec![9u8; 2 * SEND_CAP];
-    let tx = id_of(&oversize);
-    sender.inject_blocking(new_transactions(vec![oversize], false));
-    support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+    // One stem finds the source's successor.
+    sender.inject_blocking(new_transactions(vec![blob(1)], false));
+    let mut read = rig.batches_after_one(&mut [&mut first, &mut second], "the first stem");
+    let (to_second, to_first) = (read.pop().expect("two"), read.pop().expect("two"));
+    let (successor, mut other) = match (to_first.len(), to_second.len()) {
+        (1, 0) => (first, second),
+        (0, 1) => (second, first),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+
+    // The successor takes no more bytes. Three stems fill the command's
+    // places on its session; the fourth has none.
+    successor.stall(true);
+    let held = u8::try_from(PLACES_A_COMMAND).expect("small") + 1;
+    for tag in 2..=1 + held {
+        sender.inject_blocking(new_transactions(vec![blob(tag)], false));
+        support::wait_until("the stem was taken", || {
+            rig.relay.snapshot().stem_in_flight == usize::from(tag)
+        });
+    }
+    let refused = blob(2 + held);
+    let tx = id_of(&refused);
+    sender.inject_blocking(new_transactions(vec![refused.clone()], false));
+    support::wait_until("the blob was admitted", || {
+        rig.pool.admits().len() == usize::from(2 + held)
+    });
     thread::sleep(SETTLE);
     assert!(rig.pool.shown().is_empty(), "refused is not fluffed");
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 1, "it waits");
-    let closed = [&first, &second]
-        .iter()
-        .filter(|wire| rig.layer.board().get(wire.id).is_none())
-        .count();
-    assert_eq!(closed, 1, "one successor was tried at the door, not two");
-
-    rig.advance(one_embargo());
-    thread::sleep(SETTLE);
-    assert!(
-        rig.pool.shown().is_empty(),
-        "the first timer moves it to the other stem; it is not fluffed yet"
+    assert_eq!(
+        rig.relay.snapshot().stem_in_flight,
+        usize::from(2 + held),
+        "it waits"
     );
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 1, "it waits there");
+    assert!(rig.quiet(&mut other), "no other peer was tried at the door");
+    assert!(
+        rig.layer.board().get(successor.id).is_some(),
+        "a refusal is not the session's end"
+    );
+
+    // The successor takes bytes again and reads what its session held:
+    // the stems that had a place, and not the refused one.
+    successor.stall(false);
+    let mut successor = successor;
+    let sent: Vec<Vec<u8>> = rig
+        .batches(&mut successor)
+        .into_iter()
+        .flat_map(|batch| batch.txs)
+        .collect();
+    let placed: Vec<Vec<u8>> = (2..=1 + held).map(blob).collect();
+    assert_eq!(sent, placed, "the session sent what it took, in order");
+
+    // Its timer moves it on as a stem. The stems the successor took
+    // reach their timers with it, and the other stem's session has a
+    // place for three of the five, in the zone's order. With a place the
+    // other stem reads it as a stem. Without one it waits again, unsent
+    // and unshown, and its next timer shows it.
     rig.advance(one_embargo());
-    support::wait_until("the second timer fluffed it", || {
-        rig.pool.shown() == vec![tx]
+    let moved = rig.batches_after_one(&mut [&mut other], "a stem at its timer");
+    assert!(
+        moved[0].iter().all(|batch| !batch.fluff),
+        "the first timer fluffs nothing: {:?}",
+        moved[0]
+    );
+    assert!(
+        !rig.pool.shown().contains(&tx),
+        "the first timer moves it to the other stem or leaves it waiting; \
+         it is not fluffed yet"
+    );
+    let read_as_stem = moved[0]
+        .iter()
+        .any(|batch| batch.txs == vec![refused.clone()]);
+    if !read_as_stem {
+        assert_eq!(
+            moved[0].len(),
+            usize::from(held),
+            "the other stem's session was full: {:?}",
+            moved[0]
+        );
+        rig.advance(one_embargo());
+        support::wait_until("its next timer shows it", || rig.pool.shown().contains(&tx));
+    }
+    drop((sender, successor, other));
+}
+
+/// **A stem in flight on a session that closes as a stalled send returns
+/// to waiting** (Rick, 2026-12-24). The successor takes no bytes, so the
+/// stem notice is never taken from this node's connector. At the notice's
+/// send deadline the session closes as `SendStalled`. The stem is still
+/// in flight and still unseen: nothing fluffs it at the close. It takes
+/// the timer's path like any stem that was not sent, and the other stem
+/// reads it at its timer.
+///
+/// What edit reds this: fluff a stem whose session closed (it is shown at
+/// the close); or drop it with the session (nothing reaches the other
+/// stem).
+#[test]
+fn a_stem_on_a_session_closed_as_stalled_returns_to_waiting() {
+    let rig = Rig::build(Build::default());
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    // One stem finds the source's successor.
+    sender.inject_blocking(new_transactions(vec![blob(1)], false));
+    let mut read = rig.batches_after_one(&mut [&mut first, &mut second], "the first stem");
+    let (to_second, to_first) = (read.pop().expect("two"), read.pop().expect("two"));
+    let (successor, mut other) = match (to_first.len(), to_second.len()) {
+        (1, 0) => (first, second),
+        (0, 1) => (second, first),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+
+    successor.stall(true);
+    let stalled = blob(2);
+    let tx = id_of(&stalled);
+    sender.inject_blocking(new_transactions(vec![stalled.clone()], false));
+    support::wait_until("the stem was taken", || {
+        rig.relay.snapshot().stem_in_flight == 2
     });
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 0);
-    drop((sender, first, second));
+    // Second by second to the close, so no embargo is stepped over.
+    let closed = rig.drive(Duration::from_secs(1), 120, || {
+        rig.layer.board().get(successor.id).is_none()
+    });
+    assert!(closed, "the stalled session never closed");
+    let told = rig
+        .others
+        .told
+        .lock()
+        .expect("told")
+        .iter()
+        .find_map(|told| match told {
+            support::Told::Closed(id, end) if *id == successor.id => Some(end.cause().kind()),
+            _ => None,
+        });
+    assert_eq!(told, Some(shekyl_p2p_session::CloseKind::SendStalled));
+    assert!(
+        !rig.pool.shown().contains(&tx),
+        "a stem whose session closed is not fluffed at the close"
+    );
+
+    // Its timer, if it has not fired on the way, moves it to the other
+    // stem, as a stem.
+    let mut moved = rig.batches(&mut other);
+    if !moved.iter().any(|batch| batch.txs == vec![stalled.clone()]) {
+        rig.advance(one_embargo());
+        moved.extend(
+            rig.batches_after_one(&mut [&mut other], "the stem at its timer")
+                .remove(0),
+        );
+    }
+    assert!(
+        moved
+            .iter()
+            .any(|batch| !batch.fluff && batch.txs == vec![stalled.clone()]),
+        "the other stem reads it as a stem: {moved:?}"
+    );
+    drop((sender, successor, other));
 }
 
 /// **Width two: two stems to two successors are open at once, one on each
@@ -637,10 +762,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
 /// never open together.
 #[test]
 fn two_stems_to_two_successors_are_open_at_once_and_both_arrive_whole() {
-    let rig = carrier_rig_from(Build {
-        send_cap: 1 << 20,
-        ..Build::default()
-    });
+    let rig = carrier_rig_from(Build { ..Build::default() });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     // Sources until both stems have one: a source is pinned by a draw.
@@ -751,7 +873,7 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     // past the largest transaction.
     let long = vec![0x77u8; (LONG - 1) * WINDOW.bytes() + 64];
     assert_eq!(
-        WINDOW.windows_for(long.len() + 16),
+        shekyl_link::windows_for(long.len() + 16),
         LONG,
         "fixture: the notice takes the longest run"
     );

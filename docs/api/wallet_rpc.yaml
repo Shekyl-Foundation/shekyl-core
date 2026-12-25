@@ -1016,15 +1016,22 @@ info:
   # An earlier client that matched the wallet-file codes exhaustively must
   # add the arm. api_version stays 1.
   #
-  # 0.59.0 (follows 0.58.0): staking_info gains the required serving_cuts
+  # 0.59.0 (follows 0.58.0): -29119 SIGNER_FAILED's data.fault gains two
+  # keywords, exit-keys-not-held and key-set-not-served, for a spend signed
+  # under a staking slot's exit keys (the wallet's own drain of what a
+  # release paid them). No method of this interface signs under them, so no
+  # call here answers either; a client that matches the keywords
+  # exhaustively adds the two arms. api_version stays 1.
+  #
+  # 0.60.0 (follows 0.59.0): staking_info gains the required serving_cuts
   # (StakingInfoDetailResult), the detailed level of the staking status
   # read (STAKING_SERVICE.md STS-Q8). It is the serving endpoint's two cut
   # totals since its host started: stall, connections ended because one
   # write found no room for 30 seconds, and response, connections ended
-  # because the response was still being written after 600 seconds. A connection is in one of them only. null means no host
-  # is up; zero is a reading. get_wallet_info.staking does not carry it.
-  # api_version stays 1.
-  version: 0.59.0
+  # because the response was still being written after 600 seconds. A
+  # connection is in one of them only. null means no host is up; zero is a
+  # reading. get_wallet_info.staking does not carry it. api_version stays 1.
+  version: 0.60.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1813,7 +1820,8 @@ components:
                                           source-decapsulation,
                                           rid-not-encodable, proof,
                                           bulletproof-parse,
-                                          randomness).
+                                          randomness, exit-keys-not-held,
+                                          key-set-not-served).
                                           Report it; the wallet log has the
                                           detail (A16). A stake refused here
                                           keeps its durable slot, and calling

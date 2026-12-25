@@ -13,6 +13,7 @@
 use crate::budget::{Cap, Share};
 use crate::cell::MAX_ONE_CELL_PAYLOAD;
 use crate::message::Command;
+use crate::sender::Class;
 
 /// Where the cap of a command a peer may start comes from. `T` names the
 /// caps that follow the advertised tip.
@@ -38,9 +39,11 @@ pub enum Kind<T> {
         answer: Command,
         /// The most requests of this command this node may have awaiting
         /// their replies on one session at once, a reply that has opened
-        /// included. A local figure, not a protocol one: a peer cannot see
-        /// it. The owner that sends the command is held to it by the
-        /// request table and counts nothing of its own.
+        /// included. A protocol figure, the same on every node: it is also
+        /// the most replies of `answer` a node owes one session at once,
+        /// and a request past it closes the session. The owner that sends
+        /// the command is held to it by the request table and counts
+        /// nothing of its own.
         in_flight: usize,
     },
     /// A command that only ever answers a request. The request entitles its
@@ -75,6 +78,12 @@ impl Cap {
         self.largest().get() as usize <= MAX_ONE_CELL_PAYLOAD
     }
 }
+
+/// The messages of one command a sender holds at most: one open, and one
+/// waiting for it to end. A peer admits one unfinished message a command
+/// (`LINK_LAYER_LAYOUT.md` §5, transition 6), so a second cannot open
+/// beside the first, and a third is refused until one has left.
+pub const PLACES_A_COMMAND: usize = 2;
 
 /// The closed command set.
 #[derive(Clone, Copy, Debug)]
@@ -218,6 +227,83 @@ impl<T: Copy> CommandTable<T> {
         r
     }
 
+    /// How many requests answered by `answer` this node's peer may have
+    /// awaiting their replies at once: the replies of that command this
+    /// node may owe at one time. The handshake's is counted.
+    #[must_use]
+    pub const fn owed(&self, answer: Command) -> usize {
+        let mut owed = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            if let Kind::Request {
+                answer: by,
+                in_flight,
+                ..
+            } = self.rows[i].kind
+            {
+                if by.get() == answer.get() {
+                    owed += in_flight;
+                }
+            }
+            i += 1;
+        }
+        owed
+    }
+
+    /// The places one session's sender has, by class (`WSZ-7`): for each
+    /// command, in the table's order, the places for messages this node
+    /// starts ([`PLACES_A_COMMAND`], or none for a command that is only a
+    /// reply), then the places for the replies of it this node may owe
+    /// ([`Self::owed`]). They sum to [`Self::send_room`], and
+    /// [`Self::class`] numbers them.
+    #[must_use]
+    pub fn rooms(&self) -> Vec<usize> {
+        self.rows
+            .iter()
+            .flat_map(|row| {
+                let started = if row.starts().is_some() {
+                    PLACES_A_COMMAND
+                } else {
+                    0
+                };
+                [started, self.owed(row.command)]
+            })
+            .collect()
+    }
+
+    /// The class of the place a message of `command` takes in a sender
+    /// made with [`Self::rooms`]: the replies' class when `reply`, the
+    /// started messages' otherwise. `None` for a command outside the
+    /// table, which has no place.
+    #[must_use]
+    pub fn class(&self, command: Command, reply: bool) -> Option<Class> {
+        let row = self
+            .rows
+            .iter()
+            .position(|row| row.command.get() == command.get())?;
+        Some(Class::new(2 * row + usize::from(reply)))
+    }
+
+    /// The messages one session's sender holds at most (`WSZ-7`):
+    /// [`PLACES_A_COMMAND`] for each command this node may start, the
+    /// handshake included, and one for each reply it may owe.
+    #[must_use]
+    pub const fn send_room(&self) -> usize {
+        let mut room = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            let row = &self.rows[i];
+            if row.starts().is_some() {
+                room += PLACES_A_COMMAND;
+            }
+            if let Kind::Request { in_flight, .. } = row.kind {
+                room += in_flight;
+            }
+            i += 1;
+        }
+        room
+    }
+
     /// K: how many messages a peer may have unfinished at once once the
     /// handshake is done, one for each command it may then start (`WSZ-6`,
     /// amended 2026-12-22). A message that fits one cell counts: a sender
@@ -348,6 +434,21 @@ impl CapsInForce {
     #[must_use]
     pub const fn turns(&self) -> usize {
         self.k + self.r
+    }
+
+    /// The most payload bytes a sender holds of the messages this node
+    /// starts (`WSZ-7`): [`PLACES_A_COMMAND`] messages of each command it
+    /// may start, the handshake among them, each at its cap in force. The
+    /// replies it owes are beside this, each at the size its request
+    /// entitled.
+    #[must_use]
+    pub fn started_bound(&self) -> u64 {
+        let places = u64::try_from(PLACES_A_COMMAND).unwrap_or(u64::MAX);
+        self.commands
+            .iter()
+            .filter_map(|row| row.cap)
+            .map(|cap| u64::from(cap.largest().get()).saturating_mul(places))
+            .fold(0, u64::saturating_add)
     }
 
     /// What `request` asks for, or `None` when it is not a request.

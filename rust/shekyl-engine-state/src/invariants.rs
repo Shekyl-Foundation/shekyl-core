@@ -222,7 +222,7 @@ fn check_tx_keys_no_orphans(
             + sync_state.pending_tx_hashes.len()
             + send_journal.rows.len(),
     );
-    for t in &ledger.transfers {
+    for (_, t) in ledger.held_outputs() {
         // `live` unifies typed transfer hashes with the still-raw `tx_meta` /
         // `pending_tx_hashes` keys; convert at this boundary.
         live.insert(t.tx_hash.to_bytes());

@@ -15,7 +15,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
-- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
+- **Apply the sim input rulings (2026-12-22).** The eleven groups are ruled. Rick cleared the [outside-value audit](design/ECONOMICS_SIM_INPUTS.md#outside-value-audit-before-removal) on 2026-12-23. Row 10 now [reports residual movement](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces). Complete the remaining input dispositions and entry-policy comparison before assessment preparation. Keep conditional readings separate from assessment findings.
   - Owner: economics sim lane with Rick, [input decisions](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
 

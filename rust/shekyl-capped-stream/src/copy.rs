@@ -6,9 +6,9 @@
 //! Copy socket bytes through the cap.
 //!
 //! `encode` and `decode` are the connector's framing. An identity pair
-//! copies the bytes. A seam seals and opens them. A full queue is
-//! selected beside the socket write, so a peer that stops reading does
-//! not keep the buffer.
+//! copies the bytes. A seam seals and opens them. The queue's discard is
+//! selected beside the socket write, so a session this node closes does
+//! not wait for a peer that has stopped reading.
 //!
 //! A grant is held only across the socket call. Drop returns whatever
 //! the socket did not take, including when the call is cancelled.
@@ -19,8 +19,8 @@ use shekyl_transport_layer::{CloseCause, CloseKind, LinkDirection, MessageClass}
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::gate::{HeldGrant, LinkGate};
-use crate::queue::{ByteQueue, Overfull};
-use crate::read::{read_granted, ReadStop, ReadyRead};
+use crate::queue::ByteQueue;
+use crate::read::{read_socket, ReadyRead, SocketStop};
 use crate::session::InboundEnd;
 use crate::stall::WriteStall;
 
@@ -117,15 +117,15 @@ where
 /// drift between them.
 pub const READ_CHUNK_BYTES: usize = 8 * 1024;
 
-/// Write queued bytes until the queue closes or the cap trips.
+/// Write queued bytes until the queue closes.
 ///
 /// `encode` turns one queued buffer into the socket bytes. An empty
-/// encoding is not written. The cap count is released when the write
-/// finishes, or when it is cancelled.
+/// encoding is not written. A buffer's bytes go back to its lane when its
+/// write finishes. While the writer waits on the up budget the queue says
+/// so ([`ByteQueue::limited`]): what holds the bytes is then this node.
 pub async fn write_capped<W, F>(
     write: &mut W,
     outbound: &ByteQueue,
-    overfull: &Overfull,
     gate: &LinkGate,
     stall: &mut WriteStall,
     mut encode: F,
@@ -136,15 +136,47 @@ where
 {
     let conn = stall.conn();
     let _lease = gate.lease(LinkDirection::Up, conn);
-    let cause = write_queued(write, outbound, overfull, gate, stall, &mut encode).await;
+    let cause = write_queued(write, outbound, gate, stall, &mut encode).await;
+    outbound.set_limited(false);
     stall.fold();
     cause
+}
+
+/// The up grant for `want` bytes. A wait for it is marked on `outbound`
+/// from the first poll that does not grant to the grant.
+async fn grant_up(
+    outbound: &ByteQueue,
+    gate: &LinkGate,
+    conn: u64,
+    class: MessageClass,
+    want: usize,
+) -> HeldGrant {
+    let mut acquire = std::pin::pin!(HeldGrant::acquire(
+        gate,
+        LinkDirection::Up,
+        conn,
+        class,
+        u64::try_from(want).unwrap_or(u64::MAX),
+    ));
+    let grant = tokio::select! {
+        biased;
+        grant = &mut acquire => Some(grant),
+        () = std::future::ready(()) => None,
+    };
+    match grant {
+        Some(grant) => grant,
+        None => {
+            outbound.set_limited(true);
+            let grant = acquire.await;
+            outbound.set_limited(false);
+            grant
+        }
+    }
 }
 
 async fn write_queued<W, F>(
     write: &mut W,
     outbound: &ByteQueue,
-    overfull: &Overfull,
     gate: &LinkGate,
     stall: &mut WriteStall,
     encode: &mut F,
@@ -156,100 +188,76 @@ where
     let conn = stall.conn();
     let stamp = gate.byte_stamp(LinkDirection::Up, conn);
     loop {
-        if overfull.tripped() {
-            shutdown(write).await;
-            return CloseCause::new(CloseKind::SendQueueFull);
-        }
-        tokio::select! {
-            biased;
-            () = overfull.wait() => {
+        let taken = match outbound.pop().await {
+            Ok(taken) => taken,
+            Err(closed) => {
                 shutdown(write).await;
-                return CloseCause::new(CloseKind::SendQueueFull);
+                return CloseCause::new(closed.kind());
             }
-            next = outbound.pop() => {
-                let (class, bytes) = match next {
-                    Ok(item) => item,
-                    Err(closed) => {
-                        shutdown(write).await;
-                        return CloseCause::new(closed.kind());
-                    }
-                };
-                let n = bytes.len();
-                let wire = match encode(&bytes) {
-                    Ok(wire) => wire,
-                    Err(kind) => {
-                        outbound.release(n);
-                        shutdown(write).await;
-                        return CloseCause::new(kind);
-                    }
-                };
-                if wire.is_empty() {
-                    outbound.release(n);
-                    continue;
+        };
+        let wire = match encode(&taken.bytes) {
+            Ok(wire) => wire,
+            Err(kind) => {
+                outbound.release(&taken);
+                shutdown(write).await;
+                return CloseCause::new(kind);
+            }
+        };
+        let mut off = 0usize;
+        while off < wire.len() {
+            let grant = tokio::select! {
+                biased;
+                closed = outbound.discarded() => {
+                    shutdown(write).await;
+                    return CloseCause::new(closed.kind());
                 }
-                let mut off = 0usize;
-                while off < wire.len() {
-                    if overfull.tripped() {
-                        outbound.release(n);
-                        shutdown(write).await;
-                        return CloseCause::new(CloseKind::SendQueueFull);
-                    }
-                    let grant = HeldGrant::acquire(
-                        gate,
-                        LinkDirection::Up,
-                        conn,
-                        class,
-                        u64::try_from(wire.len() - off).unwrap_or(u64::MAX),
-                    )
-                    .await;
-                    if grant.room(wire.len() - off) == 0 {
-                        continue;
-                    }
-                    stall.begin();
-                    // The pinned write owns the grant. The block ends, and
-                    // drops that write, before anything else borrows the socket.
-                    let result = {
-                        let mut attempt = std::pin::pin!(write_accepted(
-                            write,
-                            &wire[off..],
-                            grant,
-                            || stamp.store(),
-                        ));
-                        tokio::select! {
-                            biased;
-                            () = overfull.wait() => Err(CloseKind::SendQueueFull),
-                            result = &mut attempt => result.map_err(|()| CloseKind::IoError),
-                        }
-                    };
-                    match result {
-                        Ok(wrote) => {
-                            stall.complete();
-                            off += wrote;
-                        }
-                        Err(kind) => {
-                            if kind == CloseKind::SendQueueFull {
-                                stall.cancel();
-                            } else {
-                                stall.complete();
-                            }
-                            outbound.release(n);
-                            shutdown(write).await;
-                            return CloseCause::new(kind);
-                        }
-                    }
+                grant = grant_up(outbound, gate, conn, taken.class, wire.len() - off) => grant,
+            };
+            if grant.room(wire.len() - off) == 0 {
+                continue;
+            }
+            stall.begin();
+            // The pinned write owns the grant. The block ends, and drops
+            // that write, before anything else borrows the socket.
+            let result = {
+                let mut attempt =
+                    std::pin::pin!(write_accepted(write, &wire[off..], grant, || stamp.store(),));
+                tokio::select! {
+                    biased;
+                    closed = outbound.discarded() => Err(Some(closed.kind())),
+                    result = &mut attempt => result.map_err(|()| None),
                 }
-                gate.record_message(LinkDirection::Up, conn);
-                outbound.release(n);
+            };
+            match result {
+                Ok(wrote) => {
+                    stall.complete();
+                    off += wrote;
+                }
+                Err(closed) => {
+                    // A write this node's close cut off is not a stall the
+                    // peer made; one the socket ended is complete.
+                    if closed.is_some() {
+                        stall.cancel();
+                    } else {
+                        stall.complete();
+                    }
+                    shutdown(write).await;
+                    return CloseCause::new(closed.unwrap_or(CloseKind::IoError));
+                }
             }
         }
+        if !wire.is_empty() {
+            gate.record_message(LinkDirection::Up, conn);
+        }
+        outbound.release(&taken);
     }
 }
 
-/// Read socket bytes until the peer, the cap, or the caller stops.
+/// Read socket bytes until the peer or the caller stops.
 ///
 /// `decode` turns one read into session frames. A slow [`crate::Session::recv`]
 /// stops this function on a full inbound queue, and TCP pushes back on
-/// the peer. A tripped cap closes instead of waiting that out.
+/// the peer.
 ///
 /// The returned cause is what this shared code observed. It is not stored
 /// on `inbound`: the connector stamps it with its own table and seals the
@@ -257,7 +265,6 @@ where
 pub async fn read_capped<R, F>(
     read: &mut R,
     inbound: InboundEnd,
-    overfull: &Overfull,
     gate: &LinkGate,
     conn: u64,
     mut decode: F,
@@ -267,13 +274,12 @@ where
     F: FnMut(&[u8]) -> Result<Vec<Vec<u8>>, CloseKind>,
 {
     let _lease = gate.lease(LinkDirection::Down, conn);
-    read_queued(read, &inbound, overfull, gate, conn, &mut decode).await
+    read_queued(read, &inbound, gate, conn, &mut decode).await
 }
 
 async fn read_queued<R, F>(
     read: &mut R,
     inbound: &InboundEnd,
-    overfull: &Overfull,
     gate: &LinkGate,
     conn: u64,
     decode: &mut F,
@@ -285,24 +291,10 @@ where
     let mut buf = [0u8; READ_CHUNK_BYTES];
     let stamp = gate.byte_stamp(LinkDirection::Down, conn);
     loop {
-        if overfull.tripped() {
-            return CloseCause::new(CloseKind::SendQueueFull);
-        }
-        let mut cancel = std::pin::pin!(overfull.wait());
-        let n = match read_granted(
-            read,
-            &mut buf,
-            gate,
-            conn,
-            MessageClass::Session,
-            &mut cancel,
-        )
-        .await
-        {
+        let n = match read_socket(read, &mut buf, gate, conn, MessageClass::Session).await {
             Ok(n) => n,
-            Err(ReadStop::Cancel(())) => return CloseCause::new(CloseKind::SendQueueFull),
-            Err(ReadStop::Eof) => return CloseCause::new(CloseKind::PeerClosed),
-            Err(ReadStop::Failed) => return CloseCause::new(CloseKind::IoError),
+            Err(SocketStop::Eof) => return CloseCause::new(CloseKind::PeerClosed),
+            Err(SocketStop::Failed) => return CloseCause::new(CloseKind::IoError),
         };
         stamp.store();
         gate.record_message(LinkDirection::Down, conn);
@@ -311,14 +303,8 @@ where
             Err(kind) => return CloseCause::new(kind),
         };
         for piece in pieces {
-            tokio::select! {
-                biased;
-                () = overfull.wait() => return CloseCause::new(CloseKind::SendQueueFull),
-                result = inbound.send(piece) => {
-                    if result.is_err() {
-                        return CloseCause::new(CloseKind::LocalClose);
-                    }
-                }
+            if inbound.send(piece).await.is_err() {
+                return CloseCause::new(CloseKind::LocalClose);
             }
         }
     }
