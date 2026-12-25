@@ -698,21 +698,26 @@ impl Message<ExitSlotsHolding> for LedgerActor {
         _: ExitSlotsHolding,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let wallet = &self.state.ledger;
-        // Nothing scanned holds nothing to spend.
-        let Some(tip) = wallet.ledger.height() else {
-            return Ok(BTreeSet::new());
-        };
-        let horizon = SpendHorizon::at_tip(tip);
-        let locks = wallet.spend_locks();
-        Ok(wallet
-            .ledger
-            .exit_transfers()
-            .iter()
-            .filter(|held| held.details.state(horizon, &locks) == OutputState::Spendable)
-            .map(|held| held.slot)
-            .collect())
+        Ok(exit_slots_holding_of(&self.state.ledger))
     }
+}
+
+/// The slots whose exit keys hold an output that can be spent at the
+/// wallet's tip: not spent, not locked by a send in flight, past its
+/// maturity. A wallet that has scanned nothing holds nothing to spend.
+fn exit_slots_holding_of(wallet: &WalletLedger) -> BTreeSet<u32> {
+    let Some(tip) = wallet.ledger.height() else {
+        return BTreeSet::new();
+    };
+    let horizon = SpendHorizon::at_tip(tip);
+    let locks = wallet.spend_locks();
+    wallet
+        .ledger
+        .exit_transfers()
+        .iter()
+        .filter(|held| held.details.state(horizon, &locks) == OutputState::Spendable)
+        .map(|held| held.slot)
+        .collect()
 }
 
 /// [`LedgerHandle::held_rows`].

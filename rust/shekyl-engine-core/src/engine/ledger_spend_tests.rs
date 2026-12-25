@@ -374,3 +374,34 @@ fn an_input_is_found_only_under_its_own_key_set() {
         "a selected input left the ledger during assembly"
     );
 }
+
+/// The drain leg is told of a slot only while its exit keys hold an output
+/// that can be spent: a slot whose outputs are all spent is not named, and
+/// a wallet that has scanned nothing names none. Red edit: answer every
+/// slot with a row in `exit_slots_holding_of`.
+#[test]
+fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
+    let wallet = wallet_with_an_exit_output();
+    assert_eq!(
+        super::exit_slots_holding_of(&wallet),
+        std::collections::BTreeSet::from([3])
+    );
+
+    let mut spent = wallet_with_an_exit_output();
+    let row = &mut spent.ledger.exit_transfers[0].details;
+    row.spent = true;
+    row.spent_height = Some(BlockHeight::from_raw(TIP));
+    row.spending_tx_hash = Some(TxHash::from_bytes([0xD1; 32]));
+    assert!(super::exit_slots_holding_of(&spent).is_empty());
+
+    let mut unscanned = WalletLedger::empty();
+    unscanned
+        .ledger
+        .exit_transfers
+        .push(shekyl_engine_state::ExitTransfer {
+            slot: 3,
+            details: output(2),
+            record_differs: false,
+        });
+    assert!(super::exit_slots_holding_of(&unscanned).is_empty());
+}
