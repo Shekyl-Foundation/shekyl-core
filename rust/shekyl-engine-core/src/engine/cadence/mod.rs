@@ -30,6 +30,14 @@
 //! past the horizon raises [`AlarmCondition::ChainProgress`] and legs
 //! stay quiet; the alarm clears on the next observed advance.
 //!
+//! One exception, and it is not an advance: a poll whose top hash changed
+//! while its count did not rise fires the legs that follow a moved top
+//! ([`CadenceLeg::follows_a_moved_top`]), which is the sync leg alone. The
+//! daemon's chain can change without growing (fork choice is by cumulative
+//! work; an operator pops blocks), and the ledger is a view stamped with
+//! the top it followed, so it has to hear of the change (rule 48). The
+//! stall clock is not reset by it, and no other leg fires.
+//!
 //! # Ownership (§1 "Ownership and close")
 //!
 //! The driver task holds a **`Weak`** engine reference and upgrades per
@@ -86,8 +94,8 @@ pub(crate) use self::release::stopped_drain_owed;
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
 ///
 /// **Rationale.** The poll is one `daemon_status`-class read per tick; legs fire
-/// only on an observed height advance, so the poll rate bounds *detection
-/// latency*, not work rate. 60 s keeps worst-case leg latency within half a
+/// only on an observed height advance (the sync leg also on a top that moved
+/// without one), so the poll rate bounds *detection latency*, not work rate. 60 s keeps worst-case leg latency within half a
 /// block target (120 s) for one cheap RPC per minute — the same figure the
 /// P-scan sweep uses ([`DEFAULT_PSCAN_CADENCE`]), deliberately, though the
 /// equality is not load-bearing: the two loops poll independently and may
