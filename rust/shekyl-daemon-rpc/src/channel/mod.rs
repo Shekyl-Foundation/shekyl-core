@@ -6,40 +6,39 @@
 //! The daemon's side of the RPC channel (`docs/design/RPC_CHANNEL.md` §4,
 //! §5, §6.2; RT-W10 step 4).
 //!
-//! - **The key** ([`files`]): the daemon's static identity and its public
-//!   bundle, in the network's data directory, generated on the first start
-//!   and readable by the daemon's account alone (RT-O34).
-//! - **The enrolled set** ([`store`]): each client's fingerprint and its
-//!   ceiling as expanded grants, changed only through the enrollment
-//!   methods (IG-Q87). A service also holds a console key, the host
-//!   administrator's credential, which is not an enrollment (§5).
-//! - **Live sessions** ([`sessions`]), indexed by fingerprint, so a removal
-//!   or a lowered ceiling closes them at once.
-//! - **The listener** ([`listener`]): the handshake under its deadlines and
-//!   budget, admission by fingerprint, message 4 carrying the client's
-//!   ceiling (RT-O30, RT-O31), and the record stream into the router, each
-//!   request stamped with the connection's effective grant (RT-O32).
+//! The channel's server is a crate of its own, which any program that
+//! serves the channel hosts ([`shekyl_rpc_channel_server`]): the handshake
+//! under its deadlines and budget, admission by fingerprint, the enrolled
+//! set's store, the session index and the key's files. What is the
+//! daemon's is here:
+//!
+//! - **The key and the enrolled set, opened** ([`Channel::open`]): the
+//!   daemon's static identity and its public bundle, in the network's data
+//!   directory, generated on the first start and readable by the daemon's
+//!   account alone (RT-O34); each client's ceiling as expanded grants,
+//!   changed only through the enrollment methods (IG-Q87). A service also
+//!   holds a console key, the host administrator's credential, which is
+//!   not an enrollment (§5).
+//! - **The sessions, served** ([`listener`]): the record stream into the
+//!   router, each request stamped with the connection's effective grant
+//!   (RT-O32).
 
 mod console;
 pub mod console_leg;
-pub mod files;
 pub mod listener;
 mod message;
 pub mod rendezvous;
-mod repeats;
-pub mod sessions;
-pub mod store;
 
 #[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use shekyl_rpc_channel::budget::HandshakeBudget;
 use shekyl_rpc_channel::handshake::StaticKeypair;
-use shekyl_rpc_channel::NetworkId;
+use shekyl_rpc_channel_server::store::{Enroller, StoreError};
+use shekyl_rpc_channel_server::{bundle, files, Server};
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 use shekyl_rpc_types::hash::HashHex;
@@ -48,8 +47,11 @@ use shekyl_rpc_types::wire::rpc::{self as wire_rpc, CeilingWord};
 
 use crate::authority::Authority;
 use crate::run::StartFault;
-use sessions::Sessions;
-use store::{Enroller, Enrollment, Store, StoreError};
+
+/// The enrolled set, its ceilings in the daemon's grants.
+type Store = shekyl_rpc_channel_server::store::Store<GrantSet>;
+/// One enrollment, its ceiling in the daemon's grants.
+type Enrollment = shekyl_rpc_channel_server::store::Enrollment<GrantSet>;
 
 /// The enrollment methods' diagnostic codes: the wire contract's, so a
 /// client branches on the same constants the daemon sends.
@@ -128,37 +130,13 @@ impl ChannelCall {
     }
 }
 
-/// What a fingerprint is admitted as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admitted {
-    /// The console key: every grant and the host's classes (§5).
-    Console,
-    /// An enrolled client, under its ceiling.
-    Client(GrantSet),
-}
-
-impl Admitted {
-    /// The ceiling message 4 carries.
-    #[must_use]
-    pub fn ceiling(self) -> GrantSet {
-        match self {
-            Self::Console => GrantSet::ALL,
-            Self::Client(ceiling) => ceiling,
-        }
-    }
-}
-
 /// The channel's state, one per daemon.
 pub struct Channel {
-    pub(crate) key: StaticKeypair,
-    pub(crate) network_id: NetworkId,
+    /// The channel server's state: the key, the enrolled set, the live
+    /// sessions and the handshake budget.
+    pub(crate) server: Server<GrantSet>,
     /// The network, which the console key's reset line names.
     pub(crate) network: shekyl_network::Network,
-    pub(crate) store: Store,
-    pub(crate) sessions: Arc<Sessions>,
-    pub(crate) budget: HandshakeBudget,
-    /// What the listener has logged lately about handshakes.
-    repeats: repeats::Repeats,
     /// Where a service publishes its rendezvous record, when it listens.
     pub(crate) service_rendezvous: Option<shekyl_rpc_rendezvous::ServiceRecordAt>,
     /// Where a service binds its presence socket (RT-W14 §3.1); `None`
@@ -236,13 +214,8 @@ impl Channel {
             );
         }
         Ok(Arc::new(Self {
-            key,
-            network_id: setup.network.network_id(),
+            server: Server::new(key, setup.network.network_id(), store),
             network: setup.network,
-            store,
-            sessions: Arc::new(Sessions::default()),
-            budget: HandshakeBudget::new(Instant::now()),
-            repeats: repeats::Repeats::default(),
             service_rendezvous: service_record_at(setup),
             #[cfg(unix)]
             service_presence: service_presence_path(setup),
@@ -250,26 +223,11 @@ impl Channel {
         }))
     }
 
-    /// What `fingerprint` is admitted as, if anything.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError`].
-    pub fn admitted(&self, fingerprint: &[u8; 32]) -> Result<Option<Admitted>, StoreError> {
-        if self.store.console()?.as_ref() == Some(fingerprint) {
-            return Ok(Some(Admitted::Console));
-        }
-        Ok(self
-            .store
-            .get(fingerprint)?
-            .map(|enrollment| Admitted::Client(enrollment.ceiling)))
-    }
-
     /// `rpc_bundle_show`.
     #[must_use]
     pub fn bundle_show(&self) -> wire_rpc::Bundle {
         wire_rpc::Bundle {
-            bundle: Bytes(bundle(&self.key)),
+            bundle: Bytes(bundle(&self.server.key)),
         }
     }
 
@@ -281,6 +239,7 @@ impl Channel {
     /// The store's fault.
     pub fn client_list(&self, caller: Authority) -> Result<Vec<wire_rpc::Client>, RpcError> {
         Ok(self
+            .server
             .store
             .list()
             .map_err(store_fault)?
@@ -309,15 +268,22 @@ impl Channel {
     ) -> Result<(), RpcError> {
         let ceiling = within_caller(caller, CeilingWord::expand(ceiling))?;
         self.not_console(&fingerprint)?;
-        self.sessions.change(|_| {
-            if self.store.get(&fingerprint).map_err(store_fault)?.is_some() {
+        self.server.sessions.change(|_| {
+            if self
+                .server
+                .store
+                .get(&fingerprint)
+                .map_err(store_fault)?
+                .is_some()
+            {
                 return Err(refused(
                     codes::ENROLLED,
                     "this client is already enrolled",
                     &fingerprint,
                 ));
             }
-            self.store
+            self.server
+                .store
                 .put(
                     &fingerprint,
                     Enrollment {
@@ -346,12 +312,13 @@ impl Channel {
     ) -> Result<(), RpcError> {
         let ceiling = within_caller(caller, CeilingWord::expand(ceiling))?;
         self.not_console(&fingerprint)?;
-        self.sessions.change(|changing| {
-            let Some(held) = self.store.get(&fingerprint).map_err(store_fault)? else {
+        self.server.sessions.change(|changing| {
+            let Some(held) = self.server.store.get(&fingerprint).map_err(store_fault)? else {
                 return Err(not_enrolled(&fingerprint));
             };
             within_caller(caller, held.ceiling)?;
-            self.store
+            self.server
+                .store
                 .put(&fingerprint, Enrollment { ceiling, ..held })
                 .map_err(store_fault)?;
             if !held.ceiling.within(ceiling) {
@@ -371,12 +338,15 @@ impl Channel {
     /// store's fault.
     pub fn client_remove(&self, caller: Authority, fingerprint: [u8; 32]) -> Result<(), RpcError> {
         self.not_console(&fingerprint)?;
-        self.sessions.change(|changing| {
-            let Some(held) = self.store.get(&fingerprint).map_err(store_fault)? else {
+        self.server.sessions.change(|changing| {
+            let Some(held) = self.server.store.get(&fingerprint).map_err(store_fault)? else {
                 return Err(not_enrolled(&fingerprint));
             };
             within_caller(caller, held.ceiling)?;
-            self.store.remove(&fingerprint).map_err(store_fault)?;
+            self.server
+                .store
+                .remove(&fingerprint)
+                .map_err(store_fault)?;
             changing.close(&fingerprint);
             crate::submit::forget_client(&fingerprint);
             Ok(())
@@ -384,7 +354,7 @@ impl Channel {
     }
 
     fn not_console(&self, fingerprint: &[u8; 32]) -> Result<(), RpcError> {
-        if self.store.console().map_err(store_fault)?.as_ref() == Some(fingerprint) {
+        if self.server.store.console().map_err(store_fault)?.as_ref() == Some(fingerprint) {
             return Err(refused(
                 codes::CONSOLE,
                 &format!(
@@ -484,14 +454,6 @@ fn service_presence_path(setup: &ChannelSetup) -> Option<PathBuf> {
             &setup.instance,
         )
     })
-}
-
-/// The public bundle as it travels: the X25519 key, then the ML-KEM-768
-/// encapsulation key.
-pub(crate) fn bundle(key: &StaticKeypair) -> Vec<u8> {
-    let mut out = key.public().x25519().to_vec();
-    out.extend_from_slice(key.public().mlkem_ek());
-    out
 }
 
 fn now() -> u64 {

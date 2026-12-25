@@ -22,6 +22,9 @@ shekyl-options = { path = "../shekyl-options" }
 shekyl-logging = { path = "../shekyl-logging" }
 # The RPC owner, started on the node's handles.
 shekyl-daemon-rpc = { path = "../shekyl-daemon-rpc" }
+# The warning a key file's unconfirmed write is logged with, which the
+# channel's server owns (`files::warn_unconfirmed`).
+shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
 # Where a service's rendezvous record is, as the start-up line names it:
 # the one function the daemon publishes through and a client reads through.
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }

@@ -109,9 +109,12 @@ shekyl-pow-randomx = { path = "../shekyl-pow-randomx" }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.20", default-features = false, features = ["tokio", "service"] }
 # The RPC channel (RT-W10 step 4): the handshake and the key's file form,
-# the grant payloads, the record framer and the stream hyper serves over,
-# and the enrolled set's store (redb, the daemon's backend; RT-O34).
+# the grant payloads, the record framer and the stream hyper serves over.
 shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
+# The channel's server side, which the daemon hosts: the listener through
+# the handshake, the enrolled set's store, the session index and the key's
+# files (RT-O34).
+shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
 shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }
 shekyl-noise = { path = "../shekyl-noise" }

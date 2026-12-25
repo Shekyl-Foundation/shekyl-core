@@ -288,7 +288,7 @@ async fn a_reopen_moves_every_clone_and_takes_up_the_operators_change() {
         "a persona read meets the wallet's revocation"
     );
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         0,
         "and dials nothing"
     );
@@ -369,7 +369,7 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
     }
     let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         cap,
         "the subject"
     );
@@ -381,7 +381,7 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
             .is_err(),
         "the read waits for a place"
     );
-    assert_eq!(served.channel.sessions.open(&fingerprint), cap);
+    assert_eq!(served.channel.server.sessions.open(&fingerprint), cap);
     // A wallet call ends and gives its session back.
     wallet.pool().give_back(held.pop().expect("a held session"));
     let reply = read
@@ -392,7 +392,7 @@ async fn a_persona_read_waits_on_the_wallets_pool() {
         Some("daemon.unready")
     );
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         cap,
         "the read took the session given back, and dialed none"
     );
@@ -428,7 +428,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     );
     let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
     let open_comes_to = |want: usize, within: Duration| {
-        let sessions = std::sync::Arc::clone(&served.channel.sessions);
+        let sessions = std::sync::Arc::clone(&served.channel.server.sessions);
         async move {
             let deadline = Instant::now() + within;
             while sessions.open(&fingerprint) != want {
@@ -449,7 +449,7 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     );
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         0,
         "an unused channel dials nothing"
     );

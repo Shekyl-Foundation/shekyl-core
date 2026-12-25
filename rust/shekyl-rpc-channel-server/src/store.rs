@@ -9,7 +9,7 @@
 //! file to edit behind the daemon's back.
 //!
 //! The file is the account's alone, as the channel's key files are
-//! ([`super::files::create_private`]): created owner-only on a first start
+//! ([`crate::files::create_private`]): created owner-only on a first start
 //! and refused, never repaired, when another account can read it. It is
 //! created whole: its first bytes are a complete store with both tables
 //! ([`shekyl_store_image`]), put in place in one step that never replaces a
@@ -26,8 +26,9 @@ use std::path::{Path, PathBuf};
 
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shekyl_os_account::private_file;
-use shekyl_rpc_grants::GrantSet;
 use shekyl_store_image::new_store_bytes;
+
+use crate::Grants;
 
 /// The store's file in the data directory.
 pub const STORE_FILE: &str = "rpc-enrollments.redb";
@@ -63,22 +64,27 @@ pub enum Enroller {
     Client([u8; 32]),
 }
 
+/// A client's fingerprint and its enrollment.
+pub type Enrolled<G> = ([u8; 32], Enrollment<G>);
+
+/// A record's length: its version, the ceiling's bits, when, the kind of
+/// enroller and who.
+const ENROLLMENT_LEN: usize = 1 + 2 + 8 + 1 + 32;
+
 /// One enrollment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Enrollment {
+pub struct Enrollment<G> {
     /// The ceiling, expanded.
-    pub ceiling: GrantSet,
+    pub ceiling: G,
     /// When, in seconds since the Unix epoch.
     pub enrolled_at: u64,
     /// By whom.
     pub by: Enroller,
 }
 
-impl Enrollment {
-    const LEN: usize = 1 + 2 + 8 + 1 + 32;
-
-    fn to_bytes(self) -> [u8; Self::LEN] {
-        let mut out = [0u8; Self::LEN];
+impl<G: Grants> Enrollment<G> {
+    fn to_bytes(self) -> [u8; ENROLLMENT_LEN] {
+        let mut out = [0u8; ENROLLMENT_LEN];
         out[0] = RECORD_VERSION;
         out[1..3].copy_from_slice(&self.ceiling.bits().to_le_bytes());
         out[3..11].copy_from_slice(&self.enrolled_at.to_le_bytes());
@@ -94,11 +100,10 @@ impl Enrollment {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
         let corrupt = || StoreError::Corrupt;
-        if bytes.len() != Self::LEN || bytes[0] != RECORD_VERSION {
+        if bytes.len() != ENROLLMENT_LEN || bytes[0] != RECORD_VERSION {
             return Err(corrupt());
         }
-        let ceiling =
-            GrantSet::from_bits(u16::from_le_bytes([bytes[1], bytes[2]])).map_err(|_| corrupt())?;
+        let ceiling = G::from_bits(u16::from_le_bytes([bytes[1], bytes[2]])).ok_or_else(corrupt)?;
         let enrolled_at = u64::from_le_bytes(bytes[3..11].try_into().map_err(|_| corrupt())?);
         let who: [u8; 32] = bytes[12..].try_into().map_err(|_| corrupt())?;
         let by = match bytes[11] {
@@ -119,7 +124,7 @@ impl Enrollment {
 #[derive(Debug)]
 pub enum StoreError {
     /// The store's file is exposed, or could not be created or read.
-    File(super::files::FileRefused),
+    File(crate::files::FileRefused),
     /// The file at this path is not a store redb reads, and why: it is
     /// damaged, empty, or not a store.
     NotAStore(PathBuf, String),
@@ -139,7 +144,7 @@ impl std::fmt::Display for StoreError {
                  start without it, delete that file, and also {} if there is one (its record was in \
                  the store): the daemon makes new ones, and each client must be enrolled again",
                 path.display(),
-                path.with_file_name(super::files::CONSOLE_KEY_FILE).display()
+                path.with_file_name(crate::files::CONSOLE_KEY_FILE).display()
             ),
             Self::Db(e) => write!(f, "the enrollment store: {e}"),
             Self::Corrupt => {
@@ -209,11 +214,13 @@ fn db_err(e: impl std::fmt::Display) -> StoreError {
 }
 
 /// The enrolled set.
-pub struct Store {
+pub struct Store<G> {
     db: Database,
+    /// The vocabulary the ceilings are read in.
+    grants: std::marker::PhantomData<fn() -> G>,
 }
 
-impl Store {
+impl<G: Grants> Store<G> {
     /// Open the store in `data_dir`, creating it whole and owner-only on a
     /// first start. The caller holds the data directory's lock.
     ///
@@ -229,12 +236,15 @@ impl Store {
             private_file::check_private(&path).map_err(|e| StoreError::File(e.into()))?;
         } else {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
-            super::files::create_private(&path, &bytes).map_err(StoreError::File)?;
+            crate::files::create_private(&path, &bytes).map_err(StoreError::File)?;
         }
         judge_file(&path)?;
         let db = Database::open(&path).map_err(db_err)?;
         make_tables(&db)?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            grants: std::marker::PhantomData,
+        })
     }
 
     /// The read-only check of the store in `data_dir`: what
@@ -253,13 +263,13 @@ impl Store {
     /// refuses it.
     pub fn check(data_dir: &Path) -> Result<(), StoreError> {
         let path = data_dir.join(STORE_FILE);
-        if super::files::existing_private_store(&path).map_err(StoreError::File)? {
+        if crate::files::existing_private_store(&path).map_err(StoreError::File)? {
             judge_file(&path)?;
             std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
                 .open(&path)
-                .map_err(|e| StoreError::File(super::files::FileRefused::Io(path.clone(), e)))?;
+                .map_err(|e| StoreError::File(crate::files::FileRefused::Io(path.clone(), e)))?;
         }
         Ok(())
     }
@@ -269,7 +279,7 @@ impl Store {
     /// # Errors
     ///
     /// [`StoreError`].
-    pub fn get(&self, fingerprint: &[u8; 32]) -> Result<Option<Enrollment>, StoreError> {
+    pub fn get(&self, fingerprint: &[u8; 32]) -> Result<Option<Enrollment<G>>, StoreError> {
         let txn = self.db.begin_read().map_err(db_err)?;
         let table = txn.open_table(ENROLLMENTS).map_err(db_err)?;
         table
@@ -284,7 +294,7 @@ impl Store {
     /// # Errors
     ///
     /// [`StoreError`].
-    pub fn list(&self) -> Result<Vec<([u8; 32], Enrollment)>, StoreError> {
+    pub fn list(&self) -> Result<Vec<Enrolled<G>>, StoreError> {
         let txn = self.db.begin_read().map_err(db_err)?;
         let table = txn.open_table(ENROLLMENTS).map_err(db_err)?;
         let mut out = Vec::new();
@@ -300,7 +310,7 @@ impl Store {
     /// # Errors
     ///
     /// [`StoreError`].
-    pub fn put(&self, fingerprint: &[u8; 32], enrollment: Enrollment) -> Result<(), StoreError> {
+    pub fn put(&self, fingerprint: &[u8; 32], enrollment: Enrollment<G>) -> Result<(), StoreError> {
         let txn = self.db.begin_write().map_err(db_err)?;
         {
             let mut table = txn.open_table(ENROLLMENTS).map_err(db_err)?;
@@ -341,8 +351,8 @@ impl Store {
     /// Record `fingerprint` as the console key and, when `reset_at` is set,
     /// the reset note, in one transaction.
     ///
-    /// This is the cell's only write. The private half is the journal
-    /// [`super::console::install`] renames after this commit; a fingerprint
+    /// This is the cell's only write. The private half is the journal the
+    /// host's console install renames after this commit; a fingerprint
     /// with no key file is not a console key the next start will adopt.
     /// `None` leaves a reset note already stored untouched, which is a
     /// first key.
@@ -404,7 +414,11 @@ fn reset_note(at: u64) -> [u8; SINGLE_CELL] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_rpc_grants::Preset;
+    use shekyl_rpc_grants::{GrantSet, Preset};
+
+    /// The store in the daemon's vocabulary, whose records these tests pin.
+    type Store = super::Store<GrantSet>;
+    type Enrollment = super::Enrollment<GrantSet>;
 
     /// The store is the account's alone, as a key file is: created
     /// owner-only, and refused when another account can read it. Red edit:
@@ -422,9 +436,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(
             Store::open(dir.path()),
-            Err(StoreError::File(super::super::files::FileRefused::Exposed(
-                ..
-            )))
+            Err(StoreError::File(crate::files::FileRefused::Exposed(..)))
         ));
     }
 

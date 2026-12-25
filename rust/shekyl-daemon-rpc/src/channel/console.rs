@@ -28,9 +28,10 @@ use std::path::{Path, PathBuf};
 
 use shekyl_rpc_channel::handshake::StaticKeypair;
 
-use super::files::{self, FileRefused};
-use super::store::{Store, StoreError};
+use super::Store;
 use shekyl_os_account::private_file::{self, Access, Journal, StagedWrite};
+use shekyl_rpc_channel_server::files::{self, FileRefused};
+use shekyl_rpc_channel_server::store::StoreError;
 
 /// What [`reconcile`] found.
 #[derive(Debug, PartialEq, Eq)]

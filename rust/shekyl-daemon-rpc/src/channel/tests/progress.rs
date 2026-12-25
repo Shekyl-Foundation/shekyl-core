@@ -478,7 +478,7 @@ async fn a_call_on_a_stalled_path(
 #[tokio::test]
 async fn a_call_that_finishes_completes_after_its_progress_write_stalls() {
     let (node, watched, fingerprint, call) = a_call_on_a_stalled_path(OnHangUp::Finishes).await;
-    let sessions = &node.served.channel.sessions;
+    let sessions = &node.served.channel.server.sessions;
 
     // Past the first record and its stall, and many intervals more.
     tokio::time::sleep(PROGRESS_INTERVAL * 10 + WRITE_STALL).await;
@@ -505,7 +505,7 @@ async fn a_call_that_finishes_completes_after_its_progress_write_stalls() {
 #[tokio::test]
 async fn a_call_that_ends_is_dropped_when_its_progress_write_stalls() {
     let (node, watched, fingerprint, _call) = a_call_on_a_stalled_path(OnHangUp::Ends).await;
-    let sessions = &node.served.channel.sessions;
+    let sessions = &node.served.channel.server.sessions;
 
     // Not before the first record is due.
     tokio::time::sleep(PROGRESS_INTERVAL / 2).await;

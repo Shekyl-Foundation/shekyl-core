@@ -1291,7 +1291,7 @@ last, from a client) is written at once. Later ones within a minute are
 counted, and the next line after that says how many. The node remembers 64
 such places. When all are taken, one older than a minute is given up, its
 count with it; with none that old, the rest share one line a minute for each kind
-(`rust/shekyl-daemon-rpc` `channel/repeats.rs`). Over Tor every address is
+(`rust/shekyl-rpc-channel-server/src/repeats.rs`). Over Tor every address is
 the local proxy's.
 
 | Failure | Client can distinguish? | Client says | Daemon log says |

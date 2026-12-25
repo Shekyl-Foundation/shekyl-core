@@ -73,7 +73,7 @@ condition that its core returns every wake as a command.
 | The socket table | `shekyl-transport-layer/src/admission.rs:462` | Accept tasks, dial paths, the session layer, RPC ban verbs, ban expiry | "The socket table" |
 | The link budget | `shekyl-capped-stream/src/gate.rs`, a process-wide `LazyLock` | Every reader and writer task; the network's start; the RPC's `option set` | "One node's budget" |
 | The ingest's postings, fault and admission bound | `shekyl-chain-ingest/src/follower/mod.rs:308`, `service.rs:625`, `:837` | The follower, the sink thread, the door, any service task that faults | "The service owns the map" (postings only) |
-| The RPC channel's session index | `shekyl-daemon-rpc/src/channel/sessions.rs:39` | Connection tasks on drop; enrollment | none |
+| The RPC channel's session index | `shekyl-rpc-channel-server/src/sessions.rs:38` | Connection tasks on drop; enrollment | none |
 | The node's slots (facts, pool, door) | `shekyl-node/src/lib.rs:258-261` | RPC handlers clone out; the node's stop clears | The comment: the guard covers only the swap |
 
 The miner's job board, its found-block mailbox and the drain gate are

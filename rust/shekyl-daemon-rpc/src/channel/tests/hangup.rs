@@ -45,7 +45,7 @@ async fn a_cancelled_shard_show_ends_at_the_node() {
         .await
         .expect("the cancel ends the fetch");
     assert_eq!(held.outcomes(), (0, 1));
-    open_comes_to(&served.channel.sessions, &key, 0).await;
+    open_comes_to(&served.channel.server.sessions, &key, 0).await;
 }
 
 /// **A cancelled submission still completes**, and its session is counted
@@ -58,14 +58,18 @@ async fn a_cancelled_submission_still_completes() {
     let key = cancelled_call(&served, &held, a_submission()).await;
     let left = tokio::time::timeout(Duration::from_millis(500), held.left.notified()).await;
     assert!(left.is_err(), "the cancel ended the offer");
-    assert_eq!(served.channel.sessions.open(&key), 1, "still counted");
+    assert_eq!(
+        served.channel.server.sessions.open(&key),
+        1,
+        "still counted"
+    );
 
     held.release();
     tokio::time::timeout(SOON, held.left.notified())
         .await
         .expect("the offer finishes");
     assert_eq!(held.outcomes(), (1, 0));
-    open_comes_to(&served.channel.sessions, &key, 0).await;
+    open_comes_to(&served.channel.server.sessions, &key, 0).await;
 }
 
 /// A call that ends with its caller is answered when the caller stays, and

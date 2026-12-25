@@ -28,7 +28,7 @@ const SOURCES: usize = 64;
 
 /// What a line is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// Message 1 was not accepted.
     NotAccepted,
     /// Message 1 was answered busy.
@@ -41,7 +41,7 @@ pub(super) enum Kind {
 
 /// What a handshake was waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Awaited {
+pub(crate) enum Awaited {
     Message1,
     Message3,
     FirstRecord,
@@ -60,7 +60,7 @@ impl std::fmt::Display for Awaited {
 /// A line to write. The number is how many of the kind went unwritten since
 /// the last line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Said {
+pub(crate) enum Said {
     /// About this source.
     OfSource(u64),
     /// About this source as one of those past [`SOURCES`]: the unwritten
@@ -107,11 +107,11 @@ struct Places {
 
 /// What the listener has written lately. One per daemon.
 #[derive(Default)]
-pub(super) struct Repeats(Mutex<Places>);
+pub(crate) struct Repeats(Mutex<Places>);
 
 impl Repeats {
     /// Whether to write a line of `kind` about `source` at `now`.
-    pub(super) fn say(&self, kind: Kind, source: &str, now: Instant) -> Option<Said> {
+    pub(crate) fn say(&self, kind: Kind, source: &str, now: Instant) -> Option<Said> {
         let mut places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (kind, source.to_owned());
         if let Some(place) = places.of_source.get_mut(&key) {

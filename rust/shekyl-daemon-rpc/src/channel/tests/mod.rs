@@ -21,7 +21,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{watch, Semaphore};
 
-use super::store::Enroller;
 use super::{Channel, ChannelSetup};
 use crate::authority::Authority;
 use crate::conn_limit::{ConnLimits, ConnTracker, LimitedListener};
@@ -30,6 +29,9 @@ use crate::hash_budget::HashBudget;
 use crate::options::OptionsAbsent;
 use crate::server::AppState;
 use crate::shard_view::{ShardViewAbsent, ShardViewHandle};
+use shekyl_rpc_channel_server::files;
+use shekyl_rpc_channel_server::listener::Leg;
+use shekyl_rpc_channel_server::store::{Enroller, STORE_FILE};
 
 fn network() -> shekyl_network::Network {
     shekyl_network::Network::Regtest
@@ -195,7 +197,7 @@ impl Served {
         let tracker = ConnTracker::new(ConnLimits::default());
         let serving = tokio::spawn(super::listener::serve_within(
             LimitedListener::new(listener, Arc::clone(&tracker)),
-            super::listener::Leg::Network,
+            Leg::Network,
             Arc::clone(&channel),
             router,
             async move {
@@ -215,7 +217,7 @@ impl Served {
     }
 
     fn bundle(&self) -> StaticPublic {
-        self.channel.key.public().clone()
+        self.channel.server.key.public().clone()
     }
 
     fn enroll(&self, client: &StaticKeypair, ceiling: &[CeilingWord]) {
@@ -538,11 +540,11 @@ async fn a_parked_session_outlives_the_handshake_deadline() {
     served.enroll(&key, &[CeilingWord::View]);
     let pool = pool_to(&served, key, Preset::View.grants());
     pool.open_kept().await.expect("the kept session");
-    assert_eq!(served.channel.sessions.open(&fingerprint), 1);
+    assert_eq!(served.channel.server.sessions.open(&fingerprint), 1);
     tokio::time::sleep(shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE + Duration::from_secs(1))
         .await;
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         1,
         "the daemon closed the parked session at the handshake deadline"
     );
@@ -682,7 +684,7 @@ fn tx_submit_post(body: &str) -> Vec<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_console_key_is_the_host_and_never_an_enrollment() {
     let served = Served::start(true).await;
-    let console = super::files::read_key(&served.data_dir.join(super::files::CONSOLE_KEY_FILE))
+    let console = files::read_key(&served.data_dir.join(files::CONSOLE_KEY_FILE))
         .expect("readable")
         .expect("a service has a console key");
     let fingerprint = *console.public().fingerprint().as_bytes();
@@ -752,7 +754,7 @@ async fn the_console_leg_serves_the_console_key_alone_from_its_reserve() {
         stopped,
     ));
 
-    let console = super::files::read_key(&served.data_dir.join(super::files::CONSOLE_KEY_FILE))
+    let console = files::read_key(&served.data_dir.join(files::CONSOLE_KEY_FILE))
         .expect("readable")
         .expect("a service has a console key");
     let io = tokio::net::UnixStream::connect(&place).await.expect("dial");
@@ -917,7 +919,7 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
         service_rendezvous: None,
         instance: shekyl_rpc_rendezvous::Instance::Default,
     };
-    let path = dir.path().join(super::files::CONSOLE_KEY_FILE);
+    let path = dir.path().join(files::CONSOLE_KEY_FILE);
     let client = StaticKeypair::generate().unwrap();
     let client_fp = *client.public().fingerprint().as_bytes();
     let old = {
@@ -925,19 +927,17 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
         channel
             .client_add(HOST, Enroller::Host, client_fp, &[CeilingWord::View])
             .unwrap();
-        super::files::read_key(&path)
-            .unwrap()
-            .expect("the console key")
+        files::read_key(&path).unwrap().expect("the console key")
     };
 
     let written = super::reset_console_key(dir.path()).expect("reset, offline");
     assert_eq!(written, path);
-    let new = super::files::read_key(&path)
+    let new = files::read_key(&path)
         .unwrap()
         .expect("the new console key");
     assert_ne!(new.public().fingerprint(), old.public().fingerprint());
     {
-        let store = super::store::Store::open(dir.path()).unwrap();
+        let store = super::Store::open(dir.path()).unwrap();
         assert!(
             store.take_console_reset().unwrap().is_some(),
             "the note is left"
@@ -948,24 +948,28 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
 
     let channel = Channel::open(&setup).expect("the next start");
     assert!(
-        channel.store.take_console_reset().unwrap().is_none(),
+        channel.server.store.take_console_reset().unwrap().is_none(),
         "the start read the note"
     );
     assert_eq!(
         channel
+            .server
             .admitted(old.public().fingerprint().as_bytes())
             .unwrap(),
         None
     );
     assert_eq!(
         channel
+            .server
             .admitted(new.public().fingerprint().as_bytes())
             .unwrap(),
-        Some(super::Admitted::Console)
+        Some(shekyl_rpc_channel_server::Admitted::Console)
     );
     assert_eq!(
-        channel.admitted(&client_fp).unwrap(),
-        Some(super::Admitted::Client(Preset::View.grants()))
+        channel.server.admitted(&client_fp).unwrap(),
+        Some(shekyl_rpc_channel_server::Admitted::Client(
+            Preset::View.grants()
+        ))
     );
 }
 
@@ -989,8 +993,8 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
         Ok(_) => panic!("{when}: the start was not refused"),
         Err(refused) => refused.to_string(),
     };
-    let store = dir.path().join(super::store::STORE_FILE);
-    let console = dir.path().join(super::files::CONSOLE_KEY_FILE);
+    let store = dir.path().join(STORE_FILE);
+    let console = dir.path().join(files::CONSOLE_KEY_FILE);
     drop(Channel::open(&setup).expect("the first start"));
     std::fs::write(&store, b"damaged").unwrap();
 
@@ -1006,14 +1010,15 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
     std::fs::remove_file(&store).unwrap();
     std::fs::remove_file(&console).unwrap();
     let channel = Channel::open(&setup).expect("both deleted");
-    let key = super::files::read_console_key(&console)
+    let key = files::read_console_key(&console)
         .unwrap()
         .expect("a new console key");
     assert_eq!(
         channel
+            .server
             .admitted(key.public().fingerprint().as_bytes())
             .unwrap(),
-        Some(super::Admitted::Console)
+        Some(shekyl_rpc_channel_server::Admitted::Console)
     );
 }
 

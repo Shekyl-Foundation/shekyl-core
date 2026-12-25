@@ -670,8 +670,8 @@ fn a_start_refusal_s_status_survives_the_teardown() {
 /// and the unsupported volume passes unremarked.
 #[test]
 fn an_unconfirmed_replace_is_logged_with_its_cause() {
-    use shekyl_daemon_rpc::channel::files::note_durability;
     use shekyl_os_account::private_file::{Durability, Unconfirmed};
+    use shekyl_rpc_channel_server::files::note_durability;
 
     let path = Path::new("/data/shekyld.network");
     let fat = crate::logged(|| {

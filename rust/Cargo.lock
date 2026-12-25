@@ -3320,6 +3320,7 @@ dependencies = [
  "shekyl-p2p",
  "shekyl-process",
  "shekyl-rpc-channel",
+ "shekyl-rpc-channel-server",
  "shekyl-rpc-client",
  "shekyl-rpc-grants",
  "shekyl-rpc-rendezvous",
@@ -3411,6 +3412,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-rpc-channel",
+ "shekyl-rpc-channel-server",
  "shekyl-rpc-client",
  "shekyl-rpc-grants",
  "shekyl-rpc-rendezvous",
@@ -4146,6 +4148,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-relay",
+ "shekyl-rpc-channel-server",
  "shekyl-rpc-stream",
  "shekyl-rpc-types",
  "shekyl-runtime",
@@ -4605,6 +4608,25 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "shekyl-rpc-channel-server"
+version = "3.1.0"
+dependencies = [
+ "hex",
+ "redb",
+ "shekyl-noise",
+ "shekyl-os-account",
+ "shekyl-rpc-channel",
+ "shekyl-rpc-grants",
+ "shekyl-rpc-rendezvous",
+ "shekyl-rpc-stream",
+ "shekyl-store-image",
+ "shekyl-win-sec",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

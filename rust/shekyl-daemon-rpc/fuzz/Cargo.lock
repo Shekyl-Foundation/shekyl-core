@@ -1553,6 +1553,7 @@ dependencies = [
  "shekyl-peerlist",
  "shekyl-pow-randomx",
  "shekyl-rpc-channel",
+ "shekyl-rpc-channel-server",
  "shekyl-rpc-grants",
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-stream",
@@ -1963,6 +1964,23 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "shekyl-rpc-channel-server"
+version = "3.1.0"
+dependencies = [
+ "hex",
+ "redb",
+ "shekyl-noise",
+ "shekyl-os-account",
+ "shekyl-rpc-channel",
+ "shekyl-rpc-grants",
+ "shekyl-rpc-rendezvous",
+ "shekyl-rpc-stream",
+ "shekyl-store-image",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

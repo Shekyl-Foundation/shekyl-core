@@ -949,7 +949,7 @@ fn store_progress(path: std::path::PathBuf, progress: Arc<dyn Fn() + Send + Sync
                 done * 100.0
             ),
             OpenStep::CreateUnconfirmed(why) => {
-                shekyl_daemon_rpc::channel::files::warn_unconfirmed(&path, &why);
+                shekyl_rpc_channel_server::files::warn_unconfirmed(&path, &why);
             }
             OpenStep::Io => {}
         }

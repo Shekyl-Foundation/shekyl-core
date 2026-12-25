@@ -174,7 +174,7 @@ mod windows {
                     .param("path", plan.dir.display().to_string())
                     .param("found", format!("the rendezvous cannot be published: {e}")),
             })?;
-            crate::channel::files::note_durability(&plan.path, &published.durability);
+            shekyl_rpc_channel_server::files::note_durability(&plan.path, &published.durability);
             Ok(Self {
                 rendezvous: published.rendezvous,
                 listener: published.listener,

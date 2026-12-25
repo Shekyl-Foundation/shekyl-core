@@ -342,23 +342,24 @@ finding was read at the ground. Paths under `engine/` are in
   bond post changes: the wallet, the shared bond builder, the chain
   forge, the harness spender and the hand-built fixtures. Chain L was to
   be forged once, in #1908, which is merged; this forges it again.
-- **STS-F23 — the RPC channel exists as a client and as the daemon's
-  server, not as a server another program can take.** The handshake is
-  hybrid and mutual: X25519 with ML-KEM-768, both static identities
-  hybrid ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) RT-10, RT-11, §4.1). A
-  client is enrolled by the fingerprint of its key
+- **STS-F23 — the RPC channel exists as a client and as a server a
+  program hosts; the grants and the HTTP above it are the daemon's.** The
+  handshake is hybrid and mutual: X25519 with ML-KEM-768, both static
+  identities hybrid ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) RT-10, RT-11,
+  §4.1). A client is enrolled by the fingerprint of its key
   (`rust/shekyl-rpc-channel/src/lib.rs:103`) with a ceiling of grants, by
   a method over the channel and not by a file (§5 there). What a second
-  server can take as it stands: the handshake's responder
-  (`rust/shekyl-rpc-channel/src/handshake.rs:524`), the key file and the
-  client side. What is the daemon's alone: the listener
-  (`rust/shekyl-daemon-rpc/src/channel/listener.rs:123`, private to its
-  crate), the enrolment store
-  (`rust/shekyl-daemon-rpc/src/channel/store.rs:33`) and the session
-  index. The grants are the daemon's twelve
+  server can take: the handshake's responder
+  (`rust/shekyl-rpc-channel/src/handshake.rs:524`), the key file, the
+  client side, and from `shekyl-rpc-channel-server` the listener
+  (`rust/shekyl-rpc-channel-server/src/listener.rs:129`), the enrolment
+  store (`rust/shekyl-rpc-channel-server/src/store.rs:34`) and the
+  session index (slice 3, §8). That server takes its grants from the
+  program that hosts it and hands it each session's record stream. The
+  daemon's grants are its twelve
   (`rust/shekyl-rpc-grants/src/lib.rs:29`), and the handshake's payload
   is sized by them (`rust/shekyl-rpc-channel/src/handshake.rs:134`), so
-  "its own grant table" means a second vocabulary there. The handshake's
+  "its own grant table" is a second vocabulary in that payload. The handshake's
   prologue names the network and not the server's role
   (`rust/shekyl-rpc-channel/src/lib.rs:44`); a daemon and a service on
   one network are told apart only by the pinned key. The wallet already
@@ -1120,7 +1121,7 @@ first three, which touch none of the wallet's owners.
 | --- | --- | --- |
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
-| 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate; grants as a vocabulary the server supplies. The daemon moves onto it with no change on the wire | The channel's tests and the daemon's RPC suite, unchanged |
+| 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream: what a service's channel carries above it is not ruled, and the daemon's HTTP stays the daemon's | The channel's tests and the daemon's RPC suite, unchanged; a second host with three grants of its own |
 | 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
 | 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |

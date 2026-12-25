@@ -430,7 +430,7 @@ pub(crate) async fn serve_bound(
             // lock the administrator out of revoking a key.
             serves.spawn(crate::channel::listener::serve(
                 LimitedListener::reserved(console, conn_tracker.clone(), Reserve::Console),
-                crate::channel::listener::Leg::Console,
+                shekyl_rpc_channel_server::listener::Leg::Console,
                 Arc::clone(&channel),
                 app.clone(),
                 stop_on(shutdown.clone(), fail_rx.clone()),
@@ -445,7 +445,7 @@ pub(crate) async fn serve_bound(
             let (_, listener) = bound.into_parts();
             serves.spawn(crate::channel::listener::serve(
                 LimitedListener::new(listener, conn_tracker.clone()),
-                crate::channel::listener::Leg::Network,
+                shekyl_rpc_channel_server::listener::Leg::Network,
                 Arc::clone(&channel),
                 app.clone(),
                 stop_on(shutdown.clone(), fail_rx.clone()),

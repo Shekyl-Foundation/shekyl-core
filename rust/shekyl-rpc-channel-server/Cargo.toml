@@ -1,0 +1,48 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-rpc-channel-server"
+description = "The RPC channel's server side, for any program that serves one: the listener through the handshake, the enrolled set's store, the session index and the key files. No HTTP and no method"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The handshake's responder, its deadlines and budget, the key's file form
+# and the cap on one key's sessions.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
+# The daemon's vocabulary of grants, which is one implementation of
+# `Grants` here. A leaf with no dependency of its own.
+shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
+# The record stream a session is handed, and the class table the first
+# record is opened with.
+shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }
+shekyl-noise = { path = "../shekyl-noise" }
+# The key files' names, which the clients that read them use too.
+shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
+# The enrolled set's store (redb), created whole in one step
+# (DAEMON_REDB_STORE.md DRS-D3d).
+redb = { workspace = true }
+shekyl-store-image = { path = "../shekyl-store-image" }
+# The channel's files are the serving account's alone (`private_file`).
+shekyl-os-account = { path = "../shekyl-os-account" }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+hex = "0.4"
+
+[dev-dependencies]
+# The key files' and the store's tests write in a directory of their own.
+tempfile = "3"
+tokio = { version = "1", features = ["full", "test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The store's test reads its file's owner-only label as the walk does.
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+
+[lints]
+workspace = true

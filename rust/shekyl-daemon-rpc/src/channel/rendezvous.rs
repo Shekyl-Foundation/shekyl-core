@@ -34,7 +34,7 @@ use shekyl_rpc_rendezvous::{PublishedBytes, ServiceChannel, ServiceRecord, Servi
 
 use shekyl_os_account::private_file::{Access, Replace, StagedWrite};
 
-use super::files::FileRefused;
+use shekyl_rpc_channel_server::files::FileRefused;
 
 /// The published record. Dropping it removes it, if it is still this
 /// daemon's record.
@@ -102,7 +102,7 @@ impl ServiceRendezvous {
                         .map_err(FileRefused::from)?
                         .commit()
                         .map_err(FileRefused::from)?;
-                super::files::note_durability(path, &durability);
+                shekyl_rpc_channel_server::files::note_durability(path, &durability);
             }
             #[cfg(windows)]
             ServiceRecordAt::Registry { key, value } => {

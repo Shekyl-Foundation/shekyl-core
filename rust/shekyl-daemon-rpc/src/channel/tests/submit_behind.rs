@@ -165,10 +165,10 @@ async fn a_queued_send_outlives_its_session_and_a_reconnect_collects_its_verdict
 
     let wallet = wallet_at(&target);
     let queued = sent(&wallet, FEE).await;
-    let while_open = served.channel.sessions.open(&fingerprint);
+    let while_open = served.channel.server.sessions.open(&fingerprint);
     drop(wallet);
     let closed_by = tokio::time::Instant::now() + WITHIN;
-    while served.channel.sessions.open(&fingerprint) != 0 {
+    while served.channel.server.sessions.open(&fingerprint) != 0 {
         assert!(
             tokio::time::Instant::now() < closed_by,
             "the node still holds the closed wallet's session"
@@ -176,7 +176,7 @@ async fn a_queued_send_outlives_its_session_and_a_reconnect_collects_its_verdict
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tokio::time::sleep(client::EXTRA_SESSION_IDLE + Duration::from_secs(1)).await;
-    let sessions_after_idle = served.channel.sessions.open(&fingerprint);
+    let sessions_after_idle = served.channel.server.sessions.open(&fingerprint);
     let held = crate::submit::pending(&txid);
 
     let wallet = wallet_at(&target);
