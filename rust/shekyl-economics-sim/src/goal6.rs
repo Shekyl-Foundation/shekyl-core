@@ -415,7 +415,7 @@ mod tests {
     fn recovery_covers_both_directions_and_the_intra_year_padding_edge() {
         let params = SimParams::default();
         let edges = |name| {
-            let (_, scenario) = select(params.clone(), &[format!("--scenario={name}")]).unwrap();
+            let (_, scenario, _) = select(params.clone(), &[format!("--scenario={name}")]).unwrap();
             Probe::new(&params, &scenario).edges
         };
         assert_eq!(edges(BOOM_BUST_CYCLE).len() as u64, HORIZON_YEARS - 1);

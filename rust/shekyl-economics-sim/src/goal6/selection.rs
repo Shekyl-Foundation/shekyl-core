@@ -110,7 +110,9 @@ mod tests {
     use serde_json::{json, to_value};
 
     fn scope(args: &[&str]) -> Result<PlacementScope, String> {
-        PlacementScope::parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        let mut argv = vec!["--goal6".to_owned()];
+        argv.extend(args.iter().map(|s| s.to_string()));
+        super::super::select(crate::engine::SimParams::default(), &argv).map(|(_, _, scope)| scope)
     }
 
     #[test]
