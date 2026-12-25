@@ -428,7 +428,7 @@ impl Offered {
 }
 
 /// Offer `blob` on `session`.
-fn offered(session: &NodeSession, blob: Vec<u8>) -> Offered {
+fn offered(session: &NodeSession, blob: &[u8]) -> Offered {
     let (told, answer) = mpsc::channel();
     session.offer(
         blob,
@@ -464,13 +464,13 @@ fn a_blob_past_its_sessions_bound_is_ignored_unparsed() {
     let spend = spend_shape(2, 2).serialize();
     let owner = HeldBehind::new(spend.len());
     let session = owner.session(1);
-    let first = offered(&session, spend);
+    let first = offered(&session, &spend);
     assert!(
         owner.still_waiting(&first),
         "the first offer waits at the owner"
     );
     assert_eq!(
-        offered(&session, not_a_transaction()).at_the_door(),
+        offered(&session, &not_a_transaction()).at_the_door(),
         Some(Admit::Ignored)
     );
     assert!(owner.still_waiting(&first), "holding its charge");
@@ -487,10 +487,10 @@ fn a_blob_refused_for_its_form_gives_its_charge_back() {
     let owner = HeldBehind::new(spend.len());
     let session = owner.session(2);
     assert_eq!(
-        offered(&session, not_a_transaction()).at_the_door(),
+        offered(&session, &not_a_transaction()).at_the_door(),
         Some(Admit::RefusedForm)
     );
-    let next = offered(&session, spend);
+    let next = offered(&session, &spend);
     assert!(owner.still_waiting(&next), "the offer reached the owner");
 }
 
@@ -503,7 +503,7 @@ fn an_offer_whose_session_closed_is_dropped_not_a_fault() {
     let spend = spend_shape(2, 2).serialize();
     let owner = HeldBehind::new(spend.len());
     let session = owner.session(3);
-    let first = offered(&session, spend);
+    let first = offered(&session, &spend);
     assert!(owner.still_waiting(&first), "the offer waits at the owner");
     drop(session);
     let Offered::Waiting(answer) = first else {

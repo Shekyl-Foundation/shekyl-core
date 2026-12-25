@@ -37,6 +37,21 @@ impl ManualClock {
         self.set_now(now);
     }
 
+    /// Move the clock forward by `nanos`, in one step: a second hand that
+    /// moves it at the same moment is not undone.
+    pub fn advance(&self, nanos: u64) {
+        let _was = self
+            .now
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |now| {
+                Some(now.saturating_add(nanos))
+            });
+    }
+
+    /// Move the clock forward to `to`. A clock already past it stays.
+    pub fn advance_to(&self, to: Tick) {
+        self.now.fetch_max(to.get(), Ordering::AcqRel);
+    }
+
     /// The machine slept for `nanos`: the tick stays where it is, as it
     /// does across a real sleep.
     pub fn sleep(&self, nanos: u64) {

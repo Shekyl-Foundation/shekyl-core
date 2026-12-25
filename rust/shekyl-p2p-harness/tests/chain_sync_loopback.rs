@@ -22,7 +22,9 @@ use shekyl_chain_rules::{form_header, target_claim, FormAttempt};
 use shekyl_chain_store::codec::FollowingDegradedCell;
 use shekyl_chain_store::store::SnapshotView;
 use shekyl_chain_sync::SyncState;
-use shekyl_levin::{Command, RequestBodies, ResponseBodies, ResponseHeaders};
+use shekyl_levin::{
+    Command, RequestBodies, ResponseBodies, ResponseHeaders, REQUESTS_IN_FLIGHT_HEADERS,
+};
 use shekyl_p2p_harness::sync::{
     announcement, fork_headers, frame, own_hasher, request_headers, Bodies, Corpus,
     HeaderChainPeer, Heard, Node, ServingPeer, Silent, Step, SyncPeer,
@@ -65,6 +67,7 @@ async fn a_fresh_node_syncs_a_corpus_from_two_honest_peers_hashing_headers_only(
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let before = node.hashes();
@@ -154,7 +157,16 @@ async fn the_liar_closes_at_claim_unmet() {
     logs();
     let (corpus, steps) = spend();
     let short = source("liar-src", &corpus, &steps[..41]).await;
-    let node = Node::start("liar", corpus.rules(), &steps, 2, rng(), session_rng()).await;
+    let node = Node::start(
+        "liar",
+        corpus.rules(),
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let mut node = node;
     let (_, _, top) = short.tip().expect("a chain");
     let (peer, seen) = ServingPeer::new(Arc::clone(&short.store), Bodies::Honest);
@@ -188,6 +200,7 @@ async fn the_withholder_keeps_its_session_and_serves_nothing() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Withhold);
@@ -229,6 +242,7 @@ async fn the_owner_publishes_a_standing_runs_frontier_and_withdraws_it_when_the_
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (_, _, genesis) = node.chain.tip().expect("genesis is connected");
@@ -269,7 +283,16 @@ async fn the_slow_drip_is_excluded_as_a_body_source_and_not_closed() {
     let (corpus, steps) = spend();
     let held = source("drip-src", &corpus, &steps).await;
     let (count, _, _) = held.tip().expect("a chain");
-    let mut node = Node::start("drip", corpus.rules(), &steps[..1], 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "drip",
+        corpus.rules(),
+        &steps[..1],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let late = Arc::new(Mutex::new(Vec::new()));
     let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Hold(Arc::clone(&late)));
     let drip = node.connect(Box::new(peer), Some(claim_of(&held))).await;
@@ -302,7 +325,16 @@ async fn the_slow_drip_is_excluded_as_a_body_source_and_not_closed() {
 async fn a_low_work_fork_is_never_asked_for() {
     logs();
     let (corpus, steps) = spend();
-    let mut node = Node::start("lowwork", corpus.rules(), &steps, 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "lowwork",
+        corpus.rules(),
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let mut chain: Vec<(BlockHash, Vec<u8>)> = (0..=60)
         .map(|height| {
             let block = node.chain.block(height);
@@ -348,7 +380,16 @@ async fn a_heavier_branch_below_the_tip_is_fetched_and_switched_to() {
     );
     let held = source("branch-src", &branch, &branch_steps).await;
     let (count, _, top) = held.tip().expect("a chain");
-    let mut node = Node::start("branch", corpus.rules(), &steps, 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "branch",
+        corpus.rules(),
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let (own_count, own_work, _) = node.chain.tip().expect("a chain");
     let (_, branch_work, _) = held.tip().expect("a chain");
     // The branch outweighs the node's chain only once the node holds more
@@ -389,7 +430,16 @@ async fn a_past_cap_heavier_fork_raises_the_alarm_and_the_latch_reads_back() {
     const CAP: u64 = 32;
     let (corpus, steps) = spend();
     let rules = corpus.rules_under_reorg_depth(CAP);
-    let mut node = Node::start("pastcap", rules, &steps, 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "pastcap",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let (count, work, _) = node.chain.tip().expect("a chain");
     let depth = CAP + 6;
     let fork_at = count - 1 - depth;
@@ -459,7 +509,16 @@ async fn a_forged_header_closes_on_its_first_real_hash() {
     let (corpus, steps) = spend();
     // A target of 2: half of all hashes fail it.
     let rules = corpus.rules_at(2);
-    let mut node = Node::start("forged", rules, &steps[..1], 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "forged",
+        rules,
+        &steps[..1],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let genesis = node.chain.block(0);
     let Step { block, .. } = &steps[1];
     let mut forged = Block::from_bytes(block).expect("a block");
@@ -559,6 +618,7 @@ async fn peers_a_day_ahead_name_the_clock_and_are_closed_as_before() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let genesis = node.chain.block(0);
@@ -660,7 +720,16 @@ async fn substituted(tag: &str, bodies: Bodies, expected: &str) {
     let (corpus, steps) = spend();
     let held = source(&format!("{tag}-src"), &corpus, &steps).await;
     let (count, _, _) = held.tip().expect("a chain");
-    let mut node = Node::start(tag, corpus.rules(), &steps[..1], 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        tag,
+        corpus.rules(),
+        &steps[..1],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let before = node.hashes();
     let (peer, _) = ServingPeer::new(Arc::clone(&held.store), bodies);
     let bad = node.connect(Box::new(peer), Some(claim_of(&held))).await;
@@ -703,6 +772,7 @@ async fn a_skeleton_only_server_is_kept_and_its_skeletons_are_wanted_whole() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Skeleton);
@@ -744,6 +814,7 @@ async fn a_peer_naming_our_tip_and_withholding_every_body_is_the_withholder() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     // The headers come from a peer whose bodies do not bind: it closes, and
@@ -800,6 +871,7 @@ async fn an_announce_flood_does_not_stall_a_solicited_sync() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let started = Instant::now();
@@ -816,6 +888,7 @@ async fn an_announce_flood_does_not_stall_a_solicited_sync() {
         2,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (genesis_count, genesis_work, genesis) = loud.chain.tip().expect("genesis");
@@ -874,6 +947,7 @@ async fn a_malformed_cell_is_refused_by_the_ingress() {
         1,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (peer, _) = HeaderChainPeer::new(Vec::new(), 0);
@@ -922,7 +996,16 @@ impl SyncPeer for Asker {
 async fn the_node_serves_requests_its_own_form_checks_accept() {
     logs();
     let (corpus, steps) = spend();
-    let mut node = Node::start("serve", corpus.rules(), &steps, 1, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "serve",
+        corpus.rules(),
+        &steps,
+        1,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
     let (count, _, _) = node.chain.tip().expect("a chain");
     let answers = Arc::new(Mutex::new(Answers::default()));
     let id = node
@@ -1044,27 +1127,32 @@ async fn a_locator_hash_held_only_as_an_alternative_is_skipped() {
 
 /// A chunk that mixes chain-sync requests with a relay is dispatched
 /// message by message under the session's one permit (`SESSION_QUEUE_DEPTH`):
-/// a request's permit is held until its answer is sent, so the peer's
-/// remaining bytes wait in the stream and nothing queues at the owner. A
-/// flood of header requests packed beside a relay is therefore answered
-/// once per request, the relay reaches its owner in its turn, and the
-/// session stays open. A last request for our tip (answered with no
-/// headers) marks the end of the flood's serving.
+/// a request's permit is held until its answer is handed over, so the
+/// peer's remaining bytes wait in the stream and nothing queues at the
+/// owner. Header requests at the command table's capacity, packed beside a
+/// relay, are each answered, the relay reaches its owner in its turn, and
+/// the session stays open. A last request for our tip (answered with no
+/// headers), sent once both answers are whole, marks the end. A request
+/// past the capacity closes the session, which the session's own tests
+/// hold with a clock they control (`a_request_past_the_table_closes_the_session`):
+/// here the instant a reply leaves is the scheduler's, and a place is
+/// free again when it has.
 ///
 /// Red edit: in the sync owner's `serve`, let the lease go when serving
 /// starts. The next request is read while one is being served, and the
 /// session closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
+async fn requests_at_the_tables_capacity_beside_a_relay_are_served_in_turn() {
     logs();
     let (corpus, steps) = spend();
     let mut node = Node::start(
-        "serve-flood",
+        "serve-capacity",
         corpus.rules(),
         &steps,
         1,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (_, _, tip) = node.chain.tip().expect("a chain");
@@ -1072,21 +1160,30 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
     let id = node
         .connect(Box::new(Asker(Arc::clone(&answers))), None)
         .await;
-    const REQUESTS: usize = 64;
     let mut chunk = Vec::new();
-    for index in 0..REQUESTS {
+    for index in 0..REQUESTS_IN_FLIGHT_HEADERS {
         chunk.extend_from_slice(&request_headers(vec![[0; 32]]));
-        if index == REQUESTS / 2 {
+        if index == 0 {
             chunk.extend_from_slice(&new_transactions(1));
         }
     }
     assert!(node.inject(id, chunk).await);
+    let answered = |answers: &Arc<Mutex<Answers>>| {
+        let answers = answers.lock().expect("answers");
+        answers
+            .headers
+            .iter()
+            .filter(|response| !response.blobs.is_empty())
+            .count()
+    };
     assert!(
         node.wait(LIMIT, |node| {
-            node.closed(id).is_some() || node.record().transactions.contains(&id)
+            node.closed(id).is_some()
+                || (node.record().transactions.contains(&id)
+                    && answered(&answers) == REQUESTS_IN_FLIGHT_HEADERS)
         })
         .await,
-        "the relay did not reach its owner"
+        "the requests were not each answered, or the relay did not reach its owner"
     );
     assert_eq!(
         node.closed(id),
@@ -1107,18 +1204,7 @@ async fn a_request_flood_beside_a_relay_is_served_in_turn_under_the_permit() {
             .await,
         "the marker request was not answered"
     );
-    let flood = answers
-        .lock()
-        .expect("answers")
-        .headers
-        .iter()
-        .filter(|response| !response.blobs.is_empty())
-        .count();
-    eprintln!("{REQUESTS} packed header requests were answered {flood} times");
-    assert_eq!(
-        flood, REQUESTS,
-        "a request the permit admitted went unanswered"
-    );
+    assert_eq!(answered(&answers), REQUESTS_IN_FLIGHT_HEADERS);
     assert_eq!(node.closed(id), None);
     node.stop().await;
 }
@@ -1146,6 +1232,7 @@ async fn an_announce_does_not_hold_its_sessions_next_message() {
         1,
         rng(),
         session_rng(),
+        support::pace,
     )
     .await;
     let (count, _, tip) = node.chain.tip().expect("a chain");

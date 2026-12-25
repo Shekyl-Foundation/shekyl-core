@@ -24,6 +24,8 @@ mod inbound;
 mod nonces;
 #[path = "sessions/outbound.rs"]
 mod outbound;
+#[path = "sessions/send.rs"]
+mod send;
 #[path = "sessions/timed_sync.rs"]
 mod timed_sync;
 

@@ -25,10 +25,6 @@ mod transcript;
 
 pub mod sync;
 
-use std::sync::mpsc;
-
-use seam_host::RefusalAfter;
-
 pub use compare::{
     diff, parity_transcript, run_agrees, run_matches_script, DeferredInvariant, Field, Finding, Run,
 };
@@ -79,13 +75,9 @@ impl From<shekyl_levin::Error> for Error {
 }
 
 /// Run a seed against the seam host. The epee host is not in this process.
-///
-/// The send-over refusal discards whatever the host has queued, so the host
-/// refuses only once the peer has read the answers.
 pub fn run_seam(seed: u64) -> Result<Run, Error> {
-    let (answers_read, read) = mpsc::channel();
-    let host = seam_host::serve_seam(seed, RefusalAfter::AnswersRead(read))?;
-    let peer = peer::run_peer_telling(host.addr(), seed, Some(answers_read))?;
+    let host = serve_seam_once(seed)?;
+    let peer = run_peer(host.addr(), seed)?;
     let host = host.finish()?;
     Ok(Run { peer, host })
 }

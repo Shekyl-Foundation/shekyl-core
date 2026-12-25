@@ -342,8 +342,26 @@ async fn a_bundle_filed_on_one_node_reaches_the_other_nodes_queue() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut a = Node::start("bundle-a", rules, &steps, 2, rng(), session_rng()).await;
-    let mut b = Node::start("bundle-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut a = Node::start(
+        "bundle-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "bundle-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x41);
     let block = committed_block(&a, rules, &witness).await;
@@ -433,10 +451,20 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
         2,
         rng(),
         session_rng(),
+        support::pace,
         miner_keys(),
     )
     .await;
-    let mut b = Node::start("held-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut b = Node::start(
+        "held-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x43);
     let block = committed_block(&a, rules, &witness).await;
@@ -556,10 +584,20 @@ async fn a_block_naming_a_bundle_the_receiver_lacks_is_connected_from_a_fetched_
         2,
         rng(),
         session_rng(),
+        support::pace,
         miner_keys(),
     )
     .await;
-    let mut b = Node::start("fetch-b", rules, &steps, 2, rng(), session_rng()).await;
+    let mut b = Node::start(
+        "fetch-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x45);
     let block = committed_block(&a, rules, &witness).await;
@@ -708,7 +746,16 @@ async fn a_relayed_bundle_is_judged_before_its_sessions_next_message_is_read() {
     logs();
     let (corpus, steps) = spend();
     let rules = corpus.rules();
-    let mut node = Node::start("judge", rules, &steps, 2, rng(), session_rng()).await;
+    let mut node = Node::start(
+        "judge",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
 
     let witness = Witness::new(0x47);
     let block = committed_block(&node, rules, &witness).await;

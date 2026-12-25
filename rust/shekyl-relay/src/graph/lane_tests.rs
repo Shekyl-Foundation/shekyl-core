@@ -313,8 +313,8 @@ fn with_the_waiting_queue_full(own: bool) -> Vec<Step> {
 /// Red edit: branch on whose transaction it is anywhere on the path. In
 /// `wait_stem`, hold a stem with no source as unsent, or give it a fixed
 /// interval; in `fire`, fluff a relayed stem at the first fire; where
-/// `wait_stem` reads the bounds, give this node's own a deeper queue; in
-/// `LaneQueue::push`, put this node's own at the front of the ring. Each
+/// `admit_or_fire` reads the bounds, give this node's own a deeper queue; in
+/// `LaneQueue::admit`, put this node's own at the front of the ring. Each
 /// changes one trace and not the other. For the turns: serve by arrival
 /// order across sources (`LaneQueue::next` takes the stem that arrived
 /// first), and the subject is taken eleventh. For the flight: drop the
@@ -551,8 +551,8 @@ fn a_notice_in_flight_is_not_restemmed_and_its_embargo_is_drawn_at_its_last_wind
 /// total is the bound of one source, that many times: what it holds when
 /// sources are many.
 ///
-/// Red edit: one bound for the whole queue (compare the queue's length
-/// with `source_bound` in `wait_stem`). The other source's stem then
+/// Red edit: one bound for the whole queue (in `LaneQueue::admit`, compare
+/// the queue's length with the source's bound). The other source's stem then
 /// takes the fire path too.
 #[test]
 fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
@@ -600,7 +600,8 @@ fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
 /// a round can serve, each at its bound, fill the queue. A stem of one
 /// more source takes the fire path at once.
 ///
-/// Red edit: drop the total from `wait_stem`. The queue takes the stem.
+/// Red edit: drop the total from `LaneQueue::admit`. The queue takes the
+/// stem.
 #[test]
 fn a_queue_at_its_total_takes_no_new_source() {
     let mut rng = SplitMix64::new(0xF5);
@@ -752,9 +753,9 @@ fn an_open_sessions_stem_is_served_ahead_of_what_the_closed_ones_left() {
 /// already waits would be turned away as a newcomer and take the fire
 /// path while it still held its place.
 ///
-/// Red edit: drop the "already queued" check in `wait_stem`. The source's
-/// count goes one past what it has waiting, and at its bound the stem
-/// that waits is fired.
+/// Red edit: drop the "already waiting" check in `LaneQueue::admit`. The
+/// source's count goes one past what it has waiting, and at its bound the
+/// stem that waits is fired.
 #[test]
 fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
     let mut rng = SplitMix64::new(0xF2);
@@ -841,7 +842,7 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
 /// other lane's room, and a transaction leaves its queue when it is sent,
 /// fired, seen circulating or dropped by the pool.
 ///
-/// Red edit: one count for both lanes in `wait_stem` (the second lane's
+/// Red edit: one queue for both lanes in `admit_or_fire` (the second lane's
 /// newcomer is then turned away); or leave the id queued in `fire`,
 /// `disarm` or `release` (the depth assertions).
 #[test]
