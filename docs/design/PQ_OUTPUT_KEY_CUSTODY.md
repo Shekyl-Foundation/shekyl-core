@@ -1,7 +1,7 @@
 # Post-quantum output keys: who else can derive them
 
 **Status:** OPEN — Round 0 **RULED by Rick, 2026-12-23** (§9); Round 1
-is next. `OKC-Q1`: direction (a), with the record binding the amount
+posed 2026-12-25 (§12), one question open (`OKC-Q3`). `OKC-Q1`: direction (a), with the record binding the amount
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
@@ -362,8 +362,8 @@ Genesis only has to put the anchor in the record.
   (`rust/shekyl-address/src/multisig_address.rs:18-30`). It would carry
   one 32-byte group anchor over the members' anchors and the threshold,
   and a claim would need the threshold's worth of members' signatures.
-  Where a dealer generated the members' keys, the dealer holds these
-  too, as it holds every other key of theirs. Round 1 writes this out.
+  Round 1 writes this out (§12.3), with who generates a member's claim
+  keys under dealer mode (`OKC-Q3`).
 - **A persona's payment destination, and the staking service's exit
   keys.** Neither is an address
   (`rust/shekyl-crypto-pq/src/archival_p.rs:589-603`). Each gains an
@@ -639,16 +639,17 @@ reopener there names (b)'s kind of scheme, and §6's wargame shows that
 such a scheme does not close it alone: the sender would still know the
 key the spend reveals.
 
-**Round 1 settles:**
+**Round 1 settles** (§12):
 
 - the version byte, or the field added in place; the length change
-  already makes an old address fail to parse (§5.4);
-- the multisig group anchor (§5.5);
-- the persona's and the staking service's exit anchors (§5.5);
-- the outbound proof checking the anchor (§5.4);
-- the claim keys' storage, in memory and at rest;
+  already makes an old address fail to parse (§5.4): in place (§12.1);
+- the multisig group anchor (§5.5): §12.3, with `OKC-Q3`;
+- the persona's and the staking service's exit anchors (§5.5): §12.4;
+- the outbound proof checking the anchor (§5.4): every proof verifier
+  reads the entry (§12.6, `OKC-F8`);
+- the claim keys' storage, in memory and at rest: §12.8;
 - whether anything else a claim must assert is bound only classically:
-  lock terms, the output's kind (`OKC-F6`).
+  lock terms, the output's kind (`OKC-F6`): §12.7, `OKC-F9`.
 
 **An output whose record does not match is counted and swept, not
 refused (Rick, 2026-12-24).** A wrong record breaks only a claim after
@@ -656,7 +657,7 @@ a break; the live v3 spend still works. So the wallet does not leave
 such an output `UNSPENDABLE` (§5.3, the scan): it counts it, warns the user, and
 sweeps it to an output it builds itself, whose record it then knows is
 right. Round 1 writes this out: the state, the warning's words, when
-the sweep runs and what it costs. It matters first for the staking
+the sweep runs and what it costs (§12.5). It matters first for the staking
 service's release, whose exit-outputs hash covers the leaf's point and
 not its record (Rick's ruling on `REO-Q3`), so a release can carry a
 wrong record.
@@ -698,8 +699,356 @@ record, a tampered point and an absent entry
 not exist, so one account has one address and an anchor adds no linkage
 between addresses.
 
-Not examined: the wallet's handling of the claim keys in memory and at
-rest, which is Round 1's; a dealer-run multisig's trust
-in its dealer, which this round does not change; whether `PL-D5` needs
-more than the amount to be bound (`OKC-F6` names the amount only); the
+Not examined in Round 0: the wallet's handling of the claim keys in
+memory and at rest, which Round 1 settles (§12.8); a dealer-run
+multisig's trust in its dealer, which Round 1 takes up for the claim
+keys alone (`OKC-Q3`); whether `PL-D5` needs
+more than the amount to be bound, which Round 1 answers (§12.7); the
 literature rows marked *snippet*, which were not opened.
+
+---
+
+## 12. Round 1 — direction (a) written out
+
+Posed 2026-12-25. Every code anchor below was read at `dev`
+`5b20beb197`. Round 1 adds decisions, `OKC-D1…OKC-Dn`, and two
+findings. Each decision states the reason that settles it; the one
+question left for Rick is `OKC-Q3`.
+
+What other work has already settled, and this round does not reopen:
+
+- **The staking service holds no claim key.** The handoff carries the
+  exit keys' anchor, never the keys
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, the `OKC-Q1` item).
+- **The release's registered hash covers the leaf point, not the
+  record** (`REO-Q3`, ruled 2026-12-24;
+  [`REGISTERED_EXIT_OUTPUTS.md`](REGISTERED_EXIT_OUTPUTS.md) `REO-D7`).
+- **A wrong record is counted and swept, not refused** (Rick,
+  2026-12-24; §9). §12.5 writes out how.
+- **The exit-key scan reports a record-only mismatch and keeps the
+  output spendable, and the drain moves exit outputs to the Principal**
+  (#2060, open, `Scanner::scan_transaction` and
+  `PendingTxEngine::build_sweep`). §12.5 builds on it.
+
+### 12.1 `OKC-D1` — the anchor goes into the address in place, at version `0x01`
+
+The 32-byte anchor becomes the classical segment's fifth field, after
+`msg_sign_pk` and before `ek_bind_tag`, in both the payable and the
+display form. The version byte stays `ADDRESS_VERSION_V1`.
+
+- **Precedent.** `msg_sign_pk` was added in place, before any address
+  was deployed beyond the pre-genesis test estate, and the multisig
+  address's never-deployed draft took the same disposition
+  (`rust/shekyl-address/src/address.rs:69-79`). Nothing has been
+  deployed since: testnet takes a new genesis at the alpha.14 cut, and
+  mainnet has none.
+- **Rule 65's version byte is for a change after deployment.** A bump
+  now would leave `0x01` a version no mainnet address ever carries, a
+  second `SPEND_AUTH_VERSION 0x01` (rule 60).
+- **An old string fails closed.** It is 32 bytes short, so it is refused
+  as `AddressError::BadLength` today. The build gives that case its own
+  refusal: a Bech32m-valid `0x01` string of the pre-anchor length is
+  named as an address from an earlier Shekyl version, so the user is
+  told to ask for a current one (rule 82), not that the address is
+  damaged.
+- **The display form carries it too**, because the display form is the
+  account's identity: it holds every account key but the KEM key, and
+  the message-signing preimage binds its exact bytes.
+
+The multisig address's payload takes the group anchor (§12.3) in place
+at `MULTISIG_ADDRESS_VERSION` `0x02`, for the same reasons.
+
+### 12.2 `OKC-D2` — the strings, the parameter set and the encodings
+
+Pinned here; registered with the code that uses them (rule 30).
+
+| String | Job | Bytes |
+| --- | --- | --- |
+| `shekyl/claim-key-ml-dsa-65-v1` | HKDF-SHA-512 info for the account's ML-DSA-65 claim key, under the master-derive salt the message-signing key uses | 32 (`ξ`) |
+| `shekyl/claim-key-slh-dsa-v1` | HKDF-SHA-512 info for the account's SLH-DSA claim key, same salt | 72 (`SK.seed ‖ SK.prf ‖ PK.seed`, one expand, as SM-R-4 rules for the message-signing key) |
+| `shekyl/claim-anchor-v1` | cSHAKE256 customization of an anchor over `ml_dsa_pk ‖ slh_dsa_pk` (1,952 + 48 bytes) | 32 |
+| `shekyl/multisig-claim-anchor-v1` | cSHAKE256 customization of a group anchor (§12.3) | 32 |
+| `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ amount ‖ r_h` | 32 |
+| `shekyl-archival-p-claim-ml-dsa-65-v1`, `shekyl-archival-p-claim-slh-dsa-v1` | slot labels for a persona destination's claim keys (§12.4) | 32, 72 |
+| `shekyl-archival-p-exit-claim-ml-dsa-65-v1`, `shekyl-archival-p-exit-claim-slh-dsa-v1` | slot labels for the exit keys' claim keys (§12.4) | 32, 72 |
+
+- **The SLH-DSA parameter set is SLH-DSA-SHA2-192s.** It is the one
+  SLH-DSA set the workspace already carries (`fips205`, pinned exactly;
+  [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md)), it
+  matches ML-DSA-65's category 3, and its 48-byte key keeps the anchor's
+  preimage small. A claim that uses it carries a 16,224-byte signature.
+- **The amount is its atomic units as a little-endian `u64`, 8 bytes**,
+  the width every amount field on the wire already decodes to.
+- **The record's preimage is injective.** `pk` is the one field whose
+  length varies by kind (a hybrid key; a multisig committed form,
+  `3 + 32·n` bytes), and every field after it is fixed width, so the
+  split is read from the end.
+- **The archival slot labels need a 72-byte class** beside the 32- and
+  64-byte ones (`rust/shekyl-crypto-pq/src/archival_p_label.rs:33-36`).
+  It is the message-signing key's one-expand layout, per slot.
+
+### 12.3 `OKC-D3` — the multisig group anchor, and `OKC-Q3`
+
+    group_anchor = cSHAKE256("shekyl/multisig-claim-anchor-v1",
+                             B_group ‖ Y_group ‖ m ‖ n ‖ a_1 ‖ … ‖ a_n)
+
+`a_i` is member `i`'s anchor over its own pair of claim keys, in member
+order. The address payload carries `group_anchor`; the group descriptor
+carries `a_1 … a_n`, which are public, so a claim can open the group
+anchor. A claim reveals `a_1 … a_n` and at least `m` members' claim
+keys, and carries a signature under each of those, of the kind V4
+chooses. `m` and `n` are one byte each, as in the payload.
+
+**Why `B_group` and `Y_group` are in it.** §12.7's second finding: a
+multisig output's `T` part holds `y_group`, which no hash pins, so
+after a break the split of `B_group + Y_group` into a `G` part and a
+`T` part is not unique, and neither is the output's key image. The
+group anchor pins `B_group`, and with it the key image. The payload
+already carries both points, so the anchor commits to them without a
+circular dependence on the fingerprint, which commits to the anchor.
+
+**`OKC-Q3`: who generates a member's claim keys.** The ship default is
+dealer mode: the dealer generates `b`, the `y_group` shares and every
+member's KEM secrets, and writes each member's file
+([`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.2, §6.6). A member's file is
+not derived from a seed.
+
+- **(i) The member generates its claim keys** and sends the dealer only
+  its anchor `a_i`. The setup gains one message per member, before the
+  dealer writes the address. The member keeps its claim keys in its
+  member file, encrypted at rest as the file is, and restores them as it
+  restores its share: from the file.
+- **(ii) The dealer generates them**, as it generates every other key
+  of the member's. No ceremony change.
+
+The difference is what the dealer can do after V4's switch. Today the
+dealer holds `b` and every KEM secret, so it can spend a group output
+live. After the switch only claims move v3 outputs. Under (ii) the
+dealer can still claim every output, since it holds every claim key.
+Under (i) it cannot sign a single claim, and the anchor removes the
+dealer's power at the switch: the one party besides the payer that
+this mechanism can exclude. (ii) makes the multisig anchor guard only
+against payers. **Recommendation: (i).** Its cost is one message per
+member in a ceremony that already runs out of band, and one field in
+the member file.
+
+### 12.4 `OKC-D4` — the persona's and the exit keys' anchors
+
+Each persona slot has two anchors, each over its own pair of claim
+keys, derived from the master seed under the slot labels of §12.2:
+
+- **The persona destination's anchor**, for outputs paid to the
+  persona (an emission claim's outputs). The persona builds those
+  outputs itself, so its creator is its recipient, and the anchor's work
+  here is to hold the staking service, which holds the persona's spend
+  keys, off a claim.
+- **The exit keys' anchor**, for the release's outputs. The service
+  builds the release and holds the exit keys' public keys and this
+  anchor, never the claim keys ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
+  §7).
+
+Neither anchor is the account's, and they are not the same as each
+other. A claim reveals the claim keys, so one shared pair would link the
+persona to its exit outputs at a claim, and an account-level pair would
+link the persona to its Principal, which
+[`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) exists to
+prevent. Per slot, as every other persona key is, so a slot's anchors
+link to nothing but that slot.
+
+Both pairs are two keys, ML-DSA-65 and SLH-DSA, as `OKC-Q1` rules for
+every anchor. That gives a persona its first SLH-DSA key; the comment at
+`rust/shekyl-crypto-pq/src/message_signing.rs:293` ("a persona has none")
+speaks of message signing and is corrected with the build.
+
+### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
+
+**The scan's three outcomes.** Today the scanner compares the 64-byte
+entry as one unit (`rust/shekyl-scanner/src/scan.rs:644-655`), and the
+transaction builder checks only the leaf point
+(`rust/shekyl-tx-builder/src/sign.rs:784-793`). The record is read by
+no live check, so an output whose record alone is wrong is spendable.
+
+| The published entry | State | Why |
+| --- | --- | --- |
+| Equal to the wallet's derivation | Owned | As today |
+| Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it, as today |
+| The point equal, the record different | Owned, and marked to be moved | The live spend works; a claim after a break would not |
+
+The third row is a new persisted reason, its own variant with its
+version bump (rule 142), never folded into `PqcLeafMismatch`. #2060
+builds the split for exit outputs; the build extends it to every key
+set the wallet scans.
+
+**The balance counts it.** It is spendable, and it is the user's.
+
+**When it moves.** Coin selection takes it first, so the user's next
+ordinary send moves it at no extra cost. An output still held at an
+attended open, once it is spendable, is swept in one transaction with
+every other such output to a new output of the same key set, at the
+standard fee tier. For exit outputs the drain to the Principal (#2060)
+already is that sweep, and needs nothing more. A multisig group cannot
+sweep without a ceremony, so its wallet shows the warning until the
+group's next spend; an intent that spends such an output is valid, and
+the wallet proposes it first.
+
+**What it costs.** One standard-tier transaction's fee, shared by every
+output it sweeps. An output worth less than the fee its input adds is
+not swept: it stays counted, and goes in a send when coin selection
+takes it.
+
+**The warning** (rule 81; the GUI and CLI lanes own the final words):
+
+> A payment you received was built incorrectly by its sender. It is in
+> your balance and you can spend it. Your wallet will move it to itself
+> the next time it sends, or the next time it opens, so that it stays
+> fully yours if the network's signature rules change. Moving it costs
+> one network fee.
+
+**Wargame.**
+
+| Adversary | Does | Gets |
+| --- | --- | --- |
+| A sender who wants the recipient to pay fees | Sends many small outputs with wrong records | Below the fee an input adds, nothing: they are not swept. Above it, one shared fee per sweep, while every output cost the sender its own amount and fee |
+| A sender who wants a claim on the output after a break | Writes its own anchor into the record | Nothing: the output is moved to one whose record the wallet built before any claim exists |
+| An observer | Watches for a sweep after a receipt | A transaction from someone at a time near a receipt; FCMP++ hides which output it spends |
+
+**Not §8.3.** §8.3 rejected moving every received output: a
+transaction per receipt, its timing tied to the receipt, and nothing
+for a closed wallet. This moves only an output whose record is wrong,
+which an honest sender never makes, and it is the only way to replace a
+record the recipient cannot correct otherwise. The closed-wallet gap is
+the same: the output moves when the wallet next opens, and a claim does
+not exist before V4.
+
+### 12.6 `OKC-D6` — the proof verifiers read the `0x07` entry (`OKC-F8`)
+
+**`OKC-F8`: no proof verifier reads the `0x07` entry.** The outbound,
+inbound and reserve verifiers re-derive each output's shared secret
+and check the output key, the commitment and the amount
+(`rust/shekyl-proofs/src/tx_proof.rs:338`, `:580`;
+`rust/shekyl-proofs/src/reserve_proof.rs:405`); `OnChainOutput` carries
+no entry (`tx_proof.rs:312`). So a payer can already prove a payment
+whose leaf point is wrong, an output the recipient can never spend, and
+a reserve proof can count one. This is independent of the anchor.
+
+**Decision.** Each verifier takes the output's `0x07` entry from the
+chain and re-derives it, with the anchor read from the address bytes it
+already takes:
+
+- **The point differs, or the entry is absent:** the proof is refused,
+  by name (a leaf-point mismatch). The output cannot be spent, so it is
+  not a payment and not a reserve.
+- **The point matches and the record differs:** the proof verifies, and
+  says so for that output. The recipient has the money and can spend
+  it; its wallet moves the output (§12.5) at one fee. A typed field
+  carries this on the verified output, so a checker can tell a clean
+  payment from one built wrongly without the proof being refused over
+  money that arrived.
+
+§5.4 justified the check by "a payment the recipient's wallet refuses".
+Under the sweep ruling the wallet does not refuse it, and this
+decision follows that.
+
+### 12.7 `OKC-D7` — what a claim must assert, and what is bound only classically
+
+The test for each assertion: is it committed by a hash on chain (the
+prefix or the extra, so the txid, the block, the PoW chain), or only by
+a discrete-log relation?
+
+| What a claim asserts | Bound by | After a break |
+| --- | --- | --- |
+| The output's lock (`unlock_time`, block height only) | The prefix | Holds |
+| Its kind (coinbase, spend, bond post, emission, release) | The prefix's input kinds and the consensus records | Holds |
+| Its key `pk` and the anchor | The record (hash) | Holds |
+| Its amount | The record, under `-v2` (`OKC-F6`) | Holds |
+| That it is unspent | The key image `x·Hp(O)` (`scan.rs:665-680`) | Holds only if `x` is pinned: **`OKC-F9`** |
+
+**`OKC-F9`: after a break, an output's key image is only as unique as
+its representation.** `O = x·G + y·T`, and the key image is
+`x·Hp(O)`. With discrete logarithms, anyone can write `O` in many
+`(x, y)` pairs, so an owner who spent an output live under its true `x`
+could claim it again under another `x'`, whose key image is not in the
+spent set. Unspentness needs something a hash pins.
+
+- **A single-signature output is pinned already.** `ho` and `y` are
+  HKDF outputs of the shared secret
+  (`tx_proof.rs`'s `derive_proof_secrets`), and the record pins the
+  shared secret through `pk` and `r_h`. A claim that reveals the shared
+  secret fixes `ho` and `y`, so `B = O − ho·G − y·T`, `b`, `x = ho + b`
+  and the key image are fixed. Persona and exit outputs have this shape.
+- **A multisig output is not.**
+  `O = ho·G + B_group + (y_group + y_kem)·T`
+  (`rust/shekyl-crypto-pq/src/multisig_output.rs:14`): `y_group` comes
+  from no hash, so the shared secret pins `ho` and `y_kem` and leaves
+  `B_group + Y_group` to split freely. §12.3's group anchor pins
+  `B_group`, which closes it.
+
+**What V4 owes, recorded here so genesis does not fall short of it:** a
+claim reveals the output's shared secret and `x`; the verifier
+re-derives `ho`, `y`, `pk` and `r_h` from the secret, checks the record,
+checks `x·G + y·T = O` with the pinned `y`, computes the key image
+`x·Hp(O)` itself and refuses a claim whose key image is spent. A
+multisig claim also opens the group anchor, so `x·G = ho·G + B_group`
+is checked against the pinned `B_group`. Genesis needs no record field for this beyond
+`OKC-Q1`'s and §12.3's. The `docs/FOLLOWUPS.md` V4 row carries it.
+
+### 12.8 `OKC-D8` — claim keys in memory and at rest
+
+- **At rest: no claim secret is stored.** Every claim key the wallet
+  holds is a function of the master seed: the account's, and each
+  slot's two pairs. A multisig member's, under `OKC-Q3` (i), sits in its
+  member file, which the wallet encrypts at rest as every key file.
+- **v3 needs only the public keys,** for the anchors. The secret halves
+  exist only inside the key generation, in `Zeroizing` buffers, on the
+  key owner's thread (`OW-R5`: secret steps stay in `KeyActor`), and are
+  dropped before the public keys return. `fips204`'s and `fips205`'s
+  private keys wipe on drop (`fips205` checked at 0.5.0 by SM-R-4 R4-b;
+  `fips204` at 0.5.2's `lib.rs`, re-checked with the build).
+- **The account's anchor is re-derived at open**, beside `msg_sign_pk`
+  (`rust/shekyl-crypto-pq/src/account.rs:518-525`): one more SLH-DSA-192s
+  key generation, 415 ms on the floor device
+  ([`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md), Pass 2
+  addendum), and an ML-DSA-65 one of a few milliseconds, on a path the
+  Argon2 KDF already dominates.
+- **A slot's anchors are computed once,** when the slot is first bound
+  or rebuilt by the restore's bond watch, and kept as public data with
+  the slot's other persisted state. Re-deriving them at every open would
+  cost 830 ms per watched slot on the floor device (rule 176).
+- **The claim keys sign nothing in v3.** When V4 designs the claim, the
+  wallet derives a claim key from the seed for that signature and drops
+  it, as message signing does today
+  (`rust/shekyl-engine-core/src/engine/message_signing/mod.rs:240-258`).
+- **No view-secret holder or staking service is handed one** (§5.1;
+  [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7).
+
+### 12.9 `OKC-D9` — the anchor stays out of `k` and the blind
+
+The anchor enters the record and nothing else. `k = H(hybrid_pk)`, the
+blind `r` and the record blind `r_h` keep their derivations
+(`rust/shekyl-crypto-pq/src/leaf_commitment.rs:7-18`), so the leaf
+point `CM` does not move. That keeps the release's registered bytes
+fixed (`REO-D7`), keeps every live check and the circuit unchanged
+(§5.4), and lets a wallet build an output's leaf point before it knows
+the amount.
+
+### 12.10 What the build moves
+
+| Surface | Change |
+| --- | --- |
+| Address and multisig address | One 32-byte field each, in place (§12.1) |
+| Group descriptor, member file | The members' anchors; the member's claim keys (§12.3) |
+| Record | `-v2`, binding the anchor and the amount (§12.2) |
+| Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
+| Send path | Coin selection takes such outputs first; the sweep at open (§12.5) |
+| Proof verifiers | Read the `0x07` entry (§12.6) |
+| Persona keys | Two anchors per slot (§12.4) |
+| Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
+| Genesis and every forged chain | Move again, with the recipients file's anchors (§5.4) |
+
+### 12.11 Forward actions of Round 1
+
+| Where | What it owes | In this change |
+| --- | --- | --- |
+| `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7) | Yes |
+| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim keys and the group anchor, once `OKC-Q3` is ruled | After the ruling, with the build |
+| [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
