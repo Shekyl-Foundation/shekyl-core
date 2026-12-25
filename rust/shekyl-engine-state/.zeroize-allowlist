@@ -208,7 +208,6 @@ rust/shekyl-engine-state/src/transfer.rs|pub path_blob: Vec<u8>
 # actual zeroizing memory lives on the real `TransferDetails`.
 rust/shekyl-engine-state/src/transfer.rs|tx_hash: [u8; 32]
 rust/shekyl-engine-state/src/transfer.rs|key: Vec<u8>
-rust/shekyl-engine-state/src/transfer.rs|key_offset: Vec<u8>
 rust/shekyl-engine-state/src/transfer.rs|commitment: Vec<u8>
 rust/shekyl-engine-state/src/transfer.rs|key_image: Option<[u8; 32]>
 # Spend-quadruple leg (WI-RPC-3): the schema mirror of
