@@ -6,7 +6,8 @@ the round's frame on 2026-12-23 (§0.2) and its five questions on
 `SH-Q5` are RULED. `SH-Q2` and `SH-Q1`(b) are RULED on the Windows
 measurements (Rick, 2026-12-24, §4.2): Windows stays on TCP loopback,
 its host serves only the Tor it launched (`SH-14`), and Windows serving
-is held until requester progress is built, which is a round of its own.
+is not held: until requester progress, a round of its own, is built, a
+slow requester can be cut there (Rick, 2026-12-24).
 The Unix-side build is authorized (Rick, 2026-12-24): the new socket
 crate, then the rest of the pre-flight, as `SH-4` to `SH-13` propose
 it. It does not wait for Windows. Nothing is built yet.
@@ -104,7 +105,7 @@ its proposals:
 | Item | Proposal | Where |
 | --- | --- | --- |
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
-| `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is held until requester progress is built | §4.2 |
+| `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is not held; slow requesters can be cut there until requester progress is built | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
 | `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
@@ -355,10 +356,12 @@ Rick.
    views and challenges acknowledge identically (invariant 7). This
    round's stall rule (`SH-11`) is what the Unix build ships until that
    one is ruled and built.
-6. **Windows serving is held until requester progress is built**,
-   because over TCP it cuts readers below about 70,000 bytes a second,
-   challenges included. Whether requester progress makes alpha.14 comes
-   to Rick with its round.
+6. **Windows serving is not held** (Rick, 2026-12-24, on the review of
+   requester progress; it amends this item's "held until requester
+   progress is built"). Over TCP a Windows host cuts readers below about
+   70,000 bytes a second, challenges included, with the 30 s stall rule
+   unchanged. That is a known limit until requester progress is built,
+   and whether that makes alpha.14 comes to Rick with its round.
 
 The 70,000 is derived from the measurement, not measured as a pace: one
 refill took 2,097,152 bytes, and a peer must read that inside the 30 s
@@ -396,9 +399,6 @@ mechanism; these are its conditions as this round reads them:
   when that Tor ends. The run measured `127.0.0.1`; the Windows serve
   target binds IPv4 loopback and no other.
 
-How the hold is built (what a Windows host does when asked to serve,
-and what the operator is told) is not ruled here.
-
 What the results fix:
 
 - **The socket is not what is missing on Windows; the pinned Tor's
@@ -414,8 +414,8 @@ What the results fix:
   bound). The frame's item 7 asks for a test on each system that such a
   reader is never cut; over TCP loopback against a peer that sets
   nothing, as Tor sets nothing, that test cannot pass on Windows (§5.4).
-  That is why Windows serving is held, and requester progress is what
-  lets the test be written there.
+  Requester progress is what lets the test be written there; until
+  then Windows serves with that limit.
 
 ### 4.3 `SH-6` — PROPOSED: where the socket lives, and its length
 
@@ -691,9 +691,8 @@ applies where the target is a Unix socket and is deleted there.
   Its red edit is dropping the per-connection send buffer.
 - **Where each runs.** Linux runs it in CI. On Windows the target is
   TCP loopback, and a requester that sets nothing on its end, as the
-  Unix test's does and as Tor does, is cut there, so Windows serving is
-  held (§4.2) and the Windows form of this test comes with requester
-  progress. No CI job runs
+  Unix test's does and as Tor does, is cut there, so the Windows form
+  of this test comes with requester progress (§4.2). No CI job runs
   tests on a Mac. The round proposes that the macOS run of
   `shekyl-p-serve`'s tests is made on the estate's Mac, by hand, for the
   build's pull request and for every later change to the endpoint's
@@ -744,7 +743,7 @@ on this round's design.
 | **Someone who can choose the host's data directory** | nothing | nothing: the socket is not under it (§4.3) |
 | **A stale-file removal turned on another file** | not applicable | the host removes one derived name, only when it is a socket this account owns that refuses a connection, through the held directory |
 | **A requester through the onion** | sees the endpoint's responses | sees the same bytes; the local transport is not visible to it (§5.4, "through a real Tor") |
-| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: not served at all, because Windows serving is held until requester progress is built (§4.2) |
+| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: still cut until requester progress is built (§4.2) |
 
 ---
 
@@ -763,9 +762,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
   bytes hold; Tor's connect and the fetch fail, because the pinned
   Windows Tor ignores a Unix-socket port mapping. On those results:
   Windows stays on TCP loopback; its host serves only the Tor it
-  launched (`SH-14`); Windows serving is held until requester progress,
-  a round of its own, is built; and the Unix-side build starts without
-  waiting for Windows (§4.2).
+  launched (`SH-14`); Windows serving is not held, and slow requesters
+  can be cut there until requester progress, a round of its own, is
+  built (Rick, 2026-12-24, amending "held"); and the Unix-side build
+  starts without waiting for Windows (§4.2).
 - **`SH-Q3` — RULED — what the socket's name hashes.** As proposed, on
   the condition that the name exists only in a directory the host has
   verified owner-only and unlistable by others, with no bind anywhere
