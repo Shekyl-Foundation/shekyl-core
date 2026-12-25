@@ -602,7 +602,15 @@ async fn handle_connection(
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
 
-    let written = write_whole_response_bounded(&mut stream, resolved, signer, counters).await?;
+    // The two arms drain differently. A whole-response cut has already
+    // dropped the write, so the connection returns the bound's error and
+    // skips the drain. A write that returned — a stall cut included — is
+    // drained, then propagated.
+    let written = match write_whole_response_bounded(&mut stream, resolved, signer, counters).await
+    {
+        ResponseBound::WholeResponseCut(err) => return Err(err),
+        ResponseBound::Returned(written) => written,
+    };
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
     // into an RST.
@@ -610,29 +618,48 @@ async fn handle_connection(
     written
 }
 
+/// How [`write_whole_response_bounded`] left the response.
+///
+/// The arms are exclusive. [`Self::WholeResponseCut`] drops the write and
+/// any stall clock still running. A write the stall rule has ended is
+/// [`Self::Returned`] before the whole-response bound elapses.
+#[must_use = "a whole-response cut skips the drain; a returned write does not"]
+enum ResponseBound {
+    /// [`write_response`] returned. A stall cut is an error here, already
+    /// counted by [`write_bounded`]. The caller drains, then propagates this.
+    Returned(io::Result<()>),
+    /// [`WRITE_TIMEOUT`] elapsed. Already counted in
+    /// [`ServeCounterReader::whole_response_cut_count`]. The caller does
+    /// not drain.
+    WholeResponseCut(io::Error),
+}
+
 /// The response, under the whole-response bound ([`WRITE_TIMEOUT`]).
 ///
-/// The outer `Err` is that bound's cut, and it is counted
-/// ([`ServeCounterReader::whole_response_cut_count`]). The inner result is
-/// the write's own, a stall cut included, which [`write_bounded`] counts.
-/// The two cannot both fire for one connection: the bound drops the write,
-/// and with it any stall clock still running, and a write the stall rule
-/// has ended returns before the bound.
+/// [`ResponseBound::WholeResponseCut`] is that bound, counted where it is
+/// decided. [`ResponseBound::Returned`] is the write's own result, a stall
+/// cut included.
 async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
-) -> io::Result<io::Result<()>> {
-    tokio::time::timeout(
+) -> ResponseBound {
+    match tokio::time::timeout(
         WRITE_TIMEOUT,
         write_response(stream, resolved, signer, counters),
     )
     .await
-    .map_err(|_| {
-        counters.record_whole_response_cut();
-        io::Error::new(io::ErrorKind::TimedOut, "response write")
-    })
+    {
+        Ok(written) => ResponseBound::Returned(written),
+        Err(_) => {
+            counters.record_whole_response_cut();
+            ResponseBound::WholeResponseCut(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "response write",
+            ))
+        }
+    }
 }
 
 /// Half-close, then discard whatever the peer still had in flight.

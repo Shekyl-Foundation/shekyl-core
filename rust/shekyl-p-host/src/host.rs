@@ -134,17 +134,18 @@ impl fmt::Debug for PersonaServing {
 /// is waiting on the store actor cannot delay the reading — windowed with
 /// [`Self::since`], and mapped onto the operator alarm board by
 /// `shekyl-operator-alarm`'s `serve_health` producer — the `TJ-D` operator
-/// surface `ARCHIVAL_SHARD_FETCH.md` `SF-D6` names. A tick in which the key
-/// refused is an alarm; a tick in which only lookups failed is a different
-/// alarm; a tick in which only the listener failed to accept is a third; a
-/// quiet tick clears the row. `refused` is load, not a fault, and is not on
-/// the board. Nor are `stall_cuts` and `whole_response_cuts`: they count
-/// requesters, not a fault of this persona's, and a probe that stops
-/// reading moves them as surely as a slow circuit. An operator reads those
-/// two at the detailed level of the staking service's status read, under
-/// the status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and
-/// nowhere else; neither is logged when it moves (invariant 5). That read
-/// is the staking service's, and it is not built yet.
+/// surface `ARCHIVAL_SHARD_FETCH.md` `SF-D6` names. The producer ranks four
+/// causes, in the order `serve_health` documents: the key refused, lookups
+/// failed, the listener failed to accept, and connections turned away at
+/// the in-flight cap (`refused`). A quiet tick clears the row. `served` and
+/// `not_held` are not causes. Nor are `stall_cuts` and `whole_response_cuts`:
+/// they count requesters, and a probe that stops reading moves them as
+/// surely as a slow circuit. `serve_health::apply` does not read them, so a
+/// tick whose only movement is those two clears. An operator reads them at
+/// the detailed level of the staking service's status read, under the
+/// status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and nowhere
+/// else; neither is logged when it moves (invariant 5). That read is the
+/// staking service's, and it is not built yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServeCounters {
     /// Shards served (200 with a countersigned frame).
@@ -167,12 +168,12 @@ pub struct ServeCounters {
     pub late_sign_failures: u64,
     /// Accept-loop errors.
     pub accept_errors: u64,
-    /// Connections ended by the write-stall rule: requesters cut for
-    /// reading too slowly, as the kernel's report of room measures it.
+    /// Connections the write-stall rule ended: one write found no room
+    /// for `WRITE_STALL_TIMEOUT`. Not an alarm cause.
     pub stall_cuts: u64,
-    /// Connections ended by the whole-response bound: requesters whose
-    /// response was still being written 600 s after its first byte. Never
-    /// also a stall cut.
+    /// Connections the whole-response bound ended: the response write was
+    /// still running when `WRITE_TIMEOUT` elapsed. Never also a stall cut.
+    /// Not an alarm cause.
     pub whole_response_cuts: u64,
 }
 

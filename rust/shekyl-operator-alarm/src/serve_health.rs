@@ -54,6 +54,10 @@
 //!    the onion row as a missed probe, and without this cause an operator
 //!    under load is sent to look at Tor
 //!    (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 9).
+//!
+//! `served`, `not_held`, `stall_cuts` and `whole_response_cuts` are on the
+//! same reading and are not causes. The cut totals count requesters. A tick
+//! whose only movement is those two clears the row.
 
 use shekyl_p_host::ServeCounters;
 
@@ -131,6 +135,8 @@ pub fn apply(alarms: &OperatorAlarms, observation: ServeHealthObservation) {
                     refused: window.refused,
                 });
             } else {
+                // The remaining totals are not causes: `served`, `not_held`,
+                // `stall_cuts`, `whole_response_cuts`.
                 alarms.clear(AlarmCondition::ServeHealth);
             }
         }
@@ -280,6 +286,34 @@ mod tests {
         let s = state(&alarms);
         assert_eq!(s.arming(), Arming::Armed);
         assert!(s.live().is_none());
+    }
+
+    /// Cut totals count requesters. Alone they leave the row armed and
+    /// clear. Beside a refusing key they do not outrank it: the remedy is
+    /// still the key.
+    #[test]
+    fn requester_cuts_are_not_a_cause() {
+        let alarms = OperatorAlarms::new();
+        let mut cuts_only = window(0, 0, 0);
+        cuts_only.stall_cuts = 4;
+        cuts_only.whole_response_cuts = 2;
+        apply(&alarms, ServeHealthObservation::Tick(cuts_only));
+        let s = state(&alarms);
+        assert_eq!(s.arming(), Arming::Armed);
+        assert!(s.live().is_none(), "a tick of only requester cuts clears");
+
+        let mut with_key = window(2, 1, 0);
+        with_key.stall_cuts = 4;
+        with_key.whole_response_cuts = 2;
+        apply(&alarms, ServeHealthObservation::Tick(with_key));
+        assert_eq!(
+            state(&alarms).live().map(RaisedAlarm::alarm),
+            Some(OperatorAlarm::ServeSigningRefused {
+                pre_flight: 2,
+                late: 1,
+            }),
+            "cuts do not outrank a refusing key"
+        );
     }
 
     /// The first reading is windowed against zero, so a refusal the host

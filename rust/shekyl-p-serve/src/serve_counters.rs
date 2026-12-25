@@ -179,33 +179,28 @@ impl ServeCounterReader {
     }
 
     /// Connections ended by the write-stall rule: one write found no room
-    /// in the socket for 30 s (the endpoint's `WRITE_STALL_TIMEOUT`), and
-    /// the connection was closed.
+    /// for the endpoint's `WRITE_STALL_TIMEOUT`, and the connection was
+    /// closed.
     ///
-    /// It is how many requesters this persona has cut for reading too
-    /// slowly, as the kernel's report of room measures reading. Over TCP
-    /// loopback that report runs far behind the requester, and on Windows
-    /// an honest requester slower than about 70,000 bytes a second is cut
-    /// (`SERVE_TARGET_SOCKET.md` §4.2, `REQUESTER_PROGRESS.md` §8). A
-    /// response cut by the whole-response bound is counted in
-    /// [`Self::whole_response_cut_count`] and not here. Aggregate and
-    /// monotone like the rest (invariant 5): it names no peer, no shard and
-    /// no time.
+    /// It counts requesters this persona cut because the kernel reported
+    /// no room. What that report does to an honest slow reader on Windows
+    /// TCP loopback is `SERVE_TARGET_SOCKET.md` §4.2. A response cut by the
+    /// whole-response bound is [`Self::whole_response_cut_count`] and not
+    /// this. Aggregate and monotone like the rest (invariant 5): it names
+    /// no peer, no shard and no time.
     #[must_use]
     pub fn stall_cut_count(&self) -> u64 {
         self.slots.stall_cuts.load(Ordering::Relaxed)
     }
 
-    /// Connections ended by the whole-response bound: the response was
-    /// still being written 600 s after its first byte (the endpoint's
-    /// `WRITE_TIMEOUT`), though no single write had waited the stall bound.
+    /// Connections ended by the whole-response bound: the response write
+    /// was still running when the endpoint's `WRITE_TIMEOUT` elapsed, and
+    /// no single write had waited the stall bound.
     ///
-    /// It is how many requesters this persona has cut for a whole response
-    /// that took too long: a shard read more slowly than about 1,750 bytes
-    /// a second. A connection ended by this bound counts here alone, never
-    /// in [`Self::stall_cut_count`], and one ended by the stall rule never
-    /// here. Aggregate and monotone like the rest (invariant 5): it names
-    /// no peer, no shard and no time.
+    /// The bound covers the whole write, store reads included. A connection
+    /// it ends counts here alone, never in [`Self::stall_cut_count`], and
+    /// one the stall rule ends never counts here. Aggregate and monotone
+    /// like the rest (invariant 5): it names no peer, no shard and no time.
     #[must_use]
     pub fn whole_response_cut_count(&self) -> u64 {
         self.slots.whole_response_cuts.load(Ordering::Relaxed)

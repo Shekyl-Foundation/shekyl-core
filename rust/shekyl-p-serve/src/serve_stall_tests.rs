@@ -25,8 +25,8 @@ use shekyl_types::BlockHeight;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use super::super::{
-    render_bad_request, write_bounded, write_whole_response_bounded, Resolved, WRITE_STALL_TIMEOUT,
-    WRITE_TIMEOUT,
+    render_bad_request, write_bounded, write_whole_response_bounded, Resolved, ResponseBound,
+    WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::serve_counters::ServeCounterReader;
 use crate::{PassSigner, TestReceiptKeySigner};
@@ -272,11 +272,9 @@ async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     tokio::time::advance(past_the_stall_bound()).await;
     tokio::task::yield_now().await;
     assert!(writer.is_finished(), "the stall bound has cut the response");
-    let err = writer
-        .await
-        .expect("join")
-        .expect("the stall bound cuts long before the whole-response bound")
-        .expect_err("a response its peer never reads is cut");
+    let ResponseBound::Returned(Err(err)) = writer.await.expect("join") else {
+        panic!("the stall bound cuts long before the whole-response bound");
+    };
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     assert_eq!(counters.stall_cut_count(), 1);
     assert_eq!(
@@ -287,13 +285,17 @@ async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     assert_eq!(counters.served_count(), 0);
 }
 
+/// How far inside the stall bound each one-byte read sits, so the write
+/// finishes before the stall rule cuts it.
+const INSIDE_THE_STALL_BOUND: Duration = Duration::from_secs(1);
+
 /// One byte's wait for the slow reader: inside the stall bound, so no write
 /// waits it out, and long enough that the 400 outlasts the whole-response
 /// bound.
 fn slow_reader_gap() -> Duration {
     WRITE_STALL_TIMEOUT
-        .checked_sub(Duration::from_secs(1))
-        .expect("the stall bound is longer than a second")
+        .checked_sub(INSIDE_THE_STALL_BOUND)
+        .expect("the stall bound is longer than the margin inside it")
 }
 
 /// A peer that reads one byte at a time, each inside the stall bound, is
@@ -333,7 +335,9 @@ async fn a_response_cut_by_the_whole_bound_is_not_a_stall_cut() {
     let elapsed = started.elapsed();
     drop(server);
 
-    let err = outcome.expect_err("the whole-response bound cuts the response");
+    let ResponseBound::WholeResponseCut(err) = outcome else {
+        panic!("the whole-response bound cuts the response");
+    };
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     assert!(
         elapsed >= WRITE_TIMEOUT,
