@@ -119,15 +119,17 @@ fn exit_and_control_keys_are_not_the_personas() {
     }
 }
 
+/// A restore rebuilds the release's key: the same slot gives the same `R`
+/// and the same KEM root, and another slot gives neither.
 #[test]
-fn the_release_key_is_canonical_and_repeats() {
+fn the_release_key_repeats() {
     let a = release_key(NET, SLOT);
     let b = release_key(NET, SLOT);
     assert_eq!(a.public_bytes(), b.public_bytes());
-    assert_eq!(a.ikm(), b.ikm());
-    let canonical: Option<curve25519_dalek::scalar::Scalar> =
-        curve25519_dalek::scalar::Scalar::from_canonical_bytes(*a.ikm()).into();
-    assert!(canonical.is_some());
+    assert_eq!(*a.kem_root(), *b.kem_root());
+    let other = release_key(NET, SLOT + 1);
+    assert_ne!(a.public_bytes(), other.public_bytes());
+    assert_ne!(*a.kem_root(), *other.kem_root());
 }
 
 /// The hash covers the leaf point and not the entry's record (REO-Q3): a
@@ -185,6 +187,9 @@ fn the_exit_keys_scan_the_built_release() {
     let keys = exit(NET, SLOT);
     let persona = derive_archival_p_keys(&MASTER, NET, SLOT).expect("a persona derives");
     let amounts = [700, 900];
+    // The key places the outputs, so an index says nothing of which amount
+    // it holds: the two recovered amounts are the two paid.
+    let mut recovered_amounts = Vec::new();
     for (index, output) in built(NET, SLOT, amounts).iter().enumerate() {
         let scan = |view_sk: &[u8; 32], dk: &[u8]| {
             scan_output_recover(
@@ -207,7 +212,7 @@ fn the_exit_keys_scan_the_built_release() {
             keys.ml_kem_dk().as_canonical_bytes(),
         )
         .expect("the exit keys scan their output");
-        assert_eq!(recovered.amount, amounts[index]);
+        recovered_amounts.push(recovered.amount);
         assert_eq!(
             &recovered.recovered_spend_key,
             keys.spend_pk().as_canonical_bytes()
@@ -222,6 +227,8 @@ fn the_exit_keys_scan_the_built_release() {
         )
         .is_err());
     }
+    recovered_amounts.sort_unstable();
+    assert_eq!(recovered_amounts, amounts);
 }
 
 #[test]

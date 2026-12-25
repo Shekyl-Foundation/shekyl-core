@@ -1060,9 +1060,10 @@ first:
   the gap where it matters: a claim on an exit output must also sign
   under a claim key, and the service never holds one. It closes nothing
   for a live v3 spend, which the exit keys' spend key guards as before.
-- `OKC-Q2`: a transaction key is built from a 32-byte seed. What the
-  wallet hands the service for the release is that key's stored form,
-  whatever it holds.
+- `OKC-Q2`: a transaction key is built from a 32-byte seed, a persona's
+  release included: its seed is the slot's
+  `shekyl-archival-p-release-tx-seed-v1` output. What the wallet hands
+  the service for the release is that seed, the key's stored form.
 
 **What the hash does not close**, read while slice 1 was built:
 
@@ -1103,9 +1104,6 @@ first:
   and not the record. A release that carries the registered point and a
   wrong record spends today and fails its claim after a break. Accepted
   (Rick, 2026-12-24).
-
-The hash's vectors move once more, when a transaction key becomes a
-32-byte seed (`OKC-Q2`).
 
 ## 8. Build order — PROPOSED, not ruled
 

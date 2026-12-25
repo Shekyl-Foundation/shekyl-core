@@ -57,25 +57,29 @@ the questions the round answers; `SSR-Q3` is the one answered.
   and what happens when locking fails (the process's `RLIMIT_MEMLOCK`, a
   platform without it)?
 - `SSR-Q3` — **Answered (R-21, Rick, 2026-11-15; built).** One type,
-  `shekyl_crypto_pq::TxKey` (`tx_key.rs`): a canonical scalar behind a
-  pointer, wiped on drop, never cloned or printed, with no accessor for its
+  `shekyl_crypto_pq::TxKey` (`tx_key.rs`): the transaction's 32-byte seed
+  behind a pointer (the scalar `r` and the KEM root are separately labelled
+  HKDF outputs of it, derived where they are used and wiped after), wiped on drop, never cloned or printed, with no accessor for its
   bytes. It gives `R` (`public`, `public_bytes`) and builds outputs: every
   output constructor and the encapsulation re-derivation take `&TxKey`.
   - Constructors: `random` (every wallet-built transaction and the coinbase
     template; fallible, `RandomnessUnavailable` when the OS source fails),
-    `from_genesis_seed` (the genesis tool: `GENESIS_TXKEY`'s frame over the
-    network's `name_id` and the recipients, reduced mod ℓ; the same bytes
-    as before), and `seeded`, only under the TEST_ONLY `seeded-rng` feature.
-    The multisig intent's constructor lands with slice 4a-1.
+    `from_genesis_seed` (the genesis tool: `GENESIS_TX_SEED`'s frame over
+    the network's `name_id` and the recipients), `from_intent_seed` (a
+    multisig spend), and `seeded`, only under the TEST_ONLY `seeded-rng` feature.
+    Each ends in the one split of the seed.
   - Two named exits, each its own type. `StoredTxKey` is what the wallet
-    keeps for later OUTBOUND proofs (`store`, opened by `open`, which
-    refuses a non-canonical record); its serialized bytes are the record's
-    unchanged 32. `DisclosedTxKey` is what an OUTBOUND proof publishes: the
-    proof's wire format carries `r`, so `disclose` signs and yields it, and
-    the verifier reads it back with `DisclosedTxKey::from_bytes`.
+    keeps for later OUTBOUND proofs (`store`, opened by `open`): the seed,
+    32 bytes in the record. Any 32 bytes are a seed, so a record opens;
+    whether it is a given transaction's is decided against that
+    transaction's `R` where it is used. `DisclosedTxKey` is what an
+    OUTBOUND proof publishes: the proof's wire format carries the seed, so
+    `disclose` signs with `r` and yields the seed, and the verifier reads
+    it back with `DisclosedTxKey::from_bytes` and checks its scalar against
+    the transaction's `R`.
   - A caller that builds from one key more than once borrows it (the
     template, the emission byte-identity test).
-  - No transaction-key row is left in the inventory: every reduction of
+  - No transaction-key row is left in the inventory: every reduction to
     `r` happens in `shekyl-crypto-pq`.
 - `SSR-Q4` — The `x = ho + b` call sites against `derive_output_secrets`:
   what each one needs that the function does not yet return.

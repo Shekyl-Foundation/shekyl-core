@@ -1,0 +1,149 @@
+{
+  "description": "A transaction's output order (R-24): per transaction seed, recipient_at[p] is the recipient whose output sits at position p, and position_of its inverse. The keys are TxKey::from_intent_seed of the listed intent seeds. Written by scripts/kat/tx_output_order_oracle.py; checked by shekyl-crypto-pq tests/kat_tx_output_order.rs.",
+  "vectors": [
+    {
+      "intent_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tx_seed_hex": "bd4314e6fb399bbc7a1af5e4ed67a41580463c1e49e6d9e72fc98cb8f43c9b45",
+      "tx_key_public_hex": "988012d5d77a1e978e05a19812af5ea40087f5d54f39f4b6a15665554160a80f",
+      "outputs": 1,
+      "recipient_at": [
+        0
+      ],
+      "position_of": [
+        0
+      ]
+    },
+    {
+      "intent_seed_hex": "5151515151515151515151515151515151515151515151515151515151515151",
+      "tx_seed_hex": "5376951d1398604d7467ad9eced488233f5df91c0a10887f1ef22131e4383f35",
+      "tx_key_public_hex": "85e1371568d2b25a78a528cb04eb1b4af057d6ed1d05818748b60519e2016e18",
+      "outputs": 2,
+      "recipient_at": [
+        0,
+        1
+      ],
+      "position_of": [
+        0,
+        1
+      ]
+    },
+    {
+      "intent_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "tx_seed_hex": "e723a2e0ee52ad1614167c812e32a8f04083a7dc16e4968fc2e720336b917ab4",
+      "tx_key_public_hex": "4d9ff2fb8207c2845cd46b131c54778498471fced0975cf2ab426f0f7425f7c7",
+      "outputs": 3,
+      "recipient_at": [
+        2,
+        1,
+        0
+      ],
+      "position_of": [
+        2,
+        1,
+        0
+      ]
+    },
+    {
+      "intent_seed_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+      "tx_seed_hex": "33b75d29da1da10c0dad3dd24c7a9803a424f7d95db49b219e1fb85ce7e6fffc",
+      "tx_key_public_hex": "0d4c6bc6ad37fbd5bb97db96dd3997761f024850ae097f18a1bb5d0de2d95f6a",
+      "outputs": 3,
+      "recipient_at": [
+        1,
+        0,
+        2
+      ],
+      "position_of": [
+        1,
+        0,
+        2
+      ]
+    },
+    {
+      "intent_seed_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "tx_seed_hex": "d6581a858436889bdee15cea35acc3eaee6a7befe336150c1a1ad13bb5cc8f1b",
+      "tx_key_public_hex": "ad9f29971cda51d858b30500474374d9f8c669a4e509790a96c3567912aaceb9",
+      "outputs": 5,
+      "recipient_at": [
+        4,
+        3,
+        0,
+        2,
+        1
+      ],
+      "position_of": [
+        2,
+        4,
+        3,
+        1,
+        0
+      ]
+    },
+    {
+      "intent_seed_hex": "201f1e1d1c1b1a191817161514131211100f0e0d0c0b0a090807060504030201",
+      "tx_seed_hex": "8d05097be80587df01f2f3a0f76b4c57bca281f051b715e9abd1891fdc379dc9",
+      "tx_key_public_hex": "abaa449858839a4e024e92ac1f40b3dd16d337cd08fadf77029809c637f46b28",
+      "outputs": 7,
+      "recipient_at": [
+        0,
+        3,
+        2,
+        4,
+        6,
+        5,
+        1
+      ],
+      "position_of": [
+        0,
+        6,
+        2,
+        1,
+        3,
+        5,
+        4
+      ]
+    },
+    {
+      "intent_seed_hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+      "tx_seed_hex": "e10b83bb8e6ba5f01c3a790c3b0ad51c9d23ac260295082535d664a525905428",
+      "tx_key_public_hex": "19d930b77f5f816c2a12a74c9285d7cc75e3d7280d51a52c7049fa8863f0cef0",
+      "outputs": 16,
+      "recipient_at": [
+        5,
+        7,
+        11,
+        4,
+        8,
+        15,
+        9,
+        13,
+        2,
+        1,
+        14,
+        12,
+        6,
+        0,
+        3,
+        10
+      ],
+      "position_of": [
+        13,
+        9,
+        8,
+        14,
+        3,
+        0,
+        12,
+        1,
+        4,
+        6,
+        15,
+        2,
+        11,
+        7,
+        10,
+        5
+      ]
+    }
+  ]
+}

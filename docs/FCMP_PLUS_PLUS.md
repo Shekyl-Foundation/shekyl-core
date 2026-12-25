@@ -1570,9 +1570,11 @@ Shekyl decomposes sender authentication and proof integrity into two
 independent mechanisms:
 
 - **KEM recomputation** handles "the prover really is the sender." The
-  sender reveals `tx_key_secret` (a per-transaction ephemeral value, not
-  a long-term key). The verifier re-runs deterministic KEM encapsulation
-  with that key and checks that the resulting X25519 ephemeral public key
+  sender reveals the transaction's seed (a per-transaction ephemeral
+  value, not a long-term key). The verifier derives the scalar `r` from
+  it and refuses the proof unless `r·G` is the transaction's own public
+  key `R`, then re-runs deterministic KEM encapsulation from the seed's
+  KEM root and checks that the resulting X25519 ephemeral public key
   and ML-KEM-768 ciphertext match the on-chain values. A match proves
   the prover produced the transaction's KEM material.
 
@@ -1580,7 +1582,7 @@ independent mechanisms:
   tampered." The signature is bound to
   `H(domain_separator || txid || address || message || per_output_data)`,
   making the proof a sealed unit. Anyone holding the revealed
-  `tx_key_secret` can produce a *different* proof for a different
+  seed can produce a *different* proof for a different
   message, but they cannot take an existing proof and modify a field
   without invalidating the signature. The signature protects the proof
   from the verifier (or any third party who later obtains the key), not
@@ -1591,7 +1593,7 @@ prevent cross-type replay:
 
 | Proof Type | Domain Separator |
 |---|---|
-| Outbound TX | `shekyl-outbound-tx-proof-v1` |
+| Outbound TX | `shekyl-outbound-tx-proof-v2` |
 | Inbound TX | `shekyl-inbound-tx-proof-v1` |
 | Reserve | `shekyl-reserve-proof-v1` |
 
@@ -1627,7 +1629,7 @@ attacks across different outputs.
 
 | Proof Type | Header | Per-Output | Total |
 |---|---|---|---|
-| Outbound TX | 101 B (version[1] + tx_key_secret[32] + Schnorr[64] + count[4]) | 128 B (ho, y, z, k_amount) | `101 + 128*N` |
+| Outbound TX | 101 B (version[1] + tx_seed[32] + Schnorr[64] + count[4]) | 128 B (ho, y, z, k_amount) | `101 + 128*N` |
 | Inbound TX | 69 B (version[1] + Schnorr[64] + count[4]) | 128 B (ho, y, z, k_amount) | `69 + 128*N` |
 | Reserve | 69 B (version[1] + Schnorr[64] + count[4]) | 192 B (ho, y, k_amount, key_image, DLEQ) | `69 + 192*N` |
 

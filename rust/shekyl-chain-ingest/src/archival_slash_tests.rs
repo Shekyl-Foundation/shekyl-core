@@ -40,7 +40,7 @@
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
     last_passes_recorded, last_passes_recorded_from, verify_reinstate_bond_post, HoldingsKind,
-    ARCHIVAL_BOND_FLOOR_ATOMIC, RELEASE_COOLDOWN_EPOCHS,
+    ARCHIVAL_BOND_FLOOR_ATOMIC, FAILURE_WINDOW_M, FAILURE_WINDOW_N, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_rules::{CenRow, EpochFloor, RecordWriteKind, SettlementSchedule};
@@ -138,6 +138,22 @@ impl SlashChain {
         let schedule = self.schedule;
         let passes = move |h: BlockHeight, target: &DrawTarget| {
             target.shard == served && schedule.epoch_at_height(h.to_raw()) <= passes_through
+        };
+        let signers: [&shekyl_harness_spender::Persona; 1] = [&join.persona];
+        serve_to(&mut self.drive, &self.witness, &signers, &passes, until).await;
+    }
+
+    /// Serve every block up to `until`: `join`'s persona passes each draw
+    /// on either shard it holds while `passes_through` (an epoch) allows,
+    /// and withholds every draw after it.
+    async fn serve_held(&mut self, join: &Joined, passes_through: u64, until: BlockHeight) {
+        let held = [
+            ShardId::from_raw(join.served),
+            ShardId::from_raw(join.unserved),
+        ];
+        let schedule = self.schedule;
+        let passes = move |h: BlockHeight, target: &DrawTarget| {
+            held.contains(&target.shard) && schedule.epoch_at_height(h.to_raw()) <= passes_through
         };
         let signers: [&shekyl_harness_spender::Persona; 1] = [&join.persona];
         serve_to(&mut self.drive, &self.witness, &signers, &passes, until).await;
@@ -633,47 +649,76 @@ impl SlashChain {
     /// Leave a pass of `join`'s persona in flight: signed, its bundle
     /// queued, and no block admitting it yet.
     ///
-    /// Every draw is withheld up to a window of `W₂` blocks placed by
-    /// `place` in an epoch `L`; the window's blocks are mined with their
-    /// bundles held back, each draw on the served shard a pass. The held
-    /// bundles are then offered, and the chain is left one block short of
-    /// admitting them. A window that draws nothing on the served shard is
-    /// admitted as it stands and the next one is tried: the next epoch's for
-    /// `EpochEnd`, the same epoch's next for `MidEpoch` while one fits.
+    /// A try places a window of `W₂` blocks in an epoch `L` as `place`
+    /// says. The Release that follows reads its cooldown's anchor from the
+    /// epochs `release_last_served` reads: `L` and `L + 1` after an
+    /// `EpochEnd` window, `L − 1` and `L` after a `MidEpoch` one. So every
+    /// draw from the first of those epochs up to the window is withheld,
+    /// and the anchor cannot come from a pass recorded before the window.
+    /// The window's blocks are mined with their bundles held back, each draw
+    /// on a shard the persona holds a pass. The held bundles are then
+    /// offered, and the chain is left one block short of admitting them.
+    ///
+    /// A window that draws on neither held shard is admitted as it stands.
+    /// `MidEpoch` then tries the same epoch's next window while one fits.
+    /// Otherwise the next epoch is served in full, so its row is not a
+    /// miss, and the next try starts after it. Each try withholds at most
+    /// one draw row per pair in each epoch it withholds, so no span of
+    /// `n` epochs holds `m` misses (asserted from the parameters), and no
+    /// number of tries reaches a slash. The number of tries is bounded
+    /// only for the run's length.
     async fn hold_a_pass_in_flight(&mut self, join: &Joined, place: LateRead) -> InFlight {
-        let served = ShardId::from_raw(join.served);
+        let held_shards = [
+            ShardId::from_raw(join.served),
+            ShardId::from_raw(join.unserved),
+        ];
         let window = self
             .schedule
             .challenge_response_blocks()
             .expect("the settled epoch has a response window")
             .get();
-        let passes_on_served = move |_: BlockHeight, target: &DrawTarget| target.shard == served;
+        let passes_on_held =
+            move |_: BlockHeight, target: &DrawTarget| held_shards.contains(&target.shard);
         let signers: [&shekyl_harness_spender::Persona; 1] = [&join.persona];
-        // Fewer epochs than the failure window: the withheld draws never
-        // reach a slash before the Release.
-        let last_try = join.join_epoch + failure_window_epochs() / 2;
-        let mut epoch = join.join_epoch;
-        // The next window of `epoch` to try, when the last one drew nothing
-        // and another fits inside the epoch (`MidEpoch` only).
+        // The epochs a try withholds: from the first epoch the Release's
+        // cooldown reads, through the window's own.
+        let withheld = match place {
+            LateRead::EpochEnd => RELEASE_COOLDOWN_EPOCHS - 1,
+            LateRead::MidEpoch => RELEASE_COOLDOWN_EPOCHS,
+        };
+        let (m, n) = (u64::from(FAILURE_WINDOW_M), u64::from(FAILURE_WINDOW_N));
+        let period = withheld + 1;
+        let most_misses = n / period * withheld + (n % period).min(withheld);
+        assert!(
+            most_misses < m,
+            "{withheld} withheld epochs then one served can put {most_misses} misses in {n} epochs, a slash at {m}"
+        );
+        let start = self.height().to_raw();
+        let last_try = join.join_epoch + 4 * n;
+        // The first epoch the current try withholds.
+        let mut first_withheld = join.join_epoch + 1;
+        // The next window of the try's epoch, when the last one drew
+        // nothing and another fits inside the epoch (`MidEpoch` only).
         let mut next_in_epoch: Option<u64> = None;
         loop {
-            let end = if let Some(end) = next_in_epoch.take() {
-                end
-            } else {
-                epoch += 1;
-                assert!(
-                    epoch <= last_try,
-                    "no epoch through {last_try} drew on the served shard in a {place:?} window of {window} blocks"
-                );
-                match place {
-                    LateRead::EpochEnd => self.schedule.open_height(epoch + 1),
-                    // Clear of the epoch's first window.
-                    LateRead::MidEpoch => self.schedule.open_height(epoch) + 2 * window,
-                }
-            };
-            // Withhold everything before the window.
-            self.serve(join, 0, BlockHeight::from_raw(end - window))
-                .await;
+            let epoch = first_withheld + withheld - 1;
+            assert!(
+                epoch <= last_try,
+                "no try through epoch {last_try} drew on a held shard in a {place:?} window of {window} blocks"
+            );
+            let end = next_in_epoch.take().unwrap_or_else(|| match place {
+                LateRead::EpochEnd => self.schedule.open_height(epoch + 1),
+                // Clear of the epoch's first window.
+                LateRead::MidEpoch => self.schedule.open_height(epoch) + 2 * window,
+            });
+            // Serve the epochs before the try, withhold from its first
+            // epoch up to the window.
+            self.serve_held(
+                join,
+                first_withheld - 1,
+                BlockHeight::from_raw(end - window),
+            )
+            .await;
             let mut held = Vec::new();
             while self.height().to_raw() < end {
                 let h = self.height();
@@ -694,7 +739,7 @@ impl SlashChain {
                     parent,
                     &self.witness,
                     &signers,
-                    &passes_on_served,
+                    &passes_on_held,
                     h,
                     block.hash,
                 )
@@ -723,6 +768,13 @@ impl SlashChain {
             }
             assert_eq!(self.height().to_raw(), end);
             if in_flight {
+                let from = usize::try_from(start).expect("small");
+                assert!(
+                    self.drive.chain[from..]
+                        .iter()
+                        .all(|block| block.archival.slashes().is_empty()),
+                    "no slash landed while the tries withheld draws"
+                );
                 return InFlight {
                     epoch,
                     // The persona answered its last read no later than the
@@ -748,8 +800,11 @@ impl SlashChain {
                         });
                 if ends_inside {
                     next_in_epoch = Some(after);
+                    continue;
                 }
             }
+            // The epoch after the try is served in full.
+            first_withheld = epoch + 2;
         }
     }
 
@@ -769,7 +824,7 @@ impl SlashChain {
     }
 
     /// Whether epoch `epoch`'s issued-draw index holds a pass of `join`'s
-    /// persona on its served shard.
+    /// persona on a shard it holds: the passes `release_last_served` reads.
     fn pass_recorded(&self, join: &Joined, epoch: u64) -> bool {
         self.drive
             .scenario
@@ -781,7 +836,7 @@ impl SlashChain {
             .iter()
             .any(|draw| {
                 draw.persona == join.persona.id()
-                    && draw.shard.to_raw() == join.served
+                    && [join.served, join.unserved].contains(&draw.shard.to_raw())
                     && draw.state.passed
             })
     }
@@ -796,7 +851,7 @@ enum LateRead {
     /// In a window of `W₂` blocks inside the epoch: clear of its first
     /// window, and early enough that the producer's wait for the pass ends in
     /// the same epoch. The epoch's windows are tried in turn until one draws
-    /// on the served shard.
+    /// on a held shard.
     MidEpoch,
 }
 

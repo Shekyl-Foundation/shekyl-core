@@ -1096,8 +1096,8 @@ It can also sign: the per-output key and `r_h` are functions of
 `combined_ss` alone, so wherever that key alone decides — the `PL-D5`
 claim of §7.5, or a lattice-only spend rule — the creator can take the
 output, and so can every other holder of `combined_ss`
-([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`,
-`OKC-F5`). The v3 spend is not affected: it needs the recipient's spend
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`).
+The v3 spend is not affected: it needs the recipient's spend
 key. **Ruled:** the record binds an anchor of recipient-held claim keys,
 so this half closes at a claim for outputs created after that is built,
 and the privacy half above stays. **Reopener:** the V4 transition's

@@ -503,27 +503,27 @@ fn the_bundle_commitment_matches_its_vectors() {
     };
     assert_eq!(
         commit(H, 0, &[], &[]),
-        "754bed5c2382e77e04c72a17041552dcd9543d1e98f13d43be95889ee570b620ccbe58618364b2f196d51e24f2f79044f1ee73f9765a87731309f1266e676a1f"
+        "bcc32aa7aa6dae3573c06b08ed3a0075629125d87b1991693801aceadecdf1d1a1301ed8a3c0a498a4eca251b712b1113713f0f96c71426c6f734b77c9a5aa4a"
     );
     assert_eq!(
         commit(H, 8, &[0x00], &[]),
-        "8d3135b7310b489c543298ae7f130ccc868637a5147826dbac476c6f1a4602115ef7e828109a14fa595bfde072ab4a54aa65b56632b7fcb00a3fcfbab6b14116"
+        "d7bd4396a46008b57db772cbe962f3f082e2c6add87cf62d7dea5d6b427801f241f5389fe26aa95496c11af525cf54a816a0b9e970d19b593e7bfa3f91d2f3ef"
     );
     assert_eq!(
         commit(H, 1, &[0x01], &record(0).encode()),
-        "1b6dbc49fb0e4ba53fdc4a0b9f06d3446ec627433733f928e5e3483633cf8bcaded6f3df434d6d39e3739a2f558d6a72d702257236089f29f22b27ae1c8d93ac"
+        "23a595c347a0d8246b5035e01ad87ef946812ed664b05a33e2883ed3984c3616228c6c0f9859db3c2609acba2aff5b987d81ad65e9f6dbfb9248daa5f7dadd98"
     );
     assert_eq!(
         commit(H, 12, &[0x01, 0x0A], &three),
-        "75c29a7eebc8c0b0b0ec97d5a491f8a5a298ecc2d588bac76aa6ee74443e5dca4f88a3a6f8e12283c196567ab24ac93ec8a991c012340d1f786908ab4df56800"
+        "924f631b6122964302089c2ac963f5b52b20739eb617d57f30cec80589ab04d47afae4894dd9565c1dccaabb348cdace79f0ea43bed6b1b14c55d9df55d7bbef"
     );
     assert_eq!(
         commit(BlockHeight::from_raw(1_000_001), 12, &[0x01, 0x0A], &three),
-        "7585df1a5a7c206b3021e176b59d07a8d108a7de253f1fe66e082cdf8b506f76dff58b735b91d89d7fdaf0fa773058f73b575b0ee0ed2e1c4419b85753734db1"
+        "2929639a1d2e0d84b5ecc2fe6cf47e21b6468ade0fae80e130e30263c702c9a8d856e1723efc73e8dd889af28dddeefceb92ac5f5457c13f0c584d32993ed317"
     );
     assert_eq!(
         commit(H, 12, &[0x09, 0x0A], &three),
-        "ec92fd0651e0a3e29eef12708aff4f9a77edd06807d329c71ec5f7ecaedd16bdcfff68fbc645cb0c30f0b54eb5fcf899635b2d9940822837a21da74541fcb938"
+        "21a963c7713996a61e0e47b6497bea578b8c64b3c762a2b4d525b7f98c56089a5faf926a9d8187a6d08dce7e3001212f4269b54bd60df34dfde66823a8e8b0b5"
     );
 }
 
