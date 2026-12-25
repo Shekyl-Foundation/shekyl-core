@@ -156,8 +156,10 @@ The driver has two clocks and must not pick a side arbitrarily.
 **Chain progress is the tick base.** The loop polls the daemon tip on
 a fixed wall-clock interval (60 s, `FixedRateSchedule` /
 `MissedTickBehavior::Skip`, the pscan pattern) but **fires legs only
-when the observed tip height advanced** past the last fired height. A
-wall-clock tick that fires regardless keeps evaluating against a stale
+when the observed tip height advanced** past the chain length the
+driver has accepted. A shorter synchronized poll replaces that length
+(below), so the blocks after a shrink are advances. A wall-clock
+tick that fires regardless keeps evaluating against a stale
 view when the daemon stalls or the node is eclipsed; an eclipsed
 staker auto-claiming against an attacker's chain view is the failure
 mode designed out here.
@@ -185,12 +187,17 @@ rise hands the top to the legs that follow it
 (`CadenceLeg::follow_top`), which is the sync leg and no other. The leg
 compares the top with the ledger's stamp in memory and asks for a pass
 only while they differ: the ledger ahead of the daemon, or on another
-block at its count. The comparison is a level, not a change between two
-polls, so a check the pass declined (the daemon stopped being
-synchronized for a moment, or moved between its reply and the block
-read) is asked again at the next poll. A ledger on the top costs the
-poll one in-memory read. This is not an advance: the stall clock runs
-on, and no other leg evaluates anything at a count it has already seen.
+block at its count. A shorter synchronized count replaces the length
+the driver has accepted, so the next taller poll is an advance and
+every leg runs on it; the wallet does not wait for the chain to grow
+back past the count it rewound from. An unsynchronized shorter count
+does not replace the length. The comparison is a level, not a change
+between two polls, so a check the pass declined (the daemon stopped
+being synchronized for a moment, or moved between its reply and the
+block read) is asked again at the next poll. A ledger on the top costs
+the poll one in-memory read. This is not an advance: the stall clock
+runs on, and no other leg evaluates anything at a count it has already
+seen.
 An unsynchronized poll reaches no leg, and the pass reads the daemon's
 top again from a synchronized reply only, so a syncing daemon below the
 wallet takes nothing back.
@@ -491,7 +498,9 @@ thing that scans. Every other route to a scan is a request to it:
   wallet closed for months starts catching up on its first tick.
 - **The ledger is off a synchronized daemon's top without an advance:**
   the driver hands this leg the top at every such poll (§2), and the leg
-  asks for a pass while the ledger's stamp differs from it. With no block above the ledger's tip to check a parent
+  asks for a pass while the ledger's stamp differs from it. A shorter
+  synchronized count replaces the length the driver has accepted, so a
+  block that arrives after the shrink is an advance. With no block above the ledger's tip to check a parent
   against, the producer compares the ledger's stamp with the top of a
   synchronized daemon; when they differ it walks down to the fork, within
   the finality depth, and the scan rewinds there and scans to the
@@ -872,7 +881,10 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 - Driver-loop unit tests with an injectable schedule + scripted tip
   source: fires only on height advance, and a synchronized poll without
   one reaches only the legs that follow the top, at every such poll (the
-  sync leg alone, asserted against the production registry); the sync
+  sync leg alone, asserted against the production registry); a shorter
+  synchronized poll replaces the accepted count, so the next taller
+  count fires every leg, and an unsynchronized shorter poll does not;
+  the sync
   leg asks for a pass only while the ledger is off the top, and asks
   again after a pass that declined; watchdog alarm on stall +
   clear on resume; leg order (retire before assemble) asserted via

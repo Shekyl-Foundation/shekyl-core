@@ -71,9 +71,11 @@ pub(crate) struct SyncLeg {
 /// Whether a ledger stamped `stamp` is off a synchronized daemon's `top`
 /// (rule 48): ahead of it, or at its count with another block at the top.
 ///
-/// A ledger behind the top is not off it: the advance that showed the
-/// daemon's count is what scans the rest. A ledger with nothing scanned has
-/// no stamp, and a daemon with no blocks has no top to follow.
+/// A ledger behind the top is not off it. The driver replaces its accepted
+/// count when a synchronized poll is shorter (`step_accepted_count`), so
+/// the next taller count is an advance and that advance scans the rest.
+/// A ledger with nothing scanned has no stamp, and a daemon with no blocks
+/// has no top to follow.
 pub(crate) fn ledger_off_the_top(stamp: Option<LedgerStamp>, top: ObservedTop) -> bool {
     let Some((count, hash)) = stamp else {
         return false;

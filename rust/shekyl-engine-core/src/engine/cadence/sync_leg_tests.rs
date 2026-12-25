@@ -699,6 +699,56 @@ async fn a_daemon_shorter_than_the_ledger_takes_the_ledger_back_to_it() {
     rig.stop_leg().await;
 }
 
+/// A block that arrives after a shrink is scanned at that count. The
+/// wallet does not wait until the chain has grown back past the count it
+/// rewound from. The driver is what fires this leg at the new count: a
+/// shorter synchronized poll replaces the accepted length
+/// (`a_block_below_the_old_peak_is_an_advance_after_a_shrink`). Red edit:
+/// return `None` from `fork_under_the_daemon_top`. The wallet keeps the
+/// old top, and the new block's height still holds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_after_a_shrink_is_scanned_before_the_old_peak_returns() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const NEXT: u64 = SHORTER + 1;
+    let served = linear_chain(PEAK);
+    let mut rig = Rig::new(&served).await;
+    let old_top = served.last().map(|block| block.block.hash());
+    rig.follow_until_hash(PEAK, PEAK - 1, old_top).await;
+
+    let kept = usize::try_from(SHORTER - 1).expect("fits");
+    rig.daemon.replace_chain_from(SHORTER, Vec::new());
+    rig.follow_top(ObservedTop {
+        count: SHORTER,
+        top_hash: served[kept].block.hash(),
+    })
+    .await;
+    within("the ledger to drop the popped blocks", async {
+        while rig.wallet_count().await != SHORTER {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    let grown = make_synthetic_block(SHORTER, served[kept].block.hash());
+    let grown_hash = grown.block.hash();
+    rig.daemon.replace_chain_from(SHORTER, vec![grown]);
+    rig.advance(NEXT).await;
+    within("the ledger to take the block after the shrink", async {
+        while rig.ledger_hash_at(SHORTER).await != Some(grown_hash) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(rig.wallet_count().await, NEXT);
+    assert_eq!(
+        rig.ledger_hash_at(PEAK - 1).await,
+        None,
+        "the block the shrink dropped stays dropped"
+    );
+    rig.stop_leg().await;
+}
+
 /// A daemon that is still syncing sits below the wallet for a reason that
 /// is not a fork, so the ledger keeps what it holds: a restarted daemon
 /// does not take the wallet back block by block as it catches up. Red

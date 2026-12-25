@@ -257,6 +257,120 @@ async fn a_poll_that_does_not_advance_reaches_only_the_legs_that_follow_the_top(
     );
 }
 
+/// A shorter synchronized count replaces the accepted length. The next
+/// taller count, still below the old peak, is an advance: every leg fires.
+/// An unsynchronized shorter count does not replace it, so a count that is
+/// still below the old peak is not an advance. Red edit: in
+/// [`step_accepted_count`](super::step_accepted_count), keep `prev` instead
+/// of `prev.min(top.count)`, or replace the length when the poll is not
+/// synchronized.
+#[test]
+fn a_shorter_synchronized_count_replaces_the_accepted_one() {
+    let hash = shekyl_types::BlockHash::from_bytes([0x11; 32]);
+    let top = |count| ObservedTop {
+        count,
+        top_hash: hash,
+    };
+    assert_eq!(
+        step_accepted_count(None, top(4), false),
+        AcceptedCountStep::Advance(4),
+        "the first poll is an advance"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(13), false),
+        AcceptedCountStep::Advance(13),
+        "a taller count is an advance"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(9), true),
+        AcceptedCountStep::Follow {
+            top: top(9),
+            accepted: 9,
+        },
+        "a synchronized shrink replaces the accepted length"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(12), true),
+        AcceptedCountStep::Follow {
+            top: top(12),
+            accepted: 12,
+        },
+        "an equal count leaves the length and still follows the top"
+    );
+    assert_eq!(
+        step_accepted_count(Some(12), top(9), false),
+        AcceptedCountStep::Quiet,
+        "an unsynchronized shorter count is not the chain shrinking"
+    );
+}
+
+/// Polls at 12, then 9, then 10. The advance-only leg fires at 10: the
+/// shrink replaced the accepted length, and 10 is above 9. Red edit: in
+/// [`step_accepted_count`](super::step_accepted_count), keep the longer
+/// count. The leg then stays quiet at 10, because 10 is still below 12.
+#[tokio::test]
+async fn a_block_below_the_old_peak_is_an_advance_after_a_shrink() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const NEXT: u64 = 10;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut handle = drive(
+        vec![TipPoll::at(PEAK), TipPoll::at(SHORTER), TipPoll::at(NEXT)],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![
+            ("leg", PEAK),
+            ("sync", PEAK),
+            ("top", SHORTER),
+            ("leg", NEXT),
+            ("sync", NEXT),
+        ]
+    );
+}
+
+/// A syncing daemon reporting a shorter count does not move the accepted
+/// length. The next synchronized count, still below the old peak, reaches
+/// the follower and does not fire the other legs. Red edit: replace the
+/// length on an unsynchronized poll. The count 10 then fires every leg.
+#[tokio::test]
+async fn an_unsynchronized_shorter_poll_keeps_the_accepted_count() {
+    const PEAK: u64 = 12;
+    const SHORTER: u64 = 9;
+    const STILL_BELOW: u64 = 10;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let shorter = ObservedTop {
+        count: SHORTER,
+        top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
+    };
+    let mut handle = drive(
+        vec![
+            TipPoll::at(PEAK),
+            TipPoll::Tip {
+                top: shorter,
+                synchronized: false,
+            },
+            TipPoll::at(STILL_BELOW),
+        ],
+        vec![
+            RecordingLeg::recording("leg", &log),
+            RecordingLeg::following("sync", &log),
+        ],
+        CHAIN_STALL_HORIZON,
+    );
+    handle.join.take().expect("join").await.expect("loop exit");
+    assert_eq!(
+        *log.lock().expect("log"),
+        vec![("leg", PEAK), ("sync", PEAK), ("top", STILL_BELOW)]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn watchdog_raises_on_stall_and_clears_on_resume() {
     // A schedule the test can step over paused time: fixed rate at the
@@ -392,6 +506,65 @@ async fn a_sleep_counts_toward_the_stall() {
             assert!(stalled_for_secs >= 8 * 3_600, "got {stalled_for_secs}");
         }
         other => panic!("a sleep on a stale tip did not read stalled, got {other:?}"),
+    }
+}
+
+/// A synchronized shrink does not reset the stall clock. The alarm names
+/// the shorter length the driver accepted, and the age still covers the
+/// horizon. Red edit: set `last_advance` in the follow arm of the driver
+/// loop. The age is then one second and the alarm is not raised.
+#[tokio::test]
+async fn a_shrink_does_not_reset_the_stall_clock() {
+    use shekyl_timing_engine::Clock;
+    /// Longer than the horizon this test arms, counted in the clock's
+    /// nanoseconds, sleep included.
+    const PAST_THE_HORIZON_NS: u64 = 8 * 3_600 * 1_000_000_000;
+    const PEAK: u64 = 42;
+    const SHORTER: u64 = 40;
+    const HORIZON: Duration = Duration::from_secs(120);
+
+    let alarms = Arc::new(OperatorAlarms::new());
+    let clock = hand_clock();
+    let slept = clock.clone();
+    let mut script: VecDeque<TipPoll> = vec![TipPoll::at(PEAK), TipPoll::at(SHORTER)].into();
+    let handle = spawn_cadence_loop_on(
+        Arc::new(clock.clone()),
+        EagerSchedule,
+        move || {
+            if script.len() == 1 {
+                slept.sleep(PAST_THE_HORIZON_NS);
+                slept.set(shekyl_timing_engine::Tick::new(
+                    slept.now().get() + 1_000_000_000,
+                ));
+            }
+            std::future::ready(script.pop_front().unwrap_or(TipPoll::EngineGone))
+        },
+        Vec::new(),
+        Arc::clone(&alarms),
+        HORIZON,
+        ServingSlot::default(),
+        crate::engine::body_reconcile::ShardAlarms::default(),
+    );
+    let mut handle = handle;
+    handle.join.take().expect("join").await.expect("loop exit");
+
+    let board = alarms.board();
+    match board
+        .condition(AlarmCondition::ChainProgress)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    {
+        Some(OperatorAlarm::ChainProgressStalled {
+            last_height,
+            stalled_for_secs,
+        }) => {
+            assert_eq!(last_height, SHORTER, "the alarm names the accepted length");
+            assert!(
+                stalled_for_secs >= HORIZON.as_secs(),
+                "a shrink must not restart the stall clock, got {stalled_for_secs}"
+            );
+        }
+        other => panic!("a shrink after a stall did not leave the alarm raised, got {other:?}"),
     }
 }
 
