@@ -106,8 +106,7 @@ fn a_peer_claimed_target_neither_withholds_nor_grants_the_facts() {
     ] {
         let synchronized = info(500, target);
         assert!(
-            SyncedChainFacts::from_health(health_from_daemon_status(&synchronized), any_hash())
-                .is_some(),
+            SyncedChainFacts::from_health(health_from_daemon_status(&synchronized)).is_some(),
             "synchronized, target {target:?}",
         );
         let climbing = DaemonStatusDocument {
@@ -116,8 +115,7 @@ fn a_peer_claimed_target_neither_withholds_nor_grants_the_facts() {
         }
         .to_reply();
         assert!(
-            SyncedChainFacts::from_health(health_from_daemon_status(&climbing), any_hash())
-                .is_none(),
+            SyncedChainFacts::from_health(health_from_daemon_status(&climbing)).is_none(),
             "not synchronized, target {target:?}",
         );
     }
@@ -306,11 +304,7 @@ fn an_offline_daemon_is_offline_not_peerless() {
 #[test]
 fn the_decode_and_the_constructor_compose() {
     let reply = info(500, None);
-    let synced = SyncedChainFacts::from_health(
-        health_from_daemon_status(&reply),
-        top_hash_from_daemon_status(&reply),
-    )
-    .expect("synced");
+    let synced = SyncedChainFacts::from_health(health_from_daemon_status(&reply)).expect("synced");
     assert_eq!(synced.tip(), BlockHeight::from_raw(499));
 
     let climbing = DaemonStatusDocument {
@@ -319,7 +313,7 @@ fn the_decode_and_the_constructor_compose() {
     }
     .to_reply();
     assert!(
-        SyncedChainFacts::from_health(health_from_daemon_status(&climbing), any_hash()).is_none(),
+        SyncedChainFacts::from_health(health_from_daemon_status(&climbing)).is_none(),
         "a climbing daemon yields no facts to act on",
     );
 }
@@ -341,7 +335,7 @@ fn a_peerless_fresh_daemon_is_not_synchronized() {
     }
     .to_reply();
     assert!(
-        SyncedChainFacts::from_health(health_from_daemon_status(&peerless), any_hash()).is_none(),
+        SyncedChainFacts::from_health(health_from_daemon_status(&peerless)).is_none(),
         "the reply's own flag is carried through the decode",
     );
 }

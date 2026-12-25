@@ -53,10 +53,16 @@
 //! the conjunction collapsed to the flag, as this module had said it would
 //! (`docs/design/DAEMON_RPC_KV_GET_INFO.md` §1 RK-D15, §5 commit 6).
 //!
-//! What the flag does not cover is in [`SyncedChainFacts`]'s own docs: it
-//! is one-way in the daemon, so a node that synchronized once and then lost
-//! every peer still reports it. The persona's poller adds its own checks
-//! for that (`stake_engine/serving/daemon_tip.rs`).
+//! The flag drops again. The daemon sets it only while chain sync's state
+//! is `Synced` (`shekyl-node` `facts.rs`): the state is `Behind` when a
+//! peer has proved more work than the local tip, which happens for each
+//! new block until this node connects it, and `NoView` when no session has
+//! a resolved opening, which covers losing every peer
+//! (`shekyl-chain-sync` `state.rs`). So `None` is an ordinary answer for a
+//! moment at each block, and every caller declines that read and asks
+//! again. What the flag does not prove is in [`SyncedChainFacts`]'s own
+//! docs. The persona's poller joins it with facts of its own
+//! (`stake_engine/serving/daemon_tip.rs`).
 //!
 //! # The `R1` seam
 //!
@@ -148,17 +154,18 @@ impl SyncedChainFacts {
     /// watchdog's escalation axis, not a synchronization fact, and a type
     /// named for one property that silently carries another is how a consumer
     /// comes to read the wrong one.
-    pub(crate) fn from_health(health: DaemonHealth, top_hash: BlockHash) -> Option<Self> {
+    pub(crate) fn from_health(health: DaemonHealth) -> Option<Self> {
         Self::new(
             ChainCount::from_raw(health.height),
             health.synchronized,
-            top_hash,
+            health.top_hash,
         )
     }
 
     /// The hash of the newest block at the moment the daemon reported
-    /// synchronized — the identity of the chain this count belongs to.
-    #[cfg(test)]
+    /// synchronized — the identity of the chain this count belongs to. The
+    /// ledger's check of its tip against the daemon's top reads it
+    /// (`local_refresh_fork::fork_under_the_daemon_top`).
     pub(crate) fn top_hash(&self) -> BlockHash {
         self.top_hash
     }
@@ -631,6 +638,7 @@ pub(crate) fn health_from_daemon_status(status: &DaemonStatus) -> DaemonHealth {
         },
         height: status.height.0.saturating_add(1),
         synchronized: status.synchronized,
+        top_hash: top_hash_from_daemon_status(status),
     }
 }
 
@@ -674,10 +682,9 @@ pub(crate) async fn fetch_synced_chain_facts<R: Rpc>(
     let status = rpc
         .call::<shekyl_rpc_client::wire::DaemonStatus>(shekyl_rpc_types::kinds::NoParams)
         .await?;
-    Ok(SyncedChainFacts::from_health(
-        health_from_daemon_status(&status),
-        top_hash_from_daemon_status(&status),
-    ))
+    Ok(SyncedChainFacts::from_health(health_from_daemon_status(
+        &status,
+    )))
 }
 
 #[cfg(test)]

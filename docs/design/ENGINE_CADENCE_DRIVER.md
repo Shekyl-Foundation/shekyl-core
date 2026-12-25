@@ -156,8 +156,10 @@ The driver has two clocks and must not pick a side arbitrarily.
 **Chain progress is the tick base.** The loop polls the daemon tip on
 a fixed wall-clock interval (60 s, `FixedRateSchedule` /
 `MissedTickBehavior::Skip`, the pscan pattern) but **fires legs only
-when the observed tip height advanced** past the last fired height. A
-wall-clock tick that fires regardless keeps evaluating against a stale
+when the observed tip height advanced** past the chain length the
+driver has accepted. A shorter synchronized poll replaces that length
+(below), so the blocks after a shrink are advances. A wall-clock
+tick that fires regardless keeps evaluating against a stale
 view when the daemon stalls or the node is eclipsed; an eclipsed
 staker auto-claiming against an attacker's chain view is the failure
 mode designed out here.
@@ -171,6 +173,34 @@ the 120 s target; rationale and bounds in the constant's doc per rule
 polling. The alarm clears on the next observed advance. Legs do not
 fire while stalled — firing against a known-stale view is the thing
 the tick base exists to prevent.
+
+**A poll that does not advance reaches the sync leg alone.** The
+poll reads the count, the top hash and the `synchronized` flag from one
+reply. The daemon's chain can change without growing past what the
+driver saw: fork choice is by cumulative work, so a heavier branch can
+have the same number of blocks or fewer, and an operator can pop blocks
+on a node that syncs from no peer (a node with peers on a longer chain
+reports itself behind after a pop and syncs back). The ledger is a view
+stamped with the top it followed (rule 48), and it rewinds while the
+stamp does not match. So every synchronized poll whose count did not
+rise hands the top to the legs that follow it
+(`CadenceLeg::follow_top`), which is the sync leg and no other. The leg
+compares the top with the ledger's stamp in memory and asks for a pass
+only while they differ: the ledger ahead of the daemon, or on another
+block at its count. A shorter synchronized count replaces the length
+the driver has accepted, so the next taller poll is an advance and
+every leg runs on it; the wallet does not wait for the chain to grow
+back past the count it rewound from. An unsynchronized shorter count
+does not replace the length. The comparison is a level, not a change
+between two polls, so a check the pass declined (the daemon stopped
+being synchronized for a moment, or moved between its reply and the
+block read) is asked again at the next poll. A ledger on the top costs
+the poll one in-memory read. This is not an advance: the stall clock
+runs on, and no other leg evaluates anything at a count it has already
+seen.
+An unsynchronized poll reaches no leg, and the pass reads the daemon's
+top again from a synchronized reply only, so a syncing daemon below the
+wallet takes nothing back.
 
 **Horizons are evaluated against observation.**
 The submit leg asks for relay state on the tick. An origin the daemon
@@ -466,6 +496,16 @@ thing that scans. Every other route to a scan is a request to it:
 - **The chain advanced:** the driver's fire hands the leg the new tip.
   The first observation after open counts as an advance (§2), so a
   wallet closed for months starts catching up on its first tick.
+- **The ledger is off a synchronized daemon's top without an advance:**
+  the driver hands this leg the top at every such poll (§2), and the leg
+  asks for a pass while the ledger's stamp differs from it. A shorter
+  synchronized count replaces the length the driver has accepted, so a
+  block that arrives after the shrink is an advance. With no block above the ledger's tip to check a parent
+  against, the producer compares the ledger's stamp with the top of a
+  synchronized daemon; when they differ it walks down to the fork, within
+  the finality depth, and the scan rewinds there and scans to the
+  daemon's count. A daemon shorter than the ledger takes the ledger, and
+  the curve tree, back to its own top.
 - **A client `refresh`** returns once the wallet reaches the node's tip
   as it stood when the request arrived. That tip is read as the gate
   reads it (below), so a refresh against a syncing node refuses at once
@@ -839,7 +879,14 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 ## 7. Test plan
 
 - Driver-loop unit tests with an injectable schedule + scripted tip
-  source: fires only on height advance; watchdog alarm on stall +
+  source: fires only on height advance, and a synchronized poll without
+  one reaches only the legs that follow the top, at every such poll (the
+  sync leg alone, asserted against the production registry); a shorter
+  synchronized poll replaces the accepted count, so the next taller
+  count fires every leg, and an unsynchronized shorter poll does not;
+  the sync
+  leg asks for a pass only while the ledger is off the top, and asks
+  again after a pass that declined; watchdog alarm on stall +
   clear on resume; leg order (retire before assemble) asserted via
   recording legs; leg isolation (a panicking leg parks, others fire).
 - Leg-4 slot: registered **and invoked** each tick (recording legs

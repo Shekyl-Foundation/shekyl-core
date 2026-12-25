@@ -279,7 +279,10 @@ enum Runner {
 struct PortState {
     /// Requests issued so far; the newest one's number.
     issued: u64,
-    /// The newest chain count the driver handed the leg.
+    /// The newest chain count the driver handed the leg. A later count
+    /// replaces an earlier one, a shorter one included: a synchronized
+    /// shrink is the chain's length, and a pass aimed at the old peak
+    /// would be waiting for blocks the chain no longer has.
     advanced_to: Option<ChainCount>,
     /// The highest tip a request is waiting for.
     wanted: Option<ChainCount>,
@@ -493,12 +496,13 @@ impl SyncPort {
         self.reports.send_modify(|r| r.stopped = true);
     }
 
-    /// The driver saw the chain advance to `count`.
+    /// The driver handed the leg `count` as the chain's length.
+    ///
+    /// The newest count replaces whatever was stored, shorter included.
+    /// A request waiting for its own tip is not lowered: [`Self::take_work`]
+    /// takes the higher of this count and the requests'.
     pub(crate) fn advance(&self, count: ChainCount) {
-        {
-            let mut state = self.lock();
-            state.advanced_to = Some(state.advanced_to.map_or(count, |a| a.max(count)));
-        }
+        self.lock().advanced_to = Some(count);
         self.wake.notify_one();
     }
 
