@@ -102,11 +102,24 @@ pub(super) struct NodeLayer {
     /// The instance as its last report found it. Under `off` or an
     /// operator's Tor no report comes, and no Tor runs.
     tor: RunState,
+    /// Where this build's Tor comes from: the fixes name its remedy
+    /// (TB-14). The build's own in production; a test may fix it, so a
+    /// pinned trace is the same on every target.
+    disposition: TorDisposition<'static>,
 }
 
 impl NodeLayer {
-    /// Start under `connectors` at `now`.
+    /// Start under `connectors` at `now`, with this build's disposition.
     pub(super) fn start(connectors: Connectors, now: u64) -> Self {
+        Self::start_with(connectors, CURRENT_DISPOSITION, now)
+    }
+
+    /// Start under `connectors` at `now`, offering the fixes of `disposition`.
+    pub(super) fn start_with(
+        connectors: Connectors,
+        disposition: TorDisposition<'static>,
+        now: u64,
+    ) -> Self {
         Self {
             connectors,
             origin: OriginVerdict::Absent,
@@ -114,6 +127,7 @@ impl NodeLayer {
             dials: dials::Dials::new(now),
             latest: None,
             tor: RunState::default(),
+            disposition,
         }
     }
 
@@ -210,7 +224,7 @@ impl NodeLayer {
                 },
             }),
             tor: tor.map(|tor| ManagedTor {
-                fix: fixes(&tor, &CURRENT_DISPOSITION, self.connectors.clearnet_on),
+                fix: fixes(&tor, &self.disposition, self.connectors.clearnet_on),
                 ..tor
             }),
         }
