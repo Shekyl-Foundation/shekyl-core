@@ -148,6 +148,19 @@ pub fn account_claim_public_keys(
     claim_public_keys_from_ikm(master_seed, network)
 }
 
+// The secret halves of both claim keys are generated and dropped inside
+// `claim_public_keys_from_ikm`; only the public halves leave it. Both crates'
+// private key types wipe themselves on drop (fips204 0.5.2 `types.rs:84`,
+// whose polynomial fields `R` and `T` wipe too, `types.rs:110,117`; fips205
+// 0.5.0 `lib.rs:147` over `SlhPrivateKey`, `types.rs:108`). This bound
+// makes a version that drops the derive fail to build here, rather than
+// leave the halves in freed memory.
+const _: fn() = || {
+    fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    wiped_on_drop::<ml_dsa_65::PrivateKey>();
+    wiped_on_drop::<fips205::slh_dsa_sha2_192s::PrivateKey>();
+};
+
 /// The one derivation, over any input keying material: the account's
 /// master seed, or a multisig member's claim seed (§12.8).
 fn claim_public_keys_from_ikm(
@@ -161,8 +174,8 @@ fn claim_public_keys_from_ikm(
         .map_err(|_| {
             CryptoError::KeyGenerationFailed("HKDF expand for the ML-DSA claim key".into())
         })?;
-    // fips204 0.5.2's private key is ZeroizeOnDrop (`types.rs:84`), so
-    // `_ml_sk` is wiped when this function returns.
+    // `_ml_sk` and `_slh_sk` wipe themselves when this function returns
+    // (the bound above `claim_public_keys_from_ikm`).
     let (ml_pk, _ml_sk) = ml_dsa_65::KG::keygen_from_seed(&xi);
 
     let mut slh_seed = Zeroizing::new([0u8; MSG_SIGN_IDENTITY_SEED_LEN]);
