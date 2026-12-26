@@ -713,48 +713,57 @@ async fn a_cancelled_scan_recovers_nothing() {
 }
 
 // A block the scanner refuses is answered to the asker as a refusal and
-// does not stop the owner: the reply is a `Result` and the scan is asked,
-// never told, so kameo never routes the refusal to `on_panic`.
+// does not stop the owner: the reply is a `Result` and each step is
+// asked, never told, so kameo never routes the refusal to `on_panic`. Two
+// refusals: a block whose hashes do not match its transactions, refused
+// before any step is asked, and one whose first step, its coinbase, the
+// owner refuses (its outputs have no encrypted labels).
 #[tokio::test]
 async fn a_refused_block_does_not_stop_the_key_owner() {
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
-    let mut block = block_paying(&make_blob(TEST_SEED), 1);
-    // One hash more than the block carries transactions: the scanner
-    // refuses the block as malformed.
-    block
+    let mut unmatched = block_paying(&make_blob(TEST_SEED), 1);
+    unmatched
         .block
         .transaction_hashes
         .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
-    let refused = handle
-        .scan_block(block, tokio_util::sync::CancellationToken::new())
-        .await
-        .expect("the owner is running");
-    assert!(refused.is_err(), "the scanner refuses the block");
-    assert!(
-        handle.actor.is_alive(),
-        "a refused block does not stop the owner"
-    );
-    assert!(handle
-        .output_handles(one_batch(&positions(1)))
-        .await
-        .is_ok());
+    let mut unlabelled = block_paying(&make_blob(TEST_SEED), 1);
+    match &mut unlabelled.block.miner_transaction.ct {
+        shekyl_wire::Ct::Null(base) | shekyl_wire::Ct::Fcmp { base, .. } => base.enc_labels.clear(),
+    }
+    for (name, block) in [("unmatched", unmatched), ("unlabelled", unlabelled)] {
+        let refused = handle
+            .scan_block(block, tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("the owner is running");
+        assert!(refused.is_err(), "{name}: the scanner refuses the block");
+        assert!(
+            handle.actor.is_alive(),
+            "{name}: a refused block does not stop the owner"
+        );
+        assert!(handle
+            .output_handles(one_batch(&positions(1)))
+            .await
+            .is_ok());
+    }
 }
 
 // A worker whose refresh is cancelled drops its ask while the owner
-// scans: the owner's reply then goes to nobody, which kameo discards
-// (`ReplySender::send` ignores a closed channel), and the owner keeps
-// answering. The owner is held while the ask is polled once (which sends
-// it into the owner's mailbox) and dropped, so the drop always comes
+// scans: the owner's reply, here a refusal, then goes to nobody, which
+// kameo discards (`ReplySender::send` ignores a closed channel), and the
+// owner keeps answering. The block's first step, its coinbase, is the
+// refused one: its outputs have no encrypted labels. The owner is held
+// while the ask is polled once (which sends it into the owner's mailbox)
+// and dropped, so the drop always comes
 // before the reply: a timer could not order them, because the owner
 // answers from a thread of its own.
 #[tokio::test]
 async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
     let mut block = block_paying(&make_blob(TEST_SEED), 1);
-    block
-        .block
-        .transaction_hashes
-        .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
+    match &mut block.block.miner_transaction.ct {
+        shekyl_wire::Ct::Null(base) | shekyl_wire::Ct::Fcmp { base, .. } => base.enc_labels.clear(),
+    }
+    let refused = block.clone();
     let (release, held) = tokio::sync::oneshot::channel();
     handle
         .actor
@@ -780,6 +789,14 @@ async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
         handle.actor.is_alive(),
         "a dropped ask does not stop the owner"
     );
+    // The control: asked and awaited, the same block's first step is
+    // refused.
+    assert!(matches!(
+        handle
+            .scan_block(refused, tokio_util::sync::CancellationToken::new())
+            .await,
+        Ok(Err(_))
+    ));
 }
 
 // The owner's stop wipes the scanner's copies of the keys with the keys
