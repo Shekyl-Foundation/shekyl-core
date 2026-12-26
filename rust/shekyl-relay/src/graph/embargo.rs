@@ -75,7 +75,7 @@
 //! ([`Relay::commit_stem`]), which is when the stem has been handed over
 //! and the watch for a successor that swallows it begins. A session lost
 //! before the last window never took the stem, and it goes back to
-//! waiting ([`Relay::lane_lost`]). The lane's longest run bounds the time
+//! waiting ([`Relay::stem_lost`]). The lane's longest run bounds the time
 //! in flight.
 //!
 //! **Nothing here reads whose transaction waits**, for the reason above.
@@ -267,8 +267,9 @@ pub(super) struct Held {
     /// When this node first held the transaction. A re-stem does not move
     /// it: the publication budget is one span, not one per fire.
     pub(super) armed_at: Millis,
-    /// The successor whose lane is sending its notice now. From the
-    /// notice's first window to its last the transaction is committed to
+    /// The successor whose session holds its notice now: a lane's from
+    /// its first window, a plain notice's from its hand-over, each until
+    /// the session's verdict. In that time the transaction is committed to
     /// that session: no fire acts on it and it is not queued again.
     pub(super) in_flight: Option<ConnectionId>,
 }
@@ -301,6 +302,12 @@ pub(super) struct Embargoes {
     /// window of blocks at the block weight limit, 400 MB at the largest
     /// block weight there is, on the floor device as on any other.
     pub(super) lanes: HashMap<ConnectionId, LaneQueue>,
+    /// The plain stems handed to a session that this node held no row
+    /// for (a first dispatch), by the successor holding each, until the
+    /// session's verdict. A stem that has a row is marked on it
+    /// ([`Held::in_flight`]). At most the stem places of the sessions this
+    /// node holds: two a session.
+    pub(super) out: HashMap<TxId, ConnectionId>,
 }
 
 impl Embargoes {
@@ -388,13 +395,14 @@ impl Relay {
     /// [`Self::record_stem`] is the same record for a batch. Every sender
     /// sends one [`StemWork`] at a time, and this is its record.
     ///
-    /// For a notice a lane carried this is the moment its last window was
-    /// accepted: the notice is no longer in flight, and its embargo is
-    /// drawn now, when the stem has been handed over. A successor whose
+    /// `now` is the instant the session cut the notice's last cell, which
+    /// its verdict carries (`SESSION_OWNER_ROUND.md`, `LO-5`): the notice
+    /// is no longer in flight, and its embargo is drawn from then. A successor whose
     /// connector cannot be read by then still gets a draw, from the
     /// longest declared transit, so a held stem is never left without a
     /// timer.
     pub fn commit_stem<R: RelayRng + ?Sized>(&mut self, stem: &StemWork, now: Millis, rng: &mut R) {
+        self.embargoes.out.remove(&stem.tx);
         let carried = self
             .embargoes
             .held
@@ -416,30 +424,49 @@ impl Relay {
         }
     }
 
-    /// The lane that carried `stem` dropped it with its session before
-    /// its last window: it was never delivered, and it goes back to
-    /// waiting ([`Self::wait_stem`]) under the timer it had, or under a
-    /// new one when that came round while the notice was going out.
+    /// The session `stem` was handed to says it was not sent: given up,
+    /// not taken, or its session ended first. It was never delivered, and
+    /// it goes back to waiting ([`Self::wait_stem`]) under the timer it
+    /// had, or under a new one when that came round while the notice was
+    /// out. Every stem a session held and did not send comes here.
     #[must_use = "a full queue's newcomer is re-stemmed or published by the returned work"]
-    pub fn lane_lost<R: RelayRng + ?Sized>(
+    pub fn stem_lost<R: RelayRng + ?Sized>(
         &mut self,
         stem: &StemWork,
         now: Millis,
         rng: &mut R,
     ) -> EmbargoWork {
+        self.embargoes.out.remove(&stem.tx);
         if let Some(held) = self.embargoes.held.get_mut(&stem.tx) {
             held.in_flight = None;
         }
         self.wait_stem(stem, now, rng)
     }
 
-    /// Whether a lane is sending `tx`'s notice now.
+    /// `stem` was handed to its successor's session as one plain notice.
+    /// From here to the session's verdict it is committed to that session,
+    /// as a lane's stem is from its first window ([`Self::lane_took`]): a
+    /// fire that comes in that time does nothing, and a second offer of it
+    /// is not queued. The wait ends at [`Self::commit_stem`] or
+    /// [`Self::stem_lost`].
+    pub fn stem_out(&mut self, stem: &StemWork) {
+        match self.embargoes.held.get_mut(&stem.tx) {
+            Some(held) => held.in_flight = Some(stem.peer),
+            None => {
+                self.embargoes.out.insert(stem.tx, stem.peer);
+            }
+        }
+    }
+
+    /// Whether a session holds `tx`'s notice now, on a lane or plain.
     #[must_use]
     pub fn in_flight(&self, tx: &TxId) -> bool {
-        self.embargoes
-            .held
-            .get(tx)
-            .is_some_and(|held| held.in_flight.is_some())
+        self.embargoes.out.contains_key(tx)
+            || self
+                .embargoes
+                .held
+                .get(tx)
+                .is_some_and(|held| held.in_flight.is_some())
     }
 
     /// `stem` was not sent: it waits for its successor, under an embargo.
@@ -474,7 +501,7 @@ impl Relay {
         let mut work = EmbargoWork::default();
         if self.in_flight(&stem.tx) {
             // Committed to the session its notice is on. It comes back
-            // here only through `lane_lost`.
+            // here only through `stem_lost`.
             return work;
         }
         let earlier = self.hold_stem(stem.tx, &stem.blob, stem.source, stem.peer, now);
@@ -686,7 +713,7 @@ impl Relay {
     /// again. Its observation stays until then, so a copy seen arriving
     /// from elsewhere still disarms it. The wait ends at
     /// [`Self::commit_stem`], which draws its embargo, or at
-    /// [`Self::lane_lost`]. The lane's longest run bounds the time
+    /// [`Self::stem_lost`]. The lane's longest run bounds the time
     /// between.
     pub fn lane_took(&mut self, peer: ConnectionId, tx: &TxId) {
         if let Some(queue) = self.embargoes.lanes.get_mut(&peer) {
@@ -934,6 +961,7 @@ impl Relay {
 
     /// The pool dropped `tx` (mined, evicted, removed): the zone forgets it.
     pub fn release(&mut self, tx: &TxId) {
+        self.embargoes.out.remove(tx);
         self.embargoes.held.remove(tx);
         self.embargoes.unsent.remove(tx);
         self.embargoes.leave_lane(tx);

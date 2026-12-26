@@ -180,9 +180,9 @@ impl Unsent {
 
     /// The lane sending the subject to `peer` lost its session at `now`,
     /// before the notice's last window.
-    fn lane_lost(&mut self, peer: ConnectionId, now: Millis) {
+    fn stem_lost(&mut self, peer: ConnectionId, now: Millis) {
         let stem = stem_of(&self.subject, peer, self.source);
-        let work = self.z.lane_lost(&stem, now, &mut self.draw);
+        let work = self.z.stem_lost(&stem, now, &mut self.draw);
         self.act(&work, now, Some(peer));
     }
 
@@ -245,7 +245,7 @@ fn on_a_stalled_successor(own: bool) -> Vec<Step> {
     let took = run.lane_drains(lane);
     run.trace.push(Step::LaneTook(tags(&took)));
     let fired = run.fire();
-    run.lane_lost(lane, fired + 1_000);
+    run.stem_lost(lane, fired + 1_000);
     run.fire();
     run.trace
 }

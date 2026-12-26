@@ -554,7 +554,13 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                     Ok(()) => {}
                     Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
                     Err((untaken, place)) => {
-                        tracing::debug!(id = ?self.id, ?command, ?untaken, "a notice over its cap was not taken");
+                        // A stem's line does not name its session: that is
+                        // the stem's successor (`RPC_CHANNEL.md` §6.4).
+                        if stem.is_some() {
+                            tracing::debug!(?untaken, "a stem over its cap was not taken");
+                        } else {
+                            tracing::debug!(id = ?self.id, ?command, ?untaken, "a notice over its cap was not taken");
+                        }
                         self.not_taken(command, place, stem);
                     }
                 }
@@ -569,7 +575,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                     Ok(()) => {}
                     Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
                     Err((untaken, [first, second])) => {
-                        tracing::debug!(id = ?self.id, ?untaken, "a carried stem over its cap was not taken");
+                        // The line does not name the session, the stem's
+                        // successor (`RPC_CHANNEL.md` §6.4).
+                        tracing::debug!(?untaken, "a carried stem over its cap was not taken");
                         self.verdict(key, StemVerdict::NotSent, first, Some(second));
                     }
                 }

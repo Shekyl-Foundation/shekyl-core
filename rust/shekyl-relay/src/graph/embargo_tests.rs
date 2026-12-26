@@ -1077,3 +1077,38 @@ pub(super) fn stem_of(
         source,
     }
 }
+
+/// A plain stem handed to its successor's session is in flight until the
+/// session's verdict (`SESSION_OWNER_ROUND.md`, `LO-5`), as a lane's is:
+/// a second offer of it meanwhile is not held. "Not sent" ends the flight
+/// and holds it under its embargo; "finished" ends it and records it.
+///
+/// Red edit: in `Relay::stem_out`, mark nothing for a stem with no row.
+/// The second offer is held.
+#[test]
+fn a_plain_stem_is_in_flight_until_its_verdict() {
+    let mut rng = SplitMix64::new(7);
+    let mut z = stem_zone(&[1, 2], &mut rng);
+    let (tx, blob) = tx(9);
+    let stem = StemWork {
+        peer: id(1),
+        tx,
+        blob,
+        source: None,
+    };
+    z.stem_out(&stem);
+    assert!(z.in_flight(&tx));
+    let work = z.wait_stem(&stem, 10, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    assert_eq!(z.relay_state_len(), 0, "a second offer is not held");
+
+    let work = z.stem_lost(&stem, 20, &mut rng);
+    assert!(work.stems.is_empty() && work.published.is_empty());
+    assert!(!z.in_flight(&tx));
+    assert_eq!(z.relay_state_len(), 1, "not sent: it waits, held");
+
+    z.stem_out(&stem);
+    assert!(z.in_flight(&tx), "out again, on its row");
+    z.commit_stem(&stem, 30, &mut rng);
+    assert!(!z.in_flight(&tx), "finished: no longer in flight");
+}
