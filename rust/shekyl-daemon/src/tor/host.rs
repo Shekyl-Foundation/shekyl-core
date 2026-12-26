@@ -278,7 +278,9 @@ mod tests {
             let mut beside = NodeBeside::new(inbox.poster(), network.clone(), 14_021, forward);
             let identity = DaemonTorControl::mint_identity().expect("an onion key");
             let onion = identity.service_id().clone();
-            let log = crate::logged(|| beside.published(RouteMark::new(1), &onion));
+            let log = shekyl_test_log::logged(tracing::Level::TRACE, || {
+                beside.published(RouteMark::new(1), &onion)
+            });
             let line = format!(
                 "INFO global: Tor is up: overlay inbound is published at {}.onion:14021, forwarded from 127.0.0.1:35287",
                 onion.as_str()

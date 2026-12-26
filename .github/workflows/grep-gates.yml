@@ -537,6 +537,15 @@ jobs:
             python3 scripts/ci/check_no_first_party_c.py --selftest
           run_one "No first-party C or C++ tracked, and no build script compiling any" \
             python3 scripts/ci/check_no_first_party_c.py --tree
+          # A test that reads the log scopes its subscriber through
+          # shekyl-test-log. set_default, with_default and a hand rebuild of
+          # the callsite cache are the race the crate closes. Selftest first
+          # (rule 47): a detector that cannot see its own call passes on an
+          # empty tree.
+          run_one "Test log: subscribers are scoped through shekyl-test-log (selftest)" \
+            python3 scripts/ci/check_test_log_scope.py --selftest
+          run_one "Test log: subscribers are scoped through shekyl-test-log" \
+            python3 scripts/ci/check_test_log_scope.py
           # depends refuses an Android host at parse time: Shekyl ships
           # nothing on Android. Make only, no build.
           run_one "depends refuses an Android triple" \

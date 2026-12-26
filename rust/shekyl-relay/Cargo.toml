@@ -51,6 +51,8 @@ shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 tracing = "0.1"
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 # The origin-budget pin reads `RecoveryBudget::for_cap`'s cycle count.
 # The feature stays off the production dependency: dependents do not
 # build the conformance instruments.
