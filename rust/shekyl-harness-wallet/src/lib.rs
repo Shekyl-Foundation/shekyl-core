@@ -71,7 +71,7 @@ use curve25519_dalek::scalar::Scalar;
 use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_crypto_pq::account::{account_from_seed, ml_kem_keypair_from_d_z, Network, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::ArchivalPKeys;
+use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, ML_KEM_768_DK_LEN};
 use zeroize::Zeroizing;
 
@@ -122,6 +122,17 @@ impl Recipient {
             spend_public: *keys.spend_pk.as_canonical_bytes(),
             x25519_pk: keys.x25519_pk,
             ml_kem_ek: keys.ml_kem_ek.to_vec(),
+        }
+    }
+
+    /// A slot's exit keys — where its release pays the bond back
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    #[must_use]
+    pub fn exit(exit: &ExitDestination) -> Self {
+        Self {
+            spend_public: *exit.spend_pk().as_canonical_bytes(),
+            x25519_pk: *exit.x25519_pk(),
+            ml_kem_ek: exit.ml_kem_ek().to_vec(),
         }
     }
 }

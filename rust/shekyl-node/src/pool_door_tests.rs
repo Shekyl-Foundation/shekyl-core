@@ -88,6 +88,7 @@ fn input_heap(input: &Input) -> usize {
                         bond_spend_pk,
                         receipt_sign_pk: _,
                         endpoint: _,
+                        exit_outputs: _,
                     } => vec_heap(bond_spend_pk) + RECEIPT_SIGN_PK_LEN,
                     BondPostKind::Other(_) => 0,
                 }

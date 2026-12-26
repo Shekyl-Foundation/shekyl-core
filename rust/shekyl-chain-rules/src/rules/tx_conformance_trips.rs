@@ -163,6 +163,7 @@ fn join_market_kind(bond_spend_pk_len: usize) -> BondPostKind {
             [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
         ),
         endpoint: [0xE0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
     }
 }
 

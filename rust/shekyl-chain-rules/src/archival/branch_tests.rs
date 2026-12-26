@@ -34,6 +34,7 @@ fn join(holdings: WireHoldings) -> Input {
             bond_spend_pk: Vec::new(),
             receipt_sign_pk: ReceiptSignPk::from_bytes([0; RECEIPT_SIGN_PK_LEN]),
             endpoint: [0; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         },
         holdings,
     )

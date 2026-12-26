@@ -60,6 +60,7 @@ pub(super) fn record() -> BondRecord {
             [0x44; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
         ),
         endpoint: [0x33; 32],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         join_settlement_epoch: epoch(3),
         bonded_total: AtomicUnits::from_raw(5_000_000_000),
         holdings: Holdings::CompleteTree,

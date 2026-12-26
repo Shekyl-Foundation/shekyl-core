@@ -12,7 +12,9 @@
 //! holdings — lives with the ingest's archival driver; what the spender
 //! needs is only the input, the term, and the signer, which is this type.
 
+use shekyl_crypto_pq::archival_p::ReleaseTxKeySeed;
 use shekyl_crypto_pq::signature::{HybridSecretKey, SCHEME_DOMAIN_PQC_AUTH_TX};
+use shekyl_harness_wallet::Recipient;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::SigningPayloadHash;
 use shekyl_wire::Input;
@@ -40,6 +42,19 @@ pub struct PostedBond<'a> {
     /// Where the slot signature's ML-DSA randomness comes from: the OS, or
     /// the persona's signing seed (`seeded-rng`).
     draw: MlDsaDraw,
+    /// A release's outputs: built under the slot's release key, both to its
+    /// exit keys, so they are the outputs the join registered (CEN-J38).
+    /// `None` on every other post.
+    pub(crate) release_outputs: Option<ReleaseOutputs<'a>>,
+}
+
+/// What a release's two outputs are built under and paid to
+/// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+pub(crate) struct ReleaseOutputs<'a> {
+    /// The slot's release transaction key seed.
+    pub(crate) seed: &'a ReleaseTxKeySeed,
+    /// The slot's exit keys.
+    pub(crate) exit: Recipient,
 }
 
 impl<'a> PostedBond<'a> {
@@ -62,7 +77,15 @@ impl<'a> PostedBond<'a> {
             slot_pk,
             slot_sk,
             draw: MlDsaDraw::default(),
+            release_outputs: None,
         }
+    }
+
+    /// This post is a release whose outputs are built under `seed`'s key and
+    /// paid to `exit`, the slot's exit keys.
+    pub(crate) fn paying_exit(mut self, seed: &'a ReleaseTxKeySeed, exit: Recipient) -> Self {
+        self.release_outputs = Some(ReleaseOutputs { seed, exit });
+        self
     }
 
     /// This post's slot signs with `draw`'s randomness (the persona's).

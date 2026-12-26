@@ -383,7 +383,7 @@ async fn identity_locks(forge: &mut Forge) {
                 } else {
                     shard_set(shards.clone())
                 };
-                let join = persona.join(holdings, ENDPOINT);
+                let join = persona.join(holdings, ENDPOINT, &regtest);
                 let owner = Owner::persona(persona.keys());
                 let spender = spender_owning_before(regtest, below, *paid_at, &[*output_key])
                     .anchored_as_a_wallet();

@@ -61,11 +61,14 @@ fn build_gate4_document() -> Value {
     let join_vin = ArchivalBondPostVin::join_market(
         hybrid_pk_bytes,
         p_id,
-        bond_spend_pk.clone(),
-        shekyl_archival_retention::ReceiptSignPk::from_bytes(
-            [0x5C; shekyl_archival_retention::RECEIPT_SIGN_PK_LEN],
-        ),
-        [0x0Eu8; ENDPOINT_BYTES],
+        shekyl_archival_retention::bond_wire::JoinMarketTerms {
+            bond_spend_pk: bond_spend_pk.clone(),
+            receipt_sign_pk: shekyl_archival_retention::ReceiptSignPk::from_bytes(
+                [0x5C; shekyl_archival_retention::RECEIPT_SIGN_PK_LEN],
+            ),
+            endpoint: [0x0Eu8; ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+        },
         HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::new(vec![JOIN_SHARD]).unwrap(),

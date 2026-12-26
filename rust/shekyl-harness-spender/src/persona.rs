@@ -39,11 +39,18 @@ use shekyl_archival_retention::{
     ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_release_tx_key_seed, ArchivalPKeys,
+    ExitDestination, ReleaseTxKeySeed,
+};
+use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX;
+use shekyl_crypto_pq::TxKey;
+use shekyl_harness_wallet::Recipient;
+use shekyl_network::NetworkId;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::archival::{BondRecord, Holdings, ReceiptSignPk};
-use shekyl_types::{PCanonicalId, SigningPayloadHash};
+use shekyl_types::{ExitOutputsHash, PCanonicalId, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::BondPost;
 use shekyl_wire::Input;
@@ -59,6 +66,11 @@ const MASTER: [u8; MASTER_SEED_BYTES] = [0x51; MASTER_SEED_BYTES];
 /// An archival persona: the keys a wallet derives for slot `p_slot`.
 pub struct Persona {
     keys: ArchivalPKeys,
+    /// The slot's exit keys' public half: where its release pays.
+    exit: ExitDestination,
+    /// The slot's release transaction key seed: what its release is built
+    /// under (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    release_seed: ReleaseTxKeySeed,
     /// Where this persona's signatures draw ML-DSA's randomness: the OS, or
     /// a signing seed (`Self::with_signing_seed`, `seeded-rng`).
     draw: MlDsaDraw,
@@ -95,8 +107,13 @@ impl Persona {
     pub fn from_master(master: &[u8; MASTER_SEED_BYTES], network: Network, p_slot: u32) -> Self {
         let keys = derive_archival_p_keys(master, network, p_slot)
             .expect("a master seed derives a persona");
+        let exit = derive_exit_keys(master, network, p_slot)
+            .expect("a master seed derives the slot's exit keys")
+            .destination();
         Self {
             keys,
+            exit,
+            release_seed: derive_release_tx_key_seed(master, network, p_slot),
             draw: MlDsaDraw::default(),
         }
     }
@@ -178,14 +195,38 @@ impl Persona {
         )
     }
 
-    /// A JoinMarket over `holdings` at `endpoint`, through the production
-    /// constructor: the total is the floor of the holdings, the credit is
-    /// the total, the slot is the identity key's. The post (wire `post_kind`
-    /// 5) commits [`Self::receipt_key`], as a wallet's does.
+    /// The hash of this slot's release's two outputs on the chain whose id
+    /// is `network`: the exit keys paid under the release key, built ahead
+    /// as a wallet builds them (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). What
+    /// [`Self::join`] registers and [`Self::release`] pays.
     #[must_use]
-    pub fn join(&self, holdings: HoldingsDescriptor, endpoint: [u8; 32]) -> PostedBond<'_> {
-        let built = build_join_market_vin(self.keys.bond_post_keys(), holdings, endpoint)
-            .expect("the production constructor builds the join");
+    pub fn exit_outputs(&self, network: &NetworkId) -> ExitOutputsHash {
+        let outputs =
+            release_outputs_ahead(&TxKey::from_release_seed(&self.release_seed), &self.exit)
+                .expect("the slot's release outputs build ahead");
+        exit_outputs_hash(network, &outputs)
+    }
+
+    /// A JoinMarket over `holdings` at `endpoint` on the chain whose id is
+    /// `network`, through the production constructor: the total is the
+    /// floor of the holdings, the credit is the total, the slot is the
+    /// identity key's. The post (wire `post_kind` 5) commits
+    /// [`Self::receipt_key`] and registers [`Self::exit_outputs`], as a
+    /// wallet's does.
+    #[must_use]
+    pub fn join(
+        &self,
+        holdings: HoldingsDescriptor,
+        endpoint: [u8; 32],
+        network: &NetworkId,
+    ) -> PostedBond<'_> {
+        let built = build_join_market_vin(
+            self.keys.bond_post_keys(),
+            holdings,
+            endpoint,
+            self.exit_outputs(network),
+        )
+        .expect("the production constructor builds the join");
         PostedBond::signed_by(
             bond_post_input(built.vin()),
             None,
@@ -198,7 +239,9 @@ impl Persona {
 
     /// A Release of `record_bonded_total`, through the production
     /// constructor: the debit is the whole balance, the slot is
-    /// `bond_spend_pk`'s and `bond_spend_sk` signs it.
+    /// `bond_spend_pk`'s and `bond_spend_sk` signs it. The spend it rides
+    /// is built under the slot's release key and pays both outputs to the
+    /// slot's exit keys: the outputs [`Self::join`] registered.
     #[must_use]
     pub fn release(&self, record_bonded_total: u64) -> PostedBond<'_> {
         let built = build_release_vin(self.keys.bond_post_keys(), record_bonded_total)
@@ -211,6 +254,7 @@ impl Persona {
             &self.keys.bond_spend_sk,
         )
         .drawing(&self.draw)
+        .paying_exit(&self.release_seed, Recipient::exit(&self.exit))
     }
 
     /// The Reinstate vin for `record` — the shape
@@ -299,11 +343,22 @@ impl Persona {
 
     /// A JoinMarket `BondPost` with the production constructor's fields,
     /// for [`Self::post_by_hand`] to mutate: what a join *would* carry for
-    /// `holdings`, before the caller changes one thing.
+    /// `holdings` on the chain whose id is `network`, before the caller
+    /// changes one thing.
     #[must_use]
-    pub fn join_post(&self, holdings: HoldingsDescriptor, endpoint: [u8; 32]) -> BondPost {
-        let built = build_join_market_vin(self.keys.bond_post_keys(), holdings, endpoint)
-            .expect("the production constructor builds the join");
+    pub fn join_post(
+        &self,
+        holdings: HoldingsDescriptor,
+        endpoint: [u8; 32],
+        network: &NetworkId,
+    ) -> BondPost {
+        let built = build_join_market_vin(
+            self.keys.bond_post_keys(),
+            holdings,
+            endpoint,
+            self.exit_outputs(network),
+        )
+        .expect("the production constructor builds the join");
         let Input::BondPost(post) = bond_post_input(built.vin()) else {
             unreachable!("a vin maps to a bond post");
         };
@@ -349,7 +404,7 @@ mod tests {
             let persona = Persona::on(Network::Regtest, 1).with_signing_seed(&seed);
             let identity = persona.identity_signature(&payload);
             let identity_pk = persona.identity();
-            let post = persona.join(complete_tree(), [0x44; 32]);
+            let post = persona.join(complete_tree(), [0x44; 32], &network);
             let slot = post.sign_slot(&payload);
             (identity, identity_pk, slot, post.slot_pk)
         };

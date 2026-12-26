@@ -365,7 +365,7 @@ impl Grown {
     pub(in super::super) fn join(&mut self, slot: u32) -> Transaction {
         let coinbase = self.next_coinbase();
         let persona = self.identity.persona(slot);
-        let bond = persona.join(complete_tree(), JOIN_ENDPOINT);
+        let bond = persona.join(complete_tree(), JOIN_ENDPOINT, self.spender.network());
         self.spend_posting(coinbase, 0, Some(&bond))
     }
 
@@ -378,6 +378,7 @@ impl Grown {
         let bond = persona.join(
             shekyl_harness_spender::shard_set(shards.to_vec()),
             JOIN_ENDPOINT,
+            self.spender.network(),
         );
         self.spend_posting(coinbase, 0, Some(&bond))
     }

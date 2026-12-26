@@ -334,7 +334,11 @@ async fn a_produced_bundle_is_admitted_and_connects() {
         BlockHeight::from_raw(FIRST_POST_COINBASE),
         admissible,
         FEE,
-        Some(&persona.join(shard_set(vec![shard.to_raw()]), ENDPOINT)),
+        Some(&persona.join(
+            shard_set(vec![shard.to_raw()]),
+            ENDPOINT,
+            &scenario.network_id(),
+        )),
     );
     let join = scenario
         .mine_listing(vec![joining])
@@ -549,7 +553,7 @@ async fn a_produced_support_bundle_is_admitted_and_connects() {
         BlockHeight::from_raw(FIRST_POST_COINBASE),
         tip_of(&chain).saturating_add(BlockCount::ONE),
         FEE,
-        Some(&tree.join(complete_tree(), ENDPOINT)),
+        Some(&tree.join(complete_tree(), ENDPOINT, &scenario.network_id())),
     );
     let join = scenario
         .mine_listing(vec![joining])

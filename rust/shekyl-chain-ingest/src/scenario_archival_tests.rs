@@ -158,11 +158,11 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
     );
     // A reinstate with no record. No wallet producer exists for one, so the
     // post is a join's fields under the Reinstate tag.
-    let mut reinstate = persona.join_post(shard_set(vec![7]), ENDPOINT);
+    let mut reinstate = persona.join_post(shard_set(vec![7]), ENDPOINT, spender.network());
     reinstate.kind = BondPostKind::Other(shekyl_archival_retention::BondPostKind::Reinstate as u8);
     let reinstate = riding(persona.post_by_hand(reinstate));
     // A kind no rule set names.
-    let mut unknown = persona.join_post(shard_set(vec![7]), ENDPOINT);
+    let mut unknown = persona.join_post(shard_set(vec![7]), ENDPOINT, spender.network());
     unknown.kind = BondPostKind::Other(9);
     let unknown = riding(persona.post_by_hand(unknown));
     // A compact join holding nothing: the wire carries an empty list,
@@ -171,13 +171,13 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
     // not listed here: the wire decoder refuses it before any rule reads
     // the block, so L7's duplicate arm is a belt behind the decoder — the
     // fixture's case, `archival_tests`, is its witness.)
-    let mut empty = persona.join_post(shard_set(vec![7]), ENDPOINT);
+    let mut empty = persona.join_post(shard_set(vec![7]), ENDPOINT, spender.network());
     empty.holdings = WireHoldings::ShardSetCompact(Vec::new());
     let empty = riding(persona.post_by_hand(empty));
     // The positive control: a complete tree. A compact join names a shard
     // that must be closed, final and priced (CEN-J15); this scenario closes
     // none, and the shard shape is not its subject.
-    let honest = riding(persona.join(complete_tree(), ENDPOINT));
+    let honest = riding(persona.join(complete_tree(), ENDPOINT, spender.network()));
 
     refused_at(
         scenario.mine_listing(vec![release]).await,
@@ -215,7 +215,7 @@ async fn posts_for_a_persona_with_no_record_are_refused_on_the_store() {
         BlockHeight::ZERO,
         connecting,
         FEE,
-        Some(&persona.join(complete_tree(), ENDPOINT)),
+        Some(&persona.join(complete_tree(), ENDPOINT, spender.network())),
     );
     refused_at(
         scenario.mine_listing(vec![corrupt_funding_proof]).await,
@@ -270,7 +270,7 @@ async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
     // Complete trees throughout: the subject is the order of the rows over
     // two posts, not the holding — a compact join would need a closed,
     // final, priced shard (CEN-J15), and this scenario closes none.
-    let join = persona.join(complete_tree(), ENDPOINT);
+    let join = persona.join(complete_tree(), ENDPOINT, spender.network());
     let release = persona.release(ARCHIVAL_TREE_BOND_ATOMIC);
     let listed: Vec<Transaction> = vec![
         spender.spend_coinbase_posting(
@@ -295,7 +295,7 @@ async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
     );
     // The refused block wrote nothing, so both joins read no record and
     // J14 passes each; G10 counts the second.
-    let again = persona.join(complete_tree(), ENDPOINT);
+    let again = persona.join(complete_tree(), ENDPOINT, spender.network());
     let joins: Vec<Transaction> = vec![
         spender.spend_coinbase_posting(
             scenario.wallet(),
@@ -319,11 +319,12 @@ async fn two_posts_for_one_persona_in_one_block_are_j16s_then_g10s() {
 /// The persona's JoinMarket post from the production constructor, with its
 /// receipt key replaced by `receipt_sign_pk`, signed by the identity key
 /// over the post as it then stands.
-fn join_committing(
-    persona: &Persona,
+fn join_committing<'p>(
+    persona: &'p Persona,
     receipt_sign_pk: shekyl_types::archival::ReceiptSignPk,
-) -> shekyl_harness_spender::PostedBond<'_> {
-    let mut post = persona.join_post(complete_tree(), ENDPOINT);
+    network: &shekyl_network::NetworkId,
+) -> shekyl_harness_spender::PostedBond<'p> {
+    let mut post = persona.join_post(complete_tree(), ENDPOINT, network);
     match &mut post.kind {
         BondPostKind::JoinMarket {
             receipt_sign_pk: slot,
@@ -387,7 +388,7 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
         bytes[44] ^= 0xff;
         shekyl_types::archival::ReceiptSignPk::from_bytes(bytes)
     };
-    let refused = join_committing(&first, not_a_key);
+    let refused = join_committing(&first, not_a_key, spender.network());
     refused_at(
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
@@ -414,8 +415,8 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
 
     // The refused block wrote nothing: the honest joins land at the same
     // height, on the same coinbases.
-    let join_first = first.join(complete_tree(), ENDPOINT);
-    let join_second = second.join(complete_tree(), ENDPOINT);
+    let join_first = first.join(complete_tree(), ENDPOINT, spender.network());
+    let join_second = second.join(complete_tree(), ENDPOINT, spender.network());
     let block = scenario
         .mine_listing(vec![
             spender.spend_coinbase_posting(
@@ -575,7 +576,7 @@ async fn a_released_persona_posts_nothing_more_and_the_next_slot_joins() {
     let next_slot = Persona::at(8);
     assert_ne!(persona.id(), next_slot.id());
 
-    let join = persona.join(complete_tree(), ENDPOINT);
+    let join = persona.join(complete_tree(), ENDPOINT, spender.network());
     let block = scenario
         .mine_listing(vec![spender.spend_coinbase_posting(
             scenario.wallet(),
@@ -609,7 +610,7 @@ async fn a_released_persona_posts_nothing_more_and_the_next_slot_joins() {
     // alone at the next height. A refused block leaves the chain where it
     // was, so they share that height and its coinbases.
     let after = releasing + BlockCount::ONE;
-    let again = persona.join(complete_tree(), ENDPOINT);
+    let again = persona.join(complete_tree(), ENDPOINT, spender.network());
     refused_at(
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
@@ -659,7 +660,7 @@ async fn a_released_persona_posts_nothing_more_and_the_next_slot_joins() {
 
     // Re-entry is the next slot's persona, on the same chain and the same
     // coinbase the refused posts rode.
-    let join_next = next_slot.join(complete_tree(), ENDPOINT);
+    let join_next = next_slot.join(complete_tree(), ENDPOINT, spender.network());
     let block = scenario
         .mine_listing(vec![spender.spend_coinbase_posting(
             scenario.wallet(),

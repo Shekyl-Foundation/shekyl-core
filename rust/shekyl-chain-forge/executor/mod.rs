@@ -1290,6 +1290,7 @@ impl Forge {
         let persona =
             Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot)
                 .with_signing_seed(&self.seeds.persona_signing(slot));
+        let network = self.scenario().network_id();
         let pair = self
             .persona_post(
                 slot,
@@ -1303,7 +1304,7 @@ impl Forge {
                     slot,
                     shards,
                 },
-                |persona| persona.join(holdings.clone(), ENDPOINT),
+                |persona| persona.join(holdings.clone(), ENDPOINT, &network),
             )
             .await?;
         self.funded.remove(&slot);

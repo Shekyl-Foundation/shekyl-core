@@ -5,8 +5,11 @@ design round for [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which
 Rick gave the DRS lane on 2026-12-23. STS-Q12 rules *what* this does;
 this document says *how*. Rick ruled REO-Q1, REO-Q2 and REO-Q3 on
 2026-12-24 (§5), and that a persona id joins once (REO-D6). No question
-is open. The registered hash is not built; the join-once rule's test on
-the store is.
+is open. The consensus half is built: the JoinMarket carries the hash
+(REO-D1), the bond record keeps it (REO-D2, schema 38), and CEN-J38
+refuses a release that does not pay it (REO-D3). The wallet half (REO-D4)
+and the forged chains (REO-D5) are not built yet. The join-once rule's
+test on the store is built.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs`, `archival_p` and `output` modules
@@ -87,6 +90,22 @@ outputs are the registered ones. The harness, the rules fixture and the
 forge do the same. A transaction key is a 32-byte seed (`OKC-Q2`), and
 `TxKey::from_release_seed` takes the slot's
 `shekyl-archival-p-release-tx-seed-v1` output as that seed.
+
+In the wallet each of these has one owner (RULED 2026-12-26, Rick):
+
+1. The KeyActor derives the exit keys, the release's transaction seed
+   and the hash. The exit spend and view secrets never leave it.
+2. The StakeEngine receives the exit destination's public half (the exit
+   keys' claim anchor included), the release seed and the hash once,
+   with the persona, and owns them with that persona. It is the set
+   STAKING_SERVICE.md §7 hands the service.
+3. The join and release handlers read them from the StakeEngine's own
+   state. `AssembleBond` and `AssembleRelease` do not carry them, and the
+   orchestrator never sees them.
+4. `BondPostAssembleArgs` does not grow optional fields. The release's
+   own transaction key is a type the caller cannot leave out.
+5. The consensus rule (REO-D3) is a pure check over the chain view. It
+   adds no state and keeps no second copy of the record.
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.

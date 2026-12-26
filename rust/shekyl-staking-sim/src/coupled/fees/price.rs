@@ -86,9 +86,12 @@ impl Prices {
         let vin = ArchivalBondPostVin::join_market(
             key(),
             [0; 32],
-            key(),
-            ReceiptSignPk::from_bytes([0; RECEIPT_SIGN_PK_LEN]),
-            [0; ENDPOINT_BYTES],
+            shekyl_archival_retention::bond_wire::JoinMarketTerms {
+                bond_spend_pk: key(),
+                receipt_sign_pk: ReceiptSignPk::from_bytes([0; RECEIPT_SIGN_PK_LEN]),
+                endpoint: [0; ENDPOINT_BYTES],
+                exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+            },
             holdings.clone(),
             bond,
         );
