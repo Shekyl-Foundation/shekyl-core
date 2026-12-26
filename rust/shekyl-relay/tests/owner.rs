@@ -14,7 +14,6 @@
 
 mod support;
 
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -26,7 +25,7 @@ use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::{
     blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
-    FixedDraw, Rig, Sink, SETTLE, WAIT,
+    FixedDraw, Rig, SETTLE, WAIT,
 };
 
 #[test]
@@ -148,16 +147,7 @@ fn logged_for(verdict: Admit) -> String {
     let peer = rig.inbound(1);
     peer.inject_blocking(new_transactions(vec![blob(5)], true));
     support::wait_until("the blob was offered", || rig.pool.admits().len() == 1);
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&log);
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || Sink(Arc::clone(&sink)))
-        .finish();
-    tracing::subscriber::with_default(subscriber, || rig.pool.answer_deferred());
-    let text = log.lock().expect("the log").clone();
-    String::from_utf8(text).expect("UTF-8")
+    shekyl_test_log::logged(tracing::Level::TRACE, || rig.pool.answer_deferred())
 }
 
 /// A session may close at any moment with a transaction still waiting at
@@ -171,7 +161,7 @@ fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
         .lines()
         .find(|line| line.contains("a received transaction was dropped unjudged"))
         .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
-    assert!(line.contains(" DEBUG "), "{line}");
+    assert_eq!(line.split_whitespace().next(), Some("DEBUG"), "{line}");
     assert!(!dropped.contains("ERROR"), "{dropped}");
     let fault = logged_for(Admit::Fault);
     assert!(fault.contains("ERROR"), "{fault}");

@@ -2289,8 +2289,7 @@ fn an_ordinary_invalid_release_does_not_log_an_internal_error() {
         ..ReleasePlant::admitting()
     };
     let capture = LevelCapture::default();
-    let result =
-        tracing::subscriber::with_default(capture.clone(), || release_terms(&fx.parsed, exited));
+    let result = shekyl_test_log::with(capture.clone(), || release_terms(&fx.parsed, exited));
     assert!(result.is_err(), "an exited record's exit is refused");
     let levels = capture.levels.lock().expect("capture mutex");
     assert!(

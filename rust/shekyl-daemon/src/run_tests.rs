@@ -674,7 +674,7 @@ fn an_unconfirmed_replace_is_logged_with_its_cause() {
     use shekyl_rpc_channel_server::files::note_durability;
 
     let path = Path::new("/data/shekyld.network");
-    let fat = crate::logged(|| {
+    let fat = shekyl_test_log::logged(tracing::Level::TRACE, || {
         note_durability(
             path,
             &Durability::Unconfirmed(Unconfirmed::FileSystem("FAT32".to_owned())),
@@ -686,7 +686,7 @@ fn an_unconfirmed_replace_is_logged_with_its_cause() {
     assert!(fat.contains("/data/shekyld.network"), "{fat}");
     assert!(fat.contains("FAT32"), "{fat}");
     assert!(fat.contains("the daemon's supported storage"), "{fat}");
-    let local = crate::logged(|| {
+    let local = shekyl_test_log::logged(tracing::Level::TRACE, || {
         note_durability(
             path,
             &Durability::Durable,

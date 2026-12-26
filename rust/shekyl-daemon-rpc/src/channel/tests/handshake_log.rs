@@ -89,7 +89,7 @@ impl tracing::Subscriber for Lines {
 #[tokio::test]
 async fn a_message_1_not_accepted_is_one_line_with_every_cause() {
     let lines = Lines::default();
-    let _captured = tracing::subscriber::set_default(lines.clone());
+    let _captured = shekyl_test_log::scoped(lines.clone());
     let served = Served::start(false).await;
     let client = StaticKeypair::generate().unwrap();
     let another_node = StaticKeypair::generate().unwrap();
@@ -113,7 +113,7 @@ async fn a_message_1_not_accepted_is_one_line_with_every_cause() {
 #[tokio::test]
 async fn a_handshake_out_of_time_names_what_was_awaited() {
     let lines = Lines::default();
-    let _captured = tracing::subscriber::set_default(lines.clone());
+    let _captured = shekyl_test_log::scoped(lines.clone());
     let served = Served::start_within(false, Duration::from_secs(3)).await;
 
     let silent = TcpStream::connect(served.addr).await.expect("connect");
@@ -140,7 +140,7 @@ async fn a_handshake_out_of_time_names_what_was_awaited() {
 #[tokio::test]
 async fn a_request_past_the_ceiling_is_logged_with_what_was_granted() {
     let lines = Lines::default();
-    let _captured = tracing::subscriber::set_default(lines.clone());
+    let _captured = shekyl_test_log::scoped(lines.clone());
     let served = Served::start(false).await;
     let client = StaticKeypair::generate().unwrap();
     served.enroll(&client, &[CeilingWord::View]);

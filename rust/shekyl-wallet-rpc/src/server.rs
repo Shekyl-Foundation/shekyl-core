@@ -1379,6 +1379,10 @@ mod tests {
             dir.path(),
             Leg::ip("203.0.113.7:11029".parse().expect("an address"), None),
         );
+        // A second dispatcher for as long as the future runs: with the
+        // subscriber the only one registered, a sibling test that reaches the
+        // statement's line first, with no subscriber, caches it as never.
+        let _beside = shekyl_test_log::beside();
         let err = async { arm_server(config)?.serve(None).await }
             .with_subscriber(subscriber)
             .await

@@ -56,6 +56,8 @@ std = ["shekyl-curve-io/std", "shekyl-curve-generators/std", "shekyl-curve-primi
 test-utils = ["dep:shekyl-archival-retention"]
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 # R-34: tests read one output position at a time (`TxKey::output_positions`),
 # which exists only under TEST_ONLY `test-utils`.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["test-utils"] }

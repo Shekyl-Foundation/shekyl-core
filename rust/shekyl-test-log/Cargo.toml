@@ -1,0 +1,23 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-test-log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Test support: capture what a test's own thread logs, whichever thread reaches a log line first"
+publish = false
+
+# Only ever a [dev-dependencies] entry: no shipped build links it.
+[dependencies]
+tracing = "0.1"
+# `capture`'s text: the fmt subscriber writing into the capture's buffer.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+
+[lints]
+workspace = true

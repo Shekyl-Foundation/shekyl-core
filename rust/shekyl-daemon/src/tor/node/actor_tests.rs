@@ -221,7 +221,7 @@ fn the_node_actor_asks_the_instance_and_publishes_its_reading() {
 
     super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
         let (actor, mut instance, owners, network) = actor_beside_an_instance(dir.path());
-        let log = crate::logged(|| {
+        let log = shekyl_test_log::logged(tracing::Level::TRACE, || {
             actor.perform(vec![
                 NodeEffect::Instance(HostInput::CheckAnswered { at: 3 }),
                 NodeEffect::Reading(PathReading {
@@ -256,17 +256,23 @@ fn the_node_actor_speaks_beside_its_own_part_at_the_postures_level() {
     super::super::super::loop_tests::on_the_loops_runtime(|dir| async move {
         let (mut actor, _instance, owners, network) = actor_beside_an_instance(dir.path());
         let tor = Core::start(Policy::provisional(), 0).0.view(0);
-        let held = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 1));
+        let held = shekyl_test_log::logged(tracing::Level::TRACE, || {
+            actor.speak(Line::Posture, tor.clone(), 1)
+        });
         assert!(held.contains("WARN"), "{held}");
         assert!(held.contains("holding its own transactions"), "{held}");
         actor.node.on(NodeFact::Origin(Folded::Routable), 2);
-        let hiding = crate::logged(|| actor.speak(Line::Posture, tor.clone(), 3));
+        let hiding = shekyl_test_log::logged(tracing::Level::TRACE, || {
+            actor.speak(Line::Posture, tor.clone(), 3)
+        });
         assert!(
             hiding.contains("INFO") && !hiding.contains("WARN"),
             "{hiding}"
         );
         actor.node.on(NodeFact::Origin(Folded::Absent), 4);
-        let progress = crate::logged(|| actor.speak(Line::Progress, tor, 5));
+        let progress = shekyl_test_log::logged(tracing::Level::TRACE, || {
+            actor.speak(Line::Progress, tor, 5)
+        });
         assert!(
             progress.contains("INFO") && !progress.contains("WARN"),
             "{progress}"
@@ -429,7 +435,7 @@ fn the_node_layer_says_a_wake_only_with_no_managed_tor() {
         for (name, beside) in [("off", false), ("managed", true)] {
             let (mut actor, _instance, owners, network) = actor_in(&dir.path().join(name), beside);
             let wake = actor.now();
-            let log = crate::logged(|| {
+            let log = shekyl_test_log::logged(tracing::Level::TRACE, || {
                 actor.led(Some(Duration::from_secs(600)), &NodeWoken::Rang, wake);
             });
             assert_eq!(log.contains("came due late"), !beside, "{name}: {log}");

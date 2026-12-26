@@ -77,6 +77,8 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 shekyl-service-install = { path = "../shekyl-service-install" }
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 # A test's data directory, where the daemon's real check passes it.
 shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 tempfile = "3"
