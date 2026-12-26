@@ -160,3 +160,47 @@ fn a_transaction_without_a_releases_fields_reads_as_none() {
         assert!(release_exit_outputs(&tx).is_none(), "{name}");
     }
 }
+
+/// `release` with a second copy of its KEM field (`kem`) or its leaf field,
+/// placed right after the first and differing from it in its first byte.
+fn with_a_second_field(release: &Transaction, kem: bool) -> Transaction {
+    let mut fields = parse(&release.prefix.extra).expect("the built extra parses");
+    let at = fields
+        .iter()
+        .position(|f| match f {
+            TxExtraField::PqcKemCiphertext(_) => kem,
+            TxExtraField::PqcLeafEntries(_) => !kem,
+            _ => false,
+        })
+        .expect("the built release carries the field");
+    let mut second = fields[at].clone();
+    match &mut second {
+        TxExtraField::PqcKemCiphertext(blob) | TxExtraField::PqcLeafEntries(blob) => blob[0] ^= 1,
+        _ => unreachable!("picked by its tag"),
+    }
+    fields.insert(at + 1, second);
+    let mut tx = release.clone();
+    tx.prefix.extra = serialize(&fields).expect("the extra writes");
+    tx
+}
+
+/// A release that carries two KEM fields or two leaf fields has no one set
+/// of outputs, so it reads as `None`, whichever copy matches the
+/// registration. Red if the reader takes the first field and ignores the
+/// rest.
+#[test]
+fn a_release_with_a_second_kem_or_leaf_field_reads_as_none() {
+    let release = built_release([1, 2]);
+    assert!(release_exit_outputs(&release).is_some());
+    for (name, kem) in [("a second KEM field", true), ("a second leaf field", false)] {
+        let doubled = with_a_second_field(&release, kem);
+        assert_eq!(
+            parse(&doubled.prefix.extra)
+                .expect("the doubled extra parses")
+                .len(),
+            parse(&release.prefix.extra).expect("parses").len() + 1,
+            "{name}: the fixture carries both copies"
+        );
+        assert!(release_exit_outputs(&doubled).is_none(), "{name}");
+    }
+}

@@ -1040,6 +1040,30 @@ fn base_edited(tx: &Transaction, edit: impl FnOnce(&mut CtBase)) -> Transaction 
     tx
 }
 
+/// `tx` with a second copy of its KEM field (`kem`) or its leaf field right
+/// after the first, differing from it in its first byte, so the first copy
+/// is still the registered one.
+fn with_a_second_field(tx: &Transaction, kem: bool) -> Transaction {
+    let mut fields = parse(&tx.prefix.extra).expect("the fixture's extra parses");
+    let at = fields
+        .iter()
+        .position(|field| match field {
+            TxExtraField::PqcKemCiphertext(_) => kem,
+            TxExtraField::PqcLeafEntries(_) => !kem,
+            _ => false,
+        })
+        .expect("the field is there");
+    let mut second = fields[at].clone();
+    match &mut second {
+        TxExtraField::PqcKemCiphertext(blob) | TxExtraField::PqcLeafEntries(blob) => blob[0] ^= 1,
+        _ => unreachable!("picked by its tag"),
+    }
+    fields.insert(at + 1, second);
+    let mut tx = tx.clone();
+    tx.prefix.extra = serialize(&fields).expect("the extra writes");
+    tx
+}
+
 /// CEN-J38 (`REGISTERED_EXIT_OUTPUTS.md` REO-D3): a Release passes when
 /// its two outputs hash to the record's registered hash, and refuses on
 /// J38 when any covered field of either output differs: the output key,
@@ -1223,6 +1247,37 @@ fn j38_a_release_missing_a_field_refuses_without_a_panic() {
                 scanned: Cell::new(0),
             };
             judged_post(&tx, &view).0
+        });
+        assert_eq!(
+            verdict,
+            Err(InvalidBlock::new(CenRow::J38, POST_VIN)),
+            "{name}"
+        );
+    }
+}
+
+/// CEN-J38's reader refuses a duplicate itself (Rick, 2026-12-26): a release
+/// whose first leaf field is the registered one and whose second differs is
+/// refused under J38, and so is the same with a second KEM field. The
+/// fixture judges the post through `judge_bond_post` alone, so CEN-I19,
+/// which refuses a second `0x06` or `0x07` field on the form path, is not
+/// run: J38 does not rely on it. Red edit: make `shekyl-wire`'s
+/// `release_exit_outputs` take the first field and ignore the rest (its
+/// `the_one` returning the first match): both releases then pass.
+#[test]
+fn j38_a_release_with_a_second_leaf_or_kem_field_refuses_without_i19() {
+    let chain = spendable_chain();
+    let release = whole_release(&chain);
+    let record = registering(registered_by(&release));
+    for (name, kem) in [("a second leaf field", false), ("a second KEM field", true)] {
+        let doubled = with_a_second_field(&release, kem);
+        let verdict = chain.with_view(|view| {
+            let view = PlantedRecord {
+                inner: view,
+                record: record.clone(),
+                scanned: Cell::new(0),
+            };
+            judged_post(&doubled, &view).0
         });
         assert_eq!(
             verdict,

@@ -79,7 +79,10 @@ transaction and the network from `judge_bond_post`. It builds the two
 `AmountFreeOutput`s from the outputs, `CtBase`'s encrypted amounts and
 labels, and `extra`'s `0x06` and `0x07` fields, and refuses, never
 indexes, if any is missing (rule 44), though H21 and I19 have already
-held the shape on both paths.
+held the shape on both paths. It also refuses an `extra` that carries a
+second `0x06` or `0x07` field itself, without relying on I19 (Rick,
+2026-12-26): a release with two leaf fields has no one set of outputs,
+and the first copy matching the registration says nothing of the second.
 
 **REO-D4: every producer builds the release ahead.** The wallet derives
 the exit keys and the release key (`derive_exit_keys`,

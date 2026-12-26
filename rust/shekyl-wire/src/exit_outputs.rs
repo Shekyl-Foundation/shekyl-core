@@ -16,8 +16,9 @@
 //!
 //! The bytes are untrusted (rule 44): every field is taken by position
 //! with a checked read, and a transaction that lacks any of them yields
-//! `None`, never a panic. CEN-H21 and CEN-I19 already hold a release's
-//! shape before the rule runs; this does not rely on them.
+//! `None`, never a panic. A second KEM or leaf field is `None` too. CEN-H21
+//! and CEN-I19 already hold a release's shape before the rule runs; this
+//! does not rely on them.
 
 use shekyl_crypto_pq::exit_outputs::{AmountFreeOutput, RELEASE_OUTPUTS};
 use shekyl_crypto_pq::leaf_commitment::PQC_LEAF_POINT_LEN;
@@ -33,9 +34,9 @@ const AMOUNT_TAG_AT: usize = CT_ENC_FIELD_LEN - 1;
 
 /// The two outputs of `tx`, in the order it carries them, as the registered
 /// hash reads them. `None` when `tx` does not carry exactly
-/// [`RELEASE_OUTPUTS`] outputs, is not an FCMP++ transaction, or lacks any
-/// output's encrypted amount, encrypted label, KEM ciphertext or leaf
-/// entry.
+/// [`RELEASE_OUTPUTS`] outputs, is not an FCMP++ transaction, carries no or
+/// more than one KEM field or leaf field in its extra, or lacks any output's
+/// encrypted amount, encrypted label, KEM ciphertext or leaf entry.
 #[must_use]
 pub fn release_exit_outputs(tx: &Transaction) -> Option<[AmountFreeOutput; RELEASE_OUTPUTS]> {
     if tx.prefix.outputs.len() != RELEASE_OUTPUTS {
@@ -45,18 +46,32 @@ pub fn release_exit_outputs(tx: &Transaction) -> Option<[AmountFreeOutput; RELEA
         return None;
     };
     let fields = parse(&tx.prefix.extra).ok()?;
-    let kems = pqc_kem_per_output(fields.iter().find_map(|field| match field {
+    let kems = pqc_kem_per_output(the_one(&fields, |field| match field {
         TxExtraField::PqcKemCiphertext(blob) => Some(blob),
         _ => None,
     })?)
     .ok()?;
-    let leaves = pqc_leaf_entries_per_output(fields.iter().find_map(|field| match field {
+    let leaves = pqc_leaf_entries_per_output(the_one(&fields, |field| match field {
         TxExtraField::PqcLeafEntries(blob) => Some(blob),
         _ => None,
     })?)
     .ok()?;
     let one = |at: usize| output_at(tx, base, &kems, &leaves, at);
     Some([one(0)?, one(1)?])
+}
+
+/// The one field `pick` selects from `fields`: `None` when there is none, and
+/// `None` when there are two or more. A release that carries a second KEM or
+/// leaf field has no one set of outputs to read, and which copy another
+/// reader would take is not this reader's to guess; CEN-I19 refuses the
+/// duplicate too, and this does not rely on it.
+fn the_one<'f, T: ?Sized>(
+    fields: &'f [TxExtraField],
+    pick: impl Fn(&'f TxExtraField) -> Option<&'f T>,
+) -> Option<&'f T> {
+    let mut picked = fields.iter().filter_map(pick);
+    let one = picked.next()?;
+    picked.next().is_none().then_some(one)
 }
 
 /// Output `at`'s amount-free fields, or `None` when any is missing.
