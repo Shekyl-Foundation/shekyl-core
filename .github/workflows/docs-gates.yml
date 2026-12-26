@@ -941,8 +941,9 @@ jobs:
         # section 12.2): the salt, both HKDF expands, each public key's
         # seed-fixed prefix and the anchor's frame under the network's name,
         # recomputed with hand-written HKDF-SHA-512 and cSHAKE256, anchored;
-        # checks docs/test_vectors/CLAIM_ANCHOR_V1.json; exit 1 on a
-        # mismatch, 2 when the file pins nothing.
+        # checks docs/test_vectors/CLAIM_ANCHOR_V1.json, and a persona
+        # slot's two pairs (section 12.4) in SLOT_CLAIM_ANCHOR_V1.json; exit
+        # 1 on a mismatch, 2 when a file pins nothing.
         if: '!cancelled()'
         run: python3 -I scripts/kat/claim_anchor_oracle.py
 
