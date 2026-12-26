@@ -2,12 +2,12 @@
 
 **Status: OPEN — draft 4 (2026-12-22): the share is every startable command's cap and no longer a check, K counts every startable command, the deadlines are read at an N-th of the link's rate, and the lease (Rick, 2026-12-22). Amended 2026-12-24: a message's last cell may carry padding, which the receiver drops (§5, transition 12).** The cell codec (slice 1, as of 2026-12-07, #1654; [`LINK_LAYER_SLICE_1_BRIEF.md`](LINK_LAYER_SLICE_1_BRIEF.md)) and the receive side of §4 and §5 (slice 2, as of 2026-12-21) are built in `rust/shekyl-link`. The session reads and sends through both (slice 3, as of 2026-12-23). The send scheduler of §8 is built there too (slice 4, as of 2026-12-24). Every measured figure is provisional. It implements rulings `WSZ-0` to `WSZ-7` of [`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md) with their amendments and adds nothing to them. Draft 1 (2026-11-21) left eight points open; Rick ruled them on 2026-12-06 (§6). Read at dev `736a8eacc3`; the file and line citations are at that commit.
 
-Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip follows on the final wire.
+Order of work is ruled (`WSZ-8`, Rick, 2026-11-21): #1489 lands as the interim bound; this design goes to the repo as a draft PR; the build follows in slices with provisional figures; the texture run on alpha.12 is the "before" reading; CPU and platform tests set the measured figures; the texture run is repeated on the new wire; the Noise flip is done (alpha.13; Rick, 2026-11-23), and its fleet rehearsal follows on the final wire.
 
 ## 1. What it replaces
 
-- Levin's 29-byte header on every frame: an 8-byte signature, an 8-byte length, a response flag, command, return code, flag word and version (`rust/shekyl-levin/src/header.rs:92-105`, `BucketHead`).
-- The fragment mechanism: one buffer per session, no id (`rust/shekyl-levin/src/reader.rs`, `fragment.rs`).
+- Levin's 29-byte header on every frame: an 8-byte signature, an 8-byte length, a response flag, command, return code, flag word and version (`BucketHead`). Its codec is deleted (`WSZ-8` step 3); the frame's layout is in [`LEVIN_PROTOCOL.md`](../completed/LEVIN_PROTOCOL.md).
+- The fragment mechanism: one buffer per session, no id. It is deleted with that codec.
 - Both packet limits, and `SEND_QUEUE_BYTES`, which the send side's derived bound has replaced (§8).
 
 ## 2. The cell
@@ -92,7 +92,7 @@ Both deadlines are fixed when the message is admitted, and no arriving byte move
 - the total deadline is `declared` × N ÷ `LINK_FLOOR_RATE`, plus the allowance;
 - the second-cell deadline is N × `MAX_CELL_LEN` ÷ `LINK_FLOOR_RATE`, plus the allowance: a turn of every other open message may come first.
 
-Only the rate and the allowance are measured, by `BA-T52` ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)) with N messages open over the managed Tor. Both are provisional until then; the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06). R is a protocol figure, the same on every node (Rick, 2026-12-24): each request command's capacity is the table's, and a peer that asks past one is closed (transition 17).
+Only the rate and the allowance are measured ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)): the allowance by `BA-T52`, with N messages open over the managed Tor, and the rate from one reading of the "after" run (`BA-T58`; Rick, 2026-12-25), sustained per-session throughput on onion sessions, from the cell walker's record. The rate is set from that reading or confirmed at 8 KiB/s. Both are provisional until then; the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06). R is a protocol figure, the same on every node (Rick, 2026-12-24): each request command's capacity is the table's, and a peer that asks past one is closed (transition 17).
 
 13. A peer-started entry passes its second-cell or total deadline: close.
 14. A request's deadline passes before its reply has been delivered, whether the reply opened or not: close (closed on expiry).
@@ -129,7 +129,7 @@ Draft 1 left eight points open for review. Rick walked them on 2026-12-06; the r
 
 ## 7. Types, not bare integers
 
-Levin's caps are bare `u64` values compared with `min`, with `u64::MAX` standing for "no cap" (`rust/shekyl-levin/src/ingress.rs`, `ingress_payload_cap`; `reader.rs`, `limit_for`). That shape is the C++ one carried over. The link layer does not repeat it:
+A bare `u64` cap compared with `min`, with `u64::MAX` standing for "no cap", is the C++ shape. The link layer does not use it:
 
 - `Declared`, `Cap` and `Charge` are distinct types. A `Declared` becomes a `Charge` only through admission, which takes the command's `Cap`.
 - No value means "unlimited". Every command has a `Cap`; a chain-state cap is supplied, never defaulted.

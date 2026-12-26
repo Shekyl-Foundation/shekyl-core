@@ -12,9 +12,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use shekyl_levin::{
-    invoke, BasicNodeData, BucketReader, CoreSyncData, HandshakeRequest, HandshakeResponse,
-    NetworkAddress, PayloadError, PeerlistEntry, PortableMap, Received, TimedSyncRequest,
-    TimedSyncResponse, COMMAND_HANDSHAKE,
+    BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, NetworkAddress, PayloadError,
+    PeerlistEntry, PortableMap, TimedSyncRequest, TimedSyncResponse,
 };
 use shekyl_portable_storage::{store_to_binary, Section};
 
@@ -273,27 +272,6 @@ fn empty_peerlist_omitted() {
     };
     let section = rsp.to_section().expect("section");
     assert!(section.get("local_peerlist_new").is_none());
-}
-
-#[test]
-fn handshake_invoke_survives_bucket_reader() {
-    let req = HandshakeRequest {
-        node_data: node(),
-        payload_data: sync_data(),
-        nonce: NONCE,
-    };
-    let body = req.store().expect("store");
-    let bucket = invoke(COMMAND_HANDSHAKE, &body);
-    let mut reader = BucketReader::new();
-    reader.feed(&bucket).expect("feed");
-    match reader.next_message().expect("parse") {
-        Some(Received::Request { command, payload }) => {
-            assert_eq!(command, COMMAND_HANDSHAKE);
-            assert_eq!(HandshakeRequest::load(&payload).expect("load"), req);
-        }
-        other => panic!("unexpected {other:?}"),
-    }
-    assert_eq!(reader.next_message().expect("drain"), None);
 }
 
 /// The handshake carries no address on any connector (ruled 2026-10-09).
