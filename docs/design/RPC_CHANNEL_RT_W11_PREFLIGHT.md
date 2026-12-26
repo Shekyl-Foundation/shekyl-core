@@ -400,8 +400,10 @@ whether the reserves count inside `rpc-connections-max`.
   administrator holds; the owner's leg and the console's leg each have
   `SESSIONS_PER_CLIENT` beyond it, drawn by their own listeners only.
   The process's total is the operator's number plus eight.
-  `SESSIONS_PER_CLIENT`'s basis is "five clients fit in 25 with five to
-  spare; the console's four are its own" (Rick, 2026-11-15).
+  `SESSIONS_PER_CLIENT`'s basis, as ruled that day, is "five clients fit
+  in 25 with five to spare; the console's four are its own" (Rick,
+  2026-11-15). **SUPERSEDED 2026-12-24:** the basis runs from four
+  sessions to `default_connection_cap` (`RPC_CHANNEL.md` §6.3).
 
 ### Decided here (no question; they stand, Rick 2026-11-15)
 
@@ -415,10 +417,12 @@ whether the reserves count inside `rpc-connections-max`.
 - **The pool lives in `shekyl-rpc-transport`**, beside the initiator, so
   RT-W12's clients can hold one; the tunnel uses it.
 - **The extra sessions' idle** is `EXTRA_SESSION_IDLE`, 30 s, beside the
-  pool, an Assumption. Its basis: a session costs each side about 2.16 ms
-  of CPU to open on the floor device (RT-P6), so an extra session closed
-  after 30 s of quiet and opened again costs the daemon at most 2.16 ms
-  per 30 s, 0.0072 % of one core, for each extra. RT-P10 measures it.
+  pool, an Assumption. Its basis, as ruled that day: a session costs each
+  side about 2.16 ms of CPU to open on the floor device (RT-P6), so an
+  extra session closed after 30 s of quiet and opened again costs the
+  daemon at most 2.16 ms per 30 s, 0.0072 % of one core, for each extra.
+  **Measured 2026-12-24:** the churn series passed, and the idle cost
+  follows `HANDSHAKE_DAEMON_CPU_NANOS` (`RPC_CHANNEL.md` §8).
 - **"This computer" resolves to the service first** (§4.5): the CLI
   reads the service's record; with none, it dials the owner's leg. A
   console key that is missing, unreadable or damaged is §4.5's

@@ -53,7 +53,8 @@ the `repos:` it governs. **shekyl-core's own rules (101–199)** carry
 number is never reused or cited
 ([`vacated-numbers.tsv`](.cursor/rules/vacated-numbers.tsv)); the estate
 files' hashes are in [`ESTATE_MANIFEST`](.cursor/rules/ESTATE_MANIFEST), which
-the GUI and prism check their copies against.
+the GUI and prism check their copies against; each holds the rules whose
+`repos:` names it, and need not hold the others.
 
 Foundations & process
 

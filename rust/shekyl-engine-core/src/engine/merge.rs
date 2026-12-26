@@ -402,6 +402,7 @@ pub(crate) fn merge_scan_result(
 ) -> Result<(), RefreshError> {
     let label_residue = collect_label_residue(&result.new_transfers);
     let reorg_fork_height = result.reorg_rewind.as_ref().map(|r| r.fork_height);
+    let scanned = result.processed_height_range.clone();
 
     // Bond-watch sightings ride the same result but mutate the STAKING
     // block, which `apply_scan_result_to_state` (LedgerBlock-scoped)
@@ -454,6 +455,26 @@ pub(crate) fn merge_scan_result(
                 "bond watch: reorg orphaned sighting rows discarded at merge"
             );
         }
+    }
+    // The scan writes the height it found (rule 148). A row it read stays
+    // only where it sighted the post; a row it has not reached takes a
+    // lower sighting. The insert below does not rewrite.
+    let sighted = super::bond_watch::first_sighting_per_slot(&bond_sightings);
+    let update = state
+        .ledger
+        .staking
+        .apply_scan_sightings(&scanned, &sighted);
+    if !update.removed.is_empty() {
+        tracing::info!(
+            removed = update.removed.len(),
+            "bond watch: sighting rows the scan read and did not find"
+        );
+    }
+    if !update.rewritten.is_empty() {
+        tracing::info!(
+            rewritten = update.rewritten.len(),
+            "bond watch: sighting rows rewritten to the height the scan found"
+        );
     }
     let newly_adopted =
         super::bond_watch::adopt_bond_sightings(&mut state.ledger.staking, &bond_sightings);

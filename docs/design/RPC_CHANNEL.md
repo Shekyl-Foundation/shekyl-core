@@ -1853,10 +1853,9 @@ full-access authority.
   the index, under the index's lock. The next session's first request is
   answered `OverResourceBound`, `bound.sessions`, and the connection
   closes. A client's pool opens no more than the cap. The cap is an
-  Assumption, and four is what RT-P10 found enough on the floor device (2026-12-24, §13): one key's
-  four sessions served every rate offered, to 1,000 requests a second,
-  a second key added nothing at the same rate, and no request waited as
-  long as a session open. The console's four are its own. Without a cap, one
+  Assumption. RT-P10 found four enough for one key on the floor device
+  (2026-12-24, §13); the rates are under the connection cap below. The
+  console's four are its own. Without a cap, one
   compromised enrolled key on the operator's network, the internet-facing
   tunnel the likeliest, could hold every connection and lock the
   administrator out of revoking it.
@@ -1876,37 +1875,50 @@ full-access authority.
   the console's reserve is reached through a leg only an administrator can
   open, not through a peer address: an onion service or a tunnel ending on
   the daemon's host delivers a remote client from loopback too.
-- **The connection cap, `rpc-connections-max`, defaults to 25** (derived
-  2026-12-24; `INPUT_GRAMMAR.md` IG-Q12). It counts every connection the
-  daemon's RPC listeners hold except the reserves above.
+- **The connection cap, `rpc-connections-max`, defaults to `default_connection_cap`**
+  (derived 2026-12-24; `INPUT_GRAMMAR.md` IG-Q12; `shekyl-daemon-rpc`).
+  It counts every connection the daemon's RPC listeners hold except the
+  reserves above. The option table holds the decimal spelling;
+  `the_table_spells_the_default_cap` fails when the two disagree.
   - **What a connection costs.** RT-P10's stranger step on the floor
     device
     ([`rt_p10_tunnel_pool_load_20261211.md`](../benchmarks/rt_p10_tunnel_pool_load_20261211.md),
     Results): one descriptor, and 18 to 32 kB of the daemon's memory. The
     policy counts it at 32 kB.
-  - **What the cap serves.** Five enrolled clients, each holding
-    `SESSIONS_PER_CLIENT` sessions, and five to spare, for the
-    one-request connections of the plaintext view listeners
+  - **What the cap serves.** `DEFAULT_CAP_CLIENTS` enrolled clients, each
+    holding `SESSIONS_PER_CLIENT` sessions, plus `DEFAULT_CAP_SPARE`, for
+    the one-request connections of the plaintext view listeners
     (`rpc-view-listen`), which draw on the same count, and for handshakes
-    still in progress: 5 × 4 + 5. **Five clients is an Assumption**
-    (Rick, 2026-11-15, RT-O37), not a measurement. A client is counted
-    at four because the same run showed one tunnel holding four sessions
-    from 500 small requests a second up.
-  - **What 25 costs.** 800 kB, 0.3 % of the daemon's resident size of
-    about 280 MB, and 25 descriptors. The daemon takes the cap, and the
-    eight reserved connections beyond it, out of the peer network's
-    inbound bound before a listener binds (`reserved_descriptors`,
-    [`network.rs`](../../rust/shekyl-daemon/src/network.rs)): 33 of the
-    default reservation's 100.
+    still in progress. **`DEFAULT_CAP_CLIENTS` and `DEFAULT_CAP_SPARE`
+    are an Assumption** (Rick, 2026-11-15, RT-O37), not a measurement.
+    A client is counted at `SESSIONS_PER_CLIENT` because one tunnel held
+    four sessions from 500 small requests a second up, and those four
+    served every rate the one-key arm offered, through 1,000 a second.
+    A second key was run at 200 and 500 a second and added no throughput:
+    both served the rate offered. At 250 a second, the rate the wait line
+    reads when the series has no knee, the wait's 99th percentile was
+    under one session open (2.225 ms in the small arm, against one open
+    of 3.491 ms).
+  - **What the default costs.** 25 connections at 32 kB is 800 kB, 0.3 %
+    of the daemon's resident size of about 280 MB, and 25 descriptors.
+    The daemon takes `connections_held_max` of the cap out of the peer
+    network's inbound bound before a listener binds (`reserved_descriptors`,
+    [`network.rs`](../../rust/shekyl-daemon/src/network.rs)). At the
+    default cap that share is 33, and the default node's whole
+    reservation (managed Tor, clearnet on, not mining) is 100. Both
+    figures are pinned by `the_default_reservation_matches_the_quoted_total`.
   - **Neither cost binds on the floor device, so the number is what the
     cap serves.** The run held up to 200 strangers, connections that
-    never complete a handshake: 6.4 MB, 200 descriptors, and an enrolled
-    client answered in every second, its slowest answer 48 ms. That is
-    what a raised cap was measured to cost when strangers fill it. It
-    is not a measurement of 200 working sessions: the most that carried
-    requests at once was eight. Each connection added is one fewer inbound peer the
-    process can hold, which matters under a low descriptor limit: at a
-    soft limit of 256, a cap of 200 leaves the peer network none.
+    never complete a handshake: 200 times the 32 kB the policy counts,
+    and 200 descriptors, and an enrolled client answered in every second,
+    its slowest answer 48 ms. That is what a raised cap was measured to
+    cost when strangers fill it. It is not a measurement of 200 working
+    sessions. What the run held is under **What the cap serves**.
+    Each connection the cap adds is one descriptor `connections_held_max`
+    takes from the inbound ceiling, which matters under a low descriptor
+    limit: a cap of 200 on the default node reserves 208 for the RPC and
+    leaves 67 for everything else the default reservation holds, 275 in
+    all, so a soft limit of 256 leaves that ceiling at zero.
   - **The cap is not the defense against strangers.** A silent connection
     holds its place for `MESSAGE1_DEADLINE` and is dialed again, so a
     host that reaches the port can fill any cap. RT-1's posture keeps
@@ -2646,18 +2658,20 @@ A small Shekyl binary on the consumer's host:
   KEM pairs per request. The tunnel keeps a bounded pool of live sessions
   to the daemon (one grant per pool) and carries local connections over
   them, replacing a session only when it closes. RT-P6's input to it
-  (ruled 2026-10-20): a session costs the tunnel about 2.16 ms of CPU on
-  the floor device to open, and the daemon the same. **The pool (ruled
-  2026-11-15, RT-O37):** at most `SESSIONS_PER_CLIENT` (4) sessions, the
-  daemon's per-key cap; opened on demand, one kept open and opened again
-  when the daemon closes it; a request beyond the cap waits for a session,
-  bounded by the handshake deadline; extra sessions close after
-  `EXTRA_SESSION_IDLE` (30 s: 2.42 ms per 30 s is 0.0081 % of a core per
-  extra). RT-P10 measured it under load on 2026-12-24 (§13): four
-  sessions served every rate offered, to 1,000 requests a second, and in
-  the churn series the extras closed on their own idle and cost
-  0.0097 % of a core to open again. The pool grows on demand, so a
-  request that finds no parked session waits while one is opened. **A local
+  (ruled 2026-10-20, the figure the pool was sized from): a session costs
+  the tunnel about 2.16 ms of CPU on the floor device to open, and the
+  daemon the same. **The pool (ruled 2026-11-15, RT-O37):** at most
+  `SESSIONS_PER_CLIENT` (4) sessions, the daemon's per-key cap; opened on
+  demand, one kept open and opened again when the daemon closes it; a
+  request beyond the cap waits for a session, bounded by the handshake
+  deadline; extra sessions close after `EXTRA_SESSION_IDLE` (30 s).
+  Reopening one costs the daemon one handshake,
+  `HANDSHAKE_DAEMON_CPU_NANOS` (2,418.3 µs since the RT-P10 cell): 2.42 ms
+  per 30 s is 0.0081 % of a core per extra. RT-P10's churn series
+  (2026-12-24, §13) passed on that idle: the dearest counted cycle was
+  0.0097 % of a core, against a line of 1 %. What four sessions served is
+  §6.3. The pool grows on demand, so a request that finds no parked
+  session waits while one is opened. **A local
   connection beyond the cap waits; it is never closed** (Rick,
   2026-12-11). The tunnel serves one local connection per session, and it
   takes a session's place before it accepts the next connection, so a
