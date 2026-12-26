@@ -85,7 +85,7 @@ pub struct OfferBundle {
 /// The wake the sync owner's relay takes when this node files a bundle
 /// the queue admits (§7.5, `SCS-P25`, "Resend"). It carries nothing: the
 /// relay reads this node's own open bundles from the store
-/// ([`ReadSnapshot::own_open_bundles`]) and sends those it has not sent,
+/// ([`ReadSnapshot::own_bundles`]) and sends those it has not sent,
 /// so a relay that was busy when two bundles were filed misses neither.
 /// Wakes coalesce, and a wake raised before the relay waits is kept for
 /// it. A peer's bundle is relayed by the owner from its own offer's reply

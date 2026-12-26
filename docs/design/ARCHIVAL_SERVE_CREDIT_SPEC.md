@@ -798,14 +798,21 @@ produced, it sends again:
   claimed height, and before the claim it would refuse quietly. A bundle
   filed with no peer, or that the gate held back, reaches the next peer
   this node dials.
-- **The relay remembers what it sent, in memory**, by height, per
-  session. A session forgets a height when its entry leaves the queue, so
-  a bundle a pop returns goes to each dialed session again. What the wake
-  fanned out is remembered while the mark lasts, so a returned bundle is
-  never fanned out twice. After a restart the per-session memory is
-  empty, so each dialed session is sent the own open bundles once more; a
-  peer that already holds a bundle for that height drops the copy, keeps
-  the session and passes nothing on.
+- **The relay remembers what it sent, in memory**, by the bundle's
+  prunable hash. A height is not the identity: the block at `h` can be
+  popped and this node can file a different bundle for the new block at
+  `h`. What the wake fanned out is remembered while the mark still names
+  that hash, so a returned bundle is not fanned out twice and the new
+  bundle is. What a session has been sent is that hash together with the
+  mark's residence, which starts at one and increases when a pop returns
+  the bundle to the queue. The session is sent the bundle again when the
+  residence moves, including when the return landed before the relay next
+  read the store. After a restart the per-session memory is empty and the
+  fan-out record is the marks, so each dialed session is sent the own
+  open bundles once more and no old bundle is fanned out; a peer that
+  already holds one drops the copy, keeps the session and passes nothing
+  on. A read of the marks that fails leaves the fan-out record unread,
+  and no wake fans a bundle out until a read lands.
 - **Never a peer's bundle, and never on a session the peer opened.** The
   miner of `h` can make two valid bundles for `h` (`SCS-P28`). A variant
   given to one node alone over clearnet is a tag: a node that sent its

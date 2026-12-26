@@ -427,11 +427,13 @@ use super::{Canonical, CodecError};
 /// - `37` — the relay resends this node's own bundles
 ///   (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, "Resend"; ruled 2026-12-24), so
 ///   which queued bundles this node filed is stored:
-///   `archival_bundle_filed` (`h → prunable_hash`), Rust-only, appended at
-///   ordinal 47 and `Excluded` from every chain-state digest. No row's bytes move. A
-///   `36` binary would open a `37` file and never drop a mark, so the bump
-///   refuses it at open. `tables.snap` gains the row. Rebuild from the
-///   block corpus, as at every bump.
+///   `archival_bundle_filed` (`h → filed_mark`), Rust-only, appended at
+///   ordinal 47 and `Excluded` from every chain-state digest. The mark is
+///   the bundle's prunable hash and the residence of its queue entry,
+///   which starts at one and increases when a pop returns the bundle. No
+///   earlier row's bytes move. A `36` binary would open a `37` file and
+///   never drop a mark, so the bump refuses it at open. `tables.snap`
+///   gains the row. Rebuild from the block corpus, as at every bump.
 ///
 /// [`FamilySet`]: crate::family_set::FamilySet
 pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(37);

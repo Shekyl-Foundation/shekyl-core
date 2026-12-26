@@ -28,6 +28,7 @@ use shekyl_bundle_producer::{
     WitnessRing, READ_START_SPREAD,
 };
 use shekyl_chain_rules::CenRow;
+use shekyl_chain_store::codec::BundleResidence;
 use shekyl_chain_store::store::BundleSource;
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridSecretKey, HybridEd25519FnDsa};
 use shekyl_types::archival::DrawCommitment;
@@ -129,15 +130,32 @@ async fn offer_from(
 /// The heights of this node's own open bundles, and of its own-bundle
 /// marks.
 fn own(scenario: &Scenario<FreeHash>) -> (Vec<BlockHeight>, Vec<BlockHeight>) {
-    let store = scenario.store();
-    let snap = store.begin_read().expect("snapshot");
-    let open = snap
-        .own_open_bundles()
-        .expect("the own bundles read")
+    let bundles = scenario
+        .store()
+        .begin_read()
+        .expect("snapshot")
+        .own_bundles()
+        .expect("the own bundles read");
+    let open = bundles
+        .open
         .into_iter()
-        .map(|entry| entry.h)
+        .map(|bundle| bundle.entry.h)
         .collect();
-    (open, snap.filed_heights().expect("the marks read"))
+    let marked = bundles.marks.into_iter().map(|(h, _)| h).collect();
+    (open, marked)
+}
+
+/// The residence of the mark at `h`, if this node still holds one.
+fn residence(scenario: &Scenario<FreeHash>, h: BlockHeight) -> Option<BundleResidence> {
+    scenario
+        .store()
+        .begin_read()
+        .expect("snapshot")
+        .filed_marks()
+        .expect("the marks read")
+        .into_iter()
+        .find(|(height, _)| *height == h)
+        .map(|(_, mark)| mark.residence)
 }
 
 fn queued(scenario: &Scenario<FreeHash>) -> Vec<shekyl_chain_store::store::QueueEntry> {
@@ -326,6 +344,10 @@ async fn an_own_mark_leaves_once_no_pop_can_reopen_its_window() {
         BundleOffered::Queued { .. }
     ));
     assert_eq!(own(&scenario), (vec![ours.height], vec![ours.height]));
+    assert_eq!(
+        residence(&scenario, ours.height),
+        Some(BundleResidence::FIRST)
+    );
     // The tip is `h + 1`; at tip `h + W₂` the window has closed.
     scenario.mine(w2().to_raw() - 1).await;
     assert_eq!(
@@ -371,12 +393,22 @@ async fn an_own_mark_survives_admission_and_return_and_leaves_with_its_block() {
         (vec![], vec![ours.height]),
         "admitted: out of the queue, still marked"
     );
+    assert_eq!(
+        residence(&scenario, ours.height),
+        Some(BundleResidence::FIRST),
+        "admitted: the residence has not moved"
+    );
 
     scenario.rewind_to(tip).await.expect("the rewind lands");
     assert_eq!(
         own(&scenario),
         (vec![ours.height], vec![ours.height]),
         "returned by the pop, and this node's own again"
+    );
+    assert_eq!(
+        residence(&scenario, ours.height),
+        BundleResidence::FIRST.next(),
+        "returned: the residence moved, so a dialed session is sent it again"
     );
 
     scenario

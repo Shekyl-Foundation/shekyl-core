@@ -147,10 +147,11 @@ use shekyl_units::AtomicUnits;
 
 use crate::codec::{
     AltBlock, AltBodies, Blob, BlockBody, BlockDraws, BlockInfo, BondRecord, BundleReferencesBytes,
-    Coded, CurveTreeState, DrawableDigest, IssuedDigest, IssuedDraw, LayerHash, LeafCount, OutKey,
-    OutTx, Present, PropertyCellBytes, QueuedBody, QueuedBundle, RMarket, RecordedPow,
-    RuleSetInForce, SettlementRow, SigmaWorkMilli, SlashLogEntry, SupportIssued, SupportRow,
-    TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment, TxPrunedSegment, UndoLog,
+    Coded, CurveTreeState, DrawableDigest, FiledMark, IssuedDigest, IssuedDraw, LayerHash,
+    LeafCount, OutKey, OutTx, Present, PropertyCellBytes, QueuedBody, QueuedBundle, RMarket,
+    RecordedPow, RuleSetInForce, SettlementRow, SigmaWorkMilli, SlashLogEntry, SupportIssued,
+    SupportRow, TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment, TxPrunedSegment,
+    UndoLog,
 };
 use crate::ids::{IssuedDrawTuple, ReleaseJournalTuple, SupportIssuedTuple};
 use crate::lmdb_order::LmdbHashKey;
@@ -457,9 +458,11 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
     (
         "archival_bundle_filed",
         "which queued bundles this node filed itself (§7.5): the height of the block this node \
-         produced, to the prunable hash of the bundle it filed for it. The relay resends only \
-         these, and only to sessions this node dialed. Absent from LMDB for the reason \
-         archival_bundle_queue is. Not chain state: Excluded from every chain-state digest",
+         produced, to the prunable hash of the bundle it filed and a residence that increases \
+         when a pop returns that bundle. The relay's one fan-out goes to every established \
+         session; a later send goes only to a session this node dialed. Both carry only these. \
+         Absent from LMDB for the reason archival_bundle_queue is. Not chain state: Excluded \
+         from every chain-state digest",
     ),
 ];
 
@@ -870,16 +873,19 @@ tables! {
         TableDefinition::new("archival_bundle_body");
 
     /// `archival_bundle_filed` — **Rust-only** ([`RUST_ONLY_TABLES`]);
-    /// height `h` → the [`PrunableHash`] of the bundle this node filed for
-    /// the block it produced at `h` (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5).
+    /// height `h` → the [`FiledMark`] of the bundle this node filed for the
+    /// block it produced at `h` (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5).
     /// Written in the write that queues that bundle, and only for a bundle
     /// this node filed. It outlives the queue entry: a connect takes the
-    /// entry out and a pop puts it back, and the row still names it. It
-    /// leaves when its block is popped, or when no legal pop can reopen its
-    /// window: past `h + W₂` by more than the reorg cap. At most one row
-    /// per height in that span. Not chain state, as the queue is not.
-    /// Appended last (ordinal 47).
-    pub const ARCHIVAL_BUNDLE_FILED: TableDefinition<u64, Coded<PrunableHash>> =
+    /// entry out and a pop puts it back, and the row still names it. The
+    /// mark's residence increases when that pop returns the bundle, so a
+    /// dialed session is sent it again, and a later bundle for a height
+    /// whose block was popped is a different hash. It leaves when its block
+    /// is popped, or when no legal pop can reopen its window: past
+    /// `h + W₂` by more than the reorg cap. At most one row per height in
+    /// that span. Not chain state, as the queue is not. Appended last
+    /// (ordinal 47).
+    pub const ARCHIVAL_BUNDLE_FILED: TableDefinition<u64, Coded<FiledMark>> =
         TableDefinition::new("archival_bundle_filed");
 }
 

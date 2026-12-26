@@ -815,7 +815,11 @@ fn the_tables_digest_does_not_see_an_empty_table() {
             let mut t = txn
                 .open_table(crate::schema::ARCHIVAL_BUNDLE_FILED)
                 .expect("raw table");
-            let mark = shekyl_types::PrunableHash::from_bytes([7; 32]).encoded();
+            let mark = crate::codec::FiledMark {
+                hash: shekyl_types::PrunableHash::from_bytes([7; 32]),
+                residence: crate::codec::BundleResidence::FIRST,
+            }
+            .encoded();
             t.insert(3u64, mark.as_encoded()).expect("raw insert");
         }
         txn.commit().expect("raw commit");
