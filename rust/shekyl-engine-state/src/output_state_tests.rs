@@ -70,36 +70,52 @@ fn none() -> InFlightSpendLocks {
 /// decide by the same predicate. Bites if the balance's rule drifts from
 /// the reference rule (the pre-A17 `tip >= eligible` read spendable 7
 /// blocks early here).
+///
+/// Under the default reorg depth the tree decides that tip; under a depth
+/// raised past the tree's wait, the depth does, and the wait counts down
+/// to it the same way.
 #[test]
 fn the_wait_counts_down_to_the_tip_that_spends() {
     let eligible = 120;
     let td = row(5, eligible);
-    let mut spendable_at = None;
-    let mut last_wait = None;
-    for tip in 0..200u64 {
-        let horizon = SpendHorizon::at_tip(BlockHeight::from_raw(tip));
-        match td.state(horizon, &none()) {
-            OutputState::Incoming => {
-                let wait = horizon.wait(td.eligible_height);
-                assert!(spendable_at.is_none(), "incoming again at {tip}");
-                if let Some(prev) = last_wait {
-                    assert_eq!(wait, prev - BlockCount::ONE, "tip {tip}");
+    let in_tree_from = eligible + shekyl_curve_tree::REF_ANCHOR_AGE.to_raw() + 1;
+    let raised = BlockCount::from_raw(25);
+    for depth in [crate::MIN_REORG_DEPTH, raised] {
+        let mut spendable_at = None;
+        let mut last_wait = None;
+        for tip in 0..200u64 {
+            let horizon = SpendHorizon::at_tip(BlockHeight::from_raw(tip), depth);
+            match td.state(horizon, &none()) {
+                OutputState::Incoming => {
+                    let wait = horizon.wait(td.block_height, td.eligible_height);
+                    assert!(spendable_at.is_none(), "incoming again at {tip}");
+                    if let Some(prev) = last_wait {
+                        assert_eq!(wait, prev - BlockCount::ONE, "tip {tip}");
+                    }
+                    last_wait = Some(wait);
                 }
-                last_wait = Some(wait);
-            }
-            OutputState::Spendable => {
-                if spendable_at.is_none() {
-                    assert_eq!(last_wait, Some(BlockCount::ONE), "one block before, wait 1");
-                    assert_eq!(horizon.wait(td.eligible_height), BlockCount::ZERO);
-                    spendable_at = Some(tip);
+                OutputState::Spendable => {
+                    if spendable_at.is_none() {
+                        assert_eq!(last_wait, Some(BlockCount::ONE), "one block before, wait 1");
+                        assert_eq!(
+                            horizon.wait(td.block_height, td.eligible_height),
+                            BlockCount::ZERO
+                        );
+                        spendable_at = Some(tip);
+                    }
                 }
+                other => panic!("tip {tip}: {other:?}"),
             }
-            other => panic!("tip {tip}: {other:?}"),
         }
+        let first = spendable_at.expect("spendable at some tip");
+        assert_eq!(
+            first,
+            in_tree_from.max(td.block_height.to_raw() + depth.to_raw()),
+            "depth {depth:?}: the later of the tree and the depth"
+        );
+        assert!(SpendHorizon::at_tip(BlockHeight::from_raw(first), depth)
+            .ready(td.block_height, td.eligible_height));
     }
-    let first = spendable_at.expect("spendable at some tip");
-    assert!(first > eligible, "never at the eligible height itself");
-    assert!(SpendHorizon::at_tip(BlockHeight::from_raw(first)).holds(td.eligible_height));
 }
 
 /// Below the anchoring floor no reference exists: every unspent, unlocked
@@ -108,10 +124,10 @@ fn the_wait_counts_down_to_the_tip_that_spends() {
 #[test]
 fn below_the_anchoring_floor_nothing_is_spendable() {
     let td = row(5, 1);
-    let at = SpendHorizon::at_tip(BlockHeight::ZERO);
+    let at = SpendHorizon::at_tip(BlockHeight::ZERO, crate::MIN_REORG_DEPTH);
     assert_eq!(at.reference(), None);
     assert_eq!(td.state(at, &none()), OutputState::Incoming);
-    assert!(at.wait(td.eligible_height) > BlockCount::ZERO);
+    assert!(at.wait(td.block_height, td.eligible_height) > BlockCount::ZERO);
 }
 
 /// The precedence: spent, unspendable, in flight, incoming, spendable.
@@ -119,7 +135,7 @@ fn below_the_anchoring_floor_nothing_is_spendable() {
 /// immature is in flight.
 #[test]
 fn each_state_outranks_the_ones_below_it() {
-    let at = SpendHorizon::at_tip(BlockHeight::from_raw(500));
+    let at = SpendHorizon::at_tip(BlockHeight::from_raw(500), crate::MIN_REORG_DEPTH);
     let immature = 499;
 
     let mut td = row(5, immature);

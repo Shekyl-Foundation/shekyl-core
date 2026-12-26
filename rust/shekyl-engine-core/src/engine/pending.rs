@@ -961,7 +961,10 @@ pub(crate) fn build_pending_tx_in_state(
 
     let mut candidates: Vec<(usize, AtomicUnits)> = ledger
         .spendable_outputs(
-            shekyl_engine_state::SpendHorizon::at_tip(synced),
+            shekyl_engine_state::SpendHorizon::at_tip(
+                synced,
+                WalletSafetyConstants::DEFAULTS.max_reorg_depth,
+            ),
             None,
             &SendJournalBlock::empty().spend_locks(),
         )

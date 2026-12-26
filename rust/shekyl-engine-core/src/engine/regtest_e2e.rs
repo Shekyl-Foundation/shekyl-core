@@ -3020,6 +3020,7 @@ async fn e2e_refresh_scans_coinbase_balance() {
             unlocked = ledger
                 .balance_at(shekyl_engine_state::SpendHorizon::at_tip(
                     shekyl_types::BlockHeight::from_raw(total_height),
+                    shekyl_engine_state::MIN_REORG_DEPTH,
                 ))
                 .spendable;
         }
@@ -3107,7 +3108,9 @@ async fn e2e_fcmp_spend_accepted_by_daemon() {
         unlocked = {
             let g = arc.read().await;
             let ledger = g.ledger_copy();
-            ledger.balance().spendable
+            ledger
+                .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+                .spendable
         };
         if unlocked > AtomicUnits::ZERO {
             break;
@@ -3268,7 +3271,9 @@ async fn e2e_fcmp_spend_reorg_restores_pool_and_fee() {
         unlocked = {
             let g = arc.read().await;
             let ledger = g.ledger_copy();
-            ledger.balance().spendable
+            ledger
+                .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+                .spendable
         };
         if unlocked > AtomicUnits::ZERO {
             break;
@@ -3524,7 +3529,9 @@ async fn spend_over_the_tree(
     let unlocked = {
         let g = arc.read().await;
         let ledger = g.ledger_copy();
-        ledger.balance().spendable
+        ledger
+            .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+            .spendable
     };
     assert!(
         unlocked > AtomicUnits::ZERO,
@@ -4708,7 +4715,9 @@ async fn spendable_balance(
     use shekyl_scanner::WalletLedgerExt;
     let g = arc.read().await;
     let ledger = g.ledger_copy();
-    ledger.balance().spendable
+    ledger
+        .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+        .spendable
 }
 
 // ---------------------------------------------------------------------------

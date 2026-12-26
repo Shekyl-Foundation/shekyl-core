@@ -239,9 +239,10 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
         let locked = locks.contains(td.global_output_index);
         assert_eq!(
             td.is_spendable(
-                shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                    u64::MAX
-                )),
+                shekyl_engine_state::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    shekyl_engine_state::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             !locked,

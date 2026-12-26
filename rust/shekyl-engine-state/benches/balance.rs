@@ -86,6 +86,7 @@ fn hot_path_bench_balance_compute(c: &mut Criterion) {
                 let journal = shekyl_engine_state::SendJournalBlock::empty();
                 let horizon = shekyl_engine_state::SpendHorizon::at_tip(
                     shekyl_types::BlockHeight::from_raw(current_height),
+                    shekyl_engine_state::MIN_REORG_DEPTH,
                 );
                 b.iter(|| {
                     black_box(BalanceSummary::compute_all_served(

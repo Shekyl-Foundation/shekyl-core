@@ -82,7 +82,10 @@ fn hot_path_bench_balance_compute(
     let journal = shekyl_engine_state::SendJournalBlock::empty();
     let summary = black_box(BalanceSummary::compute_all_served(
         &transfers,
-        shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(h)),
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(h),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
         black_box(&journal),
     ));
     // Return the fixture: its zeroize-on-drop teardown must be charged to the

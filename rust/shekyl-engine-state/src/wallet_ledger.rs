@@ -2038,7 +2038,10 @@ mod tests {
         assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(25));
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the armed lock excludes the carried input from selection"
@@ -2112,14 +2115,20 @@ mod tests {
         }
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "unspent carried input is excluded from selection"
         );
         assert!(
             !w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "spent input stays unspendable via `spent`, not the lock"
@@ -2350,14 +2359,20 @@ mod tests {
         );
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the armed abandoned row's input stays excluded from selection"
         );
         assert!(
             w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the released row's input is selectable again"

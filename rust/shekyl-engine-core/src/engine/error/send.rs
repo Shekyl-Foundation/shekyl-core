@@ -169,7 +169,9 @@ pub enum SendError {
     /// [`Self::SpendUnavailableRebuilding`] (tree lag, self-heals as the backfill
     /// advances) and [`Self::InsufficientFunds`] (genuinely short): the funds
     /// exist and the tree covers them; they are simply too fresh for the
-    /// reference anchor and become spendable as the tip advances.
+    /// reference anchor and become spendable as the tip advances. A session
+    /// that raised its reorg depth also waits here until the output's block
+    /// is that deep (`SpendHorizon`).
     #[error(
         "output not yet spendable at the reference block: eligible at height \
          {eligible_height}, reference block at {reference_block_height} \
@@ -180,9 +182,9 @@ pub enum SendError {
         eligible_height: BlockHeight,
         /// The reference-block height the proof anchors to (`tip − REF_ANCHOR_AGE`).
         reference_block_height: BlockHeight,
-        /// Blocks the tip must still advance before the output's
-        /// `eligible_height` reaches the reference height and it becomes
-        /// spendable (`eligible_height − reference_block_height`).
+        /// Blocks the tip must still advance before the output is
+        /// spendable: its leaf in the reference block's tree and its block
+        /// the session's reorg depth deep (`SpendHorizon::wait`).
         wait_blocks: BlockCount,
     },
 

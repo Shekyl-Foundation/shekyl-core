@@ -74,7 +74,10 @@ fn wallet_of(transfers: Vec<TransferDetails>) -> WalletLedger {
 }
 
 fn horizon() -> SpendHorizon {
-    SpendHorizon::at_tip(BlockHeight::from_raw(TIP))
+    SpendHorizon::at_tip(
+        BlockHeight::from_raw(TIP),
+        shekyl_engine_state::MIN_REORG_DEPTH,
+    )
 }
 
 fn pick(seed: u8) -> (GlobalOutputIndex, AtomicUnits) {
@@ -382,7 +385,7 @@ fn an_input_is_found_only_under_its_own_key_set() {
 fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
     let wallet = wallet_with_an_exit_output();
     assert_eq!(
-        super::exit_slots_holding_of(&wallet),
+        super::exit_slots_holding_of(&wallet, shekyl_engine_state::MIN_REORG_DEPTH),
         std::collections::BTreeSet::from([3])
     );
 
@@ -391,7 +394,7 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
     row.spent = true;
     row.spent_height = Some(BlockHeight::from_raw(TIP));
     row.spending_tx_hash = Some(TxHash::from_bytes([0xD1; 32]));
-    assert!(super::exit_slots_holding_of(&spent).is_empty());
+    assert!(super::exit_slots_holding_of(&spent, shekyl_engine_state::MIN_REORG_DEPTH).is_empty());
 
     let mut unscanned = WalletLedger::empty();
     unscanned
@@ -402,7 +405,9 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
             details: output(2),
             record_differs: false,
         });
-    assert!(super::exit_slots_holding_of(&unscanned).is_empty());
+    assert!(
+        super::exit_slots_holding_of(&unscanned, shekyl_engine_state::MIN_REORG_DEPTH).is_empty()
+    );
 }
 
 /// A build counts an output ready only once its block is finality-deep
@@ -461,4 +466,75 @@ fn a_build_counts_only_finality_deep_outputs() {
         usize::from(deepest) + 1 - usize::try_from(shallowest).expect("a small depth"),
         "every output at least that deep is ready"
     );
+}
+
+/// An output at `depth` blocks below [`TIP`], at global index `seed`.
+fn output_at_depth(seed: u8, depth: u64) -> TransferDetails {
+    let block = BlockHeight::from_raw(TIP - depth);
+    let mut td = output(seed);
+    td.block_height = block;
+    td.eligible_height = block + SPENDABLE_AGE;
+    td
+}
+
+/// Each output's class in the owner's spend view, by global index.
+async fn classes_of(
+    ledger: &crate::engine::ledger_owner::LedgerHandle,
+) -> Vec<(u64, super::SpendClass)> {
+    ledger
+        .spend_view(
+            shekyl_engine_state::KeySet::Principal,
+            TreeSpendGate::Unenforced,
+        )
+        .await
+        .expect("the owner runs")
+        .expect("the wallet has scanned")
+        .outputs
+        .iter()
+        .map(|fact| (fact.gindex.to_raw(), fact.class))
+        .collect()
+}
+
+/// A session that raised its reorg depth past the tree's 17 blocks spends
+/// only outputs that deep: with the depth at 25, an output 24 deep is
+/// incoming, one block from ready, and one 25 deep is ready. The balance
+/// the owner answers agrees with the build. Under the default depth both
+/// are ready, so the depth is what holds the shallower one back. Red edit:
+/// select at the fixed 17 (`SpendView::at_tip` passes
+/// [`MIN_REORG_DEPTH`](shekyl_engine_state::MIN_REORG_DEPTH) instead of
+/// the session's depth).
+#[tokio::test]
+async fn a_raised_reorg_depth_holds_back_a_shallower_output() {
+    let raised = shekyl_types::BlockCount::from_raw(25);
+    let (shallow, deep) = (output_at_depth(1, 24), output_at_depth(2, 25));
+    let ledger = crate::engine::ledger_owner::LedgerHandle::of_wallet_for_test(wallet_of(vec![
+        shallow, deep,
+    ]));
+    assert_eq!(
+        classes_of(&ledger).await,
+        vec![(1, super::SpendClass::Ready), (2, super::SpendClass::Ready)],
+        "under the default depth both are past the tree's wait"
+    );
+
+    ledger.with_state(move |state| {
+        state.send_end = crate::engine::pscan::end_date::send_end_rule(raised);
+    });
+    assert_eq!(
+        classes_of(&ledger).await,
+        vec![
+            (
+                1,
+                super::SpendClass::Incoming {
+                    eligible: BlockHeight::from_raw(TIP - 24) + SPENDABLE_AGE,
+                    wait: shekyl_types::BlockCount::ONE,
+                }
+            ),
+            (2, super::SpendClass::Ready),
+        ],
+        "24 deep waits one block for the session's depth; 25 deep is ready"
+    );
+    let balance = ledger.balance().await.expect("the owner runs");
+    assert_eq!(balance.spendable, AtomicUnits::from_raw(AMOUNT));
+    assert_eq!(balance.incoming, AtomicUnits::from_raw(AMOUNT));
+    assert_eq!(balance.incoming_wait, Some(shekyl_types::BlockCount::ONE));
 }

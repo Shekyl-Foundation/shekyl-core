@@ -45,7 +45,7 @@
 //! indexes.process_scanned_outputs(&mut wallet.ledger, h, block_hash, outputs);
 //! // Balance is a whole-wallet query: the journal-derived F14 locks
 //! // come from the same value, so there is no lock map to forget.
-//! let balance = wallet.balance();
+//! let balance = wallet.balance(shekyl_engine_state::MIN_REORG_DEPTH);
 //! ```
 //!
 //! The pair `(LedgerBlock, LedgerIndexes)` replaces the `RuntimeWalletState`

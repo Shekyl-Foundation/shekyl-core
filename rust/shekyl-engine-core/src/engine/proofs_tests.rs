@@ -319,7 +319,10 @@ fn a_reserve_proof_includes_money_still_incoming() {
 
     let candidates = reserve_candidates(
         &[spendable, incoming, in_flight, unspendable, spent],
-        SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(tip)),
+        SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(tip),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
         &journal.spend_locks(),
     );
     let mut tags: Vec<u8> = candidates.iter().map(|c| c.txid[0]).collect();

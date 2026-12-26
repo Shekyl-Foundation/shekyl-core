@@ -44,7 +44,10 @@ fn td(gindex: u64, amount: u64, mined: u64) -> TransferDetails {
 }
 
 fn at_tip() -> SpendHorizon {
-    SpendHorizon::at_tip(BlockHeight::from_raw(TIP))
+    SpendHorizon::at_tip(
+        BlockHeight::from_raw(TIP),
+        shekyl_engine_state::MIN_REORG_DEPTH,
+    )
 }
 
 fn units(raw: u64) -> AtomicUnits {
@@ -355,7 +358,7 @@ proptest! {
                 OutputState::Spendable => by_state[0] += amount,
                 OutputState::Incoming => {
                     by_state[1] += amount;
-                    let wait = horizon.wait(row.eligible_height);
+                    let wait = horizon.wait(row.block_height, row.eligible_height);
                     soonest = Some(soonest.map_or(wait, |w| w.min(wait)));
                 }
                 OutputState::InFlight => by_state[2] += amount,

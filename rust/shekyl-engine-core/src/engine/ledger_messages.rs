@@ -84,7 +84,10 @@ impl Message<Balance> for LedgerActor {
     type Reply = Answer<BalanceSummary>;
 
     async fn handle(&mut self, _: Balance, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        Ok(self.state.ledger.balance())
+        Ok(self
+            .state
+            .ledger
+            .balance(self.state.send_end.max_reorg_depth))
     }
 }
 
@@ -200,7 +203,10 @@ impl Message<ReadBalance> for LedgerActor {
                 .is_some_and(|readiness| readiness.serves(horizon, td))
         };
         Ok(BalanceRead {
-            summary: self.state.ledger.balance_served(served),
+            summary: self
+                .state
+                .ledger
+                .balance_served(self.state.send_end.max_reorg_depth, served),
             staking: self.staking_facts(),
             restore_from_height: self.state.ledger.sync_state.restore_from_height,
         })
@@ -296,7 +302,10 @@ impl Message<ReserveCandidates> for LedgerActor {
         _: ReserveCandidates,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(reserve_candidates_of(&self.state.ledger))
+        Ok(reserve_candidates_of(
+            &self.state.ledger,
+            self.state.send_end.max_reorg_depth,
+        ))
     }
 }
 

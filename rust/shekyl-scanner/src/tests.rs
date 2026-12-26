@@ -49,9 +49,10 @@ pub(crate) mod ledger_ops {
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
         BalanceSummary::compute_all_served(
             ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                current_height,
-            )),
+            shekyl_engine_state::SpendHorizon::at_tip(
+                shekyl_types::BlockHeight::from_raw(current_height),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            ),
             &SendJournalBlock::empty(),
         )
     }
@@ -324,7 +325,12 @@ pub(crate) mod ledger_ops {
         // block's tree holds it: reference 111, drained through 110, at a
         // tip of 117 (the baseline `REF_ANCHOR_AGE` of 6). At 116 the
         // reference is 110, which drained only through 109.
-        let at = |tip| shekyl_engine_state::SpendHorizon::at_tip(block(tip));
+        let at = |tip| {
+            shekyl_engine_state::SpendHorizon::at_tip(
+                block(tip),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            )
+        };
         assert!(
             ledger
                 .spendable_outputs(at(110), None, &no_locks())
@@ -641,9 +647,10 @@ mod sync_bookkeeping {
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
         BalanceSummary::compute_all_served(
             ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                current_height,
-            )),
+            shekyl_engine_state::SpendHorizon::at_tip(
+                shekyl_types::BlockHeight::from_raw(current_height),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            ),
             &SendJournalBlock::empty(),
         )
     }

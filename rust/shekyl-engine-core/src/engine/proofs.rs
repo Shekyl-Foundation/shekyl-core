@@ -538,11 +538,12 @@ pub(crate) struct ReserveCandidate {
 /// so there is nothing to prove.
 pub(crate) fn reserve_candidates_of(
     wallet: &shekyl_engine_state::WalletLedger,
+    reorg_depth: shekyl_types::BlockCount,
 ) -> Vec<ReserveCandidate> {
     match wallet.ledger.height() {
         Some(tip) => reserve_candidates(
             wallet.ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(tip),
+            shekyl_engine_state::SpendHorizon::at_tip(tip, reorg_depth),
             &wallet.spend_locks(),
         ),
         None => Vec::new(),
