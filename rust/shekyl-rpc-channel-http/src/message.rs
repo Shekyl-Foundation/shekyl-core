@@ -26,7 +26,7 @@
 //! ended, and drops the call. For any other call the session, and its place
 //! among its key's, are held until the call is done.
 //!
-//! And it is the node's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
+//! And it is the server's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
 //! the request's last byte until the first byte of the answer it sends one
 //! progress record every
 //! [`PROGRESS_INTERVAL`](shekyl_rpc_stream::PROGRESS_INTERVAL), for as long
