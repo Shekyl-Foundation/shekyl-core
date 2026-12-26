@@ -936,6 +936,16 @@ jobs:
         if: '!cancelled()'
         run: python3 -I scripts/kat/tx_seed_oracle.py
 
+      - name: Run the claim anchor oracle
+        # An account's claim keys and their anchor (PQ_OUTPUT_KEY_CUSTODY.md
+        # section 12.2): the salt, both HKDF expands, each public key's
+        # seed-fixed prefix and the anchor's frame under the network's name,
+        # recomputed with hand-written HKDF-SHA-512 and cSHAKE256, anchored;
+        # checks docs/test_vectors/CLAIM_ANCHOR_V1.json; exit 1 on a
+        # mismatch, 2 when the file pins nothing.
+        if: '!cancelled()'
+        run: python3 -I scripts/kat/claim_anchor_oracle.py
+
       - name: Run clatter production-graph gate
         # clatter is an independent implementation of the RPC channel's
         # handshake pattern, in the workspace as a test-only cross-check
