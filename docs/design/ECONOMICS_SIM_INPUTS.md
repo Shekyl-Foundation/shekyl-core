@@ -117,17 +117,30 @@ priced population. There is no model of continuing incumbents.
 | 1 | M | 10 | Continue fee traces and measure residual movement | Done in #2067 |
 | 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Implemented here, readings pending review |
 | 3 | I | 8 | Rebuild A3 stranding on the observations, retaining the historical size control | Open |
-| 4 | J | 8 | Rebuild A4 archive stuffing on the observations, retaining age zero as the attacker's bound | Open |
-| 5 | K | 6 | Bracket A4 replication response at once and never | Open |
-| 6 | L | 9 | Sweep attacker holdings from one through the production maximum per bond | Open |
+| 4 | J | 8 | Rebuild A4 archive stuffing on the observations and report both fresh and aged attacker shards | Open |
+| 5 | K | 6 | Bracket the A4 replication delay with immediate replication and no replication | Open |
+| 6 | L | 9 | Sweep attacker holdings from one shard through the production maximum per bond and measure rounding loss | Open |
 | 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
 | 8 | D | 5 | Measure tail share and the crossing height | Open |
 | 9 | E | 5 | Derive the ratchet offer from feasible block weights | Open |
 | 10 | F | 5 | Derive archive age bands from closure history | Open |
-| 11 | G | 6 | Sweep the A1 ramp | Open |
+| 11 | G | 6 | Sweep the number of opening years excluded from A1 clearance | Open |
 | 12 | A | 1 | Report incident-conditional losses and retire unsupported annual frequencies | Open |
 | 13 | C | 3 | Sweep the cost split from storage only to serving only | Open |
 | 14 | N | 11 | Apply measured retrieval inputs and bracket remaining conditions including uptime | Waiting for the full link capture |
+
+**Attacker age in J.** Hold the honest placement and the number of
+serving holders fixed. Print attacker work and captured share at age
+zero and at the age reached by a shard held through the stated horizon.
+Use the production relative age at each settlement close. Age zero
+gives the lowest age weight for the stuffed shard. The historical
+control also set honest shards to age zero, which removed their age
+advantage. Keep that control separate. Label the aged case as conditional
+on continued holding. Fresh yearly placement cannot establish persistence.
+
+**Ruling 6 covers two timings.** K varies when other holders replicate
+the stuffed shard. G varies the first year included in A1 clearance.
+The historical two-year values are independent.
 
 [The market and outside-value change](ECONOMICS_SIM_PRODUCTION_REBASE.md#544-outside-values-and-the-market-holder-floor-2026-12-23)
 in #2005 removed the assumed capital schedule (4) and fiat tariffs (7)

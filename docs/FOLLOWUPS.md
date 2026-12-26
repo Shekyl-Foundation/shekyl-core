@@ -15,6 +15,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
+- **Check whether per-bond work precision is sufficient for small portfolios.** [H’s year-one results](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) show a 2.14–2.32% rounding loss at ten shards under fresh yearly placement, one size at a time and zero operating cost. In L, measure lost credit and zero-credit bonds down to one shard per bond.
+  - Owner: economics sim and settlement lanes, [input ruling 9](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence) and [reward arithmetic](design/ARCHIVAL_REWARD_ARITHMETIC.md)
+  - Target: pre-genesis
+
 - **Set the fee-rate unit before freezing the wire format.** In [#2067's extended grid](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces), all eight served exceptions still above 50 bp spanned one floor step (four Standard atomic units per byte). Check the reachable rates and wire precision separately from the minimum fee.
   - Owner: economics and wire lanes with Rick, [floor basis](design/FEE_LADDER_DERIVATION.md) FL-R13 and FL-V12
   - Target: pre-genesis
