@@ -368,6 +368,7 @@ fn ml_dsa_claim_public(
 ) -> [u8; ML_DSA_65_PUBLIC_KEY_LENGTH] {
     let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(xi);
     let bytes = pk.into_bytes();
+    // The wipe is fips204's `ZeroizeOnDrop` on the secret key (asserted above).
     drop(sk);
     bytes
 }
@@ -378,6 +379,7 @@ fn ml_dsa_claim_public(
 fn slh_claim_public(seed: &Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>) -> [u8; SLH_192S_PK_LEN] {
     let (pk, sk) = slh_identity_from_okm(seed);
     let bytes = pk.into_bytes();
+    // The wipe is fips205's `ZeroizeOnDrop` on the secret key (asserted above).
     drop(sk);
     bytes
 }
