@@ -209,10 +209,14 @@ async fn a_frame_that_is_not_the_sealed_shard_is_refused() {
     }
 }
 
-/// A body longer than the members can frame to is refused. The members'
-/// lengths bound it, so it is refused before it is parsed; without that
-/// bound the parse would refuse the trailing bytes too, so the result is
-/// the same and the bound is a cost guard, not a second check.
+/// A body longer than the members can frame to is refused as the node's
+/// fault. The members' lengths bound the reply, so it is refused at the
+/// read, before the rest is read or anything is parsed
+/// ([`shard_show_reply`](crate::engine::daemon::reply_bounds::shard_show_reply));
+/// without that bound the parse would refuse the trailing bytes too, so the
+/// bound is a cost guard, not a second check. Red edit: ask `shard_show`
+/// with `call_or_refusal`, and the body is read whole and refused as a
+/// handed frame.
 #[tokio::test]
 async fn a_body_past_the_members_ceiling_is_refused() {
     let mut body = frame();
@@ -221,7 +225,17 @@ async fn a_body_past_the_members_ceiling_is_refused() {
         id: SHARD.to_raw(),
         body,
     });
-    assert!(is_handed_frame_mismatch(&hand(&daemon).await));
+    let result = hand(&daemon).await;
+    assert!(
+        matches!(
+            &result,
+            Err(ShardFillError::Daemon {
+                shard,
+                source: shekyl_rpc_client::RpcError::InvalidNode(_),
+            }) if *shard == SHARD
+        ),
+        "{result:?}"
+    );
 }
 
 /// Each of the node's refusals reaches the caller as the node's own,
