@@ -1026,9 +1026,9 @@ info:
   # 0.60.0 (follows 0.59.0): staking_info gains the required serving_cuts
   # (StakingInfoDetailResult), the detailed level of the staking status
   # read (STAKING_SERVICE.md STS-Q8). It is the serving endpoint's two cut
-  # totals since its host started: stall, connections ended because one
-  # write found no room for 30 seconds, and response, connections ended
-  # because the response was still being written after 600 seconds. A
+  # totals since its host started: stall, connections ended because the
+  # requester made no progress for 30 seconds, and overrun, connections
+  # ended because the response was not finished within 600 seconds. A
   # connection is in one of them only. null means no host is up; zero is a
   # reading. get_wallet_info.staking does not carry it. api_version stays 1.
   version: 0.60.0
@@ -4756,7 +4756,7 @@ components:
       type: object
       required:
         - stall
-        - response
+        - overrun
       description: >
         Aggregate and monotone totals that name no peer, shard or time. A
         connection is counted in one of the two only. They raise no alarm:
@@ -4768,15 +4768,15 @@ components:
           format: int64
           minimum: 0
           description: >
-            Connections ended because one write found no room for 30
-            seconds.
-        response:
+            Connections ended because the requester made no progress for
+            30 seconds.
+        overrun:
           type: integer
           format: int64
           minimum: 0
           description: >
-            Connections ended because the response was still being written
-            after 600 seconds.
+            Connections ended because the response was not finished within
+            600 seconds.
 
     StakingInFlightEntry:
       type: object

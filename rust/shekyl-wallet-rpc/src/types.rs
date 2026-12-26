@@ -1522,13 +1522,14 @@ wire_names!(["stake"] struct StakingDetail { serving_cuts });
 /// reading moves them as surely as a slow circuit.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServingCutsView {
-    /// Connections ended because one write found no room for 30 seconds.
+    /// Connections ended because the requester made no progress for 30
+    /// seconds.
     pub stall: u64,
-    /// Connections ended because the response was still being written
-    /// after 600 seconds.
-    pub response: u64,
+    /// Connections ended because the response was not finished within 600
+    /// seconds.
+    pub overrun: u64,
 }
-wire_names!(["stake serving cuts"] struct ServingCutsView { stall, response });
+wire_names!(["stake serving cuts"] struct ServingCutsView { stall, overrun });
 
 /// One `staking_info.in_flight` entry (WR-Q1). `kind` and `state` are open
 /// strings: a reader renders an unknown value as-is (the `posture`

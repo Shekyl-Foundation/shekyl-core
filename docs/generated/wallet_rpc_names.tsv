@@ -298,7 +298,7 @@ staking_info	field	stake	at_height
 staking_info	field	stake	funds
 staking_info	field	stake	serving_cuts
 staking_info	field	stake serving cuts	stall
-staking_info	field	stake serving cuts	response
+staking_info	field	stake serving cuts	overrun
 shard_alarm	method		shard_alarm
 shard_alarm	field	shard	last_check
 shard_alarm	field	shard	alarms

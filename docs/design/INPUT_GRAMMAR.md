@@ -1287,10 +1287,10 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 | serving | stake | the persona's serving endpoint, which answers requesters for the shards it holds | |
 | cuts | serving | connections the serving endpoint ended because the requester read too slowly, a count since its host started (`REQUESTER_PROGRESS.md` §3.6) | |
-| stall | cuts | ended because one write found no room for 30 seconds | |
-| response | cuts | ended because the response was still being written after 600 seconds | |
+| stall | cuts | ended because the requester made no progress for 30 seconds | |
+| overrun | cuts | ended because the response was not finished within 600 seconds | |
 
-`serving`, `cuts`, `stall` and `response`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8), are PROPOSED 2026-12-25, awaiting Rick's ruling. A ruling that changes one is a rename in the wallet RPC's `staking_info`.
+`serving`, `cuts`, `stall` and `overrun`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8): RULED 2026-12-25 (Rick). `serving` and `cuts` as proposed; `stall`'s meaning is stated by what the requester did, so the row holds once the requester-progress round is built (`REQUESTER_PROGRESS.md`); `overrun` names the second total.
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
 
