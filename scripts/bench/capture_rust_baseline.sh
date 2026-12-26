@@ -139,9 +139,9 @@ BENCHES=(
   # store is the block-path driver's, so the bench is chain-ingest's and
   # rides the same two features.
   "shekyl-chain-ingest::serve_bodies_iai:bench-internals,harness"
-  # BA-T45: that response as one inbound Levin frame, read off the
-  # session's bytes and decoded into its bodies. iai-only.
-  "shekyl-chain-ingest::levin_bodies_iai:bench-internals,harness"
+  # BA-T45: that response's payload decoded into its bodies and checked
+  # against the request. iai-only.
+  "shekyl-chain-ingest::bodies_decode_iai:bench-internals,harness"
   # BA-T46: one block template built over the design load's listing.
   # The design load names 30 transactions a block; 28 2-in/2-out spends
   # are what one block admits at the genesis median. iai-only.

@@ -64,9 +64,8 @@ pub(crate) const fn handshake_refused(connector: ConnectorId) -> DialEnd {
 }
 
 /// The first bytes the peer sent are not a cell of this wire, on a
-/// connection this node accepted: a node on another framing, as every
-/// node before the cell layer is. This node's own close of a stream that
-/// opened. Nobody is judged by it: the peer is not banned and not scored.
+/// connection this node accepted: a node on another framing. This node's
+/// own close of a stream that opened. Nobody is judged by it: the peer is not banned and not scored.
 ///
 /// The same bytes in answer to this node's own dial are not this end but
 /// [`handshake_refused`]. `route::refused_end` chooses between the two,

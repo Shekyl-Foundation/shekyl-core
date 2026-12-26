@@ -16,7 +16,7 @@ command bodies and HTTP `.bin` RPC use. Spec:
 
 ## What this crate is not
 
-- Levin framing (`shekyl-levin`)
+- framing (the link layer's cells, `shekyl-link`)
 - typed command maps (`KV_SERIALIZE` / handshake / notify) — those are
   LV-2b, in `shekyl-levin`
 - JSON portable_storage

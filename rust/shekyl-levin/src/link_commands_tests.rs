@@ -14,10 +14,10 @@ use shekyl_link::{
 };
 
 use super::*;
+use crate::ingress::CAP_HANDSHAKE;
 use crate::{
-    CAP_BEFORE_SESSION, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
-    CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
-    CAP_STEM_TRANSACTION,
+    CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS, CAP_STEM_TRANSACTION,
 };
 
 const NOW: Duration = Duration::from_secs(5);
@@ -65,8 +65,8 @@ fn send(
 /// The commands a peer may start, with their caps, largest first.
 fn startable(caps: TipCaps) -> Vec<(Command, u64)> {
     let mut all = vec![
-        (Command::Handshake, CAP_BEFORE_SESSION),
-        (Command::TimedSync, CAP_BEFORE_SESSION),
+        (Command::Handshake, CAP_HANDSHAKE),
+        (Command::TimedSync, CAP_HANDSHAKE),
         (Command::NewTransactions, CAP_NEW_TRANSACTIONS),
         (Command::StemTransaction, CAP_STEM_TRANSACTION),
         (Command::NewCompactBlock, caps.compact_block),
@@ -157,10 +157,7 @@ fn a_session_holds_every_command_at_its_cap() {
     let total: u64 = after.iter().map(|(_, cap)| cap).sum();
     assert_eq!(caps.on_link().share().bytes(), total);
     assert_eq!(receiver.charged().started, total);
-    assert_eq!(
-        caps.on_link().before_handshake().bytes(),
-        CAP_BEFORE_SESSION
-    );
+    assert_eq!(caps.on_link().before_handshake().bytes(), CAP_HANDSHAKE);
     drop::<Charge>(held);
 }
 
@@ -243,7 +240,7 @@ fn the_handshake_comes_first() {
         }
     }
     let mut receiver = Receiver::new(caps.on_link(), NOW);
-    let over = start(&mut receiver, 1, Command::Handshake, CAP_BEFORE_SESSION + 1);
+    let over = start(&mut receiver, 1, Command::Handshake, CAP_HANDSHAKE + 1);
     assert_eq!(over.expect_err("over its cap").transition(), 5);
     // Once it is done, the handshake is not started again.
     let mut receiver = Receiver::new(caps.on_link(), NOW);

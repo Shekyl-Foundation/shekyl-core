@@ -11,8 +11,7 @@ use std::time::Duration;
 
 use shekyl_levin::{
     BasicNodeData, CoreSyncData, HandshakeRequest, HandshakeResponse, PortableMap,
-    RequestBundleBodies, RequestHeaders, TipCaps, CAP_REQUEST_HEADERS, LEVIN_SIGNATURE,
-    REQUESTS_IN_FLIGHT_HEADERS,
+    RequestBundleBodies, RequestHeaders, TipCaps, CAP_REQUEST_HEADERS, REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_link::{MessageId, Outgoing, PLACES_A_COMMAND};
 use shekyl_p2p_session::harness::new_transactions;
@@ -129,17 +128,9 @@ fn a_reply_arrives_by_the_id_its_request_went_under() {
 }
 
 #[test]
-fn the_old_framing_on_an_accepted_session_judges_nobody() {
-    let mut probe = Probe::accepted(NETWORK, caps());
-    probe.push(LEVIN_SIGNATURE.to_le_bytes().to_vec());
-    assert_eq!(closed(probe.read()), CloseKind::FramingMismatch);
-    assert!(!probe.link_closed());
-}
-
-#[test]
 fn garbage_in_answer_to_a_dial_is_the_dialed_peers_refusal() {
     let (mut probe, _) = Probe::dialed(NETWORK, caps());
-    probe.push(LEVIN_SIGNATURE.to_le_bytes().to_vec());
+    probe.push(vec![0xff; 64]);
     assert_eq!(closed(probe.read()), CloseKind::LevinHandshakeRejected);
 }
 

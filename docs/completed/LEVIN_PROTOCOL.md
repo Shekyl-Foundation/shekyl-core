@@ -1,4 +1,14 @@
 # Levin Protocol
+
+**Status: RETIRED 2026-12-25 — no node reads or writes this framing.** The
+link layer's cells are the only framing on a p2p connection
+([`LINK_LAYER_LAYOUT.md`](../design/LINK_LAYER_LAYOUT.md)), and the codec
+this document describes is deleted. The file is kept for the layout of the
+29-byte frame, which captures taken before cells hold. Its command list is
+not the command set: that is `rust/shekyl-levin/src/ingress.rs`
+(`Command`, and the retired ids in its module docs). Owns no open residue.
+Do not implement from this record.
+
 This is a document explaining the current design of the Levin protocol, as
 used by Shekyl. The protocol is largely inherited from cryptonote, but has
 undergone some changes.
@@ -38,9 +48,9 @@ maps in `shekyl-levin` are LV-2b (landed): handshake / timed-sync,
 2006–2010. Cryptonote blobs stay opaque bytes (`shekyl-wire`). Live
 `shekyld` dual-stack is the `#[ignore]` harness
 `rust/shekyl-levin/tests/dual_stack.rs` (`SHEKYLD_BIN`;
-[`docs/design/LV2_PORTABLE_STORAGE.md`](design/LV2_PORTABLE_STORAGE.md)
+[`docs/design/LV2_PORTABLE_STORAGE.md`](../design/LV2_PORTABLE_STORAGE.md)
 §12 step 4). Decision:
-[`docs/design/LV2_PORTABLE_STORAGE.md`](design/LV2_PORTABLE_STORAGE.md).
+[`docs/design/LV2_PORTABLE_STORAGE.md`](../design/LV2_PORTABLE_STORAGE.md).
 See also `docs/design/IMPLEMENTATION_INDEX.md` (LV row) and the
 `docs/FOLLOWUPS.md` "Levin p2p migration" entry.
 

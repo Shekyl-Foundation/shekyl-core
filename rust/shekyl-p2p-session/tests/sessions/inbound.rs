@@ -134,39 +134,37 @@ session_test!(first_bytes_that_are_not_a_cell_are_another_framing, async {
     assert!(!rig.sockets.is_banned(common::ip(6)));
 });
 
-// A node on the framing before the cell layer opens with that framing's
-// handshake. Its first seven bytes read as the header of an 8,449-byte
-// opening cell, so without the check the session would wait for a cell
-// that never completes and close on the handshake timer. It closes at
-// once, as a framing mismatch: no ban, no score, and a cause that says
-// what happened.
+// First bytes the cell codec can read as the start of a cell, which then
+// never completes, are held as a silent peer is: the session closes at the
+// handshake's deadline, with its cause. The bytes here are a fixed
+// literal, the 29-byte header of a handshake frame in the framing before
+// the cell layer; their first seven read as the header of an 8,449-byte
+// opening cell. Nothing in the tree builds or reads that framing.
 //
-// Red edit: delete the `is_old_framing` check in `link::read`; the close
-// is then the handshake timeout, 30 s later.
+// Red edit: in `Session::on_wake`, drop the close from the
+// `Due::Handshake` arm. The session then stays open.
 session_test!(
-    a_node_on_the_old_framing_closes_as_a_framing_mismatch,
+    first_bytes_that_never_complete_a_cell_close_at_the_handshake_deadline,
     async {
-        let mut rig = Rig::new(Settings::default());
+        const NEVER_A_CELL: [u8; 29] = [
+            0x01, 0x21, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, // that framing's signature
+            40, 0, 0, 0, 0, 0, 0, 0, // its payload length
+            1, // expect response
+            0xe9, 0x03, 0, 0, // command 1001
+            1, 0, 0, 0, // flags: request
+            1, 0, 0, 0, // protocol version
+        ];
+        let mut rig = Rig::new(Settings {
+            handshake_within: Duration::from_millis(200),
+            ..Settings::default()
+        });
         let (wire, _gap) = rig.accept(inbound_clearnet(10));
-        let payload = shekyl_levin::HandshakeRequest {
-            node_data: shekyl_levin::BasicNodeData {
-                network_id: NETWORK,
-            },
-            payload_data: common::peer_tip(),
-            nonce: [9; 32],
-        }
-        .store()
-        .expect("stores");
-        let old = shekyl_levin::invoke(Command::Handshake.wire_id(), &payload);
         let started = std::time::Instant::now();
-        wire.inject(old).await;
+        wire.inject(NEVER_A_CELL.to_vec()).await;
         let (facts, end) = rig.closed(wire.id).await;
-        assert!(started.elapsed() < Duration::from_secs(4), "at once");
+        assert!(started.elapsed() >= Duration::from_millis(150));
         assert!(!facts.established);
-        assert_eq!(kind(end), CloseKind::FramingMismatch);
-        assert!(matches!(end.failure().evidence(), Evidence::Local));
-        assert!(!end.failure().proves_misbehaviour());
-        assert!(!kind(end).refuses_session(), "the lists score nothing");
+        assert_eq!(kind(end), CloseKind::LevinHandshakeTimeout);
         assert!(!rig.sockets.is_banned(common::ip(10)), "no ban");
         assert!(rig.no_event().await, "no owner saw anything");
     }
