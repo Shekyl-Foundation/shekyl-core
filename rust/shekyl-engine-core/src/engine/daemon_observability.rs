@@ -130,14 +130,12 @@ async fn fetch_block(rpc: &HttpRpc, path: ReadPath, h: u64) -> Result<Option<Vec
     match path {
         ReadPath::Locked => {
             let shown = rpc
-                .call::<wire::BlockShow>(BlockShowSelect {
-                    block: BlockSelect {
-                        select: Selector::Height(Height(h)),
-                        pow: false,
-                        prune: Some(false),
-                    },
-                    section: false,
-                })
+                .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
+                    select: Selector::Height(Height(h)),
+                    pow: false,
+                    prune: Some(false),
+                    section: Some(false),
+                }))
                 .await;
             match shown {
                 Ok(block) => Ok(Some(block.body.0)),

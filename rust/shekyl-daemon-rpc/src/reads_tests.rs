@@ -17,7 +17,7 @@ use crate::read_facts::{
 use serde_json::json;
 use shekyl_types::{ArchivalLength, CurveTreeRoot, ShardId};
 use shekyl_wire::Transaction;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ── an in-memory chain read ─────────────────────────────────────────────
 
@@ -34,12 +34,30 @@ struct FakeRead {
     coinbase: Option<CoinbaseRange>,
     curve_after: Option<CurveTreeFacts>,
     alt: Vec<AltChainFacts>,
+    /// The last `section` switch `blocks_by_height` was asked for.
+    asked_section: AtomicBool,
 }
 
 impl ChainReadFacts for FakeRead {
-    fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
+    fn blocks_by_height(
+        &self,
+        heights: &[BlockHeight],
+        fill_section: bool,
+    ) -> Result<BlocksAt, FactsFault> {
+        self.asked_section.store(fill_section, Ordering::Relaxed);
         Ok(BlocksAt {
-            blocks: self.blocks.iter().take(heights.len()).cloned().collect(),
+            blocks: self
+                .blocks
+                .iter()
+                .take(heights.len())
+                .cloned()
+                .map(|mut block| {
+                    if !fill_section {
+                        block.section = None;
+                    }
+                    block
+                })
+                .collect(),
             failed: None,
         })
     }
@@ -97,6 +115,7 @@ fn at_height(height: u64, pow: bool) -> block::HeaderSelect {
         select: shared::Selector::Height(Height(height)),
         pow,
         prune: None,
+        section: None,
     })
 }
 
@@ -105,6 +124,7 @@ fn tip(pow: bool) -> block::HeaderSelect {
         select: shared::Selector::Tip,
         pow,
         prune: None,
+        section: None,
     })
 }
 
@@ -113,6 +133,7 @@ fn by_hash(hash: BlockHash) -> block::HeaderSelect {
         select: shared::Selector::Hash(block_hash(hash)),
         pow: false,
         prune: None,
+        section: None,
     })
 }
 
@@ -753,13 +774,13 @@ fn a_block_carries_its_header_bytes_transactions_and_first_index() {
         output_indices: Some(vec![41, 42]),
         ..FakeRead::default()
     };
-    let select = |s: shared::Selector, prune: bool| block::BlockShowSelect {
-        block: block::BlockSelect {
+    let select = |s: shared::Selector, prune: bool| {
+        block::BlockShowSelect(block::BlockSelect {
             select: s,
             pow: false,
             prune: Some(prune),
-        },
-        section: false,
+            section: Some(false),
+        })
     };
     let out = block_show(
         &f,
@@ -809,14 +830,12 @@ fn a_block_the_store_contradicts_is_a_store_fault() {
         output_indices: Some(vec![1]),
         ..FakeRead::default()
     };
-    let select = block::BlockShowSelect {
-        block: block::BlockSelect {
-            select: shared::Selector::Height(Height(5)),
-            pow: false,
-            prune: Some(true),
-        },
-        section: false,
-    };
+    let select = block::BlockShowSelect(block::BlockSelect {
+        select: shared::Selector::Height(Height(5)),
+        pow: false,
+        prune: Some(true),
+        section: Some(false),
+    });
     assert_eq!(
         block_show(&f, &read, &select),
         Err(RpcFault::Facts(FactsFault::Inconsistent))
@@ -828,8 +847,9 @@ fn a_block_the_store_contradicts_is_a_store_fault() {
 /// a reader bounding a reply by block weight must never receive it unasked.
 /// Unasked, neither key is in the reply, never an empty list a reader would
 /// take for a block that admits no bundle (rule 43); asked, both are, on
-/// `block_show` and on `block_list` alike. The edit that turns this red is
-/// filling either field without reading the request's `section`.
+/// `block_show` and on `block_list` alike. The facts read is asked with
+/// the same switch: the edit that turns this red is filling the section,
+/// or asking the facts for it, when the request left the switch off.
 #[test]
 fn a_block_read_carries_its_section_only_when_asked() {
     let keys = |block: &block::Block| {
@@ -852,22 +872,28 @@ fn a_block_read_carries_its_section_only_when_asked() {
         block_show(
             &f,
             &read,
-            &block::BlockShowSelect {
-                block: block::BlockSelect {
-                    select: shared::Selector::Height(Height(1_234_567)),
-                    pow: false,
-                    prune: Some(true),
-                },
-                section,
-            },
+            &block::BlockShowSelect(block::BlockSelect {
+                select: shared::Selector::Height(Height(1_234_567)),
+                pow: false,
+                prune: Some(true),
+                section: Some(section),
+            }),
         )
         .expect("a block")
     };
     let unasked = show(false);
+    assert!(
+        !f.asked_section.load(Ordering::Relaxed),
+        "an unasked block_show does not ask the facts for the section"
+    );
     assert_eq!(unasked.section, Asked::Unasked);
     assert_eq!(unasked.section_body, Asked::Unasked);
     assert_eq!(keys(&unasked), (false, false));
     assert_eq!(keys(&show(true)), (true, true));
+    assert!(
+        f.asked_section.load(Ordering::Relaxed),
+        "an asked block_show asks the facts for the section"
+    );
 
     let mut f = facts(true, 0);
     f.hash_chain_height = ChainCount::from_raw(1);
@@ -875,8 +901,10 @@ fn a_block_read_carries_its_section_only_when_asked() {
         blocks: vec![BlockRead {
             block: vec![1],
             txs: Vec::new(),
-            bundle_references: vec![vec![0xaa, 0x01]],
-            bundle_bodies: vec![vec![0xbb; 4096]],
+            section: Some(crate::chain_facts::FilledSection {
+                references: vec![vec![0xaa, 0x01]],
+                bodies: vec![vec![0xbb; 4096]],
+            }),
             draws: Some(1),
             archival_cumulative: ArchivalLength::from_raw(1),
         }],
@@ -901,8 +929,13 @@ fn a_block_read_carries_its_section_only_when_asked() {
         block
     };
     let unasked = list(false);
+    assert!(
+        !read.asked_section.load(Ordering::Relaxed),
+        "an unasked block_list does not ask the facts for the section"
+    );
     assert_eq!(keys(&unasked), (false, false));
     let asked = list(true);
+    assert!(read.asked_section.load(Ordering::Relaxed));
     assert_eq!(keys(&asked), (true, true));
     assert_eq!(
         asked.section_body,
@@ -923,8 +956,10 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
             BlockRead {
                 block: vec![1],
                 txs: Vec::new(),
-                bundle_references: vec![vec![0xaa, 0x01], vec![0xaa, 0x02]],
-                bundle_bodies: vec![vec![0xbb]],
+                section: Some(crate::chain_facts::FilledSection {
+                    references: vec![vec![0xaa, 0x01], vec![0xaa, 0x02]],
+                    bodies: vec![vec![0xbb]],
+                }),
                 draws: Some(2),
                 archival_cumulative: ArchivalLength::from_raw(40_000),
             },
@@ -934,8 +969,10 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
                     hash: TxHash::from_bytes([9; 32]),
                     body: stored_coinbase(),
                 }],
-                bundle_references: Vec::new(),
-                bundle_bodies: Vec::new(),
+                section: Some(crate::chain_facts::FilledSection {
+                    references: Vec::new(),
+                    bodies: Vec::new(),
+                }),
                 draws: None,
                 archival_cumulative: ArchivalLength::from_raw(52_100),
             },

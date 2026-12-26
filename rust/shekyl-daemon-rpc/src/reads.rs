@@ -25,7 +25,7 @@ use shekyl_rpc_types::wire::{archival, block, chain, shared, tx};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, KeyImage, PCanonicalId, TxHash};
 use shekyl_units::{wire::AtomicUnitsString, AtomicUnits};
 
-use crate::chain_facts::{BlockHeaderFacts, BlockLookup, ChainFacts, FactsFault};
+use crate::chain_facts::{BlockHeaderFacts, BlockLookup, ChainFacts, FactsFault, FilledSection};
 use crate::core::{FullForm, TxBody, TxSlot};
 use crate::info_facts::PoolScope;
 use crate::methods::{
@@ -40,6 +40,20 @@ use shekyl_chain_rules::{EmissionEpochFacts, EmissionEpochStanding};
 
 fn hash(bytes: [u8; 32]) -> HashHex {
     HashHex::from_bytes(bytes)
+}
+
+/// The reply's `section` and `section_body` from the facts' fill.
+/// `None` is unasked: both keys stay out of the reply. `Some` is the
+/// section the read loaded, and empty references are a block that
+/// admits no bundle.
+fn asked_section(section: Option<FilledSection>) -> (Asked<Vec<Bytes>>, Asked<Vec<Bytes>>) {
+    match section {
+        None => (Asked::Unasked, Asked::Unasked),
+        Some(filled) => (
+            Asked::Present(filled.references.into_iter().map(Bytes).collect()),
+            Asked::Present(filled.bodies.into_iter().map(Bytes).collect()),
+        ),
+    }
 }
 
 fn block_hash(id: BlockHash) -> HashHex {
@@ -407,7 +421,7 @@ pub fn block_show(
     read: &dyn ChainReadFacts,
     request: &block::BlockShowSelect,
 ) -> Result<block::Block, RpcFault> {
-    let select = request.block;
+    let select = request.0;
     let prune = select.prune.unwrap_or(false);
     let (lookup, what) = match select.select {
         shared::Selector::Tip => {
@@ -423,7 +437,7 @@ pub fn block_show(
         ),
         shared::Selector::Hash(id) => (BlockLookup::Hash(id.to_bytes()), format!("{id}")),
     };
-    let at = facts.block_at(lookup, select.pow)?;
+    let at = facts.block_at(lookup, select.pow, select.asks_section())?;
     let Some(found) = at.block else {
         return Err(missing_block(&what, at.chain_height));
     };
@@ -439,17 +453,14 @@ pub fn block_show(
             _ => Err(RpcFault::Facts(FactsFault::Inconsistent)),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let (section, section_body) = asked_section(found.section);
     Ok(block::Block {
         output_index: first_output_index(read, found.header.miner_tx_hash)?,
         header: header(&found.header, select.pow)?,
         body: Bytes(found.blob),
         tx,
-        section: Asked::when(request.section, || {
-            found.bundle_references.into_iter().map(Bytes).collect()
-        }),
-        section_body: Asked::when(request.section, || {
-            found.bundle_bodies.into_iter().map(Bytes).collect()
-        }),
+        section,
+        section_body,
         draws: found.draws.map(|count| Count(u64::from(count))).into(),
         archival_cumulative: found
             .archival_cumulative
@@ -483,7 +494,7 @@ pub fn block_list(
         .iter()
         .map(|height| BlockHeight::from_raw(height.0))
         .collect();
-    let bodies = read.blocks_by_height(&heights)?;
+    let bodies = read.blocks_by_height(&heights, request.section)?;
     let mut bodies = bodies.blocks.into_iter();
     heights
         .iter()
@@ -499,6 +510,7 @@ pub fn block_list(
             let body = bodies
                 .next()
                 .ok_or(RpcFault::Facts(FactsFault::Inconsistent))?;
+            let (section, section_body) = asked_section(body.section);
             Ok(shared::Slot::Item(block::Block {
                 output_index: first_output_index(read, found.miner_tx_hash)?,
                 // `block_list` takes no `pow` switch.
@@ -509,12 +521,8 @@ pub fn block_list(
                     .iter()
                     .map(|listed| block_tx(listed.hash, &listed.body, request.prune))
                     .collect(),
-                section: Asked::when(request.section, || {
-                    body.bundle_references.into_iter().map(Bytes).collect()
-                }),
-                section_body: Asked::when(request.section, || {
-                    body.bundle_bodies.into_iter().map(Bytes).collect()
-                }),
+                section,
+                section_body,
                 draws: body.draws.map(|count| Count(u64::from(count))).into(),
                 archival_cumulative: Some(Size(body.archival_cumulative.to_raw())).into(),
             }))

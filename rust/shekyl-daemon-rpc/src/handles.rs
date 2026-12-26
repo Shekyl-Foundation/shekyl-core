@@ -466,7 +466,12 @@ impl ChainFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn block_at(&self, _at: BlockLookup, _fill_pow_hash: bool) -> Result<BlockAt, FactsFault> {
+    fn block_at(
+        &self,
+        _at: BlockLookup,
+        _fill_pow_hash: bool,
+        _fill_section: bool,
+    ) -> Result<BlockAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
 }
@@ -507,7 +512,11 @@ impl ChainReadFacts for ChainReadAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn blocks_by_height(&self, _heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
+    fn blocks_by_height(
+        &self,
+        _heights: &[BlockHeight],
+        _fill_section: bool,
+    ) -> Result<BlocksAt, FactsFault> {
         Err(FactsFault::NotReady)
     }
 

@@ -318,6 +318,7 @@ async fn a_scenario_chains_headers_and_blocks_are_the_mined_blocks() {
                 select,
                 pow,
                 prune: None,
+                section: None,
             })
         };
         let at_height = |height: BlockHeight, pow| {
@@ -471,16 +472,18 @@ async fn a_scenario_chains_headers_and_blocks_are_the_mined_blocks() {
             let reply = block_show(
                 &facts,
                 &facts,
-                &BlockShowSelect {
-                    block: BlockSelect {
-                        select: Selector::Height(Height(m.height.to_raw())),
-                        pow: false,
-                        prune: Some(false),
-                    },
-                    section: false,
-                },
+                &BlockShowSelect(BlockSelect {
+                    select: Selector::Height(Height(m.height.to_raw())),
+                    pow: false,
+                    prune: Some(false),
+                    section: Some(false),
+                }),
             )
             .expect("in range");
+            // The read left `section` off, so the store did not load it
+            // and the reply omits both keys.
+            assert!(reply.section.is_unasked());
+            assert!(reply.section_body.is_unasked());
             assert_eq!(reply.body.0, m.template.block.serialize());
             assert_eq!(
                 reply
@@ -499,6 +502,21 @@ async fn a_scenario_chains_headers_and_blocks_are_the_mined_blocks() {
                     .collect::<Vec<_>>()
             );
         }
+        let asked = block_show(
+            &facts,
+            &facts,
+            &BlockShowSelect(BlockSelect {
+                select: Selector::Height(Height(tip.to_raw())),
+                pow: false,
+                prune: Some(false),
+                section: Some(true),
+            }),
+        )
+        .expect("in range");
+        assert!(
+            !asked.section.is_unasked() && !asked.section_body.is_unasked(),
+            "a block read that asks for the section carries both keys"
+        );
 
         // Past the tip: refused by height; an unknown hash is refused by
         // `block_header_show` and a `missing` slot in `block_header_list`.
@@ -593,6 +611,7 @@ async fn an_alt_block_by_hash_is_described_by_its_own_row() {
                     select,
                     pow,
                     prune: None,
+                    section: None,
                 }),
             )
         };
@@ -740,10 +759,25 @@ async fn the_store_facts_report_the_baseline_on_every_captured_chain() {
             };
             let cxx = borrowed.value();
             let at = facts
-                .block_at(BlockLookup::Height(*height), false)
+                .block_at(BlockLookup::Height(*height), false, false)
                 .expect("facts")
                 .block
                 .expect("a connected height has a block");
+            assert!(
+                at.section.is_none(),
+                "a block read that leaves section off does not load it"
+            );
+            if heights_read == 1 {
+                let asked = facts
+                    .block_at(BlockLookup::Height(*height), false, true)
+                    .expect("facts")
+                    .block
+                    .expect("a connected height has a block");
+                assert!(
+                    asked.section.is_some(),
+                    "a block read that asks for the section fills it"
+                );
+            }
             let header = &at.header;
             push(
                 *height,

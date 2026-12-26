@@ -576,8 +576,10 @@ pub(crate) mod tests {
         /// height — the state only a hash lookup can reach, and the one the
         /// height arm's bound makes unrepresentable.
         pub alt_declared_height: Option<BlockHeight>,
-        /// The last `pow` switch `block_header_at` was asked for.
+        /// The last `pow` switch `block_header_at` or `block_at` was asked for.
         pub asked_pow: AtomicBool,
+        /// The last `section` switch `block_at` was asked for.
+        pub asked_section: AtomicBool,
         /// The hash `block_at` was asked for, when it was asked by hash.
         pub asked_hash: std::sync::Mutex<Option<[u8; 32]>>,
         /// When set, `block_at` faults instead of answering.
@@ -646,8 +648,14 @@ pub(crate) mod tests {
             })
         }
 
-        fn block_at(&self, at: BlockLookup, fill_pow_hash: bool) -> Result<BlockAt, FactsFault> {
+        fn block_at(
+            &self,
+            at: BlockLookup,
+            fill_pow_hash: bool,
+            fill_section: bool,
+        ) -> Result<BlockAt, FactsFault> {
             self.asked_pow.store(fill_pow_hash, Ordering::Relaxed);
+            self.asked_section.store(fill_section, Ordering::Relaxed);
             if let Some(fault) = self.block_fault {
                 return Err(fault);
             }
@@ -682,8 +690,10 @@ pub(crate) mod tests {
                         TxHash::from_bytes(tagged_bytes(61)),
                         TxHash::from_bytes(tagged_bytes(67)),
                     ],
-                    bundle_references: Vec::new(),
-                    bundle_bodies: Vec::new(),
+                    section: fill_section.then(|| crate::chain_facts::FilledSection {
+                        references: Vec::new(),
+                        bodies: Vec::new(),
+                    }),
                     draws: Some(2),
                     archival_cumulative: Some(shekyl_types::ArchivalLength::from_raw(40_000)),
                 }),
@@ -800,6 +810,7 @@ pub(crate) mod tests {
             header: sample_header(),
             alt_declared_height: None,
             asked_pow: AtomicBool::new(false),
+            asked_section: AtomicBool::new(false),
             asked_hash: std::sync::Mutex::new(None),
             block_fault: None,
         }

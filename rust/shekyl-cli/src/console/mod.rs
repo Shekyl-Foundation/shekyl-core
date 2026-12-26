@@ -111,14 +111,12 @@ fn print_block(daemon: &DaemonClient, block: &crate::resolve::BlockRef) -> Resul
     };
     let reply = call::<wire::BlockShow>(
         daemon,
-        &BlockShowSelect {
-            block: BlockSelect {
-                select,
-                pow: true,
-                prune: Some(true),
-            },
-            section: false,
-        },
+        &BlockShowSelect(BlockSelect {
+            select,
+            pow: true,
+            prune: Some(true),
+            section: Some(false),
+        }),
     )?;
     Ok(render_block_header(&reply.header))
 }

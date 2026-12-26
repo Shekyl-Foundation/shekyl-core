@@ -55,31 +55,38 @@ pub struct BlockSelect {
     pub select: Selector,
     /// Fill the header's `pow` (IG-Q56). Off by default.
     pub pow: bool,
-    /// Carry each body pruned (IG-Q55); `None` on a method with no such
+    /// Carry each body pruned (IG-Q55). `None` on a method with no such
     /// switch.
     pub prune: Option<bool>,
+    /// Carry the block's `section` and `section_body` (IG-Q136). `None`
+    /// on a method with no such switch (a header read). `Some(false)`
+    /// leaves both keys out of the reply.
+    pub section: Option<bool>,
+}
+
+impl BlockSelect {
+    /// Whether this read asked for the block's section. A header read's
+    /// `section` is `None` and does not ask.
+    #[must_use]
+    pub const fn asks_section(self) -> bool {
+        matches!(self.section, Some(true))
+    }
 }
 
 /// `block_header_show`'s request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderSelect(pub BlockSelect);
 
-/// `block_show`'s request: the block, and the `section` switch only a
-/// whole block takes (a header has no section to carry).
+/// `block_show`'s request. A newtype of [`BlockSelect`]: `section` is
+/// `Some` because a whole block takes the switch, and a header read
+/// leaves it `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BlockShowSelect {
-    /// Which block, and the switches a header read shares.
-    pub block: BlockSelect,
-    /// Carry the block's `section` and `section_body` (IG-Q136). Off by
-    /// default: neither key is in the reply unless the request asks.
-    pub section: bool,
-}
+pub struct BlockShowSelect(pub BlockSelect);
 
-/// The request's keys; `section` is `None` for a header read, which does
-/// not take it.
+/// The request's keys. A switch the method does not take stays `None`
+/// and is omitted.
 fn write_select<S: serde::Serializer>(
     select: &BlockSelect,
-    section: Option<bool>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
@@ -89,7 +96,7 @@ fn write_select<S: serde::Serializer>(
     if let Some(prune) = select.prune {
         map.serialize_entry("prune", &prune)?;
     }
-    if let Some(section) = section {
+    if let Some(section) = select.section {
         map.serialize_entry("section", &section)?;
     }
     map.end()
@@ -97,7 +104,7 @@ fn write_select<S: serde::Serializer>(
 
 impl serde::Serialize for HeaderSelect {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        write_select(&self.0, None, serializer)
+        write_select(&self.0, serializer)
     }
 }
 
@@ -107,13 +114,13 @@ crate::wire_exclusive! {
         [hash: HashHex] => Selector::Hash(hash);
         [tip: null] => Selector::Tip;
         switch pow ["block header"];
-        build(select, pow) Self(BlockSelect { select, pow, prune: None })
+        build(select, pow) Self(BlockSelect { select, pow, prune: None, section: None })
     }
 }
 
 impl serde::Serialize for BlockShowSelect {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        write_select(&self.block, Some(self.section), serializer)
+        write_select(&self.0, serializer)
     }
 }
 
@@ -125,10 +132,12 @@ crate::wire_exclusive! {
         switch pow ["block header"];
         switch prune ["tx"];
         switch section ["block"];
-        build(select, pow, prune, section) Self {
-            block: BlockSelect { select, pow, prune: Some(prune) },
-            section,
-        }
+        build(select, pow, prune, section) Self(BlockSelect {
+            select,
+            pow,
+            prune: Some(prune),
+            section: Some(section),
+        })
     }
 }
 

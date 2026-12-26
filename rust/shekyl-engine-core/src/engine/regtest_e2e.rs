@@ -1585,6 +1585,7 @@ impl RegtestDaemon {
                 select: Selector::Tip,
                 pow: false,
                 prune: None,
+                section: None,
             }))
             .await
             .expect("block_header_show")
@@ -1675,14 +1676,12 @@ impl RegtestDaemon {
     /// The block at `height`, whole, its section asked for.
     pub(super) async fn block_at(&self, height: u64) -> wire::block::Block {
         self.rpc
-            .call::<wire::BlockShow>(BlockShowSelect {
-                block: BlockSelect {
-                    select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
-                    pow: false,
-                    prune: Some(false),
-                },
-                section: true,
-            })
+            .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
+                select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
+                pow: false,
+                prune: Some(false),
+                section: Some(true),
+            }))
             .await
             .unwrap_or_else(|e| panic!("block_show {height}: {e:?}"))
     }
@@ -1711,14 +1710,12 @@ impl RegtestDaemon {
     /// The block named by `hash`, whole.
     async fn block_by_hash(&self, hash: &str) -> wire::block::Block {
         self.rpc
-            .call::<wire::BlockShow>(BlockShowSelect {
-                block: BlockSelect {
-                    select: Selector::Hash(HashHex::from_hex(hash).expect("a block hash")),
-                    pow: false,
-                    prune: Some(false),
-                },
-                section: false,
-            })
+            .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
+                select: Selector::Hash(HashHex::from_hex(hash).expect("a block hash")),
+                pow: false,
+                prune: Some(false),
+                section: Some(false),
+            }))
             .await
             .expect("block_show")
     }
