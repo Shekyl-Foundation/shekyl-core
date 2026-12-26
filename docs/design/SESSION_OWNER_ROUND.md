@@ -1,8 +1,9 @@
 # The session as an owner: Round 0 (`LO-`)
 
-**Status:** OPEN. `LO-1` (places) and `LO-2` (how a reply finds its asker)
-are ruled (Rick, 2026-12-26). `LO-3` to `LO-9` are proposed. No code is
-written until they are ruled.
+**Status:** RULED. Rick ruled `LO-1` (places) and `LO-2` (how a reply finds
+its asker) on 2026-12-26, then `LO-3` to `LO-9` with changes and `LO-Q1` the
+same day, read against `0ca580b220`. Each answer below states the ruling.
+Built in #2088.
 
 **Read at:** dev `5f4c56be14`. Every `path:N` is at that commit, relative to
 `rust/` unless it names another root.
@@ -27,9 +28,8 @@ The session's link state sits in a `Mutex` that the session's task and every
   `windows_left` go;
 - its own pull request; no wire byte changes.
 
-The build pull request also adds the session to `OWNERSHIP_ROUND.md` §2 and
-as a package, and registers package D there (the link budget and the socket
-table, no build). Those edits are not in this round's pull request.
+The build adds the session to `OWNERSHIP_ROUND.md` §2 and as a package, and
+registers package D there (the link budget and the socket table, no build).
 
 ## 2. The code today
 
@@ -97,10 +97,15 @@ its last cell is cut, and it is a different type from a request's.
 | `RequestPlace` | the owner of a request command | handing a request over | with the answer, or when the session ends |
 | `ReplyPlace` | the owner a peer's request is delivered to (in `Asked`) | the answer | when the answer's last cell is cut |
 
-A place names its session and its command. Only the session mints one, and
-a place has no effect when dropped: the session keeps the count, and the
-owner keeps none (`WIRE_SIZE_SYSTEM.md:88`, "the owners keep no counts of
-their own", stays true).
+**A place is what an owner sends with** (Rick, 2026-12-26). It is typed by
+its command and carries its session, so a message of another command, or a
+send on another session, cannot be written. Only the session mints one. A
+place dropped unspent on a live session closes the session as this node's
+own close, as an `Asked` dropped unanswered does; on a closed session the
+drop does nothing. The session keeps the count, and the owner keeps none
+(`WIRE_SIZE_SYSTEM.md:88`, "the owners keep no counts of their own", stays
+true). A place that comes back reaches its owner as an event of the owner's
+own: a notice's at its last cell cut, a request's with its answer.
 
 **Each command this node starts has one owner.**
 
@@ -214,6 +219,11 @@ ends, its keys and places end with it, and the owner hears that once.
   So no send returns a refusal, and an owner has one path for everything it
   holds on a session.
 
+**Over the cap** (Rick, 2026-12-26). A hand-over over the cap in force for
+its command (2008 and 2015 follow the tip) returns its place to its owner
+marked "not taken", and the session stays open. An answer over its cap
+closes the session, as now.
+
 **The one handler.** On the session's task: settle the cap, mint the id,
 register the entitlement with the key, put the request in the scheduler, and
 pump. A cell can leave only when the pump runs, so the entitlement is always
@@ -230,31 +240,34 @@ unsent. `AWAITING_PER_SESSION` stays a constant. The build reads whether
 `awaiting.rs`'s per-session count is the same fact as 2016's places. If it
 is, the places own it and the count goes.
 
-### LO-3. The inbox — proposed
+### LO-3. The inbox — **ruled, 2026-12-26**
 
-Every message to the session spends or returns a token, so each kind's depth
-is a constant:
+Every message to the session spends or returns a token, so each kind's
+depth is counted from its own source (Rick, 2026-12-26):
 
-| Kind | Bound |
-| --- | --- |
-| A hand-over (notice or request) | the places owners hold: 18 |
-| An answer | the reply places owed: 12 |
-| A window | the session's one window token, which the relay holds: 1 |
-| A lease's end | the session's one read lease: 1 |
-| A carried 2019 given up | within 2019's places, counted above |
-| The pacing's drop of a held notice | within that notice's places, counted above |
+| Kind | Source | Bound |
+| --- | --- | --- |
+| A hand-over (notice or request) | the places owners hold | 18 |
+| An answer from an owner | the reply places owed, less the session's own answers to 1001 and 1002 | 10 |
+| A window | the session's one window token, which the relay holds | 1 |
+| A lease's end | the session's one read lease | 1 |
+| A carried stem given up | one slot: it can cross with its places coming back | 1 |
+| **The inbox** | | **31** |
 
-The inbox is a channel built at that capacity, 32, stated beside
-`SEND_ROOM` with a compile-time assertion. A sender holding a token cannot
-find it full. Two ends do not travel through it:
+The figure is its own constant, `SESSION_INBOX`, summed from those sources
+and asserted at compile time. It is not tied to `SEND_ROOM`. A send that
+finds the inbox full is a fault of this node's own count: it does not panic
+(no `expect`), and the session closes with a cause of its own,
+`InboxOverrun` (28).
 
-- **A close** is the existing latch, where the first cause stands. A
-  request dropped unanswered closes its session through it, as now
-  (`handle.rs:404-427`).
-- **The session's own sends** (1001, 1002, and an answer the relay's port
-  makes on the session's task) call the handler directly.
+**One door** (Rick, 2026-12-26). Every answer an owner makes goes through
+the inbox, the relay's port's answers on the session's task included. Only
+the session's own 1001 and 1002, and its answers to the peer's 1001 and
+1002, call the handler directly. A close is the existing latch, where the
+first cause stands; a request dropped unanswered closes its session through
+it, as now (`handle.rs:404-427`).
 
-### LO-4. No wait cycle — proposed
+### LO-4. No wait cycle — **ruled, 2026-12-26**
 
 - A handle's send never waits: the inbox has room for every token.
 - The session never waits on an owner. Every event it sends an owner is a
@@ -262,42 +275,68 @@ find it full. Two ends do not travel through it:
 - The task serves its inbox at both waits (`session.rs:410`, `:461`). At the
   first, while an owner holds a delivered message, hand-overs and answers
   are still served.
+- **The pool request** (Rick, 2026-12-26). The relay's port answers a 2010
+  on the session's task and blocks it on the pool owner
+  (`Port::txpool_complement`, `NodePoolDoor::shown_rows`, a `recv()`). It
+  becomes a question the pool answers later: the question carries the
+  `Asked` and its lease, and the answer goes through the session's inbox.
 
-One residue remains until package 8: the relay's port runs on the session's
-task through `dispatch` (for example the 2018 reply, `port.rs:336-346`) and
-takes the relay's `Held` and `Doors` locks there. Package 8 removes it.
+One residue stays for package 8: the relay's port still takes the relay's
+`Held` and `Doors` locks on the session's task through `dispatch`.
 
-### LO-5. The carrier — proposed
+### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26**
+
+**A stem's verdict is the session's** (Rick, 2026-12-26). The relay never
+decides that a stem was not sent. Giving one up is a message to the
+session, and the session answers "finished" or "not sent".
 
 - At its tick, the relay spends the session's window token.
 - If the writer has reported a window taken, the session cuts one and hands
   it over. If not, the window is refused: the carried message stays where
   it was, the same window is next, and the token comes back with the
   outcome "not taken". A refused dummy still spends its tick, as today.
-- When a carried message's last cell is cut, the event "finished" carries
-  the time of that cut. The relay draws the embargo at that time, not when
-  it hears the event (`shekyl-relay/src/graph/embargo.rs:397`).
+- When a carried message's last cell is cut, the session answers
+  "finished", with the time of that cut. The relay draws the embargo at
+  that time, not when it hears the answer
+  (`shekyl-relay/src/graph/embargo.rs:397`).
+- The case the test holds: a stem whose last window is the grace's last
+  window. The relay's due step sends that window and releases the lane in
+  one step. Today's shape then reports the stem `Discarded` and sends it to
+  a second peer. With the session's verdict it is "finished".
+- **Plain stems follow the same rule:** sent when the last cell is cut, not
+  sent when the session ends first.
+- Every unsent stem still goes through the relay's one zone function.
 - A tick that comes while the token is out counts as a refused window. That
   needs the session silent for a whole tick, at least 3.3 s.
 
-`windows_left` and `done` go: the relay hears "finished" or "not taken".
+`windows_left` and `done` go: the relay hears "finished", "not sent" or
+"not taken".
 
-### LO-6. A session that has ended — proposed
+### LO-6. A session that has ended — **ruled, 2026-12-26**
 
 As `LO-2`: a hand-over is taken and dropped, its places and keys end with
-the session, and the owner hears it once, by `on_closed`.
+the session, and the owner hears it once, by `on_closed`. A stem the session
+had not finished is "not sent" (`LO-5`): the end the relay hears carries the
+stems it did not send.
 
-### LO-7. The writer's acknowledgement — proposed
+### LO-7. The writer's acknowledgement — **ruled, 2026-12-26**
 
-The writer reports each cell or window it took. The report is a token of
-its lane (`Took<Paced>`, `Took<Window>`), carrying the upload limiter's
-state, and only the queue's pop makes one. `cell_taken` and `window_taken`
-take it, so neither can be called when nothing was taken, and the room
-checks before them go. That closes `LO-F4`. The queue is empty when the
-session starts, so its constructor gives the session one report of each
-lane; after that, each one comes from a pop.
+The writer reports each cell or window it took. The report is a token,
+`Took`, one kind for each lane, and `cell_taken` and `window_taken` take
+it, so neither can be called when nothing was taken, and the room checks
+before them go. That closes `LO-F4`.
 
-### LO-8. The byte queue — proposed: it stays
+**Which crate defines it.** `shekyl-link` does, because its `Sender` is what
+spends one; `shekyl-link` does not depend on the queue's crate
+(`shekyl-capped-stream`). The `Sender` mints one `Took` for each lane when
+it is made, the queue being empty, and a cut unit carries the `Took` it
+was cut with. The queue's crate depends on `shekyl-link` and holds the unit
+until its writer releases it; only then does the `Took` come out, and only
+the queue can take it out: opening a unit takes a key the `Sender` mints
+once with itself and the session moves into the queue when it builds it.
+The report carries the upload limiter's state.
+
+### LO-8. The byte queue stays — **ruled, 2026-12-26**
 
 The byte queue between the session and its writer is already the channel
 between them. After the change it has one producer, the session's task;
@@ -311,7 +350,7 @@ writer, and each lane holds one cell or one window. It passes `OW-R1`:
 Its close stays a latch either end may set, because the writer must stop
 even while the session is busy.
 
-### LO-9. Adversaries — proposed
+### LO-9. Adversaries — **ruled, 2026-12-26**
 
 - **A peer that fills the table.** The session still closes when a peer asks
   past the table. Unchanged.
@@ -320,7 +359,7 @@ even while the session is busy.
   inbox stays within its capacity. The reply deadline and the write stall
   end the session, as now.
 - **A peer that opens many sessions.** Each session is one task and one
-  inbox at capacity 32. A message in an inbox points to a shared body. The
+  inbox at capacity 31. A message in an inbox points to a shared body. The
   socket table's ceilings bound the sessions.
 - **A peer that times this node's answers.** Each answer gains the session
   task's wake time, which the delay figures (§5) show. The pace decides
@@ -346,27 +385,25 @@ first commit, and again after:
   (carrier jitter is shape as well as latency), on an idle node and a busy
   one (initial sync plus relay load), on the dev box and the floor device (a
   Raspberry Pi 4), in a measurement build;
-- `BA-T58`'s one-hop block rows. `BA-T58` is registered, not built, so
-  "repeat" means: the time per hop of a block announcement on the fleet, on
-  the before build and the after build.
+- the per-hop rows of a block announcement, read in the in-memory session
+  harness (Rick, 2026-12-24; `COVER_BY_SHAPE.md`, "Block propagation
+  time"), before and after.
 
 Rick judges the figures.
 
-## 6. Open questions
+## 6. LO-Q1. When a reply's deadline starts — **ruled, 2026-12-26**
 
-- **LO-Q1. When does a waiting request's reply deadline start?** Today it
-  starts when the request is registered (`receive.rs:527-536`). With 2016's
-  four places, a fourth request can wait behind three in this node's own
-  scheduler, which is this node's wait, not the peer's. Proposed: arm the
-  deadline when the request's last cell is cut. The entitlement is still
-  registered before the first cell can leave.
+The reply deadline starts when the request's last cell is cut. Until then
+the request's send deadline holds it. A reply that opens before that closes
+the session with a cause of its own, `ReplyBeforeAsked` (29). "Leaving" and
+"awaiting" are two states of the request's entry, not an optional deadline.
 
 ## 7. Also changing
 
 - **The harness probe** locks the link state at nine sites with no task. It
   becomes the owner of the same core the task drives and calls its handlers
   directly.
-- **The documents this makes false**, corrected in the build pull request:
+- **The documents this makes false**, corrected in the build:
   - [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md) §8: "Places" (two places
     a command), "A refusal" (a message with no place is refused to its
     caller) and "Held by type" (a place returns when dropped unspent);
