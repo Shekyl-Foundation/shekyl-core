@@ -111,6 +111,7 @@ pub const TABLE_CLASSES: &[(&str, AccumulatorClass)] = &[
     ("archival_budget", AccumulatorClass::Small),
     ("archival_budget_accruing", AccumulatorClass::Excluded),
     ("archival_bundle_body", AccumulatorClass::Excluded),
+    ("archival_bundle_filed", AccumulatorClass::Excluded),
     ("archival_bundle_queue", AccumulatorClass::Excluded),
     ("archival_bundle_references", AccumulatorClass::Small),
     ("archival_drawable_digest", AccumulatorClass::Excluded),

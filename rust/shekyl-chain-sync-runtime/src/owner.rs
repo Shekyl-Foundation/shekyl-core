@@ -56,9 +56,18 @@
 //!   peer's 2015 whose body is its reference's goes to the queue's
 //!   admission through the door, off this task, with its permit held to
 //!   the verdict; a bundle the queue admitted goes on as 2015 to every
-//!   established session but its supplier. A bundle this node filed
-//!   arrives on the door's feed and goes to every established session. A
-//!   2016 is served from the body store like any other request. When the
+//!   established session but its supplier, once. A bundle this node filed
+//!   is read from the store: the door's wake ([`FiledSignal`]) carries
+//!   nothing, and the owner sends each of this node's own open bundles
+//!   ([`ReadSnapshot::own_bundles`](shekyl_chain_store::store::ReadSnapshot::own_bundles))
+//!   that it has not yet relayed to every established session. A session
+//!   this node dialed is also sent every own open bundle it has not had
+//!   each time it states its height (its claim), so a bundle filed with no
+//!   peer, or with peers the relay gate held back, reaches a peer dialed
+//!   later. Only this node's own bundles are ever sent again, and never on
+//!   a session the peer opened (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5,
+//!   "Resend"; the tag of `SCS-P28`). A 2016 is served from the body store
+//!   like any other request. When the
 //!   model asks for a block's bundle bodies (`RequestBundleBodies`), what
 //!   the body store holds goes back at once and the rest is asked of the
 //!   sender as 2016; its 2017 answers the ask whose request id it
@@ -75,19 +84,20 @@
 //!   reply to any other request the model does not await is dropped, with
 //!   no fault to the peer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use shekyl_chain_ingest::connector::{BundleOffered, FiledBundle};
+use shekyl_chain_ingest::connector::{BundleOffered, FiledSignal};
 use shekyl_chain_ingest::service::{
     Alarm, ArrivalTag, BoundArrival as EntryArrival, Door, Frontier, Reply, SessionId,
 };
 use shekyl_chain_ingest::{ChainRules, TipChanged};
 use shekyl_chain_rules::{DrawableMemo, Tip};
+use shekyl_chain_store::codec::FiledMark;
 use shekyl_chain_store::codec::FollowingDegraded;
-use shekyl_chain_store::store::{ChainStore, SnapshotView};
+use shekyl_chain_store::store::{ChainStore, MarkedBundle, OwnBundles, SnapshotView};
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{
@@ -101,8 +111,8 @@ use shekyl_p2p_session::{
 };
 use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
-use shekyl_transport_layer::{declaration, Assessment};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
+use shekyl_transport_layer::{declaration, Assessment, Direction};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount, PrunableHash, Timestamp};
 use shekyl_warning::{Edge, Weighing};
 use shekyl_wire::{BlockBody, TxBody};
 use tokio::sync::{mpsc, watch};
@@ -765,6 +775,132 @@ struct Owner<C: Clock + Clone, R> {
     clock: ClockWatch,
     /// What the operator is being warned of.
     warnings: Warnings,
+    /// Which of this node's own open bundles have gone where.
+    own: OwnSent,
+}
+
+/// Whether this process has read which own bundles a previous run already
+/// fanned out.
+enum OneShot {
+    /// The store has not answered. An empty set would mean this process
+    /// has fanned nothing out, and the next wake would send every open
+    /// bundle again, including to sessions the peer opened.
+    Unread,
+    /// The prunable hashes whose one fan-out is done. Seeded from the
+    /// marks, then each hash this process fans out.
+    Sent(BTreeSet<PrunableHash>),
+}
+
+/// A bundle a session has been sent: its prunable hash and the residence
+/// the mark named then.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SentResidence {
+    hash: PrunableHash,
+    residence: shekyl_chain_store::codec::BundleResidence,
+}
+
+/// Which of this node's own bundles the owner has sent, in memory only
+/// (module docs). The identity is the bundle's prunable hash, not the
+/// height: a popped block's height can be issued again, and that bundle
+/// is a different hash.
+///
+/// - What a session has been sent leaves when the mark no longer names
+///   that hash at that residence. A pop that returns the bundle increases
+///   the residence, so the next claim sends it again even when the return
+///   landed before this owner read the store. A new bundle for the same
+///   height is a new hash.
+/// - A fanned-out hash stays while the store still marks it, which is past
+///   any pop that could return it. A returned bundle is the same hash, so
+///   it is never fanned out a second time.
+///
+/// After a restart the session sets are empty, so each dialed session is
+/// sent the own open bundles once more. The fan-out record is filled from
+/// the marks at start. Until that read lands it stays [`OneShot::Unread`],
+/// and no wake fans a bundle out.
+struct OwnSent {
+    one_shot: OneShot,
+    /// Sent on each session, by either path.
+    on: HashMap<Session, BTreeSet<SentResidence>>,
+}
+
+impl Default for OwnSent {
+    fn default() -> Self {
+        Self {
+            one_shot: OneShot::Unread,
+            on: HashMap::new(),
+        }
+    }
+}
+
+impl OwnSent {
+    /// The marks have been read. Their hashes are the fan-out record: a
+    /// previous run already sent them, or this process has not started
+    /// fanning out yet and they are the bundles already filed.
+    fn seed(&mut self, marks: impl IntoIterator<Item = PrunableHash>) {
+        self.one_shot = OneShot::Sent(marks.into_iter().collect());
+    }
+
+    /// The fan-out record has not been read from the store.
+    fn is_unread(&self) -> bool {
+        matches!(self.one_shot, OneShot::Unread)
+    }
+
+    /// Drop session records the marks no longer name at that residence,
+    /// and fan-out hashes the marks no longer hold. An unread fan-out
+    /// record stays unread.
+    fn prune(&mut self, open: &[MarkedBundle], marks: &[(BlockHeight, FiledMark)]) {
+        let open_hash = |hash: &PrunableHash| open.iter().any(|bundle| bundle.mark.hash == *hash);
+        for sent in self.on.values_mut() {
+            sent.retain(|item| {
+                open_hash(&item.hash)
+                    && marks
+                        .iter()
+                        .any(|(_, mark)| mark.hash == item.hash && mark.residence == item.residence)
+            });
+        }
+        if let OneShot::Sent(relayed) = &mut self.one_shot {
+            relayed.retain(|hash| marks.iter().any(|(_, mark)| mark.hash == *hash));
+        }
+    }
+
+    /// Whether `session` has been sent `mark`'s hash at `mark`'s residence.
+    fn has(&self, session: Session, mark: &FiledMark) -> bool {
+        self.on.get(&session).is_some_and(|sent| {
+            sent.contains(&SentResidence {
+                hash: mark.hash,
+                residence: mark.residence,
+            })
+        })
+    }
+
+    /// Whether the one fan-out of `hash` is done.
+    fn already_fanned(&self, hash: &PrunableHash) -> bool {
+        match &self.one_shot {
+            OneShot::Unread => false,
+            OneShot::Sent(sent) => sent.contains(hash),
+        }
+    }
+
+    /// The one fan-out of `hash` has been attempted.
+    ///
+    /// # Panics
+    ///
+    /// The fan-out record has not been read. Fan-out does not run until
+    /// [`Self::seed`].
+    fn mark_fanned(&mut self, hash: PrunableHash) {
+        let OneShot::Sent(sent) = &mut self.one_shot else {
+            panic!("fan-out runs only after the own-bundle marks have been read");
+        };
+        sent.insert(hash);
+    }
+
+    /// `session` took `mark`.
+    fn record(&mut self, session: Session, mark: &FiledMark) {
+        self.on.entry(session).or_default().insert(SentResidence {
+            hash: mark.hash,
+            residence: mark.residence,
+        });
+    }
 }
 
 /// One 2016 this owner sent: the block whose section names the bodies, and
@@ -833,7 +969,7 @@ where
     let base = (Instant::now(), timer.clock().now());
     let timer = Arc::new(timer);
     let wakes = Arc::clone(&timer);
-    let mut filed = Some(door.filed());
+    let filed: FiledSignal = door.filed();
     let mut owner = Owner {
         sync: Model::new(rules.trust(), schedule)
             .with_requesting(requesting)
@@ -862,7 +998,15 @@ where
         named_stall: None,
         clock: ClockWatch::default(),
         warnings: Warnings::new(),
+        own: OwnSent::default(),
     };
+    // What the last run filed was relayed then, or found no peer: it goes
+    // to the sessions this node dials, never fanned out again. A read that
+    // fails leaves the record unread. An empty record would fan every
+    // open bundle out on the next wake.
+    if let Some(marks) = owner.read_marks() {
+        owner.own.seed(marks.into_iter().map(|(_, mark)| mark.hash));
+    }
     // The fill does not exist yet: the frontier is genesis (§4.7).
     owner.event(Event::Fill {
         frontier: BlockHeight::ZERO,
@@ -903,10 +1047,8 @@ where
                 let set = latch.borrow_and_update().is_some();
                 owner.latch(set);
             },
-            bundle = next_filed(&mut filed), if filed.is_some() => {
-                if let Some(bundle) = bundle {
-                    owner.relay_filed(&bundle);
-                }
+            () = filed.wait() => {
+                owner.relay_own();
             },
             inbound_one = inbound.recv() => {
                 let Some(inbound_one) = inbound_one else {
@@ -946,26 +1088,6 @@ where
     };
     let _gone = owner.timer.deregister();
     how
-}
-
-/// The next bundle this node filed. A receiver that fell behind skips the
-/// bundles it missed and says how many; a feed whose sender is gone is
-/// the service stopping, and is not read again.
-async fn next_filed(
-    filed: &mut Option<tokio::sync::broadcast::Receiver<FiledBundle>>,
-) -> Option<FiledBundle> {
-    let receiver = filed.as_mut()?;
-    match receiver.recv().await {
-        Ok(bundle) => Some(bundle),
-        Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
-            tracing::warn!(missed, "the relay fell behind the bundles this node filed");
-            None
-        }
-        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-            *filed = None;
-            None
-        }
-    }
 }
 
 /// Whether the timing engine has delivered a wake. `Some` takes it, so the
@@ -1246,6 +1368,7 @@ where
                 let session = self.opened(&session);
                 self.claim(session, &sync, carrier);
                 drop(taken);
+                self.give_own(session);
             }
             Inbound::Message {
                 session,
@@ -1264,6 +1387,7 @@ where
                 self.transit.forget_session(session);
                 self.serving.remove(&session);
                 self.asks.remove(&session);
+                self.own.on.remove(&session);
                 self.door.session_closed(SessionId(session.socket().get()));
                 self.event(Event::SessionClosed { session });
             }
@@ -1662,22 +1786,113 @@ where
         }
     }
 
-    /// Relay a bundle this node filed (2015) to every established session.
-    fn relay_filed(&mut self, filed: &FiledBundle) {
-        match encode_notice(&relay_message(&filed.reference, &filed.body)) {
-            Ok(encoded) => {
-                let h = filed.reference.h();
-                relay::fan_out(
-                    self.sessions.iter(),
-                    None,
-                    &encoded,
-                    relay::Relayed::Bundle(h),
-                    &self.sync.rules_at(h),
-                    |session| self.sync.claimed_count(session),
-                );
+    /// This node's own bundles, read from the store, with the sent sets
+    /// pruned against that snapshot. `None` when the store could not be
+    /// read: the send waits for the next wake or claim.
+    fn read_own(&mut self) -> Option<OwnBundles> {
+        match self.store.begin_read().and_then(|snap| snap.own_bundles()) {
+            Ok(bundles) => {
+                self.own.prune(&bundles.open, &bundles.marks);
+                Some(bundles)
             }
-            Err(err) => tracing::error!(%err, "a filed bundle did not encode"),
+            Err(err) => {
+                tracing::error!(%err, "the store did not answer this node's own bundles");
+                None
+            }
         }
+    }
+
+    /// The marks the store holds. `None` when the store could not be read.
+    /// The bodies are not decoded: a seed needs the hashes, not the bundles.
+    fn read_marks(&self) -> Option<Vec<(BlockHeight, FiledMark)>> {
+        match self.store.begin_read().and_then(|snap| snap.filed_marks()) {
+            Ok(marks) => Some(marks),
+            Err(err) => {
+                tracing::error!(%err, "the store did not answer this node's own bundle marks");
+                None
+            }
+        }
+    }
+
+    /// The wake: this node filed a bundle. Each own open bundle not yet
+    /// fanned out goes as 2015, encoded once, to every established session
+    /// the relay gate lets it reach (module docs).
+    fn relay_own(&mut self) {
+        if self.own.is_unread() {
+            // Seeding from the marks as they stand now counts a bundle
+            // filed since the failed start read as already fanned out.
+            // Dialed sessions still receive it. Fan-out stays closed
+            // until a read lands, so a failed read is not an empty history.
+            if let Some(marks) = self.read_marks() {
+                self.own.seed(marks.into_iter().map(|(_, mark)| mark.hash));
+            }
+            return;
+        }
+        let Some(bundles) = self.read_own() else {
+            return;
+        };
+        for bundle in &bundles.open {
+            if self.own.already_fanned(&bundle.mark.hash) {
+                continue;
+            }
+            if self.relay_marked(bundle, None) {
+                self.own.mark_fanned(bundle.mark.hash);
+            }
+        }
+    }
+
+    /// `session` stated its height. A session this node dialed is sent each
+    /// own open bundle it has not had at the mark's current residence; a
+    /// session the peer opened is sent nothing (module docs).
+    fn give_own(&mut self, session: Session) {
+        let dialed = self
+            .sessions
+            .get(&session)
+            .is_some_and(|established| established.direction() == Direction::Outbound);
+        if !dialed {
+            return;
+        }
+        let Some(bundles) = self.read_own() else {
+            return;
+        };
+        for bundle in &bundles.open {
+            self.relay_marked(bundle, Some(session));
+        }
+    }
+
+    /// Send `bundle` as 2015, encoded once, through [`relay::fan_out`].
+    /// `only` names the one session to consider; `None` is every
+    /// established session. A session that already has this residence, or
+    /// that the gate holds back, or that has no room, is not recorded.
+    /// `false` when the notice did not encode: the fan-out was not attempted.
+    fn relay_marked(&mut self, bundle: &MarkedBundle, only: Option<Session>) -> bool {
+        let encoded = match encode_notice(&relay_message(
+            &bundle.entry.queued.reference,
+            &bundle.entry.body,
+        )) {
+            Ok(encoded) => encoded,
+            Err(err) => {
+                tracing::error!(%err, h = bundle.entry.h.to_raw(), "an own bundle did not encode");
+                return false;
+            }
+        };
+        let rules = self.sync.rules_at(bundle.entry.h);
+        let own = &self.own;
+        let sync = &self.sync;
+        let sent = relay::fan_out(
+            self.sessions.iter().filter(|(session, _)| {
+                only.is_none_or(|one| one == **session) && !own.has(**session, &bundle.mark)
+            }),
+            None,
+            &encoded,
+            relay::Relayed::Bundle(bundle.entry.h),
+            &rules,
+            |session| sync.claimed_count(session),
+        );
+        for session in sent {
+            self.own.record(session, &bundle.mark);
+        }
+        true
     }
 
     /// Serve `request` on a blocking thread. `taken` is held until the

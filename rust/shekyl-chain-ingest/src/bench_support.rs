@@ -598,7 +598,7 @@ impl BlockPath {
     pub fn tables_digest(&self) -> crate::trace::Digest {
         self.store
             .begin_read()
-            .and_then(|read| read.tables_digest_v1())
+            .and_then(|read| read.tables_digest_v2())
             .expect("the bench store digests its tables")
     }
 

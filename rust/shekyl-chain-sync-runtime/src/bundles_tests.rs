@@ -65,6 +65,7 @@ fn store_holding(bundles: &[(BundleRef, BundleBody)]) -> (TempDir, ChainStore) {
                 batch.queue_bundle(
                     reference,
                     body,
+                    shekyl_chain_store::store::BundleSource::Peer,
                     BlockHeight::from_raw(500),
                     BlockHash::from_bytes([0x7A; 32]),
                     16,

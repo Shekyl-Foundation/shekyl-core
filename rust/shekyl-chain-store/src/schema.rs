@@ -147,10 +147,11 @@ use shekyl_units::AtomicUnits;
 
 use crate::codec::{
     AltBlock, AltBodies, Blob, BlockBody, BlockDraws, BlockInfo, BondRecord, BundleReferencesBytes,
-    Coded, CurveTreeState, DrawableDigest, IssuedDigest, IssuedDraw, LayerHash, LeafCount, OutKey,
-    OutTx, Present, PropertyCellBytes, QueuedBody, QueuedBundle, RMarket, RecordedPow,
-    RuleSetInForce, SettlementRow, SigmaWorkMilli, SlashLogEntry, SupportIssued, SupportRow,
-    TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment, TxPrunedSegment, UndoLog,
+    Coded, CurveTreeState, DrawableDigest, FiledMark, IssuedDigest, IssuedDraw, LayerHash,
+    LeafCount, OutKey, OutTx, Present, PropertyCellBytes, QueuedBody, QueuedBundle, RMarket,
+    RecordedPow, RuleSetInForce, SettlementRow, SigmaWorkMilli, SlashLogEntry, SupportIssued,
+    SupportRow, TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment, TxPrunedSegment,
+    UndoLog,
 };
 use crate::ids::{IssuedDrawTuple, ReleaseJournalTuple, SupportIssuedTuple};
 use crate::lmdb_order::LmdbHashKey;
@@ -407,7 +408,7 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          review of #1102's B1): consensus data a switch connects at promotion, written by AL1 \
          from the cheap tier's verdict and removed with the row. The C++ held them in the \
          transaction pool under kept_by_block, a store this node prunes by local policy, so \
-         LMDB never holds them. Not chain state: Excluded from every digest, as alt_blocks is",
+         LMDB never holds them. Not chain state: Excluded from every chain-state digest, as alt_blocks is",
     ),
     (
         "archival_release_journal",
@@ -444,7 +445,7 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          SO-D12 increment 4c): one admitted bundle reference per block height inside the \
          response window, with the tip it was judged against. The C++ has no bundle and no \
          queue: its challenge path is the public urn deleted with its consensus role \
-         (DEL-008), so LMDB never holds it. Not chain state: Excluded from every digest, as \
+         (DEL-008), so LMDB never holds it. Not chain state: Excluded from every chain-state digest, as \
          alt_blocks is",
     ),
     (
@@ -452,7 +453,16 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
         "a bundle's prunable bytes keyed by the hash its reference names (§7.5): a block will \
          carry references, never bodies, and pull a body from here by that hash. Every body \
          has a holder (SI-41). Absent from LMDB for the reason archival_bundle_queue is. Not \
-         chain state: Excluded from every digest",
+         chain state: Excluded from every chain-state digest",
+    ),
+    (
+        "archival_bundle_filed",
+        "which queued bundles this node filed itself (§7.5): the height of the block this node \
+         produced, to the prunable hash of the bundle it filed and a residence that increases \
+         when a pop returns that bundle. The relay's one fan-out goes to every established \
+         session; a later send goes only to a session this node dialed. Both carry only these. \
+         Absent from LMDB for the reason archival_bundle_queue is. Not chain state: Excluded \
+         from every chain-state digest",
     ),
 ];
 
@@ -568,7 +578,7 @@ tables! {
     /// `alt_blocks` — key order `compare_hash32`; block hash → the alt
     /// block's record, bytes and reorg-survival witness in one row (S-ALT
     /// AL1–AL7, `DRS_E1_SALT.md` §3; `SAL-Q2`). Not chain state (§11.2):
-    /// `Excluded` from every digest, written outside any pop recording.
+    /// `Excluded` from every chain-state digest, written outside any pop recording.
     pub const ALT_BLOCKS: TableDefinition<LmdbHashKey, Coded<AltBlock>> =
         TableDefinition::new("alt_blocks");
 
@@ -849,7 +859,7 @@ tables! {
     /// entry per `h`, the first valid one; at most `W₂` entries, since an
     /// entry leaves when its window closes. Not chain state: written
     /// outside any pop recording, as `alt_blocks` is. Its body is in
-    /// [`ARCHIVAL_BUNDLE_BODY`] (SI-41). Appended last but one (ordinal 45).
+    /// [`ARCHIVAL_BUNDLE_BODY`] (SI-41). Ordinal 45.
     pub const ARCHIVAL_BUNDLE_QUEUE: TableDefinition<u64, Coded<QueuedBundle>> =
         TableDefinition::new("archival_bundle_queue");
 
@@ -858,9 +868,25 @@ tables! {
     /// by the hash its reference names (§7.5). Every body has a holder
     /// (SI-41): in 4c the queue; an alternative block and a main-chain
     /// block not past `D_max` are 4b's holders. Not chain state, as the
-    /// queue is not. Appended last (ordinal 46).
+    /// queue is not. Ordinal 46.
     pub const ARCHIVAL_BUNDLE_BODY: TableDefinition<[u8; 32], Coded<QueuedBody>> =
         TableDefinition::new("archival_bundle_body");
+
+    /// `archival_bundle_filed` — **Rust-only** ([`RUST_ONLY_TABLES`]);
+    /// height `h` → the [`FiledMark`] of the bundle this node filed for the
+    /// block it produced at `h` (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5).
+    /// Written in the write that queues that bundle, and only for a bundle
+    /// this node filed. It outlives the queue entry: a connect takes the
+    /// entry out and a pop puts it back, and the row still names it. The
+    /// mark's residence increases when that pop returns the bundle, so a
+    /// dialed session is sent it again, and a later bundle for a height
+    /// whose block was popped is a different hash. It leaves when its block
+    /// is popped, or when no legal pop can reopen its window: past
+    /// `h + W₂` by more than the reorg cap. At most one row per height in
+    /// that span. Not chain state, as the queue is not. Appended last
+    /// (ordinal 47).
+    pub const ARCHIVAL_BUNDLE_FILED: TableDefinition<u64, Coded<FiledMark>> =
+        TableDefinition::new("archival_bundle_filed");
 }
 
 #[cfg(test)]
@@ -957,6 +983,8 @@ mod tests {
             // body store.
             ("archival_bundle_queue", 45),
             ("archival_bundle_body", 46),
+            // Layout 37: which queued bundles this node filed.
+            ("archival_bundle_filed", 47),
         ];
         for &(name, index) in pinned {
             assert_eq!(

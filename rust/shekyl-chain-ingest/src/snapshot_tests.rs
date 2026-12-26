@@ -50,12 +50,12 @@ async fn sealed_store(dir: &Path, schedule: CappedEpoch) -> (Digest, ChainRules)
         )
         .expect("the copy opens");
         let read = opened.begin_read().expect("a snapshot");
-        let streamed = read.tables_digest_v1().expect("the digest");
+        let streamed = read.tables_digest_v2().expect("the digest");
         // Streamed from the store as it is read, it is the digest of the
         // rows held whole.
         assert_eq!(
             streamed,
-            shekyl_chain_store::tables_digest::tables_digest_v1(
+            shekyl_chain_store::tables_digest::tables_digest_v2(
                 &read.table_rows().expect("the rows")
             ),
             "the streamed tables digest is the one over the rows held"
@@ -182,7 +182,7 @@ async fn a_floor_copy_is_held_to_its_seal_without_the_digest() {
     )
     .expect("the floor copy opens");
     let read = opened.begin_read().expect("a snapshot");
-    assert_eq!(read.tables_digest_v1().expect("the digest"), digest);
+    assert_eq!(read.tables_digest_v2().expect("the digest"), digest);
 
     // Its own key, and one changed byte, are refused as the full open
     // refuses them, and nothing is copied.
