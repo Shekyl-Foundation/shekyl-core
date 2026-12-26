@@ -740,6 +740,7 @@ mod tests {
             &self,
             _at: crate::chain_facts::BlockLookup,
             _fill_pow_hash: bool,
+            _fill_section: bool,
         ) -> Result<crate::chain_facts::BlockAt, FactsFault> {
             unreachable!("dev_block_generate reads no block")
         }
@@ -901,6 +902,7 @@ mod tests {
             &self,
             _at: crate::chain_facts::BlockLookup,
             _fill_pow_hash: bool,
+            _fill_section: bool,
         ) -> Result<crate::chain_facts::BlockAt, FactsFault> {
             unreachable!("dev_block_generate reads no block")
         }

@@ -431,31 +431,13 @@ async fn a_held_pass_shows_no_wait_while_the_funding_is_built() {
 /// it spent: the stake engine's longest step (`OW-R2`) is read off a staker's
 /// own log, on whatever device it runs.
 ///
+/// The runtime has one thread, so the engine's task runs on the thread
+/// the capture records.
+///
 /// Red edit: drop the `tracing::info!` from [`StakeEngine::fund`].
-#[tokio::test(start_paused = true)]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_funding_step_logs_its_time_and_inputs() {
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    // This test's runtime has one thread, so the stake engine's handler runs
-    // on the thread the subscriber is set on.
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
+    let captured = shekyl_test_log::capture(tracing::Level::INFO);
 
     let wallet = Wallet::new();
     let stake = spawn_over(&[0, 1], &[], None);
@@ -464,7 +446,7 @@ async fn the_funding_step_logs_its_time_and_inputs() {
     assert_eq!(wallet.steps(), FUNDED);
     stake.shutdown().await;
 
-    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    let said = captured.text();
     let line = said
         .lines()
         .find(|line| line.contains("the stake's funding step is done"))

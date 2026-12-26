@@ -378,6 +378,7 @@ async fn the_q1_reads_answer_from_the_store_and_the_pool() {
                     .map(|height| Height(height.to_raw()))
                     .collect(),
                 prune,
+                section: false,
             };
             let blocks = block_list(
                 &facts,

@@ -10,8 +10,6 @@
 //! the caller. Revision 4's tests 12 to 16: a Tor timeout at or after the
 //! managed Tor's window is final within its test (Rick, 2026-10-26).
 
-#[path = "../support/log_capture.rs"]
-mod log_capture;
 #[path = "../support/path.rs"]
 mod path;
 #[path = "../support/rig.rs"]
@@ -23,7 +21,6 @@ mod inbound_host;
 mod judge;
 mod white;
 
-use log_capture::log_text;
 use rig::{wait_until, Answer, Rig, NETWORK};
 use std::net::Ipv4Addr;
 use std::sync::atomic::Ordering;
@@ -421,7 +418,7 @@ fn run_stalled(bound: usize, steps: u64) -> (usize, usize, usize) {
         .expect("register");
     let running = Arc::clone(dialer);
     let loop_thread = thread::spawn(move || {
-        log_text(tracing::Level::DEBUG, || {
+        shekyl_test_log::logged(tracing::Level::DEBUG, || {
             running.run(TOR, &owner, &mut SplitMix64::new(4));
         })
     });

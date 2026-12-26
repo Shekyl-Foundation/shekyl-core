@@ -634,8 +634,6 @@ fn block_show_asks_for_the_block_with_its_pow() {
         "body": "",
         "tx": [],
         "output_index": 0,
-        "section": [],
-        "section_body": [],
         "draws": 1,
         "archival_cumulative": 3141592,
     });

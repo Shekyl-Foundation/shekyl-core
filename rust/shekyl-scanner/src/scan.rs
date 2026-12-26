@@ -1468,7 +1468,7 @@ mod gate_tests {
         let tx = synthesize_tx(MAX_OUTPUTS + 1);
 
         let capture = EventCapture::default();
-        let result = tracing::subscriber::with_default(capture.clone(), || {
+        let result = shekyl_test_log::with(capture.clone(), || {
             scanner
                 .scan_transaction_with_cancel(0, TxHash::from_bytes([0u8; 32]), &tx, &mut || false)
         });
@@ -1511,7 +1511,7 @@ mod gate_tests {
         let tx = synthesize_tx(MAX_OUTPUTS);
 
         let capture = EventCapture::default();
-        let result = tracing::subscriber::with_default(capture.clone(), || {
+        let result = shekyl_test_log::with(capture.clone(), || {
             scanner
                 .scan_transaction_with_cancel(0, TxHash::from_bytes([0u8; 32]), &tx, &mut || false)
         });
@@ -1556,7 +1556,7 @@ mod gate_tests {
         tx.prefix.unlock_time = UNLOCK_TIME_BLOCK_SENTINEL;
 
         let capture = EventCapture::default();
-        let result = tracing::subscriber::with_default(capture.clone(), || {
+        let result = shekyl_test_log::with(capture.clone(), || {
             scanner
                 .scan_transaction_with_cancel(0, TxHash::from_bytes([0u8; 32]), &tx, &mut || false)
         });
@@ -1595,7 +1595,7 @@ mod gate_tests {
         tx.prefix.unlock_time = UNLOCK_TIME_BLOCK_SENTINEL - 1;
 
         let capture = EventCapture::default();
-        let result = tracing::subscriber::with_default(capture.clone(), || {
+        let result = shekyl_test_log::with(capture.clone(), || {
             scanner
                 .scan_transaction_with_cancel(0, TxHash::from_bytes([0u8; 32]), &tx, &mut || false)
         });
