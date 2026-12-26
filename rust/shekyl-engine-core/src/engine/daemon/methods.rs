@@ -231,13 +231,57 @@ mod tests {
         helpers
     }
 
+    /// The typed calls that read the reply under a bound
+    /// ([`shekyl_rpc_client::Rpc::call_bounded`]).
+    const BOUNDED_MARKERS: [&str; 2] = ["call_bounded::<", "call_or_refusal_bounded::<"];
+
+    /// The typed calls that read the reply whole.
+    const UNBOUNDED_MARKERS: [&str; 2] = ["call::<", "call_or_refusal::<"];
+
+    /// The reads whose reply grows with what they ask for, which the engine
+    /// asks only under a bound (`super::super::reply_bounds`, rule 44).
+    const READ_UNDER_A_BOUND: [&str; 1] = ["TxList"];
+
+    /// Each method the engine's production code calls under `markers`.
+    fn called_with(markers: &[&str]) -> BTreeSet<String> {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = BTreeSet::new();
+        for (_, text) in production_sources(&src) {
+            for marker in markers {
+                found.extend(named_after(&text, marker, '>'));
+            }
+        }
+        found
+    }
+
+    /// A read whose reply grows is asked only under its bound: never by a
+    /// typed call that reads the reply whole, and at least once bounded,
+    /// so the scan has found the reads it guards. Red edit: a
+    /// `call::<wire::TxList>` in a production module, or `TxListBatch::list`
+    /// asking with `call` (`reply_bounds.rs`).
+    #[test]
+    fn the_reads_that_grow_are_read_under_a_bound() {
+        let whole = called_with(&UNBOUNDED_MARKERS);
+        let bounded = called_with(&BOUNDED_MARKERS);
+        for method in READ_UNDER_A_BOUND {
+            assert!(
+                !whole.contains(method),
+                "{method} is read whole somewhere in the engine; ask it with call_bounded"
+            );
+            assert!(
+                bounded.contains(method),
+                "{method} is never asked under a bound: the scan found no bounded call"
+            );
+        }
+    }
+
     /// The methods the engine's production code calls, from its source.
     fn called_by_the_engine() -> BTreeSet<String> {
         let helpers = client_helpers();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = BTreeSet::new();
         for (_, text) in production_sources(&src) {
-            for marker in ["call::<", "call_or_refusal::<"] {
+            for marker in BOUNDED_MARKERS.iter().chain(&UNBOUNDED_MARKERS) {
                 found.extend(named_after(&text, marker, '>'));
             }
             // `<wire::M as RpcMethod>::NAME`: a request built by hand, as the

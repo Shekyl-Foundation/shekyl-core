@@ -71,7 +71,8 @@ use shekyl_rpc_rendezvous::{
 use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
 
-use crate::JsonRpcError;
+use crate::reply_bound::Bounded;
+use crate::{JsonRpcError, ReplyBound};
 
 #[cfg(test)]
 mod cancel_tests;
@@ -515,21 +516,28 @@ impl LocalTarget {
     /// [`LocalFault`], from the dial or the exchange; a call the deadline
     /// ends is [`LocalFault::Unreachable`].
     pub fn post(&self, body: &[u8], within: Duration) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
-        self.post_on(&line::Line::uncut(), body, within)
+        match self.post_on(&line::Line::uncut(), body, within, None)? {
+            Bounded::Within(reply) => Ok(reply),
+            // No bound was asked, and a reply read with none is never over
+            // one; the arm is the type's, not a path.
+            Bounded::Over(bound) => Err(LocalFault::Unreachable(bound.exceeded().to_string())),
+        }
     }
 
     /// [`Self::post`] on a line its waiter can cut: nothing is sent once it
-    /// is, and an exchange under way ends with it.
+    /// is, and an exchange under way ends with it. A reply past `bound` is
+    /// read no further.
     fn post_on(
         &self,
         line: &line::Line,
         body: &[u8],
         within: Duration,
-    ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
         let deadline = Instant::now() + within;
         line.held().map_err(hung_up)?;
         let stream = self.dial_by(Some(deadline))?;
-        exchange(stream, line, body, deadline, within)
+        exchange(stream, line, body, deadline, within, bound)
     }
 
     /// One call of method `M`, the same envelope and checks a channel call
@@ -709,13 +717,14 @@ fn exchange(
     body: &[u8],
     deadline: Instant,
     within: Duration,
-) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
     let cut = stream
         .try_clone()
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
     let under_way = line.open(cut).map_err(hung_up)?;
     let mut stream = Deadlined { stream, deadline };
-    let reply = post_over(&mut stream, body).map_err(|e| {
+    let reply = post_over_within(&mut stream, body, bound).map_err(|e| {
         if Instant::now() >= deadline {
             no_reply(within)
         } else {
@@ -799,7 +808,8 @@ fn exchange(
     body: &[u8],
     deadline: Instant,
     within: Duration,
-) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
     use std::sync::mpsc::RecvTimeoutError;
 
     /// How often a stopped call cancels the thread's I/O again.
@@ -819,7 +829,7 @@ fn exchange(
             // Said on the way out too, so a thread that panicked is heard:
             // the line's own sender keeps the channel open.
             let ended = Ended(send);
-            let reply = post_over(&mut stream, &body);
+            let reply = post_over_within(&mut stream, &body, bound);
             drop(ended.0.send(Event::Reply(reply)));
         })
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
@@ -904,7 +914,7 @@ impl Write for Stoppable {
 #[derive(Debug)]
 enum Event {
     /// The exchange ended, with the reply or the failure.
-    Reply(Result<Zeroizing<Vec<u8>>, String>),
+    Reply(Result<Bounded<Zeroizing<Vec<u8>>>, String>),
     /// The thread ended.
     Ended,
     /// The line was cut.
@@ -936,6 +946,51 @@ pub fn post_over<S: Read + Write>(
     stream: &mut S,
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, String> {
+    write_request(stream, payload)?;
+    let mut raw = Zeroizing::new(Vec::new());
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read response: {e}"))?;
+    http_body(&raw)
+}
+
+/// [`post_over`] under `bound`: the read stops once the reply passes what
+/// a body of that bound can come to with its head and framing
+/// ([`crate::reply_bound::framed`]), and a decoded body past the bound is
+/// [`Bounded::Over`]. With no bound it is [`post_over`].
+fn post_over_within<S: Read + Write>(
+    stream: &mut S,
+    payload: &[u8],
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, String> {
+    let Some(bound) = bound else {
+        return post_over(stream, payload).map(Bounded::Within);
+    };
+    write_request(stream, payload)?;
+    let framed = crate::reply_bound::framed(bound);
+    // One byte past the limit tells a reply that reached it from one that
+    // passed it.
+    let read_at_most = u64::try_from(framed)
+        .ok()
+        .and_then(|limit| limit.checked_add(1))
+        .unwrap_or(u64::MAX);
+    let mut raw = Zeroizing::new(Vec::new());
+    Read::by_ref(stream)
+        .take(read_at_most)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read response: {e}"))?;
+    if raw.len() > framed {
+        return Ok(Bounded::Over(bound));
+    }
+    let body = http_body(&raw)?;
+    if body.len() > bound.get() {
+        return Ok(Bounded::Over(bound));
+    }
+    Ok(Bounded::Within(body))
+}
+
+/// Write one `Connection: close` request for the JSON-RPC path.
+fn write_request<S: Write>(stream: &mut S, payload: &[u8]) -> Result<(), String> {
     let request = format!(
         "POST {JSON_RPC_PATH} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -944,12 +999,7 @@ pub fn post_over<S: Read + Write>(
     stream
         .write_all(request.as_bytes())
         .and_then(|()| stream.write_all(payload))
-        .map_err(|e| format!("write request: {e}"))?;
-    let mut raw = Zeroizing::new(Vec::new());
-    stream
-        .read_to_end(&mut raw)
-        .map_err(|e| format!("read response: {e}"))?;
-    http_body(&raw)
+        .map_err(|e| format!("write request: {e}"))
 }
 
 /// The body of an HTTP/1.1 reply read to its end: a 200's body, de-chunked
@@ -1072,6 +1122,9 @@ pub struct LocalRpc {
     target: Arc<LocalTarget>,
     within: Duration,
     refused: latch::Latch,
+    /// The most a reply may hold ([`Self::reply_bounded`]); `None` reads a
+    /// reply to its end.
+    reply_bound: Option<ReplyBound>,
 }
 
 /// The one clearer of a [`LocalRpc`]'s latch, made with it by
@@ -1125,6 +1178,7 @@ impl LocalRpc {
             target: Arc::new(target),
             within,
             refused: latch::Latch::default(),
+            reply_bound: None,
         }
     }
 
@@ -1175,9 +1229,18 @@ impl LocalRpc {
     #[must_use]
     pub fn bounded(&self, within: Duration) -> Self {
         Self {
-            target: Arc::clone(&self.target),
             within,
-            refused: self.refused.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// This client with each later call's reply bounded by `bound`
+    /// ([`ReplyBound`]): the same target, deadline and latched refusal.
+    #[must_use]
+    pub(crate) fn reply_bounded(&self, bound: ReplyBound) -> Self {
+        Self {
+            reply_bound: Some(bound),
+            ..self.clone()
         }
     }
 
@@ -1194,10 +1257,11 @@ impl Rpc for LocalRpc {
     fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         let target = Arc::clone(&self.target);
         let within = self.within;
+        let bound = self.reply_bound;
         let refused = self.refused.clone();
         async move {
             let ticket = refused.begin_meeting().map_err(rpc_error)?;
-            let joined = line::drive(move |line| target.post_on(&line, &body, within)).await;
+            let joined = line::drive(move |line| target.post_on(&line, &body, within, bound)).await;
             let dialled = match joined {
                 Ok(dialled) => dialled,
                 Err(e) => {
@@ -1211,9 +1275,29 @@ impl Rpc for LocalRpc {
             };
             let verdict = concluded(DialKind::Meeting, &dialled);
             refused.finish(ticket, &verdict);
-            dialled.map(|reply| reply.to_vec()).map_err(rpc_error)
+            answered(dialled)
         }
     }
+
+    /// The reply is read no further than `bound`
+    /// ([`Self::reply_bounded`]).
+    fn post_bounded(
+        &self,
+        body: Vec<u8>,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        let bounded = self.reply_bounded(bound);
+        async move { bounded.post(body).await }
+    }
+}
+
+/// A call on the owner's leg, as the wallet reads it: the reply, the
+/// daemon's over-long reply ([`ReplyBound::exceeded`]), or the fault.
+fn answered(dialled: Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault>) -> Result<Vec<u8>, RpcError> {
+    dialled
+        .map_err(rpc_error)?
+        .answer()
+        .map(|reply| reply.to_vec())
 }
 
 /// How a call on the owner's leg ended, for a client whose door is still
@@ -1257,8 +1341,9 @@ impl LocalRpc {
         };
         let target = Arc::clone(&self.target);
         let within = self.within;
+        let bound = self.reply_bound;
         let joined = line::drive(move |line| {
-            let dialled = target.post_on(&line, &body, within);
+            let dialled = target.post_on(&line, &body, within, bound);
             let found = match &dialled {
                 Err(LocalFault::Service { .. }) => Some(crate::target::service_leg(&target)),
                 _ => None,
@@ -1278,7 +1363,7 @@ impl LocalRpc {
         let Some(found) = found else {
             let verdict = concluded(DialKind::Meeting, &dialled);
             self.refused.finish(ticket, &verdict);
-            return UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error));
+            return UntilService::Owner(answered(dialled));
         };
         match found {
             Ok(Some((leg, bundle))) => {
@@ -1292,11 +1377,11 @@ impl LocalRpc {
             Err(crate::ResolveFault::Service(_)) => {
                 let verdict = concluded(DialKind::Meeting, &dialled);
                 self.refused.finish(ticket, &verdict);
-                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+                UntilService::Owner(answered(dialled))
             }
             Ok(None) => {
                 self.refused.finish(ticket, &latch::Verdict::Spend);
-                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+                UntilService::Owner(answered(dialled))
             }
             Err(fault) => {
                 self.refused.finish(ticket, &latch::Verdict::Spend);

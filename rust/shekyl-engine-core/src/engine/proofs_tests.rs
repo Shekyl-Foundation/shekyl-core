@@ -1061,8 +1061,8 @@ mod check_workflows {
 
     #[tokio::test]
     async fn fetch_proof_txs_chunks_at_the_daemon_batch_cap() {
-        // 250 unique txids must resolve in ceil(250 / 100) = 3
-        // batched calls (TXS_PER_REQUEST = 100), not 250.
+        // 250 unique txids must resolve in ceil(250 / TXS_PER_REQUEST)
+        // batched calls, not 250.
         let fx = make_fixture(vec![]);
         // 250 DISTINCT bodies, each under the hash its own bytes produce.
         // Synthesising ids against one shared body is no longer expressible:
@@ -1109,7 +1109,10 @@ mod check_workflows {
             .expect("fixture daemon is synchronized");
         let bodies = chain.txs(&rpc, &ids).await.expect("all txs served");
         assert_eq!(bodies.len(), 250);
-        assert_eq!(rpc.tx_list_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            rpc.tx_list_calls.load(Ordering::SeqCst),
+            250_usize.div_ceil(crate::engine::daemon::reply_bounds::TXS_PER_REQUEST)
+        );
     }
 
     /// Verification refuses while the daemon reports syncing, on both

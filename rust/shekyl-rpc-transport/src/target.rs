@@ -28,7 +28,7 @@ use shekyl_rpc_client::RpcError;
 
 use crate::channel::{self, Held, WalletChannel};
 use crate::local::{self, LocalRpc};
-use crate::DaemonTransport;
+use crate::{DaemonTransport, ReplyBound};
 
 /// What a wallet is configured to reach (`RPC_CHANNEL.md` RT-15): "this
 /// computer" when no `daemon-endpoint` is given, otherwise the enrolled node.
@@ -365,6 +365,9 @@ impl DaemonTarget {
 pub struct OwnerUntilService {
     owner: LocalRpc,
     within: Duration,
+    /// The longest reply a call reads, on the owner socket and on the
+    /// channel alike; `None` reads the whole reply.
+    reply_bound: Option<ReplyBound>,
     door: std::sync::Arc<ServiceDoor>,
 }
 
@@ -423,6 +426,7 @@ impl OwnerUntilService {
         Self {
             owner: LocalRpc::within(local, within),
             within,
+            reply_bound: None,
             door: std::sync::Arc::new(ServiceDoor {
                 network,
                 key_file,
@@ -464,18 +468,37 @@ impl OwnerUntilService {
         Self {
             owner: self.owner.bounded(within),
             within,
+            reply_bound: self.reply_bound,
             door: std::sync::Arc::clone(&self.door),
+        }
+    }
+
+    /// This transport with each later call reading no more than `bound` of
+    /// the reply, on the owner socket and on the channel: the same latch
+    /// and the same switch.
+    #[must_use]
+    pub(crate) fn reply_bounded(&self, bound: ReplyBound) -> Self {
+        Self {
+            owner: self.owner.reply_bounded(bound),
+            within: self.within,
+            reply_bound: Some(bound),
+            door: std::sync::Arc::clone(&self.door),
+        }
+    }
+
+    /// The door's channel under this transport's call and reply bounds.
+    fn on(&self, channel: &WalletChannel) -> WalletChannel {
+        let channel = channel.bounded(self.within);
+        match self.reply_bound {
+            Some(bound) => channel.reply_bounded(bound),
+            None => channel,
         }
     }
 
     /// POST `body` on the door as it is now.
     pub(crate) async fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
         if let Some(channel) = self.door.channel() {
-            return channel
-                .bounded(self.within)
-                .post(body)
-                .await
-                .map_err(RpcError::from);
+            return self.on(&channel).answer(body).await;
         }
         let (leg, bundle, body) = match self.owner.post_until_service(body).await {
             local::UntilService::Owner(ended) => return ended,
@@ -486,11 +509,7 @@ impl OwnerUntilService {
             .await
             .map_err(|e| RpcError::InternalError(format!("the service's channel task: {e}")))?
             .map_err(RpcError::from)?;
-        channel
-            .bounded(self.within)
-            .post(body)
-            .await
-            .map_err(RpcError::from)
+        self.on(&channel).answer(body).await
     }
 }
 

@@ -1,0 +1,120 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The reply bounds against the wire's own encoding: the largest honest
+//! reply fits, read through the wallet's client on the owner's leg, and a
+//! longer one is refused before the rest is read.
+
+use super::*;
+use crate::engine::daemon::DaemonClient;
+use serde_json::json;
+use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
+use shekyl_rpc_types::kinds::{Asked, Bytes, Count, Height, Integer, Size, Time};
+use shekyl_rpc_types::nullable::Nullable;
+use shekyl_rpc_types::wire::shared::Slot;
+use shekyl_rpc_types::wire::tx::TxEntry;
+use shekyl_wire::transaction::MAX_OUTPUTS;
+
+/// The largest entry an honest daemon writes for one id under `prune`: a
+/// body of [`MAX_TX_SIZE`], every number at its widest, and every output.
+fn largest_entry() -> TxEntry {
+    TxEntry {
+        id: HashHex::from_bytes([0xff; 32]),
+        body: Bytes(vec![0xff; MAX_TX_SIZE]),
+        prunable_hash: Asked::Present(HashHex::from_bytes([0xff; 32])),
+        pqc_auth_hash: Asked::Present(Nullable(Some(HashHex::from_bytes([0xff; 32])))),
+        archival_size: Asked::Present(Size(u64::MAX)),
+        pooled: false,
+        mined_height: Nullable(Some(Height(u64::MAX))),
+        confirmations: Nullable(Some(Count(u64::MAX))),
+        mined_time: Nullable(Some(Time(u64::MAX))),
+        output_index: vec![Integer(u64::MAX); MAX_OUTPUTS],
+        public: Nullable(Some(false)),
+    }
+}
+
+/// The JSON-RPC reply carrying `result`, as the daemon writes one.
+fn reply_body(result: &impl serde::Serialize) -> Vec<u8> {
+    serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": 0, "result": result}))
+        .expect("a reply serializes")
+}
+
+/// `count` ids for one request.
+fn ids(count: usize) -> Vec<HashHex> {
+    (0..count)
+        .map(|n| HashHex::from_bytes([u8::try_from(n).expect("a few ids"); 32]))
+        .collect()
+}
+
+/// One entry's fields besides its body fit their room.
+#[test]
+fn an_entry_s_fields_fit_their_room() {
+    let entry = serde_json::to_vec(&Slot::Item(largest_entry())).expect("an entry serializes");
+    let fields = entry.len() - base64_len(MAX_TX_SIZE);
+    assert!(
+        fields < TX_ENTRY_FIELDS,
+        "an entry's fields take {fields} bytes, past their room of {TX_ENTRY_FIELDS}"
+    );
+}
+
+/// A request carries no more ids than one maximum block's worth of the
+/// largest transactions.
+#[test]
+fn a_request_carries_at_most_a_block_s_worth() {
+    assert!(TxListBatch::of(ids(TXS_PER_REQUEST), true).is_ok());
+    assert!(matches!(
+        TxListBatch::of(ids(TXS_PER_REQUEST + 1), true),
+        Err(RpcError::InternalError(_))
+    ));
+}
+
+/// The longest honest reply to a full request is read whole through the
+/// wallet's client: every entry at its largest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_largest_honest_reply_is_read() {
+    let reply: Vec<Slot<TxEntry>> = (0..TXS_PER_REQUEST)
+        .map(|_| Slot::Item(largest_entry()))
+        .collect();
+    let body = reply_body(&reply);
+    assert!(
+        body.len() <= tx_list_reply(TXS_PER_REQUEST).get(),
+        "the largest honest reply is {} bytes, past the bound",
+        body.len()
+    );
+    let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |_| {
+        fake_owner::ok_json(&body)
+    });
+    let client = DaemonClient::new(node.transport());
+    let listed = TxListBatch::of(ids(TXS_PER_REQUEST), true)
+        .expect("a full request")
+        .list(&client)
+        .await
+        .expect("the largest honest reply is read");
+    assert_eq!(listed.len(), TXS_PER_REQUEST);
+}
+
+/// A daemon that sends more than the longest honest reply is refused as a
+/// daemon breaking the protocol, before the rest is read: the reply claims
+/// a gigabyte and ends early, so a client reading to its end meets a short
+/// body instead. Red edit: `TxListBatch::list` asks with `call`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_past_the_bound_is_refused_before_the_rest_is_read() {
+    let bound = tx_list_reply(1).get();
+    let mut raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+        Content-Length: 1000000000\r\nConnection: close\r\n\r\n"
+        .to_vec();
+    raw.extend(std::iter::repeat_n(b' ', 3 * bound));
+    let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |_| raw.clone());
+    let client = DaemonClient::new(node.transport());
+    let refused = TxListBatch::of(ids(1), true)
+        .expect("one id")
+        .list(&client)
+        .await
+        .expect_err("a reply past the bound is refused");
+    assert!(
+        matches!(&refused, RpcError::InvalidNode(why) if why.contains("longer than")),
+        "{refused:?}"
+    );
+}

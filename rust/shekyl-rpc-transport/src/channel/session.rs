@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
 use shekyl_rpc_grants::GrantSet;
@@ -21,6 +21,8 @@ use tokio::sync::{oneshot, watch};
 use super::handshake::Opened;
 use super::leg::EndWrites;
 use super::ChannelFault;
+use crate::reply_bound::Bounded;
+use crate::ReplyBound;
 
 /// One HTTP connection over one record stream (§13, RT-W11's client
 /// contracts): hyper's `client::conn::http1`, never a pooled client.
@@ -352,7 +354,28 @@ impl Session {
         request: hyper::Request<Bytes>,
         within: Duration,
     ) -> Result<hyper::Response<Bytes>, ChannelFault> {
-        tokio::time::timeout(within, self.exchange(request))
+        match self.send_within(request, within, None).await? {
+            Bounded::Within(response) => Ok(response),
+            // No bound was asked, and a reply read with none is never over
+            // one; the arm is the type's, not a path.
+            Bounded::Over(bound) => Err(ChannelFault::Local(bound.exceeded().to_string())),
+        }
+    }
+
+    /// [`Self::send`] with the response's body read no further than
+    /// `bound`. A session whose reply passed it still owes the rest of the
+    /// body and cannot carry another request: its holder drops it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::send`].
+    pub(crate) async fn send_within(
+        &mut self,
+        request: hyper::Request<Bytes>,
+        within: Duration,
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<hyper::Response<Bytes>>, ChannelFault> {
+        tokio::time::timeout(within, self.exchange(request, bound))
             .await
             .unwrap_or(Err(ChannelFault::Budget))
     }
@@ -373,7 +396,8 @@ impl Session {
     async fn exchange(
         &mut self,
         request: hyper::Request<Bytes>,
-    ) -> Result<hyper::Response<Bytes>, ChannelFault> {
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<hyper::Response<Bytes>>, ChannelFault> {
         self.sender.ready().await.map_err(|_| self.ended())?;
         if request.method() == hyper::Method::POST && is_submission(request.body()) {
             self.mark.arm();
@@ -386,14 +410,23 @@ impl Session {
         .ok_or_else(|| self.ended())?
         .map_err(|_| self.ended())?;
         let (parts, body) = response.into_parts();
-        let body = body.collect().await.map_err(|_| self.ended())?.to_bytes();
+        let body = match bound {
+            None => body.collect().await.map_err(|_| self.ended())?.to_bytes(),
+            Some(bound) => match Limited::new(body, bound.get()).collect().await {
+                Ok(collected) => collected.to_bytes(),
+                Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => {
+                    return Ok(Bounded::Over(bound))
+                }
+                Err(_) => return Err(self.ended()),
+            },
+        };
         // The first record has been opened. A session-cap refusal is not
         // admission: the node closed this connection, and a later confirm
         // must not treat the session as established.
         if admission(&body).is_ok() {
             self.confirmed = true;
         }
-        Ok(hyper::Response::from_parts(parts, body))
+        Ok(Bounded::Within(hyper::Response::from_parts(parts, body)))
     }
 
     /// POST `body` to the JSON-RPC path and return the response's body,
@@ -403,13 +436,37 @@ impl Session {
     ///
     /// As [`Self::send`].
     pub async fn post(&mut self, body: Vec<u8>, within: Duration) -> Result<Vec<u8>, ChannelFault> {
-        let request = hyper::Request::post(shekyl_rpc_types::endpoint::JSON_RPC_PATH)
-            .header(hyper::header::CONTENT_TYPE, "application/json")
-            .header(hyper::header::HOST, "localhost")
-            .body(Bytes::from(body))
-            .map_err(|e| ChannelFault::Local(e.to_string()))?;
+        let request = json_rpc_request(body)?;
         Ok(self.send(request, within).await?.into_body().to_vec())
     }
+
+    /// [`Self::post`] with the reply read no further than `bound`
+    /// ([`Self::send_within`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::send`].
+    pub(crate) async fn post_within(
+        &mut self,
+        body: Vec<u8>,
+        within: Duration,
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<Vec<u8>>, ChannelFault> {
+        let request = json_rpc_request(body)?;
+        Ok(match self.send_within(request, within, bound).await? {
+            Bounded::Within(response) => Bounded::Within(response.into_body().to_vec()),
+            Bounded::Over(bound) => Bounded::Over(bound),
+        })
+    }
+}
+
+/// A POST of `body` to the JSON-RPC path.
+fn json_rpc_request(body: Vec<u8>) -> Result<hyper::Request<Bytes>, ChannelFault> {
+    hyper::Request::post(shekyl_rpc_types::endpoint::JSON_RPC_PATH)
+        .header(hyper::header::CONTENT_TYPE, "application/json")
+        .header(hyper::header::HOST, "localhost")
+        .body(Bytes::from(body))
+        .map_err(|e| ChannelFault::Local(e.to_string()))
 }
 
 /// The diagnostic a session past its key's cap carries (`IG-Q79`). The

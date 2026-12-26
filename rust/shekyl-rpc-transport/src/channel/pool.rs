@@ -39,12 +39,17 @@ use tokio::sync::{oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use super::handshake::ChannelTarget;
 use super::session::Session;
 use super::ChannelFault;
+use crate::reply_bound::Bounded;
+use crate::ReplyBound;
 
 /// How one lent exchange ended. A deadline is not a hangup: only
 /// [`ExchangeEnd::HungUp`] is rechecked for revocation.
 enum ExchangeEnd {
     /// The node answered.
     Answer(Vec<u8>),
+    /// The node's reply passed the call's bound. The session still owes
+    /// the rest of the body, so it is dropped, never parked.
+    Over(ReplyBound),
     /// The session ended under the call. Do not resend the body.
     HungUp,
     /// The call's bound elapsed. Do not dial.
@@ -54,9 +59,10 @@ enum ExchangeEnd {
 }
 
 /// `finished` is `None` when the call bound elapsed before the exchange did.
-fn exchange_end(finished: Option<Result<Vec<u8>, ChannelFault>>) -> ExchangeEnd {
+fn exchange_end(finished: Option<Result<Bounded<Vec<u8>>, ChannelFault>>) -> ExchangeEnd {
     match finished {
-        Some(Ok(body)) => ExchangeEnd::Answer(body),
+        Some(Ok(Bounded::Within(body))) => ExchangeEnd::Answer(body),
+        Some(Ok(Bounded::Over(bound))) => ExchangeEnd::Over(bound),
         Some(Err(ChannelFault::Closed)) => ExchangeEnd::HungUp,
         Some(Err(ChannelFault::Budget)) | None => ExchangeEnd::Budget,
         Some(Err(fault)) => ExchangeEnd::Failed(fault),
@@ -793,17 +799,42 @@ impl Pool {
     /// [`ChannelFault`], from lending, the exchange, the budget, or the
     /// revocation recheck.
     pub async fn post(&self, body: Vec<u8>, within: Duration) -> Result<Vec<u8>, ChannelFault> {
+        match self.post_within(body, within, None).await? {
+            Bounded::Within(body) => Ok(body),
+            // No bound was asked, and a reply read with none is never over
+            // one; the arm is the type's, not a path.
+            Bounded::Over(bound) => Err(ChannelFault::Local(bound.exceeded().to_string())),
+        }
+    }
+
+    /// [`Self::post`] with the reply read no further than `bound`. A reply
+    /// past it is [`Bounded::Over`], and its session is dropped: it still
+    /// owes the rest of the body and cannot carry another call.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::post`].
+    pub(crate) async fn post_within(
+        &self,
+        body: Vec<u8>,
+        within: Duration,
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<Vec<u8>>, ChannelFault> {
         let mut lent = self.lend().await?;
         // One limit for the whole exchange. Each step names it too, since
         // a session sends nothing without one.
         let exchange = async {
             lent.session.confirm(within).await?;
-            lent.session.post(body, within).await
+            lent.session.post_within(body, within, bound).await
         };
         match exchange_end(tokio::time::timeout(within, exchange).await.ok()) {
             ExchangeEnd::Answer(body) => {
                 self.give_back(lent);
-                Ok(body)
+                Ok(Bounded::Within(body))
+            }
+            ExchangeEnd::Over(bound) => {
+                drop(lent);
+                Ok(Bounded::Over(bound))
             }
             ExchangeEnd::HungUp => Err(self.closed_exchange(lent).await),
             ExchangeEnd::Budget => {
