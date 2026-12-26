@@ -100,21 +100,24 @@ fn another_slot_or_network_changes_every_key() {
 fn exit_and_control_keys_are_not_the_personas() {
     let persona = derive_archival_p_keys(&MASTER, NET, SLOT).expect("a persona derives");
     let exit = exit(NET, SLOT);
-    assert_ne!(exit.spend_pk(), &persona.spend_pk);
-    assert_ne!(exit.view_pk(), &persona.view_pk);
-    assert_ne!(exit.x25519_pk(), &persona.x25519_pk);
-    assert_ne!(exit.ml_kem_ek(), &persona.ml_kem_ek);
+    assert_ne!(exit.spend_pk(), &persona.custody.spend_pk);
+    assert_ne!(exit.view_pk(), &persona.custody.view_pk);
+    assert_ne!(exit.x25519_pk(), &persona.custody.x25519_pk);
+    assert_ne!(exit.ml_kem_ek(), &persona.custody.ml_kem_ek);
     assert_ne!(
         exit.spend_sk().as_canonical_bytes(),
-        persona.spend_sk.as_canonical_bytes()
+        persona.custody.spend_sk.as_canonical_bytes()
     );
     assert_ne!(
         exit.view_sk().as_canonical_bytes(),
-        persona.view_sk.as_canonical_bytes()
+        persona.custody.view_sk.as_canonical_bytes()
     );
 
     let control = control_pk(NET, SLOT);
-    for theirs in [&persona.hybrid_sign_pk, &persona.bond_spend_pk] {
+    for theirs in [
+        &persona.custody.hybrid_sign_pk,
+        &persona.custody.bond_spend_pk,
+    ] {
         assert_ne!(control, theirs.to_canonical_bytes().expect("encodes"));
     }
 }
@@ -222,8 +225,8 @@ fn the_exit_keys_scan_the_built_release() {
             output.pqc_leaf.entry_bytes()
         );
         assert!(scan(
-            persona.view_sk.as_canonical_bytes(),
-            persona.ml_kem_dk.as_canonical_bytes()
+            persona.custody.view_sk.as_canonical_bytes(),
+            persona.custody.ml_kem_dk.as_canonical_bytes()
         )
         .is_err());
     }

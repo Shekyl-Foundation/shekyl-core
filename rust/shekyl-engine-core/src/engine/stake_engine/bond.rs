@@ -176,7 +176,7 @@ impl Message<AssembleBond> for StakeEngine {
             |payload_hash: &SigningPayloadHash| {
                 let sig = HybridEd25519MlDsa
                     .sign(
-                        &keys.hybrid_sign_sk,
+                        &keys.custody.hybrid_sign_sk,
                         shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
                         payload_hash.as_bytes(),
                     )

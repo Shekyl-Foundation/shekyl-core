@@ -774,12 +774,15 @@ mod tests {
         else {
             panic!("a persona resolves to a single signer's keys");
         };
-        assert_eq!(resolved.spend_key(), persona.spend_pk.as_canonical_bytes());
+        assert_eq!(
+            resolved.spend_key(),
+            persona.custody.spend_pk.as_canonical_bytes()
+        );
         assert_eq!(
             resolved.view_x25519(),
-            &ed25519_pk_to_x25519_pk(persona.view_pk.as_canonical_bytes()).unwrap()
+            &ed25519_pk_to_x25519_pk(persona.custody.view_pk.as_canonical_bytes()).unwrap()
         );
-        assert_eq!(resolved.ml_kem_ek(), &persona.ml_kem_ek[..]);
+        assert_eq!(resolved.ml_kem_ek(), &persona.custody.ml_kem_ek[..]);
 
         let label = sentinel_plaintext();
         // A second recipient: no transaction carries fewer than two outputs
@@ -808,8 +811,8 @@ mod tests {
             .compress()
             .to_bytes();
         let recovered = scan_output_recover(
-            persona.view_sk.as_canonical_bytes(),
-            persona.ml_kem_dk.as_canonical_bytes(),
+            persona.custody.view_sk.as_canonical_bytes(),
+            persona.custody.ml_kem_dk.as_canonical_bytes(),
             ct_x25519
                 .try_into()
                 .expect("the X25519 ciphertext is 32 bytes"),
@@ -827,7 +830,7 @@ mod tests {
         assert_eq!(recovered.amount, AMOUNT);
         assert_eq!(
             &recovered.recovered_spend_key,
-            persona.spend_pk.as_canonical_bytes(),
+            persona.custody.spend_pk.as_canonical_bytes(),
             "the output is owned by the persona's spend key"
         );
     }

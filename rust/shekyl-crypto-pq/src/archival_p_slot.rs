@@ -254,6 +254,13 @@ pub fn derive_control_key(
 pub struct ReleaseTxKeySeed(Zeroizing<[u8; SEED_LABEL_BYTES]>);
 
 impl ReleaseTxKeySeed {
+    /// A seed the custody half holds (`archival_p_halves.rs`), for
+    /// [`crate::TxKey::from_release_seed`]. Crate-private: outside this
+    /// crate a release seed is only derived.
+    pub(super) fn from_held(seed: &[u8; SEED_LABEL_BYTES]) -> Self {
+        Self(Zeroizing::new(*seed))
+    }
+
     /// The transaction's seed. For [`crate::TxKey::from_release_seed`]
     /// alone.
     pub(crate) fn tx_seed(&self) -> &[u8; SEED_LABEL_BYTES] {

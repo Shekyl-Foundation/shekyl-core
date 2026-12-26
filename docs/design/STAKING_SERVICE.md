@@ -1453,9 +1453,13 @@ its own status.
     their method calls.
   - The seed types, the wrapping key and the opened body-store key are
     wiped on drop, not `Clone`, show no bytes in `Debug`, and have no
-    accessor that yields a seed. They lock their pages and keep them out
-    of a core dump, as the crate's other long-lived secret types do
-    (rule 135).
+    accessor that yields a seed. Each seed sits at one heap address
+    (`HeapSecret`), as the crate's FN-DSA secret does, so a move copies
+    no seed. Rule 135 has the crate's long-lived secret types lock their
+    pages and keep them out of a core dump; none does yet, and these
+    types join the ones the secrets-storage work locks
+    (`docs/FOLLOWUPS.md`, the row on rule 35's OS-level section). Each
+    half's process is not dumpable meanwhile (STS-Q7).
   - Each seed set has two forms, and `shekyl-crypto-pq` writes and reads
     both. The sealed form is the one at rest. The handoff form is the
     seed set's fixed-width bytes with the same header, written into a

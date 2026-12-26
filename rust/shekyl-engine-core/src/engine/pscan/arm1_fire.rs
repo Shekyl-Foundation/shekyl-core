@@ -101,10 +101,15 @@ fn persona() -> Result<ArchivalPKeys, String> {
 /// A funding block carrying one output addressed to the harness persona.
 fn funding_block(keys: &ArchivalPKeys) -> ScannableBlock {
     let kem = HybridKemPublicKey {
-        x25519: keys.x25519_pk,
-        ml_kem: keys.ml_kem_ek.to_vec(),
+        x25519: keys.custody.x25519_pk,
+        ml_kem: keys.custody.ml_kem_ek.to_vec(),
     };
-    scannable_block_for_recipient(1, &kem, keys.spend_pk.as_canonical_bytes(), &fresh_tx_key())
+    scannable_block_for_recipient(
+        1,
+        &kem,
+        keys.custody.spend_pk.as_canonical_bytes(),
+        &fresh_tx_key(),
+    )
 }
 
 /// Recompute a block's committed tx hashes, set its `previous` pointer to

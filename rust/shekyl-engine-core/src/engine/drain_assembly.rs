@@ -365,6 +365,7 @@ pub(super) async fn assemble_drain_tx(
     // ── Step 9: encode + mint at the P-1 site. The drain is a P-spend, so its
     // bytes are persona-bound exactly like a bond/claim. ──
     let hybrid_pk_bytes = keys
+        .custody
         .hybrid_sign_pk
         .to_canonical_bytes()
         .map_err(|e| DrainAssemblyError::build("identity encoding", e))?;

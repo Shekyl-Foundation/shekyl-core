@@ -268,6 +268,7 @@ async fn release_paying_the_exit_keys(
             slots: AuthSlots {
                 spend: pqc_pubkeys,
                 extra: vec![keys
+                    .custody
                     .bond_spend_pk
                     .to_canonical_bytes()
                     .expect("the bond spend key encodes")],
@@ -277,7 +278,7 @@ async fn release_paying_the_exit_keys(
     )
     .expect("the spend opens");
     let bond_sig = bond_slot_signature(
-        &keys.bond_spend_sk,
+        &keys.custody.bond_spend_sk,
         open.sole_extra_payload().expect("the bond slot's payload"),
     );
     let wire = open.seal(vec![bond_sig]).expect("the spend seals");

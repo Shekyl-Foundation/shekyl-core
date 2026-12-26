@@ -437,6 +437,7 @@ impl Message<AssembleRelease> for StakeEngine {
         // host could do, which is why consensus refuses it. The shared tail
         // does not choose the key; this closure does.
         let bond_auth_pk = keys
+            .custody
             .bond_spend_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;
@@ -459,7 +460,7 @@ impl Message<AssembleRelease> for StakeEngine {
             |payload_hash: &SigningPayloadHash| {
                 let sig = HybridEd25519MlDsa
                     .sign(
-                        &keys.bond_spend_sk,
+                        &keys.custody.bond_spend_sk,
                         shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
                         payload_hash.as_bytes(),
                     )

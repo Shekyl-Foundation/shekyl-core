@@ -247,6 +247,7 @@ mod end_to_end {
         let keys = derive_bundle(0);
         let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
             &keys
+                .custody
                 .hybrid_sign_pk
                 .to_canonical_bytes()
                 .expect("identity encodes"),

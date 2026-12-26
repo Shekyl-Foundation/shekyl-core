@@ -93,9 +93,9 @@ pub(crate) fn constructed_record_with_entry(
             .output_positions(usize::try_from(index_in_transaction).unwrap() + 1)
             .at(index_in_transaction)
             .unwrap(),
-        &keys.x25519_pk,
-        &keys.ml_kem_ek,
-        keys.spend_pk.as_canonical_bytes(),
+        &keys.custody.x25519_pk,
+        &keys.custody.ml_kem_ek,
+        keys.custody.spend_pk.as_canonical_bytes(),
         amount,
     )
     .expect("fixture output constructs");

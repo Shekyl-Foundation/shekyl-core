@@ -353,6 +353,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // backing proof included, so the proof is in place first and the
         // placeholders don't poison it).
         let hybrid_pk_bytes = keys
+            .custody
             .hybrid_sign_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("identity encoding", e))?;
@@ -403,7 +404,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         }
         vin.auth_backing = auth_b.signature;
         let claim_sig = shekyl_crypto_pq::signature::sign_emission_claim(
-            &keys.hybrid_sign_sk,
+            &keys.custody.hybrid_sign_sk,
             &auth_msgs.claim,
         )
         .map_err(|e| BondAssemblyError::build("claim auth signing", e))?;
@@ -553,7 +554,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
                 .map_err(|e| BondAssemblyError::build("emission slot payload", e))?;
             HybridEd25519MlDsa
                 .sign(
-                    &keys.hybrid_sign_sk,
+                    &keys.custody.hybrid_sign_sk,
                     shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
                     emission_payload.as_bytes(),
                 )

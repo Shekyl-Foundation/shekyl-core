@@ -1,0 +1,631 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A persona's keys as two halves (`STAKING_SERVICE.md` STS-Q17, STS-Q18):
+//! the **serving** half, which holds the onion keypair and the receipt key,
+//! and the **custody** half, which holds every other persona key and the
+//! release's transaction key.
+//!
+//! Each half is kept as the seeds its keys are made from, never as the
+//! keys. A seed set's fields and its label list are written once, in one
+//! [`persona_seed_set!`] invocation: the list is what the derivation
+//! expands, so a half's seeds cannot come from a label its list does not
+//! name (STS-Q18, requirement 3). The keys are built from the seeds by one
+//! builder for each half, which the wallet's own derivation
+//! ([`super::derive_archival_p_keys`]) and the half's check at start
+//! ([`PersonaServingKeys::from_seeds`], [`PersonaCustodyKeys::from_seeds`])
+//! both call, so there is one key-generation path.
+//!
+//! Each block carries the public half of every key its seeds rebuild
+//! (requirement 1). `from_seeds` rebuilds the keys, encodes each to its
+//! canonical bytes and compares them with the stored public half; a
+//! mismatch is refused and names the key, never its bytes.
+//!
+//! Not in either block: the exit keys, the control key, the claim keys and
+//! the wallet's handoff key ([`super::slot`] holds the first three).
+
+use shekyl_heap_secret::HeapSecret;
+use shekyl_onion_key::{OnionKeypair, ONION_PUBLIC_KEY_BYTES};
+
+use super::slot::ReleaseTxKeySeed;
+use super::{
+    build_hybrid, p_expand, payment_keys_from, ArchivalPLabelRef, BondPostKeys, PaymentKeys,
+    PersonaDestination, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
+    ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO, ARCHIVAL_P_KEM_INFO,
+    ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO, ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
+    ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO, ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES,
+    WIDE_LABEL_BYTES,
+};
+use crate::account::{Network, MASTER_SEED_BYTES};
+use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
+use crate::kem::ML_KEM_768_EK_LEN;
+use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
+use crate::signature::{HybridPublicKey, HybridSecretKey};
+use crate::{CryptoError, TxKey};
+
+/// The width a row of a seed set expands to, by the row's kind.
+macro_rules! persona_seed_width {
+    (wide) => {
+        WIDE_LABEL_BYTES
+    };
+    (seed) => {
+        SEED_LABEL_BYTES
+    };
+}
+
+/// The list entry of a seed set's row.
+macro_rules! persona_seed_row {
+    (wide $label:ident) => {
+        ArchivalPLabelRef::Wide($label)
+    };
+    (seed $label:ident) => {
+        ArchivalPLabelRef::Seed($label)
+    };
+}
+
+/// One seed set: its fields, its label list and its length, from one list
+/// of `field: width LABEL` rows. The derivation expands each field from the
+/// label beside it and from nothing else, and the list is those labels in
+/// that order, so the list cannot name a label the set does not expand nor
+/// the set expand a label the list does not name.
+macro_rules! persona_seed_set {
+    (
+        $(#[$meta:meta])*
+        $name:ident, $labels:ident, $bytes:ident {
+            $( $(#[$fmeta:meta])* $field:ident: $width:ident $label:ident, )+
+        }
+    ) => {
+        $(#[$meta])*
+        pub struct $name {
+            $( $(#[$fmeta])* $field: HeapSecret<{ persona_seed_width!($width) }>, )+
+        }
+
+        /// The labels this seed set expands, in the order its fixed-width
+        /// form lays them out.
+        pub const $labels: &[ArchivalPLabelRef] = &[ $( persona_seed_row!($width $label), )+ ];
+
+        /// The length of this seed set's fixed-width form: the sum of its
+        /// rows' widths.
+        pub const $bytes: usize = 0 $( + persona_seed_width!($width) )+;
+
+        impl $name {
+            /// Expand each row of the list under `(master_seed, net, p_slot)`.
+            fn derive(
+                master_seed: &[u8; MASTER_SEED_BYTES],
+                net: Network,
+                p_slot: u32,
+            ) -> Self {
+                Self {
+                    $( $field: HeapSecret::copied_from(&p_expand(master_seed, net, $label, p_slot)), )+
+                }
+            }
+        }
+
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(concat!(stringify!($name), "([REDACTED])"))
+            }
+        }
+    };
+}
+
+persona_seed_set! {
+    /// The serving half's seeds (STS-Q18): the onion keypair's and the
+    /// receipt key's, 96 bytes. Wiped on drop, not `Clone`, no bytes in
+    /// `Debug`, and no accessor outside this module yields a seed.
+    PersonaServingSeeds, PERSONA_SERVING_SEED_LABELS, PERSONA_SERVING_SEED_BYTES {
+        /// GF-9's onion identity seed.
+        hs_id: seed ARCHIVAL_P_HS_ID_INFO,
+        /// The receipt key's Ed25519 half.
+        receipt_ed: seed ARCHIVAL_P_RECEIPT_ED_INFO,
+        /// The receipt key's FN-DSA-1024 half.
+        receipt_fn_dsa: seed ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
+    }
+}
+
+persona_seed_set! {
+    /// The custody half's seeds (STS-Q18): the payment keys', the identity
+    /// key's, `bond_spend`'s and the release transaction's, 352 bytes.
+    /// Wiped on drop, not `Clone`, no bytes in `Debug`, and no accessor
+    /// outside this module yields a seed.
+    PersonaCustodySeeds, PERSONA_CUSTODY_SEED_LABELS, PERSONA_CUSTODY_SEED_BYTES {
+        /// The payment spend scalar's wide form.
+        spend: wide ARCHIVAL_P_SPEND_INFO,
+        /// The payment view scalar's wide form.
+        view: wide ARCHIVAL_P_VIEW_INFO,
+        /// ML-KEM-768's `d_z`.
+        kem: wide ARCHIVAL_P_KEM_INFO,
+        /// The identity key's Ed25519 half.
+        account_sign: seed ARCHIVAL_P_ACCOUNT_SIGN_INFO,
+        /// The identity key's ML-DSA-65 half.
+        ml_dsa: seed ARCHIVAL_P_ML_DSA_INFO,
+        /// `bond_spend`'s Ed25519 half.
+        bond_spend_ed: seed ARCHIVAL_P_BOND_SPEND_ED_INFO,
+        /// `bond_spend`'s ML-DSA-65 half.
+        bond_spend_ml_dsa: seed ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO,
+        /// The release transaction's seed, which only
+        /// [`TxKey::from_release_seed`] makes a key.
+        release_tx: seed ARCHIVAL_P_RELEASE_TX_SEED_INFO,
+    }
+}
+
+// STS-Q18 states the two lengths; the lists are what make them.
+const _: () = assert!(PERSONA_SERVING_SEED_BYTES == 96);
+const _: () = assert!(PERSONA_CUSTODY_SEED_BYTES == 352);
+
+/// A key of a persona's two halves, as a refusal names it. The name only:
+/// a refusal never carries a key's bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersonaKey {
+    /// The onion keypair (serving).
+    Onion,
+    /// The receipt key (serving).
+    Receipt,
+    /// The payment spend key (custody).
+    Spend,
+    /// The payment view key (custody).
+    View,
+    /// The ML-KEM-768 key (custody).
+    Kem,
+    /// The view key's X25519 image (custody).
+    X25519,
+    /// The identity key (custody).
+    Identity,
+    /// `bond_spend` (custody).
+    BondSpend,
+    /// The release transaction's key, by its `R` (custody).
+    Release,
+}
+
+/// Why a half was not built from its block.
+#[derive(Debug, thiserror::Error)]
+pub enum PersonaHalfError {
+    /// A rebuilt key's canonical bytes differ from the block's stored
+    /// public half. The persona is refused; the key is named, its bytes
+    /// are not.
+    #[error("the rebuilt {0:?} key differs from the public key the block stores")]
+    Mismatch(PersonaKey),
+    /// Key generation refused a seed.
+    #[error("key generation failed: {0}")]
+    Build(#[from] CryptoError),
+}
+
+// --- the public halves -------------------------------------------------------
+
+/// The public half of every key the serving seeds rebuild.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonaServingPublic {
+    onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
+    receipt_sign_pk: FnDsaHybridPublicKey,
+}
+
+impl PersonaServingPublic {
+    /// The onion public key: the bond record's serving endpoint.
+    #[must_use]
+    pub fn onion_pk(&self) -> &[u8; ONION_PUBLIC_KEY_BYTES] {
+        &self.onion_pk
+    }
+
+    /// The receipt key's public half.
+    #[must_use]
+    pub fn receipt_sign_pk(&self) -> &FnDsaHybridPublicKey {
+        &self.receipt_sign_pk
+    }
+
+    /// Each key's canonical bytes, in one fixed order.
+    fn canonical_rows(&self) -> Vec<(PersonaKey, Vec<u8>)> {
+        vec![
+            (PersonaKey::Onion, self.onion_pk.to_vec()),
+            (
+                PersonaKey::Receipt,
+                self.receipt_sign_pk.to_canonical_bytes(),
+            ),
+        ]
+    }
+}
+
+/// The public half of every key the custody seeds rebuild, and beside it
+/// the two public values the custody half cannot rebuild and the bond post
+/// needs (STS-F9): the receipt key and the onion public key.
+#[derive(Clone, Debug)]
+pub struct PersonaCustodyPublic {
+    spend_pk: SpendPublicKey,
+    view_pk: ViewPublicKey,
+    ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
+    x25519_pk: [u8; 32],
+    identity_pk: HybridPublicKey,
+    bond_spend_pk: HybridPublicKey,
+    release_r: [u8; 32],
+    serving: PersonaServingPublic,
+}
+
+impl PersonaCustodyPublic {
+    /// The serving half's public keys, carried for the bond post and not
+    /// rebuilt by the custody half.
+    #[must_use]
+    pub fn serving(&self) -> &PersonaServingPublic {
+        &self.serving
+    }
+
+    /// Each rebuilt key's canonical bytes, in one fixed order. The carried
+    /// serving keys are not among them: the custody half has no seed to
+    /// rebuild them from.
+    fn canonical_rows(&self) -> Result<Vec<(PersonaKey, Vec<u8>)>, CryptoError> {
+        Ok(vec![
+            (
+                PersonaKey::Spend,
+                self.spend_pk.as_canonical_bytes().to_vec(),
+            ),
+            (PersonaKey::View, self.view_pk.as_canonical_bytes().to_vec()),
+            (PersonaKey::Kem, self.ml_kem_ek.to_vec()),
+            (PersonaKey::X25519, self.x25519_pk.to_vec()),
+            (PersonaKey::Identity, self.identity_pk.to_canonical_bytes()?),
+            (
+                PersonaKey::BondSpend,
+                self.bond_spend_pk.to_canonical_bytes()?,
+            ),
+            (PersonaKey::Release, self.release_r.to_vec()),
+        ])
+    }
+}
+
+/// The first key whose rebuilt bytes differ from the stored ones. Both
+/// lists come from the same type's `canonical_rows`, so they hold the same
+/// keys in the same order.
+fn first_mismatch(
+    rebuilt: &[(PersonaKey, Vec<u8>)],
+    stored: &[(PersonaKey, Vec<u8>)],
+) -> Option<PersonaKey> {
+    if rebuilt.len() != stored.len() {
+        return rebuilt.first().map(|(key, _)| *key);
+    }
+    rebuilt
+        .iter()
+        .zip(stored)
+        .find(|((rk, rb), (sk, sb))| rk != sk || rb != sb)
+        .map(|((key, _), _)| *key)
+}
+
+// --- the blocks ---------------------------------------------------------------
+
+/// What the serving half keeps for one persona: its network and slot, its
+/// seeds and the public half of the keys they rebuild.
+#[derive(Debug)]
+pub struct PersonaServingBlock {
+    net: Network,
+    p_slot: u32,
+    seeds: PersonaServingSeeds,
+    public: PersonaServingPublic,
+}
+
+impl PersonaServingBlock {
+    /// The network the seeds were derived under.
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
+    /// The persona's slot.
+    #[must_use]
+    pub fn p_slot(&self) -> u32 {
+        self.p_slot
+    }
+
+    /// The stored public half.
+    #[must_use]
+    pub fn public(&self) -> &PersonaServingPublic {
+        &self.public
+    }
+}
+
+/// What the custody half keeps for one persona: its network and slot, its
+/// seeds, the public half of the keys they rebuild and the serving half's
+/// two public keys.
+#[derive(Debug)]
+pub struct PersonaCustodyBlock {
+    net: Network,
+    p_slot: u32,
+    seeds: PersonaCustodySeeds,
+    public: PersonaCustodyPublic,
+}
+
+impl PersonaCustodyBlock {
+    /// The network the seeds were derived under.
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
+    /// The persona's slot.
+    #[must_use]
+    pub fn p_slot(&self) -> u32 {
+        self.p_slot
+    }
+
+    /// The stored public half.
+    #[must_use]
+    pub fn public(&self) -> &PersonaCustodyPublic {
+        &self.public
+    }
+}
+
+// --- the keys -----------------------------------------------------------------
+
+/// The serving half's keys: the onion keypair and the receipt key.
+///
+/// Built only from a serving seed set ([`Self::from_seeds`], or the
+/// wallet's [`super::derive_archival_p_keys`]). Each secret wipes on drop
+/// by its own destructor.
+pub struct PersonaServingKeys {
+    /// The receipt key's public half (Ed25519 + FN-DSA-1024, hybrid scheme
+    /// 3): what a JoinMarket commits into the bond record.
+    pub receipt_sign_pk: FnDsaHybridPublicKey,
+    /// The receipt key's secret half. Signs serve-credit receipts and
+    /// nothing else.
+    pub receipt_sign_sk: FnDsaHybridSecretKey,
+    onion: OnionKeypair,
+}
+
+impl PersonaServingKeys {
+    /// Build the serving keys from a block's seeds and check each against
+    /// the block's stored public half (STS-Q18, requirement 1). A mismatch
+    /// refuses the persona and names the key.
+    pub fn from_seeds(block: &PersonaServingBlock) -> Result<Self, PersonaHalfError> {
+        let keys = build_serving(&block.seeds)?;
+        match first_mismatch(
+            &keys.public().canonical_rows(),
+            &block.public.canonical_rows(),
+        ) {
+            Some(key) => Err(PersonaHalfError::Mismatch(key)),
+            None => Ok(keys),
+        }
+    }
+
+    /// The onion keypair, borrowed. Its public key is the bond record's
+    /// serving endpoint. A serving request takes
+    /// [`OnionKeypair::duplicate`], a second owner of the same key.
+    #[must_use]
+    pub fn onion_keypair(&self) -> &OnionKeypair {
+        &self.onion
+    }
+
+    /// The public half of these keys.
+    #[must_use]
+    pub fn public(&self) -> PersonaServingPublic {
+        PersonaServingPublic {
+            onion_pk: self.onion.public_key(),
+            receipt_sign_pk: self.receipt_sign_pk.clone(),
+        }
+    }
+}
+
+/// The custody half's keys: the payment keys, the identity key,
+/// `bond_spend`, and the release transaction's seed and `R`.
+///
+/// Built only from a custody seed set ([`Self::from_seeds`], or the
+/// wallet's [`super::derive_archival_p_keys`]). Each secret wipes on drop
+/// by its own destructor.
+pub struct PersonaCustodyKeys {
+    /// Payment spend public key.
+    pub spend_pk: SpendPublicKey,
+    /// Payment spend secret.
+    pub spend_sk: SpendSecret,
+    /// Payment view public key.
+    pub view_pk: ViewPublicKey,
+    /// Payment view secret.
+    pub view_sk: ViewSecret,
+    /// ML-KEM-768 encapsulation key.
+    pub ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
+    /// ML-KEM-768 decapsulation key.
+    pub ml_kem_dk: MlKem768DecapKey,
+    /// The view key's X25519 image.
+    pub x25519_pk: [u8; 32],
+    /// The identity key's public half; the bond record is named by it.
+    pub hybrid_sign_pk: HybridPublicKey,
+    /// The identity key's secret half.
+    pub hybrid_sign_sk: HybridSecretKey,
+    /// GF-1's bond-debit authorizer, public half.
+    pub bond_spend_pk: HybridPublicKey,
+    /// GF-1's bond-debit authorizer, secret half.
+    pub bond_spend_sk: HybridSecretKey,
+    /// The serving half's receipt key, carried: the bond post commits it,
+    /// and the custody half has no seed to rebuild it from.
+    pub receipt_sign_pk: FnDsaHybridPublicKey,
+    /// The serving half's onion public key, carried for the bond post.
+    pub onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
+    release_tx: HeapSecret<SEED_LABEL_BYTES>,
+    release_r: [u8; 32],
+}
+
+impl PersonaCustodyKeys {
+    /// Build the custody keys from a block's seeds and check each against
+    /// the block's stored public half (STS-Q18, requirement 1). A mismatch
+    /// refuses the persona and names the key. The two carried serving keys
+    /// are taken from the block as stored.
+    pub fn from_seeds(block: &PersonaCustodyBlock) -> Result<Self, PersonaHalfError> {
+        let keys = build_custody(&block.seeds, &block.public.serving)?;
+        match first_mismatch(
+            &keys.public()?.canonical_rows()?,
+            &block.public.canonical_rows()?,
+        ) {
+            Some(key) => Err(PersonaHalfError::Mismatch(key)),
+            None => Ok(keys),
+        }
+    }
+
+    /// The bond-record identity public key. Identical to `hybrid_sign_pk`; the
+    /// accessor enforces the §9.4 invariant `hybrid_bond_id == hybrid_sign_pk`
+    /// structurally rather than carrying a second copy.
+    #[must_use]
+    pub fn hybrid_bond_id(&self) -> &HybridPublicKey {
+        &self.hybrid_sign_pk
+    }
+
+    /// The public keys a JoinMarket bond post carries, as one value:
+    /// `P`'s identity key, the GF-1 bond-debit authorizer and the receipt
+    /// key, same-persona by construction. This is the **only** producer of
+    /// [`BondPostKeys`], so the two same-typed roles can be neither
+    /// transposed nor mixed across personas by a caller, and the receipt
+    /// key a post commits is the one this persona's block carries, without
+    /// handing the secret keys to a public-only constructor (rule 36).
+    #[must_use]
+    pub fn bond_post_keys(&self) -> BondPostKeys<'_> {
+        BondPostKeys {
+            identity_pk: self.hybrid_bond_id(),
+            bond_spend_pk: &self.bond_spend_pk,
+            receipt_pk: &self.receipt_sign_pk,
+        }
+    }
+
+    /// Where a payment to this persona is built to: its spend, view and
+    /// ML-KEM-768 encapsulation keys, public only (rule 36). The **only**
+    /// producer of [`PersonaDestination`], so the three keys are one
+    /// persona's by construction. A persona has no address: this value is
+    /// handed to the transfer path directly and is never encoded or parsed.
+    #[must_use]
+    pub fn payment_destination(&self) -> PersonaDestination {
+        PersonaDestination {
+            spend_pk: self.spend_pk,
+            view_pk: self.view_pk,
+            ml_kem_ek: Box::new(self.ml_kem_ek),
+        }
+    }
+
+    /// The release transaction's key, rebuilt from its seed by
+    /// [`TxKey::from_release_seed`], the one place that seed becomes a key.
+    #[must_use]
+    pub fn release_tx_key(&self) -> TxKey {
+        TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(self.release_tx.as_array()))
+    }
+
+    /// The public half of these keys, with the carried serving keys.
+    pub fn public(&self) -> Result<PersonaCustodyPublic, CryptoError> {
+        Ok(PersonaCustodyPublic {
+            spend_pk: self.spend_pk,
+            view_pk: self.view_pk,
+            ml_kem_ek: Box::new(self.ml_kem_ek),
+            x25519_pk: self.x25519_pk,
+            identity_pk: self.hybrid_sign_pk.clone(),
+            bond_spend_pk: self.bond_spend_pk.clone(),
+            release_r: self.release_r,
+            serving: PersonaServingPublic {
+                onion_pk: self.onion_pk,
+                receipt_sign_pk: self.receipt_sign_pk.clone(),
+            },
+        })
+    }
+}
+
+// --- the builders: the one key-generation path --------------------------------
+
+/// The serving keys from their seeds.
+fn build_serving(seeds: &PersonaServingSeeds) -> Result<PersonaServingKeys, CryptoError> {
+    let onion = OnionKeypair::from_seed(seeds.hs_id.as_array());
+    let (receipt_sign_pk, receipt_sign_sk) = HybridEd25519FnDsa::keypair_from_seeds(
+        seeds.receipt_ed.as_array(),
+        seeds.receipt_fn_dsa.as_array(),
+    )?;
+    Ok(PersonaServingKeys {
+        receipt_sign_pk,
+        receipt_sign_sk,
+        onion,
+    })
+}
+
+/// The custody keys from their seeds, with the serving half's public keys
+/// carried beside them.
+fn build_custody(
+    seeds: &PersonaCustodySeeds,
+    serving: &PersonaServingPublic,
+) -> Result<PersonaCustodyKeys, CryptoError> {
+    let PaymentKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+    } = payment_keys_from(
+        seeds.spend.as_array(),
+        seeds.view.as_array(),
+        seeds.kem.as_array(),
+    )?;
+    let (hybrid_sign_pk, hybrid_sign_sk) =
+        build_hybrid(seeds.account_sign.as_array(), seeds.ml_dsa.as_array())?;
+    let (bond_spend_pk, bond_spend_sk) = build_hybrid(
+        seeds.bond_spend_ed.as_array(),
+        seeds.bond_spend_ml_dsa.as_array(),
+    )?;
+    let release_tx = HeapSecret::copied_from(seeds.release_tx.as_array());
+    let release_r = TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(release_tx.as_array()))
+        .public_bytes();
+    Ok(PersonaCustodyKeys {
+        spend_pk,
+        spend_sk,
+        view_pk,
+        view_sk,
+        ml_kem_ek,
+        ml_kem_dk,
+        x25519_pk,
+        hybrid_sign_pk,
+        hybrid_sign_sk,
+        bond_spend_pk,
+        bond_spend_sk,
+        receipt_sign_pk: serving.receipt_sign_pk.clone(),
+        onion_pk: serving.onion_pk,
+        release_tx,
+        release_r,
+    })
+}
+
+/// Both halves' keys for slot `p_slot`, built once: the path
+/// [`super::derive_archival_p_keys`] and [`derive_persona_handoff`] share.
+pub(super) fn derive_persona_halves(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> Result<(PersonaCustodyKeys, PersonaServingKeys), CryptoError> {
+    let serving = build_serving(&PersonaServingSeeds::derive(master_seed, net, p_slot))?;
+    let custody = build_custody(
+        &PersonaCustodySeeds::derive(master_seed, net, p_slot),
+        &serving.public(),
+    )?;
+    Ok((custody, serving))
+}
+
+/// Both seed sets of slot `p_slot`, each with the public half of the keys
+/// it rebuilds: what the wallet hands the custody half, which passes the
+/// serving block on (STS-Q18). The keys are built once, here, to record
+/// their public halves, and dropped; the halves rebuild them from the
+/// seeds and compare. No new domain string: the slot's labels.
+pub fn derive_persona_handoff(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> Result<(PersonaCustodyBlock, PersonaServingBlock), CryptoError> {
+    let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
+    let serving_public = build_serving(&serving_seeds)?.public();
+    let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
+    let custody_public = build_custody(&custody_seeds, &serving_public)?.public()?;
+    Ok((
+        PersonaCustodyBlock {
+            net,
+            p_slot,
+            seeds: custody_seeds,
+            public: custody_public,
+        },
+        PersonaServingBlock {
+            net,
+            p_slot,
+            seeds: serving_seeds,
+            public: serving_public,
+        },
+    ))
+}
+
+#[cfg(test)]
+#[path = "archival_p_halves_tests.rs"]
+mod tests;

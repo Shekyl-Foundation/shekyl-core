@@ -194,7 +194,7 @@ impl HeldPersona {
             HeldPersona::Ephemeral(e) => (&e.0, &mut e.1),
         };
         let signer = receipt
-            .signer_over(&keys.receipt_sign_sk)
+            .signer_over(&keys.serving.receipt_sign_sk)
             .map_err(|ReceiptKeyUndecodable| StakeEngineError::ReceiptKeyUndecodable)?;
         shekyl_p_host::sign_receipt_transcript(signer, transcript)
             .map_err(StakeEngineError::ReceiptSign)
