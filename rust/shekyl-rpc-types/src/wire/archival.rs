@@ -179,6 +179,10 @@ crate::wire_object! {
     }
 }
 
+/// The most bytes a shard's body is: `shekyl_types`' `SHARD_LENGTH`.
+/// Derived; `shekyl-daemon-rpc` pins the two equal.
+pub const SHARD_BODY_MAX: usize = 3_000_000;
+
 crate::wire_object! {
     /// A closed, final shard's body (`shard_show`, `SL-D18`): its frame
     /// (`shekyl_wire::shard_frame`), every member transaction's `pqc_auths`
@@ -189,6 +193,6 @@ crate::wire_object! {
     ["shard"]
     pub struct ShardBody {
         pub id: Integer,
-        pub body: Bytes,
+        pub body [bytes SHARD_BODY_MAX]: Bytes,
     }
 }

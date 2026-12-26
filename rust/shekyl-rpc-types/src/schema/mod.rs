@@ -114,6 +114,49 @@ pub enum Shape {
     /// An object with no key: a method with no parameters, or a reply
     /// that says only that the call succeeded.
     Empty,
+    /// A value with a stated maximum (`RPC_WIRE.md` RW-Q3; Rick,
+    /// 2026-12-26): a text's bytes, or a list's or a map's entries. A
+    /// writer never sends past it; a reader refuses a text past it. A
+    /// reader that bounds a reply reads its widths here.
+    Bounded {
+        /// The maximum.
+        bound: Bound,
+        /// What it bounds.
+        inner: Box<Shape>,
+    },
+}
+
+/// A stated maximum ([`Shape::Bounded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    /// The most bytes a value holds: a text's UTF-8 bytes, or a `bytes`
+    /// value's decoded bytes (its base64 is four for every three).
+    Bytes(usize),
+    /// The most entries a list or a map holds.
+    Entries(usize),
+    /// A map whose keys are not a fixed set: the most entries, and the
+    /// most UTF-8 bytes in a key.
+    Keys {
+        /// The most entries.
+        entries: usize,
+        /// The most bytes in one key.
+        key_bytes: usize,
+    },
+    /// A list with one entry for each item of the request's parameter of
+    /// this name, in its order: a reader that knows its request knows the
+    /// count.
+    Each(&'static str),
+}
+
+impl Shape {
+    /// `inner` with a stated maximum.
+    #[must_use]
+    pub fn bounded(bound: Bound, inner: Self) -> Self {
+        Self::Bounded {
+            bound,
+            inner: Box::new(inner),
+        }
+    }
 }
 
 /// One field of an object.
@@ -249,8 +292,50 @@ pub fn describe(shape: &Shape) -> String {
         Shape::Either(item, slot) => format!("{}, or {}", describe(item), describe(slot)),
         Shape::Hidden { inner, .. } => describe(inner),
         Shape::Asked { switch, inner } => format!("{}, when asked by {switch}", describe(inner)),
+        Shape::Bounded {
+            bound: Bound::Bytes(bytes),
+            inner,
+        } => format!("{}, at most {bytes} bytes", describe(inner)),
+        Shape::Bounded {
+            bound: Bound::Entries(entries),
+            inner,
+        } => format!("{}, at most {entries}", describe_held(inner)),
+        Shape::Bounded {
+            bound: Bound::Keys { entries, key_bytes },
+            inner,
+        } => format!(
+            "{}, at most {entries}, each key at most {key_bytes} bytes",
+            describe_held(inner)
+        ),
+        Shape::Bounded {
+            bound: Bound::Each(parameter),
+            inner,
+        } => format!("{}, one for each {parameter} asked", describe_held(inner)),
         Shape::Empty => "nothing".to_owned(),
         Shape::Null => "null".to_owned(),
+    }
+}
+
+/// A bounded list or map, its entry in brackets when the entry's own
+/// description has clauses, so the list's maximum is not read as the
+/// entry's: `list of (object (tx), or state archived), at most 303`.
+fn describe_held(shape: &Shape) -> String {
+    let bracket = |entry: &Shape| {
+        let text = describe(entry);
+        if text.contains(", ") {
+            format!("({text})")
+        } else {
+            text
+        }
+    };
+    match shape {
+        Shape::List(entry) => format!("list of {}", bracket(entry)),
+        Shape::Map {
+            keys: Some(keys),
+            value,
+        } => format!("map {} to {}", keys.join("|"), bracket(value)),
+        Shape::Map { keys: None, value } => format!("map to {}", bracket(value)),
+        other => describe(other),
     }
 }
 
@@ -263,7 +348,8 @@ fn scalar_kind(shape: &Shape) -> Option<&'static str> {
         | Shape::Optional(inner)
         | Shape::Either(inner, _)
         | Shape::Hidden { inner, .. }
-        | Shape::Asked { inner, .. } => scalar_kind(inner),
+        | Shape::Asked { inner, .. }
+        | Shape::Bounded { inner, .. } => scalar_kind(inner),
         _ => None,
     }
 }
@@ -347,11 +433,12 @@ fn walk(w: &mut Walk<'_>, kind: NameKind, shown_to: Policy, shape: &Shape) {
         Shape::List(inner)
         | Shape::Nullable(inner)
         | Shape::Optional(inner)
-        | Shape::Map { value: inner, .. } => {
+        | Shape::Map { value: inner, .. }
+        | Shape::Asked { inner, .. }
+        | Shape::Bounded { inner, .. } => {
             walk(w, kind, shown_to, inner);
         }
         Shape::Hidden { shown_to, inner } => walk(w, kind, *shown_to, inner),
-        Shape::Asked { inner, .. } => walk(w, kind, shown_to, inner),
         Shape::States(states) => {
             for (_, payload) in states {
                 if let Some(payload) = payload {
@@ -364,6 +451,179 @@ fn walk(w: &mut Walk<'_>, kind: NameKind, shown_to: Policy, shape: &Shape) {
             walk(w, kind, shown_to, slot);
         }
         Shape::Scalar(_) | Shape::OneOf(_) | Shape::Empty | Shape::Null => {}
+    }
+}
+
+/// A daemon read the wallet makes in production: the method, and the
+/// request switches it may turn on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WalletRead {
+    /// The method's name.
+    pub method: &'static str,
+    /// The switches the wallet may turn on; a reply field another switch
+    /// selects is never in a reply the wallet reads.
+    pub switches: &'static [&'static str],
+}
+
+/// The daemon reads the wallet makes in production, so whose every text,
+/// list and map states its maximum (Rick, 2026-12-26): the reads the
+/// wallet bounds (#2078). `archival_claim_show` is outside them by ruling;
+/// the other daemon reads are the RPC wire round's.
+pub const WALLET_READS: &[WalletRead] = &[
+    WalletRead {
+        method: "version",
+        switches: &[],
+    },
+    WalletRead {
+        method: "chain_height",
+        switches: &[],
+    },
+    WalletRead {
+        method: "fee",
+        switches: &[],
+    },
+    WalletRead {
+        method: "block_header_show",
+        switches: &["pow"],
+    },
+    WalletRead {
+        method: "tx_submit",
+        switches: &[],
+    },
+    WalletRead {
+        method: "daemon_status",
+        switches: &[],
+    },
+    WalletRead {
+        method: "shard_fetch",
+        switches: &[],
+    },
+    WalletRead {
+        method: "block_show",
+        switches: &["prune"],
+    },
+    WalletRead {
+        method: "tx_list",
+        switches: &["prune"],
+    },
+    WalletRead {
+        method: "chain_spent",
+        switches: &[],
+    },
+    WalletRead {
+        method: "shard_show",
+        switches: &[],
+    },
+    WalletRead {
+        method: "shard_coverage",
+        switches: &[],
+    },
+];
+
+/// The scalar kinds with no width of their own: free text, and the kinds
+/// that are text in a stated grammar of no fixed length. A leaf of one of
+/// these in a reply the wallet reads sits under a [`Shape::Bounded`].
+pub const UNBOUNDED_KINDS: &[&str] = &["text", "bytes", "address", "endpoint", "path"];
+
+/// Every leaf of `shape` that states no maximum where it needs one: a
+/// scalar of an [`UNBOUNDED_KINDS`] kind, a list, or a map whose keys are
+/// not a fixed set, with no [`Shape::Bounded`] above it. Each is named by
+/// its path from the reply. A keyword set and a state are bounded by
+/// their own words.
+#[must_use]
+pub fn unbounded_leaves(shape: &Shape, switches: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    unbounded_in(shape, "", false, switches, &mut out);
+    out
+}
+
+/// A leaf's path, `reply` for the reply itself.
+fn leaf(path: &str) -> &str {
+    if path.is_empty() {
+        "reply"
+    } else {
+        path
+    }
+}
+
+fn unbounded_in(
+    shape: &Shape,
+    path: &str,
+    bounded: bool,
+    switches: &[&str],
+    out: &mut Vec<String>,
+) {
+    let at = |name: &str| {
+        if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}.{name}")
+        }
+    };
+    let fields = |fields: &[Field], out: &mut Vec<String>| {
+        for field in fields {
+            unbounded_in(&field.shape, &at(field.name), false, switches, out);
+        }
+    };
+    match shape {
+        Shape::Bounded { inner, .. } => unbounded_in(inner, path, true, switches, out),
+        Shape::Scalar(kind) => {
+            if !bounded && UNBOUNDED_KINDS.contains(kind) {
+                out.push(format!("{} ({kind})", leaf(path)));
+            }
+        }
+        Shape::List(inner) => {
+            if !bounded {
+                out.push(format!("{} (list)", leaf(path)));
+            }
+            unbounded_in(inner, &at("[]"), false, switches, out);
+        }
+        Shape::Map { keys, value } => {
+            if !bounded && keys.is_none() {
+                out.push(format!("{} (map)", leaf(path)));
+            }
+            unbounded_in(value, &at("{}"), false, switches, out);
+        }
+        Shape::Object {
+            fields: own,
+            parts,
+            choice,
+            ..
+        } => {
+            fields(own, out);
+            for part in parts {
+                fields(&part.fields, out);
+            }
+            for group in choice {
+                fields(group, out);
+            }
+        }
+        Shape::Tagged { variants, .. } => {
+            for (_, own) in variants {
+                fields(own, out);
+            }
+        }
+        Shape::States(states) => {
+            for (key, payload) in states {
+                if let Some(payload) = payload {
+                    unbounded_in(payload, &at(key), false, switches, out);
+                }
+            }
+        }
+        // A field another switch selects is never in this reader's reply.
+        Shape::Asked { switch, inner } => {
+            if switches.contains(switch) {
+                unbounded_in(inner, path, bounded, switches, out);
+            }
+        }
+        Shape::Nullable(inner) | Shape::Optional(inner) | Shape::Hidden { inner, .. } => {
+            unbounded_in(inner, path, bounded, switches, out);
+        }
+        Shape::Either(item, slot) => {
+            unbounded_in(item, path, bounded, switches, out);
+            unbounded_in(slot, path, bounded, switches, out);
+        }
+        Shape::OneOf(_) | Shape::Null | Shape::Empty => {}
     }
 }
 
@@ -753,6 +1013,50 @@ pub fn conforms_presence(
     conforms_in(value, shape, Check::Presence { on })
 }
 
+/// Whether `value` is inside `bound`: a text's bytes, or a list's or a
+/// map's entries. A value of another kind is the inner shape's to judge.
+fn within(value: &serde_json::Value, bound: Bound, inner: &Shape) -> Result<(), String> {
+    use serde_json::Value;
+    let base64 = scalar_kind(inner) == Some("bytes");
+    match (bound, value) {
+        // A `bytes` value is base64, four characters for every three bytes,
+        // padded: its decoded length is three quarters of its characters,
+        // less its padding.
+        (Bound::Bytes(max), Value::String(text)) if base64 => {
+            let padding = text.bytes().rev().take_while(|b| *b == b'=').count();
+            let decoded = (text.len() / 4 * 3).saturating_sub(padding);
+            if decoded > max {
+                Err(format!("{decoded} bytes past the maximum of {max}"))
+            } else {
+                Ok(())
+            }
+        }
+        (Bound::Bytes(max), Value::String(text)) if text.len() > max => {
+            Err(format!("{} bytes past the maximum of {max}", text.len()))
+        }
+        (Bound::Entries(max), Value::Array(items)) if items.len() > max => {
+            Err(format!("{} entries past the maximum of {max}", items.len()))
+        }
+        (Bound::Entries(max), Value::Object(object)) if object.len() > max => Err(format!(
+            "{} entries past the maximum of {max}",
+            object.len()
+        )),
+        (Bound::Keys { entries, .. }, Value::Object(object)) if object.len() > entries => Err(
+            format!("{} entries past the maximum of {entries}", object.len()),
+        ),
+        (Bound::Keys { key_bytes, .. }, Value::Object(object)) => {
+            match object.keys().find(|key| key.len() > key_bytes) {
+                Some(key) => Err(format!(
+                    "a key of {} bytes past the maximum of {key_bytes}",
+                    key.len()
+                )),
+                None => Ok(()),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 fn conforms_in(value: &serde_json::Value, shape: &Shape, check: Check<'_>) -> Result<(), String> {
     use serde_json::Value;
     match (shape, value) {
@@ -762,6 +1066,12 @@ fn conforms_in(value: &serde_json::Value, shape: &Shape, check: Check<'_>) -> Re
             Err(format!("{value} is not one of {}", words.join("|")))
         }
         (Shape::Null | Shape::Nullable(_), Value::Null) => Ok(()),
+        (Shape::Bounded { bound, inner }, _) => {
+            if !check.presence() {
+                within(value, *bound, inner)?;
+            }
+            conforms_in(value, inner, check)
+        }
         (
             Shape::Nullable(inner)
             | Shape::Hidden { inner, .. }

@@ -56,7 +56,7 @@ pub fn unrouted_path(path: &str) -> serde_json::Value {
         "id": null,
         "error": {
             "code": METHOD_NOT_FOUND,
-            "message": diagnostic.message.clone(),
+            "message": diagnostic.wire_message(),
             "data": diagnostic,
         },
     })
@@ -155,7 +155,7 @@ impl BrowserRefusal {
             "id": null,
             "error": {
                 "code": INVALID_REQUEST,
-                "message": diagnostic.message.clone(),
+                "message": diagnostic.wire_message(),
                 "data": diagnostic,
             },
         })
@@ -265,6 +265,23 @@ mod tests {
             body["error"]["message"],
             "no RPC is served at /; this server takes JSON-RPC calls at /json_rpc"
         );
+    }
+
+    /// A path is the caller's, and the body names it twice; the error
+    /// object stays inside [`crate::errors::ERROR_OBJECT_JSON_MAX`] however
+    /// long the path is.
+    #[test]
+    fn a_long_path_is_named_inside_the_maximums() {
+        let body = unrouted_path(&format!("/{}", "p".repeat(1 << 16)));
+        let error = serde_json::to_string(&body["error"]).expect("serializes");
+        assert!(
+            error.len() <= crate::errors::ERROR_OBJECT_JSON_MAX,
+            "{} bytes",
+            error.len()
+        );
+        assert!(body["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.ends_with('\u{2026}')));
     }
 
     /// The data round-trips as the typed diagnostic every other refusal

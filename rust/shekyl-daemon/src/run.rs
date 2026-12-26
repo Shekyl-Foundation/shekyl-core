@@ -92,6 +92,15 @@ pub fn main_loading(args: &[OsString], platform: &Platform, load: LoadStep) -> i
     )
 }
 
+// The build's version string is `daemon_status`'s `revision`, and the
+// wire never carries one wider than `REVISION_MAX`: a longer one is
+// refused here, when the daemon is built, rather than cut when it is
+// served.
+const _: () = assert!(
+    shekyl_version::VERSION_FULL.len() <= shekyl_rpc_types::wire::daemon::REVISION_MAX,
+    "SHEKYL_VERSION_FULL is wider than daemon_status's revision may be (REVISION_MAX)"
+);
+
 /// The sequence, reporting to `starter` as it goes: a step of the start,
 /// the node reachable, a step of the stop.
 pub(crate) fn sequence(
