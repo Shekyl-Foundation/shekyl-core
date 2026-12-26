@@ -302,11 +302,14 @@ async fn main() -> ExitCode {
 /// length of each and the decoded figure the bytes themselves.
 async fn measure_bytes(client: &DaemonClient, height: u64) -> Result<(u64, u64), String> {
     let block = client
-        .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-            select: Selector::Height(Height(height)),
-            pow: false,
-            prune: Some(true),
-        }))
+        .call::<wire::BlockShow>(BlockShowSelect {
+            block: BlockSelect {
+                select: Selector::Height(Height(height)),
+                pow: false,
+                prune: Some(true),
+            },
+            section: false,
+        })
         .await
         .map_err(|e| format!("block_show: {e}"))?;
     let base64_len = |n: usize| (n.div_ceil(3) * 4) as u64;

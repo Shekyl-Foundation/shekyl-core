@@ -671,11 +671,14 @@ fn request(arm: Arm, id: u64, draws: &mut Stream) -> Result<Vec<u8>, String> {
             // The refresh's own read (`engine/block_fetch.rs`).
             call_body::<BlockShow>(
                 id,
-                &BlockShowSelect(BlockSelect {
-                    select: Selector::Height(Height(height)),
-                    pow: false,
-                    prune: Some(true),
-                }),
+                &BlockShowSelect {
+                    block: BlockSelect {
+                        select: Selector::Height(Height(height)),
+                        pow: false,
+                        prune: Some(true),
+                    },
+                    section: false,
+                },
             )?
         }
     };

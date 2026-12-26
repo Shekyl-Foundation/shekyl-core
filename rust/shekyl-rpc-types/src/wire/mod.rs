@@ -333,7 +333,10 @@ mod tests {
         ));
         assert!(agree::<HeaderSelect>(&json!({"tip": null, "pow": false})));
         assert!(agree::<BlockShowSelect>(
-            &json!({"tip": null, "pow": false, "prune": true})
+            &json!({"tip": null, "pow": false, "prune": true, "section": false})
+        ));
+        assert!(agree::<BlockShowSelect>(
+            &json!({"height": 7, "pow": false, "prune": false, "section": true})
         ));
         for bad in [
             json!({"pow": true}),
@@ -341,6 +344,9 @@ mod tests {
             json!({"tip": {}, "pow": false}),
             json!({"tip": 0, "pow": false}),
             json!({"height": 7, "prune": true, "pow": false}),
+            // A header has no section: only a whole block's read takes the
+            // switch (IG-Q136).
+            json!({"height": 7, "section": true, "pow": false}),
             json!(null),
         ] {
             assert!(!agree::<HeaderSelect>(&bad), "{bad}");

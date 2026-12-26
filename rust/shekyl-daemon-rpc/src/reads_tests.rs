@@ -753,12 +753,13 @@ fn a_block_carries_its_header_bytes_transactions_and_first_index() {
         output_indices: Some(vec![41, 42]),
         ..FakeRead::default()
     };
-    let select = |s: shared::Selector, prune: bool| {
-        block::BlockShowSelect(block::BlockSelect {
+    let select = |s: shared::Selector, prune: bool| block::BlockShowSelect {
+        block: block::BlockSelect {
             select: s,
             pow: false,
             prune: Some(prune),
-        })
+        },
+        section: false,
     };
     let out = block_show(
         &f,
@@ -808,14 +809,104 @@ fn a_block_the_store_contradicts_is_a_store_fault() {
         output_indices: Some(vec![1]),
         ..FakeRead::default()
     };
-    let select = block::BlockShowSelect(block::BlockSelect {
-        select: shared::Selector::Height(Height(5)),
-        pow: false,
-        prune: Some(true),
-    });
+    let select = block::BlockShowSelect {
+        block: block::BlockSelect {
+            select: shared::Selector::Height(Height(5)),
+            pow: false,
+            prune: Some(true),
+        },
+        section: false,
+    };
     assert_eq!(
         block_show(&f, &read, &select),
         Err(RpcFault::Facts(FactsFault::Inconsistent))
+    );
+}
+
+/// A block read carries its section only when asked (IG-Q136): the
+/// section grows with the chain's bundles, not with the block's weight, so
+/// a reader bounding a reply by block weight must never receive it unasked.
+/// Unasked, neither key is in the reply, never an empty list a reader would
+/// take for a block that admits no bundle (rule 43); asked, both are, on
+/// `block_show` and on `block_list` alike. The edit that turns this red is
+/// filling either field without reading the request's `section`.
+#[test]
+fn a_block_read_carries_its_section_only_when_asked() {
+    let keys = |block: &block::Block| {
+        let value = serde_json::to_value(block).expect("a block writes");
+        (
+            value.get("section").is_some(),
+            value.get("section_body").is_some(),
+        )
+    };
+
+    let f = header_facts();
+    let (body, _) = stored_spend();
+    let read = FakeRead {
+        slots: vec![chain_slot(body.clone()), chain_slot(body)],
+        chain_height: 9,
+        output_indices: Some(vec![41, 42]),
+        ..FakeRead::default()
+    };
+    let show = |section: bool| {
+        block_show(
+            &f,
+            &read,
+            &block::BlockShowSelect {
+                block: block::BlockSelect {
+                    select: shared::Selector::Height(Height(1_234_567)),
+                    pow: false,
+                    prune: Some(true),
+                },
+                section,
+            },
+        )
+        .expect("a block")
+    };
+    let unasked = show(false);
+    assert_eq!(unasked.section, Asked::Unasked);
+    assert_eq!(unasked.section_body, Asked::Unasked);
+    assert_eq!(keys(&unasked), (false, false));
+    assert_eq!(keys(&show(true)), (true, true));
+
+    let mut f = facts(true, 0);
+    f.hash_chain_height = ChainCount::from_raw(1);
+    let read = FakeRead {
+        blocks: vec![BlockRead {
+            block: vec![1],
+            txs: Vec::new(),
+            bundle_references: vec![vec![0xaa, 0x01]],
+            bundle_bodies: vec![vec![0xbb; 4096]],
+            draws: Some(1),
+            archival_cumulative: ArchivalLength::from_raw(1),
+        }],
+        output_indices: Some(vec![7]),
+        ..FakeRead::default()
+    };
+    let list = |section: bool| {
+        let out = block_list(
+            &f,
+            &read,
+            &block::BlockListQuery {
+                height: vec![Height(0)],
+                prune: true,
+                section,
+            },
+            false,
+        )
+        .expect("a list");
+        let [shared::Slot::Item(block)] = <[_; 1]>::try_from(out).expect("one slot") else {
+            panic!("height 0 is held")
+        };
+        block
+    };
+    let unasked = list(false);
+    assert_eq!(keys(&unasked), (false, false));
+    let asked = list(true);
+    assert_eq!(keys(&asked), (true, true));
+    assert_eq!(
+        asked.section_body,
+        Asked::Present(vec![Bytes(vec![0xbb; 4096])])
     );
 }
 
@@ -858,6 +949,7 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
         &block::BlockListQuery {
             height: vec![Height(0), Height(2), Height(50)],
             prune: true,
+            section: true,
         },
         false,
     )
@@ -867,13 +959,14 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
         panic!("height 0 is held")
     };
     assert_eq!(first.body.0, vec![1]);
-    // The block's section rides with it, references in section order and
-    // the held bodies as read; a block that admits none carries empty lists.
+    // Asked for, the block's section rides with it, references in section
+    // order and the held bodies as read; a block that admits none carries
+    // empty lists.
     assert_eq!(
         first.section,
-        vec![Bytes(vec![0xaa, 0x01]), Bytes(vec![0xaa, 0x02])]
+        Asked::Present(vec![Bytes(vec![0xaa, 0x01]), Bytes(vec![0xaa, 0x02])])
     );
-    assert_eq!(first.section_body, vec![Bytes(vec![0xbb])]);
+    assert_eq!(first.section_body, Asked::Present(vec![Bytes(vec![0xbb])]));
     // The block's draw count rides with it; a block whose row this node
     // does not hold says `null`, never zero.
     assert_eq!(first.draws.0, Some(Count(2)));
@@ -884,7 +977,8 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
         panic!("height 2 is held")
     };
     assert_eq!(second.tx.len(), 1);
-    assert!(second.section.is_empty() && second.section_body.is_empty());
+    assert_eq!(second.section, Asked::Present(Vec::new()));
+    assert_eq!(second.section_body, Asked::Present(Vec::new()));
     assert_eq!(second.draws.0, None);
     assert_eq!(second.archival_cumulative.0, Some(Size(52_100)));
     assert_eq!(second.output_index, Integer(7));
@@ -900,6 +994,7 @@ fn block_list_answers_each_height_and_a_height_above_the_tip_is_missing() {
             &block::BlockListQuery {
                 height: vec![Height(0); 1001],
                 prune: true,
+                section: false,
             },
             true,
         )

@@ -407,7 +407,7 @@ pub fn block_show(
     read: &dyn ChainReadFacts,
     request: &block::BlockShowSelect,
 ) -> Result<block::Block, RpcFault> {
-    let select = request.0;
+    let select = request.block;
     let prune = select.prune.unwrap_or(false);
     let (lookup, what) = match select.select {
         shared::Selector::Tip => {
@@ -444,8 +444,12 @@ pub fn block_show(
         header: header(&found.header, select.pow)?,
         body: Bytes(found.blob),
         tx,
-        section: found.bundle_references.into_iter().map(Bytes).collect(),
-        section_body: found.bundle_bodies.into_iter().map(Bytes).collect(),
+        section: Asked::when(request.section, || {
+            found.bundle_references.into_iter().map(Bytes).collect()
+        }),
+        section_body: Asked::when(request.section, || {
+            found.bundle_bodies.into_iter().map(Bytes).collect()
+        }),
         draws: found.draws.map(|count| Count(u64::from(count))).into(),
         archival_cumulative: found
             .archival_cumulative
@@ -505,8 +509,12 @@ pub fn block_list(
                     .iter()
                     .map(|listed| block_tx(listed.hash, &listed.body, request.prune))
                     .collect(),
-                section: body.bundle_references.into_iter().map(Bytes).collect(),
-                section_body: body.bundle_bodies.into_iter().map(Bytes).collect(),
+                section: Asked::when(request.section, || {
+                    body.bundle_references.into_iter().map(Bytes).collect()
+                }),
+                section_body: Asked::when(request.section, || {
+                    body.bundle_bodies.into_iter().map(Bytes).collect()
+                }),
                 draws: body.draws.map(|count| Count(u64::from(count))).into(),
                 archival_cumulative: Some(Size(body.archival_cumulative.to_raw())).into(),
             }))

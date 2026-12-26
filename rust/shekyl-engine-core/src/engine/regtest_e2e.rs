@@ -792,11 +792,15 @@ fn captured_block(height: u64, block: wire::block::Block) -> CapturedBlock {
         .collect();
     let references: Vec<Vec<u8>> = block
         .section
+        .present()
+        .expect("the capture asks for the section")
         .into_iter()
         .map(shekyl_rpc_types::kinds::Bytes::into_vec)
         .collect();
     let carried: Vec<Vec<u8>> = block
         .section_body
+        .present()
+        .expect("the capture asks for the section")
         .into_iter()
         .map(shekyl_rpc_types::kinds::Bytes::into_vec)
         .collect();
@@ -1668,14 +1672,17 @@ impl RegtestDaemon {
         )
     }
 
-    /// The block at `height`, whole.
+    /// The block at `height`, whole, its section asked for.
     pub(super) async fn block_at(&self, height: u64) -> wire::block::Block {
         self.rpc
-            .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-                select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
-                pow: false,
-                prune: Some(false),
-            }))
+            .call::<wire::BlockShow>(BlockShowSelect {
+                block: BlockSelect {
+                    select: Selector::Height(shekyl_rpc_types::kinds::Height(height)),
+                    pow: false,
+                    prune: Some(false),
+                },
+                section: true,
+            })
             .await
             .unwrap_or_else(|e| panic!("block_show {height}: {e:?}"))
     }
@@ -1691,6 +1698,8 @@ impl RegtestDaemon {
         self.block_at(height)
             .await
             .section
+            .present()
+            .expect("block_at asks for the section")
             .into_iter()
             .map(|reference| {
                 shekyl_archival_retention::BundleRef::decode(&reference.into_vec())
@@ -1702,11 +1711,14 @@ impl RegtestDaemon {
     /// The block named by `hash`, whole.
     async fn block_by_hash(&self, hash: &str) -> wire::block::Block {
         self.rpc
-            .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-                select: Selector::Hash(HashHex::from_hex(hash).expect("a block hash")),
-                pow: false,
-                prune: Some(false),
-            }))
+            .call::<wire::BlockShow>(BlockShowSelect {
+                block: BlockSelect {
+                    select: Selector::Hash(HashHex::from_hex(hash).expect("a block hash")),
+                    pow: false,
+                    prune: Some(false),
+                },
+                section: false,
+            })
             .await
             .expect("block_show")
     }
@@ -1990,6 +2002,8 @@ impl RegtestDaemon {
         if !watch.open.is_empty() {
             let admitted: Vec<u64> = block
                 .section
+                .present()
+                .expect("block_at asks for the section")
                 .into_iter()
                 .map(|reference| {
                     shekyl_archival_retention::BundleRef::decode(&reference.into_vec())

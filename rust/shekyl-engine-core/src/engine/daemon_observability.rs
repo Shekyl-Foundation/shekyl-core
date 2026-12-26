@@ -85,6 +85,7 @@ async fn block_list_blobs(rpc: &HttpRpc, heights: &[u64]) -> Result<Vec<Vec<u8>>
         .call::<wire::BlockList>(BlockListQuery {
             height: heights.iter().copied().map(Height).collect(),
             prune: false,
+            section: false,
         })
         .await
         .map_err(|e| format!("{e:?}"))?;
@@ -129,11 +130,14 @@ async fn fetch_block(rpc: &HttpRpc, path: ReadPath, h: u64) -> Result<Option<Vec
     match path {
         ReadPath::Locked => {
             let shown = rpc
-                .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-                    select: Selector::Height(Height(h)),
-                    pow: false,
-                    prune: Some(false),
-                }))
+                .call::<wire::BlockShow>(BlockShowSelect {
+                    block: BlockSelect {
+                        select: Selector::Height(Height(h)),
+                        pow: false,
+                        prune: Some(false),
+                    },
+                    section: false,
+                })
                 .await;
             match shown {
                 Ok(block) => Ok(Some(block.body.0)),

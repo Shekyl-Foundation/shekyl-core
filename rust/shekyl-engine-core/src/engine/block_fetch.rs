@@ -106,11 +106,14 @@ pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
     let height = u64::try_from(number)
         .map_err(|_| RpcError::InternalError(format!("block height {number} does not fit u64")))?;
     let reply = rpc
-        .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-            select: Selector::Height(Height(height)),
-            pow: false,
-            prune: Some(true),
-        }))
+        .call::<wire::BlockShow>(BlockShowSelect {
+            block: BlockSelect {
+                select: Selector::Height(Height(height)),
+                pow: false,
+                prune: Some(true),
+            },
+            section: false,
+        })
         .await?;
     let block = parse_block_blob(&reply.body.0, number)?;
     let transactions = bind_block_txs(&block.transaction_hashes, &reply.tx)?;

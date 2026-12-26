@@ -471,11 +471,14 @@ async fn a_scenario_chains_headers_and_blocks_are_the_mined_blocks() {
             let reply = block_show(
                 &facts,
                 &facts,
-                &BlockShowSelect(BlockSelect {
-                    select: Selector::Height(Height(m.height.to_raw())),
-                    pow: false,
-                    prune: Some(false),
-                }),
+                &BlockShowSelect {
+                    block: BlockSelect {
+                        select: Selector::Height(Height(m.height.to_raw())),
+                        pow: false,
+                        prune: Some(false),
+                    },
+                    section: false,
+                },
             )
             .expect("in range");
             assert_eq!(reply.body.0, m.template.block.serialize());
