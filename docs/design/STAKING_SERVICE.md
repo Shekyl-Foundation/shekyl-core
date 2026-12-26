@@ -157,9 +157,8 @@ finding was read at the ground. Paths under `engine/` are in
   contract above forbids today. STS-Q7 rules how it is kept. Under
   STS-Q17 the bundle is two secret types in `shekyl-crypto-pq` (rule 36),
   one for each half: the serving half's holds the onion keypair and the
-  receipt key; the custody half's holds every other key, with the public
-  halves of the serving keys that the bond post carries
-  (`bond_post_keys`). Each half keeps its own at rest, in its own
+  receipt key; the custody half's holds every other key, with the two
+  public halves the bond post needs: the receipt key's public half, which `bond_post_keys` carries, and the onion's, from which the bond post's endpoint is written (`engine/stake_engine/bond.rs:111`). Each half keeps its own at rest, in its own
   keystore, and neither holds the other's secrets.
 - **STS-F10 — the returned bond is a persona coin.** The release's two
   outputs go to the persona's own keys (STS-F3), and are spendable with
@@ -544,8 +543,8 @@ replaces the wallet as staker.
   seals shards, the fill, the serving endpoint, the probe and STS-Q10's
   descriptor check, and it answers the network.
 - **The custody half** holds every other persona key, `bond_spend_sk`
-  included, and the public halves of the serving keys that the bond post
-  carries. It takes the wallet's channel, checks each handoff and stop,
+  included, and the two public halves the bond post needs (STS-F9). It
+  takes the wallet's channel, checks each handoff and stop,
   keeps the plan, runs the output scan, and makes the post, the claims,
   the release and the transfers to the exit keys, through its own node.
   It runs no Tor and answers nothing on the network. It dials the
@@ -992,12 +991,14 @@ its own status.
      protect against whoever can copy the machine. STS-Q10's checks are
      what notice a running copy.
   4. **macOS: a keychain item that trusts only our signed binary.** Each
-     half's item lists that half's signed binary as its one trusted
-     application, and the half reads it only when it runs as its own
-     account. Two cases are measured on a signed build in slice 4: a
-     second binary in the account must be refused, and an upgrade of
-     the trusted binary must still read the item. If either fails, the
-     half keeps its wrapping key in a key file instead. The operator
+     half has its own item, which trusts only our signed binary, and the
+     half reads it only when it runs as its own account. Three cases are
+     measured on a signed build in slice 4: a second binary in the
+     account must be refused; the other half's account running the
+     trusted binary must be refused, which is the separation STS-Q17
+     rests on; and an upgrade of the trusted binary must still read the
+     item. If one fails, the half keeps its wrapping key in a key file
+     instead. The operator
      documentation says FileVault is what protects the keystore against a
      copied disk.
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
@@ -1222,8 +1223,8 @@ its own status.
     that seals shards, the fill, the serving endpoint, the probe and
     STS-Q10's descriptor check, and answers the network.
   - The custody half holds the spend, view and ML-KEM keys, the
-    identity key, `bond_spend_sk`, and the public halves of the onion
-    and receipt keys that the bond post carries (`bond_post_keys`). It
+    identity key, `bond_spend_sk`, and the two public halves the bond
+    post needs (STS-F9). It
     holds the handoff, the plan, the output scan, the post, the claims,
     the release and the transfers to the exit keys. It takes the
     wallet's channel, reads its own node, and submits through it. It
@@ -1238,6 +1239,7 @@ its own status.
   | Fact | Kind and owner | Crosses | A lying serving half |
   | --- | --- | --- | --- |
   | The onion keypair and the receipt key | Secrets, in the serving half's keystore | Custody to serving, once, at the handoff; custody keeps the public halves and wipes the secrets | — |
+  | The plan's shard set | Custody's record (the plan) | Custody to serving, when the plan is made | Gathers other shards or none: the persona's draws fail |
   | The persona's id, the endpoint, the person's word that clears STS-Q10's check | Custody's record of the handoff | Custody to serving, with the keys | Skips the check: two copies serve (§4.8) |
   | Shard seals and the body store | A view of the chain and a cache, the serving half's | Nothing: it walks and fills from its own node | Serves wrong bodies: the reader's check refuses them, and the persona's passes are lost |
   | The gather's readiness | Serving's state; custody asks before the post and stores none of it | Serving to custody | Says ready early: the bond posts before the shards are held, and the persona's draws fail |
@@ -1468,7 +1470,7 @@ four points ruled (2026-12-26). From slice 4 on, the service is two halves
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
-| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17) | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on macOS, on a signed build, a second binary in the account refused the item and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17) | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
 | 5. The service's shell | Both halves: their binaries as `INPUT_GRAMMAR.md` Part O names them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16), and the words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit of each half on a host of each platform |
 | 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9). The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The signed handoff to the custody half and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
