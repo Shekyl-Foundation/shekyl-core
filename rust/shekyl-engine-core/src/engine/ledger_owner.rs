@@ -237,6 +237,13 @@ pub(crate) type MergeSeal = Result<SealedLedger, PersistenceError>;
 pub(crate) type Answer<T> = Result<T, Infallible>;
 
 /// The owning actor.
+///
+/// It holds no handle to any other owner, the key owner's included, so it
+/// waits on none, and an owner that waits on it closes no cycle
+/// (`OWNERSHIP_ROUND.md` `OW-R4`). One owner waits on it in a handler: the
+/// key owner's transaction-key operation reads the send's stored key
+/// ([`LedgerHandle::stored_tx_key`]), an interim edge the crypto lane's
+/// derivation round removes.
 pub(crate) struct LedgerActor {
     pub(super) state: LedgerState,
     pub(super) store: Box<dyn LedgerStore>,
@@ -365,11 +372,11 @@ pub(crate) use messages::SendRow;
 #[cfg(any(test, feature = "test-helpers"))]
 #[path = "ledger_owner_test_hooks.rs"]
 mod test_hooks;
-#[cfg(any(test, feature = "test-helpers"))]
-#[allow(unused_imports, reason = "each test target reads a subset")]
-pub(crate) use test_hooks::StateCopy;
 #[cfg(test)]
 use test_hooks::WithState;
+#[cfg(any(test, feature = "test-helpers"))]
+#[allow(unused_imports, reason = "each test target reads a subset")]
+pub(crate) use test_hooks::{LedgerHold, StateCopy};
 
 #[cfg(test)]
 #[path = "ledger_owner_tests.rs"]

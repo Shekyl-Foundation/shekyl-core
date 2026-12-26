@@ -17,12 +17,12 @@
 //!
 //! The OUTBOUND tx proof signs with the transaction's own secret key, which
 //! the ledger stores today (`TxMetaBlock.tx_keys`). It also runs inside the
-//! key actor ([`generate_outbound_proof`]), and its stored key is the one
-//! secret that crosses the key owner's mailbox: the ledger owner's answer
-//! opens it into a wiped cell, and the message moves that cell to the key
-//! owner without copying the seed. The crypto lane's derivation round
-//! removes it: the key owner then derives the key from the send's journal
-//! row, and nothing crosses.
+//! key actor ([`generate_outbound_proof`]): the key owner's handler asks the
+//! ledger owner for the stored key, whose answer opens it into a wiped cell
+//! and moves it to the key owner without copying the seed, and no other
+//! task holds it. The crypto lane's derivation round removes it: the key
+//! owner then derives the key from its own secret and the send's journal
+//! row, and asks the ledger nothing.
 //!
 //! These bodies are shared free functions: tests exercise the same body
 //! directly against a `LocalKeys::from_test_seed` fixture and through the
@@ -110,8 +110,8 @@ pub(crate) struct ReserveProofRequest {
 
 /// Actor request for an OUTBOUND tx proof: "this wallet's send paid the
 /// named address". The proof signs with the send's own transaction key,
-/// which [`KeyEngineHandle::generate_outbound_proof`](super::key_actor::KeyEngineHandle::generate_outbound_proof)
-/// brings to the key owner beside this request.
+/// which the key owner asks the ledger owner for
+/// ([`KeyEngineHandle::generate_outbound_proof`](super::key_actor::KeyEngineHandle::generate_outbound_proof)).
 pub(crate) struct OutboundProofRequest {
     /// The id of the network the proof is valid on (the signing envelope
     /// §2.3).

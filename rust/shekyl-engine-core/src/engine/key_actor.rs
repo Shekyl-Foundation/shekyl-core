@@ -355,22 +355,33 @@ impl Message<GenerateReserveProof> for KeyActor {
 /// Actor message for OUTBOUND tx-proof generation: the key owner's
 /// transaction-key operation. Sent only by
 /// [`KeyEngineHandle::generate_outbound_proof`], which takes the send's
-/// journal row and brings the stored key beside the request. See
-/// [`proof_bridge::generate_outbound_proof`].
+/// journal row. See [`proof_bridge::generate_outbound_proof`].
 pub(crate) struct GenerateOutboundProof {
-    tx_key: shekyl_crypto_pq::TxKey,
     req: OutboundProofRequest,
+    ledger: LedgerHandle,
 }
 
 impl Message<GenerateOutboundProof> for KeyActor {
     type Reply = Result<Vec<u8>, ProofsError>;
 
+    /// Ask the ledger owner for the send's stored key, then sign.
+    ///
+    /// **Interim wait edge** (`OWNERSHIP_ROUND.md` `OW-R4`): this handler
+    /// waits on the ledger owner, which holds no handle to the key owner, so
+    /// there is no wait cycle. The key owner's other work waits behind that
+    /// one read, at most the ledger owner's longest step. The crypto lane's
+    /// derivation round ends the edge: the key owner then derives the key
+    /// from its own secret and the row, and asks the ledger nothing
+    /// (`docs/FOLLOWUPS.md`, the transaction key's derivation).
     async fn handle(
         &mut self,
         msg: GenerateOutboundProof,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        proof_bridge::generate_outbound_proof(&msg.tx_key, &msg.req)
+        let Some(tx_key) = msg.ledger.stored_tx_key(&msg.req.row).await? else {
+            return Err(ProofsError::TxSecretUnavailable);
+        };
+        proof_bridge::generate_outbound_proof(&tx_key, &msg.req)
     }
 }
 
@@ -625,18 +636,17 @@ impl KeyEngineHandle {
     /// of a send's transaction key is this operation, and it takes the send's
     /// journal row ([`super::ledger_owner::SendRow`]).
     ///
-    /// The key owner signs. The key it signs with is the one the ledger
-    /// stored at dispatch: this method asks the ledger owner for it
-    /// ([`LedgerHandle::stored_tx_key`]), on the caller's task, so no owner
-    /// waits on another (`OW-R4`), and moves it to the key owner with the
-    /// request. A ledger that no longer holds it answers
+    /// The key owner fetches the key the ledger stored at dispatch
+    /// ([`LedgerHandle::stored_tx_key`]) inside its own handler and signs
+    /// with it: the key goes from the ledger owner to the key owner and
+    /// reaches no other task. A ledger that no longer holds it answers
     /// [`ProofsError::TxSecretUnavailable`].
     ///
-    /// **Open: the crypto lane's derivation round** (a label, its vectors and
-    /// a spec). It derives the transaction key from the key owner's own
-    /// secret and the journal row, so the ledger stores no transaction key
-    /// and this method asks the ledger for none. Until then the stored key
-    /// crosses the key owner's mailbox here, once per proof.
+    /// **Open, interim: the crypto lane's derivation round** (a label, its
+    /// vectors and a spec). It derives the transaction key from the key
+    /// owner's own secret and the journal row, so the ledger stores no
+    /// transaction key, and the key owner's wait on the ledger owner
+    /// ([`GenerateOutboundProof`]'s handler, an `OW-R4` edge) ends.
     ///
     /// Same inherent-method disposition as [`Self::generate_inbound_proof`].
     pub(crate) async fn generate_outbound_proof(
@@ -644,11 +654,11 @@ impl KeyEngineHandle {
         req: OutboundProofRequest,
         ledger: &LedgerHandle,
     ) -> Result<Vec<u8>, ProofsError> {
-        let Some(tx_key) = ledger.stored_tx_key(&req.row).await? else {
-            return Err(ProofsError::TxSecretUnavailable);
-        };
         self.actor
-            .ask(GenerateOutboundProof { tx_key, req })
+            .ask(GenerateOutboundProof {
+                req,
+                ledger: ledger.clone(),
+            })
             .await
             .map_err(|err| match err {
                 SendError::HandlerError(refused) => refused,

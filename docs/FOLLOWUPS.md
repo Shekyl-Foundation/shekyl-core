@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Derive the transaction key in the key owner and remove the stored copy (2026-12-26).** The ledger stores each send's transaction key (`TxMetaBlock.tx_keys`). Until a derivation exists, the key owner's outbound-proof operation reads it from the ledger owner inside its own handler. That read is the one wait edge in the wallet's wait graph ([`OW-R4`](design/OWNERSHIP_ROUND.md#ow-r4-every-inbox-states-its-bound-what-a-full-inbox-does-and-no-wait-cycle--ruled-2026-12-12)). Define the label, its vectors and the spec for deriving the key from the key owner's secret and the send's journal row; then delete the stored keys and the edge.
+  - Owner: crypto lane, [ownership round](design/OWNERSHIP_ROUND.md) package 3 (Rick, 2026-12-25 and 2026-12-26)
+  - Target: pre-genesis
+
 - **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
