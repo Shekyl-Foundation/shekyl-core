@@ -274,6 +274,22 @@ pub(crate) fn validate_bond_sightings(
     Ok(())
 }
 
+/// Each slot's earliest sighting in one batch. An untrusted `ScanResult` can
+/// list a slot high-then-low, so the batch is collapsed before any row is
+/// read or recorded against it.
+pub(crate) fn first_sighting_per_slot(
+    sightings: &[BondSightingObserved],
+) -> BTreeMap<u32, shekyl_types::BlockHeight> {
+    let mut batch_first: BTreeMap<u32, shekyl_types::BlockHeight> = BTreeMap::new();
+    for s in sightings {
+        batch_first
+            .entry(s.slot)
+            .and_modify(|h| *h = (*h).min(s.block_height))
+            .or_insert(s.block_height);
+    }
+    batch_first
+}
+
 /// Bond watch (SA-R-6): adopt each sighted slot into the staking record and
 /// raise the monotone `p_slot` cursor — the merge-side half of the from-seed
 /// reconstruction.
@@ -286,10 +302,13 @@ pub(crate) fn validate_bond_sightings(
 /// bond (the arm-#4 adopt-before-raise lesson, applied here).
 ///
 /// A later reorg of the sighted block drops the row at that merge
-/// (`StakingBlock::discard_sightings_at_or_above`) and the re-scan re-sights
-/// any re-mined post — adoption is re-entrant, so a slot dropped by the
-/// open-time sweep in between is simply re-adopted. The burned cursor is the
-/// privacy-correct direction either way and is never lowered.
+/// (`StakingBlock::discard_sightings_at_or_above`). A scan rewrites or
+/// removes the row in `StakingBlock::apply_scan_sightings`, including a
+/// row the scan has not reached when it found the post lower, so the
+/// insert below finds that row already at the scan's height. Adoption is
+/// re-entrant: a slot the open-time sweep drops in between is re-adopted.
+/// The burned cursor is the privacy-correct direction either way and is
+/// never lowered.
 ///
 /// Per-slot **batch minimum** first: a committed sighting row is immutable
 /// (`record_first_sighting`), so within-batch order-independence — an
@@ -315,13 +334,7 @@ pub(crate) fn adopt_bond_sightings(
     if sightings.is_empty() {
         return Vec::new();
     }
-    let mut batch_first: BTreeMap<u32, shekyl_types::BlockHeight> = BTreeMap::new();
-    for s in sightings {
-        batch_first
-            .entry(s.slot)
-            .and_modify(|h| *h = (*h).min(s.block_height))
-            .or_insert(s.block_height);
-    }
+    let batch_first = first_sighting_per_slot(sightings);
     let mut newly_adopted = Vec::new();
     let mut sighted_high: Option<u32> = None;
     for (&slot, &height) in &batch_first {
@@ -426,12 +439,12 @@ mod tests {
         );
     }
 
-    /// Within one untrusted batch the slot's EARLIEST height is recorded
-    /// regardless of row order; across batches a committed row is immutable
-    /// — a later result must not advance the bar (eroding `OutsideCovered`
-    /// protection) nor lower it (pulling a real bond's bar into covered
-    /// range, the wrongful-GC direction). Only the reorg path
-    /// (`discard_sightings_at_or_above`) replaces a committed row.
+    /// Within one untrusted batch the slot's earliest height is recorded
+    /// regardless of row order. Across batches this function does not
+    /// rewrite a committed row: a later result must not advance the bar or
+    /// lower it. A scan rewrites or removes a row in
+    /// `StakingBlock::apply_scan_sightings`; a reorg drops it in
+    /// `discard_sightings_at_or_above`.
     #[test]
     fn adopt_bond_sightings_batch_min_then_committed_row_is_immutable() {
         let mut staking = shekyl_engine_state::StakingBlock::empty();
