@@ -328,7 +328,7 @@ fn a_failed_gather_logs_no_shard() {
 
     let shard = ShardId::from_raw(SHARD);
     let named = || format!("shard {SHARD}");
-    let fail = || {
+    let said = shekyl_test_log::logged(tracing::Level::TRACE, || {
         let failures: [CompleteTreeFillError; 5] = [
             refused(&ShardRefusal::Unheld { id: SHARD }).into(),
             handoff(
@@ -352,11 +352,7 @@ fn a_failed_gather_logs_no_shard() {
             let _class = DueBlock::from_fill(failure);
         }
         let _class = DueBlock::from_market_fill(MarketFillError::NotFinal { shard });
-    };
-    let log = crate::engine::test_log::capture(tracing::Level::TRACE);
-    fail();
-    let said = log.text();
-    drop(log);
+    });
     assert!(
         said.contains("shard.elsewhere"),
         "the capture is live: {said}"

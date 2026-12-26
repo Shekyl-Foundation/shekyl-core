@@ -305,6 +305,12 @@ members = [
     # under the rules crate's no-store belt, so nothing of the curve tree
     # or redb is in its closure — the spending half is a sibling crate.
     "shekyl-harness-wallet",
+    # Test support: a test captures what its own thread logs while sibling
+    # tests reach the same lines with no subscriber. tracing caches a
+    # callsite's interest for the process, so a lone scoped subscriber loses
+    # that race; this crate keeps a second dispatcher registered while the
+    # capture lives. Only ever a [dev-dependencies] entry.
+    "shekyl-test-log",
     "shekyl-harness-spender",
     # The chain forge (CHAIN_FORGE.md §11): its library is the plan schema,
     # the seed derivation, the manifest and blocks.txt; its executor is a

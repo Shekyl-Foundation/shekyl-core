@@ -1611,16 +1611,15 @@ fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
     assert_ne!(differing_tx, plain_tx);
 
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    let log = crate::engine::test_log::capture(tracing::Level::WARN);
-    apply_scan_result_to_state(
-        &mut ledger,
-        &mut indexes,
-        two_blocks_after_genesis(),
-        vec![differing, plain],
-    )
-    .expect("the batch merges");
-    let said = log.text();
-    drop(log);
+    let said = shekyl_test_log::logged(tracing::Level::WARN, || {
+        apply_scan_result_to_state(
+            &mut ledger,
+            &mut indexes,
+            two_blocks_after_genesis(),
+            vec![differing, plain],
+        )
+        .expect("the batch merges");
+    });
     assert!(said.contains("WARN"), "{said}");
     assert!(said.contains("slot=3"), "{said}");
     assert!(said.contains(&differing_tx), "{said}");

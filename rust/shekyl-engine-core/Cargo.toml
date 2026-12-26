@@ -256,6 +256,8 @@ kameo = { workspace = true }
 shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 # The stop-signal gate (`regtest_e2e_send_durable.rs`) reads the ignores its
 # own launch handed down, which every wallet server it spawns inherits,
 # through the stop module the server itself reads them with.

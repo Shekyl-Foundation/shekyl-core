@@ -242,19 +242,18 @@ fn unspendable_warn_is_loud_but_names_no_persona_or_tx() {
     forbidden_hashes.extend(block.transactions.iter().map(|tx| hex::encode(tx.txid())));
     let scanner = guaranteed_scanner_for_persona(&p).expect("scanner");
 
-    let log = crate::engine::test_log::capture(tracing::Level::INFO);
-    let res = run_dual_extractor(
-        vec![(0, scanner)],
-        &BTreeMap::new(),
-        range(20_001, 20_002),
-        &[block],
-        &KeyImageWatchSet::new(),
-    )
-    .expect("extract")
-    .result;
-    assert!(res.funding.is_empty(), "the output was quarantined");
-    let text = log.text();
-    drop(log);
+    let text = shekyl_test_log::logged(tracing::Level::TRACE, || {
+        let res = run_dual_extractor(
+            vec![(0, scanner)],
+            &BTreeMap::new(),
+            range(20_001, 20_002),
+            &[block],
+            &KeyImageWatchSet::new(),
+        )
+        .expect("extract")
+        .result;
+        assert!(res.funding.is_empty(), "the output was quarantined");
+    });
     // (1) Loud: the warn fired.
     assert!(
         text.contains("failed the PL-D3 leaf-commitment check"),
