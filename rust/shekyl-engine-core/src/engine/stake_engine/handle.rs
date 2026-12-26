@@ -35,11 +35,11 @@ use super::open_stake::{
     StakeProgress, StopPersona, WithdrawPlan,
 };
 use super::persona::{
-    ActivePersona, BeginServing, DrawStopGap, EndServing, MintPersonaHandle, PersonaIdentityOf,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, PersonaIdentityOf,
     PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
 };
 #[cfg(test)]
-use super::persona::{PersonaPaymentDestination, PlanBondPost};
+use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
 use super::release::{AssembleRelease, AssembledReleasePost};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
@@ -138,6 +138,7 @@ impl StakeEngineHandle {
         active: Option<PSlot>,
         bodies: shekyl_p_store::BodyStore,
         network: shekyl_network::NetworkId,
+        prover: crate::engine::prover_owner::ProverHandle,
     ) -> Self {
         assert!(
             tokio::runtime::Handle::try_current().is_ok(),
@@ -155,6 +156,7 @@ impl StakeEngineHandle {
             active,
             network,
             progress,
+            prover,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
             // (sim/tests), never through this spawn path.
@@ -181,19 +183,6 @@ impl StakeEngineHandle {
             tracing::warn!(?hook, "the stake actor's stop hook failed");
         }
         self.bodies.shutdown().await;
-    }
-
-    /// Mint an operation-scoped [`PersonaHandle`] for `p_slot` (the single
-    /// held-set membership check). Errors with
-    /// [`StakeEngineError::LookaheadExhausted`] when the slot is not held.
-    pub(crate) async fn mint_handle(
-        &self,
-        p_slot: PSlot,
-    ) -> Result<PersonaHandle, StakeEngineError> {
-        self.actor
-            .ask(MintPersonaHandle { p_slot })
-            .await
-            .map_err(collapse_send_error)
     }
 
     /// Project the public canonical id of held slot `p_slot` (no side
@@ -284,15 +273,15 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Test-only: the payment destination of the persona `handle` names:
+    /// Test-only: the payment destination of the persona at `p_slot`:
     /// where its stake's funding goes. Public keys only (rule 36).
     #[cfg(test)]
     pub(crate) async fn persona_payment_destination(
         &self,
-        handle: PersonaHandle,
+        p_slot: PSlot,
     ) -> Result<PersonaDestination, StakeEngineError> {
         self.actor
-            .ask(PersonaPaymentDestination { handle })
+            .ask(PersonaPaymentDestination { p_slot })
             .await
             .map_err(collapse_send_error)
     }
@@ -360,37 +349,43 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Test-only: plan the stake for the persona named by `handle`: draw the bond-post
-    /// delay, once (BD-Q2), and the wait for admission's own when
+    /// Test-only: plan the stake for the persona at `p_slot`: draw the
+    /// bond-post delay, once (BD-Q2), and the wait for admission's own when
     /// `admissible_from` names one (SL-D17). Nothing is built or signed; see
-    /// [`PlanBondPost`].
-    ///
-    /// Consumes both `handle` (operation-scoped capability, typed contract #2)
-    /// and `ticket` (persist-before-use witness, typed contract #1) by value,
-    /// so "plan before persist" and "plan for an unheld persona" are
-    /// uncallable.
+    /// [`PlanBondPost`]. The handler refuses a slot that is not held or has
+    /// no saved bond record.
     ///
     /// # Errors
     ///
     /// - [`StakeEngineError::StakeActorUnavailable`] — actor stopped (terminal).
-    /// - [`StakeEngineError::StaleHandle`] — the handle is from a prior
-    ///   generation *or* its slot is no longer in the held set.
-    /// - [`StakeEngineError::SlotMismatch`] — `handle.p_slot != ticket.p_slot`.
+    /// - [`StakeEngineError::LookaheadExhausted`] — `p_slot` is not held.
+    /// - [`StakeEngineError::BondNotRecorded`] — the slot has no saved bond
+    ///   record.
     /// - [`StakeEngineError::RngSourceFailed`] — OS entropy source unavailable.
     /// - [`StakeEngineError::RngDegeneracy`] — the entry-gap run collided; the source is stuck.
     #[cfg(test)]
     pub(crate) async fn plan_bond_post(
         &self,
-        handle: PersonaHandle,
-        ticket: crate::engine::stake_persist::PersistedBondTicket,
+        p_slot: PSlot,
         admissible_from: Option<ChainCount>,
     ) -> Result<PlannedDelay, StakeEngineError> {
         self.actor
             .ask(PlanBondPost {
-                handle,
-                ticket,
+                p_slot,
                 admissible_from,
             })
+            .await
+            .map_err(collapse_send_error)
+    }
+
+    /// Test-only: tag the persona at `p_slot` bonded ([`NoteBondRecorded`]).
+    #[cfg(test)]
+    pub(crate) async fn note_bond_recorded_for_test(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<(), StakeEngineError> {
+        self.actor
+            .ask(NoteBondRecorded { p_slot })
             .await
             .map_err(collapse_send_error)
     }
@@ -402,8 +397,7 @@ impl StakeEngineHandle {
     /// alone (half (a) landed 2026-07-18 with SP-R0 arm #1; half (b) remains).
     pub(crate) async fn assemble_bond(
         &self,
-        handle: PersonaHandle,
-        ticket: crate::engine::stake_persist::PersistedBondTicket,
+        p_slot: PSlot,
         holdings: FilledHoldings,
         funding: Vec<FundingInputContext>,
         tree_ctx: TreeContext,
@@ -411,8 +405,7 @@ impl StakeEngineHandle {
     ) -> Result<AssembledBondPost, StakeEngineError> {
         self.actor
             .ask(AssembleBond {
-                handle,
-                ticket,
+                p_slot,
                 holdings,
                 funding,
                 tree_ctx,
@@ -614,7 +607,7 @@ impl StakeEngineHandle {
 /// Collapse a kameo `ask` [`SendError`] into a [`StakeEngineError`].
 ///
 /// A `HandlerError` carries the real error the handler returned (e.g.
-/// [`StakeEngineError::LookaheadExhausted`] / [`StakeEngineError::StaleHandle`])
+/// [`StakeEngineError::LookaheadExhausted`] / [`StakeEngineError::RoundEnded`])
 /// and is surfaced as-is. `ActorNotRunning` / `ActorStopped` are exactly the
 /// fail-stop / closed-actor states the terminal
 /// [`StakeEngineError::StakeActorUnavailable`] names.

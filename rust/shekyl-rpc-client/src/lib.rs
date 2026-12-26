@@ -27,7 +27,10 @@ use shekyl_rpc_types::core_rpc_version_string;
 use shekyl_rpc_types::operator::Command;
 use shekyl_types::{BlockHash, ChainCount};
 
+mod reply_bound;
 pub mod tx_fee;
+
+pub use reply_bound::ReplyBound;
 
 /// What the operator is told when a call exceeds the bound it was opened under.
 ///
@@ -479,6 +482,71 @@ pub use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 
 use shekyl_rpc_types::kinds::{Bytes, Count, Height};
 
+/// One call of method `M` on `rpc`, its reply read under `bound` when there
+/// is one: the body of [`Rpc::call_or_refusal`] and
+/// [`Rpc::call_or_refusal_bounded`].
+async fn exchange<M: RpcMethod, R: Rpc>(
+    rpc: &R,
+    request: M::Request,
+    bound: Option<ReplyBound>,
+) -> Result<Result<M::Reply, Refusal>, RpcError> {
+    let params = serde_json::to_value(&request)
+        .map_err(|e| RpcError::InternalError(format!("{} params: {e}", M::NAME)))?;
+    let reply_shape = <M::Reply as shekyl_rpc_types::schema::Schema>::shape();
+    // The switches this request turned on: the reply carries the
+    // fields they select, and no field a switch left off (RW-Q4).
+    let on = shekyl_rpc_types::schema::switches_on(&params, &reply_shape);
+    let body = serde_json::to_vec(&json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": M::NAME,
+        "params": params,
+    }))
+    .map_err(|e| RpcError::InternalError(format!("{} params: {e}", M::NAME)))?;
+    let reply = match bound {
+        None => rpc.post(body).await?,
+        Some(bound) => rpc.post_bounded(body, bound).await?,
+    };
+    let unreadable = |why: String| {
+        RpcError::InvalidNode(format!(
+            "{} reply is not this build's ({why}): {}",
+            M::NAME,
+            String::from_utf8_lossy(&reply)
+        ))
+    };
+    // A JSON-RPC 2.0 reply carries exactly one of `result` and
+    // `error`. Read as a map, because a `result` of `null` is an
+    // answer (`ban_show` for a host not banned), not its absence.
+    let mut envelope: serde_json::Map<String, Value> =
+        serde_json::from_slice(&reply).map_err(|e| unreadable(e.to_string()))?;
+    match (envelope.remove("result"), envelope.remove("error")) {
+        (Some(result), None) => {
+            shekyl_rpc_types::schema::conforms_presence(&result, &reply_shape, &on)
+                .map_err(&unreadable)?;
+            serde_json::from_value::<M::Reply>(result)
+                .map(Ok)
+                .map_err(|e| unreadable(e.to_string()))
+        }
+        (None, Some(error)) => {
+            if shekyl_rpc_types::errors::is_method_not_found(&error) {
+                return Err(RpcError::NoSuchMethod(M::NAME));
+            }
+            shekyl_rpc_types::errors::read_error_object(&error)
+                .map(Err)
+                .ok_or_else(|| {
+                    RpcError::InvalidNode(format!(
+                        "{} refusal is not one this build reads: {error}",
+                        M::NAME
+                    ))
+                })
+        }
+        _ => Err(RpcError::InvalidNode(format!(
+            "{} reply carries neither one result nor one error",
+            M::NAME
+        ))),
+    }
+}
+
 /// An RPC connection to a Shekyl daemon.
 ///
 /// Abstract over the transport, so a caller chooses its HTTP library, a
@@ -507,59 +575,57 @@ pub trait Rpc: Sync + Clone {
     where
         M::Request: Send,
     {
+        exchange::<M, Self>(self, request, None)
+    }
+
+    /// POST `body` as [`Self::post`] does, and refuse a reply longer than
+    /// `bound` as [`ReplyBound::exceeded`].
+    ///
+    /// The default reads the reply whole, then measures it: a fake's
+    /// answer is held to the bound too. A transport that reads from a
+    /// connection overrides it, and stops reading once the reply passes the
+    /// bound, so a daemon cannot size the caller's allocation (rule 44).
+    fn post_bounded(
+        &self,
+        body: Vec<u8>,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         async move {
-            let params = serde_json::to_value(&request)
-                .map_err(|e| RpcError::InternalError(format!("{} params: {e}", M::NAME)))?;
-            let reply_shape = <M::Reply as shekyl_rpc_types::schema::Schema>::shape();
-            // The switches this request turned on: the reply carries the
-            // fields they select, and no field a switch left off (RW-Q4).
-            let on = shekyl_rpc_types::schema::switches_on(&params, &reply_shape);
-            let body = serde_json::to_vec(&json!({
-                "jsonrpc": "2.0",
-                "id": 0,
-                "method": M::NAME,
-                "params": params,
-            }))
-            .map_err(|e| RpcError::InternalError(format!("{} params: {e}", M::NAME)))?;
             let reply = self.post(body).await?;
-            let unreadable = |why: String| {
-                RpcError::InvalidNode(format!(
-                    "{} reply is not this build's ({why}): {}",
-                    M::NAME,
-                    String::from_utf8_lossy(&reply)
-                ))
-            };
-            // A JSON-RPC 2.0 reply carries exactly one of `result` and
-            // `error`. Read as a map, because a `result` of `null` is an
-            // answer (`ban_show` for a host not banned), not its absence.
-            let mut envelope: serde_json::Map<String, Value> =
-                serde_json::from_slice(&reply).map_err(|e| unreadable(e.to_string()))?;
-            match (envelope.remove("result"), envelope.remove("error")) {
-                (Some(result), None) => {
-                    shekyl_rpc_types::schema::conforms_presence(&result, &reply_shape, &on)
-                        .map_err(&unreadable)?;
-                    serde_json::from_value::<M::Reply>(result)
-                        .map(Ok)
-                        .map_err(|e| unreadable(e.to_string()))
-                }
-                (None, Some(error)) => {
-                    if shekyl_rpc_types::errors::is_method_not_found(&error) {
-                        return Err(RpcError::NoSuchMethod(M::NAME));
-                    }
-                    shekyl_rpc_types::errors::read_error_object(&error)
-                        .map(Err)
-                        .ok_or_else(|| {
-                            RpcError::InvalidNode(format!(
-                                "{} refusal is not one this build reads: {error}",
-                                M::NAME
-                            ))
-                        })
-                }
-                _ => Err(RpcError::InvalidNode(format!(
-                    "{} reply carries neither one result nor one error",
-                    M::NAME
-                ))),
+            if reply.len() > bound.get() {
+                return Err(bound.exceeded());
             }
+            Ok(reply)
+        }
+    }
+
+    /// [`Self::call_or_refusal`], with the reply read no further than
+    /// `bound` ([`Self::post_bounded`]).
+    fn call_or_refusal_bounded<M: RpcMethod>(
+        &self,
+        request: M::Request,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<Result<M::Reply, Refusal>, RpcError>>
+    where
+        M::Request: Send,
+    {
+        exchange::<M, Self>(self, request, Some(bound))
+    }
+
+    /// [`Self::call`], with the reply read no further than `bound`
+    /// ([`Self::post_bounded`]).
+    fn call_bounded<M: RpcMethod>(
+        &self,
+        request: M::Request,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<M::Reply, RpcError>>
+    where
+        M::Request: Send,
+    {
+        async move {
+            self.call_or_refusal_bounded::<M>(request, bound)
+                .await?
+                .map_err(RpcError::Refused)
         }
     }
 

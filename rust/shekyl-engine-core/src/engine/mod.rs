@@ -256,6 +256,8 @@ mod daemon_observability;
 #[cfg(test)]
 mod economics_differential;
 pub(crate) mod economics_snapshot;
+#[cfg(test)]
+pub(crate) mod test_log;
 // Emission claim assembly (`EMISSION_CLAIM_BUILDER.md` §2, PR 2): the pure,
 // KAT-able derivation/assembly core the PR-3 `StakeEngine` handler drives.
 // The claims-leg weight envelope. The assembler reads it; it does not own it.
@@ -280,13 +282,7 @@ pub mod fee_query;
 pub(crate) mod fee_snapshot;
 // The ladder fee a leftover pays, and the change that fee leaves.
 pub(crate) mod fee_variant;
-/// GF-7 leg-(b) sealing re-run harness (`ARCHIVAL_BOND_WI4_MEASUREMENT.md`
-/// §19.8): drives the **production** P-scan task + dispatch driver
-/// (`start_pscan_sealing_run`, production config/cadence, real sleeps)
-/// against a live `shekyld --regtest` and writes the receipts artifact that
-/// `shekyl-staking-sim --gf7-seal` grades. `#[ignore]`d; requires
-/// `SHEKYLD_BIN` and the non-default `gf7-hooks` feature; multi-hour by
-/// design (§19.8.2 wall-clock budget).
+// The GF-7 sealing re-run harness; its module docs say what it runs and how.
 #[cfg(all(test, feature = "gf7-hooks"))]
 mod gf7_sealing_run;
 pub(crate) mod group_destination;
@@ -313,7 +309,9 @@ pub(crate) mod merge_projection_bench;
 pub mod message_signing;
 pub mod network;
 pub mod output_selector;
+pub(crate) mod owner_home;
 pub(crate) mod ownership;
+pub(crate) mod prover_owner;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each
 // leg's weight from its shape (bond post, claim, drain, exit, the funding).
 pub(crate) mod p_lane_fee;
@@ -359,8 +357,7 @@ pub mod sync;
 pub(crate) mod stake_engine;
 pub mod stake_facade;
 // PR 2c-2a (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, typed contract #1): the
-// `PersistedBondTicket` persist-before-use typestate and its sole producer
-// `record_bond`.
+// save of a persona's live-bond record, before its bond is signed.
 pub(crate) mod stake_persist;
 pub(crate) mod stake_services;
 pub(crate) mod stake_stage;
@@ -418,7 +415,6 @@ pub(crate) mod tx_counts;
 pub(crate) mod tx_fee_model;
 #[cfg(test)]
 mod tx_weight_kat;
-pub mod view_material;
 
 pub use capability::Capability;
 pub use daemon::methods::DAEMON_METHODS;
@@ -501,7 +497,6 @@ pub use staking_read::{StakedBalance, StakedOutput, StakingReadError, StakingRea
 pub use unstake_facade::{
     CollectOutcome, CollectUnstakedError, SweepPass, UnstakeError, UnstakeOutcome,
 };
-pub use view_material::ViewMaterial;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -758,9 +753,8 @@ pub struct Engine<
     /// `Engine::refresh`) dispatch the per-attempt producer body
     /// through the trait surface. Production callers default
     /// `R = LocalRefresh`, constructed at every `Engine::create` /
-    /// `Engine::open_*` site by moving a freshly-derived
-    /// [`ViewMaterial`] into
-    /// `LocalRefresh::new`.
+    /// `Engine::open_*` site over a clone of the key owner's handle,
+    /// which scans each block (`OWNERSHIP_ROUND.md` `OW-F7`).
     ///
     /// # Why `Arc<R>` rather than `R`
     ///
@@ -779,16 +773,15 @@ pub struct Engine<
     /// receiver on the trait method composes naturally: the cloned
     /// `Arc<R>` keeps `R` alive for the future's lifetime, the trait
     /// implementor's interior state is accessed through `&*arc` (free
-    /// of borrow-on-Engine). `LocalRefresh`'s `ViewMaterial` remains
-    /// owned-and-non-Clone at the implementor level; the Arc wraps
-    /// the implementor, not the secret.
+    /// of borrow-on-Engine). `LocalRefresh` holds no secret: the Arc
+    /// wraps a worker and a handle to the key owner.
     ///
     /// # Visibility for trait-dispatch (Stage 4)
     ///
-    /// Holding the implementor by-Arc on `Engine` makes the producer
-    /// wipe-on-drop chain run when the last `Arc<R>` reference drops
-    /// — typically at wallet close (today: `Engine::close`; Stage 4:
-    /// actor shutdown). The Arc's strong count is exactly 1 in
+    /// Holding the implementor by-Arc on `Engine` drops it when the
+    /// last `Arc<R>` reference drops — typically at wallet close
+    /// (today: `Engine::close`; Stage 4: actor shutdown). The Arc's
+    /// strong count is exactly 1 in
     /// steady state (engine owns the only handle); the producer
     /// briefly bumps it to 2 for the duration of one
     /// `produce_scan_result` call, then drops back to 1 when the
@@ -847,8 +840,7 @@ pub struct Engine<
     /// reaches the actor and is dropped at the caller exactly as in the
     /// non-staker path. The actor's `Drop` (last handle clone) stops it and
     /// wipes the held bundles (`ZeroizeOnDrop`), mirroring `key`.
-    // Ownership: spawn-at-open / wipe-at-close. JoinMarket PersonaHandle +
-    // PersistedBondTicket still lands in 2c-2b.
+    // Ownership: spawn-at-open / wipe-at-close.
     pub(crate) stake: Option<StakeEngineHandle>,
 
     /// Compile-time signer-kind dispatch. The actual key material lives
@@ -1041,11 +1033,11 @@ impl<
     ///
     /// ```ignore
     /// let real = Engine::<SoloSigner>::create(params, dummy_daemon())?;
-    /// // Post Stage 2 the engine no longer exposes its keys (the blob lives
-    /// // in the KeyActor), so re-derive ViewMaterial from the same seed +
-    /// // derivation params the engine was created with:
-    /// let vm = ViewMaterial::try_from_keys(&rederive_test_blob())?;
-    /// let refresh = FaultInjecting::new(LocalRefresh::new(vm, 0));
+    /// // The engine does not expose its key owner, so start one over the
+    /// // keys re-derived from the same seed and derivation params:
+    /// let keys = CheckedKeys::check(rederive_test_blob())?;
+    /// let key = KeyEngineHandle::spawn(keys, ExitKeySets::none(), ProverHandle::spawn());
+    /// let refresh = FaultInjecting::new(LocalRefresh::new(key, 0));
     /// let hybrid: Engine<
     ///     SoloSigner, TestDaemon, LedgerHandle, LocalEconomics, FaultInjecting<LocalRefresh>,
     /// > = real

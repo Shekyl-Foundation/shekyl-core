@@ -167,7 +167,7 @@ pub(crate) enum ReleaseRequestError {
     /// path does not exist here.
     #[error("this wallet is not a staker: no stake engine is running")]
     NotStaker,
-    /// A stake-actor call refused — handle mint, or the assembly itself,
+    /// A stake-actor call refused — an unheld slot, or the assembly itself,
     /// whose arms carry the record-state causes (`ReleaseNotReady`), the
     /// persona-binding refusal (`RecordPersonaMismatch`), and the
     /// funding/construction failures.
@@ -636,13 +636,13 @@ where
         });
 
         // Assemble inside the actor — the reply comes back unbroadcast; the
-        // handler re-proves the record↔handle persona binding, re-runs the
+        // handler checks the slot is held, re-proves the record↔slot persona
+        // binding, re-runs the
         // readiness predicates, and refuses a weight that is not the
         // prediction, before anything is returned.
-        let handle = stake.mint_handle(p_slot).await?;
         let assembled = stake
             .assemble_release(AssembleRelease {
-                handle,
+                p_slot,
                 record,
                 funding,
                 tree_ctx,

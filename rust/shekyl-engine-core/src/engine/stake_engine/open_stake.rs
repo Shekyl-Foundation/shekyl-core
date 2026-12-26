@@ -8,10 +8,18 @@
 //!
 //! The stake engine owns it. [`RequestStake`] saves the stake and returns.
 //! One task then gathers the shards it owes and hands its result back as
-//! [`StakeGathered`], whose handler prices, builds, records and sends the
-//! funding. [`CancelStake`], [`ConfirmStake`] and the withdrawal of a funded
-//! plan ([`WithdrawPlan`]) are messages to the same owner, so none of them
-//! can meet a funding half made. No step takes the engine's lock.
+//! [`StakeGathered`], whose handler prices the stake and starts its funding.
+//! The funding runs in a task of its own
+//! ([`stake_funding`](super::stake_funding)): it builds the funding, asks
+//! the owner to record it, sends it, and tells the owner it is done. The
+//! gather's question is answered then, so the gather never starts a second
+//! funding.
+//! [`CancelStake`], [`ConfirmStake`] and the withdrawal of a funded plan
+//! ([`WithdrawPlan`]) are messages to the same owner. A cancel or a new
+//! agreement that lands while the funding is built ends it in its own
+//! handler, and the funding is released: nothing is read again when the
+//! build comes back. Once it is recorded the stake is no longer unfunded,
+//! and a cancel is refused. No step takes the engine's lock.
 //!
 //! **What is saved and what is not.** The pending block holds the stake
 //! ([`UnfundedStake`]): persona, shards, approved amount. Whether *this
@@ -26,27 +34,33 @@
 //! Nothing that a handler here waits on ever waits on the stake engine: the
 //! pending store's lock is held only across its own file access, and the
 //! send pipeline, the key, curve-tree and body-store owners and the node
-//! hold no handle to it ([`StakeServices`]). The gather asks, and the actor
-//! never waits on the gather except to stop it, after aborting it.
+//! hold no handle to it ([`StakeServices`]). The gather and the funding ask,
+//! and the actor never waits on either except to stop it, after aborting it.
 //!
-//! **The longest step** (`OW-R2`) is [`StakeGathered`] when it funds: it
-//! builds the funding's proof, saves it and submits it, and every other
-//! message waits meanwhile, the receipt signatures of a serving persona
-//! among them. On the floor device (a Pi 4) the step took 4.3 s for a
-//! funding of one input and 81 s for one at the input cap, almost all of it
-//! the proof (`BENCHMARK_ALIGNMENT.md` BA-G13). A rebind proves again, up to
+//! **The funding's proof** (`OW-R2`) is the stake engine's longest work: on
+//! the floor device (a Pi 4) a funding took 4.3 s with one input and 81 s at
+//! the input cap, almost all of it the proof (`BENCHMARK_ALIGNMENT.md`
+//! BA-G13), and a rebind proves again, up to
 //! [`FUNDING_REBINDS`](crate::engine::bond_funding_send::FUNDING_REBINDS)
-//! times. That is longer than a requester waits for a shard, so the proof
-//! leaves this mailbox with the keys package: no owner's handler runs a
-//! proof (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
+//! times. That is longer than a requester waits for a shard, so no handler
+//! here builds or sends a funding: the receipt signatures of a serving
+//! persona are answered while it proves (`OWNERSHIP_ROUND.md` `OW-R5`,
+//! package 3). The handler of a message that changes what a funding funds
+//! ends it at once ([`StakeEngine::end_funding`]):
+//! [`CancelStake`], [`ConfirmStake`], [`PauseGather`], [`WithdrawPlan`],
+//! [`StopPersona`], the stake replaced, and the actor's stop. A build ended
+//! half way holds no inputs (the reservation is the build's last step), one
+//! built and not sent releases them, and one ended in its submit is the send
+//! journal's, so a close meets no funding half made and neither a withdrawal
+//! nor a stop lands between its record and its send.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 use kameo::actor::{ActorRef, WeakActorRef};
 use kameo::message::{Context, Message};
-use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlanWait, PlannedPosture};
+use kameo::reply::DelegatedReply;
+use shekyl_engine_state::pending_post_block::{PlanWait, PlannedPosture};
 use shekyl_engine_state::{UnfundedEnding, UnfundedStake, Withdrawal};
 use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
@@ -54,19 +68,18 @@ use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use super::actor::{persona_canonical_id, StakeEngine};
+use super::stake_funding::FundingOrder;
 use super::types::{ScanSetupError, StakeEngineError};
 use crate::engine::bond_due::DueBlock;
 use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};
 use crate::engine::error::{PersistenceError, SendError};
 use crate::engine::ledger_owner::LedgerStopped;
-use crate::engine::pending::PendingTx;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
 use crate::engine::stake_services::{
-    FundingSent, FundingTerms, SavedStake, ShardProgress, StakeServices, StoppedRecords,
-    UnfundedEnd, WithdrawFailed,
+    FundingTerms, SavedStake, ShardProgress, StakeServices, StoppedRecords, UnfundedEnd,
+    WithdrawFailed,
 };
 use crate::engine::stake_stage::StageMismatch;
-use crate::engine::transaction_submitter::canonical_tx_id;
 
 /// What an unfunded stake is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +168,7 @@ impl StakeProgress {
         }
     }
 
-    fn note_ready(&mut self, amount: AtomicUnits) {
+    pub(super) fn note_ready(&mut self, amount: AtomicUnits) {
         self.phase = OpenStakePhase::Ready { amount };
     }
 }
@@ -181,10 +194,10 @@ pub(super) struct OpenStake {
     persona: PCanonicalId,
     /// This opening. A gather result and a confirm name it, and a
     /// replacement gets the next one ([`StakeEngine::take_opening`]).
-    opening: u64,
+    pub(super) opening: u64,
     /// The owner has agreed, in this session, to the amount the saved stake
     /// names (SL-D19).
-    approved: bool,
+    pub(super) approved: bool,
     gather: Option<Gather>,
 }
 
@@ -272,15 +285,19 @@ impl StakeEngine {
         }
     }
 
-    /// Forget the open stake: it was funded, or it ended.
+    /// Forget the open stake: it was funded, or it ended. A funding of it
+    /// still being built ends with it; one being sent is of a stake already
+    /// funded, and goes on.
     pub(super) async fn forget_open_stake(&mut self) {
+        self.end_funding(|funding| !funding.recorded, GatherNext::Done)
+            .await;
         self.stop_gather().await;
         self.open = None;
         self.progress.send_replace(None);
     }
 
     /// Show what the stake waits for, and have the gather look again later.
-    fn wait_on(&self, wait: GatherWait) -> GatherNext {
+    pub(super) fn wait_on(&self, wait: GatherWait) -> GatherNext {
         self.progress.send_modify(|progress| {
             if let Some(progress) = progress {
                 progress.note_wait(wait);
@@ -292,7 +309,7 @@ impl StakeEngine {
     /// `error` as a wait, logged with its cause. None of these errors names a
     /// shard: the set is chosen, and only the node, the ledger and the send
     /// pipeline are read past this point.
-    fn wait_on_error(&self, context: &'static str, error: &StakeError) -> GatherNext {
+    pub(super) fn wait_on_error(&self, context: &'static str, error: &StakeError) -> GatherNext {
         tracing::warn!(context, %error, "staking: an open stake was not funded; it is tried again");
         self.wait_on(wait_for(error))
     }
@@ -301,7 +318,10 @@ impl StakeEngine {
     /// function answers the request. An id this actor does not hold refuses
     /// rather than being taken as drained; the stake stays unfunded and the
     /// gather looks again, because ending it would guess.
-    fn funds_returning(&self, records: Option<&StoppedRecords>) -> Result<bool, StakeError> {
+    pub(super) fn funds_returning(
+        &self,
+        records: Option<&StoppedRecords>,
+    ) -> Result<bool, StakeError> {
         let Some(records) = records else {
             return Ok(false);
         };
@@ -335,161 +355,14 @@ impl StakeEngine {
             .map_err(|e| StakeEngineError::ScanSetup(ScanSetupError::CanonicalId(e)))
     }
 
-    /// Fund the open stake now that its shards are held, or say why not.
-    ///
-    /// The order is the crash story (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2):
-    ///
-    /// 1. The persona's bond record is saved, so the persona is derived and
-    ///    scanned at every open from here.
-    /// 2. The plan replaces the unfunded stake in one confirmed save, naming
-    ///    the funding's id. A crash before it leaves the stake unfunded and
-    ///    its slot kept (`stake_slots`); the next session funds the same slot.
-    /// 3. The submit saves the funding's bytes in the send journal before
-    ///    they leave. A crash between 2 and that save leaves a plan with no
-    ///    saved send, which the dispatch driver ends unfunded.
-    ///
-    /// A funding that was built and not recorded is released, with its inputs.
-    async fn fund(
-        &mut self,
-        services: &dyn StakeServices,
-        stake: UnfundedStake,
-        terms: FundingTerms,
-    ) -> GatherNext {
-        let started = Instant::now();
-        let persona = stake.persona;
-        if terms.needed > stake.amount {
-            // The owner approved less than it needs now: nothing is sent
-            // until they agree to the new amount.
-            self.set_approved(false);
-        }
-        if !self.open.as_ref().is_some_and(|open| open.approved) {
-            let amount = stake.amount.max(terms.needed);
-            self.progress.send_modify(|progress| {
-                if let Some(progress) = progress {
-                    progress.note_ready(amount);
-                }
-            });
-            return GatherNext::Again;
-        }
-        let returning = services
-            .stopped_records()
-            .await
-            .and_then(|records| self.funds_returning(records.as_ref()));
-        match returning {
-            Ok(false) => {}
-            Ok(true) => return self.wait_on(GatherWait::FundsReturning),
-            Err(e) => return self.wait_on_error("earlier stakes", &e),
-        }
-        let funded_through = match services.synced_height().await {
-            Ok(Some(height)) => height,
-            Ok(None) => return self.wait_on(GatherWait::Blocked(PlanWait::WalletBehind)),
-            // The wallet is closing. The stake stays saved, and the next
-            // open takes it up again.
-            Err(LedgerStopped) => return GatherNext::Done,
-        };
-        if !self.held.contains_key(&stake.p_slot) {
-            let e = StakeEngineError::LookaheadExhausted {
-                requested: stake.p_slot,
-            };
-            return self.wait_on_error("the stake's persona", &StakeError::Engine(e.to_string()));
-        }
-
-        let _foreground = services.foreground();
-        let destination = self.payment_destination_of(stake.p_slot);
-        let building = Instant::now();
-        let funding = match services.build_funding(destination, stake.amount).await {
-            Ok(funding) => funding,
-            Err(StakeError::FundingBuild(SendError::InsufficientFunds { .. })) => {
-                return self
-                    .end_open(services, persona, UnfundedEnding::BalanceShort)
-                    .await;
-            }
-            Err(e) => return self.wait_on_error("building the funding", &e),
-        };
-        let built = building.elapsed();
-        let saving = Instant::now();
-        let recorded = self
-            .record_funding(services, stake, &funding, terms.claimed, funded_through)
-            .await;
-        let saved = saving.elapsed();
-        match recorded {
-            Ok(true) => {}
-            Ok(false) => {
-                services.discard(funding.id);
-                return GatherNext::Done;
-            }
-            Err(e) => {
-                services.discard(funding.id);
-                return self.wait_on_error("recording the funding", &e);
-            }
-        }
-        let funding_tx = canonical_tx_id(&funding.tx_bytes);
-        let submitting = Instant::now();
-        let sent = services.send_funding(persona, &funding, funding_tx).await;
-        tracing::info!(
-            inputs = funding_inputs(&funding.tx_bytes),
-            build_ms = built.as_millis(),
-            saves_ms = saved.as_millis(),
-            submit_ms = submitting.elapsed().as_millis(),
-            total_ms = started.elapsed().as_millis(),
-            "staking: the stake's funding step is done"
-        );
-        match sent {
-            FundingSent::Sent => {}
-            // Nothing reached the persona: no drain is owed and the slot
-            // retires (SV-Q2). The outcome says so.
-            FundingSent::NotSent(error) => {
-                tracing::warn!(%error, "staking: the stake's funding was not sent");
-                services.end_unpaid(persona).await;
-            }
-            FundingSent::NotFollowed(error) => {
-                tracing::warn!(%error, "staking: the stake's funding was not sent");
-                services.end_unpaid(persona).await;
-            }
-        }
-        GatherNext::Done
-    }
-
-    /// Steps 1 and 2 of [`Self::fund`]. `Ok(false)`: the stake is gone.
-    async fn record_funding(
-        &mut self,
-        services: &dyn StakeServices,
-        stake: UnfundedStake,
-        funding: &PendingTx,
-        planned_at: ChainCount,
-        funded_through: BlockHeight,
-    ) -> Result<bool, StakeError> {
-        let ticket = services.record_bond(stake.p_slot).await?;
-        // The scan reads bonded holds only, so the funding is found this
-        // session (SV-Q6).
-        self.tag_bonded(stake.p_slot)
-            .and_then(|()| self.plan_bond_post(stake.p_slot, ticket, stake.admissible_from))
-            .map_err(|e| StakeError::Engine(e.to_string()))
-            .map(|delay| PendingBondPlan {
-                p_slot: stake.p_slot,
-                persona: stake.persona,
-                posture: stake.posture,
-                draw: delay.draw,
-                planned_at,
-                funding_tx: canonical_tx_id(&funding.tx_bytes),
-                funding_gindexes: Vec::new(),
-                funded_through,
-                wait: None,
-                entry_gap: None,
-                admission: delay.admission,
-            })
-            .map(|plan| services.record_funding(plan))?
-            .await
-    }
-
-    fn set_approved(&mut self, approved: bool) {
+    pub(super) fn set_approved(&mut self, approved: bool) {
         if let Some(open) = self.open.as_mut() {
             open.approved = approved;
         }
     }
 
     /// End the open stake with nothing set aside, writing its outcome.
-    async fn end_open(
+    pub(super) async fn end_open(
         &mut self,
         services: &dyn StakeServices,
         persona: PCanonicalId,
@@ -507,12 +380,6 @@ impl StakeEngine {
             Err(e) => self.wait_on_error("ending the stake", &e),
         }
     }
-}
-
-/// How many inputs a built funding spends: the proof's cost grows with it, so
-/// the funding step's time is read against it.
-fn funding_inputs(tx_bytes: &[u8]) -> usize {
-    shekyl_wire::Transaction::from_bytes(tx_bytes).map_or(0, |tx| tx.prefix.inputs.len())
 }
 
 /// What a stake waits for after `error`.
@@ -688,9 +555,10 @@ impl Message<ResumeStake> for StakeEngine {
 }
 
 /// Stop gathering while the wallet tries to close, keeping the open stake and
-/// its approval. Because a funding runs inside one message, the reply also
-/// says no funding of a stake is half made. [`ResumeStake`] starts it again
-/// if the wallet stays open.
+/// its approval. A funding being made ends ([`StakeEngine::end_funding`]),
+/// so once the reply comes no funding of a stake is half made: one being
+/// built is released, one being sent is the send journal's.
+/// [`ResumeStake`] starts the gather again if the wallet stays open.
 pub(crate) struct PauseGather;
 
 impl Message<PauseGather> for StakeEngine {
@@ -701,6 +569,11 @@ impl Message<PauseGather> for StakeEngine {
         _msg: PauseGather,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // One being sent is of a stake already funded: its gather is done.
+        // One being built leaves the stake unfunded, to be gathered again.
+        self.end_funding(|funding| funding.recorded, GatherNext::Done)
+            .await;
+        self.end_funding(|_| true, GatherNext::Again).await;
         self.stop_gather().await;
     }
 }
@@ -728,7 +601,9 @@ impl Message<ScanSwept> for StakeEngine {
     }
 }
 
-/// The gather's result (SL-D11: funding runs here).
+/// The gather's result (SL-D11). A result that funds starts the funding
+/// ([`stake_funding`](super::stake_funding)), and the gather's answer
+/// waits for it.
 pub(super) struct StakeGathered {
     persona: PCanonicalId,
     /// The opening whose gather produced this. A result from an earlier
@@ -737,14 +612,16 @@ pub(super) struct StakeGathered {
     result: GatherResult,
 }
 
-impl Message<StakeGathered> for StakeEngine {
-    type Reply = Result<GatherNext, StakeEngineError>;
+/// What a gather's result comes to.
+enum Gathered {
+    /// The gather's answer, now.
+    Next(GatherNext),
+    /// A funding to start; the answer comes when it is done.
+    Fund(Arc<dyn StakeServices>, Box<FundingOrder>),
+}
 
-    async fn handle(
-        &mut self,
-        msg: StakeGathered,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
+impl StakeEngine {
+    async fn gathered(&mut self, msg: StakeGathered) -> Gathered {
         // A result queued for an opening that has since been replaced, or
         // whose gather was stopped, is dropped. Persona is not enough: a
         // cancel and a new request reuse it.
@@ -756,12 +633,26 @@ impl Message<StakeGathered> for StakeEngine {
             })
             .map(|open| Arc::clone(&open.services))
         else {
-            return Ok(GatherNext::Done);
+            return Gathered::Next(GatherNext::Done);
         };
+        // An ended opening's funding is still being made: one funding at a
+        // time, so its inputs are not counted twice. They are held until it
+        // is built and released.
+        if self.funding.is_some() {
+            return Gathered::Next(self.wait_on(GatherWait::BalanceNotReady));
+        }
         let next = match services.saved_stake().await {
             Err(e) => self.wait_on_error("reading the stake", &e),
             Ok(SavedStake::Unfunded(stake)) if stake.persona == msg.persona => match msg.result {
-                GatherResult::Held(terms) => self.fund(&*services, stake, terms).await,
+                GatherResult::Held(terms) => {
+                    match self
+                        .order_funding(&*services, stake, terms, msg.opening)
+                        .await
+                    {
+                        Ok(order) => return Gathered::Fund(services, Box::new(order)),
+                        Err(next) => next,
+                    }
+                }
                 GatherResult::Unheld => {
                     self.end_open(&*services, msg.persona, UnfundedEnding::Unheld)
                         .await
@@ -775,7 +666,30 @@ impl Message<StakeGathered> for StakeEngine {
             self.open = None;
             self.progress.send_replace(None);
         }
-        Ok(next)
+        Gathered::Next(next)
+    }
+}
+
+impl Message<StakeGathered> for StakeEngine {
+    type Reply = DelegatedReply<Result<GatherNext, StakeEngineError>>;
+
+    async fn handle(
+        &mut self,
+        msg: StakeGathered,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let (delegated, reply) = ctx.reply_sender();
+        match self.gathered(msg).await {
+            Gathered::Next(next) => {
+                if let Some(reply) = reply {
+                    reply.send(Ok(next));
+                }
+            }
+            Gathered::Fund(services, order) => {
+                self.start_funding(services, *order, reply, ctx.actor_ref());
+            }
+        }
+        delegated
     }
 }
 
@@ -812,6 +726,13 @@ impl Message<ConfirmStake> for StakeEngine {
             .into());
         }
         msg.services.approve(stake.persona, msg.amount).await?;
+        // The funding being built was for the stake as it was: the gather
+        // prices it again.
+        self.end_funding(
+            |funding| !funding.recorded && funding.persona == stake.persona,
+            GatherNext::Again,
+        )
+        .await;
         let continued = match &mut self.open {
             Some(OpenStake {
                 persona,
@@ -875,7 +796,7 @@ impl Message<CancelStake> for StakeEngine {
 /// The owner withdraws `persona`'s funded stake before its bond is signed
 /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3, ruled 2026-11-26). Once the ending
 /// is durable the persona never serves again; its funding is drained by the
-/// staking scan.
+/// staking scan. A funding of the plan still being sent ends first.
 pub(crate) struct WithdrawPlan {
     pub(crate) services: Arc<dyn StakeServices>,
     pub(crate) persona: PCanonicalId,
@@ -890,17 +811,14 @@ impl Message<WithdrawPlan> for StakeEngine {
         msg: WithdrawPlan,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let withdrawal = msg.services.withdraw_plan(msg.persona, msg.at).await?;
-        if let Withdrawal::Withdrawn(ended) = &withdrawal {
-            self.end_persona(ended.p_slot);
-        }
-        Ok(withdrawal)
+        self.withdraw(msg).await
     }
 }
 
 /// The owner stops the persona at `slot` for good (`SINGLE_STAKE_ENTRY.md`
 /// SV-Q5): the stop is saved, then the persona stops being the one this
-/// wallet serves. A failed or unconfirmed save stops nothing.
+/// wallet serves. A failed or unconfirmed save stops nothing. A funding of
+/// the persona ends first.
 pub(crate) struct StopPersona {
     pub(crate) services: Arc<dyn StakeServices>,
     pub(crate) slot: PSlot,
@@ -914,9 +832,7 @@ impl Message<StopPersona> for StakeEngine {
         msg: StopPersona,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        msg.services.record_stop(msg.slot).await?;
-        self.end_persona(msg.slot);
-        Ok(())
+        self.stop_persona(msg).await
     }
 }
 

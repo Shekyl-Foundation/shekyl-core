@@ -1423,11 +1423,8 @@ that lets the wrap compile. Listing it at the trait surface
 catches the common failure mode where a trait that "happens to
 be `Send + Sync + 'static` today" gains a non-`Send` method
 parameter (or field) before the actor wrap forces the issue.
-The bound is not `Clone`: `RefreshEngine` implementors hold
-`ViewMaterial` (secret material; not safely `Clone`-derived per
-the architectural-inheritance discipline), so a forced `Clone`
-would re-introduce the secret-duplication hazard the
-`ZeroizeOnDrop` chain closes.
+The bound is not `Clone`: the engine shares one implementor as
+`Arc<R>`, and nothing needs a second instance.
 
 **`LedgerSnapshot` value-typed contract (Phase 0a; §5.4.5).**
 The `snapshot: LedgerSnapshot` parameter is **passed by value**,
@@ -1442,35 +1439,13 @@ state. The contract pin prevents future drift toward
 unlocked scan phase (a `&mut LedgerEngine`-equivalent
 talking-stick handoff in disguise per §1.4).
 
-**`ViewMaterial` (Phase 0a; per
-[`STAGE_1_PR_4_REFRESH_ENGINE.md`](completed/STAGE_1_PR_4_REFRESH_ENGINE.md)
-§5.4.7 R4 — a-instance-scoped).** A new public type in
-`shekyl_engine_core`, exported at the flat crate root alongside
-`RefreshError` / `RefreshOptions` / `RefreshProgress`:
-
-```rust
-#[derive(Zeroize, ZeroizeOnDrop)]
-pub struct ViewMaterial {
-    pub spend_pub: EdwardsPoint,
-    pub view_scalar: Zeroizing<Scalar>,
-    pub x25519_sk: Zeroizing<[u8; 32]>,
-    pub ml_kem_dk: Zeroizing<Vec<u8>>,
-    pub spend_secret: Zeroizing<[u8; 32]>,
-}
-```
-
-`LocalRefresh::new(view_material: ViewMaterial)` captures the
-view-and-spend material at construction time; the `Scanner`
-builds once at `LocalRefresh::new` and is held for the
-instance's lifetime. Per-attempt cost drops to
-`(snapshot.clone() + daemon.get_height() + per-block
-fetch+scan)` — no per-attempt scanner construction, no
-per-attempt secret duplication. Pinning the type at the
-trait-surface site so Stage 4 actor implementors and any
-future `RefreshEngine` implementor share the constructor
-shape; the (a-instance-scoped) lifetime story is the
-trait-surface contract, not a `LocalRefresh`-specific
-implementation detail.
+**The producer holds no secret (`OWNERSHIP_ROUND.md` `OW-F7`).**
+`LocalRefresh` holds a handle to the key owner and the scan floor.
+The wallet's `Scanner` is built once, from the checked keys
+(`CheckedKeys::check`), and lives in the key owner; the producer
+sends each block it fetched to the key owner, which scans it and
+replies with the recovered outputs. A refresh attempt therefore
+builds no scanner and copies no view or spend secret.
 
 **Borrow-checking story.** This shape sidesteps the original Q9.7
 problem cleanly. The producer takes:
@@ -1505,12 +1480,11 @@ above lands in two stages:
   `produce_scan_result` with the `diagnostics: &dyn
   DiagnosticSink` parameter, `LedgerSnapshot` value-typed
   contract, `ScanResult` atomicity-under-cancellation
-  contract (R7), `ViewMaterial` type pin (R4
-  a-instance-scoped), and the five-checkpoint discipline
+  contract (R7), and the five-checkpoint discipline
   (F2 / F11 / F11-S).
 - **Phase 1 (Stage 1 PR 4's C1–C8 commits)** —
   `pub(crate) trait RefreshEngine` lands in
-  `engine::traits::refresh`; `ViewMaterial` /
+  `engine::traits::refresh`;
   `RefreshDiagnostic` / `DiagnosticSink` /
   `NoopDiagnosticSink` / `TracingDiagnosticSink` /
   `LocalRefresh` ship as the Stage 1 concrete substrate;

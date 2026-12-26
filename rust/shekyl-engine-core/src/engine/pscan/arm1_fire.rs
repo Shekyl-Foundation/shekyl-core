@@ -182,6 +182,7 @@ fn spawn_actor() -> Result<StakeEngineHandle, String> {
         Some(slot),
         bodies,
         [0; 16],
+        crate::engine::prover_owner::ProverHandle::spawn(),
     ))
 }
 

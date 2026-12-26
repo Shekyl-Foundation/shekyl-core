@@ -215,7 +215,7 @@ async fn release_paying_the_exit_keys(
     let tx_extra = built.extra().to_vec();
 
     // Prove, sign and encode, as the exit's assembly does
-    // (`assemble_signed_bond_post`), with the bond slot signed by the
+    // (`prepare_bond_post`, then `finish_bond_post_tx`), with the bond slot signed by the
     // bond spend key.
     let prepared = prepare_funding_inputs(&keys, funding).expect("the pair's spend inputs");
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();

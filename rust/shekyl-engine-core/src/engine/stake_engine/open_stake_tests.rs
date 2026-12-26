@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
-use shekyl_engine_state::pending_post_block::{OutcomeKind, UnsentEnding};
+use shekyl_engine_state::pending_post_block::{OutcomeKind, PendingBondPlan, UnsentEnding};
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
 use shekyl_engine_state::PendingPostBlock;
@@ -25,13 +25,12 @@ use super::super::StakeEngineHandle;
 use super::*;
 use crate::engine::error::PersistenceError;
 use crate::engine::ledger_owner::LedgerStopped;
-use crate::engine::pending::{ReservationId, SnapshotId};
+use crate::engine::pending::{PendingTx, ReservationId, SnapshotId};
 use crate::engine::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use crate::engine::pscan::block_source::{BlockSource, BlockSourceError};
 use crate::engine::pscan::cadence::ScanSchedule;
 use crate::engine::pscan::task::{run_pscan_task, PScanConfig, PScanSlot, PScanStore};
-use crate::engine::stake_persist::PersistedBondTicket;
-use crate::engine::stake_services::Boxed;
+use crate::engine::stake_services::{Boxed, FundingSent};
 use crate::engine::stake_stage::{StageNow, StageVerb};
 use crate::engine::test_support::{funding_record, wire_tx_bytes};
 
@@ -59,6 +58,8 @@ struct Wallet {
     not_sent: AtomicBool,
     /// When set, the build waits for this before it returns.
     build_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    /// When set, the send waits for this before it returns.
+    send_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     stopped: Mutex<Option<(u32, PScanState)>>,
     gate: Arc<PendingPostGate>,
 }
@@ -74,6 +75,7 @@ impl Wallet {
             plan_save_fails: AtomicBool::new(false),
             not_sent: AtomicBool::new(false),
             build_held: Mutex::default(),
+            send_held: Mutex::default(),
             stopped: Mutex::default(),
             gate: PendingPostGate::new(),
         })
@@ -214,10 +216,14 @@ impl StakeServices for Wallet {
     ) -> Boxed<'_, Result<PendingTx, StakeError>> {
         Box::pin(async move {
             self.step("build");
+            // A build dropped before it returns releases what it reserved,
+            // as the wallet's own does.
+            let unfinished = Unfinished(self, "build dropped");
             let held = self.build_held.lock().expect("build held").take();
             if let Some(held) = held {
                 held.await.expect("the test lets the build go");
             }
+            std::mem::forget(unfinished);
             assert!(
                 self.gate.foreground_in_flight(),
                 "a funding is user work from its build on"
@@ -246,10 +252,10 @@ impl StakeServices for Wallet {
         self.step("discard");
     }
 
-    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>> {
+    fn record_bond(&self, _slot: PSlot) -> Boxed<'_, Result<(), StakeError>> {
         Box::pin(async move {
             self.step("record bond");
-            Ok(PersistedBondTicket::__test_only_forge(slot))
+            Ok(())
         })
     }
 
@@ -271,6 +277,12 @@ impl StakeServices for Wallet {
     ) -> Boxed<'a, FundingSent> {
         Box::pin(async move {
             self.step("send");
+            let unfinished = Unfinished(self, "send dropped");
+            let held = self.send_held.lock().expect("send held").take();
+            if let Some(held) = held {
+                held.await.expect("the test lets the send go");
+            }
+            std::mem::forget(unfinished);
             assert_eq!(
                 self.read(|b| b.plans().first().map(|p| (p.persona, p.funding_tx))),
                 Some((persona, funding_tx)),
@@ -304,14 +316,32 @@ impl StakeServices for Wallet {
     }
 }
 
+/// A step dropped before it returned writes `self.1`.
+struct Unfinished<'a>(&'a Wallet, &'static str);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        self.0.step(self.1);
+    }
+}
+
 /// The whole funding, in its crash order.
 const FUNDED: [&str; 5] = ["gather", "build", "record bond", "record plan", "send"];
 
 async fn request(stake: &StakeEngineHandle, wallet: &Arc<Wallet>) -> Result<(), StakeError> {
+    request_slot(stake, wallet, SLOT).await
+}
+
+/// [`request`], for the persona at `slot`.
+async fn request_slot(
+    stake: &StakeEngineHandle,
+    wallet: &Arc<Wallet>,
+    slot: PSlot,
+) -> Result<(), StakeError> {
     stake
         .request_stake(RequestStake {
             services: wallet.services(),
-            slot: SLOT,
+            slot,
             posture: PlannedPosture::Market {
                 shard_ids: vec![3, 9],
             },
@@ -425,55 +455,6 @@ async fn a_held_pass_shows_no_wait_while_the_funding_is_built() {
     until_closed(&stake).await;
     assert_eq!(wallet.steps(), [&["gather"], &FUNDED[..]].concat());
     stake.shutdown().await;
-}
-
-/// The funding step says how long it took, part by part, and how many inputs
-/// it spent: the stake engine's longest step (`OW-R2`) is read off a staker's
-/// own log, on whatever device it runs.
-///
-/// Red edit: drop the `tracing::info!` from [`StakeEngine::fund`].
-#[tokio::test(start_paused = true)]
-async fn the_funding_step_logs_its_time_and_inputs() {
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    // This test's runtime has one thread, so the stake engine's handler runs
-    // on the thread the subscriber is set on.
-    let _subscriber = tracing::subscriber::set_default(subscriber);
-    tracing::callsite::rebuild_interest_cache();
-
-    let wallet = Wallet::new();
-    let stake = spawn_over(&[0, 1], &[], None);
-    request(&stake, &wallet).await.expect("saved");
-    until_closed(&stake).await;
-    assert_eq!(wallet.steps(), FUNDED);
-    stake.shutdown().await;
-
-    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
-    let line = said
-        .lines()
-        .find(|line| line.contains("the stake's funding step is done"))
-        .unwrap_or_else(|| panic!("the funding step is logged: {said}"));
-    for field in ["build_ms=", "saves_ms=", "submit_ms=", "total_ms="] {
-        assert!(line.contains(field), "{field} in {line}");
-    }
-    // The fake build's bytes are one coinbase: one input.
-    assert!(line.contains("inputs=1"), "{line}");
 }
 
 /// A node whose chain has no block past the reorg depth: a sweep finishes
@@ -814,7 +795,7 @@ async fn a_pause_stops_the_gather_and_keeps_the_approval() {
 
 /// A gather's result that was queued behind the pause funds nothing, so the
 /// close that follows the pause meets no funding.
-/// Red edit: drop `open.gather.is_some()` from `StakeGathered`'s handler.
+/// Red edit: drop `open.gather.is_some()` from `StakeEngine::gathered`.
 #[tokio::test(start_paused = true)]
 async fn a_result_queued_behind_a_pause_funds_nothing() {
     let wallet = Wallet::with_passes([Pass::Hangs]);
@@ -863,7 +844,7 @@ async fn a_stopped_stake_engine_leaves_no_gather_behind() {
 /// No funding overlaps the drain of a stopped persona's funds
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6): with its shards held the stake waits
 /// for them, says so, and is funded once they are gone.
-/// Red edit: take `Ok(true)` as `Ok(false)` in `fund`.
+/// Red edit: take `Ok(true)` as `Ok(false)` in `order_funding`.
 #[tokio::test(start_paused = true)]
 async fn a_funding_waits_for_an_earlier_stakes_funds() {
     let wallet = Wallet::new();
@@ -997,3 +978,6 @@ async fn a_confirm_for_an_opening_that_ended_does_not_approve_the_next() {
     );
     stake.shutdown().await;
 }
+
+#[path = "stake_funding_tests.rs"]
+mod funding;

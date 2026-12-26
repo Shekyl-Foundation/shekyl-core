@@ -18,7 +18,9 @@ use shekyl_types::{BlockHash, ChainCount};
 
 use crate::engine::emission_source::{BondContext, ClaimSourceFor, EmissionClaimSource};
 
-use shekyl_crypto_pq::signature::{HybridPublicKey, HybridSignature};
+use shekyl_crypto_pq::signature::{
+    HybridEd25519MlDsa, HybridPublicKey, HybridSignature, SignatureScheme as _,
+};
 use shekyl_engine_state::pscan_state::MintLineageOutput;
 use shekyl_wire::{Ct, Input, Transaction};
 
@@ -389,12 +391,12 @@ fn exit_funding(slot: u32) -> ([FundingInputContext; PERSONA_SPENDS], TreeContex
 ///
 /// This is the arm the constructor cannot cover. `ClaimSourceFor` proves the
 /// facts describe the persona they were *fetched* for; only the handler can
-/// prove that persona is the one whose *handle* is being spent, because the
-/// handle is a separate value arriving on the same message. Driving it
+/// prove that persona is the one whose *slot* is being spent, because the
+/// slot is a separate value arriving on the same message. Driving it
 /// through the actor is the only way the two meet.
 ///
 /// The positive control matters as much as the refusal: a record fetched for
-/// the handle's own persona must get **past** this check. Without it the test
+/// the slot's own persona must get **past** this check. Without it the test
 /// would still pass if the handler refused everything, which is the failure
 /// mode a binding check is most likely to have.
 #[tokio::test]
@@ -430,10 +432,9 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     // Someone else's record, honestly fetched for THEM.
     let stranger = PCanonicalId::from_bytes([0xEE; 32]);
     let theirs = ClaimSourceFor::for_test(stranger, ready_source());
-    let handle = stake.mint_handle(p_slot).await.expect("mint a handle");
     let err = stake
         .assemble_release(AssembleRelease {
-            handle,
+            p_slot,
             record: ReleaseRecordState::from_claim_source(&theirs, LONG_STOPPED)
                 .expect("bond record"),
             funding,
@@ -454,11 +455,10 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
         .await
         .expect("project this persona's canonical id");
     let ours = ClaimSourceFor::for_test(mine, ready_source());
-    let handle = stake.mint_handle(p_slot).await.expect("mint a handle");
     let (funding, _) = exit_funding(slot);
     let post = stake
         .assemble_release(AssembleRelease {
-            handle,
+            p_slot,
             record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
                 .expect("bond record"),
             funding,
@@ -526,10 +526,9 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             epochs: vec![],
         },
     );
-    let handle = stake.mint_handle(p_slot).await.expect("mint a handle");
     let post = stake
         .assemble_release(AssembleRelease {
-            handle,
+            p_slot,
             record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
                 .expect("bond record"),
             funding,
@@ -652,11 +651,11 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
         .expect("the debit auth must verify under bond_spend_pk");
 }
 
-/// A record read for one persona cannot be spent through another's handle.
+/// A record read for one persona cannot be spent through another's slot.
 ///
 /// The constructor is what makes this hard to get wrong — record facts and
 /// the settled epoch come from one response together — but the binding
-/// itself is the handler's equality check, because the handle is a separate
+/// itself is the handler's equality check, because the slot is a separate
 /// value that arrives on the same message. This asserts the id survives
 /// construction so that check has something true to compare; the handler's
 /// refusal is exercised where the actor is driven.

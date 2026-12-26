@@ -7,7 +7,7 @@
 //! (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, the fill-failure table): ends it at
 //! once, holds it to its maximum wait, or retries it with no limit.
 
-use shekyl_types::{BlockHeight, ShardId};
+use shekyl_types::{BlockHeight, PSlot, ShardId};
 
 use super::DueBlock;
 use crate::engine::bond_assembly::BondAssemblyError;
@@ -282,7 +282,9 @@ fn funding_and_assembly_failures_map_to_their_class() {
         PlanAttempt::Wait(PlanWait::WalletBehind)
     );
     assert_eq!(
-        attempt(DueBlock::from_engine(StakeEngineError::StaleHandle)),
+        attempt(DueBlock::from_engine(StakeEngineError::BondNotRecorded {
+            p_slot: PSlot::from_raw(0)
+        })),
         PlanAttempt::Wait(PlanWait::AssemblyFailed)
     );
 }
@@ -320,24 +322,9 @@ fn begin_serving_refusals_map_to_their_class() {
 /// in `from_fill`.
 #[test]
 fn a_failed_gather_logs_no_shard() {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
     use shekyl_rpc_client::{Diagnostic, ErrorClass};
 
     const SHARD: u64 = 918_273_645_546;
-
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     let shard = ShardId::from_raw(SHARD);
     let named = || format!("shard {SHARD}");
@@ -366,21 +353,10 @@ fn a_failed_gather_logs_no_shard() {
         }
         let _class = DueBlock::from_market_fill(MarketFillError::NotFinal { shard });
     };
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        // Twice: a sibling test may have cached these callsites as disabled
-        // before this thread's subscriber existed.
-        fail();
-        tracing::callsite::rebuild_interest_cache();
-        fail();
-    });
-    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    let log = crate::engine::test_log::capture(tracing::Level::TRACE);
+    fail();
+    let said = log.text();
+    drop(log);
     assert!(
         said.contains("shard.elsewhere"),
         "the capture is live: {said}"

@@ -72,7 +72,6 @@ fn sample_transfer(seed: u64) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(1_000 + seed),
         block_height: shekyl_types::BlockHeight::from_raw(100),
         key: ED25519_BASEPOINT_POINT,
-        key_offset: Scalar::ONE,
         commitment: Commitment::new(Scalar::ONE, 1_000_000 + seed),
         payment_id: Some(PaymentId([lo; 8])),
         spent: false,

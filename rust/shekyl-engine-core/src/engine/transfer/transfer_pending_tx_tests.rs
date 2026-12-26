@@ -106,6 +106,7 @@ fn test_signer_handle() -> KeyEngineHandle {
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
+        crate::engine::prover_owner::ProverHandle::spawn(),
     )
 }
 
@@ -234,7 +235,6 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
         output_index,
         global_index,
         key,
-        Scalar::ZERO,
         commitment,
     );
     RecoveredWalletOutput::new_for_test(base, amount)
@@ -1906,9 +1906,10 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
         assert_eq!(lock.tx_hash, tx_hash);
         assert!(
             !td.is_spendable(
-                shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                    u64::MAX
-                )),
+                shekyl_engine_state::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    shekyl_engine_state::MIN_REORG_DEPTH
+                ),
                 &spend_locks
             ),
             "journal-locked output must be excluded from selection"
@@ -2275,9 +2276,10 @@ async fn submit_already_in_chain_above_synced_clamps_the_lock_baseline() {
             );
             assert!(
                 !td.is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                        u64::MAX
-                    )),
+                    shekyl_engine_state::SpendHorizon::at_tip(
+                        shekyl_types::BlockHeight::from_raw(u64::MAX),
+                        shekyl_engine_state::MIN_REORG_DEPTH
+                    ),
                     &spend_locks
                 ),
                 "journal-locked output must be excluded from selection"
@@ -2457,9 +2459,10 @@ async fn submit_already_in_pool_surfaces_verdict_without_changing_disposition() 
             assert_eq!(lock.tx_hash, expected_hash);
             assert!(
                 !td.is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                        u64::MAX
-                    )),
+                    shekyl_engine_state::SpendHorizon::at_tip(
+                        shekyl_types::BlockHeight::from_raw(u64::MAX),
+                        shekyl_engine_state::MIN_REORG_DEPTH
+                    ),
                     &spend_locks
                 ),
                 "journal-locked output must be excluded from selection"
@@ -5256,7 +5259,7 @@ async fn balance_and_selection(
 
     let published = tree.published_readiness();
     let balance = ledger.with_wallet_ledger(move |wallet| {
-        wallet.balance_served(|horizon, td| {
+        wallet.balance_served(shekyl_engine_state::MIN_REORG_DEPTH, |horizon, td| {
             published
                 .as_deref()
                 .is_some_and(|readiness| readiness.serves(horizon, td))
@@ -5268,6 +5271,7 @@ async fn balance_and_selection(
     let facts = ledger.with_wallet_ledger(move |wallet| {
         let horizon = shekyl_engine_state::SpendHorizon::at_tip(
             wallet.ledger.height().expect("the wallet has scanned"),
+            shekyl_engine_state::MIN_REORG_DEPTH,
         );
         crate::engine::ledger_spend::spend_facts_of(
             wallet,

@@ -175,6 +175,12 @@ fn only_the_cooldown_waits_for_the_close() {
         ReleaseRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
             kind: AmbiguousErrorKind::NotTaken,
         })),
+        // Red edit: drop `RoundEnded` from `next_look`, and a retire while
+        // the exit is proved raises the release alarm.
+        ReleaseRequestError::Stake(StakeEngineError::RoundEnded {
+            slot: crate::engine::stake_engine::PSlot::from_raw(3),
+            why: crate::engine::stake_engine::RoundEnd::Retired,
+        }),
     ] {
         assert_eq!(next_look(&e), NextLook::NextAdvance, "{e:?}");
     }
@@ -375,6 +381,14 @@ fn a_drain_waits_for_what_lifts_it() {
         DrainRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
             kind: AmbiguousErrorKind::NotTaken,
         })),
+        // Red edit: drop `RoundEnded` from `drain_next_look`, and a wipe
+        // while the drain is proved raises the drain alarm.
+        drain(DrainOrchestrationError::Stake(
+            StakeEngineError::RoundEnded {
+                slot: crate::engine::stake_engine::PSlot::from_raw(3),
+                why: crate::engine::stake_engine::RoundEnd::PersonaEnded,
+            },
+        )),
     ] {
         assert_eq!(drain_next_look(&e), NextLook::NextAdvance, "{e:?}");
     }

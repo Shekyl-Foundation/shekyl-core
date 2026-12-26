@@ -30,11 +30,12 @@ use shekyl_rpc_client::{wire, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::wire::chain::{Spent, SpentQuery};
 use shekyl_rpc_types::wire::shared::{Slot, SlotState};
-use shekyl_rpc_types::wire::tx::{TxEntry, TxListQuery};
+use shekyl_rpc_types::wire::tx::TxEntry;
 use shekyl_wire::tx_extra::{self, TxExtraField};
 use shekyl_wire::{Ct, Transaction};
 
-use super::block_fetch::{bind_proof_tx, Served, TXS_PER_REQUEST};
+use super::block_fetch::{bind_proof_tx, Served};
+use super::daemon::reply_bounds::{TxListBatch, TXS_PER_REQUEST};
 use super::daemon::synced_chain_facts::{fetch_synced_chain_facts, SyncedChainFacts};
 use super::proofs::ProofsError;
 use shekyl_types::TxHash;
@@ -75,13 +76,14 @@ pub(crate) struct FetchedTx {
 /// asked) is no answer, not "not found"; an `archived` slot is the whole
 /// form's answer, never the skeleton's, and refuses the daemon.
 async fn list_proof_txs<R: Rpc>(rpc: &R, txids: &[[u8; 32]]) -> Result<Vec<TxEntry>, ProofsError> {
-    let reply = rpc
-        .call::<wire::TxList>(TxListQuery {
-            id: txids.iter().copied().map(HashHex::from_bytes).collect(),
-            prune: true,
-        })
-        .await
-        .map_err(ProofsError::Daemon)?;
+    let reply = TxListBatch::of(
+        txids.iter().copied().map(HashHex::from_bytes).collect(),
+        true,
+    )
+    .map_err(ProofsError::Daemon)?
+    .list(rpc)
+    .await
+    .map_err(ProofsError::Daemon)?;
     if reply.len() != txids.len() {
         return Err(ProofsError::Daemon(RpcError::InvalidNode(
             "daemon returned a different number of transactions than requested".to_string(),
@@ -157,8 +159,8 @@ pub(crate) async fn fetch_proof_tx<R: Rpc>(
 }
 
 /// Fetch the pruned bodies of `txids` (unique, in first-seen order) in
-/// batched `tx_list` calls of [`TXS_PER_REQUEST`] ids — the daemon's cap
-/// for a caller that is not the host — rather than one round trip per
+/// batched `tx_list` calls of [`TXS_PER_REQUEST`] ids — as many of the
+/// largest transactions as fit one maximum block — rather than one round trip per
 /// txid (a reserve proof at the locator cap would otherwise cost thousands
 /// of sequential daemon calls). Returns the bound bodies positionally
 /// aligned with `txids`.

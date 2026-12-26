@@ -22,7 +22,6 @@ pub(crate) mod ledger_ops {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         balance::BalanceSummary,
@@ -50,9 +49,10 @@ pub(crate) mod ledger_ops {
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
         BalanceSummary::compute_all_served(
             ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                current_height,
-            )),
+            shekyl_engine_state::SpendHorizon::at_tip(
+                shekyl_types::BlockHeight::from_raw(current_height),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            ),
             &SendJournalBlock::empty(),
         )
     }
@@ -80,7 +80,6 @@ pub(crate) mod ledger_ops {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                key_offset: Scalar::ZERO,
                 commitment: Commitment {
                     mask: Scalar::ONE,
                     amount,
@@ -99,11 +98,6 @@ pub(crate) mod ledger_ops {
         ki[..8].copy_from_slice(&output.index_on_blockchain().to_le_bytes());
         RecoveredWalletOutput {
             base: output,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {
@@ -331,7 +325,12 @@ pub(crate) mod ledger_ops {
         // block's tree holds it: reference 111, drained through 110, at a
         // tip of 117 (the baseline `REF_ANCHOR_AGE` of 6). At 116 the
         // reference is 110, which drained only through 109.
-        let at = |tip| shekyl_engine_state::SpendHorizon::at_tip(block(tip));
+        let at = |tip| {
+            shekyl_engine_state::SpendHorizon::at_tip(
+                block(tip),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            )
+        };
         assert!(
             ledger
                 .spendable_outputs(at(110), None, &no_locks())
@@ -452,7 +451,6 @@ mod ledger_proptest {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         ledger_ext::LedgerIndexesExt,
@@ -486,7 +484,6 @@ mod ledger_proptest {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                key_offset: Scalar::ZERO,
                 commitment: Commitment {
                     mask: Scalar::ONE,
                     amount,
@@ -505,11 +502,6 @@ mod ledger_proptest {
         ki[..8].copy_from_slice(&output.index_on_blockchain().to_le_bytes());
         RecoveredWalletOutput {
             base: output,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {
@@ -637,7 +629,6 @@ mod sync_bookkeeping {
     use curve25519_dalek::{constants::ED25519_BASEPOINT_TABLE, Scalar};
     use shekyl_curve_primitives::Commitment;
     use shekyl_types::Timelock;
-    use zeroize::Zeroizing;
 
     use crate::{
         balance::BalanceSummary,
@@ -656,9 +647,10 @@ mod sync_bookkeeping {
     fn balance_of(ledger: &LedgerBlock, current_height: u64) -> BalanceSummary {
         BalanceSummary::compute_all_served(
             ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                current_height,
-            )),
+            shekyl_engine_state::SpendHorizon::at_tip(
+                shekyl_types::BlockHeight::from_raw(current_height),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            ),
             &SendJournalBlock::empty(),
         )
     }
@@ -688,7 +680,6 @@ mod sync_bookkeeping {
                 },
                 data: OutputData {
                     key: unique_point(global_index),
-                    key_offset: Scalar::ZERO,
                     commitment: Commitment {
                         mask: Scalar::ONE,
                         amount,
@@ -700,11 +691,6 @@ mod sync_bookkeeping {
                     arbitrary_data: vec![],
                 },
             },
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(ki),
             amount: AtomicUnits::from_raw(amount),
             source_ciphertext: shekyl_crypto_pq::kem::HybridCiphertext {

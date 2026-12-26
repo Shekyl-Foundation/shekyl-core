@@ -19,9 +19,9 @@ use shekyl_curve_tree::WidePath;
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::outputs::{BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys};
 use shekyl_tx_builder::{
-    phase1_payload_hashes, sign_pqc_auths, sign_transaction as tx_sign_proofs,
-    tx_prefix_hash_from_parts, InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs,
-    SpendInput, TxBuilderError, WireEncodeInput,
+    phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
+    InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs, SpendInput, SpendProofRequest,
+    TxBuilderError, WireEncodeInput,
 };
 use shekyl_units::AtomicUnits;
 
@@ -68,7 +68,7 @@ fn refused_output(payee: usize, source: &impl core::fmt::Display) -> KeyEngineEr
 /// The transaction builder's refusal as the key engine reports it: the inner
 /// text (a prover's or encoder's message) stays in the local log, and the
 /// fault that leaves is the variant, bounded.
-fn builder_refused(err: &TxBuilderError) -> KeyEngineError {
+pub(super) fn builder_refused(err: &TxBuilderError) -> KeyEngineError {
     tracing::debug!(error = %err, "the transaction builder refused the signing pass");
     KeyEngineError::Sign(err.fault())
 }
@@ -85,8 +85,8 @@ pub(super) fn sign_spend_auths(
 }
 
 /// Assemble the transfer-shaped [`WireEncodeInput`] shared by the ordinary
-/// transfer path ([`sign_tx`]) and the F-D2 drain
-/// ([`assemble_drain_tx`](super::drain_assembly::assemble_drain_tx)).
+/// transfer path ([`SendLayout::wire`]) and the F-D2 drain
+/// ([`finish_drain_tx`](super::drain_assembly::finish_drain_tx)).
 ///
 /// This is the **single definition** of a confidential FCMP++ spend's wire
 /// shape: empty `extra_inputs` (no bond/emission prefix input), all-zero
@@ -106,7 +106,7 @@ pub(super) fn sign_spend_auths(
 /// (`enc_amounts`, `enc_labels`, `commitments`, `pseudo_outs`, `fcmp_proof`)
 /// straight into the [`WireEncodeInput`] rather than cloning them. The drain
 /// path — which discards `signed` after this call — passes it by move for free;
-/// [`sign_tx`], which still needs the proofs to build its [`TxSignatures`],
+/// [`SendLayout::wire`], whose proofs still build the [`TxSignatures`],
 /// hands in a `signed.clone()`. Keeping this one owning constructor (rather than
 /// a borrowed + owned pair) is what preserves the "one constructor, two callers"
 /// compile-time transfer-parity guarantee for T-DS-6 ∧ T-DS-7.
@@ -335,15 +335,14 @@ impl From<FeeVariantFault> for KeyEngineError {
     }
 }
 
-pub(crate) fn sign_tx(
-    local: &LocalKeys,
-    exit: &ExitKeySets,
-    tx: &TxToSign,
-) -> Result<TxSignatures, KeyEngineError> {
-    let keys = local.keys();
-    // The key set the inputs are owned under. Change, when there is any,
-    // is the wallet's own whichever key set signs.
-    let signer = match tx.signer {
+/// The secrets of the key set `signer` names: the wallet's own, or a held
+/// exit slot's.
+fn signer_of<'a>(
+    local: &'a LocalKeys,
+    exit: &'a ExitKeySets,
+    signer: KeySet,
+) -> Result<SignerSecrets<'a>, KeyEngineError> {
+    Ok(match signer {
         KeySet::Principal => local.signer_secrets(),
         KeySet::ExitSlot(slot) => {
             let exit_keys = exit.of(slot)?;
@@ -353,7 +352,174 @@ pub(crate) fn sign_tx(
                 spend_sk: exit_keys.spend_sk(),
             }
         }
-    };
+    })
+}
+
+/// A send's inputs as both of the key owner's steps take them: each input's
+/// spend secrets, key image and PQC public key, in the order consensus
+/// requires. One definition, so the inputs [`authorize_tx`] signs for are
+/// the ones [`prepare_tx`] proved, in the same order.
+struct SpendSide {
+    spend_inputs: Vec<SpendInput>,
+    key_images: Vec<[u8; 32]>,
+    pqc_pubkeys: Vec<Vec<u8>>,
+}
+
+/// Open `tx`'s inputs under `signer`: check each handle, recover each
+/// source's secrets, and order the inputs by key image.
+fn spend_side(signer: &SignerSecrets<'_>, tx: &TxToSign) -> Result<SpendSide, KeyEngineError> {
+    let mut bundles = HashMap::new();
+    for input in &tx.inputs {
+        let expected = signer.output_handle(&input.tx_hash, input.internal_output_index);
+        if expected != input.handle {
+            return Err(KeyEngineError::HandleMismatch {
+                output_index: input.internal_output_index,
+            });
+        }
+
+        let bundle =
+            signer.source_secrets_bundle(&input.source_ciphertext, input.internal_output_index)?;
+        // Key by the *globally unique* output identity `(tx_hash, output_index)`,
+        // NOT `internal_output_index` alone: that index is per-transaction, so a
+        // multi-input spend over coinbase outputs (each output 0 of its own tx)
+        // would collide on key 0 and clobber all-but-one bundle, pairing every
+        // input with the wrong `(x, y)`.
+        bundles.insert((input.tx_hash, input.internal_output_index), bundle);
+    }
+
+    let mut spend_inputs = Vec::with_capacity(tx.inputs.len());
+    let mut key_images = Vec::with_capacity(tx.inputs.len());
+    let mut pqc_pubkeys = Vec::with_capacity(tx.inputs.len());
+
+    // Consensus requires spend inputs strictly DESCENDING by key image
+    // (`blockchain.cpp:3650`; shekyl-wire validate, `transaction.rs:1547`). The
+    // FCMP++ proof binds the input order, so sort BEFORE building witnesses, key
+    // images, and the proof — one canonical order shared by the proof, the wire
+    // key-image list, and the returned per-input pseudo-outs. Distinct UTXOs ⇒
+    // distinct key images, so the strict ordering never rejects our own tx.
+    let mut sorted_inputs: Vec<_> = tx.inputs.iter().collect();
+    sorted_inputs.sort_by(|a, b| b.key_image.as_bytes().cmp(a.key_image.as_bytes()));
+
+    for input in sorted_inputs {
+        let bundle = bundles
+            .get(&(input.tx_hash, input.internal_output_index))
+            .expect("bundle inserted above");
+        let combined: [u8; 64] =
+            bundle.combined_ss[..64]
+                .try_into()
+                .map_err(|_| KeyEngineError::Primitive {
+                    detail: "combined_ss wrong length",
+                })?;
+        let pk = derive_pqc_public_key(&combined, input.internal_output_index)
+            .map_err(KeyEngineError::SourceCiphertextDecapsulationFailed)?;
+
+        if input.key_image.as_bytes().iter().all(|b| *b == 0) {
+            return Err(KeyEngineError::MissingKeyImage {
+                output_index: input.internal_output_index,
+            });
+        }
+        // CT-5c: the membership path (leaf chunk + branch layers) is the *real*
+        // path the curve-tree client assembled, threaded verbatim through the
+        // signing context — not re-derived or padded here. The pre-CT-5c
+        // synthetic re-run (`enrich_input_tree`) is gone; clobbering the real
+        // branches with placeholders was the second of the two synthetic sites.
+        spend_inputs.push(spend_input_from_context(input, bundle, input.path.clone()));
+        key_images.push(*input.key_image.as_bytes());
+        pqc_pubkeys.push(pk);
+    }
+
+    Ok(SpendSide {
+        spend_inputs,
+        key_images,
+        pqc_pubkeys,
+    })
+}
+
+/// What the key owner's first step hands its caller: the request the
+/// prover makes the proofs from, and the send's public layout.
+pub(crate) struct PreparedSpend {
+    pub(crate) request: SpendProofRequest,
+    pub(crate) layout: SendLayout,
+}
+
+/// A send's public layout, and its transaction key: what the caller needs,
+/// besides the proofs, to assemble the wire and the signatures.
+pub(crate) struct SendLayout {
+    key_images: Vec<[u8; 32]>,
+    output_keys: Vec<[u8; 32]>,
+    view_tags: Vec<Option<u8>>,
+    tx_extra: Vec<u8>,
+    fee: u64,
+    pqc_pubkeys: Vec<Vec<u8>>,
+    tx_key: TxKey,
+}
+
+impl SendLayout {
+    /// The send's wire with the prover's proofs in place and one placeholder
+    /// authorization per spend: what [`authorize_tx`] signs.
+    pub(crate) fn wire(&self, signed: &SignedProofs) -> Result<WireEncodeInput, KeyEngineError> {
+        // The one wire constructor the drain also routes through, so the
+        // two serialize identically by construction (T-DS-6 ∧ T-DS-7,
+        // `ARCHIVAL_DRAIN_SEND_FD2.md` §5).
+        assemble_transfer_wire(
+            self.key_images.clone(),
+            self.output_keys.clone(),
+            self.view_tags.clone(),
+            self.tx_extra.clone(),
+            self.fee,
+            signed.clone(),
+            &self.pqc_pubkeys,
+        )
+    }
+
+    /// The send's signatures from its proofs and its authorizations.
+    pub(crate) fn signatures(self, signed: SignedProofs, pqc_auths: &[PqcAuth]) -> TxSignatures {
+        let per_input: Vec<TxInputSignature> = signed
+            .pseudo_outs
+            .iter()
+            .zip(self.key_images.iter())
+            .zip(pqc_auths.iter())
+            .map(|((pseudo, ki), auth)| TxInputSignature {
+                key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(*ki),
+                pseudo_out: *pseudo,
+                pqc_auth: auth.clone(),
+            })
+            .collect();
+        TxSignatures {
+            bulletproof_plus: signed.bulletproof_plus,
+            out_commitments: signed.commitments,
+            enc_amounts: signed.enc_amounts,
+            enc_labels: signed.enc_labels,
+            per_input,
+            fcmp_proof: signed.fcmp_proof,
+            fee: self.fee,
+            reference_block: signed.reference_block,
+            tree_depth: signed.tree_depth,
+            output_keys: self.output_keys,
+            view_tags: self.view_tags,
+            tx_extra: self.tx_extra,
+            // WI-RPC-3 retention: the key leaves the signing frame instead of
+            // dying at function exit; the submit path persists its stored form
+            // at dispatch.
+            tx_key: self.tx_key,
+        }
+    }
+}
+
+/// The key owner's first step of a send (`OWNERSHIP_ROUND.md` package 3):
+/// price the fee and change, build the outputs, open the inputs, and make
+/// each input's SAL proof ([`prepare_spend_proof`]). The proofs that take
+/// the time are the prover's, from the returned request, which holds no
+/// spend key.
+pub(crate) fn prepare_tx(
+    local: &LocalKeys,
+    exit: &ExitKeySets,
+    tx: &TxToSign,
+) -> Result<PreparedSpend, KeyEngineError> {
+    let keys = local.keys();
+    // The key set the inputs are owned under. Change, when there is any,
+    // is the wallet's own whichever key set signs.
+    let signer = signer_of(local, exit, tx.signer)?;
     if tx.inputs.is_empty() {
         return Err(KeyEngineError::Primitive {
             detail: "sign_transaction requires at least one input",
@@ -427,65 +593,11 @@ pub(crate) fn sign_tx(
     let built_outputs = built.outputs();
     let tx_extra = built.extra().to_vec();
 
-    let mut bundles = HashMap::new();
-    for input in &tx.inputs {
-        let expected = signer.output_handle(&input.tx_hash, input.internal_output_index);
-        if expected != input.handle {
-            return Err(KeyEngineError::HandleMismatch {
-                output_index: input.internal_output_index,
-            });
-        }
-
-        let bundle =
-            signer.source_secrets_bundle(&input.source_ciphertext, input.internal_output_index)?;
-        // Key by the *globally unique* output identity `(tx_hash, output_index)`,
-        // NOT `internal_output_index` alone: that index is per-transaction, so a
-        // multi-input spend over coinbase outputs (each output 0 of its own tx)
-        // would collide on key 0 and clobber all-but-one bundle, pairing every
-        // input with the wrong `(x, y)`.
-        bundles.insert((input.tx_hash, input.internal_output_index), bundle);
-    }
-
-    let mut spend_inputs = Vec::with_capacity(tx.inputs.len());
-    let mut key_images = Vec::with_capacity(tx.inputs.len());
-    let mut pqc_pubkeys = Vec::with_capacity(tx.inputs.len());
-
-    // Consensus requires spend inputs strictly DESCENDING by key image
-    // (`blockchain.cpp:3650`; shekyl-wire validate, `transaction.rs:1547`). The
-    // FCMP++ proof binds the input order, so sort BEFORE building witnesses, key
-    // images, and the proof — one canonical order shared by the proof, the wire
-    // key-image list, and the returned per-input pseudo-outs. Distinct UTXOs ⇒
-    // distinct key images, so the strict ordering never rejects our own tx.
-    let mut sorted_inputs: Vec<_> = tx.inputs.iter().collect();
-    sorted_inputs.sort_by(|a, b| b.key_image.as_bytes().cmp(a.key_image.as_bytes()));
-
-    for input in sorted_inputs {
-        let bundle = bundles
-            .get(&(input.tx_hash, input.internal_output_index))
-            .expect("bundle inserted above");
-        let combined: [u8; 64] =
-            bundle.combined_ss[..64]
-                .try_into()
-                .map_err(|_| KeyEngineError::Primitive {
-                    detail: "combined_ss wrong length",
-                })?;
-        let pk = derive_pqc_public_key(&combined, input.internal_output_index)
-            .map_err(KeyEngineError::SourceCiphertextDecapsulationFailed)?;
-
-        if input.key_image.as_bytes().iter().all(|b| *b == 0) {
-            return Err(KeyEngineError::MissingKeyImage {
-                output_index: input.internal_output_index,
-            });
-        }
-        // CT-5c: the membership path (leaf chunk + branch layers) is the *real*
-        // path the curve-tree client assembled, threaded verbatim through the
-        // signing context — not re-derived or padded here. The pre-CT-5c
-        // synthetic re-run (`enrich_input_tree`) is gone; clobbering the real
-        // branches with placeholders was the second of the two synthetic sites.
-        spend_inputs.push(spend_input_from_context(input, bundle, input.path.clone()));
-        key_images.push(*input.key_image.as_bytes());
-        pqc_pubkeys.push(pk);
-    }
+    let SpendSide {
+        spend_inputs,
+        key_images,
+        pqc_pubkeys,
+    } = spend_side(&signer, tx)?;
 
     // CT-5c: the real tree context from the assembled paths, used verbatim. The
     // pre-CT-5c synthetic root overwrite (`synthetic_tree_root_from_leaf_chunk`)
@@ -498,68 +610,80 @@ pub(crate) fn sign_tx(
 
     let prefix_hash = tx_prefix_hash_from_parts(&key_images, &output_keys, &view_tags, &tx_extra);
 
-    let signed = tx_sign_proofs(
+    let request = prepare_spend_proof(
         &tx.network.network_id(),
         prefix_hash,
         &spend_inputs,
         &output_infos,
         AtomicUnits::from_raw(fee),
+        &[],
+        &[],
         &tree,
     )
     .map_err(|e| builder_refused(&e))?;
 
-    // The wire shape is assembled by the single shared constructor both this
-    // path and the F-D2 drain route through, so the two serialize identically
-    // by construction (T-DS-6 ∧ T-DS-7 — `ARCHIVAL_DRAIN_SEND_FD2.md` §5).
-    // `key_images`/`output_keys`/`view_tags`/`tx_extra` and `signed` are cloned
-    // in because this path still needs them below: the returned `TxSignatures`
-    // echoes the buffers, moves `signed`'s proof fields, and `per_input`
-    // re-walks the key images and `signed.pseudo_outs`. The drain path, which
-    // discards these afterward, moves them in at zero clones.
-    let mut wire_with_proofs = assemble_transfer_wire(
-        key_images.clone(),
-        output_keys.clone(),
-        view_tags.clone(),
-        tx_extra.clone(),
-        fee,
-        signed.clone(),
-        &pqc_pubkeys,
-    )?;
-
-    let pqc_auths = sign_spend_auths(&wire_with_proofs, &tx.network.network_id(), &spend_inputs)?;
-
-    wire_with_proofs.pqc_auths = pqc_auths.clone();
-
-    let per_input: Vec<TxInputSignature> = spend_inputs
-        .iter()
-        .zip(signed.pseudo_outs.iter())
-        .zip(key_images.iter())
-        .zip(pqc_auths.iter())
-        .map(|(((_inp, pseudo), ki), auth)| TxInputSignature {
-            key_image: shekyl_crypto_pq::key_image::KeyImage::from_canonical_bytes(*ki),
-            pseudo_out: *pseudo,
-            pqc_auth: auth.clone(),
-        })
-        .collect();
-
-    Ok(TxSignatures {
-        bulletproof_plus: signed.bulletproof_plus,
-        out_commitments: signed.commitments,
-        enc_amounts: signed.enc_amounts,
-        enc_labels: signed.enc_labels,
-        per_input,
-        fcmp_proof: signed.fcmp_proof,
-        fee,
-        reference_block: signed.reference_block,
-        tree_depth: signed.tree_depth,
-        output_keys,
-        view_tags,
-        tx_extra,
-        // WI-RPC-3 retention: the key leaves the signing frame instead of
-        // dying at function exit; the submit path persists its stored form
-        // at dispatch.
-        tx_key,
+    Ok(PreparedSpend {
+        request,
+        layout: SendLayout {
+            key_images,
+            output_keys,
+            view_tags,
+            tx_extra,
+            fee,
+            pqc_pubkeys,
+            tx_key,
+        },
     })
+}
+
+/// The key owner's last step of a send: the PQC authorization of each spend
+/// over the assembled wire, which holds the prover's proofs.
+///
+/// It keeps nothing from [`prepare_tx`]: it opens `tx`'s inputs again
+/// ([`spend_side`], the same definition), and refuses a wire whose key
+/// images or spend slots' keys are not the ones they derive, or that
+/// carries a non-spend input. What else the wire says (its outputs, its
+/// proofs) it signs as given: its caller is in-process and could ask for
+/// any send, so a check of the outputs would bind nothing the caller could
+/// not already choose. The daemon's verification holds the proofs and the
+/// balance.
+pub(crate) fn authorize_tx(
+    local: &LocalKeys,
+    exit: &ExitKeySets,
+    tx: &TxToSign,
+    wire: &WireEncodeInput,
+) -> Result<Vec<PqcAuth>, KeyEngineError> {
+    let signer = signer_of(local, exit, tx.signer)?;
+    let side = spend_side(&signer, tx)?;
+    let slot_keys_match = wire.pqc_auths.len() == side.pqc_pubkeys.len()
+        && wire
+            .pqc_auths
+            .iter()
+            .zip(&side.pqc_pubkeys)
+            .all(|(slot, key)| slot.public_key == *key);
+    if wire.key_images != side.key_images || !wire.extra_inputs.is_empty() || !slot_keys_match {
+        return Err(KeyEngineError::Primitive {
+            detail: "the wire's spends are not the ones this send's sources derive",
+        });
+    }
+    sign_spend_auths(wire, &tx.network.network_id(), &side.spend_inputs)
+}
+
+/// A whole send in one call, on the caller's thread: [`prepare_tx`], the
+/// prover's half ([`prove_spend`]), the wire, and [`authorize_tx`]. The
+/// in-thread [`LocalKeys`] signs this way, in tests and benches only; the
+/// key owner runs the steps apart, with the proof on the prover.
+#[cfg(any(test, feature = "bench-internals"))]
+pub(crate) fn sign_tx(
+    local: &LocalKeys,
+    exit: &ExitKeySets,
+    tx: &TxToSign,
+) -> Result<TxSignatures, KeyEngineError> {
+    let PreparedSpend { request, layout } = prepare_tx(local, exit, tx)?;
+    let signed = shekyl_tx_builder::prove_spend(request).map_err(|e| builder_refused(&e))?;
+    let wire = layout.wire(&signed)?;
+    let pqc_auths = authorize_tx(local, exit, tx, &wire)?;
+    Ok(layout.signatures(signed, &pqc_auths))
 }
 
 #[cfg(test)]

@@ -94,8 +94,9 @@ when `P` is `Exited` post-cooldown; `drain()` reads `P`'s non-escrowed outputs;
 `P`" is *unrepresentable*, not runtime-checked. This is **already the built actor's
 discipline**, not a new invention: `RetireBondedPersona` is constructible only with a
 `RetirementWitness` ([`stake_engine/`](../../rust/shekyl-engine-core/src/engine/stake_engine/) —
-types + actor handlers), and `PlanBondPost` (né `SignBond`) consumes a **single-use**
-`PersistedBondTicket`.
+types + actor handlers). A fact the stake engine owns is not a token: it reads its
+own state in the handler the message arrives at, and no message carries a token
+minted by an earlier one to prove that state (`OWNERSHIP_ROUND.md` OW-R2).
 Round 1 extends the same pattern to the principal surface — e.g. `release()` takes an
 `ExitedConfirmed` witness minted from the scan-observed FSM, the sibling of
 `RetirementWitness`. This principle sharpens **DQ2** (orchestrator = read-model + gate;
@@ -115,7 +116,7 @@ Per [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4 tx-legs tabl
 ## 2. Method surface (signatures frozen per A1 on 2026-07-01; bodies landed per §4a)
 
 Layered on the orchestrator `Engine<…>` over the built `StakeEngineHandle`
-(`spawn` / `mint_handle` / `begin_serving` / `end_serving` / `active_persona` / `plan_bond_post`
+(`spawn` / `begin_serving` / `end_serving` / `active_persona` / `plan_bond_post`
 → `JoinMarketVin` / `scan_step` / `retire_bonded_persona`). `activate_persona` is
 deleted (SINGLE_STAKE_ENTRY SV-Q4, 2026-12-10): the serving slot is set at spawn
 from the chain, by `begin_serving` at a stake's due, and cleared by `end_serving`,

@@ -31,7 +31,7 @@ pub fn ledger_balance_for_bench(
     ledger: &shekyl_engine_state::WalletLedger,
 ) -> shekyl_scanner::BalanceSummary {
     use shekyl_scanner::WalletLedgerExt;
-    ledger.balance()
+    ledger.balance(shekyl_engine_state::MIN_REORG_DEPTH)
 }
 
 /// Project a wallet's account public address through the

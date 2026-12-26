@@ -6,6 +6,14 @@
 //!    membership proofs, ECDH-encoded amounts, and pseudo-output commitments.
 //!    Returns [`SignedProofs`] with an empty `pqc_auths` vector.
 //!
+//!    It is two halves, which a wallet runs on two owners
+//!    (`OWNERSHIP_ROUND.md` package 3): [`prepare_spend_proof`], on the key
+//!    owner, makes each input's SAL proof from its spend secrets and returns
+//!    a [`SpendProofRequest`] that holds none; [`prove_spend`], on a prover,
+//!    makes the range proof and the membership proof from it and checks
+//!    both. A backing's membership-only proof splits the same way
+//!    ([`prepare_backing_membership`], [`prove_backing`]).
+//!
 //! 2. [`sign_pqc_auths`] — Given per-input PQC payload hashes (computed by the
 //!    caller after inserting proofs into the transaction), produces hybrid
 //!    Ed25519 + ML-DSA-65 signatures.
@@ -27,14 +35,14 @@ use shekyl_crypto_pq::output::spend_key_image;
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_ct_balance::{verify_ct_balance, InputTerm, OutputTerm, PseudoOutBlinds};
 use shekyl_curve_primitives::Commitment;
-use shekyl_fcmp::proof::{self, ProveError, ProveInput, ProveResult};
+use shekyl_fcmp::proof::{
+    self, MembershipOnlyWitness, ProveError, ProveInput, ProveResult, SpendWitness,
+};
 use shekyl_fcmp::{PqcKeyScalar, PqcLeafScalar};
 
 use crate::leaf_chunk::chunk_opening;
 use shekyl_network::NetworkId;
-use shekyl_types::{
-    BlockHash, CurveTreeRoot, KeyImage, PrefixHash, SigningPayloadHash, TxSignableHash,
-};
+use shekyl_types::{BlockHash, KeyImage, PrefixHash, SigningPayloadHash, TxSignableHash};
 use shekyl_wire::CtBase;
 
 use crate::error::TxBuilderError;
@@ -120,10 +128,45 @@ pub fn sign_transaction_with_terms(
     extra_outputs: &[OutputTerm],
     tree: &TreeContext,
 ) -> Result<SignedProofs, TxBuilderError> {
-    sign_with(
-        &mut OsRng,
+    prove_spend(prepare_spend_proof(
+        network_id,
+        tx_prefix_hash,
+        inputs,
+        outputs,
+        fee,
+        extra_inputs,
+        extra_outputs,
+        tree,
+    )?)
+}
+
+/// The key owner's half of [`sign_transaction_with_terms`]: it validates the
+/// spend, opens the outputs and the pseudo-out blinds, frames
+/// `tx_signable`, makes each input's SAL proof from its spend secrets
+/// ([`proof::prove_sal`]) and each input's key image, and returns what the
+/// prover needs ([`SpendProofRequest`]). The spend secrets stay in `inputs`.
+/// Randomness from the OS.
+///
+/// # Errors
+///
+/// As [`sign_transaction_with_terms`], for the checks and the SAL step.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "sign_transaction_with_terms's signing boundary"
+)]
+pub fn prepare_spend_proof(
+    network_id: &NetworkId,
+    tx_prefix_hash: PrefixHash,
+    inputs: &[SpendInput],
+    outputs: &[OutputInfo],
+    fee: shekyl_units::AtomicUnits,
+    extra_inputs: &[InputTerm],
+    extra_outputs: &[OutputTerm],
+    tree: &TreeContext,
+) -> Result<SpendProofRequest, TxBuilderError> {
+    prepare_with(
         PseudoOutBlinds::random,
-        proof::prove,
+        proof::prove_sal,
         &SignRequest {
             network_id,
             tx_prefix_hash,
@@ -135,6 +178,18 @@ pub fn sign_transaction_with_terms(
             tree,
         },
     )
+}
+
+/// The prover's half of [`sign_transaction_with_terms`]: the range proof
+/// over the outputs' openings, the membership proof from the SAL step's
+/// witness ([`proof::prove_with_sal`]), and the construct-side balance and
+/// membership self-verifies. It reads no spend key. Randomness from the OS.
+///
+/// # Errors
+///
+/// As [`sign_transaction_with_terms`], for the proofs and the self-verifies.
+pub fn prove_spend(request: SpendProofRequest) -> Result<SignedProofs, TxBuilderError> {
+    prove_spend_with(&mut OsRng, proof::prove_with_sal, request)
 }
 
 /// The seeds of one spend's proofs, one per source of randomness
@@ -181,13 +236,12 @@ pub fn sign_transaction_with_terms_seeded(
     extra_outputs: &[OutputTerm],
     tree: &TreeContext,
 ) -> Result<SignedProofs, TxBuilderError> {
+    // One membership stream through both halves: the SAL step draws its
+    // head and the membership step the rest, as the one-call prover did.
     let mut prover_rng = seeded::stream(&seeds.membership);
-    sign_with(
-        &mut seeded::stream(&seeds.range),
+    let request = prepare_with(
         |inputs, outputs| PseudoOutBlinds::seeded(&seeds.blinds, inputs, outputs),
-        |inputs, root, depth, hash| {
-            proof::prove_with_rng(&mut prover_rng, inputs, root, depth, hash)
-        },
+        |inputs, depth, hash| proof::prove_sal_with_rng(&mut prover_rng, inputs, depth, hash),
         &SignRequest {
             network_id,
             tx_prefix_hash,
@@ -198,6 +252,11 @@ pub fn sign_transaction_with_terms_seeded(
             extra_outputs,
             tree,
         },
+    )?;
+    prove_spend_with(
+        &mut seeded::stream(&seeds.range),
+        |witness| proof::prove_with_sal_with_rng(&mut prover_rng, witness),
+        request,
     )
 }
 
@@ -214,25 +273,57 @@ struct SignRequest<'a> {
     tree: &'a TreeContext,
 }
 
-/// [`sign_transaction_with_terms`]'s body. `range_rng` draws the range
-/// proof's randomness; `blinds` makes the pseudo-out blinds for the input
-/// count and the outputs' openings, balanced by construction
+/// What the prover makes a spend's range proof and membership proof from,
+/// with the values the proofs are checked against: the key owner's half's
+/// output ([`prepare_spend_proof`]), the prover's half's input
+/// ([`prove_spend`]).
+///
+/// No spend key is in it. The outputs' openings (each mask and amount, the
+/// range proof's witness) and the inputs' rerandomizations and leaf blinds
+/// (in the [`SpendWitness`]) are privacy secrets: they wipe when the request
+/// drops, and the request has no `Debug` and no `Clone`. The rest is what
+/// the transaction will carry.
+pub struct SpendProofRequest {
+    openings: Vec<Commitment>,
+    witness: SpendWitness,
+    out_commitments: Vec<[u8; 32]>,
+    enc_amounts: Vec<EncryptedOutputField>,
+    enc_labels: Vec<EncryptedOutputField>,
+    key_images: Vec<KeyImage>,
+    pqc_keys: Vec<PqcKeyScalar>,
+    tx_signable: TxSignableHash,
+    fee: shekyl_units::AtomicUnits,
+    extra_inputs: Vec<InputTerm>,
+    extra_outputs: Vec<OutputTerm>,
+    tree: TreeContext,
+}
+
+impl SpendProofRequest {
+    /// The signed message the SAL proofs were made over.
+    #[must_use]
+    pub fn tx_signable(&self) -> TxSignableHash {
+        self.tx_signable
+    }
+
+    /// How many inputs the spend has.
+    #[must_use]
+    pub fn input_count(&self) -> usize {
+        self.witness.input_count()
+    }
+}
+
+/// [`prepare_spend_proof`]'s body. `blinds` makes the pseudo-out blinds for
+/// the input count and the outputs' openings, balanced by construction
 /// ([`PseudoOutBlinds::random`] in production, the seeded form for the
-/// forge); `prove` makes the membership proof (production's
-/// [`proof::prove`], over the OS, or the seeded prover). Private: no build
+/// forge); `prove_sal` makes the SAL proofs (production's
+/// [`proof::prove_sal`], over the OS, or the seeded one). Private: no build
 /// that ships has a signer that takes its caller's randomness
 /// (`CHAIN_FORGE.md` `CF-R9`).
-fn sign_with<R: RngCore + CryptoRng>(
-    range_rng: &mut R,
+fn prepare_with(
     blinds: impl FnOnce(NonZeroUsize, &[Commitment]) -> PseudoOutBlinds,
-    prove: impl FnOnce(
-        &[ProveInput],
-        &CurveTreeRoot,
-        u8,
-        TxSignableHash,
-    ) -> Result<ProveResult, ProveError>,
+    prove_sal: impl FnOnce(&[ProveInput], u8, TxSignableHash) -> Result<SpendWitness, ProveError>,
     req: &SignRequest<'_>,
-) -> Result<SignedProofs, TxBuilderError> {
+) -> Result<SpendProofRequest, TxBuilderError> {
     let SignRequest {
         network_id,
         tx_prefix_hash,
@@ -246,45 +337,31 @@ fn sign_with<R: RngCore + CryptoRng>(
     // ── 1. Validate ──────────────────────────────────────────────────
     let input_count = validate_inputs(inputs, outputs, fee, extra_inputs, extra_outputs, tree)?;
 
-    // ── 2. Bulletproofs+ range proof ─────────────────────────────────
+    // ── 2. The outputs' openings and the pseudo-out blinds ───────────
     // Each output's opening is its derived mask at its amount. The mask is
-    // already a scalar; nothing here reads its bytes.
-    let commitments_for_bp: Vec<Commitment> = outputs
+    // already a scalar; nothing here reads its bytes. The pseudo-out blinds
+    // balance these openings; the prover's range proof consumes them.
+    let openings: Vec<Commitment> = outputs
         .iter()
         .map(|out| out.commitment_mask.opening(out.amount.to_raw()))
         .collect();
-    // The pseudo-out blinds balance these openings (step 5); the range
-    // proof consumes them.
-    let pseudo_out_blinds = blinds(input_count, &commitments_for_bp).into_bytes();
-
-    let bp = shekyl_bulletproofs::Bulletproof::prove_plus(&mut *range_rng, commitments_for_bp)
-        .map_err(|e| TxBuilderError::BulletproofError(e.to_string()))?;
-
-    let mut bp_bytes = Vec::new();
-    bp.write(&mut bp_bytes)
-        .map_err(|e| TxBuilderError::BulletproofError(format!("serialization: {e}")))?;
+    let pseudo_out_blinds = blinds(input_count, &openings).into_bytes();
 
     // ── 3. Output commitments (real C = mask*G + amount*H) ───────────
-    // `outPk[i].mask` carries the real Pedersen commitment, matching the C++
-    // consensus convention `rv.outPk[i].mask = scalarmult8(bp.V[i])` (the BP+
-    // V is the C/8 form, so scalarmult8 recovers the real C) and the
-    // pseudo-out side `genC(...)` (also real C). The balance check
-    // `sum(pseudoOuts) == sum(outPk) + fee*H` (`verCtSemanticsSimple`) sums
-    // these points directly, so both sides must be the real ×1 commitment;
-    // `pseudo_outs` below are `C_tilde = a*G + amount_in*H` (real ×1), so the
-    // output side must not be cofactor-scaled.
+    // `outPk[i].mask` carries the real Pedersen commitment: the balance
+    // check `sum(pseudoOuts) == sum(outPk) + fee*H` sums these points
+    // directly, and the pseudo-outs are `C_tilde = a*G + amount_in*H`
+    // (real ×1), so the output side must not be cofactor-scaled.
     let out_commitments: Vec<[u8; 32]> = outputs.iter().map(output_commitment).collect();
 
-    // ── 4. Pre-computed encrypted amounts (HKDF k_amount XOR + tag) ─
-    // Carried as `EncryptedOutputField`, not unwrapped to `[u8; 9]`. This was
-    // where the guarantee used to end: everything downstream took raw arrays, so
-    // safe in-process Rust could hand the encoder nine chosen bytes without ever
-    // constructing the type. The bytes are now taken out only inside the private
-    // wire assembly, at the point they become wire.
+    // ── 4. Encrypted amounts and labels ──────────────────────────────
+    // Carried as `EncryptedOutputField`, not unwrapped to `[u8; 9]`: the
+    // bytes are taken out only inside the private wire assembly, at the
+    // point they become wire.
     let enc_amounts: Vec<EncryptedOutputField> = outputs.iter().map(|out| out.enc_amount).collect();
     let enc_labels: Vec<EncryptedOutputField> = outputs.iter().map(|out| out.enc_label).collect();
 
-    // ── 5. Build ProveInput for FCMP++ ───────────────────────────────
+    // ── 5. Each input's prover input and spend-slot scalar ───────────
     // The spend-slot scalar is produced with the leaf: one ML-DSA keygen,
     // then the consensus `k` over that public key. A second keygen here
     // would be a different `k` than the leaf the proof opens.
@@ -296,7 +373,7 @@ fn sign_with<R: RngCore + CryptoRng>(
         pqc_keys.push(opened.pqc_key);
     }
 
-    // ── 6. FCMP++ prove ──────────────────────────────────────────────
+    // ── 6. The SAL proofs ────────────────────────────────────────────
     // Over `tx_signable`: the prefix and the base just built (the outputs'
     // commitments, encrypted amounts and labels, the fee and the reference
     // block), framed under the network's id (the signing envelope §2.2).
@@ -309,14 +386,70 @@ fn sign_with<R: RngCore + CryptoRng>(
         &enc_amounts,
         &enc_labels,
     );
-    let prove_result = prove(&prove_inputs, &tree.tree_root, tree.tree_depth, tx_signable)
+    let witness = prove_sal(&prove_inputs, tree.tree_depth, tx_signable)
         .map_err(|e| TxBuilderError::FcmpProveError(e.to_string()))?;
+    // The spend secrets end here; the witness holds none.
+    drop(prove_inputs);
 
-    // ── 7. Construct-side balance self-verify ────────────────────────
+    // ── 7. The key images the membership self-verify checks against ──
+    let key_images = own_key_images(inputs)?;
+
+    Ok(SpendProofRequest {
+        openings,
+        witness,
+        out_commitments,
+        enc_amounts,
+        enc_labels,
+        key_images,
+        pqc_keys,
+        tx_signable,
+        fee,
+        extra_inputs: extra_inputs.to_vec(),
+        extra_outputs: extra_outputs.to_vec(),
+        tree: tree.clone(),
+    })
+}
+
+/// [`prove_spend`]'s body. `range_rng` draws the range proof's randomness;
+/// `prove_membership` makes the membership proof from the witness
+/// (production's [`proof::prove_with_sal`], over the OS, or the seeded
+/// one). Private, as [`prepare_with`].
+fn prove_spend_with<R: RngCore + CryptoRng>(
+    range_rng: &mut R,
+    prove_membership: impl FnOnce(SpendWitness) -> Result<ProveResult, ProveError>,
+    request: SpendProofRequest,
+) -> Result<SignedProofs, TxBuilderError> {
+    let SpendProofRequest {
+        openings,
+        witness,
+        out_commitments,
+        enc_amounts,
+        enc_labels,
+        key_images,
+        pqc_keys,
+        tx_signable,
+        fee,
+        extra_inputs,
+        extra_outputs,
+        tree,
+    } = request;
+
+    // ── 1. Bulletproofs+ range proof over the openings ───────────────
+    let bp = shekyl_bulletproofs::Bulletproof::prove_plus(&mut *range_rng, openings)
+        .map_err(|e| TxBuilderError::BulletproofError(e.to_string()))?;
+    let mut bp_bytes = Vec::new();
+    bp.write(&mut bp_bytes)
+        .map_err(|e| TxBuilderError::BulletproofError(format!("serialization: {e}")))?;
+
+    // ── 2. FCMP++ membership proof from the SAL step's witness ───────
+    let prove_result =
+        prove_membership(witness).map_err(|e| TxBuilderError::FcmpProveError(e.to_string()))?;
+
+    // ── 3. Construct-side balance self-verify ────────────────────────
     // Run the *same* commitment-sum balance equation the daemon runs, over the
     // commitments we just built, under the identical single-home code
     // (`shekyl_ct_balance::verify_ct_balance`) with the identical terms construct
-    // was handed. `validate_inputs` (step 1) only checks amount-level funds
+    // was handed. `validate_inputs` (the key owner's step 1) only checks amount-level funds
     // sufficiency in cleartext; it cannot see a masking bug where the amounts are
     // correct but the blinding factors don't balance on the curve. That bug would
     // otherwise surface only as a daemon rejection after sign + broadcast (wasted
@@ -331,11 +464,11 @@ fn sign_with<R: RngCore + CryptoRng>(
         prove_result.pseudo_outs.as_flattened(),
         out_commitments.as_flattened(),
         fee,
-        extra_inputs,
-        extra_outputs,
+        &extra_inputs,
+        &extra_outputs,
     )?;
 
-    // ── 8. Construct-side membership self-verify ─────────────────────
+    // ── 4. Construct-side membership self-verify ─────────────────────
     // The FCMP++ prover checks almost none of its own work in a release
     // build, and it takes the tree root without reading it: a proof over a
     // path that does not reach `tree.tree_root`, or any prover fault, would
@@ -343,12 +476,11 @@ fn sign_with<R: RngCore + CryptoRng>(
     // spend is on the wire. Verify it here with the daemon's verifier, over
     // the operands the daemon will use: each input's key image `x·Hp(O)`
     // (what the prefix carries, held to it in `open_spend`), the PQC key
-    // scalar taken from the leaf's public key in step 5, the root and the
+    // scalar taken from the leaf's public key in the key owner's step 5, the root and the
     // layer count the proof was made for, and `tx_signable`.
-    let key_images = own_key_images(inputs)?;
-    verify_own_membership(&prove_result, &key_images, &pqc_keys, tree, tx_signable)?;
+    verify_own_membership(&prove_result, &key_images, &pqc_keys, &tree, tx_signable)?;
 
-    // ── 9. Assemble SignedProofs ──────────────────────────────────────
+    // ── 5. Assemble SignedProofs ──────────────────────────────────────
     Ok(SignedProofs {
         bulletproof_plus: bp_bytes,
         commitments: out_commitments,
@@ -383,7 +515,7 @@ fn own_key_images(inputs: &[SpendInput]) -> Result<Vec<KeyImage>, TxBuilderError
         .collect()
 }
 
-/// Step 8 of [`sign_with`]: `proved` verifies under
+/// Step 4 of [`prove_spend_with`]: `proved` verifies under
 /// [`shekyl_fcmp::proof::verify`], the function CEN-I15 and the submit
 /// verifier call, against `key_images`, the spend slots' `pqc_keys`, `tree`'s
 /// root and layer count, and `tx_signable`.
@@ -635,7 +767,44 @@ pub fn prove_backing_membership(
     tree: &TreeContext,
     tx_signable: TxSignableHash,
 ) -> Result<MembershipOnlyProof, TxBuilderError> {
-    prove_backing_membership_with(input, tree, tx_signable, proof::prove_membership_only)
+    prove_backing(prepare_backing_membership(input, tree, tx_signable)?)
+}
+
+/// The key owner's half of [`prove_backing_membership`]: the input's
+/// context-bound rerandomization and membership-only spend-auth leg from
+/// its spend secrets ([`proof::prove_membership_auth`]). The spend secrets
+/// stay in `input`. Randomness from the OS.
+///
+/// # Errors
+///
+/// As [`prove_backing_membership`], for the leaf check and the spend-auth
+/// step.
+pub fn prepare_backing_membership(
+    input: &SpendInput,
+    tree: &TreeContext,
+    tx_signable: TxSignableHash,
+) -> Result<BackingProofRequest, TxBuilderError> {
+    prepare_backing_with(input, tree, tx_signable, proof::prove_membership_auth)
+}
+
+/// The prover's half of [`prove_backing_membership`]: the membership proof
+/// from the key owner's witness ([`proof::prove_with_membership_auth`]). It
+/// reads no spend key. Randomness from the OS.
+///
+/// # Errors
+///
+/// As [`prove_backing_membership`], for the proof.
+pub fn prove_backing(request: BackingProofRequest) -> Result<MembershipOnlyProof, TxBuilderError> {
+    prove_backing_with(proof::prove_with_membership_auth, request)
+}
+
+/// What the prover makes a backing's membership-only proof from: the key
+/// owner's half's output ([`prepare_backing_membership`]), the prover's
+/// half's input ([`prove_backing`]). No spend key is in it; the
+/// rerandomization and the leaf blind wipe when it drops. No `Debug`, no
+/// `Clone`.
+pub struct BackingProofRequest {
+    witness: MembershipOnlyWitness,
 }
 
 /// [`prove_backing_membership`] with the prover's randomness drawn from
@@ -653,31 +822,31 @@ pub fn prove_backing_membership_seeded(
     tree: &TreeContext,
     tx_signable: TxSignableHash,
 ) -> Result<MembershipOnlyProof, TxBuilderError> {
+    // One stream through both halves, as the one-call prover drew it.
     let mut rng = seeded::stream(seed);
-    prove_backing_membership_with(
-        input,
-        tree,
-        tx_signable,
-        |inputs, root, depth, hash, context| {
-            proof::prove_membership_only_with_rng(&mut rng, inputs, root, depth, hash, context)
-        },
+    let request =
+        prepare_backing_with(input, tree, tx_signable, |inputs, depth, hash, context| {
+            proof::prove_membership_auth_with_rng(&mut rng, inputs, depth, hash, context)
+        })?;
+    prove_backing_with(
+        |witness| proof::prove_with_membership_auth_with_rng(&mut rng, witness),
+        request,
     )
 }
 
-/// [`prove_backing_membership`]'s body, over `prove` (production's prover
-/// over the OS, or the seeded one).
-fn prove_backing_membership_with(
+/// [`prepare_backing_membership`]'s body, over `prove_auth` (production's
+/// spend-auth step over the OS, or the seeded one).
+fn prepare_backing_with(
     input: &SpendInput,
     tree: &TreeContext,
     tx_signable: TxSignableHash,
-    prove: impl FnOnce(
+    prove_auth: impl FnOnce(
         &[ProveInput],
-        &CurveTreeRoot,
         u8,
         TxSignableHash,
         &[u8],
-    ) -> Result<ProveResult, ProveError>,
-) -> Result<MembershipOnlyProof, TxBuilderError> {
+    ) -> Result<MembershipOnlyWitness, ProveError>,
+) -> Result<BackingProofRequest, TxBuilderError> {
     // The blind is not read on the membership-only path: pseudo-out blinds
     // are a full-path (key-image) concern; the membership-only pseudo-out
     // comes from the context-bound rerandomization inside the prover.
@@ -688,14 +857,25 @@ fn prove_backing_membership_with(
         pqc_key: _,
     } = prove_input_from_spend(0, input, [0u8; 32])?;
 
-    let result = prove(
+    let witness = prove_auth(
         &[prove_input],
-        &tree.tree_root,
         tree.tree_depth,
         tx_signable,
         tree.tree_root.as_bytes(),
     )
     .map_err(|e| TxBuilderError::FcmpProveError(e.to_string()))?;
+    Ok(BackingProofRequest { witness })
+}
+
+/// [`prove_backing`]'s body, over `prove_membership` (production's
+/// membership step over the OS, or the seeded one).
+fn prove_backing_with(
+    prove_membership: impl FnOnce(MembershipOnlyWitness) -> Result<ProveResult, ProveError>,
+    request: BackingProofRequest,
+) -> Result<MembershipOnlyProof, TxBuilderError> {
+    let tree_depth = request.witness.tree_depth();
+    let result = prove_membership(request.witness)
+        .map_err(|e| TxBuilderError::FcmpProveError(e.to_string()))?;
 
     // Exactly one pseudo-out for the one input — enforced, not `.first()`:
     // a prover regression that returned extras would otherwise be silently
@@ -710,7 +890,7 @@ fn prove_backing_membership_with(
     Ok(MembershipOnlyProof {
         proof: result.proof.data,
         pseudo_out: *pseudo_out,
-        tree_depth: tree.tree_depth,
+        tree_depth,
     })
 }
 

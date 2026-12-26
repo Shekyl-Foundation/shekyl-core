@@ -1135,7 +1135,6 @@ pub(crate) fn recovered_output(
         0,
         global_index,
         key,
-        Scalar::ZERO,
         shekyl_curve_primitives::Commitment {
             mask: Scalar::ONE,
             amount,

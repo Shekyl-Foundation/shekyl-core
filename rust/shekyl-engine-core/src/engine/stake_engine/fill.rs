@@ -39,7 +39,6 @@ use shekyl_rpc_types::hash::HashHex;
 use shekyl_rpc_types::kinds::Integer;
 use shekyl_rpc_types::wire::archival::ShardId as ShardIdParam;
 use shekyl_rpc_types::wire::shared::{Slot, SlotState};
-use shekyl_rpc_types::wire::tx::TxListQuery;
 use shekyl_types::{
     ArchivalLength, BlockCount, BlockHash, BlockHeight, ShardId, ShardRowsDigest, TxHash,
 };
@@ -49,7 +48,8 @@ use shekyl_wire::shard_frame::{
 use shekyl_wire::{Ct, Transaction, TxSegments, TxidParts};
 
 use super::body_store_actor::BodyStoreHandle;
-use crate::engine::block_fetch::{default_fetch_scannable_block, TXS_PER_REQUEST};
+use crate::engine::block_fetch::default_fetch_scannable_block;
+use crate::engine::daemon::reply_bounds::{TxListBatch, TXS_PER_REQUEST};
 use crate::engine::pscan::exhaustiveness::domain_shard;
 
 /// What the daemon said that the persona scan's seal says otherwise.
@@ -242,14 +242,13 @@ async fn frame_members<R: Rpc>(
     }
     let mut entries: Vec<(u64, TxSegments)> = Vec::with_capacity(members.len());
     for batch in members.chunks(TXS_PER_REQUEST) {
-        let reply = rpc
-            .call::<wire::TxList>(TxListQuery {
-                id: batch
-                    .iter()
-                    .map(|parts| HashHex::from_bytes(parts.hash.to_bytes()))
-                    .collect(),
-                prune: false,
-            })
+        let ids = batch
+            .iter()
+            .map(|parts| HashHex::from_bytes(parts.hash.to_bytes()))
+            .collect();
+        let reply = TxListBatch::of(ids, false)
+            .map_err(|source| ShardFillError::Daemon { shard, source })?
+            .list(rpc)
             .await
             .map_err(|source| ShardFillError::Daemon { shard, source })?;
         if reply.len() != batch.len() {

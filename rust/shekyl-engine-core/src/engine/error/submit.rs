@@ -713,6 +713,12 @@ pub enum SignerError {
     #[error("signer unavailable")]
     Unavailable,
 
+    /// The wallet's prover has stopped, so the send's proofs were not made.
+    /// Terminal for the session, as [`Self::Unavailable`] is; its own
+    /// variant because the key owner may still be running.
+    #[error("prover unavailable")]
+    ProverStopped,
+
     /// The transaction builder refused or failed the signing pass, by
     /// identity ([`shekyl_tx_builder::SignFault`]).
     #[error("signing failed: {0}")]
@@ -731,6 +737,7 @@ impl From<KeyEngineError> for SignerError {
     fn from(err: KeyEngineError) -> Self {
         let fault = match err {
             KeyEngineError::KeyActorUnavailable => return Self::Unavailable,
+            KeyEngineError::ProverStopped => return Self::ProverStopped,
             KeyEngineError::Sign(fault) => return Self::Sign(fault),
             KeyEngineError::Primitive { detail } => {
                 tracing::debug!(detail, "signer primitive failure");

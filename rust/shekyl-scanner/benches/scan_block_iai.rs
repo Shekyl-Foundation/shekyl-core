@@ -36,7 +36,6 @@ fn build_state_and_outputs(k: usize) -> (LedgerBlock, LedgerIndexes, Timelocked)
                 i,
                 1_000 + i,
                 unique_point(1_000 + i),
-                Scalar::ZERO,
                 Commitment::new(Scalar::ONE, 1_000 + i),
             );
             RecoveredWalletOutput::new_for_test(wo, 1_000 + i)

@@ -55,6 +55,8 @@
 // [`SyncedChainFacts`]: synced_chain_facts::SyncedChainFacts
 pub(crate) mod synced_chain_facts;
 
+pub(crate) mod reply_bounds;
+
 pub mod methods;
 
 use std::future::Future;
@@ -311,6 +313,19 @@ impl Rpc for DaemonClient {
         async move {
             self.ensure_identity().await?;
             self.inner.post(body).await
+        }
+    }
+
+    /// [`Self::post`], with the reply read no further than `bound` on
+    /// whichever leg the wallet reaches the daemon by.
+    fn post_bounded(
+        &self,
+        body: Vec<u8>,
+        bound: shekyl_rpc_client::ReplyBound,
+    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        async move {
+            self.ensure_identity().await?;
+            self.inner.post_bounded(body, bound).await
         }
     }
 }

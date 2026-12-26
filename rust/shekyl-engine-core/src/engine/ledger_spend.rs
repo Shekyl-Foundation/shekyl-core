@@ -31,7 +31,7 @@ use shekyl_engine_state::{
     DispatchHeights, JournalRecipient, KeySet, OutputState, SendInputRef, SpendHorizon,
     TransferDetails, TxSecretKey, WalletLedger,
 };
-use shekyl_types::{BlockHash, BlockHeight, GlobalOutputIndex};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
 
 use super::dispatch_durability::{
@@ -59,10 +59,13 @@ pub(crate) enum SpendClass {
     /// Spendable by the rule, and the wallet's tree has not reached the
     /// reference or cannot serve the path yet: the rebuild's money.
     Rebuilding,
-    /// Received and not yet spendable; spendable from `eligible`.
+    /// Received and not yet spendable.
     Incoming {
-        /// The first height at which the output is spendable.
+        /// The output's eligible height (`TransferDetails::eligible_height`).
         eligible: BlockHeight,
+        /// Blocks the tip must advance until it is spendable
+        /// ([`SpendHorizon::wait`]).
+        wait: BlockCount,
     },
 }
 
@@ -100,12 +103,18 @@ pub(crate) struct SpendView {
 }
 
 impl SpendView {
-    /// Classify `wallet` at its own tip. `None` when nothing has been
-    /// scanned: there is no horizon to spend at.
-    fn at_tip(wallet: &WalletLedger, source: KeySet, gate: &TreeSpendGate) -> Option<Self> {
+    /// Classify `wallet` at its own tip under the session's reorg depth.
+    /// `None` when nothing has been scanned: there is no horizon to spend
+    /// at.
+    fn at_tip(
+        wallet: &WalletLedger,
+        reorg_depth: BlockCount,
+        source: KeySet,
+        gate: &TreeSpendGate,
+    ) -> Option<Self> {
         let snapshot = LedgerSnapshot::from_ledger(&wallet.ledger);
         let tip = snapshot.synced_height?;
-        let horizon = SpendHorizon::at_tip(tip);
+        let horizon = SpendHorizon::at_tip(tip, reorg_depth);
         Some(Self {
             horizon,
             snapshot,
@@ -181,6 +190,7 @@ pub(crate) fn spend_facts_of(
                 OutputState::Spendable => SpendClass::Rebuilding,
                 OutputState::Incoming => SpendClass::Incoming {
                     eligible: td.eligible_height,
+                    wait: horizon.wait(td.block_height, td.eligible_height),
                 },
                 OutputState::Spent | OutputState::Unspendable | OutputState::InFlight => {
                     return None
@@ -425,7 +435,12 @@ impl Message<ReadSpendView> for LedgerActor {
         msg: ReadSpendView,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(SpendView::at_tip(&self.state.ledger, msg.source, &msg.gate))
+        Ok(SpendView::at_tip(
+            &self.state.ledger,
+            self.state.send_end.max_reorg_depth,
+            msg.source,
+            &msg.gate,
+        ))
     }
 }
 
@@ -698,18 +713,22 @@ impl Message<ExitSlotsHolding> for LedgerActor {
         _: ExitSlotsHolding,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(exit_slots_holding_of(&self.state.ledger))
+        Ok(exit_slots_holding_of(
+            &self.state.ledger,
+            self.state.send_end.max_reorg_depth,
+        ))
     }
 }
 
 /// The slots whose exit keys hold an output that can be spent at the
-/// wallet's tip: not spent, not locked by a send in flight, past its
-/// maturity. A wallet that has scanned nothing holds nothing to spend.
-fn exit_slots_holding_of(wallet: &WalletLedger) -> BTreeSet<u32> {
+/// wallet's tip under the session's reorg depth: not spent, not locked by
+/// a send in flight, past its maturity and that depth. A wallet that has
+/// scanned nothing holds nothing to spend.
+fn exit_slots_holding_of(wallet: &WalletLedger, reorg_depth: BlockCount) -> BTreeSet<u32> {
     let Some(tip) = wallet.ledger.height() else {
         return BTreeSet::new();
     };
-    let horizon = SpendHorizon::at_tip(tip);
+    let horizon = SpendHorizon::at_tip(tip, reorg_depth);
     let locks = wallet.spend_locks();
     wallet
         .ledger

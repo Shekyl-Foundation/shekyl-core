@@ -89,11 +89,6 @@ use shekyl_scanner::ScannableBlock;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash, TxHash};
 use shekyl_wire::{Block, BoundBody, BoundTx, SkeletonTx, SpendOperands};
 
-/// The daemon's cap on `tx_list` for a caller that is not the host
-/// (`bound.tx`); the proofs workflow's batched locator-tx fetch asks in
-/// chunks of this many.
-pub(crate) const TXS_PER_REQUEST: usize = 100;
-
 /// The one scannable-block fetch, and `DaemonEngine::fetch_scannable_block`'s
 /// default: one `block_show` by height under `prune`, which carries the
 /// block's bytes, its non-miner transactions as skeletons with their txid

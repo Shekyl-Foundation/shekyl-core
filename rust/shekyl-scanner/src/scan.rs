@@ -237,12 +237,13 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
     }
 }
 
-/// A recovered output with all PQC secrets populated at scan time.
+/// A recovered output: the wallet output, its key image and amount.
 ///
-/// Carries the HKDF-derived secrets (ho, y, z, k_amount), combined shared secret,
-/// and key image so that `TransferDetails` can be fully populated without
-/// re-derivation. Implements `ZeroizeOnDrop` — secrets are wiped when this
-/// struct leaves scope.
+/// It keeps none of the HKDF-derived secrets (ho, y, z, k_amount) or the
+/// combined shared secret: signing re-derives them inside the key owner
+/// from the output's ciphertext, so the scan drops them when it has made
+/// the key image. Implements `ZeroizeOnDrop` for the label plaintext and
+/// the wallet output.
 ///
 /// In addition to the secret residue, the struct preserves the **public
 /// on-chain residue** of the output (per
@@ -257,11 +258,6 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
 #[derive(ZeroizeOnDrop)]
 pub struct RecoveredWalletOutput {
     pub(crate) base: WalletOutput,
-    pub(crate) ho: Zeroizing<[u8; 32]>,
-    pub(crate) y: Zeroizing<[u8; 32]>,
-    pub(crate) z: Zeroizing<[u8; 32]>,
-    pub(crate) k_amount: Zeroizing<[u8; 32]>,
-    pub(crate) combined_shared_secret: Zeroizing<[u8; 64]>,
     /// Per-output key image. Public on-chain double-spend identifier;
     /// see [`KeyImage`]'s doc-comment — public derivative of a secret,
     /// the secret is the wipe-on-drop concern (the typed wrapper does
@@ -300,11 +296,6 @@ pub struct RecoveredWalletOutput {
 impl Zeroize for RecoveredWalletOutput {
     fn zeroize(&mut self) {
         self.base.zeroize();
-        self.ho.zeroize();
-        self.y.zeroize();
-        self.z.zeroize();
-        self.k_amount.zeroize();
-        self.combined_shared_secret.zeroize();
         self.label_plaintext.zeroize();
         // `self.key_image`, `self.amount`, `self.source_ciphertext`,
         // `self.view_tag`, `self.enc_amount`, `self.amount_tag` are
@@ -327,21 +318,6 @@ impl RecoveredWalletOutput {
     /// and does not copy this.
     pub fn unspendable(&self) -> Option<UnspendableReason> {
         self.leaf.own_keys_reason()
-    }
-    pub fn ho(&self) -> &[u8; 32] {
-        &self.ho
-    }
-    pub fn y(&self) -> &[u8; 32] {
-        &self.y
-    }
-    pub fn z(&self) -> &[u8; 32] {
-        &self.z
-    }
-    pub fn k_amount(&self) -> &[u8; 32] {
-        &self.k_amount
-    }
-    pub fn combined_shared_secret(&self) -> &[u8; 64] {
-        &self.combined_shared_secret
     }
     pub fn key_image(&self) -> &KeyImage {
         &self.key_image
@@ -378,11 +354,6 @@ impl RecoveredWalletOutput {
     pub fn new_for_test(base: WalletOutput, amount: u64) -> Self {
         Self {
             base,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: KeyImage::from_canonical_bytes([0u8; 32]),
             amount: AtomicUnits::from_raw(amount),
             // Synthetic test fixtures don't exercise the engine
@@ -508,8 +479,8 @@ pub enum ScanOutcome {
 }
 
 // Manual `Debug` impl: [`Timelocked`] wraps
-// [`RecoveredWalletOutput`], which carries `Zeroizing<[u8; 32]>`
-// per-output secrets and intentionally does NOT derive `Debug`.
+// [`RecoveredWalletOutput`], which carries the commitment mask and
+// the label plaintext and intentionally does NOT derive `Debug`.
 // `ScanOutcome` is observability-relevant (matched in tests and
 // in producer-side coherence checks), so we surface the variant
 // discriminant + the recovered-output count without surfacing
@@ -697,8 +668,6 @@ impl Receive for SoloReceive {
             },
             data: OutputData {
                 key: output_key_point,
-                key_offset: curve25519_dalek::Scalar::from_canonical_bytes(recovered.ho)
-                    .expect("ho from wide_reduce is always canonical"),
                 commitment,
             },
             metadata: Metadata {
@@ -710,11 +679,6 @@ impl Receive for SoloReceive {
 
         Ok(Some(RecoveredWalletOutput {
             base: base_output,
-            ho: Zeroizing::new(recovered.ho),
-            y: Zeroizing::new(recovered.y),
-            z: Zeroizing::new(recovered.z),
-            k_amount: Zeroizing::new(recovered.k_amount),
-            combined_shared_secret: Zeroizing::new(recovered.combined_ss),
             key_image,
             // Edge: `recovered.amount` is the raw `u64` recovered from KEM
             // decryption (also fed to the fork `Commitment::new` above,
@@ -1146,9 +1110,9 @@ impl<R: Receive> InternalScanner<R> {
 /// its key MUST be checked against the local database for prior observation
 /// (burning bug protection).
 ///
-/// The scanner computes key images at scan time. All HKDF-derived secrets
-/// (ho, y, z, k_amount) are stored in the returned `RecoveredWalletOutput`
-/// to avoid re-derivation at sign time.
+/// The scanner computes key images at scan time. The HKDF-derived secrets
+/// (ho, y, z, k_amount) are dropped once the key image is made; signing
+/// re-derives them inside the key owner.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Scanner(InternalScanner<SoloReceive>);
 

@@ -232,6 +232,7 @@ async fn sign_message_outer_with_real_keys() {
         crate::engine::local_keys::CheckedKeys::check(blob)
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
+        crate::engine::prover_owner::ProverHandle::spawn(),
     );
 
     let segment = shekyl_address::BoundClassicalSegment::from_address_parts(&classical, &ml_kem_ek)

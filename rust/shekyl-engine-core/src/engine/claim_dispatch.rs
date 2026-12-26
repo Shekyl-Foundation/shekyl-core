@@ -250,9 +250,12 @@ impl EmissionClaimRequestError {
             // The persona's two coins are in a transaction not yet
             // confirmed, or were paid too recently to be proved: blocks
             // lift both, so the same close is tried again.
-            | Self::Claim(O::Pair(
-                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
-            )) => ClaimTickOutcome::Yield,
+            | Self::Claim(
+                O::Pair(PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. })
+                // The persona changed while its claim was proved (the stake
+                // engine ended the round): the next tick reads it again.
+                | O::Stake(SE::RoundEnded { .. }),
+            ) => ClaimTickOutcome::Yield,
             Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
                 C::NoClaimableEpochs => ClaimTickOutcome::Idle,
                 C::ValueDeferred { value_deferred, .. } => {
@@ -365,13 +368,11 @@ where
             return Err(EmissionClaimRequestError::ClaimPending);
         }
 
-        let handle = stake.mint_handle(p_slot).await?;
-
         // Assemble through the production pipeline — the reply comes back
         // unbroadcast (CB-3); routing it is the step below, not the builder's.
         let orchestrated = orchestrate_emission_claim(
             claim_rpc,
-            handle,
+            p_slot,
             ClaimAssemblyContext {
                 stake: &stake,
                 tree: &curve_tree,

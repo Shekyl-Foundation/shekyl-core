@@ -171,8 +171,9 @@ impl<
     /// the curve-tree open polled the lock for up to two seconds.
     ///
     /// The stake actor stops before the body-store actor, and both before
-    /// the curve-tree actor. The wallet file closes last, with the engine: the
-    /// close took the engine, so no task holds it.
+    /// the curve-tree actor. The key owner stops after them, and its stop
+    /// wipes the key material. The wallet file closes last, with the engine:
+    /// the close took the engine, so no task holds it.
     pub async fn release(self) {
         if let Some(stake) = &self.stake {
             stake.shutdown().await;
@@ -181,6 +182,10 @@ impl<
         // wallet file go as it stops.
         self.ledger.shutdown().await;
         self.curve_tree.shutdown().await;
+        // Last of the owners: every one stopped above may have asked it. Its
+        // stop wipes the key material before the engine drops, then stops
+        // the prover, which only the owners stopped above ask.
+        self.key.shutdown().await;
         // Explicit drop so the chain documented on `close` runs at a named
         // program point. The wallet file is shared with the owners stopped
         // above, so this is also where a holder that outlived them shows: it

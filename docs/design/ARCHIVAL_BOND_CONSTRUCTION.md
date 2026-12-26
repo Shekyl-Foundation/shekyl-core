@@ -754,38 +754,38 @@ bounded by the staker's own behavior (release to shrink it), and each bundle is
 the same derived class. Rotation-wipe is therefore "wipe retired personas with no
 live bond", not a clean shrinking window.
 
-**Persist-before-use is a typestate, not a discipline (typed contract #1; the
-cross-split seam).** `p_slot` and the per-persona bond record must persist
-**before the persona's bond post is constructed for assembly** — not merely
-before the bond posts on-chain (see the CT-5d finding below). A crash in that
-window, combined with the bonded-union rule, could otherwise drop a bonded
-persona from the derived set entirely and make it unreachable. The invariant is
-lifted into the types: `Engine::persist_bond_record(..) -> PersistedBondTicket`
-is the *only* producer of a `PersistedBondTicket`, and 2c-2b's
-`plan_bond_post(ticket: PersistedBondTicket, ..)` (né `sign_bond`, renamed with
-SA-2b) consumes it — so construct-before-persist is *uncallable*,
-there is no ticket to pass. The ticket is `!Clone` and consumed by value; minting
-it goes through `save_state` → `atomic_write_file` (`tmp → fsync → rename →
-fsync(parent)`), so the ticket witnesses a **durable, crash-atomic** commit. This
-is the contract across the split: 2c-2a *produces* the type, 2c-2b *consumes* it,
-so the cross-PR ordering is a type the second PR cannot violate, not a convention
-to remember. Persist-before-use makes the only crash failure a *wasted slot*
-(cursor ahead of chain — benign, slots are free), never a *lost* one.
+**Persist-before-use is the stake engine's own state (typed contract #1).**
+`p_slot` and the per-persona bond record must persist **before the persona's
+bond post is constructed for assembly** — not merely before the bond posts
+on-chain (see the CT-5d finding below). A crash in that window, combined with
+the bonded-union rule, could otherwise drop a bonded persona from the derived
+set entirely and make it unreachable. The stake engine holds the order in its
+own state: its funding handler asks the ledger owner to save the record
+(`record_bond_in`, which goes through `save_state` → `atomic_write_file`,
+`tmp → fsync → rename → fsync(parent)`), and tags the persona `Bonded` only on
+that save's answer; a wallet that opens tags each persona whose record it read.
+The plan (`plan_bond_post`) and the post's assembly at its due block
+(`AssembleBond`) each read that tag in the handler the message arrives at, and
+refuse a persona without it (`BondNotRecorded`). No token carries the save from
+one message to the next (`OWNERSHIP_ROUND.md` OW-R2). Persist-before-use makes
+the only crash failure a *wasted slot* (cursor ahead of chain — benign, slots
+are free), never a *lost* one.
 
-**`PersonaHandle` is minted only for held personas, and is operation-scoped
-(typed contract #2; collapses `PersonaUnreachable`).** Activation takes a
-`PersonaHandle` minted only for a persona actually in the held set, not a raw
-`PSlot` validated per use — so "use an unheld persona" has no expressible form
-and the can't-happen guard collapses to the single slot→handle minting boundary.
-`LookaheadExhausted` is kept as a **real** domain error (budget consumed →
-reopen), not a can't-happen. The handle is **operation-scoped**: rotation wipes
-retired *ephemeral* (released) personas, so a handle to one held by a caller
-across that rotation would sign against zeroized memory; handles are therefore
-minted and consumed within one StakeEngine operation, `!Clone`, and an actor
-**generation** counter advances on any activation that changes the active slot,
-so a stale handle presented after a rotation is rejected (`StaleHandle`). Bonded
-personas are never wiped while bonded, so the hazard is the ephemeral case, but
-that is the security-relevant one.
+**Every message names its slot, and its handler checks it (typed contract #2;
+collapses `PersonaUnreachable`).** A message that uses a persona's keys
+(`AssembleDrain`, `AssembleBond`, `AssembleRelease`, `AssembleEmissionClaim`)
+names a `PSlot`, and its handler reads the held set as the message arrives
+(`StakeEngine::held_keys`): nothing a caller read in an earlier message stands
+in for the check, so nothing can come between the check and the use.
+`LookaheadExhausted` is the refusal of an unheld slot, a **real** domain error
+(budget consumed → reopen), not a can't-happen. A spend's proofs are made off
+the mailbox (`OWNERSHIP_ROUND.md` OW-R5 package 3), so the stake engine keeps
+the rounds in flight as its own state, and the handler of any message that
+changes a slot (the retire wipe, a serving change, a persona ended, the stake
+engine's stop) ends that slot's rounds in the same step: it aborts the round,
+answers its ask with the reason (`RoundEnded`), and forgets it. Proofs that
+come back for a round no longer there are dropped, so no spend is completed
+against keys that were wiped.
 
 **Wipe-only-no-live-bond is partly structural (typed contract #4).** The held
 set distinguishes a `Bonded` bundle from an `Ephemeral` one (`HeldPersona`), and
@@ -805,13 +805,12 @@ the session (a stop, a withdrawal, a plan ended without a bond), and
 `BeginServing` refuses an ended slot in the same turn that reads `active`, so
 an attempt that read its plan before the ending cannot bring the persona
 back. Changing which persona serves wipes
-nothing and does not advance the generation. The only mid-session wipe is the
-retire wipe, which takes a bonded persona whose bond is terminal, and the
-generation advances on it alone, so typed contract #2's stale-handle check
-still holds against that wipe. The bonded union, the lookahead and
+nothing. The only mid-session wipe is the retire wipe, which takes a bonded
+persona whose bond is terminal, and ends that persona's proof rounds in the
+same step (typed contract #2). The bonded union, the lookahead and
 persist-before-use are unchanged; a stake takes the cursor slot from the held
-lookahead (`LookaheadExhausted` is still a reopen). The text above is kept as
-the 2c-2a design.
+lookahead (`LookaheadExhausted` is still a reopen). Where the text above
+describes a rotation, it is the 2c-2a design, which is not built.
 
 **Store decision — a new sealed `StakingBlock` in `WalletLedger` (Option C).**
 Staker metadata persists as a new `StakingBlock` inside `WalletLedger`

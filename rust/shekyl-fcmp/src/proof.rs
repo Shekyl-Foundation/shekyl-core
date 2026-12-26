@@ -344,18 +344,6 @@ impl std::fmt::Debug for ProveInput {
     }
 }
 
-impl ProveInput {
-    /// This input's membership-leg data, in the shape [`assemble_input_path`]
-    /// takes.
-    fn path_data(&self) -> InputPathData<'_> {
-        InputPathData {
-            pqc_leaf_commitment: &self.pqc_leaf_commitment,
-            pqc_leaf_blind: &self.pqc_leaf_blind,
-            path: &self.path,
-        }
-    }
-}
-
 /// Result of FCMP++ proof construction.
 pub struct ProveResult {
     /// The serialized proof blob.
@@ -384,12 +372,12 @@ struct InputPathData<'a> {
 /// blinds plus the `PL-D3` `KBlind` over `J`) and the [`Path`] (leaf chunk
 /// decompression, zero-padded branch layers).
 ///
-/// The single definition for all three provers ([`prove`],
-/// [`prove_membership_only`], and the multisig `prove_with_sal`). The provers
+/// The single definition for both membership steps ([`prove_with_sal`] and
+/// [`prove_with_membership_auth`], through [`open_legs`]). The provers
 /// differ only in what happens *before* this point — how the rerandomization
 /// and the spend-auth leg are produced — never in how the membership leg is
-/// marshaled; a third hand-copy of this body is exactly the drift surface that
-/// broke the cfg-gated path once.
+/// marshaled; a second hand-copy of this body is exactly the drift surface
+/// that broke the cfg-gated path once.
 fn assemble_input_path(
     idx: usize,
     output: Output,
@@ -536,37 +524,163 @@ fn prove_membership_circuit<R: RngCore + CryptoRng>(
         .map_err(|e| ProveError::UpstreamError(format!("Fcmp::prove: {e:?}")))
 }
 
-/// [`prove`]'s body, drawing all randomness from `rng`: full rerandomization
-/// and SAL (spend-auth-and-linkability) proof generation, returning the proof
-/// blob and the per-input pseudo-outs (rerandomized commitments).
+/// One input's leg of a [`SpendWitness`] or a [`MembershipOnlyWitness`]: its
+/// rerandomized input and spend-auth proof (`A`: the SAL, or the
+/// membership-only leg), the output it spends, the rerandomization, and its
+/// membership-path data. The rerandomization and the PQC leaf blind are
+/// secret and wipe on drop; the rest is public.
+struct WitnessLeg<A> {
+    auth: (shekyl_fcmp_proofs::Input, A),
+    output: Output,
+    rerand: RerandomizedOutput,
+    pqc_leaf_commitment: [u8; 32],
+    pqc_leaf_blind: zeroize::Zeroizing<[u8; 32]>,
+    path: WidePath,
+}
+
+impl<A> WitnessLeg<A> {
+    /// This leg's membership data, in the shape [`assemble_input_path`]
+    /// takes.
+    fn path_data(&self) -> InputPathData<'_> {
+        InputPathData {
+            pqc_leaf_commitment: &self.pqc_leaf_commitment,
+            pqc_leaf_blind: &self.pqc_leaf_blind,
+            path: &self.path,
+        }
+    }
+}
+
+/// What a spend's membership proof is made from: per input, the SAL proof
+/// the signer made ([`prove_sal`], or the FROST group's), the output it
+/// spends, its rerandomization and its path, and the tree's depth.
+/// [`prove_with_sal`] consumes it.
 ///
-/// Private (`CHAIN_FORGE.md` `CF-R9`, seam T1): the production entry point is
-/// [`prove`], over a fresh [`OsRng`], and no build that ships has a public
-/// prover that takes its caller's randomness. The seeded form exists only
-/// under the TEST_ONLY `seeded-rng` feature (`prove_with_rng`). The bound
-/// matches every primitive below (`Fcmp::prove`, `SpendAuthAndLinkability::prove`,
-/// `RerandomizedOutput::with_commitment_blind`).
-#[allow(non_snake_case)]
-fn prove_inner<R: RngCore + CryptoRng>(
-    rng: &mut R,
-    inputs: &[ProveInput],
-    _tree_root: &CurveTreeRoot,
+/// The spend key is not in it: the signer made the SAL proofs and kept the
+/// key (`OWNERSHIP_ROUND.md` package 3). The rerandomizations and the PQC
+/// leaf blinds are: they link each pseudo-out to the output it spends, so
+/// they are privacy secrets. They wipe when the witness drops, which
+/// [`prove_with_sal`] does once it has proved. No `Debug`, no `Clone`.
+pub struct SpendWitness {
+    legs: Vec<WitnessLeg<SpendAuthAndLinkability>>,
     tree_depth: u8,
-    signable_tx_hash: TxSignableHash,
-) -> Result<ProveResult, ProveError> {
-    if inputs.is_empty() {
+}
+
+impl SpendWitness {
+    /// How many inputs the spend has.
+    #[must_use]
+    pub fn input_count(&self) -> usize {
+        self.legs.len()
+    }
+
+    /// The tree depth the membership proof will be made for.
+    #[must_use]
+    pub fn tree_depth(&self) -> u8 {
+        self.tree_depth
+    }
+
+    /// A witness from SAL pairs made elsewhere: the FROST group's, for the
+    /// multisig flow. `original_outputs`, `rerands` and `leaf_chunks` are per
+    /// input, in the pairs' order.
+    ///
+    /// # Errors
+    ///
+    /// [`ProveError::EmptyInputs`], [`ProveError::TreeDepth`],
+    /// [`ProveError::TooManyInputs`], or a length mismatch.
+    #[cfg(feature = "multisig")]
+    pub fn from_sal_pairs(
+        sal_pairs: Vec<(shekyl_fcmp_proofs::Input, SpendAuthAndLinkability)>,
+        original_outputs: &[Output],
+        rerands: &[RerandomizedOutput],
+        leaf_chunks: &[ProveInputLeafChunk],
+        tree_depth: u8,
+    ) -> Result<Self, ProveError> {
+        check_spend_shape(sal_pairs.len(), tree_depth)?;
+        if sal_pairs.len() != original_outputs.len()
+            || sal_pairs.len() != rerands.len()
+            || sal_pairs.len() != leaf_chunks.len()
+        {
+            return Err(ProveError::UpstreamError(
+                "sal_pairs/original_outputs/rerands/leaf_chunks length mismatch".into(),
+            ));
+        }
+        let legs = sal_pairs
+            .into_iter()
+            .zip(original_outputs)
+            .zip(rerands)
+            .zip(leaf_chunks)
+            .map(|(((auth, output), rerand), chunk)| WitnessLeg {
+                auth,
+                output: *output,
+                rerand: rerand.clone(),
+                pqc_leaf_commitment: chunk.pqc_leaf_commitment,
+                pqc_leaf_blind: zeroize::Zeroizing::new(chunk.pqc_leaf_blind),
+                path: chunk.path.clone(),
+            })
+            .collect();
+        Ok(Self { legs, tree_depth })
+    }
+}
+
+/// The spend's input count against the proof's bounds: at least one input,
+/// a depth the prover takes, and no more inputs than its generators cover.
+fn check_spend_shape(inputs: usize, tree_depth: u8) -> Result<(), ProveError> {
+    if inputs == 0 {
         return Err(ProveError::EmptyInputs);
     }
     let layers = prove_layers(tree_depth)?;
-    if exceeds_generators(inputs.len(), layers) {
-        return Err(ProveError::TooManyInputs(inputs.len()));
+    if exceeds_generators(inputs, layers) {
+        return Err(ProveError::TooManyInputs(inputs));
     }
+    Ok(())
+}
 
-    let mut sal_pairs = Vec::with_capacity(inputs.len());
-    let mut output_blinds_list = Vec::with_capacity(inputs.len());
-    let mut paths = Vec::with_capacity(inputs.len());
-    let mut pseudo_outs = Vec::with_capacity(inputs.len());
+/// The signer's step of a spend's proof: per input, the rerandomization and
+/// the SAL proof over `signable_tx_hash`, from the input's spend secrets. It
+/// returns the [`SpendWitness`] the membership proof is made from
+/// ([`prove_with_sal`]); the spend secrets stay with the caller. Randomness
+/// from a fresh [`OsRng`].
+///
+/// # Errors
+///
+/// [`ProveError`] for an empty or oversized spend, a depth the prover does
+/// not take, or a point or scalar that does not decode.
+pub fn prove_sal(
+    inputs: &[ProveInput],
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+) -> Result<SpendWitness, ProveError> {
+    prove_sal_inner(&mut OsRng, inputs, tree_depth, signable_tx_hash)
+}
 
+/// [`prove_sal`] with its randomness drawn from `rng`. Only under the
+/// TEST_ONLY `seeded-rng` feature (`CF-R9`).
+///
+/// # Errors
+///
+/// As [`prove_sal`].
+#[cfg(feature = "seeded-rng")]
+pub fn prove_sal_with_rng<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+) -> Result<SpendWitness, ProveError> {
+    prove_sal_inner(rng, inputs, tree_depth, signable_tx_hash)
+}
+
+/// [`prove_sal`]'s body. Per input it draws the rerandomization, then the
+/// SAL proof, from `rng`, in input order: the first of the draws [`prove`]
+/// makes, so a seeded spend proved in two steps is byte for byte the spend
+/// proved in one.
+#[allow(non_snake_case)]
+fn prove_sal_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+) -> Result<SpendWitness, ProveError> {
+    check_spend_shape(inputs.len(), tree_depth)?;
+    let mut legs = Vec::with_capacity(inputs.len());
     for (idx, input) in inputs.iter().enumerate() {
         let O = decompress_ed25519(&input.output_key).ok_or(ProveError::InvalidPoint {
             input_index: idx,
@@ -609,32 +723,71 @@ fn prove_inner<R: RngCore + CryptoRng>(
 
         let rerand = RerandomizedOutput::for_pseudo_out(&mut *rng, output, z, a);
         let crate_input = rerand.input();
-        let c_tilde_bytes: [u8; 32] = crate_input.C_tilde().to_bytes();
-
-        pseudo_outs.push(c_tilde_bytes);
 
         let opening = OpenedInputTuple::open(&rerand, &x, &y).ok_or(ProveError::UpstreamError(
             format!("OpenedInputTuple::open failed at input {idx}"),
         ))?;
         let (_, sal) = SpendAuthAndLinkability::prove(&mut *rng, signable_tx_hash, &opening);
-        sal_pairs.push((crate_input, sal));
-
-        let (output_blind, path) = assemble_input_path(idx, output, &rerand, input.path_data())?;
-        output_blinds_list.push(output_blind);
-        paths.push(path);
+        legs.push(WitnessLeg {
+            auth: (crate_input, sal),
+            output,
+            rerand,
+            pqc_leaf_commitment: input.pqc_leaf_commitment,
+            pqc_leaf_blind: zeroize::Zeroizing::new(input.pqc_leaf_blind),
+            path: input.path.clone(),
+        });
     }
+    Ok(SpendWitness { legs, tree_depth })
+}
 
-    let fcmp = prove_membership_circuit(rng, paths, output_blinds_list)?;
+/// The membership proof of a spend from its [`SpendWitness`]: the one
+/// membership path, for a single signer's SAL proofs ([`prove_sal`]) and a
+/// FROST group's (`SpendWitness::from_sal_pairs`) alike. It needs no spend
+/// key, so it runs on a prover that holds none. Randomness from a fresh
+/// [`OsRng`].
+///
+/// # Errors
+///
+/// [`ProveError`] when a path does not assemble or the circuit refuses.
+pub fn prove_with_sal(witness: SpendWitness) -> Result<ProveResult, ProveError> {
+    prove_with_sal_inner(&mut OsRng, witness)
+}
 
-    let fcmp_pp = FcmpPlusPlus::new(sal_pairs, fcmp);
+/// [`prove_with_sal`] with its randomness drawn from `rng`. Only under the
+/// TEST_ONLY `seeded-rng` feature (`CF-R9`).
+///
+/// # Errors
+///
+/// As [`prove_with_sal`].
+#[cfg(feature = "seeded-rng")]
+pub fn prove_with_sal_with_rng<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    witness: SpendWitness,
+) -> Result<ProveResult, ProveError> {
+    prove_with_sal_inner(rng, witness)
+}
 
+/// [`prove_with_sal`]'s body: assemble each input's path, then the
+/// membership circuit's draws from `rng`. The witness drops, and its
+/// secrets wipe, before the proof is written.
+fn prove_with_sal_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    witness: SpendWitness,
+) -> Result<ProveResult, ProveError> {
+    let tree_depth = witness.tree_depth;
+    let OpenedLegs {
+        num_inputs,
+        pseudo_outs,
+        pairs,
+        output_blinds,
+        paths,
+    } = open_legs(&witness.legs, tree_depth)?;
+    drop(witness);
+    let fcmp = prove_membership_circuit(rng, paths, output_blinds)?;
     let mut data = Vec::new();
-    fcmp_pp
+    FcmpPlusPlus::new(pairs, fcmp)
         .write(&mut data)
         .map_err(|e| ProveError::UpstreamError(format!("write: {e}")))?;
-
-    #[allow(clippy::cast_possible_truncation)]
-    let num_inputs = inputs.len() as u32;
     Ok(ProveResult {
         proof: ShekylFcmpProof {
             data,
@@ -643,6 +796,65 @@ fn prove_inner<R: RngCore + CryptoRng>(
         },
         pseudo_outs,
     })
+}
+
+/// A witness's legs opened for the circuit: per input the pseudo-out, the
+/// rerandomized input and its spend-auth proof, the output blinds and the
+/// path, and the input count the proof records.
+struct OpenedLegs<A> {
+    num_inputs: u32,
+    pseudo_outs: Vec<[u8; 32]>,
+    pairs: Vec<(shekyl_fcmp_proofs::Input, A)>,
+    output_blinds: Vec<OutputBlinds<EdwardsPoint>>,
+    paths: Vec<Path<Curves>>,
+}
+
+/// Open each leg of a witness for the membership circuit
+/// ([`assemble_input_path`]), after holding the leg count to the proof's
+/// bounds. The one opening for both witnesses.
+fn open_legs<A: Clone>(
+    legs: &[WitnessLeg<A>],
+    tree_depth: u8,
+) -> Result<OpenedLegs<A>, ProveError> {
+    check_spend_shape(legs.len(), tree_depth)?;
+    let num_inputs =
+        u32::try_from(legs.len()).map_err(|_| ProveError::TooManyInputs(legs.len()))?;
+    let mut opened = OpenedLegs {
+        num_inputs,
+        pseudo_outs: Vec::with_capacity(legs.len()),
+        pairs: Vec::with_capacity(legs.len()),
+        output_blinds: Vec::with_capacity(legs.len()),
+        paths: Vec::with_capacity(legs.len()),
+    };
+    for (idx, leg) in legs.iter().enumerate() {
+        opened.pseudo_outs.push(leg.auth.0.C_tilde().to_bytes());
+        opened.pairs.push(leg.auth.clone());
+        let (output_blind, path) =
+            assemble_input_path(idx, leg.output, &leg.rerand, leg.path_data())?;
+        opened.output_blinds.push(output_blind);
+        opened.paths.push(path);
+    }
+    Ok(opened)
+}
+
+/// [`prove`]'s body, drawing all randomness from `rng`: the SAL step
+/// ([`prove_sal_inner`]) then the membership step
+/// ([`prove_with_sal_inner`]) over one stream, so the proof is the one the
+/// two steps make apart.
+///
+/// Private (`CHAIN_FORGE.md` `CF-R9`, seam T1): the production entry point is
+/// [`prove`], over a fresh [`OsRng`], and no build that ships has a public
+/// prover that takes its caller's randomness. The seeded form exists only
+/// under the TEST_ONLY `seeded-rng` feature (`prove_with_rng`).
+fn prove_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    _tree_root: &CurveTreeRoot,
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+) -> Result<ProveResult, ProveError> {
+    let witness = prove_sal_inner(&mut *rng, inputs, tree_depth, signable_tx_hash)?;
+    prove_with_sal_inner(rng, witness)
 }
 
 /// Construct an FCMP++ proof for a set of inputs, drawing all randomness from a
@@ -749,29 +961,82 @@ pub fn prove_membership_only_with_rng<R: RngCore + CryptoRng>(
     )
 }
 
-/// [`prove_membership_only`]'s body over `rng`. Private, as [`prove_inner`].
-#[allow(non_snake_case)]
-fn prove_membership_only_inner<R: RngCore + CryptoRng>(
-    rng: &mut R,
+/// What a membership-only proof is made from: per input, the
+/// membership-only spend-auth leg the signer made
+/// ([`prove_membership_auth`]), the output it spends, its rerandomization
+/// and its path, and the tree's depth. [`prove_with_membership_auth`]
+/// consumes it. As [`SpendWitness`]: no spend key in it, the
+/// rerandomizations and leaf blinds wipe when it drops, no `Debug`, no
+/// `Clone`.
+pub struct MembershipOnlyWitness {
+    legs: Vec<WitnessLeg<MembershipSpendAuth>>,
+    tree_depth: u8,
+}
+
+impl MembershipOnlyWitness {
+    /// How many inputs the proof has.
+    #[must_use]
+    pub fn input_count(&self) -> usize {
+        self.legs.len()
+    }
+
+    /// The tree depth the membership proof will be made for.
+    #[must_use]
+    pub fn tree_depth(&self) -> u8 {
+        self.tree_depth
+    }
+}
+
+/// The signer's step of a membership-only proof: per input, the
+/// context-bound rerandomization and the membership-only spend-auth leg
+/// over `signable_tx_hash`, from the input's spend secrets. It returns the
+/// [`MembershipOnlyWitness`] the membership proof is made from
+/// ([`prove_with_membership_auth`]); the spend secrets stay with the caller.
+/// Randomness from a fresh [`OsRng`].
+///
+/// # Errors
+///
+/// As [`prove_sal`], and a degenerate rerandomization.
+pub fn prove_membership_auth(
     inputs: &[ProveInput],
-    _tree_root: &CurveTreeRoot,
     tree_depth: u8,
     signable_tx_hash: TxSignableHash,
     context: &[u8],
-) -> Result<ProveResult, ProveError> {
-    if inputs.is_empty() {
-        return Err(ProveError::EmptyInputs);
-    }
-    let layers = prove_layers(tree_depth)?;
-    if exceeds_generators(inputs.len(), layers) {
-        return Err(ProveError::TooManyInputs(inputs.len()));
-    }
+) -> Result<MembershipOnlyWitness, ProveError> {
+    prove_membership_auth_inner(&mut OsRng, inputs, tree_depth, signable_tx_hash, context)
+}
 
-    let mut msa_pairs = Vec::with_capacity(inputs.len());
-    let mut output_blinds_list = Vec::with_capacity(inputs.len());
-    let mut paths = Vec::with_capacity(inputs.len());
-    let mut pseudo_outs = Vec::with_capacity(inputs.len());
+/// [`prove_membership_auth`] with its randomness drawn from `rng`. Only
+/// under the TEST_ONLY `seeded-rng` feature (`CF-R9`).
+///
+/// # Errors
+///
+/// As [`prove_membership_auth`].
+#[cfg(feature = "seeded-rng")]
+pub fn prove_membership_auth_with_rng<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+    context: &[u8],
+) -> Result<MembershipOnlyWitness, ProveError> {
+    prove_membership_auth_inner(rng, inputs, tree_depth, signable_tx_hash, context)
+}
 
+/// [`prove_membership_auth`]'s body. Per input it draws the
+/// rerandomization, then the spend-auth leg, from `rng`, in input order:
+/// the first of the draws [`prove_membership_only`] makes, so a seeded
+/// proof made in two steps is byte for byte the proof made in one.
+#[allow(non_snake_case)]
+fn prove_membership_auth_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+    context: &[u8],
+) -> Result<MembershipOnlyWitness, ProveError> {
+    check_spend_shape(inputs.len(), tree_depth)?;
+    let mut legs = Vec::with_capacity(inputs.len());
     for (idx, input) in inputs.iter().enumerate() {
         let O = decompress_ed25519(&input.output_key).ok_or(ProveError::InvalidPoint {
             input_index: idx,
@@ -806,32 +1071,71 @@ fn prove_membership_only_inner<R: RngCore + CryptoRng>(
             ProveError::UpstreamError(format!("membership_only_rerandomize at input {idx}: {e:?}"))
         })?;
         let crate_input = rerand.input();
-        let c_tilde_bytes: [u8; 32] = crate_input.C_tilde().to_bytes();
-        pseudo_outs.push(c_tilde_bytes);
 
         let opening = OpenedInputTuple::open(&rerand, &x, &y).ok_or(ProveError::UpstreamError(
             format!("OpenedInputTuple::open failed at input {idx}"),
         ))?;
         #[allow(clippy::cast_possible_truncation)]
         let msa = MembershipSpendAuth::prove(&mut *rng, signable_tx_hash, idx as u32, &opening);
-        msa_pairs.push((crate_input, msa));
-
-        let (output_blind, path) = assemble_input_path(idx, output, &rerand, input.path_data())?;
-        output_blinds_list.push(output_blind);
-        paths.push(path);
+        legs.push(WitnessLeg {
+            auth: (crate_input, msa),
+            output,
+            rerand,
+            pqc_leaf_commitment: input.pqc_leaf_commitment,
+            pqc_leaf_blind: zeroize::Zeroizing::new(input.pqc_leaf_blind),
+            path: input.path.clone(),
+        });
     }
+    Ok(MembershipOnlyWitness { legs, tree_depth })
+}
 
-    let fcmp = prove_membership_circuit(&mut *rng, paths, output_blinds_list)?;
+/// The membership proof of a membership-only spend from its
+/// [`MembershipOnlyWitness`]. It needs no spend key, so it runs on a prover
+/// that holds none. Randomness from a fresh [`OsRng`].
+///
+/// # Errors
+///
+/// [`ProveError`] when a path does not assemble or the circuit refuses.
+pub fn prove_with_membership_auth(
+    witness: MembershipOnlyWitness,
+) -> Result<ProveResult, ProveError> {
+    prove_with_membership_auth_inner(&mut OsRng, witness)
+}
 
-    let fcmp_mo = FcmpMembershipOnly::new(msa_pairs, fcmp);
+/// [`prove_with_membership_auth`] with its randomness drawn from `rng`.
+/// Only under the TEST_ONLY `seeded-rng` feature (`CF-R9`).
+///
+/// # Errors
+///
+/// As [`prove_with_membership_auth`].
+#[cfg(feature = "seeded-rng")]
+pub fn prove_with_membership_auth_with_rng<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    witness: MembershipOnlyWitness,
+) -> Result<ProveResult, ProveError> {
+    prove_with_membership_auth_inner(rng, witness)
+}
 
+/// [`prove_with_membership_auth`]'s body: the legs opened by
+/// [`open_legs`], the witness dropped, then the circuit's draws from `rng`.
+fn prove_with_membership_auth_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    witness: MembershipOnlyWitness,
+) -> Result<ProveResult, ProveError> {
+    let tree_depth = witness.tree_depth;
+    let OpenedLegs {
+        num_inputs,
+        pseudo_outs,
+        pairs,
+        output_blinds,
+        paths,
+    } = open_legs(&witness.legs, tree_depth)?;
+    drop(witness);
+    let fcmp = prove_membership_circuit(rng, paths, output_blinds)?;
     let mut data = Vec::new();
-    fcmp_mo
+    FcmpMembershipOnly::new(pairs, fcmp)
         .write(&mut data)
         .map_err(|e| ProveError::UpstreamError(format!("write: {e}")))?;
-
-    #[allow(clippy::cast_possible_truncation)]
-    let num_inputs = inputs.len() as u32;
     Ok(ProveResult {
         proof: ShekylFcmpProof {
             data,
@@ -842,82 +1146,21 @@ fn prove_membership_only_inner<R: RngCore + CryptoRng>(
     })
 }
 
-/// Construct an FCMP++ proof using pre-aggregated SAL proofs (multisig flow).
-///
-/// Unlike `prove()`, this function accepts already-computed
-/// `(Input, SpendAuthAndLinkability)` pairs from the FROST threshold signing
-/// protocol. It skips the single-signer `OpenedInputTuple::open()` and
-/// `SpendAuthAndLinkability::prove()` steps.
-///
-/// `original_outputs`: the non-rerandomized `Output` for each input (needed
-/// for the `Path.output` field).
-/// `rerands`: the `RerandomizedOutput` per input for blind derivation.
-/// `leaf_chunks`: per-input leaf chunk and branch data.
-#[cfg(feature = "multisig")]
-#[allow(non_snake_case)]
-pub fn prove_with_sal(
-    sal_pairs: Vec<(shekyl_fcmp_proofs::Input, SpendAuthAndLinkability)>,
-    original_outputs: &[Output],
-    rerands: &[shekyl_fcmp_proofs::sal::RerandomizedOutput],
-    leaf_chunks: &[ProveInputLeafChunk],
+/// [`prove_membership_only`]'s body over `rng`: the signer's step
+/// ([`prove_membership_auth_inner`]) then the membership step
+/// ([`prove_with_membership_auth_inner`]) over one stream. Private, as
+/// [`prove_inner`].
+fn prove_membership_only_inner<R: RngCore + CryptoRng>(
+    rng: &mut R,
+    inputs: &[ProveInput],
+    _tree_root: &CurveTreeRoot,
     tree_depth: u8,
+    signable_tx_hash: TxSignableHash,
+    context: &[u8],
 ) -> Result<ProveResult, ProveError> {
-    if sal_pairs.is_empty() {
-        return Err(ProveError::EmptyInputs);
-    }
-    let layers = prove_layers(tree_depth)?;
-    if exceeds_generators(sal_pairs.len(), layers) {
-        return Err(ProveError::TooManyInputs(sal_pairs.len()));
-    }
-    if sal_pairs.len() != original_outputs.len()
-        || sal_pairs.len() != rerands.len()
-        || sal_pairs.len() != leaf_chunks.len()
-    {
-        return Err(ProveError::UpstreamError(
-            "sal_pairs/original_outputs/rerands/leaf_chunks length mismatch".into(),
-        ));
-    }
-
-    let mut paired = Vec::with_capacity(sal_pairs.len());
-    let mut output_blinds_list = Vec::with_capacity(sal_pairs.len());
-    let mut paths = Vec::with_capacity(sal_pairs.len());
-    let mut pseudo_outs = Vec::with_capacity(sal_pairs.len());
-
-    for (idx, (((input, sal), orig_output), rerand)) in sal_pairs
-        .into_iter()
-        .zip(original_outputs.iter())
-        .zip(rerands.iter())
-        .enumerate()
-    {
-        pseudo_outs.push(input.C_tilde().to_bytes());
-        paired.push((input, sal));
-
-        let chunk = &leaf_chunks[idx];
-        let (output_blind, path) =
-            assemble_input_path(idx, *orig_output, rerand, chunk.path_data())?;
-        output_blinds_list.push(output_blind);
-        paths.push(path);
-    }
-
-    let fcmp = prove_membership_circuit(&mut OsRng, paths, output_blinds_list)?;
-
-    let fcmp_pp = FcmpPlusPlus::new(paired, fcmp);
-
-    let mut data = Vec::new();
-    fcmp_pp
-        .write(&mut data)
-        .map_err(|e| ProveError::UpstreamError(format!("write: {e}")))?;
-
-    #[allow(clippy::cast_possible_truncation)]
-    let num_inputs = pseudo_outs.len() as u32;
-    Ok(ProveResult {
-        proof: ShekylFcmpProof {
-            data,
-            num_inputs,
-            tree_depth,
-        },
-        pseudo_outs,
-    })
+    let witness =
+        prove_membership_auth_inner(&mut *rng, inputs, tree_depth, signable_tx_hash, context)?;
+    prove_with_membership_auth_inner(rng, witness)
 }
 
 /// Leaf chunk and branch data for `prove_with_sal()`.
@@ -948,19 +1191,6 @@ impl std::fmt::Debug for ProveInputLeafChunk {
             .field("pqc_leaf_blind", &"[REDACTED]")
             .field("path", &self.path)
             .finish()
-    }
-}
-
-#[cfg(feature = "multisig")]
-impl ProveInputLeafChunk {
-    /// This input's membership-leg data, in the shape [`assemble_input_path`]
-    /// takes.
-    fn path_data(&self) -> InputPathData<'_> {
-        InputPathData {
-            pqc_leaf_commitment: &self.pqc_leaf_commitment,
-            pqc_leaf_blind: &self.pqc_leaf_blind,
-            path: &self.path,
-        }
     }
 }
 
@@ -1609,6 +1839,69 @@ mod tests {
         )
         .expect("verify runs");
         assert!(ok, "a seeded proof verifies like any other");
+    }
+
+    /// Package 3's split (`OWNERSHIP_ROUND.md`): the signer makes the SAL
+    /// proofs ([`prove_sal`]) and a prover on another thread makes the
+    /// membership proof from the witness alone ([`prove_with_sal`]). The
+    /// proof verifies like one made in a single call; the pinned digest
+    /// below holds the bytes, since [`prove`] is the same two steps.
+    #[test]
+    fn a_spend_proved_in_two_steps_on_two_threads_verifies() {
+        let tree_depth: u8 = 1;
+        let hash = TxSignableHash::from_bytes([0xCDu8; 32]);
+        let f = depth1_fixture(&mut OsRng);
+        let witness = prove_sal(&[f.input()], tree_depth, hash).expect("the SAL step succeeds");
+        assert_eq!(witness.input_count(), 1);
+        assert_eq!(witness.tree_depth(), tree_depth);
+        let proved = std::thread::spawn(move || prove_with_sal(witness))
+            .join()
+            .expect("the prover thread finishes")
+            .expect("the membership step succeeds");
+        let key_images = [KeyImage::from_canonical_bytes(f.L.to_bytes())];
+        let ok = verify(
+            &proved.proof,
+            &key_images,
+            &proved.pseudo_outs,
+            std::slice::from_ref(&f.pqc.key),
+            &f.tree_root,
+            tree_depth,
+            hash,
+        )
+        .expect("verify runs");
+        assert!(ok, "a proof made in two steps verifies");
+    }
+
+    /// A membership-only proof made in two steps, as the stake engine's
+    /// backing leg is: the signer makes the spend-auth legs
+    /// ([`prove_membership_auth`]) and a prover on another thread makes the
+    /// membership proof from the witness alone
+    /// ([`prove_with_membership_auth`]). It verifies under the
+    /// membership-only verifier.
+    #[test]
+    fn a_membership_only_proof_made_in_two_steps_on_two_threads_verifies() {
+        let tree_depth: u8 = 1;
+        let hash = TxSignableHash::from_bytes([0xCEu8; 32]);
+        let context = b"shekyl-emission-membership-only-context".to_vec();
+        let f = depth1_fixture(&mut OsRng);
+        let witness = prove_membership_auth(&[f.input()], tree_depth, hash, &context)
+            .expect("the spend-auth step succeeds");
+        assert_eq!(witness.input_count(), 1);
+        assert_eq!(witness.tree_depth(), tree_depth);
+        let proved = std::thread::spawn(move || prove_with_membership_auth(witness))
+            .join()
+            .expect("the prover thread finishes")
+            .expect("the membership step succeeds");
+        let ok = verify_membership_only(
+            &proved.proof,
+            &proved.pseudo_outs,
+            std::slice::from_ref(&f.pqc.key),
+            &f.tree_root,
+            tree_depth,
+            hash,
+        )
+        .expect("verify runs");
+        assert!(ok, "a membership-only proof made in two steps verifies");
     }
 
     /// The seeded fixture's depth-1 proof and its pseudo-outs, hashed: the prover's output pinned

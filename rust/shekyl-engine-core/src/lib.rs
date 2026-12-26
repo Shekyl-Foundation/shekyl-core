@@ -38,7 +38,7 @@ pub use engine::{
     StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts, StakingReadError,
     StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
     TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient, TxRecipientSummary,
-    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, ViewMaterial, DAEMON_METHODS,
+    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -204,6 +204,7 @@ pub mod __test_helpers {
             // The holder signs receipts, never a spend: no signature is
             // made under this id.
             [0; 16],
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let key = ResidentReceiptKey::new(&stake, p_slot);
         (ReceiptKeyHolder(stake), key)
@@ -218,9 +219,8 @@ pub mod __test_helpers {
     /// Turn an open [`Engine`] into a staker: persist a bond record for `slot`,
     /// which sets `staking_enabled` durably, so a subsequent reopen spawns the
     /// [`StakeEngine`](crate::engine::stake_engine::StakeEngine) and the
-    /// embedder's P-scan auto-start has a persona to scan as. The bond ticket is
-    /// discarded (the test only needs the staking-enabled side effect); errors
-    /// are flattened to a `String` so no `pub(crate)` error type leaks.
+    /// embedder's P-scan auto-start has a persona to scan as. Errors are
+    /// flattened to a `String` so no `pub(crate)` error type leaks.
     ///
     /// Test-only (feature-gated); never compiled into a default production build.
     pub async fn make_staker_for_test(
@@ -230,7 +230,6 @@ pub mod __test_helpers {
         engine
             .persist_bond_record(PSlot::from_raw(slot))
             .await
-            .map(|_ticket| ())
             .map_err(|e| e.to_string())
     }
 

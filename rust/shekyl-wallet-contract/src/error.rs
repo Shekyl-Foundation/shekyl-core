@@ -2369,9 +2369,11 @@ impl From<SendError> for WalletRpcError {
             SendError::Sign(fault) => fault.into(),
             SendError::NotSynced => Self::WalletNotSynced,
             // The session ended: its signer is gone (no spend-key material
-            // in scope) or its ledger owner stopped. `-29006` names that —
-            // reopen the wallet.
-            SendError::SignerUnavailable | SendError::LedgerStopped(_) => Self::WalletSessionEnded,
+            // in scope), or its ledger owner or prover stopped. `-29006`
+            // names that — reopen the wallet.
+            SendError::SignerUnavailable
+            | SendError::LedgerStopped(_)
+            | SendError::ProverStopped => Self::WalletSessionEnded,
             SendError::SignerFailed { fault } => Self::SignerFailed {
                 fault: fault.keyword(),
             },
@@ -4809,6 +4811,10 @@ mod tests {
             (SendError::NotSynced, WalletRpcErrorCode::WalletNotSynced),
             (
                 SendError::SignerUnavailable,
+                WalletRpcErrorCode::WalletSessionEnded,
+            ),
+            (
+                SendError::ProverStopped,
                 WalletRpcErrorCode::WalletSessionEnded,
             ),
             (

@@ -229,28 +229,6 @@ fn unspendable_persona_output_is_not_funding() {
 /// the wallet ledger row carries those specifics instead.
 #[test]
 fn unspendable_warn_is_loud_but_names_no_persona_or_tx() {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
-    /// Shared in-memory sink for the fmt subscriber.
-    #[derive(Clone, Default)]
-    struct SharedBuf(Arc<Mutex<Vec<u8>>>);
-    impl Write for SharedBuf {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("buffer lock").extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for SharedBuf {
-        type Writer = SharedBuf;
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
     let p = persona(0);
     let block = tampered_funding_block(&p);
     // The identifiers the warn must NOT carry: every tx hash the block
@@ -264,48 +242,19 @@ fn unspendable_warn_is_loud_but_names_no_persona_or_tx() {
     forbidden_hashes.extend(block.transactions.iter().map(|tx| hex::encode(tx.txid())));
     let scanner = guaranteed_scanner_for_persona(&p).expect("scanner");
 
-    let sink = SharedBuf::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(sink.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        // Two passes, because tracing caches per-callsite interest globally
-        // and computes it on the thread that hits a callsite FIRST
-        // (`Rebuilder::JustOne` → `dispatcher::get_default`, tracing-core
-        // 0.1.36): the sibling test drives the same `warn!` with no
-        // subscriber, and when it wins that race the callsite is cached
-        // `Interest::never` — sticky, so the event is skipped before
-        // dispatch and this capture stays empty. The first pass guarantees
-        // the callsite is registered no matter who won; the rebuild then
-        // recomputes its interest from THIS thread, whose default is the
-        // capturing subscriber; the second pass is therefore delivered
-        // deterministically.
-        let first = run_dual_extractor(
-            vec![(0, guaranteed_scanner_for_persona(&p).expect("scanner"))],
-            &BTreeMap::new(),
-            range(20_001, 20_002),
-            &[tampered_funding_block(&p)],
-            &KeyImageWatchSet::new(),
-        )
-        .expect("extract")
-        .result;
-        assert!(first.funding.is_empty(), "the output was quarantined");
-        tracing::callsite::rebuild_interest_cache();
-        let res = run_dual_extractor(
-            vec![(0, scanner)],
-            &BTreeMap::new(),
-            range(20_001, 20_002),
-            &[block],
-            &KeyImageWatchSet::new(),
-        )
-        .expect("extract")
-        .result;
-        assert!(res.funding.is_empty(), "the output was quarantined");
-    });
-
-    let text = String::from_utf8(sink.0.lock().expect("buffer lock").clone())
-        .expect("fmt output is UTF-8");
+    let log = crate::engine::test_log::capture(tracing::Level::INFO);
+    let res = run_dual_extractor(
+        vec![(0, scanner)],
+        &BTreeMap::new(),
+        range(20_001, 20_002),
+        &[block],
+        &KeyImageWatchSet::new(),
+    )
+    .expect("extract")
+    .result;
+    assert!(res.funding.is_empty(), "the output was quarantined");
+    let text = log.text();
+    drop(log);
     // (1) Loud: the warn fired.
     assert!(
         text.contains("failed the PL-D3 leaf-commitment check"),

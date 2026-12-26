@@ -23,36 +23,6 @@ use super::types::*;
 // Messages
 // ---------------------------------------------------------------------------
 
-/// Mint a [`PersonaHandle`] for slot `p_slot` — the single slot→handle boundary
-/// (typed contract #2). Succeeds iff the slot is in the held derive-forward set;
-/// an unheld slot is [`StakeEngineError::LookaheadExhausted`] (reopen to extend
-/// the lookahead). The minted handle carries the current wipe generation, so it
-/// is valid only until the next wipe (operation-scoped).
-pub(crate) struct MintPersonaHandle {
-    pub p_slot: PSlot,
-}
-
-impl Message<MintPersonaHandle> for StakeEngine {
-    type Reply = Result<PersonaHandle, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: MintPersonaHandle,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        if self.held.contains_key(&msg.p_slot) {
-            Ok(PersonaHandle {
-                p_slot: msg.p_slot,
-                generation: self.generation,
-            })
-        } else {
-            Err(StakeEngineError::LookaheadExhausted {
-                requested: msg.p_slot,
-            })
-        }
-    }
-}
-
 /// Make the persona at `p_slot` the one this wallet serves, returning its
 /// public identity (`SINGLE_STAKE_ENTRY.md` SV-Q4). Sent when its stake
 /// comes due: a persona's onion comes up at its due, not at its funding.
@@ -350,13 +320,12 @@ impl Message<ActivePersona> for StakeEngine {
     }
 }
 
-/// Test-only: the payment destination of the persona a handle names. In
+/// Test-only: the payment destination of the persona at `p_slot`. In
 /// production the funding's handler reads it
 /// ([`StakeEngine::payment_destination_of`]).
 #[cfg(test)]
 pub(crate) struct PersonaPaymentDestination {
-    /// Proves the slot is held at the generation the message was minted for.
-    pub handle: PersonaHandle,
+    pub p_slot: PSlot,
 }
 
 #[cfg(test)]
@@ -368,18 +337,38 @@ impl Message<PersonaPaymentDestination> for StakeEngine {
         msg: PersonaPaymentDestination,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.validate_handle(&msg.handle)?;
-        Ok(self.payment_destination_of(msg.handle.p_slot))
+        self.held_keys(msg.p_slot)?;
+        Ok(self.payment_destination_of(msg.p_slot))
     }
 }
 
-/// Test-only: [`StakeEngine::plan_bond_post`] behind a [`PersonaHandle`], for
-/// a test that drives the plan without an open stake. In production the
+/// Test-only: tag the persona at `p_slot` bonded, as the funding's handler
+/// does on its record's save, for a test that saved the record outside the
+/// stake engine.
+#[cfg(test)]
+pub(crate) struct NoteBondRecorded {
+    pub p_slot: PSlot,
+}
+
+#[cfg(test)]
+impl Message<NoteBondRecorded> for StakeEngine {
+    type Reply = Result<(), StakeEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: NoteBondRecorded,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.tag_bonded(msg.p_slot)
+    }
+}
+
+/// Test-only: [`StakeEngine::plan_bond_post`] for the persona at `p_slot`,
+/// for a test that drives the plan without an open stake. In production the
 /// funding's handler plans ([`super::open_stake`]).
 #[cfg(test)]
 pub(crate) struct PlanBondPost {
-    pub handle: PersonaHandle,
-    pub ticket: crate::engine::stake_persist::PersistedBondTicket,
+    pub p_slot: PSlot,
     pub admissible_from: Option<ChainCount>,
 }
 
@@ -392,7 +381,7 @@ impl Message<PlanBondPost> for StakeEngine {
         msg: PlanBondPost,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.validate_handle(&msg.handle)?;
-        self.plan_bond_post(msg.handle.p_slot, msg.ticket, msg.admissible_from)
+        self.held_keys(msg.p_slot)?;
+        self.plan_bond_post(msg.p_slot, msg.admissible_from)
     }
 }

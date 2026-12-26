@@ -7,10 +7,11 @@
 //!
 //! An output is **spendable** when a send could use it at the wallet's
 //! synced tip: it is not spent, not unspendable, not under an in-flight
-//! send's lock, and its leaf is in the tree of the
+//! send's lock, its leaf is in the tree of the
 //! reference block a wallet at that tip anchors to
 //! ([`shekyl_curve_tree::in_tree_at_reference`] on
-//! [`shekyl_curve_tree::select_reference_height`]). The predicate is the
+//! [`shekyl_curve_tree::select_reference_height`]), and its block is the
+//! session's reorg depth deep ([`SpendHorizon`]). The tree predicate is the
 //! curve tree's; nothing here restates it as a sum of heights.
 //!
 //! The balance (`shekyl-scanner`'s `BalanceSummary`), the spendable views
@@ -38,25 +39,39 @@ use shekyl_types::{BlockCount, BlockHeight};
 use crate::send_journal_block::InFlightSpendLocks;
 use crate::transfer::{ReceivedOutput, TransferDetails};
 
-/// The reference rule a wallet at one synced tip spends against: the tip,
-/// and the reference block it anchors to. Built once per read and handed to
-/// [`TransferDetails::state`] for every row, so a balance and a build at
-/// the same tip classify by the same reference.
+/// The rule a wallet at one synced tip spends against: the tip, the
+/// reference block it anchors to, and the session's reorg depth. Built once
+/// per read and handed to [`TransferDetails::state`] for every row, so a
+/// balance and a build at the same tip classify by the same rule.
+///
+/// An output is ready when its leaf is in the reference block's tree and
+/// its block is the session's reorg depth deep. The tree alone makes an
+/// output wait until its block is
+/// [`SPENDABLE_AGE`](crate::SPENDABLE_AGE) + 1 +
+/// [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) = 17 blocks deep,
+/// deeper than the default depth
+/// ([`MIN_REORG_DEPTH`](crate::MIN_REORG_DEPTH)), so the depth binds only
+/// for a session that raised it past that: readiness is the larger of the
+/// two. The depth never moves the reference block, which every wallet at a
+/// tip shares; a raised depth only holds the wallet's own outputs back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendHorizon {
     tip: BlockHeight,
     reference: Option<BlockHeight>,
+    reorg_depth: BlockCount,
 }
 
 impl SpendHorizon {
-    /// The horizon of a wallet synced to `tip`. Below
+    /// The horizon of a wallet synced to `tip` whose session follows reorgs
+    /// `reorg_depth` deep (`WalletFile::effective_max_reorg_depth`). Below
     /// [`shekyl_curve_tree::REF_ANCHOR_AGE`] the chain anchors no
     /// reference, and nothing is spendable yet.
     #[must_use]
-    pub fn at_tip(tip: BlockHeight) -> Self {
+    pub fn at_tip(tip: BlockHeight, reorg_depth: BlockCount) -> Self {
         Self {
             tip,
             reference: shekyl_curve_tree::select_reference_height(tip),
+            reorg_depth,
         }
     }
 
@@ -73,23 +88,39 @@ impl SpendHorizon {
         self.reference
     }
 
-    /// Whether an output eligible at `eligible_height` is in the reference
-    /// block's tree. Per row on every balance read, so `#[inline]`, like
+    /// Whether an output received in block `block_height`, eligible at
+    /// `eligible_height`, can be spent at this horizon: its leaf is in the
+    /// reference block's tree and its block is the reorg depth deep. Per
+    /// row on every balance read, so `#[inline]`, like
     /// [`InFlightSpendLocks::contains`].
     #[inline]
     #[must_use]
-    pub fn holds(self, eligible_height: BlockHeight) -> bool {
+    pub fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
         self.reference
             .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r))
+            && self.depth_wait(block_height) == BlockCount::ZERO
     }
 
-    /// Blocks the tip must advance until an output eligible at
-    /// `eligible_height` is in the reference block's tree. Never less for a
-    /// later eligible height.
+    /// Blocks the tip must advance until an output received in block
+    /// `block_height`, eligible at `eligible_height`, is
+    /// [`Self::ready`]: the later of its leaf entering the reference
+    /// block's tree and its block reaching the reorg depth. Never less for
+    /// a later block or eligible height.
     #[inline]
     #[must_use]
-    pub fn wait(self, eligible_height: BlockHeight) -> BlockCount {
+    pub fn wait(self, block_height: BlockHeight, eligible_height: BlockHeight) -> BlockCount {
         shekyl_curve_tree::tip_blocks_until_in_tree(eligible_height, self.tip)
+            .max(self.depth_wait(block_height))
+    }
+
+    /// Blocks the tip must advance until `block_height` has the reorg
+    /// depth's blocks on top of it: `tip − block_height ≥ reorg_depth`, the
+    /// depth the release cadence counts a slash final at.
+    #[inline]
+    fn depth_wait(self, block_height: BlockHeight) -> BlockCount {
+        block_height
+            .saturating_add(self.reorg_depth)
+            .saturating_sub(self.tip)
     }
 }
 
@@ -102,8 +133,9 @@ impl SpendHorizon {
 ///    wallet's keys; no send can ever use it.
 /// 3. **InFlight** — an in-flight send of this wallet carries it (the F14
 ///    lock); its value is that send's outgoing and change.
-/// 4. **Incoming** — received and not yet in the reference block's tree.
-///    [`SpendHorizon::wait`] is how many blocks until it is.
+/// 4. **Incoming** — received and not yet in the reference block's tree,
+///    or not yet the session's reorg depth deep.
+///    [`SpendHorizon::wait`] is how many blocks until it is both.
 /// 5. **Spendable** — a send could use it now.
 ///
 /// There is no user-set hold: FCMP++ hides which outputs a spend uses, and
@@ -156,8 +188,8 @@ impl TransferDetails {
     }
 
     /// This output's state at `horizon`, given the journal's in-flight
-    /// locks: [`Self::standing`] plus the reference rule (see the module
-    /// docs and [`OutputState`] for the precedence).
+    /// locks: [`Self::standing`] plus [`SpendHorizon::ready`] (see the
+    /// module docs and [`OutputState`] for the precedence).
     #[inline]
     #[must_use]
     pub fn state(&self, horizon: SpendHorizon, locks: &InFlightSpendLocks) -> OutputState {
@@ -165,7 +197,7 @@ impl TransferDetails {
             OutputStanding::Spent => OutputState::Spent,
             OutputStanding::Unspendable => OutputState::Unspendable,
             OutputStanding::InFlight => OutputState::InFlight,
-            OutputStanding::OnChain if horizon.holds(self.eligible_height) => {
+            OutputStanding::OnChain if horizon.ready(self.block_height, self.eligible_height) => {
                 OutputState::Spendable
             }
             OutputStanding::OnChain => OutputState::Incoming,

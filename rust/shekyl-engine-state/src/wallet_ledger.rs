@@ -196,7 +196,11 @@ use crate::{
 /// `34` (2026-12-25): the ledger block lists what releases paid to the
 /// wallet's exit keys (`LEDGER_BLOCK_VERSION` 17). A version-33 wallet file
 /// is refused and restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 34;
+///
+/// `35` (2026-12-25): a ledger row keeps no key offset
+/// (`LEDGER_BLOCK_VERSION` 18). A version-34 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 35;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -1202,7 +1206,6 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
             block_height: shekyl_types::BlockHeight::from_raw(block_height),
             key: ED25519_BASEPOINT_POINT,
-            key_offset: Scalar::ONE,
             commitment: shekyl_curve_primitives::Commitment::new(Scalar::ONE, 1_000),
             payment_id: None,
             spent: false,
@@ -2035,7 +2038,10 @@ mod tests {
         assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(25));
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the armed lock excludes the carried input from selection"
@@ -2109,14 +2115,20 @@ mod tests {
         }
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "unspent carried input is excluded from selection"
         );
         assert!(
             !w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "spent input stays unspendable via `spent`, not the lock"
@@ -2347,14 +2359,20 @@ mod tests {
         );
         assert!(
             !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the armed abandoned row's input stays excluded from selection"
         );
         assert!(
             w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+                crate::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    crate::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             "the released row's input is selectable again"

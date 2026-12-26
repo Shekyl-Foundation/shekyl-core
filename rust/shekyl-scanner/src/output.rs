@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use curve25519_dalek::{edwards::EdwardsPoint, Scalar};
+use curve25519_dalek::edwards::EdwardsPoint;
 
 use shekyl_curve_io::*;
 use shekyl_curve_primitives::Commitment;
@@ -75,7 +75,6 @@ impl RelativeId {
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub(crate) struct OutputData {
     pub(crate) key: EdwardsPoint,
-    pub(crate) key_offset: Scalar,
     pub(crate) commitment: Commitment,
 }
 
@@ -91,14 +90,12 @@ impl core::fmt::Debug for OutputData {
 impl OutputData {
     pub(crate) fn write<W: Write>(&self, w: &mut W) -> io::Result<()> {
         w.write_all(&self.key.compress().to_bytes())?;
-        w.write_all(&self.key_offset.to_bytes())?;
         self.commitment.write(w)
     }
 
     pub(crate) fn read<R: Read>(r: &mut R) -> io::Result<OutputData> {
         Ok(OutputData {
             key: read_point(r)?,
-            key_offset: read_scalar(r)?,
             commitment: Commitment::read(r)?,
         })
     }
@@ -237,11 +234,6 @@ impl WalletOutput {
         self.data.key
     }
 
-    /// Scalar offset: `spend_key + key_offset` is the discrete log of the output key.
-    pub fn key_offset(&self) -> Scalar {
-        self.data.key_offset
-    }
-
     /// The Pedersen commitment for this output.
     pub fn commitment(&self) -> &Commitment {
         &self.data.commitment
@@ -269,7 +261,6 @@ impl WalletOutput {
         index_in_transaction: u64,
         index_on_blockchain: u64,
         key: curve25519_dalek::edwards::EdwardsPoint,
-        key_offset: curve25519_dalek::Scalar,
         commitment: shekyl_curve_primitives::Commitment,
     ) -> Self {
         WalletOutput {
@@ -280,11 +271,7 @@ impl WalletOutput {
             relative_id: RelativeId {
                 index_on_blockchain,
             },
-            data: OutputData {
-                key,
-                key_offset,
-                commitment,
-            },
+            data: OutputData { key, commitment },
             metadata: Metadata {
                 additional_timelock: Timelock::None,
                 payment_id: None,

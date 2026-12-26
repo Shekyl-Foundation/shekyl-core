@@ -49,7 +49,6 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(seed),
         block_height: shekyl_types::BlockHeight::from_raw(height),
         key,
-        key_offset: Scalar::ZERO,
         commitment: Commitment::new(Scalar::ONE, 1_000 + seed),
         payment_id: None,
         spent: (seed & 0x7) == 0,
@@ -83,7 +82,10 @@ fn hot_path_bench_balance_compute(
     let journal = shekyl_engine_state::SendJournalBlock::empty();
     let summary = black_box(BalanceSummary::compute_all_served(
         &transfers,
-        shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(h)),
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(h),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
         black_box(&journal),
     ));
     // Return the fixture: its zeroize-on-drop teardown must be charged to the

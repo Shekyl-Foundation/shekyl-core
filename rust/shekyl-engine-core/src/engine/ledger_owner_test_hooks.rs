@@ -65,6 +65,29 @@ impl LedgerHandle {
         }
     }
 
+    /// Hold the owner in one step until the returned hold is released, so a
+    /// test can order what waits behind it. Returns once the owner is in the
+    /// step.
+    pub(crate) async fn hold_for_test(&self) -> LedgerHold {
+        let (busy, held) = std::sync::mpsc::sync_channel::<()>(0);
+        let (release, released) = std::sync::mpsc::sync_channel::<()>(0);
+        let owner = self.clone();
+        let holder = tokio::spawn(async move {
+            // The test's release (or its drop) ends the step either way.
+            let _answered = owner
+                .ask(WithState(move |_: &mut LedgerState| {
+                    busy.send(()).expect("the test waits for the owner");
+                    let _released = released.recv();
+                }))
+                .await;
+        });
+        tokio::task::spawn_blocking(move || held.recv())
+            .await
+            .expect("the wait runs")
+            .expect("the owner took the step");
+        LedgerHold { release, holder }
+    }
+
     /// [`Self::with_state`] over the wallet ledger alone.
     pub(crate) fn with_wallet_ledger<T, F>(&self, look: F) -> T
     where
@@ -135,6 +158,28 @@ pub(crate) struct StateCopy {
     pub(crate) send_end: shekyl_engine_state::SendEndRule,
     /// The slots bond-watch adopted this session.
     pub(crate) slots_adopted_this_session: BTreeSet<u32>,
+}
+
+/// The ledger owner held in one step ([`LedgerHandle::hold_for_test`]).
+#[cfg(any(test, feature = "test-helpers"))]
+#[allow(dead_code, reason = "each test target uses a subset")]
+pub(crate) struct LedgerHold {
+    release: std::sync::mpsc::SyncSender<()>,
+    holder: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(any(test, feature = "test-helpers"))]
+#[allow(dead_code, reason = "each test target uses a subset")]
+impl LedgerHold {
+    /// Let the owner go, and wait until it has left the step.
+    pub(crate) async fn release(self) {
+        let Self { release, holder } = self;
+        tokio::task::spawn_blocking(move || release.send(()))
+            .await
+            .expect("the release runs")
+            .expect("the owner is in the step");
+        holder.await.expect("the holder ran");
+    }
 }
 
 /// [`LedgerHandle::with_state`]'s message.

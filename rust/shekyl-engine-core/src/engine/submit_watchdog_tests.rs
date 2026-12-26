@@ -29,7 +29,6 @@ fn transfer_at(seed: u8) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
         block_height: shekyl_types::BlockHeight::from_raw(100),
         key: ED25519_BASEPOINT_POINT,
-        key_offset: Scalar::ONE,
         commitment: shekyl_curve_primitives::Commitment::new(Scalar::ONE, 1_000),
         payment_id: None,
         spent: false,
@@ -240,9 +239,10 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
         let locked = locks.contains(td.global_output_index);
         assert_eq!(
             td.is_spendable(
-                shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                    u64::MAX
-                )),
+                shekyl_engine_state::SpendHorizon::at_tip(
+                    shekyl_types::BlockHeight::from_raw(u64::MAX),
+                    shekyl_engine_state::MIN_REORG_DEPTH
+                ),
                 &locks
             ),
             !locked,

@@ -3020,6 +3020,7 @@ async fn e2e_refresh_scans_coinbase_balance() {
             unlocked = ledger
                 .balance_at(shekyl_engine_state::SpendHorizon::at_tip(
                     shekyl_types::BlockHeight::from_raw(total_height),
+                    shekyl_engine_state::MIN_REORG_DEPTH,
                 ))
                 .spendable;
         }
@@ -3107,7 +3108,9 @@ async fn e2e_fcmp_spend_accepted_by_daemon() {
         unlocked = {
             let g = arc.read().await;
             let ledger = g.ledger_copy();
-            ledger.balance().spendable
+            ledger
+                .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+                .spendable
         };
         if unlocked > AtomicUnits::ZERO {
             break;
@@ -3268,7 +3271,9 @@ async fn e2e_fcmp_spend_reorg_restores_pool_and_fee() {
         unlocked = {
             let g = arc.read().await;
             let ledger = g.ledger_copy();
-            ledger.balance().spendable
+            ledger
+                .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+                .spendable
         };
         if unlocked > AtomicUnits::ZERO {
             break;
@@ -3524,7 +3529,9 @@ async fn spend_over_the_tree(
     let unlocked = {
         let g = arc.read().await;
         let ledger = g.ledger_copy();
-        ledger.balance().spendable
+        ledger
+            .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+            .spendable
     };
     assert!(
         unlocked > AtomicUnits::ZERO,
@@ -4708,7 +4715,9 @@ async fn spendable_balance(
     use shekyl_scanner::WalletLedgerExt;
     let g = arc.read().await;
     let ledger = g.ledger_copy();
-    ledger.balance().spendable
+    ledger
+        .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+        .spendable
 }
 
 // ---------------------------------------------------------------------------
@@ -5670,11 +5679,10 @@ async fn plan_persona_stake(
     // send-journal row (the forged chain's) is never judged unfunded.
     if let Some(prepared) = composed {
         let funding_tx = forged_funding_tx(&arc, &state, slot).await;
-        let (stake, ticket, client, funded_through, store) = {
+        let (stake, client, funded_through, store) = {
             let g = arc.read().await;
             let stake = g.stake_handle().expect("staker wallet has a stake engine");
-            let ticket = g
-                .persist_bond_record(slot)
+            g.persist_bond_record(slot)
                 .await
                 .expect("persist bond record");
             let tip = g
@@ -5682,12 +5690,17 @@ async fn plan_persona_stake(
                 .await
                 .expect("the owner runs")
                 .expect("the wallet has scanned");
-            (stake, ticket, g.daemon().clone(), tip, g.pending_store())
+            (stake, g.daemon().clone(), tip, g.pending_store())
         };
-        let handle = stake.mint_handle(slot).await.expect("mint handle");
+        // The funding's handler tags the persona bonded on the record's
+        // save; this test saved it outside the stake engine.
+        stake
+            .note_bond_recorded_for_test(slot)
+            .await
+            .expect("tag the persona bonded");
         let persona = stake.persona_canonical_id(slot).await.expect("persona id");
         let delay = stake
-            .plan_bond_post(handle, ticket, prepared.admissible_from)
+            .plan_bond_post(slot, prepared.admissible_from)
             .await
             .expect("draw the composed stake's delay");
         let planned_at = super::pscan::block_source::daemon_claimed_tip(&client)

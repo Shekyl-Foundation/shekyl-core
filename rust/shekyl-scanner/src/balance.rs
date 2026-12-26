@@ -36,7 +36,7 @@
 use std::collections::BTreeSet;
 
 use shekyl_engine_state::{OutputState, SendJournalBlock, SpendHorizon};
-use shekyl_types::{BlockCount, BlockHeight};
+use shekyl_types::BlockCount;
 use shekyl_units::AtomicUnits;
 
 use crate::transfer::TransferDetails;
@@ -131,10 +131,11 @@ impl BalanceSummary {
             AtomicUnits::ZERO,
             AtomicUnits::ZERO,
         );
-        // The wait grows with the eligible height, so the soonest incoming
-        // output's wait is the wait at the least eligible height: taken
-        // once, after the walk.
-        let mut first_incoming: Option<BlockHeight> = None;
+        // The soonest incoming output's wait. An output waits on the later
+        // of its leaf entering the tree and its block reaching the reorg
+        // depth, so the least wait is taken per output: an incoming row is
+        // a recent one, and few rows are.
+        let mut soonest: Option<BlockCount> = None;
         for td in transfers {
             let amount = td.amount();
             match td.state(horizon, &locks) {
@@ -142,9 +143,8 @@ impl BalanceSummary {
                 OutputState::Unspendable => unspendable = accumulate(unspendable, amount),
                 OutputState::Incoming => {
                     incoming = accumulate(incoming, amount);
-                    first_incoming = Some(
-                        first_incoming.map_or(td.eligible_height, |h| h.min(td.eligible_height)),
-                    );
+                    let wait = horizon.wait(td.block_height, td.eligible_height);
+                    soonest = Some(soonest.map_or(wait, |w| w.min(wait)));
                 }
                 OutputState::Spendable if served(horizon, td) => {
                     spendable = accumulate(spendable, amount);
@@ -156,7 +156,7 @@ impl BalanceSummary {
             spendable,
             syncing,
             incoming,
-            incoming_wait: first_incoming.map(|h| horizon.wait(h)),
+            incoming_wait: soonest,
             outgoing: AtomicUnits::ZERO,
             unspendable,
         };

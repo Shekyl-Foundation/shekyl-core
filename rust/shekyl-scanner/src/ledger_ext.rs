@@ -35,7 +35,7 @@ use shekyl_engine_state::{
     transfer::eligible_height, ChainPlace, GroupCoin, GroupLedgerBlock, GroupOutput, LedgerBlock,
     LedgerIndexes, ReceiveAttribution, RefusedGroupOutput, TransferDetails,
 };
-use shekyl_types::{BlockHash, BlockHeight};
+use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 
 use crate::{
     balance::BalanceSummary, multisig_scan::GroupScanned, output::WalletOutput, scan::Timelocked,
@@ -66,7 +66,6 @@ impl TransferDetailsExt for TransferDetails {
             ),
             block_height,
             key: output.key(),
-            key_offset: output.key_offset(),
             commitment: output.commitment().clone(),
             payment_id: output.payment_id(),
             spent: false,
@@ -243,16 +242,19 @@ impl GroupLedgerBlockExt for GroupLedgerBlock {
 /// that genuinely needs a transfer-slice balance calls
 /// [`BalanceSummary::compute`] and passes the send journal explicitly.
 pub trait WalletLedgerExt {
-    /// The balance at the wallet's synced tip, every spendable output
-    /// counted as served; for a wallet that has scanned nothing,
-    /// [`BalanceSummary::unscanned`].
-    fn balance(&self) -> BalanceSummary;
+    /// The balance at the wallet's synced tip under the session's reorg
+    /// depth (`reorg_depth`, see [`shekyl_engine_state::SpendHorizon`]),
+    /// every spendable output counted as served; for a wallet that has
+    /// scanned nothing, [`BalanceSummary::unscanned`].
+    fn balance(&self, reorg_depth: BlockCount) -> BalanceSummary;
 
-    /// The balance at the wallet's synced tip, a spendable output the
-    /// wallet's curve tree cannot serve yet at that tip's horizon (`served`
-    /// is false) counted as [`BalanceSummary::syncing`].
+    /// The balance at the wallet's synced tip under the session's reorg
+    /// depth, a spendable output the wallet's curve tree cannot serve yet
+    /// at that tip's horizon (`served` is false) counted as
+    /// [`BalanceSummary::syncing`].
     fn balance_served(
         &self,
+        reorg_depth: BlockCount,
         served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
     ) -> BalanceSummary;
 
@@ -261,18 +263,19 @@ pub trait WalletLedgerExt {
 }
 
 impl WalletLedgerExt for shekyl_engine_state::WalletLedger {
-    fn balance(&self) -> BalanceSummary {
-        self.balance_served(|_, _| true)
+    fn balance(&self, reorg_depth: BlockCount) -> BalanceSummary {
+        self.balance_served(reorg_depth, |_, _| true)
     }
 
     fn balance_served(
         &self,
+        reorg_depth: BlockCount,
         served: impl Fn(shekyl_engine_state::SpendHorizon, &TransferDetails) -> bool,
     ) -> BalanceSummary {
         match self.ledger.height() {
             Some(tip) => BalanceSummary::compute(
                 self.ledger.transfers(),
-                shekyl_engine_state::SpendHorizon::at_tip(tip),
+                shekyl_engine_state::SpendHorizon::at_tip(tip, reorg_depth),
                 &self.send_journal,
                 served,
             ),
@@ -301,7 +304,6 @@ mod x5_eligible_height_tests {
             0,
             1,
             key,
-            Scalar::ZERO,
             Commitment::new(Scalar::ONE, 1_000),
         )
     }

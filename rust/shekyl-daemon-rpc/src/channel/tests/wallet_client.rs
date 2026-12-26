@@ -1,4 +1,4 @@
-use super::{client, code, CeilingWord, Duration, Served, StaticKeypair, Value, HOST};
+use super::{client, code, CeilingWord, Duration, Instant, Served, StaticKeypair, Value, HOST};
 
 /// Drive the actual wallet connection against a responding daemon. The key
 /// and bundle come from disk, as they do at the wallet's first remote use.
@@ -494,6 +494,60 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
         Some(shekyl_rpc_grants::Preset::Admin.grants())
     );
     open_comes_to(1, Duration::from_secs(1)).await;
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// **A reply past its bound drops the session that carried it** (rule 44).
+/// A call read under a bound shorter than the node's reply is refused as a
+/// daemon breaking the protocol. That session may still owe the rest of
+/// the body, so the pool drops it rather than park it: every place comes
+/// free, and the next call is answered on a session of its own. Red edit:
+/// in `Pool::post_within`, give an over-bound session back
+/// (`self.give_back(lent)`), and its place stays held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_past_its_bound_drops_its_session() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let transport = shekyl_rpc_transport::DaemonTransport::Channel(wallet.clone());
+
+    let refused = transport
+        .post_bounded(version.to_vec(), ReplyBound::bytes(8))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&refused, RpcError::InvalidNode(why) if why.contains("longer than")),
+        "the subject: the reply passed its bound: {refused:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wallet.pool().free_places() < shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        assert!(
+            Instant::now() < deadline,
+            "the over-bound session still holds its place"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let reply = transport.post(version.to_vec()).await.unwrap();
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready"),
+        "the next call is answered"
+    );
 
     served.stop.send_replace(true);
     served.serving.await.unwrap().unwrap();

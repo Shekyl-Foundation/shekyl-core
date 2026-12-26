@@ -34,7 +34,6 @@ use super::super::refresh::LedgerSnapshot;
 use super::super::scan_floor::{anchor_ledger_block, AnchorBlock};
 use super::super::spend_readiness::SpendReadiness;
 use super::super::stake_engine::PSlot;
-use super::super::stake_persist::PersistedBondTicket;
 use super::{
     Answer, BalanceRead, LedgerActor, LedgerHandle, LedgerStopped, MergeSeal, StakingFacts,
     TransferRecords,
@@ -85,7 +84,10 @@ impl Message<Balance> for LedgerActor {
     type Reply = Answer<BalanceSummary>;
 
     async fn handle(&mut self, _: Balance, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
-        Ok(self.state.ledger.balance())
+        Ok(self
+            .state
+            .ledger
+            .balance(self.state.send_end.max_reorg_depth))
     }
 }
 
@@ -201,7 +203,10 @@ impl Message<ReadBalance> for LedgerActor {
                 .is_some_and(|readiness| readiness.serves(horizon, td))
         };
         Ok(BalanceRead {
-            summary: self.state.ledger.balance_served(served),
+            summary: self
+                .state
+                .ledger
+                .balance_served(self.state.send_end.max_reorg_depth, served),
             staking: self.staking_facts(),
             restore_from_height: self.state.ledger.sync_state.restore_from_height,
         })
@@ -228,7 +233,46 @@ impl Message<InboundProofOutputs> for LedgerActor {
     }
 }
 
-/// [`super::LedgerHandle::open_tx_key`].
+/// A send this wallet dispatched, as its send journal holds it: the subject
+/// of the key owner's transaction-key operation
+/// ([`KeyEngineHandle::generate_outbound_proof`](super::super::key_actor::KeyEngineHandle::generate_outbound_proof)).
+///
+/// Only the ledger owner's answer to [`super::LedgerHandle::send_row`] makes
+/// one, so that operation is never asked about a transaction the journal
+/// does not hold. It names the row; it holds none of the row's state, and
+/// whoever reads the send again asks the ledger owner.
+#[derive(Debug)]
+pub(crate) struct SendRow {
+    txid: TxHash,
+}
+
+impl SendRow {
+    /// The transaction the row records.
+    pub(crate) fn txid(&self) -> TxHash {
+        self.txid
+    }
+}
+
+/// [`super::LedgerHandle::send_row`].
+pub(crate) struct SendRowOf {
+    txid: TxHash,
+}
+
+impl Message<SendRowOf> for LedgerActor {
+    type Reply = Answer<Option<SendRow>>;
+
+    async fn handle(&mut self, msg: SendRowOf, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        Ok(self
+            .state
+            .ledger
+            .send_journal
+            .rows
+            .contains_key(msg.txid.as_bytes())
+            .then_some(SendRow { txid: msg.txid }))
+    }
+}
+
+/// [`super::LedgerHandle::stored_tx_key`].
 pub(crate) struct OpenTxKey {
     txid: TxHash,
 }
@@ -258,7 +302,10 @@ impl Message<ReserveCandidates> for LedgerActor {
         _: ReserveCandidates,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(reserve_candidates_of(&self.state.ledger))
+        Ok(reserve_candidates_of(
+            &self.state.ledger,
+            self.state.send_end.max_reorg_depth,
+        ))
     }
 }
 
@@ -297,7 +344,7 @@ pub(crate) struct RecordBond {
 }
 
 impl Message<RecordBond> for LedgerActor {
-    type Reply = Answer<Result<PersistedBondTicket, PersistenceError>>;
+    type Reply = Answer<Result<(), PersistenceError>>;
 
     async fn handle(&mut self, msg: RecordBond, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(super::super::stake_persist::record_bond_in(
@@ -579,7 +626,7 @@ impl LedgerHandle {
     pub(crate) async fn record_bond(
         &self,
         slot: PSlot,
-    ) -> Result<Result<PersistedBondTicket, PersistenceError>, LedgerStopped> {
+    ) -> Result<Result<(), PersistenceError>, LedgerStopped> {
         self.ask(RecordBond { slot }).await
     }
 
@@ -656,11 +703,26 @@ impl LedgerHandle {
         self.ask(InboundProofOutputs { txid }).await
     }
 
-    /// The retained secret key of `txid`, opened, or `None` when this wallet
-    /// did not send it. The key is wiped on drop and moves without copying
-    /// its seed ([`TxKey`]).
-    pub(crate) async fn open_tx_key(&self, txid: TxHash) -> Result<Option<TxKey>, LedgerStopped> {
-        self.ask(OpenTxKey { txid }).await
+    /// The send journal's row for `txid`, or `None` when this wallet did not
+    /// send it.
+    pub(crate) async fn send_row(&self, txid: TxHash) -> Result<Option<SendRow>, LedgerStopped> {
+        self.ask(SendRowOf { txid }).await
+    }
+
+    /// The stored secret key of `row`'s transaction, opened, or `None` when
+    /// the ledger no longer holds it (its retention ended). The key is wiped
+    /// on drop and moves without copying its seed ([`TxKey`]).
+    ///
+    /// The one read of a stored transaction key, and its one caller is the
+    /// key owner's transaction-key operation
+    /// ([`KeyEngineHandle::generate_outbound_proof`](super::super::key_actor::KeyEngineHandle::generate_outbound_proof)),
+    /// which takes the row. The crypto lane's derivation round removes the
+    /// stored key, and this read with it.
+    pub(crate) async fn stored_tx_key(
+        &self,
+        row: &SendRow,
+    ) -> Result<Option<TxKey>, LedgerStopped> {
+        self.ask(OpenTxKey { txid: row.txid() }).await
     }
 
     /// The outputs a reserve proof may select from.
