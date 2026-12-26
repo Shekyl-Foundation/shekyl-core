@@ -404,3 +404,57 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
         });
     assert!(super::exit_slots_holding_of(&unscanned).is_empty());
 }
+
+/// A build counts an output ready only once its block is finality-deep
+/// under the default reorg depth: [`SPENDABLE_AGE`] blocks to enter the tree
+/// and [`shekyl_curve_tree::REF_ANCHOR_AGE`] more to reach the reference
+/// block, together deeper than
+/// [`MIN_REORG_DEPTH`](shekyl_engine_state::MIN_REORG_DEPTH). A stake's
+/// funding is built on this selection (`StakeServices::build_funding`
+/// through the pending-tx engine), so every input it spends sits below the
+/// funding's `funded_through`, the wallet's tip when it was ordered, by at
+/// least that much: no reorg the wallet allows by default undoes one.
+/// Red edit: anchor `SpendHorizon::at_tip`'s reference at the tip.
+#[test]
+fn a_build_counts_only_finality_deep_outputs() {
+    let deepest: u8 = 30;
+    let transfers = (0..=deepest)
+        .map(|depth| {
+            let block = BlockHeight::from_raw(TIP - u64::from(depth));
+            let mut td = output(depth + 1);
+            td.block_height = block;
+            td.eligible_height = block + SPENDABLE_AGE;
+            td
+        })
+        .collect();
+    let wallet = wallet_of(transfers);
+    let ready: Vec<u64> = super::spend_facts_of(
+        &wallet,
+        shekyl_engine_state::KeySet::Principal,
+        horizon(),
+        &TreeSpendGate::Unenforced,
+    )
+    .iter()
+    .filter(|fact| matches!(fact.class, super::SpendClass::Ready))
+    .map(|fact| fact.gindex.to_raw() - 1)
+    .collect();
+    let shallowest = ready
+        .iter()
+        .min()
+        .copied()
+        .expect("the deep outputs are ready");
+    assert_eq!(
+        shallowest,
+        SPENDABLE_AGE.to_raw() + shekyl_curve_tree::REF_ANCHOR_AGE.to_raw(),
+        "the shallowest ready output has just entered the reference block's tree"
+    );
+    assert!(
+        shallowest >= shekyl_engine_state::MIN_REORG_DEPTH.to_raw(),
+        "a ready output at depth {shallowest} is shallower than the reorg depth"
+    );
+    assert_eq!(
+        ready.len(),
+        usize::from(deepest) + 1 - usize::try_from(shallowest).expect("a small depth"),
+        "every output at least that deep is ready"
+    );
+}
