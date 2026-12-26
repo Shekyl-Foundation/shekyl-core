@@ -1,0 +1,6 @@
+- **The staking service's keystore blocks are ruled** (`STAKING_SERVICE.md` STS-Q18, Rick, 2026-12-26).
+  - Each half stores the seeds its keys are made from, not the keys: three seeds for the serving half and eight for the custody half, each listed by name.
+  - Beside them it stores the public half of every key it rebuilds. At start it refuses a persona whose rebuilt keys differ from those, and only that persona.
+  - Each block is sealed in `shekyl-crypto-pq` with XChaCha20-Poly1305, its header bound as associated data. A block's slot is read from that header, never from its file name.
+  - The serving half's body-store key is a third kind of block.
+  - The wrapping key is never a command-line argument, an environment variable, or a file outside its store.
