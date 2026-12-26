@@ -156,6 +156,9 @@ fn a_well_formed_candidate_passes_and_covers_only_the_landed_rows() {
                 CenRow::J14,
                 CenRow::J15,
                 CenRow::J16,
+                // REO-D3: the release pays its registered outputs,
+                // vacuous likewise.
+                CenRow::J38,
                 CenRow::J18,
                 // Slice 6 row 6: the bond post's funding half, vacuous on
                 // the coinbase likewise.
@@ -325,7 +328,7 @@ fn tx_entry_points_record_the_landed_rows() {
     // here too (it derives its own context, so it evaluated them), and the
     // view-bound rows landed so far — I7 (`NonCoinbase`), I10–I13 (the
     // regular-spend reference rows), J4–J6 (the bond state behind a
-    // serve-credit vin, of which a coinbase has none), J13–J16 and J18
+    // serve-credit vin, of which a coinbase has none), J13–J16, J38 and J18
     // (the bond post against its record and the join's admission, of
     // which a coinbase has none), J27 (the post's funding half's reads,
     // likewise), J21, J23 and J25 (the emission's reference context,
@@ -359,6 +362,7 @@ fn tx_entry_points_record_the_landed_rows() {
                 CenRow::J14,
                 CenRow::J15,
                 CenRow::J16,
+                CenRow::J38,
                 CenRow::J18,
                 CenRow::J27,
                 CenRow::J21,

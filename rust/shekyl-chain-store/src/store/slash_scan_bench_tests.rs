@@ -865,9 +865,13 @@ impl SlashedChain {
 /// `c2b995df36c0049dae8500de0d432dc357d57519db232200b9f1e0d05617e804`
 /// (25 216 bytes, 56 rows, until `OKC-Q2`, 2026-12-24, whose transaction
 /// seed moved regtest's genesis and network id, and with them the shard
-/// fill forged on it).
+/// fill forged on it);
+/// `2de0ef93b1f86f8e12143ae3195e9f19cbb62100036fc500a4d82b070d1f9d23`
+/// (25 216 bytes, 56 rows, until `REGISTERED_EXIT_OUTPUTS.md` REO-D2,
+/// 2026-12-26, which adds the 32-byte registered exit-outputs hash to each
+/// of the four bond records).
 const SLASHED_SNAPSHOT_BODY_KECCAK: &str =
-    "2de0ef93b1f86f8e12143ae3195e9f19cbb62100036fc500a4d82b070d1f9d23";
+    "6632705638ba5d65559d397fea5433963e1a85a33af2c683d3f4e1d59542a6c3";
 
 /// Each family's byte range inside a body, walked by the record framing
 /// alone (`n_rows u64`, then `len u32 ‖ row` each) — the test's own

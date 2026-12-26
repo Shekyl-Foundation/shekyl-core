@@ -215,7 +215,7 @@ fn alpha13_tip_prices_the_separate_backing_comparison() {
         legs.map(|tx| (tx.weight, tx.fee)),
         [
             (13_619, 1_263_898_000), // Funding send
-            (24_923, 2_312_955_000), // Market post
+            (24_955, 2_315_924_000), // Market post, with REO-D1's 32-byte hash
             (36_238, 3_363_032_000), // Whole mint
             (41_289, 3_831_785_000), // Release after one claim
             (20_387, 1_891_996_000), // Two-input drain

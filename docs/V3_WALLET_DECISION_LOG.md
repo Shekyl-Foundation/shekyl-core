@@ -8009,3 +8009,27 @@ bond into the exit derivations and the registered hash, so two bonds under one
 slot pay different outputs; and it answers gate 6's finding that a new
 pseudonym on the same holdings re-links (T-A1,
 `design/ARCHIVAL_FIREWALL_GATE6.md`).
+
+## 2026-12-26 — A JoinMarket registers its release's outputs, and the release pays them
+
+**Decision** (Rick, 2026-12-26). Build the registered exit outputs as ruled in
+`design/REGISTERED_EXIT_OUTPUTS.md` (REO-D1 to REO-D7, REO-Q1 to REO-Q3), as one
+change. A JoinMarket carries a 32-byte hash of the two outputs its persona's
+release will pay, after the endpoint. The bond record keeps it, at store schema
+38. CEN-J38 refuses a Release whose outputs do not hash to it. The wallet's half
+has one owner per item, written into REO-D4: the KeyActor derives the exit keys,
+the release's transaction seed and the hash, and the StakeEngine owns their
+public halves with the persona.
+
+**What moves.** Every pinned JoinMarket grows by 32 bytes, and every pinned
+value that holds one moves with it: the gate-4 lifecycle fixture's join, the
+store digests over bond records, the fee quotes of a market post, the in-tree
+chains and corpora, and Chain L and Chain M, forged again once from the change.
+
+**Why.** A staking service holds a persona's keys, `bond_spend_sk` included, so
+it can sign the release. Without the registered hash the release may pay any
+two outputs, and whoever holds the service's keys can take the bond. With it,
+the release pays the wallet's exit keys and no one else.
+
+**Reopen** only if the hash cannot be built ahead: a release whose outputs
+depend on something the wallet does not know at the join.
