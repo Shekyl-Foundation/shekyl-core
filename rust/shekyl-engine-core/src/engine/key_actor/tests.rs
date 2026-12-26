@@ -574,8 +574,9 @@ async fn one_transaction_s_scan_on_this_machine() {
 /// scan has taken a step, a message signing is asked; when it is
 /// answered, the owner has taken at most one more step, and the block is
 /// not done. Red edit: in `KeyEngineHandle::scan_block`, ask every
-/// transaction at once (`futures::future::join_all`) rather than one after
-/// another, and the signing waits behind the block's queued steps.
+/// transaction at once (a task per step, all spawned before the first is
+/// answered) rather than one after another, and the signing waits behind
+/// the block's queued steps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_signing_asked_while_a_maximum_block_is_scanned_waits_one_transaction() {
     let (_, txs) = the_most_outputs_a_block_holds();
