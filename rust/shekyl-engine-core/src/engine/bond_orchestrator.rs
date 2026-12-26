@@ -745,3 +745,9 @@ mod tests;
 #[cfg(test)]
 #[path = "bond_orchestrator_due_tests.rs"]
 mod due_tests;
+
+/// A rescan's replay of kept bond sightings. Split out when
+/// `bond_orchestrator_tests.rs` crossed 1000 lines.
+#[cfg(test)]
+#[path = "bond_sighting_replay_tests.rs"]
+mod sighting_replay_tests;
