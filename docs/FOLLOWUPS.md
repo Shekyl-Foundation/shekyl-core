@@ -503,6 +503,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `STS-Q` — [`STAKING_SERVICE.md`](design/STAKING_SERVICE.md)
   - Target: pre-genesis (due: before the alpha.14 cut)
 
+- **Wallet RPC and CLI history name a returned stake** (Rick, 2026-12-25). The history row carries the send's key set, and a send signed by a stake's exit keys reads as `STAKE_RETURNED`: one row of what arrived, with the fee beside it, the word the graphical wallet shows. When core has it, the graphical wallet drops its own copy of the history projection (`shekyl-gui-wallet` `src-tauri/src/transfer_history.rs`) and uses core's, so the console and the graphical wallet cannot disagree.
+  - Owner: `STS-Q` — [`STAKING_SERVICE.md`](design/STAKING_SERVICE.md) §8, slice 7
+  - Target: pre-genesis
+
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
   - Target: pre-genesis
 

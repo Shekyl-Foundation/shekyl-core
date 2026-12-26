@@ -73,7 +73,7 @@ condition that its core returns every wake as a command.
 | The socket table | `shekyl-transport-layer/src/admission.rs:462` | Accept tasks, dial paths, the session layer, RPC ban verbs, ban expiry | "The socket table" |
 | The link budget | `shekyl-capped-stream/src/gate.rs`, a process-wide `LazyLock` | Every reader and writer task; the network's start; the RPC's `option set` | "One node's budget" |
 | The ingest's postings, fault and admission bound | `shekyl-chain-ingest/src/follower/mod.rs:308`, `service.rs:625`, `:837` | The follower, the sink thread, the door, any service task that faults | "The service owns the map" (postings only) |
-| The RPC channel's session index | `shekyl-daemon-rpc/src/channel/sessions.rs:39` | Connection tasks on drop; enrollment | none |
+| The RPC channel's session index | `shekyl-rpc-channel-server/src/sessions.rs:38` | Connection tasks on drop; enrollment | none |
 | The node's slots (facts, pool, door) | `shekyl-node/src/lib.rs:258-261` | RPC handlers clone out; the node's stop clears | The comment: the guard covers only the swap |
 
 The miner's job board, its found-block mailbox and the drain gate are
@@ -84,7 +84,7 @@ monitors of the hasher's kind, each with one documented job
 
 - **OW-F1. A store read and an enrollment write run under shared locks.**
   - `Admission::bound` reads the store under its lock on a cache miss (`shekyl-chain-ingest/src/window.rs:171-185`). Several tasks reach it through `Door::reserve`.
-  - Enrollment store get, put and remove run under the RPC channel's session index (`shekyl-daemon-rpc/src/channel/mod.rs:313`). A closing connection's `Session::drop` waits behind them (`sessions.rs:141`).
+  - Enrollment store get, put and remove run under the RPC channel's session index (`shekyl-daemon-rpc/src/channel/mod.rs:316`). A closing connection's `Session::drop` waits behind them (`shekyl-rpc-channel-server/src/sessions.rs:139`).
 - **OW-F2. The connector commits to redb inside an async handler** on the node runtime (`shekyl-chain-ingest/src/connector.rs:697`). The pool owner's own thread (`RV-3`) is the shape that avoids this.
 - **OW-F3. Eight of the node's inboxes are unbounded channels, and only some of what fills them has a bound** (§2.1). The eight: the pool's two, and those of the connector, the sync owner, the relay owner, the timing engine, the Tor supervisor and the node's Tor layer. Path B rules "bounded mailboxes with backpressure, sized per-actor". Two upstream bounds exist. The pool states its charge at its outside door; the session permit is stated in the session layer, not at the inboxes it holds:
   - **The session permit.** A session hands owners one message, and reads its next frame only when the owner drops that message's permit (`SESSION_QUEUE_DEPTH = 1`, `shekyl-p2p-session/src/layer.rs:43`; `Taken` at `owners.rs:38`). Every peer message to the sync owner carries one: claims and sync messages (`shekyl-chain-sync-runtime/src/port.rs:81`, `:96`). So do the relay owner's refill answers (`shekyl-relay/src/owner/port.rs:293`). A transaction batch keeps its permit until the pool has answered every blob in it (`shekyl-relay/src/owner/port.rs:220-275`). A complement request is answered on the session's own task while its permit is held (`shekyl-relay/src/owner/port.rs:277-291`): it asks the pool owner what it shows, a read on the pool's node inbox (`shekyl-node/src/pool_door.rs:89-90`, `shekyl-mempool/src/owner/doors.rs:368-370`), and waits for the answer, so one session has at most one such read in the pool's inbox.
