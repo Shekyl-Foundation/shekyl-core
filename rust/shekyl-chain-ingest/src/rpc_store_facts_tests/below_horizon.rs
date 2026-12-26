@@ -97,6 +97,7 @@ fn block_at(
         &BlockListQuery {
             height: vec![Height(height.to_raw())],
             prune,
+            section: false,
         },
         true,
     )

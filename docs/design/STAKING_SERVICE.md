@@ -1,16 +1,17 @@
 # Staking service: persona keys in their own service
 
 **Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23,
-2026-12-24 and 2026-12-25 recorded). A public design round. Fourteen of its sixteen
+2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Fifteen of its seventeen
 questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
 name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
-build order, is proposed and not ruled. Slice 1 of §8 is built: the
-derivations and the hash, in `shekyl-crypto-pq`. Nothing calls them yet,
-and nothing else is built.
+build order, is proposed and not ruled. Of §8, slices 1 and 3 are built
+(the derivations and the hash in `shekyl-crypto-pq`; the channel server
+and its HTTP loop), and of slice 4 the onion-key test. Nothing else is
+built.
 
 **Ground:** every code anchor below was verified at `dev` `69a77dece2`,
-except in STS-F18 and STS-F21, which state their own. Where a brief and
+except in STS-F18, STS-F21 and STS-F28, which state their own. Where a brief and
 the code disagree, the code wins, and §6 lists each place.
 
 **Identifier families:** `STS-F1…STS-Fn` (findings) and `STS-Q1…STS-Qn`
@@ -46,7 +47,7 @@ unattended open wallet. Three things follow.
    (`rust/shekyl-engine-file/src/lock.rs:250`). A graphical wallet cannot
    open the wallet the staking server has open.
 
-## 2. Findings — STS-F1 to STS-F27
+## 2. Findings — STS-F1 to STS-F28
 
 STS-F15 and STS-F16 are measurements, dated in their own lines, and
 STS-F25 is read from the platforms' own documentation. Every other
@@ -153,7 +154,12 @@ finding was read at the ground. Paths under `engine/` are in
   bundles at open, while the seed is in scope
   (`engine/lifecycle/assemble.rs:540`). Under §3 the service holds the whole
   bundle, `bond_spend_sk` included, and keeps it at rest, which the
-  contract above forbids today. STS-Q7 rules how it is kept.
+  contract above forbids today. STS-Q7 rules how it is kept. Under
+  STS-Q17 the bundle is two secret types in `shekyl-crypto-pq` (rule 36),
+  one for each half: the serving half's holds the onion keypair and the
+  receipt key; the custody half's holds every other key, with the two
+  public halves the bond post needs: the receipt key's public half, which `bond_post_keys` carries, and the onion's, from which the bond post's endpoint is written (`engine/stake_engine/bond.rs:111`). Each half keeps its own at rest, in its own
+  keystore, and neither holds the other's secrets.
 - **STS-F10 — the returned bond is a persona coin.** The release's two
   outputs go to the persona's own keys (STS-F3), and are spendable with
   the persona's spend key like any persona coin (STS-F2). The bond-spend
@@ -451,6 +457,76 @@ finding was read at the ground. Paths under `engine/` are in
   stopped stays at the directories until it expires, so the check also
   holds back a rightful restore for that long.
 
+- **STS-F28 — the service's Tor runs in the account that holds the
+  keys, and a program in that account reaches them.** Read at `dev`
+  `fd4f133f75`, and measured on a build VM on 2026-12-26 (Debian 13,
+  systemd 257, Yama's `ptrace_scope` at Debian's default of 0).
+
+  The managed Tor is a direct child of the program that launches it,
+  with a cleared environment and the control connection inherited, and
+  with no `User` and no `Sandbox` option
+  (`managed_tor_command`,
+  `rust/shekyl-tor-control-client/src/control/launch.rs:200`). A
+  service that launches its Tor that way runs Tor in its own account,
+  beside its keys. Tor is the part of the service the whole network
+  reaches, and it is C
+  code we did not write. A remote code execution bug in it, or in our
+  own code that answers the onion, runs as the service's account.
+
+  What a second program in the account reads, on Linux, by the way the
+  wrapping key is handed over. Each column is a child started the way
+  `managed_tor_command` starts Tor: another program, a cleared
+  environment, the same account.
+
+  | The child reads | `LoadCredentialEncrypted=`, the unit as the account | The same, the service not dumpable | A credential scoped to the account's user id | The unit starts as root, reads the key, drops to the account |
+  | --- | --- | --- | --- | --- |
+  | The wrapping key | yes, from the unit's credential directory | yes | yes, `systemd-creds decrypt --user` decrypts it for any process of that user id | no: the directory and the encrypted file are root's |
+  | The service's memory | yes, the decrypted key found in it | no | not measured | no: the drop leaves the process not dumpable |
+  | The account's own files and sockets | not measured | not measured | not measured | yes: it read the service's channel key file, wrote its records and connected to its socket in a 0700 directory |
+
+  So on Linux the start-as-root-and-drop closes the wrapping key and the
+  decrypted keys to Tor. Only another account, or a confinement of Tor,
+  closes the account's own files and sockets. No handover closes
+  anything to a bug in the service's own serving code, which runs in the
+  process that holds the keys.
+
+  FreeBSD is read, not measured: STS-Q7's root-only key file is either
+  readable by the account, and then by Tor, or read by the rc.d script
+  as root and handed in, which is the Linux drop. macOS and Windows are
+  to measure in the keystore's PR (slice 4): a second binary in the
+  account against the System keychain item, whose access list names
+  programs and not accounts, and against the account's TPM-backed key;
+  and on Windows, whether a process of the same account reads the
+  service's memory.
+
+  What the serving path itself uses. It signs each pass with the
+  persona's receipt key
+  (`engine/stake_engine/serving/start.rs:274`,
+  `engine/stake_engine/serving/receipt_key.rs:132`), and the chain
+  checks passes under the bond record's receipt key
+  (`rust/shekyl-chain-ingest/src/shard_facts.rs:112`). It hands the onion
+  keypair to Tor (STS-F2). No served read uses the identity key or a
+  payment key. The reachability probe sends a nonce and nothing signed
+  (`rust/shekyl-p-serve/src/probe.rs:86`). The body store's key is not a
+  persona key: it is derived from the wallet file's key-encryption key
+  (`rust/shekyl-p-store/src/store.rs:83`,
+  `engine/lifecycle/assemble.rs:224`). The service has no wallet file, so
+  its body store needs a key of its own: under STS-Q17, a key the serving
+  half makes at install and keeps in its keystore.
+
+  The gather does not use Tor. The fill reads a shard's bodies from the
+  persona's own node and checks them against the shard's seal
+  (`engine/stake_engine/fill.rs:13`). The seal is computed from the
+  transactions' txid-bound rows, with no key
+  (`ShardClose`, `rust/shekyl-engine-state/src/pscan_cursor.rs:196`). So
+  the persona scan is two walks: a keyless walk that seals shards, and
+  the output scan, which needs the view key. Passes are filed by the
+  block producer that drew them, not by the persona
+  ([`ARCHIVAL_CHALLENGE_MECHANISM.md`](ARCHIVAL_CHALLENGE_MECHANISM.md)
+  §2 step 4), and a persona cannot know its draws ahead: nothing about a
+  block's draws is public before the producer's reveal. The service's
+  own fact about passes is the stop tip (STS-F21).
+
 ## 3. The design, as ruled
 
 Rick's principle (2026-12-23): **each agent holds only the data its own
@@ -458,29 +534,47 @@ job needs.** The wallet holds the Principal and the seed. The service
 holds personas and everything staking does with them. The node holds the
 chain.
 
-A persona engine in its own service binary, under its own account, with
-its own Tor. It replaces the wallet as staker.
+A persona engine in its own service, split by key into two halves, each
+a system service under its own account (STS-Q17, Rick, 2026-12-26). It
+replaces the wallet as staker.
 
-**Its own Tor** (Rick, 2026-12-23): the service launches its Tor as its
-own child, under the service's account, and publishes each persona's
-onion through that Tor and no other
+- **The serving half**, the binary `shekyl-shardd`, holds the onion
+  keypair, the receipt key and its body store's key. It runs the service's Tor, the keyless walk that
+  seals shards, the fill, the serving endpoint, the probe and STS-Q10's
+  descriptor check, and it answers the network.
+- **The custody half**, the binary `shekyl-stakerd`, holds every other
+  persona key, `bond_spend_sk`
+  included, and the two public halves the bond post needs (STS-F9). It
+  takes the wallet's channel, checks each handoff and stop,
+  keeps the plan, runs the output scan, and makes the post, the claims,
+  the release and the transfers to the exit keys, through its own node.
+  It runs no Tor and answers nothing on the network. It dials the
+  serving half; the serving half has no way in.
+
+Where this section says "the service", it means the two halves together;
+a row that names a half is that half's alone.
+
+**Its own Tor** (Rick, 2026-12-23; the half, STS-Q17): the serving half
+launches its Tor as its own child, under the serving half's account, and
+publishes each persona's onion through that Tor and no other
 ([`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.7 cites this
 line).
 
 | Step | Who | Key |
 | --- | --- | --- |
-| Enrol the wallet's channel key and its handoff key's fingerprint with the service, once, at setup | The person | the two channel keys; the handoff key's public half, from the seed (STS-Q16) |
-| `stake`: ask the service for the shard list and work out the funding from the chain | Wallet, attended | none |
-| Derive slot S's persona bundle, its exit keys' public half, its control key's public half, the release's transaction key and the hash of the release's two output keys; hand them over, signed by the wallet's handoff key (STS-Q16) | Wallet, attended | seed |
-| Gather the shards, keep the plan, report ready | Service | none |
+| Enrol the wallet's channel key and its handoff key's fingerprint with the custody half, once, at setup | The person | the two channel keys; the handoff key's public half, from the seed (STS-Q16) |
+| `stake`: ask the custody half for the shard list and work out the funding from the chain | Wallet, attended | none |
+| Derive slot S's persona bundle, its exit keys' public half, its control key's public half, the release's transaction key and the hash of the release's two output keys; hand them over to the custody half, signed by the wallet's handoff key (STS-Q16); the custody half passes the onion keypair and the receipt key to the serving half and keeps neither secret | Wallet, attended | seed |
+| Gather the shards and report ready | Serving half | none |
+| Keep the plan | Custody half | none |
 | Funding (SL-D19) | Wallet, attended | Principal spend |
-| Bond post at its due, carrying the hash | Service | persona identity and payment keys |
-| Serving, receipts, onion | Service | receipt, onion |
-| Claims, on the epoch schedule, and every claim owed before the release | Service | persona identity and payment keys |
-| `unstake`, or `cancel` before the funding: stop serving, or end the plan | Wallet tells the service, attended | the slot's control key, rederived from the seed (STS-Q16) |
-| Release, when the cooldown admits it, paying the exit keys | Service | `bond_spend_sk`, the payment keys, the release's transaction key |
-| A funded plan that ended with no bond: send its coins to the exit keys | Service | persona payment keys |
-| A fully slashed persona: stop it, and send its pair to the exit keys | Service | persona payment keys |
+| Bond post at its due, carrying the hash | Custody half | persona identity and payment keys |
+| Serving, receipts, onion | Serving half | receipt, onion |
+| Claims, on the epoch schedule, and every claim owed before the release | Custody half | persona identity and payment keys |
+| `unstake`, or `cancel` before the funding: stop serving, or end the plan | Wallet tells the custody half, attended, which checks the signature and tells the serving half to stop | the slot's control key, rederived from the seed (STS-Q16) |
+| Release, when the cooldown admits it, paying the exit keys | Custody half | `bond_spend_sk`, the payment keys, the release's transaction key |
+| A funded plan that ended with no bond: send its coins to the exit keys | Custody half | persona payment keys |
+| A fully slashed persona: stop it, and send its pair to the exit keys | Custody half, which tells the serving half to stop | persona payment keys |
 | Drain from the exit keys to the Principal | Wallet, attended | exit keys, rederived from the seed |
 
 **Exit keys** are a second key set for each slot, derived from the seed
@@ -527,29 +621,36 @@ The rulings, all Rick's, 2026-12-23; §5 has each in full:
 - The service's engine is a third signer kind. Send and fund do not
   exist on its type (STS-F5 is what of that is built).
 - One service serves one wallet.
-- A system service under its own account on every platform, never the
-  daemon's (STS-Q5); the RPC channel on every leg between wallet and
-  service (STS-Q6); an encrypted keystore (STS-Q7).
+- Two halves split by key, the serving half and the custody half, each a
+  system service under its own account on every platform, neither the
+  daemon's (STS-Q5, STS-Q17); the RPC channel on every leg between wallet
+  and service, and between the halves (STS-Q6); an encrypted keystore for
+  each half (STS-Q7).
 - The service is the only source of staking state (STS-Q8) and owns the
   shard store, the gather and the plan (STS-Q9). The wallet keeps the
   slot mark, each handoff and the funding it sent (STS-Q9, STS-Q10).
 
-**Its runtime directory.** The stem is the binary's name, ruled
-(Rick, 2026-12-24, STS-Q11); where each platform puts it is as below.
+**Its runtime directory.** The directory is the serving half's: the
+serve sockets are its, and Tor, its child, enters the directory as that
+account (STS-Q17). The stem is the serving half's binary's name,
+`shekyl-shardd` (STS-Q11, STS-Q17); where each platform puts it is as
+below. The custody half needs no
+runtime directory: it listens only on the wallet's channel and dials the
+serving half.
 [`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.3 leaves the
 directory of the service's serve sockets to this document: one fixed
-path on each platform, owned by the service's account, mode 0700, not
-the daemon's and not under a data home. A path goes into Tor's port line
+path on each platform, owned by the serving half's account, mode 0700,
+not the daemon's and not under a data home. A path goes into Tor's port line
 unquoted, so each directory holds only the bytes `A-Z a-z 0-9 / . _ -`
 (§4.1 there), and with the separator and the 42-byte socket name it
 comes to 103 bytes or less. A constant assertion beside the constants
 holds both, so a directory that breaks either does not compile.
 
-| | Directory | Its length | The path | Created by |
+| | Directory, the serving half's | Its length | The path | Created by |
 | --- | --- | --- | --- | --- |
-| Linux | `/run/shekyl-stakerd` | 19 | 62 | the unit's `RuntimeDirectory` |
-| macOS | `/var/db/shekyl-stakerd-run` | 26 | 69 | the installer, at a path that outlasts a reboot |
-| FreeBSD | `/var/run/shekyl-stakerd` | 23 | 66 | the rc.d script |
+| Linux | `/run/shekyl-shardd` | 18 | 61 | the unit's `RuntimeDirectory` |
+| macOS | `/var/db/shekyl-shardd-run` | 25 | 68 | the installer, at a path that outlasts a reboot |
+| FreeBSD | `/var/run/shekyl-shardd` | 22 | 65 | the rc.d script |
 
 The macOS directory is not cleared at boot, so a start can find a socket
 file a stopped service left; the stale-socket rule covers it
@@ -573,8 +674,8 @@ service ships on FreeBSD (STS-Q5), so its row is a path that is used.
 - SL-D13's exit of a fully slashed persona, which the wallet sends
   today: the service stops the persona and sends its pair to the exit
   keys (STS-Q15).
-- The bundle's contract, "Not persisted at rest" (STS-F9): the service
-  keeps it, encrypted (STS-Q7).
+- The bundle's contract, "Not persisted at rest" (STS-F9): each half
+  keeps its own part, encrypted (STS-Q7, STS-Q17).
 - SL-D19's approving session: any attended wallet session, since no
   unattended session holds the Principal's spend key.
 - SWR-Q1's macOS and Windows parts, SWR-Q2's password file for a staker,
@@ -593,13 +694,14 @@ Four adversaries, by route. Under each, what it takes from the service.
 
 | Adversary and route | What it holds | What it takes | What it cannot take |
 | --- | --- | --- | --- |
-| **A stranger, through the published onion:** a bug in the serving path or in the service's Tor | The service's account while it runs: every handed-over persona key, `bond_spend_sk` included | The reward pair. A funding that has arrived and is not yet posted, and a no-bond plan's coins before they are sent on (STS-F26). The persona's coin history, through its view key. It can stop serving, which is a slash that burns bond and takes none; and it can release early, which pays the exit keys | A posted bond whose record carries the wallet's hash. Anything of the Principal, of another slot, or on the exit keys |
-| **Whoever runs or backs up the machine:** a copy of the disk, a backup, a snapshot | The keystore, encrypted, and whatever the platform stores of its wrapping key (STS-F25) | Nothing from a disk copy where the key is bound to a TPM the copy does not include. Everything the first row lists where it is not: macOS, a root-only key file, and a virtual machine copied with its virtual TPM. A running copy is also a second service (§4.8) | As the first row |
+| **A stranger, through the published onion:** a bug in the serving path or in the service's Tor | The serving half's account while it runs: the onion keypair, the receipt key and the body store (STS-Q17) | No coin. It can stop serving, which is a slash that burns bond and takes none; it can tell the custody half a lie, each of which burns bond or loses a settlement (STS-Q17's table); and it can publish the persona's onion elsewhere (§4.8) | Every key of the custody half, and so the reward pair, the funding and the persona's coin history. Anything of the Principal, of another slot, or on the exit keys |
+| **A bug in the custody half:** reached through the replies of the user's own node, the wallet's channel past its handshake, or the serving half's replies | The custody half's account while it runs: every handed-over persona key but the serving half's two, `bond_spend_sk` included | The reward pair. A funding that has arrived and is not yet posted, and a no-bond plan's coins before they are sent on (STS-F26). The persona's coin history, through its view key. It can stop serving, which is a slash that burns bond and takes none; and it can release early, which pays the exit keys | A posted bond whose record carries the wallet's hash. Anything of the Principal, of another slot, or on the exit keys |
+| **Whoever runs or backs up the machine:** a copy of the disk, a backup, a snapshot | The keystore, encrypted, and whatever the platform stores of its wrapping key (STS-F25) | Nothing from a disk copy where the key is bound to a TPM the copy does not include. Everything the first two rows list where it is not: macOS, a root-only key file, and a virtual machine copied with its virtual TPM. A running copy is also a second service (§4.8) | As the second row |
 | **Anything running as the person:** it reads the wallet's channel key, a file in the person's account that is not encrypted and that the CLI, the wallet server and the graphical wallet share (STS-F23) | A session with the service under the wallet's grants | Staking state, at the status grant's detail. It can make no handoff, its own persona's or one built from another seed: a handoff without the enrolled handoff key's signature is refused. It can make no stop: a stop without the control key's signature is refused (STS-Q16), so it cannot force a slash | Any key or coin |
-| **An administrator-level compromise of the person's own machine** | The service as in the first row, and the wallet at its next attended open | Everything. Not defended: this adversary has the wallet | Nothing |
+| **An administrator-level compromise of the person's own machine** | Both halves, as in the first two rows, and the wallet at its next attended open | Everything. Not defended: this adversary has the wallet | Nothing |
 
 Built today, the first row's bug is in the wallet's own process and takes
-the seed.
+the seed. Under STS-Q17 it reaches only the serving half.
 
 "Never the bond" holds from the post on. Before it, STS-F26 is the
 exposure: the funding is a persona coin until the post, and the hash is
@@ -648,7 +750,7 @@ to any loopback port and read any file it has permission for.
 | Design | What it reaches |
 | --- | --- |
 | Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows it can listen on this account's pipe alone (`rpc-pipe`, STS-F7), and no Windows recipe exists yet to require that; a server started on `rpc-listen` still has a loopback port open to every account. |
-| Service | The loopback port, and nothing past the handshake: a key that is not enrolled gets no session (STS-Q6). The keystore and the service's channel key are files of the service's account. What remains is the wallet's own client key, a file in the person's account that the CLI, the wallet server and the graphical wallet all read (STS-F23). By itself it reads status, hands nothing over and stops nothing (STS-Q16). |
+| Service | The loopback port, and nothing past the handshake: a key that is not enrolled gets no session (STS-Q6). The keystores and the halves' channel keys are files of the halves' accounts. What remains is the wallet's own client key, a file in the person's account that the CLI, the wallet server and the graphical wallet all read (STS-F23). By itself it reads status, hands nothing over and stops nothing (STS-Q16). |
 
 ### 4.4 The handoff
 
@@ -722,7 +824,7 @@ fails across them.
 | Claim progress | Read from the chain. | The same. |
 | The returned bond and no-bond coins | — | On the exit keys, found by the wallet's scan of them from any restore. |
 
-## 5. Questions — STS-Q1 to STS-Q16
+## 5. Questions — STS-Q1 to STS-Q17
 
 Ruled: STS-Q1, Q2, Q4 to Q10 and Q12 to Q16, all by Rick on 2026-12-23.
 Open: STS-Q3 and Q11. Each line below carries
@@ -778,6 +880,14 @@ its own status.
   the daemon and the tunnel do (`rust/xtask/matrix.toml`'s FreeBSD host;
   the rc.d scripts under `contrib/packaging/freebsd/`). Tor on FreeBSD is
   a separate matter and not in this round.
+
+  **RULED (Rick, 2026-12-26): two accounts.** The service is two system
+  services, the serving half and the custody half (STS-Q17), each under
+  its own account: neither is the daemon's, and neither is the other's.
+  The install makes both accounts and both units, a wrapping key for
+  each half (STS-Q7), and enrols each half's channel key with the other.
+  On each platform that is one account, one unit and one wrapping key
+  more than a single service would take.
 
   What the code adds: the install library makes its calls on Windows
   only, and Linux and macOS install the daemon from packaging files
@@ -849,6 +959,66 @@ its own status.
   reads every file under the directory while Tor holds the service and
   again after Tor has stopped, for each disk-write setting a launch
   takes, with and without the flag that stops Tor returning the key.
+
+  **RULED (Rick, 2026-12-26), from the measurements (STS-F28), one
+  keystore for each half (STS-Q17):**
+
+  1. **Linux: each half asks for its own credential.** The credential is
+     scoped to the half's account, and the half asks for it after it has
+     started, as that account. Neither half starts as root. A credential
+     it cannot open is a refusal: the half stays up to report it and
+     serves nothing, so the unit does not restart in a loop before the
+     half's own code runs. Both halves are not dumpable. The oldest
+     systemd that can do this is 256: it added the options that scope a
+     credential to a user and the Varlink interface through which an
+     account that is not root decrypts its own (systemd's NEWS, "CHANGES
+     WITH 256"). Debian 13 ships 257; Ubuntu 24.04 ships 255, Debian 12
+     252 and Ubuntu 22.04 249 (their archives' indexes, 2026-12-26).
+
+     **RULED (Rick, 2026-12-26), below 256.** From 250 to 255, the half
+     takes its credential through `LoadCredentialEncrypted=` with
+     `RestartPreventExitStatus=243`, and an `OnFailure=` unit starts the
+     same binary with no credential, serving nothing and answering
+     status with the alarm. Measured on systemd 255 with stand-in
+     programs (2026-12-26): a refused credential fails the unit once with
+     status 243 and does not restart it; the fallback unit starts and
+     answers with the alarm; a restart that meets the refusal does the
+     same; and starting the normal unit again stops the fallback, through
+     `Conflicts=` on both. So "stays up to report" holds there too. Not
+     measured: across a reboot, and with a TPM, which the host lacks;
+     slice 5 runs the half itself this way. Below 250, where systemd has
+     no encrypted credentials, the half keeps its wrapping key in a key
+     file in its own account, as this question rules where no store
+     exists. The install does not refuse. The status read names the
+     binding in effect: a credential bound to the TPM, one bound to the
+     host key, or a key file.
+
+     A credential scoped to an account opens for any process of that
+     account (STS-F28), which under STS-Q17 is at most the serving half's
+     own Tor, and it reaches only the serving half's keys.
+  2. **TPM with no PCR.** The credential is bound to the TPM, and to the
+     host key where there is none, with no PCR policy, so a firmware or
+     Secure Boot change does not lock the service out. The package depends
+     on the three TPM libraries (`libtss2-esys`, `libtss2-rc`,
+     `libtss2-mu`): without them systemd has no TPM path, which a stock
+     Debian 13 install showed. The status read says which binding is in
+     effect (point 1).
+  3. **Clones are accepted.** A virtual machine's TPM is kept with the
+     machine, so a copy of the machine unseals what the original does.
+     The operator documentation says so: a virtual machine's TPM does not
+     protect against whoever can copy the machine. STS-Q10's checks are
+     what notice a running copy.
+  4. **macOS: a keychain item that trusts only our signed binary.** Each
+     half has its own item, which trusts only our signed binary, and the
+     half reads it only when it runs as its own account. Three cases are
+     measured on a signed build in slice 4: a second binary in the
+     account must be refused; the other half's account running the
+     trusted binary must be refused, which is the separation STS-Q17
+     rests on; and an upgrade of the trusted binary must still read the
+     item. If one fails, the half keeps its wrapping key in a key file
+     instead. The operator
+     documentation says FileVault is what protects the keystore against a
+     copied disk.
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
 
   **RULED (Rick, 2026-12-23):** the service is the only source of staking
@@ -904,14 +1074,19 @@ its own status.
   the binary and its words.**
 
   **RULED (Rick, 2026-12-24): the binary is `shekyl-stakerd`.** "Staker"
-  stays the word for the person. The runtime directories take that stem
-  (§3).
+  stays the word for the person.
+
+  **RULED (Rick, 2026-12-26), with STS-Q17: two binaries.** The custody
+  half is `shekyl-stakerd`, and the serving half is `shekyl-shardd`. The
+  runtime directories, the serving half's, take `shekyl-shardd` as their
+  stem (§3).
 
   Open, for the input grammar round
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
   words, the three grants' names and the words the wallet uses for the
   handoff and the stop. A new binary is a new Part there, carried by this
-  lane: Part O (§36), proposed and not ruled.
+  lane: Part O (§36), proposed and not ruled, and amended for the two
+  binaries in a docs change of its own.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
@@ -1004,6 +1179,151 @@ its own status.
   key is the fourth derivation of slice 1 (§8), with its label in the
   domain registry. The handoff key's derivation, its label and its
   pinned vectors come with slice 5, which builds the check.
+
+- **STS-Q17 — RULED 2026-12-26 — where the service's Tor runs.**
+
+  **RULED (Rick, 2026-12-26): C.** The service splits by key into a
+  serving half and a custody half under two accounts, as below. §3,
+  STS-Q5, STS-F9, §3's runtime directory and §8 carry it.
+  `INPUT_GRAMMAR.md` Part O's amendment, the halves' tables and words, is
+  a docs change of its own.
+
+  **RULED (Rick, 2026-12-26): two binaries.** The custody half is
+  `shekyl-stakerd` and the serving half is `shekyl-shardd` (STS-Q11). One
+  binary in two roles would let the serving half's account run the
+  program custody's macOS keychain item trusts, leaving the binary's own
+  account check as all that stands between the halves (STS-Q7 point 4).
+  A gate holds the two apart: the serving binary's dependency tree has
+  no transaction builder or proof crate, and custody's has no Tor
+  control client or shard server.
+
+  STS-F28: a service that launches its Tor as its child runs Tor in the
+  account that holds its keys. The adversary is a remote code execution bug in the pinned Tor,
+  or in anything else that answers the onion. With the wrapping key it
+  opens the keystore. It cannot take the bond, since a release pays only
+  the registered exit outputs. It can take the persona's spend key, and
+  with it every reward the persona is paid from then on, and its
+  identity key, with which it can get the bond slashed (§4.1, first
+  row). Three shapes, costed on Linux, macOS, Windows and FreeBSD.
+
+  **A. Tor under its own account.** A second unit on each platform,
+  which the service drives over a control socket.
+
+  - Adds an account and a unit on each platform, and a control socket
+    (a loopback control port with a cookie on Windows) that the service's
+    account can open.
+  - Gives up the inherited control connection, which today means no
+    control port, port file or cookie exists. The supervisor no longer
+    owns the process it restarts, and the hash check of the pinned Tor
+    moves from the launch to the install or the unit. The node keeps
+    its child launch, so the control client carries two launch paths,
+    and the onion-key test (STS-Q7) runs against both.
+  - Meets `SERVE_TARGET_SOCKET.md` §4.7 (SH-10) head on: a Tor under
+    another account cannot enter the serve socket's 0700 directory, and
+    widening the directory for it reopens the local port that round
+    closes. SH-10's reopening criterion has to be answered.
+  - Amends §3's Tor, launched as the service's own child.
+  - Covers a Tor bug. Leaves a bug in our serving code (the serving
+    endpoint and the serve socket's reader) in the process that holds
+    every key.
+
+  **B. Tor stays a child, confined.**
+
+  - Tor's own sandbox is out. Its manual for the pinned version (0.4.9.18,
+    the `Sandbox` entry) says it works only on Linux, and that "launching
+    new Onion Services through the control port is not supported", which
+    is how every persona's onion is published.
+  - Linux: Landlock, applied to the child before it starts Tor, which in
+    Rust is a pre-exec hook, so `unsafe` (rule 145) and a new dependency
+    (rule 17). Whether it also stops the credential service's decrypt is
+    to measure; with the drop of STS-F28 that route is closed anyway.
+  - macOS: a sandbox profile for the child. Windows: a restricted
+    token or an AppContainer for the child, through Win32 calls (rule
+    145). FreeBSD: Tor has no Capsicum mode, and a jail needs root at
+    each launch, so B there is A.
+  - No account or unit is added, except on FreeBSD. Each mechanism
+    needs an escape test on its platform, and each has its own gaps.
+  - Covers a Tor bug as far as each mechanism holds. Leaves our serving
+    code, as A does.
+
+  **C. Split the service by key into two accounts.**
+  `ArchivalPKeys` (`rust/shekyl-crypto-pq/src/archival_p.rs:470`)
+  already separates the keys:
+
+  - The serving half holds the onion keypair and the receipt key, and a
+    body store key of its own (STS-F28). It runs Tor, the keyless walk
+    that seals shards, the fill, the serving endpoint, the probe and
+    STS-Q10's descriptor check, and answers the network.
+  - The custody half holds the spend, view and ML-KEM keys, the
+    identity key, `bond_spend_sk`, and the two public halves the bond
+    post needs (STS-F9). It
+    holds the handoff, the plan, the output scan, the post, the claims,
+    the release and the transfers to the exit keys. It takes the
+    wallet's channel, reads its own node, and submits through it. It
+    needs no Tor and answers nothing on the network. It dials the
+    serving half, so the serving half has no listener into custody:
+    custody's surface to it is the replies custody parses, a small,
+    fixed vocabulary.
+
+  What crosses between the halves, each fact's kind and owner under
+  rule 48, and what a serving half that lies can make custody do:
+
+  | Fact | Kind and owner | Crosses | A lying serving half |
+  | --- | --- | --- | --- |
+  | The onion keypair and the receipt key | Secrets, in the serving half's keystore | Custody to serving, once, at the handoff; custody keeps the public halves and wipes the secrets | — |
+  | The plan's shard set | Custody's record (the plan) | Custody to serving, when the plan is made | Gathers other shards or none: the persona's draws fail |
+  | The persona's id, the endpoint, the person's word that clears STS-Q10's check | Custody's record of the handoff | Custody to serving, with the keys | Skips the check: two copies serve (§4.8) |
+  | Shard seals and the body store | A view of the chain and a cache, the serving half's | Nothing: it walks and fills from its own node | Serves wrong bodies: the reader's check refuses them, and the persona's passes are lost |
+  | The gather's readiness | Serving's state; custody asks before the post and stores none of it | Serving to custody | Says ready early: the bond posts before the shards are held, and the persona's draws fail |
+  | A signed stop | Custody's record; custody checks the control key's signature | Custody to serving | Ignores it and keeps serving: the release still goes on custody's schedule |
+  | The stop tip (STS-F21) | Custody's record, read from custody's own node once serving says it has stopped | Serving to custody: that it has stopped | Says so early: the release may outrun a last pass, and the persona loses that epoch's settlement, which STS-F21 accepts |
+  | The serving counters (STS-Q8's `serving_cuts`) | Serving's, in memory | Serving to custody, on each status read | Misreports them |
+  | Alarms | Each half's own record (rule 48: each records its side) | The status read gathers both | Hides its own |
+
+  Every lie on that list harms the persona the way stopping does: it
+  burns bond or loses a settlement, and moves no coin.
+
+  - Adds an account, a unit and a wrapping key on each platform (two
+    systemd credentials, two keychain items, two TPM-backed keys, two key
+    files), one key pair enrolled between the halves at install, and a
+    second runtime directory.
+  - Keeps the Tor launch as it is: Tor stays a child, SH-10 holds as
+    written, and the supervisor, the hash check and the onion-key test
+    are unchanged.
+  - Amends §3, STS-Q5's accounts,
+    STS-F9's one bundle (`ArchivalPKeys` splits into two secret types in
+    `shekyl-crypto-pq`, rule 36), the runtime directory table,
+    `INPUT_GRAMMAR.md` Part O (rule 83: one table for each binary, or one
+    binary with two roles) and rule 148's rows (two programs, two
+    keystores).
+  - Changes slices 4 to 9. Slice 4: the keystore takes any key set, run
+    twice. Slice 5: two accounts, two units, the channel between them on
+    `shekyl-rpc-channel-server` with a vocabulary of its own. Slice 6:
+    the stake engine splits into a serving engine and a custody engine,
+    and the persona scan into its two walks. Slice 7: the wallet enrols
+    with custody only, and the handoff's wire is unchanged. Slice 8: the
+    status read asks the serving half for its counters. Slice 9: the
+    descriptor check is the serving half's.
+  - Covers a Tor bug and a bug in any of our code that answers the
+    network. A full compromise of the serving half holds two keys that
+    move no coins, the body store, and its channel key to custody.
+
+  **Why C.**
+  - It is the only shape that covers our own serving code as well as
+    Tor.
+  - It leaves Tor's launch as built and as SH-10 rules it.
+  - It costs the most of the three, and costs least now, before slices 5
+    and 6 are written.
+  - It makes A and B unnecessary: a Tor bug reaches only the serving
+    half.
+
+  What it leaves exposed:
+  - A compromised serving half can burn bond: by stopping, by the lies
+    in the table above, or by serving the persona's onion from elsewhere.
+  - A compromised custody half is §4.1's first row, reached through the
+    replies of the user's own node, the wallet's channel (enrolled keys
+    only) and the serving half's replies.
+  - An administrator-level compromise is as §4.1.
 
 ## 6. Where the Round 1 brief and the code disagree
 
@@ -1175,20 +1495,21 @@ Slices in order, each bundled by what validates it (rule 119). Slices 1
 and 3 are built, and of slice 4 the onion-key test (STS-Q7). The first
 four slices touch none of the wallet's owners and go ahead of the
 owners packages (STS-Q1; slice 4 by Rick's ruling of 2026-12-25). Every
-later slice waits for them. STS-Q7's three measurements come before any
-keystore code.
+later slice waits for them. STS-Q7's three measurements are done and its
+four points ruled (2026-12-26). From slice 4 on, the service is two halves
+(STS-Q17).
 
 | Slice | What | Validated by |
 | --- | --- | --- |
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
-| 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
-| 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys, the checks of a signed handoff and a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
-| 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
-| 7. The wallet's side | The signed handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
-| 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
-| 9. One persona, one service | STS-Q10's three checks, and the restores of §4.9 | A second service and a cloned one on the testnet |
+| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17) | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16), and the words (STS-Q11); on systemd 250 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1) | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and a refused credential on systemd 255 |
+| 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9). The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
+| 7. The wallet's side | The signed handoff to the custody half and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
+| 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet. The custody half answers, and asks the serving half for its counters and its alarms | The wallet RPC contract's tests; the graphical wallet's |
+| 9. One persona, one service | STS-Q10's three checks, the third in the serving half, and the restores of §4.9 | A second service and a cloned one on the testnet |
 | 10. The testnet walk | Stake, serve, claim, unstake, release and drain on the real system, on each platform | The market walk on the alpha.14 testnet after the cut |
 
 Slices 6 and 7 build apart and run only together: `dev` builds after

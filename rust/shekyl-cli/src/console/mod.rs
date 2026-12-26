@@ -115,6 +115,7 @@ fn print_block(daemon: &DaemonClient, block: &crate::resolve::BlockRef) -> Resul
             select,
             pow: true,
             prune: Some(true),
+            section: Some(false),
         }),
     )?;
     Ok(render_block_header(&reply.header))
