@@ -74,7 +74,7 @@ use super::bond_assembly::{finalize_bond_tx, FundingInputContext, PBoundBytes};
 use super::p_lane_fee::{BuiltWeightFault, PricedShape};
 use super::sign_bridge::assemble_transfer_wire;
 use super::stake_engine::{
-    prepare_funding_inputs, split_across_minimum_outputs, PersonaHandle, StakeEngineError,
+    prepare_funding_inputs, split_across_minimum_outputs, PSlot, StakeEngineError,
 };
 use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
 
@@ -193,8 +193,8 @@ pub(crate) struct DrainDestination {
 /// re-derived from each record's `(ciphertext, index)` inside the handler
 /// (rule 36).
 pub(crate) struct AssembleDrain {
-    /// Operation-scoped capability proving the slot is currently held.
-    pub handle: PersonaHandle,
+    /// The persona drained. The handler refuses a slot it does not hold.
+    pub p_slot: PSlot,
     /// The coins the drain spends, with their assembled membership paths —
     /// public identity + public tree data only.
     pub funding: Vec<FundingInputContext>,

@@ -365,13 +365,11 @@ where
             return Err(EmissionClaimRequestError::ClaimPending);
         }
 
-        let handle = stake.mint_handle(p_slot).await?;
-
         // Assemble through the production pipeline — the reply comes back
         // unbroadcast (CB-3); routing it is the step below, not the builder's.
         let orchestrated = orchestrate_emission_claim(
             claim_rpc,
-            handle,
+            p_slot,
             ClaimAssemblyContext {
                 stake: &stake,
                 tree: &curve_tree,

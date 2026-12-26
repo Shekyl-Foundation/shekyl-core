@@ -24,7 +24,6 @@ use shekyl_types::{BlockCount, ChainCount, PCanonicalId};
 
 use crate::engine::pscan::persona_scanner::guaranteed_scanner_for_persona;
 use crate::engine::pscan::scan_step::{FundingOutputMatch, KeyImageWatchSet};
-use crate::engine::stake_persist::PersistedBondTicket;
 use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
@@ -67,10 +66,6 @@ pub(crate) struct StakeEngine {
     /// comes up when it begins serving, at its due, and not at the next
     /// chain advance (SV-Q4). Written only by [`Self::set_active`].
     pub(crate) serving: tokio::sync::watch::Sender<Option<PSlot>>,
-    /// Wipe generation. Advances on every wipe that removes a held slot,
-    /// invalidating every [`PersonaHandle`] minted before it — the mechanism
-    /// behind operation-scoped handles (typed contract #2).
-    pub(crate) generation: u64,
     /// SP-R0 arm #1 (DQ-A): the key-image watch cache — key images of `P`'s
     /// held, unspent funding outputs, derived in-actor from the vault.
     /// Refreshed per scan-step from the task's authoritative held list
@@ -122,6 +117,13 @@ impl StakeEngine {
     /// Change the serving slot and publish the change; an unchanged slot
     /// wakes no one.
     pub(crate) fn set_active(&mut self, slot: Option<PSlot>) {
+        // A serving change ends the proof rounds of both slots it touches
+        // (`super::proving`).
+        if self.active != slot {
+            for touched in [self.active, slot].into_iter().flatten() {
+                self.end_rounds_of(touched, RoundEnd::ServingChanged);
+            }
+        }
         self.active = slot;
         self.serving.send_if_modified(|published| {
             let changed = *published != slot;
@@ -130,55 +132,30 @@ impl StakeEngine {
         });
     }
 
-    /// Validate a presented handle: it must be from the current generation and
-    /// name a still-held slot. A generation mismatch means a wipe occurred since
-    /// the handle was minted (operation-scoped contract), so it is stale.
-    pub(crate) fn validate_handle(&self, handle: &PersonaHandle) -> Result<(), StakeEngineError> {
-        if handle.generation != self.generation {
-            return Err(StakeEngineError::StaleHandle);
-        }
-        // A current-generation handle proves the slot was held at mint, and no wipe has
-        // happened since (a wipe advances the generation), so this branch is unreachable by
-        // construction. If it *does* fire with a matching generation, a wipe failed to
-        // advance the generation — a real invariant bug, NOT an ordinary stale handle.
-        // Make it loud in dev rather than silently collapse it into `StaleHandle` (which
-        // would mask the distinct failure); still fail closed in release, where
-        // `StaleHandle` is the safe response either way.
-        if !self.held.contains_key(&handle.p_slot) {
-            debug_assert!(
-                false,
-                "validate_handle: a current-generation handle names an unheld slot \
-                 (p_slot={:?}, handle.generation={}, engine.generation={}) — a wipe did not \
-                 advance the generation (invariant violation, not a stale handle). The two \
-                 generations are equal here by the check above; if they differ, that is the bug.",
-                handle.p_slot, handle.generation, self.generation
-            );
-            return Err(StakeEngineError::StaleHandle);
-        }
-        Ok(())
+    /// The keys of the persona at `slot`, or the refusal of a slot this
+    /// engine does not hold. Every message that uses a persona's keys names
+    /// its slot and reads them here, in its own handler, when it arrives:
+    /// nothing a caller read earlier stands in for the check
+    /// (`OWNERSHIP_ROUND.md` OW-R2).
+    pub(crate) fn held_keys(&self, slot: PSlot) -> Result<&ArchivalPKeys, StakeEngineError> {
+        self.held
+            .get(&slot)
+            .map(HeldPersona::keys)
+            .ok_or(StakeEngineError::LookaheadExhausted { requested: slot })
     }
 
-    /// The [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
-    /// handler's first two steps: validate the handle and cross-check it
-    /// against the ticket's slot. Returns the validated handle slot.
-    pub(crate) fn validate_bond_handle(
-        &self,
-        handle: &PersonaHandle,
-        ticket_slot: PSlot,
-    ) -> Result<PSlot, StakeEngineError> {
-        // 1. Validate the handle: generation currency + slot membership.
-        self.validate_handle(handle)?;
-
-        // 2. Slot cross-check: tickets witness a specific slot; a ticket cannot
-        //    authorize signing for any other slot (even a held one).
-        let handle_slot = handle.p_slot;
-        if handle_slot != ticket_slot {
-            return Err(StakeEngineError::SlotMismatch {
-                handle_slot,
-                ticket_slot,
-            });
+    /// The keys of the persona at `slot`, which must carry its saved bond
+    /// record ([`HeldPersona::Bonded`]): an unheld slot is
+    /// [`StakeEngineError::LookaheadExhausted`], a held one with no record
+    /// [`StakeEngineError::BondNotRecorded`].
+    pub(crate) fn bonded_keys(&self, slot: PSlot) -> Result<&ArchivalPKeys, StakeEngineError> {
+        match self.held.get(&slot) {
+            Some(held @ HeldPersona::Bonded(_)) => Ok(held.keys()),
+            Some(HeldPersona::Ephemeral(_)) => {
+                Err(StakeEngineError::BondNotRecorded { p_slot: slot })
+            }
+            None => Err(StakeEngineError::LookaheadExhausted { requested: slot }),
         }
-        Ok(handle_slot)
     }
 
     /// The bond-post delay draw, taken **once**, when the stake is funded
@@ -188,7 +165,7 @@ impl StakeEngine {
     ///
     /// Assembly at the due block never draws: a second sample biases the post
     /// earlier, so [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond)
-    /// validates the handle and nothing else.
+    /// checks the slot and nothing else.
     ///
     /// The RNG preflight and the degeneracy guard are [`draw_gap_from_os`]'s;
     /// this adds the bond delay's observer emission.
@@ -234,7 +211,7 @@ impl StakeEngine {
     }
 
     /// Project the public identity of a held slot. The caller must have
-    /// validated membership (e.g. via [`Self::validate_handle`]).
+    /// checked membership (e.g. via [`Self::held_keys`]).
     pub(crate) fn identity_of(&self, slot: PSlot) -> PersonaIdentity {
         PersonaIdentity::from_keys(
             self.held
@@ -421,6 +398,7 @@ impl StakeEngine {
     /// End the persona at `slot` for good: it stops being the one this wallet
     /// serves, if it is, and never begins again this session.
     pub(super) fn end_persona(&mut self, slot: PSlot) {
+        self.end_rounds_of(slot, RoundEnd::PersonaEnded);
         self.ended.insert(slot);
         if self.active == Some(slot) {
             self.set_active(None);
@@ -434,13 +412,13 @@ impl StakeEngine {
     /// is assembled at its due block by
     /// [`AssembleBond`](super::bond::AssembleBond), which never draws.
     ///
-    /// `ticket` proves the slot's live-bond record was durably committed
-    /// before the plan (typed contract #1); it is consumed, so "plan before
-    /// persist" has no expressible form.
+    /// The slot must carry its saved bond record: the funding's handler asks
+    /// the ledger owner to save it and tags the persona bonded on the answer
+    /// ([`Self::tag_bonded`]), so a slot not tagged has no record and is
+    /// refused ([`StakeEngineError::BondNotRecorded`]).
     ///
     /// The draw preflights the OS entropy source and fails loudly: no silent
-    /// fallback to a weaker one (S4/S5). The generation does not advance:
-    /// this path wipes no persona.
+    /// fallback to a weaker one (S4/S5).
     // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
     // decorrelates the bond post from `P`'s own observable funding event
     // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
@@ -451,16 +429,9 @@ impl StakeEngine {
     pub(super) fn plan_bond_post(
         &mut self,
         slot: PSlot,
-        ticket: PersistedBondTicket,
         admissible_from: Option<ChainCount>,
     ) -> Result<PlannedDelay, StakeEngineError> {
-        let ticket_slot = ticket.into_slot();
-        if ticket_slot != slot {
-            return Err(StakeEngineError::SlotMismatch {
-                handle_slot: slot,
-                ticket_slot,
-            });
-        }
+        self.bonded_keys(slot)?;
         let draw = self.draw_bond_delay(slot)?;
         let admission = admissible_from
             .map(|from| {
@@ -559,12 +530,12 @@ impl StakeEngine {
         // Remove + wipe the now-terminal bonded persona. The match re-confirms the
         // `Bonded` variant, so `wipe_bonded` (typed contract #4's DQ8 exception) is
         // reached only here.
+        // Its proof rounds end in this step, so none finishes under keys that
+        // are gone (`super::proving`).
+        self.end_rounds_of(slot, RoundEnd::Retired);
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
             wipe_bonded(persona);
         }
-        // A slot left the held set, so every handle minted before the wipe is
-        // stale (typed contract #2); `validate_handle` relies on it.
-        self.generation = self.generation.saturating_add(1);
         RetireOutcome::Retired { slot }
     }
 }
@@ -654,7 +625,6 @@ impl Actor for StakeEngine {
             active,
             ended: BTreeSet::new(),
             serving: tokio::sync::watch::Sender::new(active),
-            generation: 0,
             watch_cache: KeyImageWatchSet::new(),
             watch_quarantine: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]

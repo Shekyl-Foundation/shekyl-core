@@ -53,7 +53,6 @@ use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
 use super::stake_engine::StakeEngineHandle;
-use super::stake_persist::PersistedBondTicket;
 use super::stake_stage::StageMismatch;
 use super::stake_timing::OsRngGapAdapter;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
@@ -194,11 +193,12 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
         amount: AtomicUnits,
     ) -> Boxed<'_, Result<PendingTx, StakeError>>;
 
-    /// Release a funding that was built and not sent.
+    /// Release a built funding's inputs. A funding that was sent, or is
+    /// being sent, holds none of its own any more, and this does nothing.
     fn discard(&self, id: ReservationId);
 
     /// Save the persona's bond record ([`record_bond_in`](super::stake_persist::record_bond_in)).
-    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>>;
+    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<(), StakeError>>;
 
     /// Replace the unfunded stake with `plan`, in one confirmed save. `false`
     /// when its persona has no unfunded stake any more.
@@ -532,16 +532,22 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
     }
 
     fn discard(&self, id: ReservationId) {
-        // An unknown id is already released (`Engine::discard_pending_tx`).
+        // An unknown id is already released (`Engine::discard_pending_tx`),
+        // and one whose submit is awaiting the daemon is the send journal's:
+        // a funding released after it was sent finds one or the other.
         match self.pending.discard(id, DiscardReason::ConsumerExplicit) {
-            Ok(()) | Err(super::error::PendingTxError::ReservationNotFound { .. }) => {}
+            Ok(())
+            | Err(
+                super::error::PendingTxError::ReservationNotFound { .. }
+                | super::error::PendingTxError::DiscardBlockedPendingDaemonAck { .. },
+            ) => {}
             Err(e) => {
                 tracing::warn!(error = %e, "discarding an unsent stake funding failed");
             }
         }
     }
 
-    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<PersistedBondTicket, StakeError>> {
+    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<(), StakeError>> {
         Box::pin(async move {
             self.ledger
                 .record_bond(slot)

@@ -67,7 +67,7 @@ use super::types::*;
 ///   too, so the wait for the persona's last passes is judged on the view the
 ///   cooldown anchor was read from.
 /// - **One persona.** The id travels with the facts, so a caller cannot pair
-///   persona A's balance and anchors with persona B's handle. Field-by-field
+///   persona A's balance and anchors with persona B's slot. Field-by-field
 ///   assembly is what would allow that, and it is not available.
 ///
 /// [`ServeAnchor`] rather than `Option<u64>` on purpose. The consensus
@@ -79,8 +79,8 @@ use super::types::*;
 /// rest of the way.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReleaseRecordState {
-    /// The persona these facts describe — checked against the handle's own
-    /// derived id before anything is built for it.
+    /// The persona these facts describe — checked against the id derived
+    /// from the named slot's keys before anything is built for it.
     p_id: PCanonicalId,
     /// The record's current bonded balance; the exit's `bond_debit` by contract.
     bonded_total_atomic: u64,
@@ -268,8 +268,8 @@ impl ReleaseRecordState {
 /// `unstake` shipped; `docs/api/wallet_rpc.yaml` records the gate's lift
 /// and the shipped-vs-RESERVED reconciliation).
 pub(crate) struct AssembleRelease {
-    /// Operation-scoped capability proving the slot is currently held.
-    pub handle: PersonaHandle,
+    /// The persona exiting. The handler refuses a slot it does not hold.
+    pub p_slot: PSlot,
     /// The record facts, from one claim-source read view.
     pub record: ReleaseRecordState,
     /// The persona's two coins with their assembled membership paths —
@@ -320,8 +320,8 @@ impl Message<AssembleRelease> for StakeEngine {
         // mailbox answers ([`super::proving`]).
         let (delegated, reply) = ctx.reply_sender();
         match self.release_half(msg) {
-            Ok((handle, request, rest)) => self.prove_bond_post(
-                handle,
+            Ok((p_slot, request, rest)) => self.prove_bond_post(
+                p_slot,
                 request,
                 rest,
                 BondPostReply::Release(reply),
@@ -339,29 +339,24 @@ impl StakeEngine {
     fn release_half(
         &self,
         msg: AssembleRelease,
-    ) -> Result<(PersonaHandle, SpendProofRequest, BondPostRest), StakeEngineError> {
-        // ── Step 1: handle validation. No ticket, no entry-gap draw. ──────
-        self.validate_handle(&msg.handle)?;
+    ) -> Result<(PSlot, SpendProofRequest, BondPostRest), StakeEngineError> {
+        // ── Steps 1–2: the slot is held, checked as the message arrives (no
+        // entry-gap draw), and its bundle is borrowed (it never crosses the
+        // boundary). ───────────────────────────────────────────────────────
+        let keys = self.held_keys(msg.p_slot)?;
 
-        // ── Step 2: borrow the held bundle (never crosses the boundary) ───
-        let keys = self
-            .held
-            .get(&msg.handle.p_slot)
-            .expect("validate_handle confirmed the slot is held")
-            .keys();
-
-        // ── Step 3: the handle and the record facts arrive as two
+        // ── Step 3: the slot and the record facts arrive as two
         // independent values, so BEFORE either is used, prove they describe
-        // the same persona. The handle proves the slot is held; it says
-        // nothing about whose record was read. Without this, a caller holding
-        // two claim-source responses could pair persona A's balance and
-        // anchors with persona B's handle, and the wallet would answer
+        // the same persona. The slot names held keys; it says nothing about
+        // whose record was read. Without this, a caller holding two
+        // claim-source responses could pair persona A's balance and
+        // anchors with persona B's slot, and the wallet would answer
         // readiness from A's cooldown while building B's post. The daemon
         // would reject the result — but the readiness answer would already
         // have been wrong, and this path's confirmation is an irreversible
         // persona-key wipe.
         //
-        // Derived from the resident keys rather than carried on the handle:
+        // Derived from the resident keys rather than carried on the message:
         // `persona_canonical_id` hashes the same canonical bytes an on-chain
         // bond-post carries, so this compares the id the chain will see.
         //
@@ -370,9 +365,9 @@ impl StakeEngine {
         // unit test on `ReleaseRecordState` cannot cover it: the id it would
         // check is the one the test itself supplied, so the refusal has to be
         // observed where the two independent values actually meet.
-        let handle_p_id = persona_canonical_id(keys)
+        let slot_p_id = persona_canonical_id(keys)
             .map_err(|e| StakeEngineError::ScanSetup(ScanSetupError::CanonicalId(e)))?;
-        if handle_p_id != msg.record.p_id() {
+        if slot_p_id != msg.record.p_id() {
             return Err(StakeEngineError::RecordPersonaMismatch);
         }
 
@@ -485,7 +480,7 @@ impl StakeEngine {
             // that prediction is a defect; the exit is not rebuilt.
             priced: msg.exit,
         })?;
-        Ok((msg.handle, request, rest))
+        Ok((msg.p_slot, request, rest))
     }
 }
 

@@ -16,9 +16,15 @@
 //! handler finishes the spend and answers the original ask. Secrets never
 //! leave the actor; the requests carry none (`SpendProofRequest`).
 //!
-//! The persona's handle is checked again when the proofs come back: a wipe
-//! in between refuses the spend rather than sign under a bundle that is
-//! gone.
+//! The owner ends a slot's rounds in the handler that changes the slot
+//! ([`StakeEngine::end_rounds_of`]): a retire, a serving change, an ended
+//! persona, or the stake engine's stop. It aborts the
+//! task, answers the ask with the reason ([`RoundEnd`]) and forgets the
+//! round, so nothing is compared when the proofs come back: a [`Proved`] for
+//! a round that is no longer there is dropped, and the mailbox's order
+//! covers one already queued behind the change. An aborted task stops asking
+//! the prover; a request the prover already holds is still proved, and its
+//! answer goes to no one.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -34,7 +40,7 @@ use super::actor::StakeEngine;
 use super::bond_post_assemble::BondPostFinish;
 use super::claim::ClaimFinish;
 use super::drain::DrainFinish;
-use super::types::StakeEngineError;
+use super::types::{PSlot, RoundEnd, StakeEngineError};
 use crate::engine::prover_owner::ProverHandle;
 
 /// A proof round: the requests, already made, and the prover to ask.
@@ -50,8 +56,17 @@ pub(super) trait Round: Sized + Send + 'static {
     /// The rounds of this kind in flight.
     fn waiting(proofs: &mut ProofsInFlight) -> &mut BTreeMap<u64, Waiting<Self>>;
 
-    /// Complete the spend under the persona's bundle and answer the ask.
-    fn finish(self, engine: &mut StakeEngine, proofs: Result<Self::Proofs, StakeEngineError>);
+    /// Complete the spend under the bundle of the persona at `slot` and
+    /// answer the ask.
+    fn finish(
+        self,
+        engine: &mut StakeEngine,
+        slot: PSlot,
+        proofs: Result<Self::Proofs, StakeEngineError>,
+    );
+
+    /// Answer the ask with why the round ended before its proofs came back.
+    fn refuse(self, ended: StakeEngineError);
 }
 
 /// A drain's, a bond post's or a release's round: one spend's proofs.
@@ -67,10 +82,22 @@ impl Round for SpendFinish {
         &mut proofs.spends
     }
 
-    fn finish(self, engine: &mut StakeEngine, proofs: Result<SignedProofs, StakeEngineError>) {
+    fn finish(
+        self,
+        engine: &mut StakeEngine,
+        slot: PSlot,
+        proofs: Result<SignedProofs, StakeEngineError>,
+    ) {
         match self {
-            Self::Drain(finish) => engine.finish_drain(finish, proofs),
-            Self::BondPost(finish) => engine.finish_bond_post(finish, proofs),
+            Self::Drain(finish) => engine.finish_drain(slot, finish, proofs),
+            Self::BondPost(finish) => engine.finish_bond_post(slot, finish, proofs),
+        }
+    }
+
+    fn refuse(self, ended: StakeEngineError) {
+        match self {
+            Self::Drain(finish) => finish.refuse(ended),
+            Self::BondPost(finish) => finish.refuse(ended),
         }
     }
 }
@@ -82,8 +109,17 @@ impl Round for Box<ClaimFinish> {
         &mut proofs.claims
     }
 
-    fn finish(self, engine: &mut StakeEngine, proofs: Result<Self::Proofs, StakeEngineError>) {
-        engine.finish_claim(*self, proofs);
+    fn finish(
+        self,
+        engine: &mut StakeEngine,
+        slot: PSlot,
+        proofs: Result<Self::Proofs, StakeEngineError>,
+    ) {
+        engine.finish_claim(slot, *self, proofs);
+    }
+
+    fn refuse(self, ended: StakeEngineError) {
+        self.refuse_claim(ended);
     }
 }
 
@@ -97,8 +133,37 @@ pub(super) struct ProofsInFlight {
 
 /// One round in flight.
 pub(super) struct Waiting<R> {
+    /// The persona whose spend it is: a change to the slot ends the round.
+    slot: PSlot,
     task: JoinHandle<()>,
     finish: R,
+}
+
+/// End the rounds in `rounds` that `ends` picks: abort each task, answer its
+/// ask with `why`, and forget it. The aborted tasks, for a caller that waits
+/// for them to be gone.
+fn end_rounds<R: Round>(
+    rounds: &mut BTreeMap<u64, Waiting<R>>,
+    ends: impl Fn(PSlot) -> bool,
+    why: RoundEnd,
+) -> Vec<JoinHandle<()>> {
+    let ended: Vec<u64> = rounds
+        .iter()
+        .filter(|(_, waiting)| ends(waiting.slot))
+        .map(|(ticket, _)| *ticket)
+        .collect();
+    ended
+        .into_iter()
+        .filter_map(|ticket| rounds.remove(&ticket))
+        .map(|waiting| {
+            waiting.task.abort();
+            waiting.finish.refuse(StakeEngineError::RoundEnded {
+                slot: waiting.slot,
+                why,
+            });
+            waiting.task
+        })
+        .collect()
 }
 
 /// Ask the prover for one spend's proofs. `refused` names the builder's
@@ -122,9 +187,11 @@ pub(super) fn answer<R: kameo::Reply>(reply: Option<ReplySender<R>>, value: R) {
 }
 
 impl StakeEngine {
-    /// Run `proving` off the mailbox, and `finish` when it is done.
+    /// Run `proving` off the mailbox for the persona at `slot`, and `finish`
+    /// when it is done.
     pub(super) fn prove_then<R: Round>(
         &mut self,
+        slot: PSlot,
         proving: Proving<R::Proofs>,
         finish: R,
         actor: &ActorRef<Self>,
@@ -145,23 +212,44 @@ impl StakeEngine {
                     .await;
             }
         });
-        R::waiting(&mut self.proofs).insert(ticket, Waiting { task, finish });
+        R::waiting(&mut self.proofs).insert(ticket, Waiting { slot, task, finish });
     }
 
-    /// Abort every proof round and wait until each is gone. Only the actor's
-    /// stop does this; the asks it leaves unanswered see the actor stopped.
+    /// End every round of the persona at `slot` (the module doc): the handler
+    /// that changes the slot calls it, in the same step as the change.
+    pub(super) fn end_rounds_of(&mut self, slot: PSlot, why: RoundEnd) {
+        let ends = |of: PSlot| of == slot;
+        drop(end_rounds(&mut self.proofs.spends, ends, why));
+        drop(end_rounds(&mut self.proofs.claims, ends, why));
+    }
+
+    /// End every round, answering each with the stake engine's stop, and wait
+    /// until each task is gone. Only the actor's stop does this.
     pub(super) async fn stop_proofs(&mut self) {
-        let spends = std::mem::take(&mut self.proofs.spends);
-        let claims = std::mem::take(&mut self.proofs.claims);
-        let tasks = spends
-            .into_values()
-            .map(|waiting| waiting.task)
-            .chain(claims.into_values().map(|waiting| waiting.task));
+        let why = RoundEnd::EngineStopped;
+        let mut tasks = end_rounds(&mut self.proofs.spends, |_| true, why);
+        tasks.extend(end_rounds(&mut self.proofs.claims, |_| true, why));
         for task in tasks {
-            task.abort();
             // Cancelled, or it panicked and the hook has logged it.
             let _ended = task.await;
         }
+    }
+}
+
+/// Test-only: how many proof rounds are in flight.
+#[cfg(test)]
+pub(crate) struct ProofRoundsInFlight;
+
+#[cfg(test)]
+impl Message<ProofRoundsInFlight> for StakeEngine {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        _msg: ProofRoundsInFlight,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        self.proofs.spends.len() + self.proofs.claims.len()
     }
 }
 
@@ -181,10 +269,12 @@ impl<R: Round> Message<Proved<R>> for StakeEngine {
         msg: Proved<R>,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let Some(waiting) = R::waiting(&mut self.proofs).remove(&msg.ticket) else {
-            return Ok(());
-        };
-        waiting.finish.finish(self, msg.proofs?);
+        // A panic is a fault of the code, whatever became of its round.
+        let proofs = msg.proofs?;
+        // Ended by a change to its slot: the ask is answered already.
+        if let Some(waiting) = R::waiting(&mut self.proofs).remove(&msg.ticket) {
+            waiting.finish.finish(self, waiting.slot, proofs);
+        }
         Ok(())
     }
 }

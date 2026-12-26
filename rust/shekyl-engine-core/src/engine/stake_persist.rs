@@ -3,11 +3,11 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Persist-before-use for archival bond records — the [`PersistedBondTicket`]
-//! typestate (typed contract #1, `ARCHIVAL_BOND_CONSTRUCTION.md` §10.2) and its
-//! sole producer [`record_bond_in`].
+//! Persist-before-use for archival bond records (typed contract #1,
+//! `ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): [`record_bond_in`], the save of a
+//! persona's live-bond record.
 //!
-//! # Why a typestate, not a discipline
+//! # Why the order matters
 //!
 //! A bond's building persona must have its live-bond record durably committed
 //! **before** the persona key signs the bond. The ordering is load-bearing:
@@ -19,28 +19,21 @@
 //! un-releasable. Persist-before-use makes the only crash failure a *wasted
 //! slot* (cursor ahead of chain — benign, slots are free), never a *lost* one.
 //!
-//! A two-line sign/persist reordering is invisible in review and catastrophic
-//! in effect, so the ordering is lifted into the type system rather than left as
-//! a comment: [`record_bond_in`] returns a [`PersistedBondTicket`],
-//! and 2c-2b's `plan_bond_post(ticket: PersistedBondTicket, ..)` *consumes* it. With
-//! no other constructor, "sign before persist" has no expressible form — there
-//! is no ticket to pass.
+//! # Who holds the order
 //!
-//! # Why the ticket witnesses durability
+//! The stake engine, in its own state. Its funding handler asks the ledger
+//! owner to save the record ([`record_bond_in`] runs in that owner's step)
+//! and tags the persona bonded only on the answer
+//! (`StakeEngine::tag_bonded`); a wallet that opens tags each persona whose
+//! record it read. The plan and the bond's assembly each refuse a persona
+//! not tagged bonded (`StakeEngineError::BondNotRecorded`), in the handler
+//! the message arrives at. No token carries the save from one message to the
+//! next (`OWNERSHIP_ROUND.md` OW-R2).
 //!
-//! The only way to obtain a [`PersistedBondTicket`] is to call
-//! [`record_bond_in`], whose body goes through the ledger owner's save
-//! ([`LedgerCommit`]) → `shekyl-engine-file`'s `atomic_write_file`
-//! (`tmp → fsync → rename → fsync(parent)`). The ticket therefore witnesses a
-//! **durable, crash-atomic** commit, not merely an in-memory mutation — the
-//! persist-before-use guarantee is downstream of that write atomicity.
-//!
-//! # The cross-split seam
-//!
-//! This module *produces* the type (PR 2c-2a); the 2c-2b request path *consumes*
-//! it. The contract between the two PRs is a Rust type the consumer cannot
-//! forge, not a convention it has to remember. Inert until 2c-2b wires the
-//! consumer; the producer itself carries no dead-code suppression.
+//! The save goes through the ledger owner's commit ([`LedgerCommit`]) →
+//! `shekyl-engine-file`'s `atomic_write_file`
+//! (`tmp → fsync → rename → fsync(parent)`), so the answer the tag waits on
+//! is a **durable, crash-atomic** commit, not an in-memory mutation.
 
 use shekyl_engine_state::StakingBlock;
 use shekyl_types::{BlockHeight, PCanonicalId};
@@ -53,72 +46,6 @@ use super::stake_engine::PSlot;
 #[cfg(any(test, feature = "test-helpers"))]
 use super::{traits::PersistenceEngine, Engine, EngineSignerKind};
 
-/// Proof that an archival bond's per-persona live-bond record was **durably
-/// persisted** for a specific persona slot (typed contract #1).
-///
-/// Minted only by [`record_bond_in`] after a successful
-/// crash-atomic `save_state`; the field is module-private and there is no other
-/// constructor, so a ticket cannot exist without the durable commit having
-/// happened. Consumed **by value** by 2c-2b's `plan_bond_post`, so one persist
-/// authorizes one sign — persist-before-use, enforced structurally.
-///
-/// Deliberately **not** `Clone`: a ticket is single-use evidence of one commit;
-/// duplicating it would let one persist authorize two signs (mirrors the
-/// `AllKeysBlob` Not-Clone discipline, `21-reversion-clause-discipline.mdc`).
-/// Reopen this only if a 2c-2b caller provably needs to re-sign the *same*
-/// already-persisted record, with documented justification.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct PersistedBondTicket {
-    /// The persona slot whose live-bond record this ticket witnesses. Bound so
-    /// 2c-2b's `plan_bond_post` can assert the ticket matches the persona being
-    /// signed (a ticket for slot A cannot authorize a sign for slot B).
-    p_slot: PSlot,
-}
-
-impl PersistedBondTicket {
-    /// The persona slot this ticket was minted for.
-    #[must_use]
-    pub(crate) fn p_slot(&self) -> PSlot {
-        self.p_slot
-    }
-
-    /// Spends the ticket on a plan, for the slot it was minted for.
-    #[must_use]
-    pub(crate) fn into_slot(self) -> PSlot {
-        self.p_slot
-    }
-
-    /// The ticket for signing a plan at its due block
-    /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3): the request's
-    /// [`record_bond_in`] already committed `p_slot` durably and
-    /// consumed its ticket to plan, so the witness at due is that durable
-    /// record itself. `bonded` is the ledger's `bonded_slots`; `None` when
-    /// `p_slot` is not in it, so a ticket still cannot exist without the
-    /// commit having happened.
-    ///
-    /// This is the reopening the type's doc names: a caller that re-signs an
-    /// already-persisted record. One plan is signed once; a post never sent is
-    /// re-signed only in place of itself (BD-Q3 Rule 1), so one commit still
-    /// authorizes one live post.
-    #[must_use]
-    pub(crate) fn for_recorded_slot(bonded: &[u32], p_slot: PSlot) -> Option<Self> {
-        bonded.contains(&p_slot.index()).then_some(Self { p_slot })
-    }
-
-    /// Test-only ticket constructor for negative-control tests that need a
-    /// ticket without going through the real [`record_bond_in`]
-    /// path (e.g. slot-mismatch tests that need a ticket for a specific slot
-    /// that was never actually persisted).
-    ///
-    /// **Must not be used in production paths.** The name is intentionally
-    /// awkward to prevent accidental use: a legitimate caller always goes
-    /// through `record_bond`.
-    #[cfg(test)]
-    pub(crate) fn __test_only_forge(p_slot: PSlot) -> Self {
-        Self { p_slot }
-    }
-}
-
 /// [`record_bond_in`] for a test or a test harness that holds an engine.
 #[cfg(any(test, feature = "test-helpers"))]
 #[allow(private_bounds)]
@@ -130,10 +57,7 @@ impl<
         F: PersistenceEngine,
     > Engine<S, D, super::LedgerHandle, E, super::LocalRefresh, P, F>
 {
-    pub(crate) async fn persist_bond_record(
-        &self,
-        slot: PSlot,
-    ) -> Result<PersistedBondTicket, PersistenceError> {
+    pub(crate) async fn persist_bond_record(&self, slot: PSlot) -> Result<(), PersistenceError> {
         self.ledger
             .record_bond(slot)
             .await
@@ -141,8 +65,8 @@ impl<
     }
 }
 
-/// Durably commit the live-bond record for persona `slot`, returning the
-/// [`PersistedBondTicket`] that 2c-2b's `plan_bond_post` consumes.
+/// Durably commit the live-bond record for persona `slot`. The stake engine
+/// tags the persona bonded on its `Ok` (the module doc).
 ///
 /// Records `slot` in [`StakingBlock::bonded_slots`] (idempotent — a repeat
 /// of an already-recorded slot is a no-op on the set), flips
@@ -155,20 +79,19 @@ impl<
 ///
 /// The change and the save are one step of the ledger owner
 /// ([`LedgerHandle::record_bond`](super::LedgerHandle::record_bond), which runs this). On `Ok`, the record is
-/// durably on disk (`atomic_write_file`), so the returned ticket
-/// witnesses a crash-atomic commit.
+/// durably on disk (`atomic_write_file`): a crash-atomic commit.
 ///
 /// # Errors
 ///
-/// [`PersistenceError`] if the durable `save_state` fails; in that case **no
-/// ticket is produced**, so the caller cannot proceed to sign, and the
+/// [`PersistenceError`] if the durable `save_state` fails; in that case the
+/// persona is not tagged bonded, so nothing signs its bond, and the
 /// in-memory record is restored in the same step, so no later save
 /// writes it — persist failure fails the operation closed, never open.
 pub(crate) fn record_bond_in<C: LedgerCommit + ?Sized>(
     wallet: &mut shekyl_engine_state::WalletLedger,
     commit: &C,
     slot: PSlot,
-) -> Result<PersistedBondTicket, PersistenceError> {
+) -> Result<(), PersistenceError> {
     // Change the staking block and save in one step of the ledger owner:
     // no refresh merge can come between the record and its save.
     let staking: &mut StakingBlock = &mut wallet.staking;
@@ -185,7 +108,7 @@ pub(crate) fn record_bond_in<C: LedgerCommit + ?Sized>(
     // Monotone-forward: cursor never at/below an observed bonded slot.
     staking.p_slot = staking.monotone_current_slot_from_record();
 
-    // Durable, crash-atomic write — the property the ticket witnesses.
+    // Durable, crash-atomic write — the property the bonded tag waits on.
     // A failed save restores the record in the same step (A19 audit):
     // without the undo the unsaved slot stayed in memory and the next
     // unrelated save wrote a bond record no bond was signed for.
@@ -198,12 +121,12 @@ pub(crate) fn record_bond_in<C: LedgerCommit + ?Sized>(
             staking.p_slot,
         ) = before;
     })?;
-    // The ticket authorizes signing, and the signed post is broadcast.
-    // An unconfirmed save keeps the applied record and mints
-    // nothing; a retry saves again.
+    // The answer lets the bond be signed, and the signed post is broadcast.
+    // An unconfirmed save keeps the applied record and answers an error;
+    // a retry saves again.
     require_confirmed(durability)?;
 
-    Ok(PersistedBondTicket { p_slot: slot })
+    Ok(())
 }
 
 /// [`record_stop_in`] for a test that holds an engine.

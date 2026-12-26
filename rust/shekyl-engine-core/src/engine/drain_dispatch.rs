@@ -115,7 +115,7 @@ pub(crate) enum DrainRequestError {
     NotStaker,
     /// A stake-actor call **outside** the assembly itself refused (the
     /// canonical-id projection — which folds a corrupted resident key's
-    /// encoding failure into its own error — or the handle mint);
+    /// encoding failure into its own error);
     /// assembly-time refusals arrive as [`Self::Drain`].
     #[error("stake engine: {0}")]
     Stake(#[from] StakeEngineError),
@@ -370,12 +370,10 @@ where
             ));
         }
 
-        let handle = stake.mint_handle(p_slot).await?;
-
         // Assemble through the production pipeline — the reply comes back
         // unbroadcast (CB-3); routing it is the step below, not the builder's.
         let orchestrated = orchestrate_drain(
-            handle,
+            p_slot,
             DrainCtx {
                 stake: &stake,
                 tree: &curve_tree,

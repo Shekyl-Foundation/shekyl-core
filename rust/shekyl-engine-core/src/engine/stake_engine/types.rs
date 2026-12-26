@@ -346,9 +346,7 @@ pub(crate) fn wipe_bonded(persona: BondedPersona) {
 ///
 /// Constructible only when the retirement predicate holds, so a witness *existing*
 /// is proof the persona is retire-eligible — and since the actor has no chain to
-/// re-verify against, the witness **is** the guard. Mirrors the
-/// [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket) /
-/// [`PersonaHandle`] evidence-typestate pattern. The discipline is the same
+/// re-verify against, the witness **is** the guard. The discipline is the same
 /// positive-confirmation, never-absence rule as SP-6's GC and SP-7's
 /// `AbsentVerified`: a *wrong* retire wipes a still-live persona's `bond_spend`
 /// key → can't release → **stuck funds**, the exact mirror of a wrongful GC, which
@@ -478,77 +476,6 @@ impl std::fmt::Debug for FundedSlots {
         f.write_str("FundedSlots(<redacted funding-history>)")
     }
 }
-
-/// An operation-scoped capability to use a held persona's keys (typed
-/// contract #2).
-///
-/// Minted only by [`MintPersonaHandle`](crate::engine::stake_engine::persona::MintPersonaHandle) for a slot actually in the held set, so
-/// "use an unheld persona" has no expressible form — the membership check
-/// lives at the single slot→handle boundary, not at every use site. The handle
-/// carries the actor's wipe [`generation`](crate::engine::stake_engine::actor::StakeEngine::generation) at mint
-/// time, and the message that uses it consumes it **by value**: a handle
-/// authorizes exactly one operation.
-///
-/// **Operation-scoped.** A wipe that removes a held slot (the retire wipe)
-/// advances the generation, so any handle minted before it is stale
-/// ([`StakeEngineError::StaleHandle`]). A handle therefore cannot outlive a
-/// wipe, which is what makes "sign against wiped memory" unexpressible.
-/// Changing which persona serves wipes nothing and leaves every handle valid.
-///
-/// Deliberately **not** `Clone` — there is no caller that needs to retain or
-/// duplicate a handle (mirrors the `AllKeysBlob` Not-Clone discipline,
-/// `21-reversion-clause-discipline.mdc`); reopen this if a caller emerges that
-/// provably needs to drive two actor operations from one mint, with
-/// documented justification.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct PersonaHandle {
-    pub(crate) p_slot: PSlot,
-    pub(crate) generation: u64,
-}
-
-impl PersonaHandle {
-    /// The slot this handle authorizes.
-    #[must_use]
-    pub(crate) fn p_slot(&self) -> PSlot {
-        self.p_slot
-    }
-}
-
-/// Always-on compile-time guard: the two operation capability tokens
-/// ([`PersonaHandle`], [`PersistedBondTicket`]) must remain **single-use** —
-/// neither `Clone` nor `Copy`. Their single-use-ness is what makes "use an
-/// unheld persona" (typed contract #2) and "construct before persist" (typed
-/// contract #1) unrepresentable: a token is consumed *by value* by
-/// `plan_bond_post` and cannot be duplicated to bypass the consumption.
-///
-/// This replaces the originally-planned `trybuild` compile-fail tests for S7(c)
-/// (`ARCHIVAL_BOND_REQUEST_2C2B_PLAN.md` §4 R0-D# finding): `trybuild` compiles
-/// each case as an **external** crate, which cannot name these `pub(crate)`
-/// firewall types without a re-export that would itself re-expose the internals
-/// the firewall exists to encapsulate. The enforcement is the type system —
-/// module-private fields + `!Clone` + by-value consumption — which holds for
-/// **all** code unconditionally, a stronger guarantee than any external
-/// snapshot. This `const _` block is the regression guard that the `!Clone`
-/// half of that guarantee is never silently weakened by a careless
-/// `#[derive(Clone)]`. It is a zero-cost compile-time check (no runtime, no
-/// dependency); it is the inlined equivalent of
-/// `static_assertions::assert_not_impl_all!`.
-///
-/// If either token gains a `Clone`/`Copy` impl, the `AmbiguousIfImpl`
-/// resolution below becomes ambiguous and the crate fails to compile.
-const _: fn() = || {
-    trait AmbiguousIfImpl<A> {
-        fn token_must_stay_single_use() {}
-    }
-    impl<T> AmbiguousIfImpl<()> for T {}
-    struct Invalid;
-    impl<T: Clone> AmbiguousIfImpl<Invalid> for T {}
-
-    // Resolves uniquely iff the type is NOT `Clone`; ambiguous (compile error)
-    // if a `Clone` impl is ever added.
-    let _ = <PersonaHandle as AmbiguousIfImpl<_>>::token_must_stay_single_use;
-    let _ = <crate::engine::stake_persist::PersistedBondTicket as AmbiguousIfImpl<_>>::token_must_stay_single_use;
-};
 
 /// The public identity of a held persona `P`.
 ///
@@ -686,22 +613,22 @@ pub(crate) enum StakeEngineError {
     /// lookahead budget `{p_slot ..= p_slot+k}` is consumed (moved past the
     /// pre-derived window). A *real* domain state, not a can't-happen: under
     /// Model D the seed is gone after `assemble()`, so reaching a fresh slot
-    /// requires re-deriving the union, i.e. **reopen the wallet**. Held distinct
-    /// from [`Self::StaleHandle`] precisely because the recovery differs (reopen
-    /// vs. re-mint).
+    /// requires re-deriving the union, i.e. **reopen the wallet**. Every
+    /// message that names a slot is refused with this by its own handler when
+    /// the slot is not held at the moment it arrives.
     #[error(
         "archival lookahead exhausted: slot {requested:?} is not in the held \
          persona set; close and reopen the wallet to extend the lookahead"
     )]
     LookaheadExhausted { requested: PSlot },
 
-    /// A [`PersonaHandle`] was presented after a wipe advanced the actor's
-    /// generation — i.e. it was retained across a wipe (typed contract #2:
-    /// handles are operation-scoped). The persona it named may have been
-    /// wiped; using it would risk a use-after-wipe, so it is rejected.
-    /// Non-terminal: mint a fresh handle and retry.
-    #[error("stale persona handle: re-mint a handle (a persona was wiped since it was issued)")]
-    StaleHandle,
+    /// The persona's slot changed while its transaction was proved, and the
+    /// stake engine ended the operation then ([`RoundEnd`]). Nothing was
+    /// signed after the change. Not a fault of the caller's: a retire, a stop
+    /// or a serving change took the slot, and the caller asks again only if it
+    /// still wants the transaction.
+    #[error("the persona at slot {slot:?} changed while its transaction was proved: {why}")]
+    RoundEnded { slot: PSlot, why: RoundEnd },
 
     /// Another persona is serving, so the one asked to begin serving waits
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live). Not a
@@ -750,18 +677,12 @@ pub(crate) enum StakeEngineError {
     )]
     RngDegeneracy,
 
-    /// The persona and the [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket)
-    /// a bond was planned or assembled with name different persona slots. A ticket witnesses the durable persist for a
-    /// *specific* slot; it cannot authorize a bond operation for any other slot.
-    /// Non-terminal: ensure both are obtained for the same `p_slot`.
-    #[error(
-        "bond-post slot mismatch: handle names slot {handle_slot:?}, \
-         ticket names slot {ticket_slot:?}; both must name the same persona slot"
-    )]
-    SlotMismatch {
-        handle_slot: PSlot,
-        ticket_slot: PSlot,
-    },
+    /// The persona at `p_slot` has no saved bond record, so its bond is not
+    /// planned or posted. The planning asks the ledger owner for the record;
+    /// the post at its due block reads the stake engine's own tag, which the
+    /// record's save sets ([`HeldPersona::note_persisted_bond`]).
+    #[error("the persona at slot {p_slot:?} has no saved bond record")]
+    BondNotRecorded { p_slot: PSlot },
 
     /// The record cannot support a full exit yet — a **producer-side refusal**,
     /// not a construction failure.
@@ -776,21 +697,21 @@ pub(crate) enum StakeEngineError {
     #[error("record is not ready to exit: {0}")]
     ReleaseNotReady(#[from] ReleaseNotReady),
 
-    /// The record facts describe a different persona than the handle does.
+    /// The record facts describe a different persona than the slot does.
     ///
-    /// A handle proves its slot is held; it says nothing about *whose* record
-    /// was read. The two arrive as independent values, so a `Release` that
+    /// A held slot names its keys; it says nothing about *whose* record was
+    /// read. The two arrive as independent values, so a `Release` that
     /// paired one persona's balance and cooldown anchors with another's keys
     /// would answer readiness from the wrong record and then build a post for
     /// the right one. Not a user-facing condition — it is a caller bug, and the
     /// message says so rather than suggesting a remedy the user does not have.
     #[error(
-        "internal error: the bond record and the persona handle name different personas; \
+        "internal error: the bond record and the persona slot name different personas; \
          the exit was not assembled"
     )]
     RecordPersonaMismatch,
 
-    /// Bond construction failed after the actor validated the handle and ticket
+    /// Bond construction failed after the actor checked the slot and its record
     /// (`AssembleBond`, S2). The persona bundle was available but
     /// [`build_join_market_vin`](shekyl_archival_bond_builder::build_join_market_vin) returned an error — see the wrapped
     /// [`BondBuildError`] for the specific cause (`BondFloorZero`,
@@ -870,6 +791,25 @@ pub(crate) enum StakeEngineError {
          its identity key and its other keys are unaffected"
     )]
     ReceiptKeyUndecodable,
+}
+
+/// What ended a proof round before its proofs came back
+/// ([`StakeEngineError::RoundEnded`]). The owner ends a slot's rounds in the
+/// handler that changes the slot, so nothing is checked when the proofs return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum RoundEnd {
+    /// The persona was retired and its keys wiped.
+    #[error("the persona was retired")]
+    Retired,
+    /// The persona stopped or began being the one this wallet serves.
+    #[error("which persona serves changed")]
+    ServingChanged,
+    /// The persona was ended for good this session.
+    #[error("the persona was ended")]
+    PersonaEnded,
+    /// The stake engine stopped.
+    #[error("the stake engine stopped")]
+    EngineStopped,
 }
 
 impl StakeEngineError {

@@ -57,8 +57,7 @@ use super::types::*;
 /// the actor (`REWARD_EMISSION_VIN_PLAN.md` §8.0.2/§8.0.3, PR-3 commit 4) —
 /// the emission sibling of [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond).
 ///
-/// No [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket) and
-/// no entry-seam plan: the claim consumes no funding-entry seam (the bond is
+/// No saved bond record is asked for and no entry-seam plan: the claim consumes no funding-entry seam (the bond is
 /// already on-chain), and claim-broadcast timing belongs to the cadence
 /// driver's epoch-claim leg (through the `claim_dispatch` seam,
 /// `ENGINE_CADENCE_DRIVER.md` §4), deliberately outside this builder (same
@@ -75,8 +74,8 @@ use super::types::*;
 /// tx PQC auths. The emission vin cannot be covered by the hash its own
 /// proof and auths sign over.
 pub(crate) struct AssembleEmissionClaim {
-    /// Operation-scoped capability proving the slot is currently held.
-    pub handle: PersonaHandle,
+    /// The persona claiming. The handler refuses a slot it does not hold.
+    pub p_slot: PSlot,
     /// The sealed operand set — claim source, the persona's two coins and
     /// their membership paths — mintable only through
     /// [`DesignatedPair::seal`](crate::engine::backing_set::DesignatedPair::seal)
@@ -149,13 +148,9 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // come back ([`complete_claim`]).
         let (delegated, reply) = ctx.reply_sender();
         match self.claim_half(msg) {
-            Ok((handle, proving, rest)) => {
-                let finish = Box::new(ClaimFinish {
-                    handle,
-                    rest,
-                    reply,
-                });
-                self.prove_then(proving, finish, ctx.actor_ref());
+            Ok((p_slot, proving, rest)) => {
+                let finish = Box::new(ClaimFinish { rest, reply });
+                self.prove_then(p_slot, proving, finish, ctx.actor_ref());
             }
             Err(refused) => answer(reply, Err(refused)),
         }
@@ -172,8 +167,6 @@ pub(super) struct ClaimProofs {
 
 /// What a claim keeps in the actor while it is proved.
 pub(super) struct ClaimFinish {
-    /// Checked again when the proofs come back.
-    handle: PersonaHandle,
     rest: ClaimRest,
     reply: Option<ReplySender<Result<AssembledEmissionClaim, StakeEngineError>>>,
 }
@@ -216,11 +209,11 @@ impl StakeEngine {
     fn claim_half(
         &self,
         msg: AssembleEmissionClaim,
-    ) -> Result<(PersonaHandle, Proving<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
-        // ── Step 1: handle validation (no ticket, no entry-seam draw —
-        // see the message doc). ─────────────────────────────────────────
-        self.validate_handle(&msg.handle)?;
-        let handle_slot = msg.handle.p_slot();
+    ) -> Result<(PSlot, Proving<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+        // ── Step 1: the slot is held, checked as the message arrives (no
+        // entry-seam draw — see the message doc). ───────────────────────
+        let slot = msg.p_slot;
+        let keys = self.held_keys(slot)?;
 
         // ── Step 2: unseal the operands. Consistency is the TYPE's, not
         // this handler's: `ClaimOperands` is mintable only through
@@ -229,14 +222,9 @@ impl StakeEngine {
         // eligibility hold by possession.
         let ops = msg.operands.into_parts();
 
-        // ── Step 3: borrow the held bundle (never crosses the boundary).
-        // CB-2: everything below signs with material derived from this
-        // pre-derived bundle; the seed is not re-acquired anywhere.
-        let keys = self
-            .held
-            .get(&handle_slot)
-            .expect("validate_handle confirmed slot is held")
-            .keys();
+        // ── Step 3: the held bundle borrowed in step 1 never crosses the
+        // boundary. CB-2: everything below signs with material derived from
+        // this pre-derived bundle; the seed is not re-acquired anywhere.
 
         // ── Step 4: derive + size the claims leg (single-evaluator: rows
         // and rewards ride the derivation; assembly never re-runs the
@@ -522,7 +510,7 @@ impl StakeEngine {
         });
 
         Ok((
-            msg.handle,
+            slot,
             proving,
             ClaimRest {
                 source: ops.source,
@@ -554,28 +542,28 @@ impl StakeEngine {
         ))
     }
 
-    /// The claim's proofs are back: complete it under the persona's bundle,
-    /// if the handle still holds it, and answer the ask.
+    /// The claim's proofs are back: complete it under the persona's bundle
+    /// and answer the ask. A change to the slot ended the round before this
+    /// (`super::proving`), so the slot is still the one the claim began with.
     pub(super) fn finish_claim(
         &mut self,
+        slot: PSlot,
         finish: ClaimFinish,
         proofs: Result<Box<ClaimProofs>, StakeEngineError>,
     ) {
-        let ClaimFinish {
-            handle,
-            rest,
-            reply,
-        } = finish;
+        let ClaimFinish { rest, reply } = finish;
         let finished = proofs.and_then(|proofs| {
-            self.validate_handle(&handle)?;
-            let keys = self
-                .held
-                .get(&handle.p_slot())
-                .expect("validate_handle confirmed slot is held")
-                .keys();
+            let keys = self.held_keys(slot)?;
             complete_claim(keys, &self.network, rest, *proofs)
         });
         answer(reply, finished);
+    }
+}
+
+impl ClaimFinish {
+    /// Answer the ask with why the round ended.
+    pub(super) fn refuse_claim(self: Box<Self>, ended: StakeEngineError) {
+        answer(self.reply, Err(ended));
     }
 }
 

@@ -34,7 +34,6 @@ use super::super::refresh::LedgerSnapshot;
 use super::super::scan_floor::{anchor_ledger_block, AnchorBlock};
 use super::super::spend_readiness::SpendReadiness;
 use super::super::stake_engine::PSlot;
-use super::super::stake_persist::PersistedBondTicket;
 use super::{
     Answer, BalanceRead, LedgerActor, LedgerHandle, LedgerStopped, MergeSeal, StakingFacts,
     TransferRecords,
@@ -297,7 +296,7 @@ pub(crate) struct RecordBond {
 }
 
 impl Message<RecordBond> for LedgerActor {
-    type Reply = Answer<Result<PersistedBondTicket, PersistenceError>>;
+    type Reply = Answer<Result<(), PersistenceError>>;
 
     async fn handle(&mut self, msg: RecordBond, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(super::super::stake_persist::record_bond_in(
@@ -579,7 +578,7 @@ impl LedgerHandle {
     pub(crate) async fn record_bond(
         &self,
         slot: PSlot,
-    ) -> Result<Result<PersistedBondTicket, PersistenceError>, LedgerStopped> {
+    ) -> Result<Result<(), PersistenceError>, LedgerStopped> {
         self.ask(RecordBond { slot }).await
     }
 

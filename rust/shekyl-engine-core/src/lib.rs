@@ -219,9 +219,8 @@ pub mod __test_helpers {
     /// Turn an open [`Engine`] into a staker: persist a bond record for `slot`,
     /// which sets `staking_enabled` durably, so a subsequent reopen spawns the
     /// [`StakeEngine`](crate::engine::stake_engine::StakeEngine) and the
-    /// embedder's P-scan auto-start has a persona to scan as. The bond ticket is
-    /// discarded (the test only needs the staking-enabled side effect); errors
-    /// are flattened to a `String` so no `pub(crate)` error type leaks.
+    /// embedder's P-scan auto-start has a persona to scan as. Errors are
+    /// flattened to a `String` so no `pub(crate)` error type leaks.
     ///
     /// Test-only (feature-gated); never compiled into a default production build.
     pub async fn make_staker_for_test(
@@ -231,7 +230,6 @@ pub mod __test_helpers {
         engine
             .persist_bond_record(PSlot::from_raw(slot))
             .await
-            .map(|_ticket| ())
             .map_err(|e| e.to_string())
     }
 

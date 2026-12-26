@@ -7,7 +7,7 @@
 //! (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, the fill-failure table): ends it at
 //! once, holds it to its maximum wait, or retries it with no limit.
 
-use shekyl_types::{BlockHeight, ShardId};
+use shekyl_types::{BlockHeight, PSlot, ShardId};
 
 use super::DueBlock;
 use crate::engine::bond_assembly::BondAssemblyError;
@@ -282,7 +282,9 @@ fn funding_and_assembly_failures_map_to_their_class() {
         PlanAttempt::Wait(PlanWait::WalletBehind)
     );
     assert_eq!(
-        attempt(DueBlock::from_engine(StakeEngineError::StaleHandle)),
+        attempt(DueBlock::from_engine(StakeEngineError::BondNotRecorded {
+            p_slot: PSlot::from_raw(0)
+        })),
         PlanAttempt::Wait(PlanWait::AssemblyFailed)
     );
 }

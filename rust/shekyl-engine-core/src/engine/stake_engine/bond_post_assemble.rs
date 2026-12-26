@@ -312,8 +312,6 @@ pub(crate) fn finish_bond_post_tx(
 
 /// What a bond post or a release keeps in the actor while it is proved.
 pub(crate) struct BondPostFinish {
-    /// Checked again when the proofs come back.
-    handle: super::types::PersonaHandle,
     rest: BondPostRest,
     reply: BondPostReply,
 }
@@ -325,11 +323,11 @@ pub(crate) enum BondPostReply {
 }
 
 impl StakeEngine {
-    /// Prove the bond post `request` and `rest` make for `handle` on the
-    /// prover, and answer `reply` when it is done.
+    /// Prove the bond post `request` and `rest` make for the persona at
+    /// `slot` on the prover, and answer `reply` when it is done.
     pub(super) fn prove_bond_post(
         &mut self,
-        handle: super::types::PersonaHandle,
+        slot: super::types::PSlot,
         request: SpendProofRequest,
         rest: BondPostRest,
         reply: BondPostReply,
@@ -342,36 +340,32 @@ impl StakeEngine {
             })
             .await
         });
-        let finish = BondPostFinish {
-            handle,
-            rest,
-            reply,
-        };
-        self.prove_then(proving, SpendFinish::BondPost(finish), actor);
+        let finish = BondPostFinish { rest, reply };
+        self.prove_then(slot, proving, SpendFinish::BondPost(finish), actor);
     }
 
-    /// The post's proofs are back: complete it under the persona's bundle,
-    /// if the handle still holds it, and answer the ask.
+    /// The post's proofs are back: complete it under the persona's bundle
+    /// and answer the ask. A change to the slot ended the round before this
+    /// (`super::proving`), so the slot is still the one the post began with.
     pub(super) fn finish_bond_post(
         &mut self,
+        slot: super::types::PSlot,
         finish: BondPostFinish,
         proofs: Result<SignedProofs, StakeEngineError>,
     ) {
-        let BondPostFinish {
-            handle,
-            rest,
-            reply,
-        } = finish;
+        let BondPostFinish { rest, reply } = finish;
         let finished = proofs.and_then(|signed| {
-            self.validate_handle(&handle)?;
-            let keys = self
-                .held
-                .get(&handle.p_slot())
-                .expect("validate_handle confirmed slot is held")
-                .keys();
+            let keys = self.held_keys(slot)?;
             Ok(finish_bond_post_tx(keys, rest, signed)?)
         });
         reply.answer(finished);
+    }
+}
+
+impl BondPostFinish {
+    /// Answer the ask with why the round ended.
+    pub(super) fn refuse(self, ended: StakeEngineError) {
+        self.reply.answer(Err(ended));
     }
 }
 

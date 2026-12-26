@@ -10,68 +10,96 @@
 //! ([`StakeEngine::order_funding`]) and starts it in a task of its own
 //! ([`run_funding`]). The task builds the funding, asks the owner to record
 //! it ([`FundingBuilt`]), sends it, and the owner is told when it ends
-//! ([`FundingSettled`]). What must not meet a funding half made waits for
-//! that ([`Parked`]). The open stake's story, and why the funding runs
+//! ([`FundingSettled`]). The open stake's story, and why the funding runs
 //! here, is [`super::open_stake`]'s.
+//!
+//! The owner ends the funding itself, in the handler of the message that
+//! changes what it funds ([`StakeEngine::end_funding`]): a cancel, a new
+//! agreement, a pause, a withdrawal or a stop of its persona, the stake
+//! replaced, the stake engine's stop. It aborts the task and answers the
+//! gather in the same step, so nothing waits behind a funding, and nothing
+//! the funding reads is checked again when it comes back: a [`FundingBuilt`]
+//! for a funding that is no longer there is dropped, and its funding with
+//! it. A funding dropped unsent releases its inputs ([`BuiltFunding`]); one
+//! dropped in its submit is the send journal's, which offers the same bytes
+//! again.
 
+use std::ops::Deref;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kameo::actor::{ActorRef, WeakActorRef};
-use kameo::error::SendError as AskError;
 use kameo::message::{Context, Message};
 use kameo::reply::ReplySender;
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlanWait};
 use shekyl_engine_state::{UnfundedEnding, UnfundedStake, Withdrawal};
-use shekyl_types::{BlockHeight, ChainCount, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot, TxHash};
 use tokio::task::JoinHandle;
 
 use super::actor::StakeEngine;
 use super::open_stake::{GatherNext, GatherWait, StopPersona, WithdrawPlan};
-use super::proving::{answer, CatchPanic, TaskPanicked};
+use super::proving::{CatchPanic, TaskPanicked};
 use super::types::StakeEngineError;
 use crate::engine::bond_orchestrator::StakeError;
 use crate::engine::error::{PersistenceError, SendError};
 use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::pending::PendingTx;
-use crate::engine::stake_services::{
-    FundingSent, FundingTerms, SavedStake, StakeServices, WithdrawFailed,
-};
+use crate::engine::stake_services::{FundingSent, FundingTerms, StakeServices, WithdrawFailed};
 use crate::engine::transaction_submitter::canonical_tx_id;
 
-/// A funding being built or sent, by [`run_funding`]. Nothing aborts it while
-/// the wallet is open ([`StakeEngine::stop_funding`]).
+/// A funding being built or sent, by [`run_funding`]. The owner ends it
+/// ([`StakeEngine::end_funding`], the module doc).
 pub(super) struct FundingInFlight {
     /// This funding. A gather that is answered `Again` may start another for
     /// the same opening, and the task's messages name the one they are for.
     serial: u64,
-    /// The opening it funds. It may have ended since: its funding is then
-    /// released when it is built.
+    /// The opening it funds.
     opening: u64,
+    /// The persona it pays.
+    pub(super) slot: PSlot,
+    pub(super) persona: PCanonicalId,
+    /// Its plan is saved ([`FundingBuilt`]), and it is being sent.
+    pub(super) recorded: bool,
     task: JoinHandle<()>,
     /// The gather's question, answered when the funding is done. `None` when
     /// it was told rather than asked.
     gather: Option<ReplySender<Result<GatherNext, StakeEngineError>>>,
-    /// What came while it ran and waits for it to be done, in arrival
-    /// order.
-    parked: Vec<Parked>,
 }
 
-/// A message that waits for the funding being made, so it never meets one
-/// half made: a pause, so the close that follows meets none, and a
-/// withdrawal or a stop, so neither lands between the funding's record and
-/// its send. `None`: it was told, and nothing waits for its answer.
-pub(super) enum Parked {
-    Pause(Option<ReplySender<()>>),
-    Withdraw(
-        WithdrawPlan,
-        Option<ReplySender<Result<Withdrawal, WithdrawFailed>>>,
-    ),
-    Stop(
-        StopPersona,
-        Option<ReplySender<Result<(), PersistenceError>>>,
-    ),
+/// A built funding, released when it is dropped before its send is done: a
+/// funding task aborted, or a [`FundingBuilt`] dropped unread, does not keep
+/// its inputs. One aborted in its submit is the send journal's, and its
+/// release finds nothing to do (`StakeServices::discard`). The send's own
+/// outcome releases what it did not send ([`Self::sent`]).
+pub(super) struct BuiltFunding {
+    funding: PendingTx,
+    services: Arc<dyn StakeServices>,
+    /// Released on drop: the send is not done.
+    unsent: bool,
+}
+
+impl BuiltFunding {
+    /// The send is done, and its outcome released what it did not send.
+    fn sent(mut self) {
+        self.unsent = false;
+    }
+}
+
+impl Deref for BuiltFunding {
+    type Target = PendingTx;
+
+    fn deref(&self) -> &PendingTx {
+        &self.funding
+    }
+}
+
+impl Drop for BuiltFunding {
+    fn drop(&mut self) {
+        if self.unsent {
+            self.services.discard(self.funding.id);
+        }
+    }
 }
 
 /// A funding the owner has ordered: everything [`run_funding`] needs, read
@@ -91,7 +119,7 @@ pub(super) struct FundingOrder {
 
 /// A recorded funding, for [`run_funding`] to send.
 pub(super) struct FundingToSend {
-    funding: PendingTx,
+    funding: BuiltFunding,
     funding_tx: TxHash,
     /// How long the two saves took.
     saved: Duration,
@@ -108,7 +136,8 @@ fn funding_inputs(tx_bytes: &[u8]) -> usize {
 ///
 /// It holds the actor weakly, like the gather. A funding built after the
 /// actor has gone is released. Its owner is told when it ends, from
-/// [`StakeEngine::start_funding`] ([`FundingSettled`]).
+/// [`StakeEngine::start_funding`] ([`FundingSettled`]), and may abort it at
+/// any await: what it holds releases itself.
 async fn run_funding(
     actor: WeakActorRef<StakeEngine>,
     services: Arc<dyn StakeServices>,
@@ -116,7 +145,7 @@ async fn run_funding(
 ) {
     let FundingOrder {
         serial,
-        opening,
+        opening: _,
         stake,
         destination,
         claimed,
@@ -126,19 +155,22 @@ async fn run_funding(
     let persona = stake.persona;
     let _foreground = services.foreground();
     let building = Instant::now();
-    let built = services.build_funding(destination, stake.amount).await;
+    let built = services
+        .build_funding(destination, stake.amount)
+        .await
+        .map(|funding| BuiltFunding {
+            funding,
+            services: Arc::clone(&services),
+            unsent: true,
+        });
     let build = building.elapsed();
     let Some(owner) = actor.upgrade() else {
-        if let Ok(funding) = &built {
-            services.discard(funding.id);
-        }
         return;
     };
     let asked = owner
         .ask(FundingBuilt {
             services: Arc::clone(&services),
             serial,
-            opening,
             stake,
             claimed,
             funded_through,
@@ -146,27 +178,22 @@ async fn run_funding(
         })
         .await;
     drop(owner);
-    let FundingToSend {
+    // `None`: the owner released it or ended the stake. `Err`: it stopped
+    // with the funding unread, which released it.
+    let Ok(Some(FundingToSend {
         funding,
         funding_tx,
         saved,
-    } = match asked {
-        Ok(Some(send)) => send,
-        // The owner stopped before it read the funding.
-        Err(AskError::ActorNotRunning(unread)) => {
-            if let Ok(funding) = &unread.built {
-                services.discard(funding.id);
-            }
-            return;
-        }
-        // The owner released it or ended the stake; or it stopped with the
-        // funding unread, and the session's end takes its reservation.
-        Ok(None) | Err(_) => return,
+    })) = asked
+    else {
+        return;
     };
     let submitting = Instant::now();
     let sent = services.send_funding(persona, &funding, funding_tx).await;
+    let inputs = funding_inputs(&funding.tx_bytes);
+    funding.sent();
     tracing::info!(
-        inputs = funding_inputs(&funding.tx_bytes),
+        inputs,
         build_ms = build.as_millis(),
         saves_ms = saved.as_millis(),
         submit_ms = submitting.elapsed().as_millis(),
@@ -193,11 +220,10 @@ async fn run_funding(
 pub(super) struct FundingBuilt {
     services: Arc<dyn StakeServices>,
     serial: u64,
-    opening: u64,
     stake: UnfundedStake,
     claimed: ChainCount,
     funded_through: BlockHeight,
-    built: Result<PendingTx, StakeError>,
+    built: Result<BuiltFunding, StakeError>,
 }
 
 impl Message<FundingBuilt> for StakeEngine {
@@ -209,17 +235,19 @@ impl Message<FundingBuilt> for StakeEngine {
         msg: FundingBuilt,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // Ended while it was built: dropped, and its funding released.
         if self.funding.as_ref().map(|funding| funding.serial) != Some(msg.serial) {
-            // Not the funding this owner started; nothing records it.
-            if let Ok(funding) = &msg.built {
-                msg.services.discard(funding.id);
-            }
             return None;
         }
         match self.record_built(msg).await {
-            Ok(send) => Some(send),
+            Ok(send) => {
+                if let Some(funding) = self.funding.as_mut() {
+                    funding.recorded = true;
+                }
+                Some(send)
+            }
             Err(next) => {
-                self.settle_funding(next).await;
+                self.settle_funding(next);
                 None
             }
         }
@@ -243,13 +271,14 @@ impl Message<FundingSettled> for StakeEngine {
         msg: FundingSettled,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        if self.funding.as_ref().map(|funding| funding.serial) != Some(msg.serial) {
-            return Ok(());
-        }
+        // A panic is a fault of the code, whatever became of its funding.
         if msg.panicked {
             return Err(TaskPanicked("funding"));
         }
-        self.settle_funding(GatherNext::Done).await;
+        if self.funding.as_ref().map(|funding| funding.serial) != Some(msg.serial) {
+            return Ok(());
+        }
+        self.settle_funding(GatherNext::Done);
         Ok(())
     }
 }
@@ -279,7 +308,8 @@ impl StakeEngine {
     ///
     /// The build runs first, in [`run_funding`]; 1 and 2 are
     /// [`FundingBuilt`]'s, here; 3 is the funding task's again. A funding that
-    /// was built and not recorded is released, with its inputs.
+    /// was built and not recorded is released, with its inputs
+    /// ([`BuiltFunding`]).
     pub(super) async fn order_funding(
         &mut self,
         services: &dyn StakeServices,
@@ -347,6 +377,7 @@ impl StakeEngine {
         actor: &ActorRef<Self>,
     ) {
         let (serial, opening) = (order.serial, order.opening);
+        let (slot, persona) = (order.stake.p_slot, order.stake.persona);
         let actor = actor.downgrade();
         let task = tokio::spawn(async move {
             let ended = CatchPanic(Box::pin(run_funding(actor.clone(), services, order))).await;
@@ -363,9 +394,11 @@ impl StakeEngine {
         self.funding = Some(FundingInFlight {
             serial,
             opening,
+            slot,
+            persona,
+            recorded: false,
             task,
             gather,
-            parked: Vec::new(),
         });
     }
 
@@ -373,47 +406,19 @@ impl StakeEngine {
     /// funding [`run_funding`] built. `Ok`: it is recorded and is sent next.
     /// `Err`: what the gather does now; the funding, if one was built, is
     /// released.
+    ///
+    /// The stake is the one the funding was ordered for: a message that
+    /// changed it ended the funding in its own handler, and the built
+    /// funding was dropped unread.
     async fn record_built(&mut self, msg: FundingBuilt) -> Result<FundingToSend, GatherNext> {
         let FundingBuilt {
             services,
             serial: _,
-            opening,
             stake,
             claimed,
             funded_through,
             built,
         } = msg;
-        let release = |built: &Result<PendingTx, StakeError>| {
-            if let Ok(funding) = built {
-                services.discard(funding.id);
-            }
-        };
-        // A cancel replaced or ended the opening while the funding was built.
-        if !self
-            .open
-            .as_ref()
-            .is_some_and(|open| open.opening == opening)
-        {
-            release(&built);
-            return Err(GatherNext::Done);
-        }
-        // A new agreement changed the stake while the funding was built: the
-        // gather prices it again.
-        match services.saved_stake().await {
-            Ok(SavedStake::Unfunded(saved)) if saved == stake => {}
-            Ok(SavedStake::Unfunded(saved)) if saved.persona == stake.persona => {
-                release(&built);
-                return Err(GatherNext::Again);
-            }
-            Ok(_) => {
-                release(&built);
-                return Err(GatherNext::Done);
-            }
-            Err(e) => {
-                release(&built);
-                return Err(self.wait_on_error("reading the stake", &e));
-            }
-        }
         let funding = match built {
             Ok(funding) => funding,
             Err(StakeError::FundingBuild(SendError::InsufficientFunds { .. })) => {
@@ -429,14 +434,8 @@ impl StakeEngine {
             .await;
         match recorded {
             Ok(true) => {}
-            Ok(false) => {
-                services.discard(funding.id);
-                return Err(GatherNext::Done);
-            }
-            Err(e) => {
-                services.discard(funding.id);
-                return Err(self.wait_on_error("recording the funding", &e));
-            }
+            Ok(false) => return Err(GatherNext::Done),
+            Err(e) => return Err(self.wait_on_error("recording the funding", &e)),
         }
         Ok(FundingToSend {
             funding_tx: canonical_tx_id(&funding.tx_bytes),
@@ -445,57 +444,69 @@ impl StakeEngine {
         })
     }
 
-    /// The funding is done: answer the gather with `next`, then run what
-    /// waited for it, in order. A stake that is done is no longer open.
-    async fn settle_funding(&mut self, next: GatherNext) {
-        let Some(funding) = self.funding.take() else {
-            return;
-        };
+    /// The funding is done: answer the gather with `next`. A stake that is
+    /// done is no longer open.
+    fn settle_funding(&mut self, next: GatherNext) {
+        if let Some(funding) = self.funding.take() {
+            self.answer_gather(funding.opening, funding.gather, next);
+        }
+    }
+
+    /// Answer the gather of the funding for `opening` with `next`, letting
+    /// the open stake go when it is done.
+    fn answer_gather(
+        &mut self,
+        opening: u64,
+        gather: Option<ReplySender<Result<GatherNext, StakeEngineError>>>,
+        next: GatherNext,
+    ) {
         if matches!(next, GatherNext::Done)
             && self
                 .open
                 .as_ref()
-                .is_some_and(|open| open.opening == funding.opening)
+                .is_some_and(|open| open.opening == opening)
         {
             // The gather is waiting for this answer; it ends on it, so it is
             // let go rather than stopped.
             self.open = None;
             self.progress.send_replace(None);
         }
-        if let Some(gather) = funding.gather {
+        if let Some(gather) = gather {
             gather.send(Ok(next));
         }
-        for parked in funding.parked {
-            match parked {
-                Parked::Pause(reply) => answer(reply, ()),
-                Parked::Withdraw(msg, reply) => {
-                    let withdrawn = self.withdraw(msg).await;
-                    answer(reply, withdrawn);
-                }
-                Parked::Stop(msg, reply) => {
-                    let stopped = self.stop_persona(msg).await;
-                    answer(reply, stopped);
-                }
-            }
-        }
     }
 
-    /// Park `msg` behind the funding being made, or hand it back when there
-    /// is none.
-    pub(super) fn park(&mut self, parked: Parked) -> Option<Parked> {
-        match self.funding.as_mut() {
-            Some(funding) => {
-                funding.parked.push(parked);
-                None
-            }
-            None => Some(parked),
-        }
+    /// End the funding being made, if `ends` picks it (the module doc):
+    /// abort its task, answer its gather with `next`, and forget it. The
+    /// handler that changed what it funds calls this in the same step, and
+    /// waits until the task is gone, so its own answer never meets a funding
+    /// half made.
+    pub(super) async fn end_funding(
+        &mut self,
+        ends: impl FnOnce(&FundingInFlight) -> bool,
+        next: GatherNext,
+    ) {
+        let Some(funding) = self.funding.take_if(|funding| ends(funding)) else {
+            return;
+        };
+        funding.task.abort();
+        self.answer_gather(funding.opening, funding.gather, next);
+        // Cancelled, or it panicked and the hook has logged it.
+        let _ended = funding.task.await;
     }
 
+    /// Withdraw `msg.persona`'s plan. A funding of that plan still being
+    /// sent ends first, so the withdrawal never lands between the funding's
+    /// record and its send.
     pub(super) async fn withdraw(
         &mut self,
         msg: WithdrawPlan,
     ) -> Result<Withdrawal, WithdrawFailed> {
+        self.end_funding(
+            |funding| funding.recorded && funding.persona == msg.persona,
+            GatherNext::Done,
+        )
+        .await;
         let withdrawal = msg.services.withdraw_plan(msg.persona, msg.at).await?;
         if let Withdrawal::Withdrawn(ended) = &withdrawal {
             self.end_persona(ended.p_slot);
@@ -503,7 +514,11 @@ impl StakeEngine {
         Ok(withdrawal)
     }
 
+    /// Stop the persona at `msg.slot` for good. A funding of it ends first:
+    /// a stopped persona is not funded.
     pub(super) async fn stop_persona(&mut self, msg: StopPersona) -> Result<(), PersistenceError> {
+        self.end_funding(|funding| funding.slot == msg.slot, GatherNext::Done)
+            .await;
         msg.services.record_stop(msg.slot).await?;
         self.end_persona(msg.slot);
         Ok(())
@@ -529,11 +544,13 @@ impl StakeEngine {
         planned_at: ChainCount,
         funded_through: BlockHeight,
     ) -> Result<bool, StakeError> {
-        let ticket = services.record_bond(stake.p_slot).await?;
-        // The scan reads bonded holds only, so the funding is found this
-        // session (SV-Q6).
+        // The ledger owner saves the bond record; the persona is tagged
+        // bonded on its answer, and the plan refuses a persona not tagged
+        // (`stake_persist`). The scan reads bonded holds only, so the
+        // funding is found this session (SV-Q6).
+        services.record_bond(stake.p_slot).await?;
         self.tag_bonded(stake.p_slot)
-            .and_then(|()| self.plan_bond_post(stake.p_slot, ticket, stake.admissible_from))
+            .and_then(|()| self.plan_bond_post(stake.p_slot, stake.admissible_from))
             .map_err(|e| StakeError::Engine(e.to_string()))
             .map(|delay| PendingBondPlan {
                 p_slot: stake.p_slot,

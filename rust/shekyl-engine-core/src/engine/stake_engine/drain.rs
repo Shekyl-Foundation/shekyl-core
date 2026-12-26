@@ -27,8 +27,6 @@ use crate::engine::prover_owner::ProverHandle;
 
 /// What a drain keeps in the actor while it is proved.
 pub(super) struct DrainFinish {
-    /// Checked again when the proofs come back.
-    handle: PersonaHandle,
     rest: DrainRest,
     reply: Option<ReplySender<Result<AssembledDrain, StakeEngineError>>>,
 }
@@ -89,17 +87,13 @@ impl StakeEngine {
         actor: &ActorRef<Self>,
         prove: fn(ProverHandle, SpendProofRequest) -> Proving<SignedProofs>,
     ) {
-        // The same handle-validation preamble as `AssembleEmissionClaim` (no
-        // ticket, no entry-seam draw), then the held bundle is borrowed for
-        // the keyed half (`drain_assembly::prepare_drain`). `keys` never
-        // crosses the actor boundary (rule 36); the proofs are made on the
-        // prover while the mailbox answers.
-        let prepared = self.validate_handle(&msg.handle).and_then(|()| {
-            let keys = self
-                .held
-                .get(&msg.handle.p_slot())
-                .expect("validate_handle confirmed slot is held")
-                .keys();
+        // The slot is checked now, as the message arrives (no entry-seam
+        // draw), then the held bundle is borrowed for the keyed half
+        // (`drain_assembly::prepare_drain`). `keys` never crosses the actor
+        // boundary (rule 36); the proofs are made on the prover while the
+        // mailbox answers.
+        let slot = msg.p_slot;
+        let prepared = self.held_keys(slot).and_then(|keys| {
             prepare_drain(
                 keys,
                 &msg.dest,
@@ -111,13 +105,9 @@ impl StakeEngine {
         });
         match prepared {
             Ok(PreparedDrain { request, rest }) => {
-                let finish = DrainFinish {
-                    handle: msg.handle,
-                    rest,
-                    reply,
-                };
+                let finish = DrainFinish { rest, reply };
                 let proving = prove(self.prover.clone(), request);
-                self.prove_then(proving, SpendFinish::Drain(finish), actor);
+                self.prove_then(slot, proving, SpendFinish::Drain(finish), actor);
             }
             Err(refused) => answer(reply, Err(refused)),
         }
@@ -125,27 +115,27 @@ impl StakeEngine {
 }
 
 impl StakeEngine {
-    /// The drain's proofs are back: complete it under the persona's bundle,
-    /// if the handle still holds it, and answer the ask.
+    /// The drain's proofs are back: complete it under the persona's bundle
+    /// and answer the ask. A change to the slot ended the round before this
+    /// (`super::proving`), so the slot is still the one the drain began with.
     pub(super) fn finish_drain(
         &mut self,
+        slot: PSlot,
         finish: DrainFinish,
         proofs: Result<SignedProofs, StakeEngineError>,
     ) {
-        let DrainFinish {
-            handle,
-            rest,
-            reply,
-        } = finish;
+        let DrainFinish { rest, reply } = finish;
         let finished = proofs.and_then(|signed| {
-            self.validate_handle(&handle)?;
-            let keys = self
-                .held
-                .get(&handle.p_slot())
-                .expect("validate_handle confirmed slot is held")
-                .keys();
+            let keys = self.held_keys(slot)?;
             finish_drain_tx(keys, rest, signed, &self.network)
         });
         answer(reply, finished);
+    }
+}
+
+impl DrainFinish {
+    /// Answer the ask with why the round ended.
+    pub(super) fn refuse(self, ended: StakeEngineError) {
+        answer(self.reply, Err(ended));
     }
 }

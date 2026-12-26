@@ -38,9 +38,8 @@ fn the_funding_carries_a_sub_rung_cover_on_top_of_the_amount() {
 async fn the_funding_is_one_output_to_the_persona_being_staked() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
     let stake = engine.stake_handle().expect("a staker");
-    let handle = stake.mint_handle(PSlot::from_raw(3)).await.expect("mint");
     let destination = stake
-        .persona_payment_destination(handle)
+        .persona_payment_destination(PSlot::from_raw(3))
         .await
         .expect("the persona's payment keys");
     let funded = AtomicUnits::from_raw(50_123);

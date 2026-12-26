@@ -33,8 +33,7 @@ use super::types::*;
 /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The funding's half is
 /// [`StakeEngine::plan_bond_post`], which draws the delay and builds nothing.
 ///
-/// Carries the handle and the ticket (typed contracts #2 and #1), plus the
-/// **public** funding contexts the Engine-side orchestrator selected (§3.2)
+/// Names the persona's slot, plus the **public** funding contexts the Engine-side orchestrator selected (§3.2)
 /// and path-assembled: records, membership paths, and the tree context. The
 /// spend secrets are **not** in the message — they are re-derived from each
 /// record's `(ciphertext, index)` inside the handler
@@ -46,12 +45,10 @@ use super::types::*;
 /// half (a) landed 2026-07-18 with SP-R0 arm #1, logic-discharged — half (b)
 /// is the remaining retirement, the staker-activation round).
 pub(crate) struct AssembleBond {
-    /// Operation-scoped capability proving the slot is currently held (typed
-    /// contract #2). Must match `ticket.p_slot()`.
-    pub handle: PersonaHandle,
-    /// Proof that the live-bond record was durably persisted for this slot
-    /// before assembly (typed contract #1). Must match `handle.p_slot()`.
-    pub ticket: crate::engine::stake_persist::PersistedBondTicket,
+    /// The persona whose bond this is. The handler refuses it unless the
+    /// slot is held and carries its saved bond record
+    /// ([`StakeEngine::bonded_keys`]).
+    pub p_slot: PSlot,
     /// Holdings to bond; `bond_floor(holdings)` is recomputed inside.
     pub holdings: FilledHoldings,
     /// The selected funding inputs (§3.2) with their assembled membership
@@ -92,8 +89,8 @@ impl Message<AssembleBond> for StakeEngine {
         // mailbox answers ([`super::proving`]).
         let (delegated, reply) = ctx.reply_sender();
         match self.bond_half(msg) {
-            Ok((handle, request, rest)) => self.prove_bond_post(
-                handle,
+            Ok((p_slot, request, rest)) => self.prove_bond_post(
+                p_slot,
                 request,
                 rest,
                 BondPostReply::Bond(reply),
@@ -111,18 +108,13 @@ impl StakeEngine {
     fn bond_half(
         &self,
         msg: AssembleBond,
-    ) -> Result<(PersonaHandle, SpendProofRequest, BondPostRest), StakeEngineError> {
-        // ── Steps 1–2: the shared typed contracts (handle + ticket). No
-        // draw: the plan drew its delay once, at the request, and assembly
-        // at the due block never re-draws (BD-Q2). ─────────────────────────
-        let handle_slot = self.validate_bond_handle(&msg.handle, msg.ticket.p_slot())?;
-
+    ) -> Result<(PSlot, SpendProofRequest, BondPostRest), StakeEngineError> {
+        // ── Steps 1–2: the slot is held and its bond record saved, checked
+        // now, as the message arrives. No draw: the plan drew its delay
+        // once, at the request, and assembly at the due block never re-draws
+        // (BD-Q2). ──────────────────────────────────────────────────────────
         // ── Step 6: borrow the held bundle (never crosses the boundary) ──
-        let keys = self
-            .held
-            .get(&handle_slot)
-            .expect("validate_handle confirmed slot is held")
-            .keys();
+        let keys = self.bonded_keys(msg.p_slot)?;
 
         // ── Step 7: construct the bond vin (public keys only; SA-2b — no
         // on-vin signature). The constructed value is the SINGLE source of the
@@ -198,6 +190,6 @@ impl StakeEngine {
             slot_key: BondSlotKey::Identity,
             priced: msg.post,
         })?;
-        Ok((msg.handle, request, rest))
+        Ok((msg.p_slot, request, rest))
     }
 }

@@ -67,8 +67,7 @@ use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use super::actor::{persona_canonical_id, StakeEngine};
-use super::proving::answer;
-use super::stake_funding::{FundingOrder, Parked};
+use super::stake_funding::FundingOrder;
 use super::types::{ScanSetupError, StakeEngineError};
 use crate::engine::bond_due::DueBlock;
 use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};
@@ -285,8 +284,12 @@ impl StakeEngine {
         }
     }
 
-    /// Forget the open stake: it was funded, or it ended.
+    /// Forget the open stake: it was funded, or it ended. A funding of it
+    /// still being built ends with it; one being sent is of a stake already
+    /// funded, and goes on.
     pub(super) async fn forget_open_stake(&mut self) {
+        self.end_funding(|funding| !funding.recorded, GatherNext::Done)
+            .await;
         self.stop_gather().await;
         self.open = None;
         self.progress.send_replace(None);
@@ -551,25 +554,22 @@ impl Message<ResumeStake> for StakeEngine {
 }
 
 /// Stop gathering while the wallet tries to close, keeping the open stake and
-/// its approval. The reply waits for a funding being made, so once it comes
-/// no funding of a stake is half made. [`ResumeStake`] starts the gather
-/// again if the wallet stays open.
+/// its approval. A funding being made ends ([`StakeEngine::end_funding`]),
+/// so once the reply comes no funding of a stake is half made: one being
+/// built is released, one being sent is the send journal's.
+/// [`ResumeStake`] starts the gather again if the wallet stays open.
 pub(crate) struct PauseGather;
 
 impl Message<PauseGather> for StakeEngine {
-    type Reply = DelegatedReply<()>;
+    type Reply = ();
 
     async fn handle(
         &mut self,
         _msg: PauseGather,
-        ctx: &mut Context<Self, Self::Reply>,
+        _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let (delegated, reply) = ctx.reply_sender();
+        self.end_funding(|_| true, GatherNext::Again).await;
         self.stop_gather().await;
-        if let Some(Parked::Pause(reply)) = self.park(Parked::Pause(reply)) {
-            answer(reply, ());
-        }
-        delegated
     }
 }
 
@@ -721,6 +721,13 @@ impl Message<ConfirmStake> for StakeEngine {
             .into());
         }
         msg.services.approve(stake.persona, msg.amount).await?;
+        // The funding being built was for the stake as it was: the gather
+        // prices it again.
+        self.end_funding(
+            |funding| !funding.recorded && funding.persona == stake.persona,
+            GatherNext::Again,
+        )
+        .await;
         let continued = match &mut self.open {
             Some(OpenStake {
                 persona,
@@ -784,7 +791,7 @@ impl Message<CancelStake> for StakeEngine {
 /// The owner withdraws `persona`'s funded stake before its bond is signed
 /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3, ruled 2026-11-26). Once the ending
 /// is durable the persona never serves again; its funding is drained by the
-/// staking scan. It waits for a funding being made.
+/// staking scan. A funding of the plan still being sent ends first.
 pub(crate) struct WithdrawPlan {
     pub(crate) services: Arc<dyn StakeServices>,
     pub(crate) persona: PCanonicalId,
@@ -792,45 +799,35 @@ pub(crate) struct WithdrawPlan {
 }
 
 impl Message<WithdrawPlan> for StakeEngine {
-    type Reply = DelegatedReply<Result<Withdrawal, WithdrawFailed>>;
+    type Reply = Result<Withdrawal, WithdrawFailed>;
 
     async fn handle(
         &mut self,
         msg: WithdrawPlan,
-        ctx: &mut Context<Self, Self::Reply>,
+        _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let (delegated, reply) = ctx.reply_sender();
-        if let Some(Parked::Withdraw(msg, reply)) = self.park(Parked::Withdraw(msg, reply)) {
-            let withdrawn = self.withdraw(msg).await;
-            answer(reply, withdrawn);
-        }
-        delegated
+        self.withdraw(msg).await
     }
 }
 
 /// The owner stops the persona at `slot` for good (`SINGLE_STAKE_ENTRY.md`
 /// SV-Q5): the stop is saved, then the persona stops being the one this
-/// wallet serves. A failed or unconfirmed save stops nothing. It waits for a
-/// funding being made.
+/// wallet serves. A failed or unconfirmed save stops nothing. A funding of
+/// the persona ends first.
 pub(crate) struct StopPersona {
     pub(crate) services: Arc<dyn StakeServices>,
     pub(crate) slot: PSlot,
 }
 
 impl Message<StopPersona> for StakeEngine {
-    type Reply = DelegatedReply<Result<(), PersistenceError>>;
+    type Reply = Result<(), PersistenceError>;
 
     async fn handle(
         &mut self,
         msg: StopPersona,
-        ctx: &mut Context<Self, Self::Reply>,
+        _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let (delegated, reply) = ctx.reply_sender();
-        if let Some(Parked::Stop(msg, reply)) = self.park(Parked::Stop(msg, reply)) {
-            let stopped = self.stop_persona(msg).await;
-            answer(reply, stopped);
-        }
-        delegated
+        self.stop_persona(msg).await
     }
 }
 

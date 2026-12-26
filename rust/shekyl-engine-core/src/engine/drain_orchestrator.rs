@@ -38,7 +38,7 @@ use super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::pending_post_gate::NoClaimOwed;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::{
-    split_across_minimum_outputs, PersonaHandle, StakeEngineError, StakeEngineHandle,
+    split_across_minimum_outputs, PSlot, StakeEngineError, StakeEngineHandle,
 };
 use super::tx_fee_model::InputCount;
 use shekyl_tx_weight::{ProofLayers, SpendLayers};
@@ -357,7 +357,7 @@ pub(crate) struct DrainCtx<'a> {
     /// go-live is compile-blocked on the same production mint.
     pub pruning_landed: &'a SpentRecordsDurablyPruned,
     /// The persona's persisted funding records
-    /// (`PScanState::funding_outputs`). Scoped to the handle's slot and
+    /// (`PScanState::funding_outputs`). Scoped to the drained slot and
     /// filtered against [`reserved`](Self::reserved) inside the pipeline
     /// before anything is spent.
     pub funding_records: &'a [PFundingOutputRecord],
@@ -484,13 +484,13 @@ pub(super) fn sweep_payment(
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (this pipeline has no ledger access of its own; the engine owns the
-/// header window). `handle` is the operation-scoped slot capability; its slot
-/// names the record filter.
+/// header window). `p_slot` names the persona drained and the record filter;
+/// the stake engine checks it is held when the assembly arrives.
 ///
 /// Called by the dispatch seam ([`crate::engine::drain_dispatch`], the
 /// `claim_dispatch` sibling).
 pub(crate) async fn orchestrate_drain(
-    handle: PersonaHandle,
+    p_slot: PSlot,
     ctx: DrainCtx<'_>,
     block_hash_at: impl FnOnce(shekyl_types::BlockHeight) -> Option<shekyl_types::BlockHash>,
 ) -> Result<OrchestratedDrain, DrainOrchestrationError> {
@@ -519,7 +519,7 @@ pub(crate) async fn orchestrate_drain(
     let coins = ctx.witness.coins(
         ctx.pruning_landed,
         ctx.funding_records,
-        handle.p_slot(),
+        p_slot,
         ctx.reserved,
         tip,
         reference_height,
@@ -570,7 +570,7 @@ pub(crate) async fn orchestrate_drain(
     let assembled = ctx
         .stake
         .assemble_drain(AssembleDrain {
-            handle,
+            p_slot,
             funding,
             tree_ctx,
             dest: ctx.dest,

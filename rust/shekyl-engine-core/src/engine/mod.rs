@@ -357,8 +357,7 @@ pub mod sync;
 pub(crate) mod stake_engine;
 pub mod stake_facade;
 // PR 2c-2a (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, typed contract #1): the
-// `PersistedBondTicket` persist-before-use typestate and its sole producer
-// `record_bond`.
+// save of a persona's live-bond record, before its bond is signed.
 pub(crate) mod stake_persist;
 pub(crate) mod stake_services;
 pub(crate) mod stake_stage;
@@ -841,8 +840,7 @@ pub struct Engine<
     /// reaches the actor and is dropped at the caller exactly as in the
     /// non-staker path. The actor's `Drop` (last handle clone) stops it and
     /// wipes the held bundles (`ZeroizeOnDrop`), mirroring `key`.
-    // Ownership: spawn-at-open / wipe-at-close. JoinMarket PersonaHandle +
-    // PersistedBondTicket still lands in 2c-2b.
+    // Ownership: spawn-at-open / wipe-at-close.
     pub(crate) stake: Option<StakeEngineHandle>,
 
     /// Compile-time signer-kind dispatch. The actual key material lives
