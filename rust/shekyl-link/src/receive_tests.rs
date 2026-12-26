@@ -917,6 +917,38 @@ fn a_paused_clock_passes_no_deadline() {
     );
 }
 
+/// A request whose last cell is cut while an owner's lease has paused the
+/// clock, and before the session hears the lease's end, is timed from its
+/// cut. The lease's end resumes the clock from the instant the owner let
+/// go, so the reply deadline is drawn again on the clock as it ran.
+///
+/// Red edit: in `Receiver::resume`, do not draw again the deadlines of the
+/// requests cut while paused; the reply is late the instant the lease's end
+/// is heard.
+#[test]
+fn a_request_cut_before_the_lease_end_is_heard_is_timed_from_its_cut() {
+    let tick = Duration::from_nanos(1);
+    let by = whole_by(100_000);
+    let id = MessageId::new(7);
+    let mut peer = Peer::established();
+    peer.leaving(7, ASK, 100_000);
+    peer.wait(Duration::from_secs(20));
+    peer.receiver.pause(peer.now);
+    let let_go = peer.now + Duration::from_secs(1);
+    // The session is busy for an hour, and cuts the request before it
+    // reads that the owner let go.
+    peer.wait(Duration::from_secs(3_600));
+    peer.left(7);
+    let cut = peer.now;
+    peer.receiver.resume(let_go);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    assert_eq!(peer.receiver.next_deadline(), Some(cut + by + tick));
+    peer.wait(by);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    peer.wait(tick);
+    assert_eq!(peer.receiver.expire(peer.now), Err(Close::ReplyLate { id }));
+}
+
 /// Transition 15. Dropping a delivered message's charge releases exactly what it
 /// declared, on whatever thread drops it, once.
 ///

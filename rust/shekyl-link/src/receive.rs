@@ -438,6 +438,12 @@ struct Session<K> {
     /// Unfinished replies, by this node's request ids.
     replies: BTreeMap<MessageId, Open<K>>,
     requests: RequestTable<K>,
+    /// Requests whose last cell was cut while the clock was paused, and the
+    /// instant of each cut. The lease's end resumes the clock from the
+    /// instant the owner let go, which the session hears later; until it
+    /// does, a reply deadline cannot be drawn on the clock as it will have
+    /// run. One entry a request, so the table bounds it.
+    cut_while_paused: Vec<(MessageId, Duration)>,
 }
 
 /// The bytes a session is charged now, on each of its accounts.
@@ -474,6 +480,7 @@ impl<K> Receiver<K> {
                 started: BTreeMap::new(),
                 replies: BTreeMap::new(),
                 requests: RequestTable(BTreeMap::new()),
+                cut_while_paused: Vec::new(),
             }),
             started: Arc::default(),
             requested: Arc::default(),
@@ -504,10 +511,23 @@ impl<K> Receiver<K> {
         }
     }
 
-    /// The owner let the permit go at `now`.
+    /// The owner let the permit go at `now`. A request cut while the clock
+    /// was paused has its reply deadline drawn again, from its cut on the
+    /// clock as it ran: a cut after `now` was on running time.
     pub fn resume(&mut self, now: Duration) {
         if let Ok(session) = &mut self.session {
             session.clock.resume(now);
+            let turns = session.caps.turns();
+            for (id, cut) in std::mem::take(&mut session.cut_while_paused) {
+                if let Some(entry) = session.requests.0.get_mut(&id) {
+                    if let Stage::Awaiting { deadline, .. } = &mut entry.stage {
+                        *deadline = session
+                            .clock
+                            .at(cut)
+                            .after(total_deadline(entry.entitled.largest(), turns));
+                    }
+                }
+            }
         }
     }
 
@@ -537,7 +557,9 @@ impl<K> Receiver<K> {
     }
 
     /// Request `id`'s last cell was cut at `now`: its reply may open from
-    /// here, within the reply deadline, which starts now. `place` is the
+    /// here, within the reply deadline, which starts now. A cut while the
+    /// clock is paused is timed again when it resumes ([`Self::resume`]).
+    /// `place` is the
     /// place it was sent with, which waits for the answer. On a closed
     /// session, or for an id not leaving, the place is dropped: the session
     /// has ended.
@@ -549,6 +571,9 @@ impl<K> Receiver<K> {
         let at = session.clock.at(now);
         if let Some(entry) = session.requests.0.get_mut(&id) {
             if matches!(entry.stage, Stage::Leaving) {
+                if !session.clock.runs() {
+                    session.cut_while_paused.push((id, now));
+                }
                 let within = total_deadline(entry.entitled.largest(), turns);
                 entry.stage = Stage::Awaiting {
                     deadline: at.after(within),

@@ -472,6 +472,15 @@ Where the code contradicted this document, and what was built instead.
   held the mapping of a `SendRefused` to a closed session; nothing is
   refused now, and the owner holds a session as gone only when the session
   layer has said it closed.
+- **A cut before the lease's end is heard.** The lease's end comes through
+  the inbox with the instant the owner let go, and the receiver's clocks
+  resume from that instant. A request the session cut in between, its own
+  1002 included, had its reply deadline drawn on the paused clock, and the
+  resumed clock found it passed: the session closed its peer at once, as
+  late. The full pass under load found it
+  (`a_reply_deadline_still_fires_after_another_deadline_did`). The
+  receiver now draws such a deadline again from the cut when the clock
+  resumes (`a_request_cut_before_the_lease_end_is_heard_is_timed_from_its_cut`).
 - **A place given back is kept.** No chain-sync unit test can hold a
   place, as only a session mints one; the session rigs hold it. A sync
   stalls if the owner drops a request's place when its answer comes back
