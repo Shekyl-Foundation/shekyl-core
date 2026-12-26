@@ -1,7 +1,7 @@
 # Staking service: persona keys in their own service
 
 **Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23,
-2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Fifteen of its seventeen
+2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Sixteen of its eighteen
 questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
 name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
@@ -824,7 +824,7 @@ fails across them.
 | Claim progress | Read from the chain. | The same. |
 | The returned bond and no-bond coins | — | On the exit keys, found by the wallet's scan of them from any restore. |
 
-## 5. Questions — STS-Q1 to STS-Q17
+## 5. Questions — STS-Q1 to STS-Q18
 
 Ruled: STS-Q1, Q2, Q4 to Q10 and Q12 to Q16, all by Rick on 2026-12-23.
 Open: STS-Q3 and Q11. Each line below carries
@@ -1324,6 +1324,212 @@ its own status.
     replies of the user's own node, the wallet's channel (enrolled keys
     only) and the serving half's replies.
   - An administrator-level compromise is as §4.1.
+- **STS-Q18 — RULED 2026-12-26 — the keystore's blocks.** What each
+  half's keystore stores, how a block is sealed, and what a half checks
+  before it uses a key. Worked out with the Crypto Audit lane, which
+  owns `shekyl-crypto-pq` and will review its part. Slice 4 builds it
+  (§8).
+
+  **RULED (Rick, 2026-12-26), as written here, with the rulings marked below:** each half stores the
+  seeds its keys are made from, not the keys themselves, as the Crypto
+  Audit lane proposed, with three requirements:
+  1. Each block stores the public half of every key its seeds rebuild.
+     At start the half rebuilds each key, compares it with the stored
+     public half, and on a mismatch refuses and raises the alarm. It
+     never signs with a key that differs from the stored public half.
+  2. The header (layout version, network, slot, and which half) is
+     bound into the block's encryption as associated data.
+  3. This text lists each block's seeds by name. A test shows that
+     neither block's seeds make a key outside its list. The custody
+     block holds no seed for the exit keys, the control key, the
+     handoff key or the claim keys.
+
+  Why seeds and not the keys:
+  - Every seed has a fixed width, and every value of that width is a
+    valid seed. Reading a block back checks its header, its length and
+    its version, and refuses anything else with a typed error (rule
+    44). Storing the keys instead would need a new parser for each
+    secret-key type: ML-DSA-65, FN-DSA-1024, ML-KEM-768 and the hybrid.
+  - The keys are rebuilt by the same key generation the slot's vectors
+    pin (`ARCHIVAL_P_DERIVE_V2`), so the path that stores keys is the
+    path that derives them.
+  - The rebuild costs about half a second for each persona at each
+    start on the floor device. A whole slot's derivation is 466 ms on a
+    Pi 4 (`docs/benchmarks/ba_t33_fn_dsa_floor_device_20261015.md`).
+
+  **The serving block.** Three seeds, 96 bytes:
+  `ARCHIVAL_P_HS_ID_INFO` (the onion keypair),
+  `ARCHIVAL_P_RECEIPT_ED_INFO` and `ARCHIVAL_P_RECEIPT_FN_DSA_INFO`
+  (the receipt key). Public halves stored: the onion public key and
+  `receipt_sign_pk`.
+
+  **The custody block.** Eight seeds, 352 bytes:
+  `ARCHIVAL_P_SPEND_INFO`, `ARCHIVAL_P_VIEW_INFO` and
+  `ARCHIVAL_P_KEM_INFO` (64 bytes each; the payment keys),
+  `ARCHIVAL_P_ACCOUNT_SIGN_INFO` and `ARCHIVAL_P_ML_DSA_INFO` (the
+  identity key), `ARCHIVAL_P_BOND_SPEND_ED_INFO` and
+  `ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO` (`bond_spend`), and
+  `ARCHIVAL_P_RELEASE_TX_SEED_INFO` (the release's transaction key,
+  rebuilt only through `TxKey::from_release_seed`, so the key still has
+  no constructor from bytes). Public halves stored: the spend, view and
+  KEM public keys, the X25519 key, the identity key, `bond_spend_pk`
+  and the release's `R`. Beside them, two public values the custody
+  half cannot rebuild and the bond post needs (STS-F9):
+  `receipt_sign_pk` and the onion public key. These two are read by the
+  decoders that already exist; no new parser is added.
+
+  Not in either block: the exit keys (`ARCHIVAL_P_EXIT_SPEND_INFO`,
+  `ARCHIVAL_P_EXIT_VIEW_INFO`, `ARCHIVAL_P_EXIT_KEM_INFO`), the control
+  key (`ARCHIVAL_P_CONTROL_ED_INFO`, `ARCHIVAL_P_CONTROL_ML_DSA_INFO`),
+  the claim keys, and the handoff key, which is the wallet's, derived
+  once for each wallet and not for each slot. Its label arrives with
+  slice 5, and the exclusion test takes it then.
+
+  **The body-store key.** The serving half's body store has a key of its
+  own (STS-F28): 32 random bytes, the serving half's alone, with no
+  seed and no slot. It is a third kind of block. Its header carries no slot field.
+  The kind decides whether a slot follows, so there is no zero standing
+  in for "no slot" (rule 43). It is made from the operating system's
+  random source and sealed in `shekyl-crypto-pq`. What uses it once
+  opened is the serving half's code.
+
+  **Sealing.** `shekyl-crypto-pq` seals and opens every block. The
+  seeds leave that crate in two forms only, both its own: the sealed
+  block at rest, and the handoff form below, which travels inside the
+  channel's encryption. No other crate reads a seed from either (rule
+  36). The keystore crate
+  only fetches the wrapping key from the platform's store (STS-Q7) and
+  reads and writes files.
+  - The block is a clear header, then a 24-byte nonce, then the
+    XChaCha20-Poly1305 ciphertext, as the wallet file's envelope is
+    built (`wallet_envelope.rs`).
+  - The header is a magic of 8 bytes, the layout version, the network,
+    the kind (custody, serving or body store) and, for the first two,
+    the slot. The whole header is the associated data (requirement 2).
+  - The platform's 32 bytes are a key that wraps, not the cipher's key.
+    The cipher's key for each kind comes from it by HKDF-SHA-512 under a
+    new label, registered in the domain registry, with the kind in the
+    info. So a block of one kind cannot be opened as another, even
+    under the same wrapping key.
+  - Each seal takes a fresh nonce from the operating system's random
+    source. A failure to get one is a typed error.
+  - Opening takes the expected kind, network and, for a persona's
+    block, slot, the slot of the file it was asked for. It compares
+    them with the clear header and refuses a mismatch with a typed error
+    naming the field, before any decryption. The header is also the
+    associated data, so a header edited to pass that comparison fails
+    the tag.
+  - **RULED (Rick, 2026-12-26):** a block's slot is taken from its
+    authenticated header and checked against the slot expected, never
+    from the file name. A block renamed or copied to another slot's
+    file is refused, naming both slots.
+
+  **The start's check (requirement 1).** For each block, the half
+  rebuilds every key from its seeds, encodes each to its canonical
+  bytes and compares them with the stored public half. The comparison
+  is over public bytes and needs no decoder. A mismatch is a typed error
+  that names the key, never its bytes, and the alarm says which persona
+  and which key.
+
+  **RULED (Rick, 2026-12-26):** a mismatch refuses that persona alone.
+  The half keeps serving or holding the others, and the alarm names the
+  one refused. Refusing the whole half would stop personas whose blocks
+  are sound and burn their bonds, and would protect nothing, since the
+  refused key is never used. A fault in the code that rebuilds the keys
+  fails every block at once, and the half then holds none.
+
+  **The types** (`shekyl-crypto-pq`, a new module beside
+  `archival_p_slot.rs`):
+  - `derive_persona_handoff(master_seed, net, p_slot)` makes both seed
+    sets. It is the wallet's, at the handoff, and uses the slot's labels
+    with no new domain string. `derive_archival_p_keys` becomes "derive
+    the seed sets, then build from them", so there is one key-generation
+    path.
+  - A half's keys are built only from its seeds, by `from_seeds`, which
+    returns the half or the mismatch. `ArchivalPKeys` becomes the pair
+    of the two halves. Its bond-post, payment-destination and identity
+    accessors move to the custody half and stay on the pair as one-line
+    calls, so each still has one producer and the wallet's callers keep
+    their method calls.
+  - The seed types, the wrapping key and the opened body-store key are
+    wiped on drop, not `Clone`, show no bytes in `Debug`, and have no
+    accessor that yields a seed. They lock their pages and keep them out
+    of a core dump, as the crate's other long-lived secret types do
+    (rule 135).
+  - Each seed set has two forms, and `shekyl-crypto-pq` writes and reads
+    both. The sealed form is the one at rest. The handoff form is the
+    seed set's fixed-width bytes with the same header, written into a
+    locked buffer that is wiped on drop. It travels inside the channel's
+    encryption, from the wallet to the custody half and, for the serving
+    seeds, on to the serving half (§3's table of what crosses). The
+    channel's code carries the buffer and never reads a seed from it;
+    the receiving half hands it back to `shekyl-crypto-pq`, which
+    rebuilds and checks the keys (requirement 1) before the half seals
+    them under its own wrapping key.
+
+  **Tests and vectors.**
+  - Each seed type has a constant list of the labels it expands. One
+    test checks that each list is this text's, that the two lists share
+    no label, and that neither holds an exit, control, claim or (from
+    slice 5) handoff label. A second checks that `from_seeds` rebuilds
+    exactly that half's keys, each equal to the `ARCHIVAL_P_DERIVE_V2`
+    public keys. Together they show that no key is made outside a list
+    (requirement 3).
+  - A vector pins each kind's whole sealed encoding, from a fixed seed,
+    wrapping key and nonce: header, nonce and ciphertext. A change to
+    the layout then fails the vector before it can ship without a new
+    layout version.
+  - The body-store kind's vector pins its header and associated data.
+    Round trips and refusals cover the rest: wrong kind, wrong network,
+    a changed header byte, a changed ciphertext byte.
+  - A persona's block renamed to another slot's file is refused at the
+    header; one whose header slot was edited to match is refused at the
+    tag. One test holds both.
+  - Each kind is a persisted block: a version constant, a fixture
+    snapshot under rule 142 with the gate's scope widened to take it,
+    and a rule 148 row of kind secret, one row for each kind.
+
+  **The keystore crate** takes any number of blocks, and the two halves
+  each run one (§8, slice 4). One file for each block, written to a
+  temporary name, synced and renamed into place. A persona's files go
+  when the persona ends. The serving half's goes when it stops the
+  persona for good. The custody half's goes when its last act for the
+  persona is done: a release that is final, a cancellation before the
+  funding, or, for a fully slashed persona, the send of its pair to the
+  exit keys once it is final (§3).
+
+  **RULED (Rick, 2026-12-26):** the wrapping key is never a command-line
+  argument, an environment variable, or a file outside its store, on
+  any platform. Where an installer hands it to the platform's store, it
+  goes on standard input or through the store's own interface. The
+  platforms' stores for the wrapping key are STS-Q7's:
+  - **Linux:** on systemd 256 and later, a credential scoped to the
+    half's account, which the half decrypts as that account with
+    `systemd-creds --user decrypt`, the path STS-F28 measured. On 250 to
+    255, the `LoadCredentialEncrypted=` file, read at its fixed path
+    under `/run/credentials/` and not through the service manager's
+    environment (rule 83). Below 250, a key file in the half's account.
+    The install makes the credential with `systemd-creds encrypt`, the
+    key on standard input.
+  - **Windows:** a key held by the TPM's key storage provider under the
+    half's virtual service account, which unwraps the wrapping key at
+    each start, as STS-F25 measured. With no TPM, the software key
+    storage provider under the same account, and the status read names
+    it. The calls go through `windows-sys`, already in the tree, in the
+    crate that holds the workspace's Windows security calls
+    (`shekyl-win-sec`, rule 145).
+  - **macOS:** a System keychain item that trusts only the half's
+    signed binary. The half makes its own item at its first start, in
+    its own process, so the key is never an argument to a tool; or, if
+    the platform does not let a daemon that is not root add an item to
+    the System keychain, the installer makes it and gives the key in a
+    way that is not an argument. The half reads it in its own process,
+    so the trusted program is the half and not a tool it runs. No crate in the tree reads the keychain. Reading it needs one,
+    checked at its source under rule 17 before it is added, or
+    bindings of our own in a crate that carries `unsafe` (rule 145).
+    Slice 4's macOS measurements (§8) decide which of the two makes
+    the item, and between the item and the key file.
+  - **FreeBSD:** a key file in the half's account.
 
 ## 6. Where the Round 1 brief and the code disagree
 
@@ -1436,7 +1642,9 @@ first:
 
 - `OKC-Q1`: an output's record binds a 32-byte anchor of claim keys
   that only the recipient holds. The exit keys gain such an anchor, and
-  the handoff carries the anchor, never the claim keys. The `0x07`
+  so does the persona destination, and the handoff carries both anchors,
+  never the claim keys
+  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). The `0x07`
   entry stays 64 bytes, and the hash covers its leaf point alone
   (above). The anchor closes
   the gap where it matters: a claim on an exit output must also sign
@@ -1502,7 +1710,7 @@ four points ruled (2026-12-26). From slice 4 on, the service is two halves
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
-| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17) | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17). The blocks are STS-Q18's: each half's seeds and the public halves they rebuild, sealed in `shekyl-crypto-pq` with the header as associated data, and the body-store key as a third kind | The format's vectors; STS-Q18's label-list and rebuild tests; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
 | 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16), and the words (STS-Q11); on systemd 250 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1) | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and a refused credential on systemd 255 |
 | 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9). The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The signed handoff to the custody half and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
