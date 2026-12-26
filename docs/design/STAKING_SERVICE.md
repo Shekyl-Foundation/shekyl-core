@@ -823,9 +823,13 @@ its own status.
   supplied key Tor's data directory holds no onion key, and, where the
   platform allows, core dumps off for the service and decrypted key
   memory locked. Both are the keystore slice's (§8, slice 4). The test
-  needs a Tor and no service: the Tor control client already has tests
-  that run a real Tor from a named binary
-  (`rust/shekyl-tor-control-client/src/control/actor.rs`).
+  is `tors_data_directory_holds_no_onion_key_after_add_onion`
+  (`rust/shekyl-tor-control-client/src/control/actor.rs`). It needs a
+  Tor and no service, and it is written once: the node and the service
+  publish through the one control client and its managed launch. It
+  reads every file under the directory while Tor holds the service and
+  again after Tor has stopped, for each disk-write setting a launch
+  takes, with and without the flag that stops Tor returning the key.
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
 
   **RULED (Rick, 2026-12-23):** the service is the only source of staking
