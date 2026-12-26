@@ -18,11 +18,16 @@
 
 use shekyl_rpc_client::{wire, ReplyBound, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
+use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::kinds::NoParams;
+use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect};
 use shekyl_rpc_types::wire::chain::SpentQuery;
+use shekyl_rpc_types::wire::shared::Selector;
 use shekyl_rpc_types::wire::tx::TxListQuery;
 use shekyl_types::archival::{shard_of, ArchivalLength, SHARD_LENGTH};
 use shekyl_types::BlockHeight;
+use shekyl_wire::block::MAX_BLOCK_HEADER_SIZE;
+use shekyl_wire::transaction::weight::MAX_BLOCK_TXS;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
 /// The most bytes a valid block holds:
@@ -159,6 +164,69 @@ pub(crate) fn shard_show_reply(frame_ceiling: u64) -> Result<ReplyBound, RpcErro
                 "a shard frame of {frame_ceiling} bytes is past what this platform can read"
             ))
         })
+}
+
+/// The most bytes an honest block's own bytes take: its header, its
+/// coinbase, which is no longer than any transaction, and one id for each
+/// of at most [`MAX_BLOCK_TXS`] other transactions.
+const MAX_BLOCK_BLOB: usize = MAX_BLOCK_HEADER_SIZE + MAX_TX_SIZE + MAX_BLOCK_TXS * 32;
+
+/// Room for a block header's fields, the `pow` hash included: two
+/// versions, the time, the nonce, the height, the depth, the weights, the
+/// count and the reward as decimal, the difficulties as hex, and six hashes
+/// as hex, with their field names. A test holds the largest to it.
+const BLOCK_HEADER_FIELDS: usize = 2 * 1024;
+
+/// Room for one block transaction's fields besides its body, its separator
+/// and its body's padding included: the id, the two operand hashes and the
+/// archival size under `prune`. A test holds the largest to it.
+const BLOCK_TX_FIELDS: usize = 512;
+
+/// Room for a block's own fields besides its header, its bytes and its
+/// transactions: the first output's index, the draws and the cumulative
+/// archival length. A test holds the largest to it.
+const BLOCK_FIELDS: usize = 512;
+
+/// The longest honest `block_show` reply that leaves out the section
+/// (IG-Q136), whole or pruned: the header, the block's own bytes, and at
+/// most [`MAX_BLOCK_TXS`] transactions whose bytes together are at most a
+/// maximum block's, each with its fields (Rick, 2026-12-26).
+const BLOCK_SHOW_REPLY: usize = ENVELOPE
+    + BLOCK_HEADER_FIELDS
+    + BLOCK_FIELDS
+    + base64_len(MAX_BLOCK_BLOB)
+    + base64_len(MAX_BLOCK_BYTES)
+    + MAX_BLOCK_TXS * BLOCK_TX_FIELDS;
+
+/// The figure at the provisional maximum block weight: 6,838,488 bytes,
+/// a maximum block's transactions and its own bytes in base64, and each
+/// transaction's fields.
+const _: () = assert!(BLOCK_SHOW_REPLY == 6_838_488);
+
+/// The block at `height`, without its section, read under
+/// [`BLOCK_SHOW_REPLY`]: its bytes, and each of its other transactions
+/// whole, or pruned under `prune`. The request leaves the section out, so
+/// the reply's length follows the block's weight and nothing else.
+///
+/// # Errors
+///
+/// As [`Rpc::call`], and a reply past the bound
+/// ([`RpcError::ReplyPastBound`]).
+pub(crate) async fn block_show<R: Rpc>(
+    rpc: &R,
+    height: u64,
+    prune: bool,
+) -> Result<wire::block::Block, RpcError> {
+    rpc.call_bounded::<wire::BlockShow>(
+        BlockShowSelect(BlockSelect {
+            select: Selector::Height(Height(height)),
+            pow: false,
+            prune: Some(prune),
+            section: Some(false),
+        }),
+        ReplyBound::bytes(BLOCK_SHOW_REPLY),
+    )
+    .await
 }
 
 /// The most shards one block can close: its archival bytes are at most a

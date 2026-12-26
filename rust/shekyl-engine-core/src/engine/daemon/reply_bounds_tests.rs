@@ -13,7 +13,7 @@ use serde_json::json;
 use shekyl_rpc_transport::fake_owner::{self, FakeOwner};
 use shekyl_rpc_types::kinds::{Asked, Bytes, Count, Height, Integer, Size, Time};
 use shekyl_rpc_types::nullable::Nullable;
-use shekyl_rpc_types::wire::shared::Slot;
+use shekyl_rpc_types::wire::shared::{OrArchived, Slot};
 use shekyl_rpc_types::wire::tx::TxEntry;
 use shekyl_wire::transaction::MAX_OUTPUTS;
 
@@ -321,6 +321,118 @@ async fn a_shard_coverage_reply_is_read_under_its_ceiling() {
 
     let (_node, client) = node_answering(past(bound));
     let refused = shard_coverage(&client, CEILING)
+        .await
+        .expect_err("past its bound");
+    assert!(is_past_its_bound(&refused), "{refused:?}");
+}
+
+/// The largest block header an honest daemon writes, its `pow` asked.
+fn largest_block_header() -> shekyl_rpc_types::wire::block::BlockHeader {
+    use shekyl_rpc_types::hex128::HexU128;
+    let hash = || HashHex::from_bytes([0xff; 32]);
+    shekyl_rpc_types::wire::block::BlockHeader {
+        version_major: Integer(u64::MAX),
+        version_minor: Integer(u64::MAX),
+        time: Time(u64::MAX),
+        parent: hash(),
+        nonce: Integer(u64::MAX),
+        orphan: false,
+        height: Height(u64::MAX),
+        depth: Count(u64::MAX),
+        hash: hash(),
+        difficulty: HexU128(u128::MAX),
+        difficulty_cumulative: HexU128(u128::MAX),
+        reward: shekyl_units::AtomicUnits::from_raw(u64::MAX).into(),
+        weight: Size(u64::MAX),
+        weight_longterm: Nullable(Some(Size(u64::MAX))),
+        tx_count: Count(u64::MAX),
+        pow: Asked::Present(hash()),
+        coinbase: hash(),
+        curve_root: hash(),
+        section_root: hash(),
+    }
+}
+
+/// A block transaction of `len` body bytes, every other field at its
+/// widest, as `prune` writes it.
+fn largest_block_tx(len: usize) -> OrArchived<shekyl_rpc_types::wire::block::BlockTx> {
+    OrArchived::Item(shekyl_rpc_types::wire::block::BlockTx {
+        id: HashHex::from_bytes([0xff; 32]),
+        body: Bytes(vec![0xff; len]),
+        prunable_hash: Asked::Present(HashHex::from_bytes([0xff; 32])),
+        pqc_auth_hash: Asked::Present(Nullable(Some(HashHex::from_bytes([0xff; 32])))),
+        archival_size: Asked::Present(Size(u64::MAX)),
+    })
+}
+
+/// A block with `bytes` of its own and these transactions, every other
+/// field at its widest, its section not asked.
+fn largest_block(
+    bytes: usize,
+    tx: Vec<OrArchived<shekyl_rpc_types::wire::block::BlockTx>>,
+) -> wire::block::Block {
+    wire::block::Block {
+        header: largest_block_header(),
+        body: Bytes(vec![0xff; bytes]),
+        tx,
+        output_index: Integer(u64::MAX),
+        section: Asked::Unasked,
+        section_body: Asked::Unasked,
+        draws: Nullable(Some(Count(u64::MAX))),
+        archival_cumulative: Nullable(Some(Size(u64::MAX))),
+    }
+}
+
+/// The header, one transaction's fields and the block's own fields each
+/// fit their room.
+#[test]
+fn a_block_s_fields_fit_their_room() {
+    let header = serde_json::to_vec(&largest_block_header()).expect("serializes");
+    assert!(
+        header.len() < BLOCK_HEADER_FIELDS,
+        "a header takes {} bytes, past its room of {BLOCK_HEADER_FIELDS}",
+        header.len()
+    );
+    // A one-byte body is four in base64; the rest of its room is padding.
+    let tx = serde_json::to_vec(&largest_block_tx(1)).expect("serializes");
+    assert!(
+        tx.len() + 4 < BLOCK_TX_FIELDS,
+        "a transaction's fields take {} bytes, past their room of {BLOCK_TX_FIELDS}",
+        tx.len()
+    );
+    let block = serde_json::to_vec(&largest_block(0, Vec::new())).expect("serializes");
+    let own = block.len() - header.len();
+    assert!(
+        own < BLOCK_FIELDS,
+        "a block's own fields take {own} bytes, past their room of {BLOCK_FIELDS}"
+    );
+}
+
+/// The longest honest reply, a maximum block's worth of the most
+/// transactions a block holds, each at its widest, with the block's own
+/// bytes at their most, is read whole; a reply past the bound is refused
+/// before the rest is read. Red edit: `block_show` asks with `call`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_show_reply_is_read_under_the_block_s_bound() {
+    // Every body one past a multiple of three, the most base64 padding.
+    let each = MAX_BLOCK_BYTES / MAX_BLOCK_TXS;
+    let each = each - (each + 2) % 3;
+    assert_eq!(each % 3, 1);
+    let tx = (0..MAX_BLOCK_TXS).map(|_| largest_block_tx(each)).collect();
+    let body = reply_body(&largest_block(MAX_BLOCK_BLOB, tx));
+    assert!(
+        body.len() <= BLOCK_SHOW_REPLY,
+        "the largest honest reply is {} bytes, past {BLOCK_SHOW_REPLY}",
+        body.len()
+    );
+    let (_node, client) = node_answering(fake_owner::ok_json(&body));
+    let shown = block_show(&client, 7, true)
+        .await
+        .expect("the reply is read");
+    assert_eq!(shown.tx.len(), MAX_BLOCK_TXS);
+
+    let (_node, client) = node_answering(past(ReplyBound::bytes(BLOCK_SHOW_REPLY)));
+    let refused = block_show(&client, 7, true)
         .await
         .expect_err("past its bound");
     assert!(is_past_its_bound(&refused), "{refused:?}");

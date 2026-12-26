@@ -240,7 +240,13 @@ mod tests {
 
     /// The reads whose reply grows with what they ask for, which the engine
     /// asks only under a bound (`super::super::reply_bounds`, rule 44).
-    const READ_UNDER_A_BOUND: [&str; 3] = ["TxList", "ChainSpent", "ShardShow"];
+    const READ_UNDER_A_BOUND: [&str; 5] = [
+        "TxList",
+        "ChainSpent",
+        "ShardShow",
+        "ShardCoverage",
+        "BlockShow",
+    ];
 
     /// Each method the engine's production code calls under `markers`.
     fn called_with(markers: &[&str]) -> BTreeSet<String> {
