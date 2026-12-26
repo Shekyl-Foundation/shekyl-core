@@ -510,8 +510,10 @@ async fn a_refused_block_does_not_stop_the_key_owner() {
 // A worker whose refresh is cancelled drops its ask while the owner
 // scans: the owner's reply then goes to nobody, which kameo discards
 // (`ReplySender::send` ignores a closed channel), and the owner keeps
-// answering. The zero timeout polls the ask once, which sends it into the
-// owner's mailbox, and drops it before the reply.
+// answering. The owner is held while the ask is polled once (which sends
+// it into the owner's mailbox) and dropped, so the drop always comes
+// before the reply: a timer could not order them, because the owner
+// answers from a thread of its own.
 #[tokio::test]
 async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
@@ -520,12 +522,23 @@ async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
         .block
         .transaction_hashes
         .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
-    let dropped = tokio::time::timeout(
-        std::time::Duration::ZERO,
-        handle.scan_block(block, tokio_util::sync::CancellationToken::new()),
-    )
+    let (release, held) = tokio::sync::oneshot::channel();
+    handle
+        .actor
+        .tell(HoldOwner(held))
+        .await
+        .expect("the owner is running");
+    let mut ask = Box::pin(handle.scan_block(block, tokio_util::sync::CancellationToken::new()));
+    let first = std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(std::future::Future::poll(ask.as_mut(), cx))
+    })
     .await;
-    assert!(dropped.is_err(), "the ask is dropped before its reply");
+    assert!(
+        first.is_pending(),
+        "the held owner has not answered the ask"
+    );
+    drop(ask);
+    release.send(()).expect("the owner waits on its hold");
     assert!(handle
         .output_handles(one_batch(&positions(1)))
         .await
@@ -574,6 +587,23 @@ impl Message<InjectPanic> for KeyActor {
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         panic!("test-injected panic: exercise fail-stop");
+    }
+}
+
+/// Test-only message that keeps the owner in its handler until the sender
+/// side is sent or dropped: what orders a test's step before the owner's
+/// next answer.
+struct HoldOwner(tokio::sync::oneshot::Receiver<()>);
+
+impl Message<HoldOwner> for KeyActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        msg: HoldOwner,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let _released = msg.0.await;
     }
 }
 
