@@ -188,13 +188,18 @@ pub(crate) struct DeriveOutputHandles {
 /// merge writes on the outputs' rows. No view or spend secret is in it.
 ///
 /// **The step's bound.** One block is one step, and a signing asked
-/// meanwhile waits for it. What the wallet enforces on a block is its
-/// parse: at most `READ_LEN_CAP` (1,000,000) transaction hashes, each
-/// transaction at most `shekyl_wire::MAX_TX_SIZE` bytes and
-/// [`shekyl_scanner::MAX_OUTPUTS`] (16) outputs. The daemon transport reads
-/// a reply whole, with no size cap, because the node is the operator's
-/// choice; a block the chain accepted is far smaller. `cancel` stops the
-/// step between two outputs, so a closing wallet does not wait for a whole
+/// meanwhile waits for it. The block was read under the block's own bound
+/// (`daemon::reply_bounds::block_show`), and its parse holds each
+/// transaction to `shekyl_wire::MAX_TX_SIZE` bytes and
+/// [`shekyl_scanner::MAX_OUTPUTS`] (16) outputs. A block the chain accepts
+/// holds at most 1,840 outputs at the provisional maximum block weight:
+/// 115 one-input spends of 16 outputs each. On the floor device such a
+/// block, every output paying the wallet, takes a median of 9.13 s and
+/// 9.30 s at the most in 10 rounds, each output recovered with its key
+/// image; paying another wallet, 650 ms, each output refused at its view
+/// tag (a Raspberry Pi 4, a release build, 2026-12-26; the test
+/// `a_maximum_block_s_scan_on_this_machine`). `cancel` stops the step
+/// between two outputs, so a closing wallet does not wait for a whole
 /// block.
 ///
 /// Its reply is a `Result` and the message is only ever asked, never told:
