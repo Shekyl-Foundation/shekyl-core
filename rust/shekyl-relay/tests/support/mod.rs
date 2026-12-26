@@ -24,14 +24,15 @@ use shekyl_levin::{
 };
 use shekyl_p2p_session::harness::{self, Heard, Loopback, PaceDriver, Wire};
 use shekyl_p2p_session::{
-    AdvertisedTip, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome, Direction,
-    Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival,
-    ProbeSink, SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound, SyncOwner, Taken,
+    AdvertisedTip, Asks, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome,
+    Direction, Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector,
+    ProbeArrival, ProbeSink, SessionConfig, SessionFacts, SessionLayer, SocketId, SyncInbound,
+    SyncOwner, SyncPlace, SyncPlaces, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
-    start, Admit, Answered, Arrival, PoolDoor, Port, RelayConfig, RelayHandle, RelayParts,
-    SessionPool, Started,
+    start, Admit, Answered, Arrival, ComplementAnswer, PoolDoor, Port, RefillKey, RelayConfig,
+    RelayHandle, RelayParts, SessionPool, Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
@@ -177,9 +178,9 @@ pub struct FakePool {
     asked: Mutex<Vec<Asked>>,
     /// While closed, an offer blocks: the backpressure test's gate.
     gate: (Mutex<bool>, Condvar),
-    /// While closed, [`PoolDoor::complement`] blocks: a pool slow to say
-    /// what it shows.
-    complement_gate: (Mutex<bool>, Condvar),
+    /// While closed, [`PoolDoor::complement`] is answered only when the
+    /// gate opens: a pool slow to say what it shows.
+    complement_gate: Mutex<Option<Vec<ComplementAnswer>>>,
     /// While `Some`, offers are answered later, as the real pool answers
     /// from its own thread: each waits here until [`FakePool::answer_deferred`].
     deferred: Mutex<Option<Vec<Deferred>>>,
@@ -222,7 +223,7 @@ impl FakePool {
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             gate: (Mutex::new(true), Condvar::new()),
-            complement_gate: (Mutex::new(true), Condvar::new()),
+            complement_gate: Mutex::new(None),
             deferred: Mutex::new(None),
             doors_open: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -339,14 +340,28 @@ impl FakePool {
     }
 
     /// Close the complement's gate: [`PoolDoor::complement`] is recorded
-    /// as asked and then blocks until [`Self::open_complement_gate`].
+    /// as asked and answered only at [`Self::open_complement_gate`].
     pub fn close_complement_gate(&self) {
-        *self.complement_gate.0.lock().expect("complement gate") = false;
+        *self.complement_gate.lock().expect("complement gate") = Some(Vec::new());
     }
 
+    /// Answer every question the closed gate held, with what the pool
+    /// shows now, and answer at once from now on.
     pub fn open_complement_gate(&self) {
-        *self.complement_gate.0.lock().expect("complement gate") = true;
-        self.complement_gate.1.notify_all();
+        let waiting = self
+            .complement_gate
+            .lock()
+            .expect("complement gate")
+            .take()
+            .unwrap_or_default();
+        for answer in waiting {
+            self.answer_complement(answer);
+        }
+    }
+
+    fn answer_complement(&self, answer: ComplementAnswer) {
+        let txs = self.complement.lock().expect("complement").clone();
+        answer(Box::new(move || txs));
     }
 
     fn record(&self, asked: Asked) {
@@ -367,15 +382,15 @@ impl PoolDoor for FakePool {
         self.record(Asked::Shown(*tx));
     }
 
-    fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>> {
-        self.record(Asked::Complement(known.to_vec()));
-        {
-            let mut open = self.complement_gate.0.lock().expect("complement gate");
-            while !*open {
-                open = self.complement_gate.1.wait(open).expect("complement gate");
-            }
+    fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer) {
+        self.record(Asked::Complement(known));
+        let mut gate = self.complement_gate.lock().expect("complement gate");
+        if let Some(waiting) = gate.as_mut() {
+            waiting.push(answer);
+            return;
         }
-        self.complement.lock().expect("complement").clone()
+        drop(gate);
+        self.answer_complement(answer);
     }
 
     fn shown_ids(&self) -> Vec<TxId> {
@@ -383,10 +398,32 @@ impl PoolDoor for FakePool {
     }
 }
 
+/// Opens the pool's complement gate when dropped, a panic's unwinding
+/// included: a session left waiting on a closed gate would keep the rig
+/// from ending.
+pub struct AnswersOnDrop<'a>(pub &'a FakePool);
+
+impl Drop for AnswersOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.open_complement_gate();
+    }
+}
+
+/// The keys the rig's owners ask with: chain sync asks nothing here.
+pub struct Keys;
+
+impl Asks for Keys {
+    type Sync = ();
+    type Relay = RefillKey;
+}
+
 /// The other owners: a peers owner with nothing to say, and recorders.
+/// Chain sync's places are held for each session's life: a place dropped
+/// unspent closes its session.
 #[derive(Default)]
 pub struct Others {
     pub told: Mutex<Vec<Told>>,
+    places: Mutex<HashMap<SocketId, SyncPlaces<()>>>,
 }
 
 #[derive(Debug)]
@@ -404,6 +441,8 @@ impl PeerOwner for Others {
 }
 
 impl SyncOwner for Others {
+    type Ask = ();
+
     fn claim(
         &self,
         _session: &Established,
@@ -412,20 +451,36 @@ impl SyncOwner for Others {
         _taken: Taken,
     ) {
     }
-    fn message(&self, session: &Established, message: SyncInbound, taken: Taken) {
+    fn message(&self, session: &Established, message: SyncInbound<()>, taken: Taken) {
         self.told
             .lock()
             .expect("told")
             .push(Told::Sync(session.id(), message.command()));
         drop(taken);
     }
-    fn on_established(&self, session: &Established) {
+    fn on_established(&self, session: &Established, places: SyncPlaces<()>) {
+        self.places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
         self.told
             .lock()
             .expect("told")
             .push(Told::Established(session.id()));
     }
+    fn returned(&self, session: &Established, place: SyncPlace) {
+        let mut held = self.places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            SyncPlace::CompactBlock(place, _) => places.compact_blocks.push(place),
+            SyncPlace::Bundle(place, _) => places.bundles.push(place),
+        }
+    }
     fn on_closed(&self, facts: &SessionFacts, end: DialEnd) {
+        let gone = self.places.lock().expect("places").remove(&facts.id);
+        drop(gone);
         self.told
             .lock()
             .expect("told")
@@ -578,7 +633,7 @@ impl Rig {
                     timed_sync_jitter: Duration::from_secs(1),
                 },
             },
-            owners: Owners {
+            owners: Owners::<Keys> {
                 peers: others.clone(),
                 sync: others.clone(),
                 relay: port.clone(),
