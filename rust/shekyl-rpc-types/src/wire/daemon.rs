@@ -9,7 +9,7 @@
 use super::chain::Writer;
 use crate::hash::HashHex;
 use crate::hex128::HexU128;
-use crate::kinds::{Count, Duration, Height, Integer, Micro, Size, Text, Time};
+use crate::kinds::{Count, Duration, Height, Integer, Micro, Size, Time};
 use crate::method::Policy;
 use crate::nullable::Nullable;
 use crate::schema::{Schema, Shape};
@@ -111,7 +111,7 @@ crate::wire_parted! {
         hiding: bool,
         writer: Writer,
         protocol_version: Integer,
-        grant: Vec<GrantName>;
+        grant: crate::kinds::BoundedList<GrantName, { GrantName::WORDS.len() }>;
         part Policy::Grant(Grant::Chain) => {
             difficulty: HexU128,
             difficulty_cumulative: HexU128,
@@ -152,7 +152,7 @@ crate::wire_parted! {
             /// `tor.cause`'s `clock-skew` and `tor.onion.cause`'s
             /// `clock-behind`.
             clock_behind: Nullable<Duration>,
-            revision: Text,
+            revision: crate::kinds::BoundedText<REVISION_MAX>,
             /// `null` while P2P is off.
             peer_outbound_count: Nullable<Count>,
             /// `null` while P2P is off.
@@ -164,7 +164,10 @@ crate::wire_parted! {
             /// What happens to this node's own transactions (IG-Q68).
             origination: shekyl_tor_status::Origination,
             /// The connectors the node syncs over now.
-            sync_connector: Vec<shekyl_tor_status::Connector>,
+            sync_connector: crate::kinds::BoundedList<
+                shekyl_tor_status::Connector,
+                { shekyl_tor_status::Connector::KEYWORDS.len() },
+            >,
             /// The quiet line, under every `tor` setting (IG-Q99).
             tor_quiet: Nullable<shekyl_tor_status::TorQuiet>,
             /// The managed supervisor's projection; `null` unless
@@ -191,7 +194,7 @@ impl DaemonStatus {
         Some(shekyl_tor_status::TorStatus {
             posture: self.posture.clone().shown()?,
             origination: self.origination.clone().shown()?,
-            sync_connector: self.sync_connector.clone().shown()?,
+            sync_connector: self.sync_connector.clone().shown()?.into_vec(),
             tor_quiet: self.tor_quiet.clone().shown()?.0,
             tor: self.tor.clone().shown()?.0,
         })

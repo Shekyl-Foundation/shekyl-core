@@ -174,7 +174,7 @@ pub fn bounded_text(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
 /// [`DIAGNOSTIC_PARAMETER_COUNT_MAX`] keeps its first entries in name
 /// order.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, try_from = "DiagnosticAsRead")]
 pub struct Diagnostic {
     /// The stable dotted code, such as `mine.address.unset`.
     pub code: String,
@@ -185,6 +185,59 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+/// A diagnostic as a reader finds it, before its maximums are checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiagnosticAsRead {
+    code: String,
+    parameter: std::collections::BTreeMap<String, String>,
+    message: String,
+}
+
+impl TryFrom<DiagnosticAsRead> for Diagnostic {
+    type Error = String;
+
+    /// A reader refuses a diagnostic past its maximums: an honest daemon
+    /// never sends one.
+    fn try_from(read: DiagnosticAsRead) -> Result<Self, String> {
+        let past = |what: &str, len: usize, max: usize| {
+            Err(format!(
+                "a diagnostic's {what} of {len} past its maximum of {max}"
+            ))
+        };
+        if read.code.len() > DIAGNOSTIC_CODE_MAX {
+            return past("code", read.code.len(), DIAGNOSTIC_CODE_MAX);
+        }
+        if read.message.len() > DIAGNOSTIC_MESSAGE_MAX {
+            return past("message", read.message.len(), DIAGNOSTIC_MESSAGE_MAX);
+        }
+        if read.parameter.len() > DIAGNOSTIC_PARAMETER_COUNT_MAX {
+            return past(
+                "parameter count",
+                read.parameter.len(),
+                DIAGNOSTIC_PARAMETER_COUNT_MAX,
+            );
+        }
+        for (name, value) in &read.parameter {
+            if name.len() > DIAGNOSTIC_PARAMETER_NAME_MAX {
+                return past("parameter name", name.len(), DIAGNOSTIC_PARAMETER_NAME_MAX);
+            }
+            if value.len() > DIAGNOSTIC_PARAMETER_VALUE_MAX {
+                return past(
+                    "parameter value",
+                    value.len(),
+                    DIAGNOSTIC_PARAMETER_VALUE_MAX,
+                );
+            }
+        }
+        Ok(Self {
+            code: read.code,
+            parameter: read.parameter,
+            message: read.message,
+        })
+    }
+}
+
 impl crate::schema::Schema for Diagnostic {
     fn shape() -> crate::schema::Shape {
         use crate::schema::{Field, Shape};
@@ -193,18 +246,26 @@ impl crate::schema::Schema for Diagnostic {
             under: None,
             shape,
         };
+        use crate::schema::Bound;
+        let text = |max| Shape::bounded(Bound::Bytes(max), Shape::Scalar("text"));
         Shape::Object {
             holder: "diagnostic",
             fields: vec![
-                field("code", Shape::Scalar("text")),
+                field("code", text(DIAGNOSTIC_CODE_MAX)),
                 field(
                     "parameter",
-                    Shape::Map {
-                        keys: None,
-                        value: Box::new(Shape::Scalar("text")),
-                    },
+                    Shape::bounded(
+                        Bound::Keys {
+                            entries: DIAGNOSTIC_PARAMETER_COUNT_MAX,
+                            key_bytes: DIAGNOSTIC_PARAMETER_NAME_MAX,
+                        },
+                        Shape::Map {
+                            keys: None,
+                            value: Box::new(text(DIAGNOSTIC_PARAMETER_VALUE_MAX)),
+                        },
+                    ),
                 ),
-                field("message", Shape::Scalar("text")),
+                field("message", text(DIAGNOSTIC_MESSAGE_MAX)),
             ],
             parts: Vec::new(),
             choice: Vec::new(),

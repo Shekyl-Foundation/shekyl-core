@@ -14,7 +14,7 @@
 //! cause keys are kebab case, a cause is one key with its payload or
 //! `null`, and the bytes are base64 (IG-Q76, IG-Q86).
 
-use shekyl_rpc_types::kinds::{Bytes, Height, Text};
+use shekyl_rpc_types::kinds::{Bytes, Height};
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, TxBody, Verdict};
 
 fn rejected(cause: Rejection) -> Verdict {
@@ -82,7 +82,9 @@ fn frozen_corpus() -> Vec<(Verdict, &'static str)> {
         // A consensus row refused at the pool's commit: the row is the
         // cause's payload.
         (
-            rejected(Rejection::ConsensusRule(Text("CEN-J15".to_owned()))),
+            rejected(Rejection::ConsensusRule(
+                shekyl_rpc_types::kinds::BoundedText::new("CEN-J15"),
+            )),
             r#"{"verdict":"rejected","cause":{"consensus-rule":"CEN-J15"}}"#,
         ),
     ]

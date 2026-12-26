@@ -90,10 +90,10 @@ pub(super) fn version(daemon: &DaemonClient) -> Result<String, String> {
         None => Err(VERSION_UNAVAILABLE.to_owned()),
         // A shown Status with an empty revision is contract drift, not an
         // undisclosed version (RK-D23).
-        Some(revision) if revision.0.is_empty() => {
+        Some(revision) if revision.is_empty() => {
             Err("malformed daemon_status reply: a shown Status with an empty `revision`".to_owned())
         }
-        Some(revision) => Ok(revision.0),
+        Some(revision) => Ok(revision.into_string()),
     }
 }
 

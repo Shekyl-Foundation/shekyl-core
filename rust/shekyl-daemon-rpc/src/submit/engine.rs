@@ -34,7 +34,7 @@ use shekyl_chain_rules::{CenRow, PolicyRow};
 use shekyl_mempool::owner::{Answer, Carriage, OfferReply, OperatorDoor, OutsideDoor};
 use shekyl_mempool::{Admission, Duplicate, Judged};
 use shekyl_network::NetworkId;
-use shekyl_rpc_types::kinds::{Height, Text};
+use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_wire::Transaction;
@@ -765,7 +765,9 @@ fn chain_row(
         // The archival classes' reference rows fold lookup, window and depth.
         CenRow::J21 | CenRow::J27 => reference_cause(parsed, baseline, fresh)
             .unwrap_or_else(|| rejected(Rejection::Malformed)),
-        row => rejected(Rejection::ConsensusRule(Text(row.as_str().to_owned()))),
+        row => rejected(Rejection::ConsensusRule(
+            shekyl_rpc_types::kinds::BoundedText::new(row.as_str()),
+        )),
     }
 }
 
@@ -803,7 +805,9 @@ mod clock_tests {
         );
         assert_eq!(
             verdict_name(&Verdict::Rejected {
-                cause: Rejection::ConsensusRule(Text("CEN-J15".to_owned())),
+                cause: Rejection::ConsensusRule(shekyl_rpc_types::kinds::BoundedText::new(
+                    "CEN-J15"
+                )),
             }),
             "rejected"
         );
@@ -822,9 +826,9 @@ mod clock_tests {
         );
         assert_eq!(cause_name(&rejected(Rejection::FeeTooLow)), "fee-too-low");
         assert_eq!(
-            cause_name(&rejected(Rejection::ConsensusRule(Text(
-                "CEN-J15".to_owned()
-            )))),
+            cause_name(&rejected(Rejection::ConsensusRule(
+                shekyl_rpc_types::kinds::BoundedText::new("CEN-J15")
+            ))),
             "consensus-rule"
         );
         assert_eq!(cause_name(&Verdict::Accepted), "none");
