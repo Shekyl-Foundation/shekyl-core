@@ -582,11 +582,15 @@ impl<K> LinkState<K> {
     /// while it has room, and say what is waited for next and what came
     /// back. The deadlines' clock follows the connector's writer: it
     /// stops while that waits on this node's own upload limiter.
+    ///
+    /// A closed queue takes nothing: the connector's write failed, and it
+    /// seals the inbound end next, which ends the session. Nothing more is
+    /// cut, so no message is said to have finished that was never queued.
     pub(crate) fn pump(&mut self, now: Duration) -> Pumped {
         self.hear(now);
         let mut due = None;
         let mut back = Vec::new();
-        loop {
+        while !self.half.is_closed() {
             match self.sender.poll(now) {
                 Poll::Cell { cut, finished } => {
                     self.half.push_cell(cut);
@@ -696,10 +700,16 @@ impl<K> LinkState<K> {
 
     /// One carrier window at `now`: the next cells of the carried stem
     /// `stem` and dummies for the rest, or all dummies. When the writer
-    /// has not reported the last window taken, nothing is cut and nothing
-    /// of the stem moves.
+    /// has not reported the last window taken, or the queue is closed,
+    /// nothing is cut and nothing of the stem moves.
     pub(crate) fn window(&mut self, now: Duration, stem: Option<StemKey>) -> Windowed {
         self.hear(now);
+        if self.half.is_closed() {
+            return Windowed {
+                taken: false,
+                back: None,
+            };
+        }
         let id = stem.and_then(|key| self.carried.get(&key).copied());
         let Some(WindowCut { cut, finished }) = self.sender.window(now, id) else {
             return Windowed {
@@ -1010,6 +1020,46 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// A queue the connector closed takes nothing more: the pump cuts no
+    /// cell into it, and a notice handed over after the close does not
+    /// finish, so no place comes back saying it was sent. Its session ends
+    /// when the connector seals the inbound end.
+    ///
+    /// Red edit: in `LinkState::pump`, loop whether or not the queue is
+    /// closed. The notice is then cut into the closed queue and its place
+    /// comes back. Second red edit: drop the closed check in
+    /// `LinkState::window`. A window is then cut into it.
+    #[test]
+    fn a_closed_queue_is_cut_nothing_and_nothing_finishes() {
+        let (mut state, mut places, ends) = opened();
+        let now = Duration::from_secs(1);
+        ends.hold
+            .close_with(shekyl_transport_layer::CloseCause::new(
+                shekyl_transport_layer::CloseKind::IoError,
+            ));
+        let place = places
+            .get_mut(&Command::NewTransactions)
+            .and_then(Vec::pop)
+            .expect("2002's");
+        state
+            .start(
+                now,
+                place,
+                Command::NewTransactions,
+                byte(),
+                Under::Bound(1),
+                None,
+            )
+            .map_err(|(untaken, _)| untaken)
+            .expect("taken");
+        assert!(state.pump(now).back.is_empty(), "nothing finished");
+        assert!(ends.writer_queue.pop_now().is_none(), "nothing queued");
+        assert!(
+            !state.window(now, None).taken,
+            "no window is cut into it either"
+        );
     }
 
     /// A last cell the writer took before its deadline is not late when
