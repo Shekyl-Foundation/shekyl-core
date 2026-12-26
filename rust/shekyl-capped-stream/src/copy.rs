@@ -15,13 +15,14 @@
 
 use std::borrow::Cow;
 
-use shekyl_transport_layer::{CloseCause, CloseKind, LinkDirection, MessageClass};
+use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, LinkDirection, MessageClass};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::gate::{HeldGrant, LinkGate};
 use crate::queue::ByteQueue;
 use crate::read::{read_socket, ReadyRead, SocketStop};
 use crate::session::InboundEnd;
+use crate::sizes::{SizeTap, Way};
 use crate::stall::WriteStall;
 
 /// Write every byte of `bytes` under the up budget.
@@ -119,6 +120,8 @@ pub const READ_CHUNK_BYTES: usize = 8 * 1024;
 
 /// Write queued bytes until the queue closes.
 ///
+/// `connector` names the connector on the size record's lines: each
+/// queued buffer is fed to the tap before `encode` sees it.
 /// `encode` turns one queued buffer into the socket bytes. An empty
 /// encoding is not written. A buffer's bytes go back to its lane when its
 /// write finishes. While the writer waits on the up budget the queue says
@@ -128,6 +131,7 @@ pub async fn write_capped<W, F>(
     outbound: &ByteQueue,
     gate: &LinkGate,
     stall: &mut WriteStall,
+    connector: ConnectorId,
     mut encode: F,
 ) -> CloseCause
 where
@@ -136,7 +140,8 @@ where
 {
     let conn = stall.conn();
     let _lease = gate.lease(LinkDirection::Up, conn);
-    let cause = write_queued(write, outbound, gate, stall, &mut encode).await;
+    let mut sizes = SizeTap::new(Way::Sent, conn, connector);
+    let cause = write_queued(write, outbound, gate, stall, &mut sizes, &mut encode).await;
     outbound.set_limited(false);
     stall.fold();
     cause
@@ -179,6 +184,7 @@ async fn write_queued<W, F>(
     outbound: &ByteQueue,
     gate: &LinkGate,
     stall: &mut WriteStall,
+    sizes: &mut SizeTap,
     encode: &mut F,
 ) -> CloseCause
 where
@@ -195,6 +201,7 @@ where
                 return CloseCause::new(closed.kind());
             }
         };
+        sizes.feed(&taken.bytes);
         let wire = match encode(&taken.bytes) {
             Ok(wire) => wire,
             Err(kind) => {
@@ -255,6 +262,8 @@ where
 
 /// Read socket bytes until the peer or the caller stops.
 ///
+/// `connector` names the connector on the size record's lines: each piece
+/// `decode` returns is fed to the tap before it is queued for the session.
 /// `decode` turns one read into session frames. A slow [`crate::Session::recv`]
 /// stops this function on a full inbound queue, and TCP pushes back on
 /// the peer.
@@ -267,6 +276,7 @@ pub async fn read_capped<R, F>(
     inbound: InboundEnd,
     gate: &LinkGate,
     conn: u64,
+    connector: ConnectorId,
     mut decode: F,
 ) -> CloseCause
 where
@@ -274,7 +284,8 @@ where
     F: FnMut(&[u8]) -> Result<Vec<Vec<u8>>, CloseKind>,
 {
     let _lease = gate.lease(LinkDirection::Down, conn);
-    read_queued(read, &inbound, gate, conn, &mut decode).await
+    let mut sizes = SizeTap::new(Way::Received, conn, connector);
+    read_queued(read, &inbound, gate, conn, &mut sizes, &mut decode).await
 }
 
 async fn read_queued<R, F>(
@@ -282,6 +293,7 @@ async fn read_queued<R, F>(
     inbound: &InboundEnd,
     gate: &LinkGate,
     conn: u64,
+    sizes: &mut SizeTap,
     decode: &mut F,
 ) -> CloseCause
 where
@@ -303,6 +315,7 @@ where
             Err(kind) => return CloseCause::new(kind),
         };
         for piece in pieces {
+            sizes.feed(&piece);
             if inbound.send(piece).await.is_err() {
                 return CloseCause::new(CloseKind::LocalClose);
             }

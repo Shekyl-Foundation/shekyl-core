@@ -3,46 +3,62 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The step 7 size record (`NOISE_STEP7_EVALUATION_BRIEF.md`, item 1):
-//! one line per cell a clearnet session sends or receives, in a
+//! The size record (`NOISE_STEP7_EVALUATION_BRIEF.md`, item 1): one line
+//! per cell a session sends or receives, on every connector, in a
 //! measurement build only.
 //!
-//! A line carries the cell's length (header and body), its direction, when
-//! it was handed to the writer or finished arriving, the session's local
-//! number, the cell's kind (dummy, opening, continuing or last) and its
-//! message's id, which is zero for a dummy. A message's opening cell also
-//! carries the length the message declares, whether it is a reply, whether
-//! the cell is the whole message, and the class of its command. Nothing
-//! else: no content, no peer address, no command name. The id is the
-//! session's own counter; it is there because messages take turns on a
-//! session, so a cell is attributed to its message by it. The session
-//! number is there because an observer sees each connection's stream on
-//! its own, so cells and burst timing are read per session.
+//! A line carries the connector (`clearnet` or `tor`), the cell's length
+//! (header and body), its direction, the session's local number, the
+//! cell's kind (dummy, opening, continuing or last) and its message's id,
+//! which is zero for a dummy. A message's opening cell also carries the
+//! length the message declares, whether it is a reply, whether the cell is
+//! the whole message, and the class of its command. Nothing else: no
+//! content, no peer address, no command name. The id is the session's own
+//! counter; it is there because messages take turns on a session, so a
+//! cell is attributed to its message by it. The session number is the
+//! transport layer's socket id, one counter per node across connectors;
+//! it is there because an observer sees each connection's stream on its
+//! own, so cells and burst timing are read per session.
 //!
 //! The record stays on the host that wrote it, as raw captures do.
+//!
+//! The tap sits in the copy both connectors run. [`crate::write_capped`]
+//! feeds it each queued buffer before the connector encodes it, and
+//! [`crate::read_capped`] each piece the connector's decode returns, so
+//! the lines are the session's plaintext on either connector: beneath
+//! clearnet's Noise records, and Tor's stream as it is.
+//!
+//! When a line's time is taken. A sent cell's is when its buffer leaves
+//! the session's queue, before the upload limiter and the socket write; the
+//! next buffer leaves only once this one is written, so the socket paces
+//! the sent lines. Written means taken by the kernel on clearnet, and by the
+//! local Tor client on Tor, which holds more behind its own flow control:
+//! what a circuit carried is read from the receiving node's lines. A
+//! received cell's time is the socket read that completed it, so the cells
+//! of one read carry nearly one time.
 //!
 //! The walker is the link layer's cell decoder (`shekyl_link::decode`): a
 //! peer's cell of any legal length is a line. A direction whose walk ends
 //! on a header the decoder refuses logs one `cell walk ended` line, with
-//! its direction and session: nothing after it in that direction is
-//! recorded, and the record counts those sessions rather than reading
-//! their silence as no traffic.
+//! its direction, connector and session: nothing after it in that
+//! direction is recorded, and the record counts those sessions rather than
+//! reading their silence as no traffic.
 //!
-//! The tap reads session plaintext, beneath the seam's record layer, so
-//! the same lines come from a plain channel and a Noise channel: the
-//! plaintext control (item 10) reads them too.
-//!
-//! A release build's [`SizeTap`] is zero-sized. [`SizeTap::feed`] is empty,
-//! and a session future carries no walker. The measurement build is
-//! `shekyl-clearnet`'s `measurement-spans` feature, turned on with
-//! `shekyl-transport-layer`'s by `cargo xtask --measurement-spans`. The
-//! clearnet feature enables no other crate's feature: a Cargo edge onto
-//! the transport-layer feature would fail `check_measurement_spans.py`.
+//! A release build's [`SizeTap`] is zero-sized, which a constant assertion
+//! holds, and [`SizeTap::feed`] is empty. The measurement build is this
+//! crate's `measurement-spans` feature, turned on with
+//! `shekyl-transport-layer`'s by `cargo xtask --measurement-spans`. This
+//! crate's feature enables no other crate's: a Cargo edge onto the
+//! transport-layer feature would fail `check_measurement_spans.py`. The
+//! crate's own tests build the walker and record, so the copy's tests read
+//! the lines.
+
+use shekyl_transport_layer::ConnectorId;
 
 /// Which way the cell went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Way {
-    /// Handed to this node's writer.
+    /// Taken from the session's queue by this node's writer.
     Sent,
     /// Finished arriving from the peer.
     Received,
@@ -58,13 +74,23 @@ impl Way {
     }
 }
 
+/// The connector's name on a line. Every connector is named here, so a new
+/// one cannot record under another's name.
+#[cfg(any(test, feature = "measurement-spans"))]
+const fn connector_name(connector: ConnectorId) -> &'static str {
+    match connector {
+        ConnectorId::Clearnet => "clearnet",
+        ConnectorId::Tor => "tor",
+    }
+}
+
 /// Release build: no walker, no log, no state in the session future.
 #[cfg(not(any(test, feature = "measurement-spans")))]
 mod absent {
     pub(crate) struct SizeTap;
 
     impl SizeTap {
-        pub(crate) fn new(_: super::Way, _: u64) -> Self {
+        pub(crate) fn new(_: super::Way, _: u64, _: super::ConnectorId) -> Self {
             Self
         }
 
@@ -76,9 +102,9 @@ mod absent {
     }
 }
 
-/// Measurement build, and the crate's own tests. `new` records only when
-/// this crate's `measurement-spans` feature is on, so a default `cargo test`
-/// builds the walker and still proves a non-measurement `new` logs nothing.
+/// Measurement build, and the crate's own tests: both record. A build
+/// with neither has the empty tap above, and the constant assertion at
+/// the end of this file holds it to zero size.
 #[cfg(any(test, feature = "measurement-spans"))]
 mod present {
     use std::sync::OnceLock;
@@ -87,13 +113,13 @@ mod present {
     use shekyl_levin::Command;
     use shekyl_link::{decode, CellBody, Decoded, Flags, MAX_CELL_LEN};
 
-    use super::Way;
+    use super::{connector_name, ConnectorId, Way};
 
     /// The tracing target the lines are written under. It sits under
-    /// `shekyl_clearnet`, which the `p2p` log subsystem covers, so a
+    /// `shekyl_capped_stream`, which the `p2p` log subsystem covers, so a
     /// measurement node keeps the lines with `log-category = { p2p = "info" }`
     /// and a reader selects them by this target.
-    const TARGET: &str = "shekyl_clearnet::message_size";
+    const TARGET: &str = "shekyl_capped_stream::message_size";
 
     /// The class of a command: what the record keeps instead of its name.
     ///
@@ -196,6 +222,7 @@ mod present {
     /// One cell as the record keeps it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) struct Line {
+        pub(crate) connector: ConnectorId,
         pub(crate) way: Way,
         pub(crate) conn: u64,
         /// Header and body, in bytes.
@@ -207,44 +234,24 @@ mod present {
         pub(crate) opening: Option<Opening>,
     }
 
-    /// One direction of one session. [`SizeTap::Quiet`] holds no walker.
-    pub(crate) enum SizeTap {
-        /// `new` in the crate tests, when the measurement feature is off.
-        /// A measurement build never constructs it; the variant stays so
-        /// those tests and the measurement build share this enum.
-        #[cfg_attr(feature = "measurement-spans", allow(dead_code))]
-        Quiet,
-        /// Walking this direction's plaintext.
-        Recording {
-            way: Way,
-            conn: u64,
-            /// The bytes of a cell that has not wholly arrived: less than
-            /// one cell, so at most [`MAX_CELL_LEN`].
-            partial: Vec<u8>,
-            /// The walk ended on a header the decoder refuses.
-            ended: bool,
-            /// That end was logged.
-            ended_noted: bool,
-        },
+    /// One direction of one session, walking its plaintext.
+    pub(crate) struct SizeTap {
+        connector: ConnectorId,
+        way: Way,
+        conn: u64,
+        /// The bytes of a cell that has not wholly arrived: less than one
+        /// cell, so at most [`MAX_CELL_LEN`].
+        partial: Vec<u8>,
+        /// The walk ended on a header the decoder refuses.
+        ended: bool,
+        /// That end was logged.
+        ended_noted: bool,
     }
 
     impl SizeTap {
-        /// A recording tap when this crate's measurement feature is on.
-        /// The crate tests compile this module without that feature, and
-        /// there `new` is [`Self::Quiet`]: the walker is built, and a
-        /// non-measurement session still logs nothing.
-        #[cfg(feature = "measurement-spans")]
-        pub(crate) fn new(way: Way, conn: u64) -> Self {
-            Self::recording(way, conn)
-        }
-
-        #[cfg(not(feature = "measurement-spans"))]
-        pub(crate) fn new(_: Way, _: u64) -> Self {
-            Self::Quiet
-        }
-
-        const fn recording(way: Way, conn: u64) -> Self {
-            Self::Recording {
+        pub(crate) const fn new(way: Way, conn: u64, connector: ConnectorId) -> Self {
+            Self {
+                connector,
                 way,
                 conn,
                 partial: Vec::new(),
@@ -257,10 +264,14 @@ mod present {
         /// complete.
         pub(crate) fn feed(&mut self, plaintext: &[u8]) {
             self.feed_into(plaintext, |line| {
+                #[cfg(test)]
+                tests::sink(line);
                 let t_ns = since_first_line();
+                let connector = connector_name(line.connector);
                 match line.opening {
                     Some(opening) => tracing::info!(
                         target: TARGET,
+                        connector,
                         way = line.way.name(),
                         conn = line.conn,
                         bytes = line.bytes,
@@ -275,6 +286,7 @@ mod present {
                     ),
                     None => tracing::info!(
                         target: TARGET,
+                        connector,
                         way = line.way.name(),
                         conn = line.conn,
                         bytes = line.bytes,
@@ -285,80 +297,61 @@ mod present {
                     ),
                 }
             });
-            if let Some((way, conn)) = self.note_ended() {
+            if self.note_ended() {
                 tracing::info!(
                     target: TARGET,
-                    way = way.name(),
-                    conn,
+                    connector = connector_name(self.connector),
+                    way = self.way.name(),
+                    conn = self.conn,
                     t_ns = since_first_line(),
                     "cell walk ended"
                 );
             }
         }
 
-        /// `Some` once, the first time the walk has ended on a header the
+        /// True once, the first time the walk has ended on a header the
         /// decoder refuses. Every cell after it in this direction goes
         /// unrecorded, so the record counts the sessions whose walk ended
         /// (Rick, 2026-10-31) instead of reading their silence as no traffic.
-        fn note_ended(&mut self) -> Option<(Way, u64)> {
-            let Self::Recording {
-                way,
-                conn,
-                ended,
-                ended_noted,
-                ..
-            } = self
-            else {
-                return None;
-            };
-            if *ended_noted || !*ended {
-                return None;
+        fn note_ended(&mut self) -> bool {
+            if self.ended_noted || !self.ended {
+                return false;
             }
-            *ended_noted = true;
-            Some((*way, *conn))
+            self.ended_noted = true;
+            true
         }
 
         fn feed_into(&mut self, plaintext: &[u8], mut emit: impl FnMut(Line)) {
-            let Self::Recording {
-                way,
-                conn,
-                partial,
-                ended,
-                ..
-            } = self
-            else {
-                return;
-            };
-            if *ended {
+            if self.ended {
                 return;
             }
-            let (way, conn) = (*way, *conn);
+            let (connector, way, conn) = (self.connector, self.way, self.conn);
             // The bytes not yet walked: what an unfinished cell left, then
             // these. With nothing left over, the walk reads `plaintext`
             // in place.
             let joined;
-            let mut rest: &[u8] = if partial.is_empty() {
+            let mut rest: &[u8] = if self.partial.is_empty() {
                 plaintext
             } else {
-                partial.extend_from_slice(plaintext);
-                joined = std::mem::take(partial);
+                self.partial.extend_from_slice(plaintext);
+                joined = std::mem::take(&mut self.partial);
                 &joined
             };
             loop {
                 match decode(rest) {
                     Ok(Decoded::Cell { cell, consumed }) => {
-                        emit(line(way, conn, &cell, consumed));
+                        emit(line(connector, way, conn, &cell, consumed));
                         // `consumed` is the cell's length, which `decode`
                         // found within `rest`.
                         rest = rest.get(consumed..).unwrap_or_default();
                     }
                     Ok(Decoded::Incomplete) => {
                         debug_assert!(rest.len() < MAX_CELL_LEN);
-                        *partial = rest.to_vec();
+                        self.partial = rest.to_vec();
                         return;
                     }
                     Err(_) => {
-                        *ended = true;
+                        self.ended = true;
                         return;
                     }
                 }
@@ -367,7 +360,13 @@ mod present {
     }
 
     /// The line for one decoded cell of `bytes` bytes.
-    fn line(way: Way, conn: u64, cell: &shekyl_link::Cell<'_>, bytes: usize) -> Line {
+    fn line(
+        connector: ConnectorId,
+        way: Way,
+        conn: u64,
+        cell: &shekyl_link::Cell<'_>,
+        bytes: usize,
+    ) -> Line {
         let flags = cell.header().flags();
         let last = flags.contains(Flags::LAST);
         let (kind, opening) = match cell.body() {
@@ -385,6 +384,7 @@ mod present {
             CellBody::Continuing { .. } => (Kind::Continuing, None),
         };
         Line {
+            connector,
             way,
             conn,
             bytes: u64::try_from(bytes).unwrap_or(u64::MAX),
@@ -408,18 +408,39 @@ mod present {
     }
 
     #[cfg(test)]
-    mod tests {
-        use std::sync::Arc;
+    pub(crate) mod tests {
+        use std::sync::{Arc, Mutex, PoisonError};
         use std::time::Duration;
 
         use super::*;
         use shekyl_link::{
             MessageId, Outgoing, Sender, CELL_HEADER_LEN, SEND_CELL_LEN, WINDOW_CELLS, WINDOW_LEN,
         };
-        use shekyl_transport_layer::spans::MEASUREMENT_SPANS;
+
+        /// Every line a tap in this test build logged, in order. Tests that
+        /// drive the copy read their own session's lines by its number.
+        static RECORDED: Mutex<Vec<Line>> = Mutex::new(Vec::new());
+
+        pub(super) fn sink(line: Line) {
+            RECORDED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(line);
+        }
+
+        /// The lines session `conn` logged, in order.
+        pub(crate) fn recorded(conn: u64) -> Vec<Line> {
+            RECORDED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|line| line.conn == conn)
+                .copied()
+                .collect()
+        }
 
         /// Every cell of one message, as a sender cuts it.
-        fn message(id: u32, reply: bool, command: Command, payload: usize) -> Vec<u8> {
+        pub(crate) fn message(id: u32, reply: bool, command: Command, payload: usize) -> Vec<u8> {
             Outgoing::new(
                 MessageId::new(id),
                 reply,
@@ -431,12 +452,12 @@ mod present {
         }
 
         fn lines_of(way: Way, conn: u64, stream: &[u8], piece: usize) -> Vec<Line> {
-            let mut tap = SizeTap::recording(way, conn);
+            let mut tap = SizeTap::new(way, conn, ConnectorId::Clearnet);
             let mut lines = Vec::new();
             for piece in stream.chunks(piece) {
                 tap.feed_into(piece, |line| lines.push(line));
             }
-            assert!(tap.note_ended().is_none(), "the walk reads to its end");
+            assert!(!tap.note_ended(), "the walk reads to its end");
             lines
         }
 
@@ -471,6 +492,7 @@ mod present {
             stream.extend(message(9, true, Command::TimedSync, 10));
             let cell = u64::try_from(SEND_CELL_LEN).expect("small");
             let line = |kind, id, opening| Line {
+                connector: ConnectorId::Clearnet,
                 way: Way::Received,
                 conn: 7,
                 bytes: cell,
@@ -564,7 +586,7 @@ mod present {
             let mut sender = Sender::new(1, &[], now);
             let window = sender.window_taken().window(now, None).into_bytes();
             assert_eq!(window.len(), WINDOW_LEN);
-            let mut tap = SizeTap::recording(Way::Sent, 5);
+            let mut tap = SizeTap::new(Way::Sent, 5, ConnectorId::Clearnet);
             let mut lines = Vec::new();
             tap.feed_into(&window, |line| lines.push(line));
             assert_eq!(lines.len(), WINDOW_CELLS);
@@ -573,6 +595,7 @@ mod present {
                 assert_eq!(
                     line,
                     Line {
+                        connector: ConnectorId::Clearnet,
                         way: Way::Sent,
                         conn: 5,
                         bytes: cell,
@@ -613,28 +636,18 @@ mod present {
                 .into_bytes();
             bad.truncate(SEND_CELL_LEN);
             bad[CELL_HEADER_LEN - 1] = 1;
-            let mut tap = SizeTap::recording(Way::Received, 3);
+            let mut tap = SizeTap::new(Way::Received, 3, ConnectorId::Clearnet);
             let mut lines = 0;
             tap.feed_into(&good, |_| lines += 1);
-            assert!(tap.note_ended().is_none(), "a walk that reads is not ended");
+            assert!(!tap.note_ended(), "a walk that reads is not ended");
             let mut stream = good.clone();
             stream.extend(&bad);
             tap.feed_into(&stream, |_| lines += 1);
             assert_eq!(lines, 2, "the cells before the bad header are lines");
-            assert!(tap.note_ended().is_some(), "the bad header ends the walk");
+            assert!(tap.note_ended(), "the bad header ends the walk");
             tap.feed_into(&good, |_| lines += 1);
-            assert!(tap.note_ended().is_none(), "noted once per direction");
+            assert!(!tap.note_ended(), "noted once per direction");
             assert_eq!(lines, 2, "nothing after the end is a line");
-        }
-
-        #[test]
-        fn new_records_only_in_a_measurement_build() {
-            let mut tap = SizeTap::new(Way::Sent, 1);
-            let mut lines = 0;
-            tap.feed_into(&message(1, false, Command::TimedSync, 0), |_| lines += 1);
-            let expect = usize::from(cfg!(feature = "measurement-spans"));
-            assert_eq!(lines, expect);
-            assert_eq!(cfg!(feature = "measurement-spans"), MEASUREMENT_SPANS);
         }
     }
 }
@@ -643,6 +656,17 @@ mod present {
 pub(crate) use absent::SizeTap;
 #[cfg(any(test, feature = "measurement-spans"))]
 pub(crate) use present::SizeTap;
+#[cfg(test)]
+pub(crate) use present::{
+    tests::{message, recorded},
+    Class, Kind, Line, Opening,
+};
+
+/// A build with neither the measurement feature nor this crate's tests
+/// carries no walker: the tap a session holds is zero-sized. Red edit:
+/// give `absent::SizeTap` a field; a release build then does not compile.
+#[cfg(not(any(test, feature = "measurement-spans")))]
+const _: () = assert!(std::mem::size_of::<SizeTap>() == 0);
 
 /// The xtask turns this crate's feature and the transport-layer feature on
 /// together. A build that splits them does not compile: the array length

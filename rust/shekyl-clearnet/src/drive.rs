@@ -38,7 +38,6 @@ use tokio::sync::{mpsc, oneshot};
 use crate::handshake::{self, Setup};
 use crate::linger::Linger;
 use crate::seam::{SeamRecv, SeamSend};
-use crate::sizes::{SizeTap, Way};
 use crate::stamping::{read_side_end, write_side_end, Observed};
 use crate::{ChannelChoice, HandshakeTally, Session};
 
@@ -831,13 +830,18 @@ async fn write_half(
         }
     };
     let mut stall = shekyl_capped_stream::WriteStall::new(conn);
-    let mut sizes = SizeTap::new(Way::Sent, conn);
-    let cause = write_capped(&mut write, &outbound, &node_gate(), &mut stall, |plain| {
-        sizes.feed(plain);
-        seam.encode(plain)
-            .map(Cow::Owned)
-            .map_err(|_| CloseKind::RecordRejected)
-    })
+    let cause = write_capped(
+        &mut write,
+        &outbound,
+        &node_gate(),
+        &mut stall,
+        ConnectorId::Clearnet,
+        |plain| {
+            seam.encode(plain)
+                .map(Cow::Owned)
+                .map_err(|_| CloseKind::RecordRejected)
+        },
+    )
     .await;
     tracing::info!(conn, stall = %stall, "write stall");
     Some(cause)
@@ -853,23 +857,26 @@ async fn read_half(
 ) -> CloseCause {
     // The responder's timestamps (Rick, 2026-10-14): first byte read.
     let mut first_read = true;
-    let mut sizes = SizeTap::new(Way::Received, conn);
     // The peer's handshake message, over the plaintext the seam hands up:
     // it ends the handshake gap.
-    read_capped(&mut read, inbound, &node_gate(), conn, |chunk| {
-        if first_read {
-            first_read = false;
-            tracing::debug!(conn, "clearnet first bytes read");
-        }
-        let plain = seam.push(chunk).map_err(|_| CloseKind::RecordRejected)?;
-        for piece in &plain {
-            sizes.feed(piece);
-        }
-        if !handshake.complete() && plain.iter().any(|piece| handshake.feed(piece)) {
-            frame.store(true, Ordering::Release);
-        }
-        Ok(plain)
-    })
+    read_capped(
+        &mut read,
+        inbound,
+        &node_gate(),
+        conn,
+        ConnectorId::Clearnet,
+        |chunk| {
+            if first_read {
+                first_read = false;
+                tracing::debug!(conn, "clearnet first bytes read");
+            }
+            let plain = seam.push(chunk).map_err(|_| CloseKind::RecordRejected)?;
+            if !handshake.complete() && plain.iter().any(|piece| handshake.feed(piece)) {
+                frame.store(true, Ordering::Release);
+            }
+            Ok(plain)
+        },
+    )
     .await
 }
 

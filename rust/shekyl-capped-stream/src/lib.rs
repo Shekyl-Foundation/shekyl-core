@@ -10,7 +10,9 @@
 //! refused and closes nothing, and the queue's discard cancels a write that
 //! has already started. [`read_capped`] and
 //! [`write_capped`] are that copy. Clearnet passes its seam as the
-//! frame functions. Tor passes the bytes through.
+//! frame functions. Tor passes the bytes through. In a measurement build
+//! the copy also writes the size record, one line per cell of session
+//! plaintext, under each connector's name (`sizes.rs`).
 //!
 //! [`StreamEnds`] is one connection. The [`Session`] is the caller's
 //! end. [`QueueHold`] is the connection task's end: dropping it closes
@@ -25,6 +27,7 @@ mod gate;
 mod queue;
 mod read;
 mod session;
+mod sizes;
 mod stall;
 
 pub use accept::accept_error_is_transient;

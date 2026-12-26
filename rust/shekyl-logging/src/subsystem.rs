@@ -119,6 +119,7 @@ impl Subsystem {
                 "shekyl_p2p_session",
                 "shekyl_p2p",
                 "shekyl_transport_layer",
+                "shekyl_capped_stream",
                 "shekyl_clearnet",
                 "shekyl_levin",
                 "shekyl_p2p_transport",
