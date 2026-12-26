@@ -74,18 +74,13 @@ fn left_out(table: &str) -> Option<&'static [u8]> {
     (table == crate::schema::PROPERTIES.name()).then_some(SchemaVersionCell::KEY.as_bytes())
 }
 
-/// Whether `table` holds a row the digest leaves out, so its digested
-/// row count is not its length.
-#[must_use]
-pub fn leaves_out_a_row_of(table: &str) -> bool {
-    left_out(table).is_some()
-}
-
 /// Whether the row at `key` of `table` is in the digest: every row but
-/// the layout version (module docs, *Rows, not layout*). The one filter
-/// both the streamed and the in-memory digest apply.
+/// the layout version of `properties` (module docs, *Rows, not layout*).
+/// The streamed digest calls this only for that table. The in-memory
+/// digest applies it to every table, and it keeps every row of every
+/// other one.
 #[must_use]
-pub fn digests(table: &str, key: &[u8]) -> bool {
+pub(crate) fn digests(table: &str, key: &[u8]) -> bool {
     left_out(table) != Some(key)
 }
 
@@ -399,22 +394,27 @@ mod tests {
     }
 
     /// The row left out is the store's own layout cell, by its table's and
-    /// its key's names: a rename of either cannot leave the version in.
+    /// its key's names: a rename of either cannot leave the version in,
+    /// and no other table loses a row.
     #[test]
     fn the_row_left_out_is_the_layout_version() {
-        assert!(!digests("properties", b"schema_version"));
-        assert!(leaves_out_a_row_of("properties"));
+        let properties = crate::schema::PROPERTIES.name();
+        assert!(!digests(properties, SchemaVersionCell::KEY.as_bytes()));
         for cell in crate::codec::PROPERTY_CELLS {
             assert_eq!(
-                digests("properties", cell.key.as_bytes()),
+                digests(properties, cell.key.as_bytes()),
                 cell.key != SchemaVersionCell::KEY,
                 "{}",
                 cell.key
             );
         }
         for target in crate::schema::undo_targets() {
-            if target.name() != "properties" {
-                assert!(!leaves_out_a_row_of(target.name()), "{}", target.name());
+            if target.name() != properties {
+                assert!(
+                    digests(target.name(), SchemaVersionCell::KEY.as_bytes()),
+                    "{}",
+                    target.name()
+                );
             }
         }
     }
