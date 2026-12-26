@@ -28,6 +28,8 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use shekyl_os_account::private_file;
 use shekyl_store_image::new_store_bytes;
 
+use crate::ConsoleKey as _;
+
 use crate::files::Program;
 use crate::sessions::Changing;
 use crate::Grants;
@@ -56,12 +58,12 @@ pub const RECORD_VERSION: u8 = 1;
 
 /// Who enrolled a client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Enroller {
+pub enum Enroller<C> {
     /// The server's owner, by a way in that is the machine's own: for the
     /// daemon, its owner's socket or pipe.
     Host,
-    /// The console key.
-    Console,
+    /// The console key, for a program that has one.
+    Console(C),
     /// An enrolled client, by its fingerprint.
     Client([u8; 32]),
 }
@@ -75,13 +77,13 @@ const ENROLLMENT_LEN: usize = 1 + 2 + 8 + 1 + 32;
 
 /// One enrollment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Enrollment<G> {
+pub struct Enrollment<G: Grants> {
     /// The ceiling, expanded.
     pub ceiling: G,
     /// When, in seconds since the Unix epoch.
     pub enrolled_at: u64,
     /// By whom.
-    pub by: Enroller,
+    pub by: Enroller<G::Console>,
 }
 
 impl<G: Grants> Enrollment<G> {
@@ -92,7 +94,7 @@ impl<G: Grants> Enrollment<G> {
         out[3..11].copy_from_slice(&self.enrolled_at.to_le_bytes());
         let (kind, who) = match self.by {
             Enroller::Host => (0, [0u8; 32]),
-            Enroller::Console => (1, [0u8; 32]),
+            Enroller::Console(_) => (1, [0u8; 32]),
             Enroller::Client(fingerprint) => (2, fingerprint),
         };
         out[11] = kind;
@@ -110,7 +112,7 @@ impl<G: Grants> Enrollment<G> {
         let who: [u8; 32] = bytes[12..].try_into().map_err(|_| corrupt())?;
         let by = match bytes[11] {
             0 => Enroller::Host,
-            1 => Enroller::Console,
+            1 => Enroller::Console(G::Console::HELD.ok_or_else(corrupt)?),
             2 => Enroller::Client(who),
             _ => return Err(corrupt()),
         };
@@ -135,6 +137,9 @@ pub enum StoreError {
     Db(String),
     /// A record this build does not read.
     Corrupt,
+    /// The store holds a console key's cell, and this program has no
+    /// console key: the file is another program's.
+    ConsoleCell(PathBuf, Program),
 }
 
 impl std::fmt::Display for StoreError {
@@ -154,6 +159,13 @@ impl std::fmt::Display for StoreError {
             Self::Corrupt => {
                 f.write_str("the enrollment store holds a record this build does not read")
             }
+            Self::ConsoleCell(path, program) => write!(
+                f,
+                "the enrollment store at {} holds a console key, and the {} has none: the file \
+                 is another program's. It was left as it is",
+                path.display(),
+                program.noun(),
+            ),
         }
     }
 }
@@ -170,13 +182,23 @@ impl From<redb::Error> for StoreError {
 /// [`Store::check`] and [`Store::open`] share. A file redb must repair
 /// first is the writable open's to repair. Anything else redb will not open
 /// is refused, an empty file included, and so is a file holding either
-/// table under another type.
-fn judge_file(path: &Path, program: Program) -> Result<(), StoreError> {
+/// table under another type. For a program with no console key, so is a
+/// file that holds a console key's cell: it is read here, before anything
+/// opens the file for writing, so the refused file is left as it is.
+fn judge_file<G: Grants>(path: &Path, program: Program) -> Result<(), StoreError> {
     match redb::Builder::new().open_read_only(path) {
         Ok(read_only) => {
             let txn = read_only.begin_read().map_err(db_err)?;
             table_fits(txn.open_table(ENROLLMENTS).map(drop))?;
-            table_fits(txn.open_table(SINGLES).map(drop))
+            match txn.open_table(SINGLES) {
+                Ok(singles) => {
+                    if G::Console::HELD.is_none() && holds_console_cell(&singles)? {
+                        return Err(StoreError::ConsoleCell(path.to_path_buf(), program));
+                    }
+                    Ok(())
+                }
+                Err(refused) => table_fits(Err(refused)),
+            }
         }
         Err(redb::DatabaseError::RepairAborted) => Ok(()),
         Err(redb::DatabaseError::Storage(why)) if is_not_a_store(&why) => Err(
@@ -184,6 +206,14 @@ fn judge_file(path: &Path, program: Program) -> Result<(), StoreError> {
         ),
         Err(refused) => Err(db_err(refused)),
     }
+}
+
+/// Whether either of the console key's cells is written.
+fn holds_console_cell(
+    singles: &impl ReadableTable<&'static str, &'static [u8; SINGLE_CELL]>,
+) -> Result<bool, StoreError> {
+    Ok(singles.get(CONSOLE).map_err(db_err)?.is_some()
+        || singles.get(CONSOLE_RESET).map_err(db_err)?.is_some())
 }
 
 /// Whether redb's refusal is about the file's contents (its magic number, an
@@ -227,7 +257,7 @@ pub struct Removal {
 }
 
 /// The enrolled set.
-pub struct Store<G> {
+pub struct Store<G: Grants> {
     db: Database,
     /// The vocabulary the ceilings are read in.
     grants: std::marker::PhantomData<fn() -> G>,
@@ -242,7 +272,8 @@ impl<G: Grants> Store<G> {
     /// [`StoreError::File`] when its file is exposed or cannot be made;
     /// [`StoreError::NotAStore`] when the file there is not a store, an
     /// empty file included, which is left as it is; [`StoreError::Db`] when
-    /// redb cannot open it.
+    /// redb cannot open it; [`StoreError::ConsoleCell`] when the program
+    /// has no console key and the store holds one's cell.
     pub fn open(data_dir: &Path, program: Program) -> Result<Self, StoreError> {
         let path = data_dir.join(STORE_FILE);
         if private_file::created_file(&path)
@@ -255,13 +286,22 @@ impl<G: Grants> Store<G> {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
             crate::files::create_private(&path, &bytes, program).map_err(StoreError::File)?;
         }
-        judge_file(&path, program)?;
+        judge_file::<G>(&path, program)?;
         let db = Database::open(&path).map_err(db_err)?;
         make_tables(&db)?;
-        Ok(Self {
+        let store = Self {
             db,
             grants: std::marker::PhantomData,
-        })
+        };
+        // The read-only judgment could not read a file redb had to repair
+        // first. That one is read here, after the repair.
+        let txn = store.db.begin_read().map_err(db_err)?;
+        let singles = txn.open_table(SINGLES).map_err(db_err)?;
+        if G::Console::HELD.is_none() && holds_console_cell(&singles)? {
+            return Err(StoreError::ConsoleCell(path, program));
+        }
+        drop((singles, txn));
+        Ok(store)
     }
 
     /// The read-only check of the store in `data_dir`: what
@@ -281,7 +321,7 @@ impl<G: Grants> Store<G> {
     pub fn check(data_dir: &Path, program: Program) -> Result<(), StoreError> {
         let path = data_dir.join(STORE_FILE);
         if crate::files::existing_private_store(&path, program).map_err(StoreError::File)? {
-            judge_file(&path, program)?;
+            judge_file::<G>(&path, program)?;
             std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -373,7 +413,9 @@ impl<G: Grants> Store<G> {
         })
     }
 
-    /// The console key's fingerprint, when this server has one.
+    /// The console key's fingerprint, when this server has one. A program
+    /// with no console key has none: its store opens only with the cell
+    /// unwritten, and nothing of its type can write it.
     ///
     /// # Errors
     ///
@@ -383,7 +425,11 @@ impl<G: Grants> Store<G> {
         let table = txn.open_table(SINGLES).map_err(db_err)?;
         Ok(table.get(CONSOLE).map_err(db_err)?.map(|v| *v.value()))
     }
+}
 
+/// The console key's cell, for a program that has a console key. A store
+/// in a vocabulary with [`crate::NoConsole`] has none of these.
+impl<G: Grants<Console = crate::Keyed>> Store<G> {
     /// Record `fingerprint` as the console key and, when `reset_at` is set,
     /// the reset note, in one transaction.
     ///

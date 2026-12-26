@@ -76,11 +76,12 @@ const RETIRED_AT_A_BOUNDARY: &[&str] = &[
 /// The archival families those tables carry.
 /// Tables a connect sweeps for good, at every height: the bodies of the
 /// block that has just passed the undo retention (SI-41's main-chain
-/// holder, `bundle_holders.rs`). The body store is not chain state, and a
-/// legal reorg from any later tip cannot reach that block, so a pop does
-/// not restore what the sweep dropped: [`pop_keeps_the_prune`] at every
-/// pop, not only at a boundary's.
-const SWEPT_AT_A_CONNECT: &[&str] = &["archival_bundle_body"];
+/// holder, `bundle_holders.rs`), and the own-bundle marks no legal pop
+/// can bring back into their window (the connector's upkeep). Neither is
+/// chain state, and a legal reorg from any later tip cannot reach what
+/// was swept, so a pop does not restore it: [`pop_keeps_the_prune`] at
+/// every pop, not only at a boundary's.
+const SWEPT_AT_A_CONNECT: &[&str] = &["archival_bundle_body", "archival_bundle_filed"];
 
 const FAMILIES_RETIRED_AT_A_BOUNDARY: &[SnapshotFamily] = &[
     SnapshotFamily::SigmaWork,

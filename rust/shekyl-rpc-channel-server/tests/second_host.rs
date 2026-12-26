@@ -18,8 +18,12 @@ use shekyl_rpc_channel::handshake::{
 };
 use shekyl_rpc_channel::NetworkId;
 use shekyl_rpc_channel_server::listener::{serve, Accept, Leg};
+use shekyl_rpc_channel_server::store::StoreError;
 use shekyl_rpc_channel_server::store::{Enroller, Enrollment, Store};
-use shekyl_rpc_channel_server::{Admitted, Grants, Host, Opened, Program, Server};
+use shekyl_rpc_channel_server::{
+    read_payload, write_payload, Admitted, Grants, Host, NoConsole, Opened, Program, Server,
+    Vocabulary,
+};
 use shekyl_rpc_stream::RecordStream;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -27,18 +31,20 @@ use tokio::sync::watch;
 
 const NETWORK: NetworkId = [7; shekyl_rpc_channel::NETWORK_ID_LEN];
 
-/// A vocabulary of three grants, with a payload the daemon's does not read
-/// and that does not read the daemon's.
+/// A vocabulary of three grants, for a program with no console key. It is
+/// careless on purpose: it writes no first byte and reads any, so what
+/// keeps the daemon's payload from its table is the server's check alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Three(u16);
 
 const HAND: Three = Three(1);
 const HALT: Three = Three(2);
 const READ: Three = Three(4);
-const THREE_VERSION: u8 = 0x53;
 
 impl Grants for Three {
     const ALL: Self = Self(7);
+    const VOCABULARY: Vocabulary = Vocabulary::Test;
+    type Console = NoConsole;
 
     fn bits(self) -> u16 {
         self.0
@@ -50,13 +56,12 @@ impl Grants for Three {
 
     fn to_payload(self) -> [u8; PAYLOAD_LEN] {
         let mut out = [0u8; PAYLOAD_LEN];
-        out[0] = THREE_VERSION;
         out[1..3].copy_from_slice(&self.0.to_le_bytes());
         out
     }
 
     fn from_payload(payload: &[u8; PAYLOAD_LEN]) -> Option<Self> {
-        if payload[0] != THREE_VERSION || payload[3..].iter().any(|&byte| byte != 0) {
+        if payload[3..].iter().any(|&byte| byte != 0) {
             return None;
         }
         Self::from_bits(u16::from_le_bytes([payload[1], payload[2]]))
@@ -271,15 +276,17 @@ async fn a_second_vocabulary_is_admitted_clamped_and_served() {
     let ceiling = union(HAND, READ);
     served.enroll(&client, ceiling);
 
-    let (mut stream, told) = open(&served, &client, &Three::ALL.to_payload())
+    let (mut stream, told) = open(&served, &client, &write_payload(Three::ALL))
         .await
         .expect("a session");
-    assert_eq!(Three::from_payload(&told), Some(ceiling));
+    // The vocabulary wrote no first byte. The server did.
+    assert_eq!(told[0], Vocabulary::Test.byte());
+    assert_eq!(read_payload::<Three>(&told), Some(ceiling));
     assert_eq!(ask(&mut stream).await, Some((ceiling, 1)));
     let fingerprint = *client.public().fingerprint().as_bytes();
     assert_eq!(served.host.server.sessions.open(&fingerprint), 1);
 
-    let (mut second, _) = open(&served, &client, &HAND.to_payload())
+    let (mut second, _) = open(&served, &client, &write_payload(HAND))
         .await
         .expect("a session");
     assert_eq!(ask(&mut second).await, Some((HAND, 2)));
@@ -338,25 +345,28 @@ impl tracing::Subscriber for Lines {
 /// **A key that is not enrolled gets no message 4**, and one enrolled in
 /// the store is not admitted by a payload of another vocabulary: the
 /// daemon's request is not read as this host's, and the log names that
-/// client. Red edit: accept any version byte in `Three::from_payload`,
-/// and the daemon's grant is served; drop the line in `note_unreadable`,
-/// and this test finds none.
+/// client. This vocabulary reads any first byte, so the refusal is the
+/// server's. Red edit: drop the first byte's check in `read_payload`, and
+/// the daemon's grant is served; drop the line in `note_unreadable`, and
+/// this test finds none.
 #[tokio::test(flavor = "current_thread")]
 async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
     let lines = Lines::default();
     let _captured = tracing::subscriber::set_default(lines.clone());
     let served = served().await;
     let stranger = StaticKeypair::generate().expect("a key");
-    assert!(open(&served, &stranger, &Three::ALL.to_payload())
+    assert!(open(&served, &stranger, &write_payload(Three::ALL))
         .await
         .is_none());
 
     let client = StaticKeypair::generate().expect("a key");
     served.enroll(&client, Three::ALL);
-    // One grant of the daemon's, whose bits this vocabulary also defines:
-    // the payload's version byte is what refuses it.
+    // One grant of the daemon's, whose bits this vocabulary also defines
+    // and whose payload it would read: the first byte is what refuses it.
     let daemons = shekyl_rpc_grants::GrantSet::of(&[shekyl_rpc_grants::Grant::ALL[0]]);
     assert!(Three::from_bits(daemons.bits()).is_some());
+    assert!(Three::from_payload(&daemons.to_payload()).is_some());
+    assert_eq!(read_payload::<Three>(&daemons.to_payload()), None);
     let (mut stream, _) = open(&served, &client, &daemons.to_payload())
         .await
         .expect("message 4: the request is read after the first record");
@@ -380,7 +390,7 @@ async fn a_removed_key_is_closed() {
     let served = served().await;
     let client = StaticKeypair::generate().expect("a key");
     served.enroll(&client, READ);
-    let (mut stream, _) = open(&served, &client, &READ.to_payload())
+    let (mut stream, _) = open(&served, &client, &write_payload(READ))
         .await
         .expect("a session");
     assert_eq!(ask(&mut stream).await, Some((READ, 1)));
@@ -396,5 +406,47 @@ async fn a_removed_key_is_closed() {
     assert!(closed.enrollment);
     assert_eq!(closed.sessions, 1);
     assert_eq!(ask(&mut stream).await, None);
-    assert!(open(&served, &client, &READ.to_payload()).await.is_none());
+    assert!(open(&served, &client, &write_payload(READ)).await.is_none());
+}
+
+/// **A program with no console key has no console cell.** Its vocabulary
+/// has no value that admits one, writes the cell or names the console's
+/// leg, so those do not compile for it. What is left is a file: a store a
+/// program with a console key wrote is refused by the read-only check and
+/// at the open, and not one byte of it changes. Red edit: drop the cell's
+/// read in `judge_file`, and the check passes and the open rewrites the
+/// file before it refuses.
+#[test]
+fn a_store_with_a_console_cell_is_not_this_programs() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let nodes = Store::<shekyl_rpc_grants::GrantSet>::open(dir.path(), Program::new("node"))
+        .expect("the store opens");
+    nodes.commit_console(&[9; 32], None).expect("the cell");
+    drop(nodes);
+    let file = dir
+        .path()
+        .join(shekyl_rpc_channel_server::store::STORE_FILE);
+    let before = std::fs::read(&file).expect("the store's file");
+
+    let checked = Store::<Three>::check(dir.path(), Program::new("echo"));
+    assert!(
+        matches!(checked, Err(StoreError::ConsoleCell(..))),
+        "the read-only check: {checked:?}"
+    );
+    let Err(refused) = Store::<Three>::open(dir.path(), Program::new("echo")) else {
+        panic!("a store with a console key opened for a program that has none");
+    };
+    assert!(matches!(refused, StoreError::ConsoleCell(..)), "{refused}");
+    assert!(
+        refused.to_string().contains("the echo has none"),
+        "{refused}"
+    );
+    assert!(
+        std::fs::read(&file).expect("the store's file") == before,
+        "the refused file was written to"
+    );
+
+    let nodes = Store::<shekyl_rpc_grants::GrantSet>::open(dir.path(), Program::new("node"))
+        .expect("left as it was");
+    assert_eq!(nodes.console().expect("read"), Some([9; 32]));
 }

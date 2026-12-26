@@ -113,10 +113,11 @@ impl Relayed {
 /// Send `encoded`, which carries `relayed`, to every established session
 /// but `from` that the gate lets it reach ([`Relayed::reaches`] over the
 /// session's `claimed` count, under `rules`). With no `from` it goes to
-/// every such session. A session that has no place for the notice does
-/// not get it and stays open: two announcements of the command are held
-/// for it already, and it learns of this block from its other peers or
-/// from this node's next claim.
+/// every such session. The returned sessions are the ones that took the
+/// notice. A session that has no place for it is absent from that list and
+/// stays open: two announcements of the command are held for it already,
+/// and it learns of this block from its other peers or from this node's
+/// next claim.
 pub(crate) fn fan_out<'a>(
     sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
     from: Option<Session>,
@@ -124,12 +125,17 @@ pub(crate) fn fan_out<'a>(
     relayed: Relayed,
     rules: &RuleSet,
     claimed: impl Fn(Session) -> Option<ChainCount>,
-) {
+) -> Vec<Session> {
+    let mut sent = Vec::new();
     for (session, handle) in sessions {
-        if Some(*session) != from && relayed.reaches(claimed(*session), rules) {
-            let _sent = handle.send_encoded(encoded);
+        if Some(*session) != from
+            && relayed.reaches(claimed(*session), rules)
+            && handle.send_encoded(encoded).is_ok()
+        {
+            sent.push(*session);
         }
     }
+    sent
 }
 
 #[cfg(test)]

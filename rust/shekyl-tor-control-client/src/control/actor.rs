@@ -2669,6 +2669,227 @@ mod live_tests {
         await_reap_before_drop(exit_rx).await;
     }
 
+    /// The forms an onion key's secret takes in a file: the two halves of
+    /// the expanded key as bytes (Tor's own key file holds the 64 bytes
+    /// raw), the scalar in hex, and the start of the base64 blob the
+    /// `ADD_ONION` line carries. The blob's first forty characters encode
+    /// the first thirty bytes, so a file holding the line or the blob holds
+    /// them whatever follows.
+    fn secret_forms(expanded: &[u8; super::super::onion::ONION_KEY_BYTES]) -> Vec<Vec<u8>> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        const BLOB_START_CHARS: usize = 40;
+        let (scalar, prefix) = expanded.split_at(32);
+        let hex = scalar
+            .iter()
+            .flat_map(|b| [HEX[usize::from(b >> 4)], HEX[usize::from(b & 0x0f)]])
+            .collect();
+        let blob = super::super::encoding::base64_encode_padded(expanded);
+        vec![
+            scalar.to_vec(),
+            prefix.to_vec(),
+            hex,
+            blob.as_bytes()[..BLOB_START_CHARS].to_vec(),
+        ]
+    }
+
+    /// What a walk of a data directory found: how many files it read, and
+    /// each one that is an onion key by its name or holds one of `forms`.
+    struct KeyWalk {
+        files_read: usize,
+        holding: Vec<PathBuf>,
+    }
+
+    /// Read every file under `dir` that has any bytes. A file Tor names for
+    /// an onion service's key (`hs_ed25519_*`) counts as holding one whatever
+    /// is in it. A file with bytes that cannot be read fails the walk: it
+    /// cannot be shown to hold no key.
+    fn walk_for_onion_key(dir: &Path, forms: &[Vec<u8>]) -> KeyWalk {
+        let mut walk = KeyWalk {
+            files_read: 0,
+            holding: Vec::new(),
+        };
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in std::fs::read_dir(&next).expect("a directory under the data directory") {
+                let entry = entry.expect("a directory entry");
+                let path = entry.path();
+                if entry.file_type().expect("the entry's type").is_dir() {
+                    pending.push(path);
+                    continue;
+                }
+                let named = entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("hs_ed25519_");
+                // An empty file holds nothing and is not opened. On Windows a
+                // running Tor holds its `lock` file, which is empty, under a
+                // lock that refuses every read of it.
+                let len = entry.metadata().expect("the entry's metadata").len();
+                let bytes = if len == 0 {
+                    Vec::new()
+                } else {
+                    std::fs::read(&path).expect("a file under the data directory")
+                };
+                walk.files_read += 1;
+                let held = forms
+                    .iter()
+                    .any(|form| bytes.windows(form.len()).any(|window| window == form));
+                if named || held {
+                    walk.holding.push(path);
+                }
+            }
+        }
+        walk
+    }
+
+    /// A deterministic test key in the expanded form Tor takes, clamped.
+    fn test_onion_key(step: usize) -> [u8; super::super::onion::ONION_KEY_BYTES] {
+        let mut expanded = [0u8; super::super::onion::ONION_KEY_BYTES];
+        for (i, b) in expanded.iter_mut().enumerate() {
+            *b = u8::try_from((i * step + 3) % 251).expect("fits u8");
+        }
+        expanded[0] &= 248;
+        expanded[31] &= 127;
+        expanded[31] |= 64;
+        expanded
+    }
+
+    /// The walk finds a key in each form it is given, in a file of any name
+    /// at any depth, and finds a key file by its name alone. Without this
+    /// the live test below would pass on a walk that reads nothing.
+    #[test]
+    fn the_walk_finds_an_onion_key_in_every_form() {
+        let key = test_onion_key(5);
+        let forms = secret_forms(&key);
+        assert_eq!(forms.len(), 4);
+        for (at, form) in forms.iter().enumerate() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let deep = dir.path().join("a").join("b");
+            std::fs::create_dir_all(&deep).expect("nested directories");
+            std::fs::write(dir.path().join("state"), b"no key here").expect("a clean file");
+            let mut body = b"some bytes before ".to_vec();
+            body.extend_from_slice(form);
+            body.extend_from_slice(b" and after");
+            std::fs::write(deep.join("anything"), &body).expect("the planted file");
+            let walk = walk_for_onion_key(dir.path(), &forms);
+            assert_eq!(walk.files_read, 2, "form {at}");
+            assert_eq!(walk.holding, vec![deep.join("anything")], "form {at}");
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hs_ed25519_secret_key"), b"").expect("a key file");
+        let walk = walk_for_onion_key(dir.path(), &forms);
+        assert_eq!(walk.holding, vec![dir.path().join("hs_ed25519_secret_key")]);
+    }
+
+    /// **After `ADD_ONION` with a supplied key, Tor's data directory holds
+    /// no onion key** (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1, hard
+    /// invariant 2; `STAKING_SERVICE.md` STS-Q7).
+    ///
+    /// The node and the staking service both publish through this client
+    /// and its managed launch, so the one test stands for both. It runs
+    /// each disk-write setting a launch can take and both values of the one
+    /// flag a caller chooses, and reads the directory twice: while Tor
+    /// holds the service, and after Tor has stopped, which is when it saves
+    /// its state.
+    ///
+    /// The service is published offline. Tor takes the key and lists the
+    /// service without a network, and what it writes of a key does not wait
+    /// for an introduction point.
+    ///
+    /// Red edits: write the key's bytes to a file in the directory before
+    /// either walk, and that walk fails; ask for a service Tor keeps
+    /// (`HiddenServiceDir`) and the name check fails.
+    #[tokio::test]
+    #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY"]
+    async fn tors_data_directory_holds_no_onion_key_after_add_onion() {
+        use super::super::onion::{parse_service_id, AddOnion, OnionFlags, OnionKey, OnionPort};
+        use std::net::Ipv4Addr;
+
+        let mut step = 7;
+        for disk_writes in [DiskWrites::Prompt, DiskWrites::Deferred] {
+            for discard_pk in [true, false] {
+                step += 2;
+                let expanded = test_onion_key(step);
+                let forms = secret_forms(&expanded);
+                let case = format!("{disk_writes:?}, discard_pk {discard_pk}");
+
+                let dir = tempfile::tempdir().expect("tempdir");
+                let data_dir = dir.path().to_path_buf();
+                let (events, _events) = EventSink::bounded();
+                let (readiness, _ready_rx) = BootstrapReadiness::new();
+                let (exit_tx, exit_rx) = oneshot::channel();
+                let actor = TorControlClient::launch(TorControlClientConfig {
+                    launch: TorLaunch::Managed(ManagedTor {
+                        tor_binary: crate::test_support::launch_binary(),
+                        data_dir: data_dir.clone(),
+                        socks_port: super::SocksPort::Fixed(free_port()),
+                        socks_timeout: super::SocksTimeout::TorDefault,
+                        disable_network: true,
+                        disk_writes,
+                        exit_observer: Some(exit_tx),
+                        handshake: crate::control::HandshakeWait::Bounded,
+                        leak: None,
+                    }),
+                    events,
+                    readiness,
+                })
+                .await
+                .expect("the control connection comes up");
+
+                let port =
+                    OnionPort::loopback(80, SocketAddr::from((Ipv4Addr::LOCALHOST, free_port())))
+                        .expect("loopback target");
+                let reply = actor
+                    .ask(Command::AddOnion(
+                        AddOnion::new(OnionKey::from_expanded_bytes(expanded), port, 4)
+                            .with_flags(OnionFlags { discard_pk }),
+                    ))
+                    .await
+                    .expect("ADD_ONION reaches tor");
+                assert_eq!(reply.status(), 250, "{case}: tor took the key");
+                let service_id =
+                    parse_service_id(reply.lines()).expect("reply carries a v3 ServiceID");
+                let listed = actor
+                    .ask(Command::GetInfo(vec!["onions/current".to_owned()]))
+                    .await
+                    .expect("GETINFO onions/current");
+                assert!(
+                    listed
+                        .lines()
+                        .iter()
+                        .any(|l| l.contains(service_id.as_str())),
+                    "{case}: tor holds the service while the directory is read"
+                );
+
+                let live = walk_for_onion_key(&data_dir, &forms);
+                assert!(
+                    live.files_read > 0,
+                    "{case}: the directory of a running tor has files"
+                );
+                assert_eq!(
+                    live.holding,
+                    Vec::<PathBuf>::new(),
+                    "{case}: while tor holds the service"
+                );
+
+                actor.stop_gracefully().await.expect("graceful stop");
+                actor.wait_for_shutdown().await;
+                await_reap_before_drop(exit_rx).await;
+
+                let stopped = walk_for_onion_key(&data_dir, &forms);
+                assert!(
+                    data_dir.join(launch::LOG_FILE_NAME).is_file() && stopped.files_read > 0,
+                    "{case}: a stopped tor leaves its log"
+                );
+                assert_eq!(
+                    stopped.holding,
+                    Vec::<PathBuf>::new(),
+                    "{case}: after tor has stopped"
+                );
+            }
+        }
+    }
+
     /// The managed tor reads no configuration but the launcher's own blank file:
     /// no default `torrc`, no default `torrc-defaults`, no default GeoIP file.
     ///

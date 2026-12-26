@@ -116,13 +116,14 @@ use crate::lmdb_order::Hash32;
 use crate::schema;
 
 use super::{
-    post_image, AltBlock, AltBlockFacts, AltBodies, BlockDraws, BlockInfo, BondRecord, Canonical,
-    Coded, CoverageGaps, CurveTreeState, DrawableDigest, FirstPayingHeight, FollowingDegraded,
-    HeldShard, Holdings, IssuedDigest, IssuedDraw, LayerHash, LeafCount, OutKey, OutTx, ProbeCell,
-    PropertyCell, QueuedBody, QueuedBundle, RMarket, RecordedPow, RuleSetInForce, SchemaVersion,
-    SettlementEpochBlocks, SettlementRow, SigmaWorkMilli, SlashLogEntry, SlashedHolding,
-    SupportCount, SupportIssued, SupportRow, SupportSeats, TreeDepth, TxIndex, TxOutputIndices,
-    UndoEntry, UndoLog, PROPERTY_CELLS, SCHEMA_VERSION,
+    post_image, AltBlock, AltBlockFacts, AltBodies, BlockDraws, BlockInfo, BondRecord,
+    BundleResidence, Canonical, Coded, CoverageGaps, CurveTreeState, DrawableDigest, FiledMark,
+    FirstPayingHeight, FollowingDegraded, HeldShard, Holdings, IssuedDigest, IssuedDraw, LayerHash,
+    LeafCount, OutKey, OutTx, ProbeCell, PropertyCell, QueuedBody, QueuedBundle, RMarket,
+    RecordedPow, RuleSetInForce, SchemaVersion, SettlementEpochBlocks, SettlementRow,
+    SigmaWorkMilli, SlashLogEntry, SlashedHolding, SupportCount, SupportIssued, SupportRow,
+    SupportSeats, TreeDepth, TxIndex, TxOutputIndices, UndoEntry, UndoLog, PROPERTY_CELLS,
+    SCHEMA_VERSION,
 };
 use crate::ids::{AmountIndex, OutputStorageId, TxStorageId};
 use crate::schema::TableOrdinal;
@@ -446,6 +447,30 @@ impl Fixtures for PrunableHash {
                 PrunableHash::from_bytes(core::array::from_fn(|i| {
                     u8::try_from(i).expect("32 indices fit a byte")
                 })),
+            ),
+        ]
+    }
+}
+
+impl Fixtures for FiledMark {
+    fn fixtures() -> Vec<(&'static str, Self)> {
+        let ascending = PrunableHash::from_bytes(core::array::from_fn(|i| {
+            u8::try_from(i).expect("32 indices fit a byte")
+        }));
+        vec![
+            (
+                "first",
+                FiledMark {
+                    hash: PrunableHash::from_bytes([0; 32]),
+                    residence: BundleResidence::FIRST,
+                },
+            ),
+            (
+                "returned",
+                FiledMark {
+                    hash: ascending,
+                    residence: BundleResidence::FIRST.next().expect("residence 2"),
+                },
             ),
         ]
     }
@@ -1501,6 +1526,7 @@ snapshotted_codecs! {
     BlockHeight => codec_snapshot_block_height in Chain,
     RuleSetInForce => codec_snapshot_rule_set_id in Chain,
     PrunableHash => codec_snapshot_prunable_hash in Chain,
+    FiledMark => codec_snapshot_filed_mark in Chain,
     AtomicUnits => codec_snapshot_atomic_units in Chain,
     PqcAuthHash => codec_snapshot_pqc_auth_hash in Chain,
     BlockInfo => codec_snapshot_block_info in Chain,

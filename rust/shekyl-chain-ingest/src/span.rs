@@ -1360,6 +1360,7 @@ mod tests {
             batch.queue_bundle(
                 &stored_ref,
                 &stored_body,
+                shekyl_chain_store::store::BundleSource::Peer,
                 shekyl_types::BlockHeight::from_raw(6),
                 shekyl_types::BlockHash::from_bytes([0x11; 32]),
                 64,

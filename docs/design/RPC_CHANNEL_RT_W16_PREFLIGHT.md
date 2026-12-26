@@ -87,9 +87,9 @@ function.
 
 `rust/shekyl-rpc-types/src/wire/mod.rs` is the method table: each method's
 grant and its `OnHangUp` mark (`Ends` or `Finishes`). The channel's
-one-message wrapper in `rust/shekyl-daemon-rpc/src/channel/` watches the
-connection while a call runs, and `rust/shekyl-daemon-rpc/src/hangup.rs`
-reads the mark. The wrapper is the sender of §10 item 1.
+one-message wrapper in `rust/shekyl-rpc-channel-http/src/message.rs` watches
+the connection while a call runs, and the call watch beside it
+(`rust/shekyl-rpc-channel-http/src/call.rs`) carries the mark. The wrapper is the sender of §10 item 1.
 
 ## 4. The question — RULED 2026-12-21 (Rick)
 

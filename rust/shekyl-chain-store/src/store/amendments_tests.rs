@@ -413,7 +413,8 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
     let support_issued = schema::ordinal_of("archival_support_issued").expect("catalogued");
     let support_settlement = schema::ordinal_of("archival_support_settlement").expect("catalogued");
     let bundle_queue = schema::ordinal_of("archival_bundle_queue").expect("catalogued");
-    let last = schema::ordinal_of("archival_bundle_body").expect("catalogued");
+    let bundle_body = schema::ordinal_of("archival_bundle_body").expect("catalogued");
+    let last = schema::ordinal_of("archival_bundle_filed").expect("catalogued");
     // The journal stores ordinals as `u32`. A catalogue that does not fit
     // that width cannot be journaled, so the length check fails here
     // rather than at the first pop.
@@ -424,8 +425,8 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
     // that, `SO-D12`'s two draw-state tables after those, then the switch
     // PR's recorded proof-of-work, DRS-E5 PR-b's alternative bodies,
     // `SO-D12`'s Release journal, the support stream's three tables, and `SO-D12` increment 4c's bundle
-    // queue and body store last, so they hold the final slots in that
-    // order.
+    // queue and body store, and layout 37's own-bundle marks last, so they
+    // hold the final slots in that order.
     assert_eq!(ordinal.index() + 1, archival_len.index());
     assert_eq!(archival_len.index() + 1, issued_draw.index());
     assert_eq!(issued_draw.index() + 1, issued_digest.index());
@@ -438,21 +439,22 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
     assert_eq!(support_block.index() + 1, support_issued.index());
     assert_eq!(support_issued.index() + 1, support_settlement.index());
     assert_eq!(support_settlement.index() + 1, bundle_queue.index());
-    assert_eq!(bundle_queue.index() + 1, last.index());
+    assert_eq!(bundle_queue.index() + 1, bundle_body.index());
+    assert_eq!(bundle_body.index() + 1, last.index());
     assert_eq!(
         last.index() + 1,
         catalogue_len,
-        "archival_bundle_body is the final catalogue slot"
+        "archival_bundle_filed is the final catalogue slot"
     );
     // 30 tables the C++ store also held (`rule_set_in_force` under its
     // old name, `hf_versions`; `archival_serve_credit` left with the
-    // carrier class, the switch's C7) plus the seventeen Rust-only tables
+    // carrier class, the switch's C7) plus the eighteen Rust-only tables
     // named below.
     // `alt_blocks` holds the alternative block's bundle references
     // (`schema::FOLDED_INTO`), and the tables `schema::NOT_PORTED` names
     // (`txpool_meta` / `txpool_blob` among them: the pool is memory only)
     // are not here.
-    assert_eq!(catalogue_len, 47);
+    assert_eq!(catalogue_len, 48);
     let names: Vec<&str> = schema::RUST_ONLY_TABLES.iter().map(|(n, _)| *n).collect();
     assert_eq!(
         names,
@@ -474,6 +476,7 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
             "archival_support_settlement",
             "archival_bundle_queue",
             "archival_bundle_body",
+            "archival_bundle_filed",
         ]
     );
     // One 32-byte codec; `Coded<PqcAuthHash>` on the value side.

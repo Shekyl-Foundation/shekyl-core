@@ -32,6 +32,7 @@ use shekyl_wire::Transaction;
 
 use crate::codec::Canonical;
 use crate::ids::IssuedDrawKey;
+use crate::store::BundleSource;
 
 use super::super::super::connect_fixtures::judge_with_memo_as;
 use super::super::super::{SettlementFault, StoreBundleView, StoreInvariant};
@@ -853,7 +854,14 @@ fn popping_the_issuing_block_removes_its_queued_bundle() {
     let tip_height = including - BlockCount::ONE;
     assert_eq!(tip_height, h, "the bundle is for the tip");
     let queued: Result<(), TestErr> = prepared.chain.store.write(|batch| {
-        batch.queue_bundle(&reference, &body, tip_height, tip_hash, 64)?;
+        batch.queue_bundle(
+            &reference,
+            &body,
+            BundleSource::Peer,
+            tip_height,
+            tip_hash,
+            64,
+        )?;
         Ok(())
     });
     queued.expect("the bundle queues");
@@ -900,7 +908,14 @@ fn a_bundle_body_is_held_by_the_queue_then_its_block_and_returns_on_pop() {
     let tip_hash = prepared.chain.grown.tip();
     let tip_height = including - BlockCount::ONE;
     let queued: Result<(), TestErr> = prepared.chain.store.write(|batch| {
-        batch.queue_bundle(&reference, &body, tip_height, tip_hash, 64)?;
+        batch.queue_bundle(
+            &reference,
+            &body,
+            BundleSource::Peer,
+            tip_height,
+            tip_hash,
+            64,
+        )?;
         Ok(())
     });
     queued.expect("the bundle queues");

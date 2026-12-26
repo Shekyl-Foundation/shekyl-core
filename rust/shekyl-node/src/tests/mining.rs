@@ -6,7 +6,7 @@
 //! The posted template, the miner, and the armed levers.
 
 use super::*;
-use shekyl_daemon_rpc::hangup::CallWatch;
+use shekyl_rpc_channel_http::call::CallWatch;
 use shekyl_rpc_types::kinds::{Bytes, Count};
 use shekyl_rpc_types::method::admit_armed;
 use shekyl_rpc_types::wire::{self, block, node as wnode};

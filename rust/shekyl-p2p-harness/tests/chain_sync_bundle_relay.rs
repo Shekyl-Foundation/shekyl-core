@@ -25,6 +25,11 @@
 //! When B never held the bundle, B asks A for the body by 2016, A answers
 //! with a 2017, and B connects the block from it. A scripted peer shows
 //! the order a session's 2015 and its next message are taken in.
+//!
+//! The resend (§7.5, "Resend"; ruled 2026-12-24) is
+//! [`own_bundle_resend`]: a node sends its own open bundles again to a
+//! session it dialed once that session states its height, and on the wake
+//! a filing raises it relays every own open bundle it has not relayed.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -55,10 +60,39 @@ use shekyl_types::{BlockHeight, SectionRoot, Timestamp};
 #[path = "chain_sync/support.rs"]
 mod support;
 
+#[path = "chain_sync/own_bundle_resend.rs"]
+mod own_bundle_resend;
+
 use support::{logs, rng, session_rng, spend, LIMIT};
 
 /// The commands one node sent across the bridge, in order.
 type Carried = Arc<Mutex<Vec<Command>>>;
+
+/// The block heights of the bundles one side sent as 2015, in order.
+type Bundles = Arc<Mutex<Vec<BlockHeight>>>;
+
+/// The height of the block the bundle a 2015 carries is for.
+fn bundle_height(payload: &[u8]) -> BlockHeight {
+    let message = NewBundle::load(payload).expect("a 2015 decodes");
+    BundleRef::decode(&message.reference)
+        .expect("its reference decodes")
+        .h()
+}
+
+/// Record the 2015s of `heard` in `bundles`.
+fn note_bundle(bundles: &Bundles, heard: &Heard) {
+    if heard.command == Command::NewBundle {
+        bundles
+            .lock()
+            .expect("bundles")
+            .push(bundle_height(&heard.payload));
+    }
+}
+
+/// The heights `bundles` recorded.
+fn heights(bundles: &Bundles) -> Vec<BlockHeight> {
+    bundles.lock().expect("bundles").clone()
+}
 
 /// The requests one node has open across the bridge: the id each went
 /// into the other node's session under, and the id its own node gave it.
@@ -71,11 +105,13 @@ type Asked = Arc<Mutex<HashMap<u32, u32>>>;
 struct Bridge {
     to: mpsc::Sender<Heard>,
     carried: Carried,
+    bundles: Bundles,
 }
 
 impl SyncPeer for Bridge {
     fn on_message(&mut self, heard: &Heard) -> Vec<Vec<u8>> {
         self.carried.lock().expect("carried").push(heard.command);
+        note_bundle(&self.bundles, heard);
         // The other side gone is the test ending.
         let _gone = self.to.send(heard.clone());
         Vec::new()
@@ -136,6 +172,10 @@ struct Link {
     from_a: Carried,
     /// What B sent A.
     from_b: Carried,
+    /// The bundles A sent B.
+    bundles_from_a: Bundles,
+    /// The bundles B sent A.
+    bundles_from_b: Bundles,
 }
 
 /// Link A and B. Returns once each side's sync owner holds the other's
@@ -163,11 +203,14 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
     );
     let carried_a = Carried::default();
     let carried_b = Carried::default();
+    let bundles_a = Bundles::default();
+    let bundles_b = Bundles::default();
     let a_id = a
         .connect(
             Box::new(Bridge {
                 to: to_b,
                 carried: Arc::clone(&carried_a),
+                bundles: Arc::clone(&bundles_a),
             }),
             None,
         )
@@ -178,6 +221,7 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
             Box::new(Bridge {
                 to: to_a,
                 carried: Arc::clone(&carried_b),
+                bundles: Arc::clone(&bundles_b),
             }),
             None,
         )
@@ -200,6 +244,8 @@ async fn link(a: &mut Node, b: &mut Node) -> Link {
         b_id,
         from_a: carried_a,
         from_b: carried_b,
+        bundles_from_a: bundles_a,
+        bundles_from_b: bundles_b,
     }
 }
 
@@ -480,6 +526,7 @@ async fn a_bundle_filed_after_the_job_is_built_lands_in_the_next_block_without_a
         b_id,
         from_a,
         from_b,
+        ..
     } = link(&mut a, &mut b).await;
 
     let empty = SectionRoot::from_bytes(empty_section_root());
@@ -561,8 +608,10 @@ fn holds_body(node: &Node, reference: &BundleRef) -> bool {
 /// B from a body it fetches: the 2016 and its 2017 between two real nodes
 /// (`SCS-P27`; the owner's `ask_bundle_bodies` and
 /// `bundle_bodies_answered`). A files the bundle while it has no session,
-/// so no 2015 goes out and B's queue and body store never hold it. The
-/// two are then linked, and A mines the job that names the bundle. The
+/// so no 2015 goes out. B then dials A, and A sends its own bundles again
+/// only on a session it dialed (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5), so
+/// B's queue and body store never hold it. A mines the job that names the
+/// bundle. The
 /// block reaches B as a 2008, references only. B's store does not answer
 /// the section, so B sends A one 2016; A serves it from its own store and
 /// replies with a 2017 under the request's id; B's owner matches the
@@ -622,12 +671,15 @@ async fn a_block_naming_a_bundle_the_receiver_lacks_is_connected_from_a_fetched_
         matches!(filed, BundleOffered::Queued { h: queued_h, .. } if queued_h == h),
         "A's queue admits its own bundle: {filed:?}"
     );
+    // B dials A: A holds an inbound session, on which nothing is sent
+    // again.
     let Link {
-        a_id,
-        b_id,
-        from_a,
-        from_b,
-    } = link(&mut a, &mut b).await;
+        a_id: b_id,
+        b_id: a_id,
+        from_a: from_b,
+        from_b: from_a,
+        ..
+    } = link(&mut b, &mut a).await;
 
     let naming = SectionRoot::from_bytes(
         section_root(std::slice::from_ref(&reference)).expect("one reference is a section"),

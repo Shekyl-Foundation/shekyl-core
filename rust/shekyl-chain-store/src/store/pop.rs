@@ -150,6 +150,9 @@ impl WriteBatch<'_, '_> {
                 // goes before the section returns: a returned bundle names
                 // an `h` the pop left on the chain.
                 self.unqueue_bundle(BlockHeight::from_raw(tip))?;
+                // The popped block was this node's, if the mark says so;
+                // it is not on the chain now, and neither is its bundle.
+                self.forget_filed(BlockHeight::from_raw(tip))?;
                 if !returned.is_empty() {
                     let (parent_height, parent_hash) = self.parent_of(tip)?;
                     self.return_section(&returned, parent_height, parent_hash)?;
