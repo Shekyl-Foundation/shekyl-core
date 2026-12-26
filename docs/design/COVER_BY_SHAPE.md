@@ -103,7 +103,7 @@ A record written by the daemon, one line per message with its command, is built 
 
 What was read for it stands as fact (dev `ac63d95d`):
 
-- The existing message-size record is on clearnet sessions only (`shekyl-clearnet`, `sizes.rs`) and keeps a command's class, not its name. It writes one line per cell, with the cell's message id, so interleaved messages are told apart (Rick, 2026-12-25). Ruled for a future record: each line names the command, and a transaction message's line does not say stem or broadcast.
+- The existing message-size record is on clearnet sessions only (`shekyl-clearnet`, `sizes.rs`) and keeps a command's class, not its name. It writes one line per cell, with the cell's message id, so interleaved messages are told apart (Rick, 2026-12-25). UPDATE 2026-12-25: the record is in the copy under both connectors (`shekyl-capped-stream`, `sizes.rs`), and each line names its connector. Ruled for a future record: each line names the command, and a transaction message's line does not say stem or broadcast.
 - Its time stamp for a sent message is taken when the writer takes the message off the session's queue (`shekyl-capped-stream`, `copy.rs`), which is neither the time it was queued nor the time the write returned. A future record carries all three.
 
 ### `CBS-E2` — does a relay wait for the whole transaction? — OPEN

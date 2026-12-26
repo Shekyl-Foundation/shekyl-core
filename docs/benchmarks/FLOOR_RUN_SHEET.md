@@ -432,17 +432,22 @@ cell length on the built layer (`WSZ-8` step 5). The scheduler is
 senders: shape must not depend on the hardware that sends. Each starting
 rate read (16, 32, 64 and 256 KiB/s, and no pace) is its own build of the
 measuring nodes, the commit and a one-line patch kept with the captures.
-`link_floor_rate`'s reading needs the cell walker's record from onion
-sessions. The walker is the size record of
-`rust/shekyl-clearnet/src/sizes.rs`, which a clearnet session writes; the
-Tor connector's sessions do not write it.
+`link_floor_rate`'s reading is the cell walker's record on onion
+sessions: the size record of `rust/shekyl-capped-stream/src/sizes.rs`,
+which both connectors' sessions write, each line naming its connector. It
+is read from the receiving node's lines, on the no-pace build, while the
+sender has a backlog: a paced or idle session reads this node's own pace,
+not the circuit. A sent line's time is when the local Tor client took the
+bytes, and that client holds more behind its own flow control. Several
+cells from one socket read carry nearly the same time, so the rate is
+taken over many reads (Rick, 2026-12-25).
 
 | Constant | What the session reads |
 | --- | --- |
 | `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
 | `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
 | `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |
-| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record; the figure is set from that one reading or confirmed at 8 KiB/s |
+| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, no-pace build, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)
 
