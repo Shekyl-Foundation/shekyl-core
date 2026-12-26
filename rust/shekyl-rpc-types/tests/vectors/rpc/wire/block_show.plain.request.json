@@ -1,5 +1,6 @@
 {
   "tip": null,
   "pow": false,
-  "prune": false
+  "prune": false,
+  "section": false
 }

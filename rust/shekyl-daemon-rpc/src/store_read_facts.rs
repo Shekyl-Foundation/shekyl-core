@@ -373,7 +373,11 @@ impl ChainReadFacts for StoreFacts {
     /// them, until the first height above the tip: that height, and only
     /// that, fails the request. A body this node discarded is its slot's
     /// state, read like any other (`SB-Q2`, `PDM-Q10`).
-    fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
+    fn blocks_by_height(
+        &self,
+        heights: &[BlockHeight],
+        fill_section: bool,
+    ) -> Result<BlocksAt, FactsFault> {
         let snap = self.snapshot()?;
         let (tip, _) = tip_of(&snap)?;
         let mut blocks = Vec::with_capacity(heights.len());
@@ -405,26 +409,23 @@ impl ChainReadFacts for StoreFacts {
                     body: chain_body(&snap, hash, &record, || fold.shard(id).map_err(store_fault))?,
                 });
             }
-            // The section and the bodies this store holds for it, as a
-            // 2014 server sends them: a block within the undo retention
-            // holds its own (`bundle_holders.rs`).
-            let references = match snap.bundle_references_at(height).map_err(store_fault)? {
-                AtHeight::Recorded(Some(section)) => Some(section),
-                AtHeight::Recorded(None) | AtHeight::AboveTip => None,
+            // The section and the bodies this store holds for it, and
+            // only when the read asked. A block within the undo retention
+            // holds its own (`bundle_holders.rs`). Left unasked, neither
+            // is read.
+            let section = if fill_section {
+                let references = match snap.bundle_references_at(height).map_err(store_fault)? {
+                    AtHeight::Recorded(Some(section)) => Some(section),
+                    AtHeight::Recorded(None) | AtHeight::AboveTip => None,
+                };
+                Some(super::held_section(&snap, references)?)
+            } else {
+                None
             };
-            let bundle_bodies = snap
-                .held_section_bodies(references.as_ref())
-                .map_err(store_fault)?
-                .iter()
-                .map(|body| body.as_bytes().to_vec())
-                .collect();
             blocks.push(BlockRead {
                 block,
                 txs,
-                bundle_references: references
-                    .map(shekyl_types::archival::BundleReferences::into_inner)
-                    .unwrap_or_default(),
-                bundle_bodies,
+                section,
                 draws: held_draws(&snap, tip, height, self.rules.as_ref())?,
                 archival_cumulative: archival_cumulative_at(&snap, height)?,
             });

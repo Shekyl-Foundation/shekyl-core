@@ -233,8 +233,9 @@ fn every_shape_has_its_two_vectors_and_nothing_else_is_there() {
         .collect();
     assert_eq!(
         expected.len(),
-        112,
-        "48 rows: 42 of one shape, five of two (pow or prune) and block_show's four"
+        124,
+        "48 rows: 42 of one shape, four of two (pow or prune), block_list's four \
+         (prune, section) and block_show's eight (pow, prune, section)"
     );
     let present: BTreeSet<String> = std::fs::read_dir(directory())
         .expect("the wire vector directory")
