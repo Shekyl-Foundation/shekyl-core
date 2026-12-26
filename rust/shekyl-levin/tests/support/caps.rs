@@ -15,7 +15,7 @@ use shekyl_archival_retention::section_bytes::{
     bundle_byte_bound, section_byte_bound, DrawableSizes, SectionBytes,
 };
 use shekyl_archival_retention::ArchivalParams;
-use shekyl_levin::{ReceiveCaps, TipCaps};
+use shekyl_levin::TipCaps;
 use shekyl_types::archival::SettlementEpochBlocks;
 
 /// §18.2's tabled epoch.
@@ -56,9 +56,4 @@ pub fn bundle() -> SectionBytes {
 /// The tip caps at [`SIZES`].
 pub fn tip() -> TipCaps {
     TipCaps::at(section(), bundle())
-}
-
-/// A session's caps at [`SIZES`], with no answer awaited.
-pub fn session() -> ReceiveCaps {
-    ReceiveCaps::new(tip())
 }

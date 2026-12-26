@@ -24,8 +24,8 @@ use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
-use shekyl_rpc_channel_server::listener::{Accept, Leg, PeerLabel};
-use shekyl_rpc_channel_server::{Admitted, Host, Opened, Server};
+use shekyl_rpc_channel_server::listener::{Accept, PeerLabel};
+use shekyl_rpc_channel_server::{Admitted, Host, Keyed, Opened, Server};
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_stream::RecordStream;
 use shekyl_rpc_types::errors::RpcError;
@@ -35,18 +35,53 @@ use super::{Channel, ChannelCall};
 use crate::authority::Authority;
 use crate::conn_limit::{AdmitAs, LimitedListener};
 
+/// The daemon's legs: its listeners, and the console's.
+type Leg = shekyl_rpc_channel_server::listener::Leg<Keyed>;
+
+/// A connection's peer at one of the daemon's listeners, as the daemon's
+/// log names it. The console's leg is a socket or a pipe only the serving
+/// account and an administrator can open, with no address worth a line:
+/// the words for it are the daemon's.
+pub struct Peer<A>(A);
+
+impl PeerLabel for Peer<std::net::SocketAddr> {
+    fn label(&self) -> String {
+        self.0.label()
+    }
+
+    fn source(&self) -> String {
+        self.0.source()
+    }
+}
+
+#[cfg(unix)]
+impl PeerLabel for Peer<tokio::net::unix::SocketAddr> {
+    fn label(&self) -> String {
+        "the console's socket".to_owned()
+    }
+}
+
+#[cfg(windows)]
+impl PeerLabel for Peer<()> {
+    fn label(&self) -> String {
+        "the console's pipe".to_owned()
+    }
+}
+
 /// The daemon's connections come through its one connection tracker.
 impl<L> Accept for LimitedListener<L>
 where
     L: AdmitAs,
-    L::Addr: PeerLabel + std::fmt::Debug,
+    L::Addr: std::fmt::Debug,
+    Peer<L::Addr>: PeerLabel,
     L::Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     type Io = <Self as axum::serve::Listener>::Io;
-    type Addr = L::Addr;
+    type Addr = Peer<L::Addr>;
 
-    fn accept(&mut self) -> impl std::future::Future<Output = (Self::Io, Self::Addr)> + Send {
-        axum::serve::Listener::accept(self)
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (io, addr) = axum::serve::Listener::accept(self).await;
+        (io, Peer(addr))
     }
 }
 
@@ -69,7 +104,8 @@ pub(crate) async fn serve<L>(
 ) -> std::io::Result<()>
 where
     L: AdmitAs,
-    L::Addr: PeerLabel + std::fmt::Debug,
+    L::Addr: std::fmt::Debug,
+    Peer<L::Addr>: PeerLabel,
     L::Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     serve_within(listener, leg, channel, router, signal, HANDSHAKE_DEADLINE).await
@@ -88,7 +124,8 @@ pub(super) async fn serve_within<L>(
 ) -> std::io::Result<()>
 where
     L: AdmitAs,
-    L::Addr: PeerLabel + std::fmt::Debug,
+    L::Addr: std::fmt::Debug,
+    Peer<L::Addr>: PeerLabel,
     L::Io: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     shekyl_rpc_channel_server::listener::serve_within(
@@ -117,7 +154,7 @@ impl Host for Serving {
 
     fn place(&self, client: &[u8; 32], admitted: Admitted<GrantSet>) -> Self::Place {
         match admitted {
-            Admitted::Console => None,
+            Admitted::Console(Keyed) => None,
             Admitted::Client(_) => crate::submit::client_place(*client),
         }
     }
@@ -135,7 +172,7 @@ impl Host for Serving {
             mut closing,
             mut stop,
         } = session;
-        let console = admitted == Admitted::Console;
+        let console = admitted == Admitted::Console(Keyed);
         let authority = Authority::channel(grant, console);
         // One HTTP message at a time. The submission claim is that message's
         // bytes, not the last record hyper would otherwise read ahead into.

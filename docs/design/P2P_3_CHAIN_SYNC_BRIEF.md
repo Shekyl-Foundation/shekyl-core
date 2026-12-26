@@ -1982,7 +1982,7 @@ half-cut, and one cutover PR avoids it.
   - deferred and unavailable blocks are re-requested along separate
     paths: a deferred block from any session that holds it, an
     unavailable one from another session first.
-- **Adversarial harness.** Scripted peers over real Levin framing on
+- **Adversarial harness.** Scripted peers over the link layer's cells on
   loopback (`shekyl-p2p-harness`): honest, liar, withholder, slow-drip,
   low-work fork, invalid body, and an unsolicited-announce flood during
   a solicited sync.

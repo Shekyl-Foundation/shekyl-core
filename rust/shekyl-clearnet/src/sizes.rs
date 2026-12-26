@@ -3,30 +3,30 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The step 7 message-size record (`NOISE_STEP7_EVALUATION_BRIEF.md`,
-//! item 1): one line per Levin message a clearnet session sends or
-//! receives, in a measurement build only.
+//! The step 7 size record (`NOISE_STEP7_EVALUATION_BRIEF.md`, item 1):
+//! one line per cell a clearnet session sends or receives, in a
+//! measurement build only.
 //!
-//! A line carries the message's size (header and payload), its direction,
-//! when it was handed to the writer or finished arriving, the session's
-//! local number, and the class of its command. Nothing else: no content,
-//! no peer address, no command name. The fixed window W, the flush policy
-//! and Nagle are derived from these lines (`P2P_TRANSPORT_LAYER.md` D14
-//! item 4). The session number is there because an observer sees each
-//! connection's stream on its own, so windows per message and burst
-//! timing are read per session.
+//! A line carries the cell's length (header and body), its direction, when
+//! it was handed to the writer or finished arriving, the session's local
+//! number, the cell's kind (dummy, opening, continuing or last) and its
+//! message's id, which is zero for a dummy. A message's opening cell also
+//! carries the length the message declares, whether it is a reply, whether
+//! the cell is the whole message, and the class of its command. Nothing
+//! else: no content, no peer address, no command name. The id is the
+//! session's own counter; it is there because messages take turns on a
+//! session, so a cell is attributed to its message by it. The session
+//! number is there because an observer sees each connection's stream on
+//! its own, so cells and burst timing are read per session.
 //!
-//! A direction whose walk ends on a header that does not read logs one
-//! `levin walk ended` line, with its direction and session: nothing after
-//! it in that direction is recorded, and the record counts those sessions
-//! rather than reading their silence as no traffic.
+//! The record stays on the host that wrote it, as raw captures do.
 //!
-//! **On cells.** The walker reads Levin headers. A session on the link
-//! layer's cells (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 3) sends none, so each
-//! direction's walk ends at its first bytes and the record holds only the
-//! `levin walk ended` lines. The record on cells is the texture run's
-//! "after" reading (`WSZ-8` step 6), which brings its own walker; until
-//! then a measurement build of this tap measures nothing.
+//! The walker is the link layer's cell decoder (`shekyl_link::decode`): a
+//! peer's cell of any legal length is a line. A direction whose walk ends
+//! on a header the decoder refuses logs one `cell walk ended` line, with
+//! its direction and session: nothing after it in that direction is
+//! recorded, and the record counts those sessions rather than reading
+//! their silence as no traffic.
 //!
 //! The tap reads session plaintext, beneath the seam's record layer, so
 //! the same lines come from a plain channel and a Noise channel: the
@@ -36,10 +36,10 @@
 //! and a session future carries no walker. The measurement build is
 //! `shekyl-clearnet`'s `measurement-spans` feature, turned on with
 //! `shekyl-transport-layer`'s by `cargo xtask --measurement-spans`. The
-//! clearnet feature enables nothing: a Cargo edge onto the transport-layer
-//! feature would fail `check_measurement_spans.py`.
+//! clearnet feature enables no other crate's feature: a Cargo edge onto
+//! the transport-layer feature would fail `check_measurement_spans.py`.
 
-/// Which way the message went.
+/// Which way the cell went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Way {
     /// Handed to this node's writer.
@@ -84,7 +84,8 @@ mod present {
     use std::sync::OnceLock;
     use std::time::Instant;
 
-    use shekyl_levin::{AfterFrame, Command, FrameHeads, HEADER_SIZE};
+    use shekyl_levin::Command;
+    use shekyl_link::{decode, CellBody, Decoded, Flags, MAX_CELL_LEN};
 
     use super::Way;
 
@@ -155,14 +156,55 @@ mod present {
         }
     }
 
-    /// One message as the record keeps it.
+    /// What a cell is to its message.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Kind {
+        /// Filler: it belongs to no message.
+        Dummy,
+        /// A message's first cell. It may also be its last
+        /// ([`Opening::whole`]).
+        Opening,
+        /// A cell after the first that does not end the message.
+        Continuing,
+        /// A cell after the first that ends the message.
+        Last,
+    }
+
+    impl Kind {
+        const fn name(self) -> &'static str {
+            match self {
+                Self::Dummy => "dummy",
+                Self::Opening => "opening",
+                Self::Continuing => "continuing",
+                Self::Last => "last",
+            }
+        }
+    }
+
+    /// What a message's opening cell says of the message.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct Opening {
+        /// The payload bytes the message declares.
+        pub(crate) declared: u32,
+        /// Whether the message answers a request.
+        pub(crate) reply: bool,
+        /// Whether this cell is the whole message.
+        pub(crate) whole: bool,
+        pub(crate) class: Class,
+    }
+
+    /// One cell as the record keeps it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) struct Line {
         pub(crate) way: Way,
         pub(crate) conn: u64,
-        /// Header and payload, in bytes.
+        /// Header and body, in bytes.
         pub(crate) bytes: u64,
-        pub(crate) class: Class,
+        pub(crate) kind: Kind,
+        /// The message's id on its session. Zero for a dummy.
+        pub(crate) id: u32,
+        /// `Some` at a message's opening cell.
+        pub(crate) opening: Option<Opening>,
     }
 
     /// One direction of one session. [`SizeTap::Quiet`] holds no walker.
@@ -176,8 +218,12 @@ mod present {
         Recording {
             way: Way,
             conn: u64,
-            frames: FrameHeads,
-            /// The walk ended on a header that does not read, and that was logged.
+            /// The bytes of a cell that has not wholly arrived: less than
+            /// one cell, so at most [`MAX_CELL_LEN`].
+            partial: Vec<u8>,
+            /// The walk ended on a header the decoder refuses.
+            ended: bool,
+            /// That end was logged.
             ended_noted: bool,
         },
     }
@@ -197,28 +243,47 @@ mod present {
             Self::Quiet
         }
 
-        fn recording(way: Way, conn: u64) -> Self {
+        const fn recording(way: Way, conn: u64) -> Self {
             Self::Recording {
                 way,
                 conn,
-                frames: FrameHeads::new(),
+                partial: Vec::new(),
+                ended: false,
                 ended_noted: false,
             }
         }
 
-        /// Walk the next plaintext bytes and log a line for each message they
+        /// Walk the next plaintext bytes and log a line for each cell they
         /// complete.
         pub(crate) fn feed(&mut self, plaintext: &[u8]) {
             self.feed_into(plaintext, |line| {
-                tracing::info!(
-                    target: TARGET,
-                    way = line.way.name(),
-                    conn = line.conn,
-                    bytes = line.bytes,
-                    class = line.class.name(),
-                    t_ns = since_first_line(),
-                    "levin message"
-                );
+                let t_ns = since_first_line();
+                match line.opening {
+                    Some(opening) => tracing::info!(
+                        target: TARGET,
+                        way = line.way.name(),
+                        conn = line.conn,
+                        bytes = line.bytes,
+                        kind = line.kind.name(),
+                        id = line.id,
+                        declared = opening.declared,
+                        reply = opening.reply,
+                        whole = opening.whole,
+                        class = opening.class.name(),
+                        t_ns,
+                        "cell"
+                    ),
+                    None => tracing::info!(
+                        target: TARGET,
+                        way = line.way.name(),
+                        conn = line.conn,
+                        bytes = line.bytes,
+                        kind = line.kind.name(),
+                        id = line.id,
+                        t_ns,
+                        "cell"
+                    ),
+                }
             });
             if let Some((way, conn)) = self.note_ended() {
                 tracing::info!(
@@ -226,26 +291,27 @@ mod present {
                     way = way.name(),
                     conn,
                     t_ns = since_first_line(),
-                    "levin walk ended"
+                    "cell walk ended"
                 );
             }
         }
 
-        /// `Some` once, the first time the walk has ended on a header that
-        /// does not read. Every message after it in this direction goes
+        /// `Some` once, the first time the walk has ended on a header the
+        /// decoder refuses. Every cell after it in this direction goes
         /// unrecorded, so the record counts the sessions whose walk ended
         /// (Rick, 2026-10-31) instead of reading their silence as no traffic.
         fn note_ended(&mut self) -> Option<(Way, u64)> {
             let Self::Recording {
                 way,
                 conn,
-                frames,
+                ended,
                 ended_noted,
+                ..
             } = self
             else {
                 return None;
             };
-            if *ended_noted || !frames.ended() {
+            if *ended_noted || !*ended {
                 return None;
             }
             *ended_noted = true;
@@ -254,21 +320,77 @@ mod present {
 
         fn feed_into(&mut self, plaintext: &[u8], mut emit: impl FnMut(Line)) {
             let Self::Recording {
-                way, conn, frames, ..
+                way,
+                conn,
+                partial,
+                ended,
+                ..
             } = self
             else {
                 return;
             };
+            if *ended {
+                return;
+            }
             let (way, conn) = (*way, *conn);
-            frames.feed(plaintext, |head| {
-                emit(Line {
-                    way,
-                    conn,
-                    bytes: (HEADER_SIZE as u64).saturating_add(head.payload_len),
-                    class: Class::of(head.command),
-                });
-                AfterFrame::Continue
-            });
+            // The bytes not yet walked: what an unfinished cell left, then
+            // these. With nothing left over, the walk reads `plaintext`
+            // in place.
+            let joined;
+            let mut rest: &[u8] = if partial.is_empty() {
+                plaintext
+            } else {
+                partial.extend_from_slice(plaintext);
+                joined = std::mem::take(partial);
+                &joined
+            };
+            loop {
+                match decode(rest) {
+                    Ok(Decoded::Cell { cell, consumed }) => {
+                        emit(line(way, conn, &cell, consumed));
+                        // `consumed` is the cell's length, which `decode`
+                        // found within `rest`.
+                        rest = rest.get(consumed..).unwrap_or_default();
+                    }
+                    Ok(Decoded::Incomplete) => {
+                        debug_assert!(rest.len() < MAX_CELL_LEN);
+                        *partial = rest.to_vec();
+                        return;
+                    }
+                    Err(_) => {
+                        *ended = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The line for one decoded cell of `bytes` bytes.
+    fn line(way: Way, conn: u64, cell: &shekyl_link::Cell<'_>, bytes: usize) -> Line {
+        let flags = cell.header().flags();
+        let last = flags.contains(Flags::LAST);
+        let (kind, opening) = match cell.body() {
+            CellBody::Dummy => (Kind::Dummy, None),
+            CellBody::Opening { message, .. } => (
+                Kind::Opening,
+                Some(Opening {
+                    declared: message.declared.get(),
+                    reply: flags.contains(Flags::REPLY),
+                    whole: last,
+                    class: Class::of(u32::from(message.command.get())),
+                }),
+            ),
+            CellBody::Continuing { .. } if last => (Kind::Last, None),
+            CellBody::Continuing { .. } => (Kind::Continuing, None),
+        };
+        Line {
+            way,
+            conn,
+            bytes: u64::try_from(bytes).unwrap_or(u64::MAX),
+            kind,
+            id: cell.header().id().get(),
+            opening,
         }
     }
 
@@ -287,24 +409,35 @@ mod present {
 
     #[cfg(test)]
     mod tests {
+        use std::sync::Arc;
+        use std::time::Duration;
+
         use super::*;
-        use shekyl_levin::{
-            BucketHead, Flags, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, NOTIFY_NEW_TRANSACTIONS,
-            PROTOCOL_VERSION_1,
+        use shekyl_link::{
+            MessageId, Outgoing, Sender, CELL_HEADER_LEN, SEND_CELL_LEN, WINDOW_CELLS, WINDOW_LEN,
         };
         use shekyl_transport_layer::spans::MEASUREMENT_SPANS;
 
-        fn frame(command: u32, body: usize) -> Vec<u8> {
-            let head = BucketHead {
-                payload_len: u64::try_from(body).expect("small"),
-                expect_response: 0,
-                command,
-                flags: Flags::REQUEST,
-                protocol_version: PROTOCOL_VERSION_1,
-            };
-            let mut out = head.write().to_vec();
-            out.extend(std::iter::repeat_n(0u8, body));
-            out
+        /// Every cell of one message, as a sender cuts it.
+        fn message(id: u32, reply: bool, command: Command, payload: usize) -> Vec<u8> {
+            Outgoing::new(
+                MessageId::new(id),
+                reply,
+                command.link(),
+                Arc::from(vec![0u8; payload]),
+            )
+            .expect("a payload a message declares")
+            .cells()
+        }
+
+        fn lines_of(way: Way, conn: u64, stream: &[u8], piece: usize) -> Vec<Line> {
+            let mut tap = SizeTap::recording(way, conn);
+            let mut lines = Vec::new();
+            for piece in stream.chunks(piece) {
+                tap.feed_into(piece, |line| lines.push(line));
+            }
+            assert!(tap.note_ended().is_none(), "the walk reads to its end");
+            lines
         }
 
         #[test]
@@ -319,56 +452,177 @@ mod present {
             for id in 2011..=2014 {
                 assert_eq!(Class::of(id), Class::Sync, "{id} is chain sync");
             }
-            // Retired ids, and the noise/fragment command 0: the closed set
-            // does not name them. Ping (PWD-B10), support flags, new-block (PWD-B6).
+            // Retired ids: the closed set does not name them. Ping
+            // (PWD-B10), support flags, new-block (PWD-B6).
             for retired in [0u32, 1003, 1007, 2001] {
                 assert_eq!(Class::of(retired), Class::Unknown, "retired {retired}");
             }
         }
 
+        /// A cell is one line, once, however the stream is split, and a
+        /// message's opening cell says what the message is.
+        ///
+        /// Red edit: in `feed_into`, drop the bytes of an unfinished cell
+        /// (`partial.clear()` where it is set). The walk then ends on the
+        /// middle of a cell.
         #[test]
-        fn a_line_is_the_whole_message_once_however_it_is_split() {
-            let mut stream = frame(NOTIFY_NEW_TRANSACTIONS, 1_000);
-            stream.extend(frame(COMMAND_TIMED_SYNC, 0));
-            let mut tap = SizeTap::recording(Way::Received, 7);
-            let mut lines = Vec::new();
-            for piece in stream.chunks(13) {
-                tap.feed_into(piece, |line| lines.push(line));
+        fn a_line_is_one_cell_once_however_the_stream_is_split() {
+            let mut stream = message(4, false, Command::NewTransactions, 3_000);
+            stream.extend(message(9, true, Command::TimedSync, 10));
+            let cell = u64::try_from(SEND_CELL_LEN).expect("small");
+            let line = |kind, id, opening| Line {
+                way: Way::Received,
+                conn: 7,
+                bytes: cell,
+                kind,
+                id,
+                opening,
+            };
+            let expect = [
+                line(
+                    Kind::Opening,
+                    4,
+                    Some(Opening {
+                        declared: 3_000,
+                        reply: false,
+                        whole: false,
+                        class: Class::TxRelay,
+                    }),
+                ),
+                line(Kind::Continuing, 4, None),
+                line(Kind::Last, 4, None),
+                line(
+                    Kind::Opening,
+                    9,
+                    Some(Opening {
+                        declared: 10,
+                        reply: true,
+                        whole: true,
+                        class: Class::Control,
+                    }),
+                ),
+            ];
+            for piece in [1, 13, CELL_HEADER_LEN, SEND_CELL_LEN, stream.len()] {
+                assert_eq!(
+                    lines_of(Way::Received, 7, &stream, piece),
+                    expect,
+                    "{piece}"
+                );
             }
-            let header = HEADER_SIZE as u64;
-            assert_eq!(
-                lines,
-                [
-                    Line {
-                        way: Way::Received,
-                        conn: 7,
-                        bytes: header + 1_000,
-                        class: Class::TxRelay
-                    },
-                    Line {
-                        way: Way::Received,
-                        conn: 7,
-                        bytes: header,
-                        class: Class::Control
-                    },
-                ]
-            );
         }
 
+        /// Two messages that take turns on a session are told apart by
+        /// their ids: each cell's line names its message.
+        ///
+        /// Red edit: in `line`, record id zero for a continuing cell. The
+        /// cells after each opening are then nobody's.
+        #[test]
+        fn an_interleaved_pair_of_messages_is_attributed_by_id() {
+            let block = message(21, false, Command::NewCompactBlock, 3 * SEND_CELL_LEN);
+            let notice = message(22, false, Command::NewTransactions, 2 * SEND_CELL_LEN);
+            let mut turns = Vec::new();
+            let (mut a, mut b) = (block.chunks(SEND_CELL_LEN), notice.chunks(SEND_CELL_LEN));
+            loop {
+                let (x, y) = (a.next(), b.next());
+                if x.is_none() && y.is_none() {
+                    break;
+                }
+                turns.extend(x.into_iter().chain(y).flatten().copied());
+            }
+            let lines = lines_of(Way::Sent, 2, &turns, 100);
+            let of = |id: u32| -> Vec<Kind> {
+                lines
+                    .iter()
+                    .filter(|line| line.id == id)
+                    .map(|line| line.kind)
+                    .collect()
+            };
+            assert_eq!(
+                of(21),
+                [
+                    Kind::Opening,
+                    Kind::Continuing,
+                    Kind::Continuing,
+                    Kind::Last
+                ]
+            );
+            assert_eq!(of(22), [Kind::Opening, Kind::Continuing, Kind::Last]);
+            assert_eq!(lines.len(), 7, "every cell is one of the two messages'");
+            let ids: Vec<u32> = lines.iter().map(|line| line.id).collect();
+            assert_eq!(ids, [21, 22, 21, 22, 21, 22, 21], "in the order sent");
+        }
+
+        /// A carrier window is twenty cells in one piece, and the record
+        /// holds twenty lines for it. The window here is the scheduler's
+        /// own, of dummies: each carries id zero and no class.
+        ///
+        /// Red edit: in `feed_into`, return after the first cell of a
+        /// piece. The window is then one line.
+        #[test]
+        fn a_carrier_windows_twenty_cells_are_twenty_lines() {
+            let now = Duration::from_secs(1);
+            let mut sender = Sender::new(1, &[], now);
+            let window = sender.window_taken().window(now, None).into_bytes();
+            assert_eq!(window.len(), WINDOW_LEN);
+            let mut tap = SizeTap::recording(Way::Sent, 5);
+            let mut lines = Vec::new();
+            tap.feed_into(&window, |line| lines.push(line));
+            assert_eq!(lines.len(), WINDOW_CELLS);
+            let cell = u64::try_from(SEND_CELL_LEN).expect("small");
+            for line in lines {
+                assert_eq!(
+                    line,
+                    Line {
+                        way: Way::Sent,
+                        conn: 5,
+                        bytes: cell,
+                        kind: Kind::Dummy,
+                        id: 0,
+                        opening: None,
+                    }
+                );
+            }
+        }
+
+        /// A peer's cell of any legal length is a line with that length.
+        #[test]
+        fn a_peers_short_cell_is_recorded_at_its_own_length() {
+            let whole = message(3, false, Command::TimedSync, 10);
+            // The sender pads its one cell to the send length; a peer need
+            // not. The same cell without its padding, its length rewritten.
+            let unpadded = shekyl_link::CELL_HEADER_LEN + shekyl_link::MESSAGE_HEADER_LEN + 10;
+            let mut short = whole[..unpadded].to_vec();
+            let length = u16::try_from(unpadded).expect("small").to_le_bytes();
+            short[..length.len()].copy_from_slice(&length);
+            let lines = lines_of(Way::Received, 1, &short, short.len());
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].bytes, u64::try_from(unpadded).expect("small"));
+            assert_eq!(lines[0].kind, Kind::Opening);
+        }
+
+        /// Red edit: in `feed_into`, skip the refused bytes and go on. The
+        /// cell after the bad header is then a line.
         #[test]
         fn a_walk_that_ends_on_a_bad_header_is_noted_once() {
-            let mut stream = frame(COMMAND_TIMED_SYNC, 0);
-            let mut bad = frame(COMMAND_TIMED_SYNC, 0);
-            bad[0] ^= 0xFF;
-            stream.extend(bad);
+            let good = message(1, false, Command::TimedSync, 4);
+            // A dummy that names a message is a header the decoder refuses.
+            let now = Duration::from_secs(1);
+            let mut bad = Sender::new(1, &[], now)
+                .window_taken()
+                .window(now, None)
+                .into_bytes();
+            bad.truncate(SEND_CELL_LEN);
+            bad[CELL_HEADER_LEN - 1] = 1;
             let mut tap = SizeTap::recording(Way::Received, 3);
             let mut lines = 0;
-            tap.feed_into(&frame(COMMAND_HANDSHAKE, 4), |_| lines += 1);
+            tap.feed_into(&good, |_| lines += 1);
             assert!(tap.note_ended().is_none(), "a walk that reads is not ended");
+            let mut stream = good.clone();
+            stream.extend(&bad);
             tap.feed_into(&stream, |_| lines += 1);
-            assert_eq!(lines, 2, "the frames before the bad header are lines");
+            assert_eq!(lines, 2, "the cells before the bad header are lines");
             assert!(tap.note_ended().is_some(), "the bad header ends the walk");
-            tap.feed_into(&frame(COMMAND_TIMED_SYNC, 0), |_| lines += 1);
+            tap.feed_into(&good, |_| lines += 1);
             assert!(tap.note_ended().is_none(), "noted once per direction");
             assert_eq!(lines, 2, "nothing after the end is a line");
         }
@@ -377,7 +631,7 @@ mod present {
         fn new_records_only_in_a_measurement_build() {
             let mut tap = SizeTap::new(Way::Sent, 1);
             let mut lines = 0;
-            tap.feed_into(&frame(COMMAND_TIMED_SYNC, 0), |_| lines += 1);
+            tap.feed_into(&message(1, false, Command::TimedSync, 0), |_| lines += 1);
             let expect = usize::from(cfg!(feature = "measurement-spans"));
             assert_eq!(lines, expect);
             assert_eq!(cfg!(feature = "measurement-spans"), MEASUREMENT_SPANS);

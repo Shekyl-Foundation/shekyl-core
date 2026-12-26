@@ -102,10 +102,11 @@ impl Clock {
 /// The bytes a second the slowest link an honest peer is on carries,
 /// over the managed Tor (`WSZ-5`, amended 2026-12-22).
 ///
-/// **PROVISIONAL**, a placeholder at chain sync's rate until the platform
-/// tests on the built layer set it (`WSZ-8` step 5; `BA-T52`, with every
-/// message open over the managed Tor). The acceptance condition is Rick's,
-/// 2026-12-06: an honest Tor peer passes. It is the link's rate, not one
+/// **PROVISIONAL**, at the figure chain sync's rate has, until one reading
+/// of the "after" run sets it or confirms it at 8 KiB/s (`WSZ-8` step 6;
+/// `BA-T58`; Rick, 2026-12-25): sustained per-session throughput on onion
+/// sessions, from the cell walker's record. The acceptance condition is
+/// Rick's, 2026-12-06: an honest Tor peer passes. It is the link's rate, not one
 /// message's: open messages take byte-fair turns (`WSZ-7`), so each of the
 /// N a link can carry at once gets this divided by N.
 pub const LINK_FLOOR_RATE: u64 = 8 * 1024;
