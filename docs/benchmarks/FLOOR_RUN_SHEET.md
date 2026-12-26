@@ -434,7 +434,8 @@ rate read (16, 32, 64 and 256 KiB/s, and no pace) is its own build of the
 measuring nodes, the commit and a one-line patch kept with the captures.
 `link_floor_rate`'s reading is the cell walker's record on onion
 sessions: the size record of `rust/shekyl-capped-stream/src/sizes.rs`,
-which both connectors' sessions write, each line naming its connector. It
+which both connectors' sessions write, each line naming its connector and
+session as the socket table named them. It
 is read from the receiving node's lines, on the no-pace build, while the
 sender has a backlog: a paced or idle session reads this node's own pace,
 not the circuit. A sent line's time is when the local Tor client took the
