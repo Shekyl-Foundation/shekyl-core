@@ -3,7 +3,7 @@
 **Status:** OPEN — plan, Round 0 (drafted 2026-12-16, Rick; brought up to
 date 2026-12-24 against the merged work, the open pull requests and the
 lanes' rulings at the ground below; no pre-cut walk, ruled 2026-12-25,
-Rick). It is the work plan for staking in
+Rick; bond sizing after alpha.14, ruled 2026-12-26, Rick). It is the work plan for staking in
 alpha.14 and rules nothing: every ruling it cites lives in its owning
 document, and where this plan and an owning document disagree, the owning
 document wins. When the alpha.14 cut ships it moves to `docs/completed/`
@@ -22,7 +22,7 @@ waits until the wallet's shared state has proper owners. Alpha.14 is
 complete when three gates pass:
 
 - **Build:** every row of the build table below is merged, and the local walk (SL-D15, on a Chain L snapshot) passes through `shekyl-wallet-rpc` with no state made by hand.
-- **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is one of them; once it is ruled, its build joins the build table, so the Build gate covers it.
+- **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is not one of them: it comes after alpha.14 (below).
 - **Owners** (`OWNERSHIP_ROUND.md`; wallet packages 1 to 6 below):
   - No lock wraps the engine in `shekyl-core` or `shekyl-gui-wallet`, and none wraps the GUI's session around it. `shekyl-wallet-rpc`'s registry and the GUI hold actor handles. A CI gate in each repository refuses the lock, and lands with package 6.
   - Every inbox states its bound and what a full inbox does, and no owner waits on a send to an owner that can wait on it (`OW-R4`).
@@ -51,7 +51,7 @@ The last numbers taken on `dev` are pending-post v25 and wallet RPC contract 0.5
 
 ## Ruled and waiting to be built
 
-Nine rows, five ownership packages and the staking service remain. Two of them change consensus: the registered exit outputs, and the bond sizing ruling when it comes.
+Nine rows, five ownership packages and the staking service remain. One of them changes consensus: the registered exit outputs.
 
 | Work | Ruled in | Owner | State or blocker |
 | --- | --- | --- | --- |
@@ -76,23 +76,23 @@ Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 - **No wallet scans block 0,** so a staker funded at genesis reads a zero balance. Fixed on `dev` by #1873 (merged 2026-12-16). Alpha.14’s seeds are funded at genesis again, so before the cut a seed wallet restored from custody on the release candidate must read its genesis balance.
 - **Nothing refreshed the wallet server on a timer.** The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fixed on `dev` by #1875: the cadence driver's sync leg scans every open wallet on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
 
-Two more items gate the cut from outside the market round:
+One more item gates the cut from outside the market round:
 
-- **Bond sizing (ABS, `ARCHIVAL_BOND_SIZING.md`).** Reopened 2026-12-16 (Rick). The cut waits for the bond ruling and its build. The sim computes challenge traffic and sweeps organic fetches and serve time before the ruling (§9 of the bond note). The tree bond was ruled separately at 100 SKL in ABS-D1. Its consensus, genesis and wallet builds are listed above.
 - **The embargo by transaction shape (`RV-Q1`, A6).** Not staking, but FOLLOWUPS marks it as blocking the alpha.14 cut on its own. No lane has started it.
 
 Every persona transaction pays the standard tier's rate on its own weight (`P_LANE_TIER`, `MARKET_STAKE_ENTRY.md` §4): the bond post, the claim, the release and the exit drain. An ordinary send defaults to the same tier, so the exit drain's fee does not mark it.
 
 ## Open design rounds
 
-Four rounds still have unruled questions, and staking is not complete until each is ruled. Bond sizing, the staking service's registered exit outputs and its STS-Q3 can change consensus.
+Three rounds still have unruled questions, and staking is not complete until each is ruled. The staking service's registered exit outputs and its STS-Q3 can change consensus.
 
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
 | **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
 | **The staking service: STS-Q3, STS-Q11 and the design of the registered exit outputs** | Open; fourteen of its sixteen questions ruled 2026-12-23. SWR-Q5 is answered by its STS-Q8 | The service is how staking is implemented (STS-Q1). These decide whether a claim stays a spend, the binary's name and words, and the consensus change | `STAKING_SERVICE.md` |
-| **Bond sizing (`ABS-`)** | Open, Round 0; reopened 2026-12-16 | The market bond a user is quoted and the exclusive bound for funding cover | `ARCHIVAL_BOND_SIZING.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
+
+**Bond sizing comes after alpha.14** (Rick, 2026-12-26). Alpha.14 ships the bonds as they are on `dev`: 0.75 SKL per shard for a market bond, and 100 SKL for a complete tree (ABS-D1). The bond sizing round (`ABS-`, `ARCHIVAL_BOND_SIZING.md`) stays open and its sim lane carries on, but its ruling and any build go to a later release. The wallet's funding cover draws below the same 0.75 SKL floor, so it stays as it is. The serving-cost check after the cut is one of the round's inputs.
 
 Rulings asked of Rick outside these rounds: each seed's genesis allocation; whether `OKC-Q1`'s direction (a), which adds a field to the genesis recipients file and moves genesis again, is built for alpha.14; whether the owners gate takes the node's packages (7 to 11) and `OW-R7`'s processor budget; and how `staking_info` reads a landed stake while the persona scan is still 720 blocks behind it (today it reads `expired`, as `WR-Q1` rules, until the scan reaches the post).
 
@@ -121,7 +121,7 @@ Three things gate the alpha.14 cut beyond the staking build: the owners gate, th
 
 ## Order of work
 
-The four tracks can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19). SV-Q7 goes first among the design rounds, because every restake passes through it.
+Every track can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19). SV-Q7 goes first among the design rounds, because every restake passes through it.
 
 The longest path to the cut is the wallet's: five ownership packages in order, then the staking service built on them (STS-Q1). The SL-D13 and ABS-D1 consensus change is merged (#1908); the registered exit outputs are the next consensus change and forge Chain L again, and the local Chain L walk runs on that forge.
 
@@ -143,10 +143,6 @@ flowchart TB
     exitout["Registered exit outputs<br/>Chain L forged again"] --> walk["Local Chain L walk"]
     okc["Transaction seed, OKC-Q2<br/>moves genesis"] --> genesis["Alpha.14 genesis<br/>seeds funded for 100 SKL"]
   end
-  subgraph chain["Sim"]
-    direction LR
-    abs["Bond sizing runs<br/>computed challenge cost and swept demand"]
-  end
   owners["Owners, packages 3, 2, 4, 5, 6<br/>the engine lock goes"]
   service["Staking service<br/>replaces the wallet as staker"]
   owners --> service
@@ -160,11 +156,10 @@ flowchart TB
   walk --> cut
   genesis --> cut
   design --> cut
-  abs --> cut
   cut --> check["Market personas check serving demand"]
 ```
 
-Arrows mark real dependencies: the staking service follows the owners' packages and waits for its open questions, and the delayed funding takes its shard list from the service; the registered exit outputs wait for the service round's design, and the local walk starts from the Chain L they forge; alpha.14's genesis is generated once the transaction seed has moved it; and the post-cut market check tests the bond series’ serving assumptions. The other boxes have no dependency on each other and can run side by side.
+Arrows mark real dependencies: the staking service follows the owners' packages and waits for its open questions, and the delayed funding takes its shard list from the service; the registered exit outputs wait for the service round's design, and the local walk starts from the Chain L they forge; alpha.14's genesis is generated once the transaction seed has moved it; and the post-cut market check is an input to the bond sizing round that follows alpha.14. The other boxes have no dependency on each other and can run side by side.
 
 What runs after the cut, on the alpha.14 testnet from its new genesis: paid claims of the fixed shape, the release, the exit drain and the market-persona serving check.
 
