@@ -160,8 +160,8 @@ order they were handed over. Each is one 2016 request, at most 16,020 bytes.
 each notice at its cap twice and each request at its cap times its in-flight
 figure:
 
-- requests: 1,415 (1001) + 1,415 (1002) + 2 × 2,536 (2009) + 969,846 (2010)
-  + 2 × 2,391 (2011) + 65,494 (2013) + 4 × 16,020 (2016) = **1,112,104**
+- requests: 1,415 (1001) + 1,415 (1002) + 2 × 2,536 (2009) +
+  969,846 (2010) + 2 × 2,391 (2011) + 65,494 (2013) + 4 × 16,020 (2016) = **1,112,104**
   bytes, against 2,118,234 today;
 - notices: 2 × (1,000,024 (2002) + 148,632 (2019)) = 2,297,312 bytes, plus
   2 × (the cap in force of 2008 + that of 2015), which follow the tip;
@@ -418,7 +418,72 @@ the session with a cause of its own, `ReplyBeforeAsked` (29). "Leaving" and
 
 ## 8. Not read
 
-- The dialer test rig's and the p2p harness's uses of `RequestId`, beyond
-  their count.
-- Whether `awaiting.rs`'s per-session count is the same fact as 2016's
-  places (`LO-2`).
+Both items this section held are read in the build (§9): the dialer test
+rig and the p2p harness hold places like any owner, and `awaiting.rs`'s
+count is not 2016's places.
+
+## 9. What the build found (2026-12-26)
+
+Where the code contradicted this document, and what was built instead.
+
+- **A closed queue was cut into.** The session cut cells for a writer that
+  had stopped, and reported a stem whose last cell it cut that way as
+  finished. A closed queue is now cut nothing: the pump stops, a window
+  is refused, and nothing on that session finishes
+  (`a_closed_queue_is_cut_nothing_and_nothing_finishes`).
+- **The owners' keys (`LO-2`).** The session layer takes its owners as
+  `Owners<A>`, where `A` names the two keys (`SyncOwner::Ask`,
+  `RelayOwner::Ask`), and holds each owner as a trait object over its key.
+  The node names chain sync's key, `SyncKey`, and the relay's refill round,
+  `RefillKey`; the network takes chain sync's key as a type parameter, so
+  `shekyl-p2p` does not depend on the chain-sync runtime.
+- **Chain sync's model still frees a header place of its own.** At its own
+  deadline the model frees the place of a header request whose reply the
+  session still awaits (`shekyl-chain-sync/src/runs/mod.rs:132-138`), and
+  may then plan another header request on that session. The session holds
+  two 2011 places, so that request can find none. The owner sends nothing
+  then and tells the model, which forgets the request
+  (`drop_unsent_header`). A body request cannot find none: the planner
+  asks for a 2013 place when it chooses its session, and plans one span an
+  event, which the owner sends before the next event. `drop_unsent_body`
+  stays for a request whose payload does not encode.
+- **`AWAITING_PER_SESSION` is not 2016's places.** It counts blocks waiting
+  on a session for their bundle bodies, and a wait ends at `AWAITING_AGE`
+  with its 2016 still out. It stays a constant beside the places.
+- **A 2015 not taken.** A notice's place comes back "not taken" without
+  saying which notice it carried, and that verdict is given at hand-over,
+  so it can overtake an earlier 2015's "sent". A session that returns a
+  2015 not taken forgets which of this node's own bundles it was recorded
+  as sent, and the next claim of a dialed session sends what it lacks again.
+- **The relay's own 2010 still reads the pool by waiting.** `LO-4` names the
+  complement this node answers. The refill this node asks for names the
+  pool's shown ids, which the relay actor reads with a blocking call
+  (`PoolDoor::shown_ids`), on its own task, not a session's.
+- **The embargo drawn at the verdict's instant.** The relay's graph draws
+  a stem's embargo from the instant it is given (`commit_stem`), and the
+  actor gives it the instant the verdict carries. No test holds the
+  actor's half: nothing in the rig can delay the actor between a cut and
+  its hearing of it, so the two instants are the same in every run.
+- **Two chain-sync tests went with what they held.**
+  `a_reply_is_matched_to_its_request_by_id_in_any_order` held the `Asks`
+  map, which `LO-2` removes; the session's
+  `a_reply_comes_back_with_its_key_and_place` holds that a reply comes back
+  with its own key in any order. `only_a_closed_session_is_gone_to_sync`
+  held the mapping of a `SendRefused` to a closed session; nothing is
+  refused now, and the owner holds a session as gone only when the session
+  layer has said it closed.
+- **A place given back is kept.** No chain-sync unit test can hold a
+  place, as only a session mints one; the session rigs hold it. A sync
+  stalls if the owner drops a request's place when its answer comes back
+  (`a_fresh_node_syncs_a_corpus_from_two_honest_peers_hashing_headers_only`),
+  three blocks announced in turn are each relayed only if the owner keeps
+  a 2008's place when its notice is taken
+  (`more_blocks_than_a_sessions_places_are_each_relayed_in_a_returned_place`),
+  and three bundles filed in turn each reach a peer only if it keeps a
+  2015's
+  (`more_bundles_than_a_sessions_places_each_reach_a_peer_in_a_returned_place`).
+  The owner tells the model a session has room for bodies by its free 2013
+  places. Were it to say so of a session whose places are all out, the
+  request would find none, be dropped unsent and be planned again: the
+  sync still finishes, so the slow drip's test holds that no body request
+  found no place.
