@@ -118,3 +118,80 @@ async fn a_reply_past_the_bound_is_refused_before_the_rest_is_read() {
         "{refused:?}"
     );
 }
+
+/// The wallet's client on a node that answers every call with `raw`.
+fn node_answering(raw: Vec<u8>) -> (FakeOwner, DaemonClient) {
+    let node = FakeOwner::serve(shekyl_network::Network::Regtest, move |_| raw.clone());
+    let client = DaemonClient::new(node.transport());
+    (node, client)
+}
+
+/// A reply that claims a gigabyte and sends `3 × bound` bytes, then ends.
+fn past(bound: ReplyBound) -> Vec<u8> {
+    let mut raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+        Content-Length: 1000000000\r\nConnection: close\r\n\r\n"
+        .to_vec();
+    raw.extend(std::iter::repeat_n(b' ', 3 * bound.get()));
+    raw
+}
+
+/// Whether `refused` is a reply past its bound.
+fn is_past_its_bound(refused: &RpcError) -> bool {
+    matches!(refused, RpcError::InvalidNode(why) if why.contains("longer than"))
+}
+
+/// A full page of key images, each answered with the longest keyword, is
+/// read; a reply past the bound is refused before the rest is read. Red
+/// edit: `chain_spent` asks with `call`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chain_spent_reply_is_read_under_its_count_s_bound() {
+    use shekyl_rpc_types::wire::chain::{Spent, MAX_SPENT_KEY_IMAGES};
+    let key_images = || vec![HashHex::from_bytes([1; 32]); MAX_SPENT_KEY_IMAGES];
+    let body = reply_body(&vec![Spent::Unspent; MAX_SPENT_KEY_IMAGES]);
+    assert!(body.len() <= chain_spent_reply(MAX_SPENT_KEY_IMAGES).get());
+    let (_node, client) = node_answering(fake_owner::ok_json(&body));
+    let read = chain_spent(&client, key_images())
+        .await
+        .expect("the reply is read");
+    assert_eq!(read.len(), MAX_SPENT_KEY_IMAGES);
+
+    let (_node, client) = node_answering(past(chain_spent_reply(1)));
+    let refused = chain_spent(&client, ids(1))
+        .await
+        .expect_err("past its bound");
+    assert!(is_past_its_bound(&refused), "{refused:?}");
+}
+
+/// A shard body at its frame's ceiling is read, and so is a refusal; a
+/// reply past the bound is refused before the rest is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shard_show_reply_is_read_under_its_frame_s_bound() {
+    use shekyl_rpc_types::wire::archival::{ShardBody, ShardId};
+    const CEILING: u64 = 3_000_000;
+    let bound = shard_show_reply(CEILING).expect("a ceiling this platform reads");
+    let asked = || ShardId { id: Integer(7) };
+    let body = reply_body(&ShardBody {
+        id: Integer(u64::MAX),
+        body: Bytes(vec![0xff; usize::try_from(CEILING).expect("fits")]),
+    });
+    assert!(
+        body.len() <= bound.get(),
+        "{} past {}",
+        body.len(),
+        bound.get()
+    );
+    let (_node, client) = node_answering(fake_owner::ok_json(&body));
+    let shown = client
+        .call_or_refusal_bounded::<wire::ShardShow>(asked(), bound)
+        .await
+        .expect("the reply is read")
+        .expect("a body");
+    assert_eq!(shown.body.0.len(), usize::try_from(CEILING).expect("fits"));
+
+    let (_node, client) = node_answering(past(bound));
+    let refused = client
+        .call_or_refusal_bounded::<wire::ShardShow>(asked(), bound)
+        .await
+        .expect_err("past its bound");
+    assert!(is_past_its_bound(&refused), "{refused:?}");
+}

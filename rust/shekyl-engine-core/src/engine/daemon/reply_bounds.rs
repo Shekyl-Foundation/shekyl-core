@@ -18,6 +18,7 @@
 
 use shekyl_rpc_client::{wire, ReplyBound, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
+use shekyl_rpc_types::wire::chain::SpentQuery;
 use shekyl_rpc_types::wire::tx::TxListQuery;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
@@ -102,6 +103,59 @@ impl TxListBatch {
         let bound = tx_list_reply(self.0.id.len());
         rpc.call_bounded::<wire::TxList>(self.0, bound).await
     }
+}
+
+/// Room for one `chain_spent` entry: its longest keyword, `"unspent"`, with
+/// its quotes and the separator after it.
+const SPENT_ENTRY: usize = 16;
+
+/// The longest honest `chain_spent` reply for `count` key images: one
+/// keyword each.
+fn chain_spent_reply(count: usize) -> ReplyBound {
+    ReplyBound::bytes(ENVELOPE + count * SPENT_ENTRY)
+}
+
+/// Where each of `key_images` is spent, read under the reply their count
+/// allows. A caller pages at
+/// [`MAX_SPENT_KEY_IMAGES`](shekyl_rpc_types::wire::chain::MAX_SPENT_KEY_IMAGES).
+///
+/// # Errors
+///
+/// As [`Rpc::call`], and a reply past the bound.
+pub(crate) async fn chain_spent<R: Rpc>(
+    rpc: &R,
+    key_images: Vec<HashHex>,
+) -> Result<Vec<wire::chain::Spent>, RpcError> {
+    let bound = chain_spent_reply(key_images.len());
+    rpc.call_bounded::<wire::ChainSpent>(
+        SpentQuery {
+            key_image: key_images,
+        },
+        bound,
+    )
+    .await
+}
+
+/// The longest honest `shard_show` reply for a shard whose frame is at
+/// most `frame_ceiling` bytes, which the caller knows from its own scan of
+/// the shard's members: the frame in base64, and the envelope, which also
+/// holds a refusal.
+///
+/// # Errors
+///
+/// [`RpcError::InternalError`] for a ceiling past what this platform can
+/// address.
+pub(crate) fn shard_show_reply(frame_ceiling: u64) -> Result<ReplyBound, RpcError> {
+    usize::try_from(frame_ceiling)
+        .ok()
+        .and_then(|ceiling| ceiling.div_ceil(3).checked_mul(4))
+        .and_then(|frame| frame.checked_add(ENVELOPE))
+        .map(ReplyBound::bytes)
+        .ok_or_else(|| {
+            RpcError::InternalError(format!(
+                "a shard frame of {frame_ceiling} bytes is past what this platform can read"
+            ))
+        })
 }
 
 #[cfg(test)]

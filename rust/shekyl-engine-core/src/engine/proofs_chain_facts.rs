@@ -28,7 +28,7 @@ use shekyl_crypto_pq::kem::{HYBRID_KEM_CT_LEN, X25519_KEM_CT_LEN};
 use shekyl_proofs::tx_proof::OnChainOutput;
 use shekyl_rpc_client::{wire, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
-use shekyl_rpc_types::wire::chain::{Spent, SpentQuery};
+use shekyl_rpc_types::wire::chain::Spent;
 use shekyl_rpc_types::wire::shared::{Slot, SlotState};
 use shekyl_rpc_types::wire::tx::TxEntry;
 use shekyl_wire::tx_extra::{self, TxExtraField};
@@ -501,11 +501,7 @@ impl ProofChainView {
     ) -> Result<Vec<Spent>, ProofsError> {
         let mut spent = Vec::with_capacity(key_images.len());
         for page in key_images.chunks(wire::chain::MAX_SPENT_KEY_IMAGES) {
-            let reply = rpc
-                .call::<wire::ChainSpent>(SpentQuery {
-                    key_image: page.to_vec(),
-                })
-                .await?;
+            let reply = super::daemon::reply_bounds::chain_spent(rpc, page.to_vec()).await?;
             if reply.len() != page.len() {
                 return Err(ProofsError::Daemon(RpcError::InvalidNode(
                     "chain_spent returned a different count than requested".to_string(),

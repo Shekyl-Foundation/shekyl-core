@@ -49,7 +49,7 @@ use shekyl_wire::{Ct, Transaction, TxSegments, TxidParts};
 
 use super::body_store_actor::BodyStoreHandle;
 use crate::engine::block_fetch::default_fetch_scannable_block;
-use crate::engine::daemon::reply_bounds::{TxListBatch, TXS_PER_REQUEST};
+use crate::engine::daemon::reply_bounds::{shard_show_reply, TxListBatch, TXS_PER_REQUEST};
 use crate::engine::pscan::exhaustiveness::domain_shard;
 
 /// What the daemon said that the persona scan's seal says otherwise.
@@ -332,10 +332,15 @@ async fn handed_frame<R: Rpc>(
             shard,
             kind: FillMismatch::FrameDisagrees,
         })?;
+    let bound =
+        shard_show_reply(ceiling).map_err(|source| ShardFillError::Daemon { shard, source })?;
     let handed = rpc
-        .call_or_refusal::<wire::ShardShow>(ShardIdParam {
-            id: Integer(shard.to_raw()),
-        })
+        .call_or_refusal_bounded::<wire::ShardShow>(
+            ShardIdParam {
+                id: Integer(shard.to_raw()),
+            },
+            bound,
+        )
         .await
         .map_err(|source| ShardFillError::Daemon { shard, source })?
         .map_err(|refusal| ShardFillError::Handoff { shard, refusal })?;
