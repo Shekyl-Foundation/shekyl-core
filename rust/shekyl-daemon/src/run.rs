@@ -274,9 +274,10 @@ pub(crate) fn sequence(
     let lines = announced.into_lines();
     announce_all(&lines);
     if let Some(why) = &marker_unconfirmed {
-        shekyl_daemon_rpc::channel::files::warn_unconfirmed(
+        shekyl_rpc_channel_server::files::warn_unconfirmed(
             &lock.data_dir().join(marker::MARKER_FILE),
             why,
+            shekyl_rpc_channel_server::Program::DAEMON,
         );
     }
 

@@ -670,21 +670,28 @@ fn a_start_refusal_s_status_survives_the_teardown() {
 /// and the unsupported volume passes unremarked.
 #[test]
 fn an_unconfirmed_replace_is_logged_with_its_cause() {
-    use shekyl_daemon_rpc::channel::files::note_durability;
     use shekyl_os_account::private_file::{Durability, Unconfirmed};
+    use shekyl_rpc_channel_server::files::note_durability;
 
     let path = Path::new("/data/shekyld.network");
     let fat = crate::logged(|| {
         note_durability(
             path,
             &Durability::Unconfirmed(Unconfirmed::FileSystem("FAT32".to_owned())),
+            shekyl_rpc_channel_server::Program::DAEMON,
         );
     });
     assert_eq!(fat.lines().count(), 1, "{fat}");
     assert!(fat.contains("WARN"), "{fat}");
     assert!(fat.contains("/data/shekyld.network"), "{fat}");
     assert!(fat.contains("FAT32"), "{fat}");
-    assert!(fat.contains("supported storage"), "{fat}");
-    let local = crate::logged(|| note_durability(path, &Durability::Durable));
+    assert!(fat.contains("the daemon's supported storage"), "{fat}");
+    let local = crate::logged(|| {
+        note_durability(
+            path,
+            &Durability::Durable,
+            shekyl_rpc_channel_server::Program::DAEMON,
+        );
+    });
     assert!(local.is_empty(), "{local}");
 }
