@@ -161,7 +161,7 @@ fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
         .lines()
         .find(|line| line.contains("a received transaction was dropped unjudged"))
         .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
-    assert!(line.contains(" DEBUG "), "{line}");
+    assert_eq!(line.split_whitespace().next(), Some("DEBUG"), "{line}");
     assert!(!dropped.contains("ERROR"), "{dropped}");
     let fault = logged_for(Admit::Fault);
     assert!(fault.contains("ERROR"), "{fault}");
