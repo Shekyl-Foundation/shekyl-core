@@ -593,6 +593,40 @@ mod tests {
         assert!(matches!(RpcError::from(fault), RpcError::Service(None)));
     }
 
+    /// **A reply cut short of its `Content-Length` is refused on the
+    /// owner's leg, and on the owner's leg of the door that becomes this
+    /// computer's service**, read whole or under a bound, and not as a
+    /// reply past its bound. Red edit: in `local::http_body`, return the
+    /// body whatever its `Content-Length`.
+    #[tokio::test]
+    async fn a_reply_cut_short_is_refused_on_the_owner_s_leg() {
+        use shekyl_rpc_client::Rpc;
+        let node = crate::fake_owner::FakeOwner::serve(Network::Regtest, |_| {
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+              Content-Length: 100\r\nConnection: close\r\n\r\n{}"
+                .to_vec()
+        });
+        // The stand-in names no service, so the door stays the owner's.
+        let door = OwnerUntilService::for_test(
+            node.target(),
+            Network::Regtest,
+            None,
+            &tokio::runtime::Handle::current(),
+            Duration::from_secs(5),
+        );
+        for (way, transport) in [("the owner's leg", node.transport()), ("the door", door)] {
+            let whole = transport.post(b"{}".to_vec()).await;
+            assert!(whole.is_err(), "{way}: {whole:?}");
+            let bounded = transport
+                .post_bounded(b"{}".to_vec(), ReplyBound::bytes(1024))
+                .await;
+            assert!(
+                matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),
+                "{way}, under a bound: {bounded:?}"
+            );
+        }
+    }
+
     /// A wallet session opens while its node is down, on the channel as on
     /// the owner socket; the leg that does not answer is the first call's
     /// fault. Red edit: admit in [`ResolvedDaemon::open`], and a wallet with

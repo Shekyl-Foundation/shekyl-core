@@ -1006,9 +1006,15 @@ fn write_request<S: Write>(stream: &mut S, payload: &[u8]) -> Result<(), String>
 /// when it is chunked. Bytes until reassembled, so a multibyte character
 /// across a chunk boundary survives.
 ///
+/// A body with a `Content-Length` is exactly that long (RFC 9112 §6.3): a
+/// shorter one is a reply cut off, and a longer one is not this reply's,
+/// and neither is read as the reply. Two lengths that disagree, or a length
+/// beside a chunked encoding, are no reply either.
+///
 /// # Errors
 ///
-/// Not an HTTP reply, a status other than 200, or a broken chunk.
+/// Not an HTTP reply, a status other than 200, a body whose length is not
+/// its `Content-Length`, or a broken chunk.
 pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     let sep = raw
         .windows(4)
@@ -1029,12 +1035,42 @@ pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         let lower = line.to_ascii_lowercase();
         lower.starts_with("transfer-encoding:") && lower.contains("chunked")
     });
-    if chunked {
-        decode_chunked(body)
-    } else {
-        // `Connection: close`: the body runs to the end.
-        Ok(Zeroizing::new(body.to_vec()))
+    let length = content_length(head)?;
+    match (chunked, length) {
+        (true, Some(_)) => Err("a reply with both a Content-Length and a chunked body".to_owned()),
+        (true, None) => decode_chunked(body),
+        (false, Some(length)) if body.len() != length => Err(format!(
+            "the reply's body is {} bytes, not its Content-Length of {length}",
+            body.len()
+        )),
+        // `Connection: close` with no length: the body runs to the end.
+        (false, _) => Ok(Zeroizing::new(body.to_vec())),
     }
+}
+
+/// The reply's `Content-Length`, if it states one. Repeated, every copy
+/// must agree.
+fn content_length(head: &str) -> Result<Option<usize>, String> {
+    let mut length = None;
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        let value = value.trim();
+        let parsed = value
+            .parse::<usize>()
+            .map_err(|_| format!("bad Content-Length: {value:?}"))?;
+        match length {
+            Some(seen) if seen != parsed => {
+                return Err(format!("two Content-Lengths, {seen} and {parsed}"))
+            }
+            _ => length = Some(parsed),
+        }
+    }
+    Ok(length)
 }
 
 /// Decode a chunked body, byte for byte.
@@ -1454,6 +1490,42 @@ mod tests {
         let raw =
             b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
         assert_eq!(http_body(raw).unwrap().as_slice(), b"{}");
+    }
+
+    /// **A body shorter than its `Content-Length` is refused** on the
+    /// owner's leg, as is one longer, two lengths that disagree, and a
+    /// length beside a chunked body. Red edit: in `http_body`, return the
+    /// body whatever its `Content-Length`.
+    #[test]
+    fn a_body_that_is_not_its_content_length_is_refused() {
+        let head = |length: &str| {
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{length}\r\n\r\n")
+        };
+        for (what, raw) in [
+            ("short", format!("{}{{}}", head("Content-Length: 100"))),
+            ("long", format!("{}{{}}{{}}", head("Content-Length: 2"))),
+            (
+                "two lengths",
+                format!("{}{{}}", head("Content-Length: 2\r\nContent-Length: 3")),
+            ),
+            (
+                "length and chunked",
+                format!(
+                    "{}2\r\n{{}}\r\n0\r\n\r\n",
+                    head("Content-Length: 2\r\nTransfer-Encoding: chunked")
+                ),
+            ),
+        ] {
+            let refused = http_body(raw.as_bytes());
+            assert!(refused.is_err(), "{what}: {refused:?}");
+        }
+        let agreed = head("Content-Length: 2\r\ncontent-length: 2");
+        assert_eq!(
+            http_body(format!("{agreed}{{}}").as_bytes())
+                .unwrap()
+                .as_slice(),
+            b"{}"
+        );
     }
 
     #[test]

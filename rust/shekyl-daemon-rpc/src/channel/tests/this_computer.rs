@@ -187,6 +187,42 @@ async fn a_wallet_opened_before_its_service_reaches_it_when_the_record_appears()
     answered(&read);
 }
 
+/// **A reply cut short of its `Content-Length` is refused on the door's
+/// channel**, once the door is this computer's service, read whole or
+/// under a bound, and not as a reply past its bound. The owner's leg of
+/// the same door is `shekyl-rpc-transport`'s
+/// `a_reply_cut_short_is_refused_on_the_owner_s_leg`. Red edit: in
+/// `Session::exchange`, read a body that fails to collect as empty
+/// (`unwrap_or_default`) in both arms, and the cut reply is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_cut_short_is_refused_on_the_door_s_channel() {
+    use shekyl_rpc_client::ReplyBound;
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        super::cut_short,
+    )
+    .await;
+    let account = Account::new();
+    account.enroll_on(&served);
+    account.publish(&served, &served);
+    let transport = account.transport();
+
+    let whole = transport.post(version()).await;
+    assert!(whole.is_err(), "{whole:?}");
+    assert!(
+        on_the_channel(&transport),
+        "the door is the service's channel"
+    );
+    let bounded = transport
+        .post_bounded(version(), ReplyBound::bytes(1024))
+        .await;
+    assert!(
+        matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),
+        "{bounded:?}"
+    );
+}
+
 /// **(b) A failed peer check is never the service.** Something not this
 /// account's node is at the owner's rendezvous, and a service's record is
 /// there and names a node that would admit the wallet, its service not

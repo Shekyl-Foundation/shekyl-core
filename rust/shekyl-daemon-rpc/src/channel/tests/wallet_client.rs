@@ -499,6 +499,50 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
     served.serving.await.unwrap().unwrap();
 }
 
+/// **A reply cut short of its `Content-Length` is refused on the
+/// channel**, read whole or under a bound, and not as a reply past its
+/// bound: the node stated 100 bytes, sent two and ended. Red edit: in
+/// `Session::exchange`, read a body that fails to collect as empty
+/// (`unwrap_or_default`) in both arms, and the cut reply is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_cut_short_is_refused_on_the_channel() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        super::cut_short,
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let transport = shekyl_rpc_transport::DaemonTransport::Channel(wallet);
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+
+    let whole = transport.post(version.to_vec()).await;
+    assert!(whole.is_err(), "{whole:?}");
+    let bounded = transport
+        .post_bounded(version.to_vec(), ReplyBound::bytes(1024))
+        .await;
+    assert!(
+        matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),
+        "{bounded:?}"
+    );
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
 /// **A reply past its bound drops the session that carried it** (rule 44).
 /// A call read under a bound shorter than the node's reply is refused as a
 /// daemon breaking the protocol. That session may still owe the rest of

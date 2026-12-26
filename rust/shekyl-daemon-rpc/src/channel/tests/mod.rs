@@ -358,6 +358,41 @@ impl Session {
     }
 }
 
+/// A node whose every reply states a `Content-Length` of 100 and sends
+/// two bytes, then ends: a reply cut short.
+pub(super) fn cut_short(router: axum::Router) -> axum::Router {
+    router.layer(axum::middleware::from_fn(
+        |_: axum::extract::Request, _: axum::middleware::Next| async {
+            axum::response::Response::builder()
+                .header("content-type", "application/json")
+                .header("content-length", "100")
+                .body(axum::body::Body::new(TwoBytes(true)))
+                .expect("a response")
+        },
+    ))
+}
+
+/// Two bytes, with no length of its own to say, so the reply's
+/// `Content-Length` is what the node states.
+struct TwoBytes(bool);
+
+impl hyper::body::Body for TwoBytes {
+    type Data = hyper::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let first = std::mem::replace(&mut self.0, false);
+        std::task::Poll::Ready(first.then(|| {
+            Ok(hyper::body::Frame::data(hyper::body::Bytes::from_static(
+                b"{}",
+            )))
+        }))
+    }
+}
+
 pub(super) fn code(reply: &Value) -> Option<&str> {
     reply["error"]["data"]["code"].as_str()
 }
