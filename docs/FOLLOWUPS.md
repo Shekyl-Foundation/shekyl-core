@@ -39,6 +39,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
+- **Check that the wallet can claim rewards before they expire.** [A3](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) fits one credited epoch per claim at 4,096 shards with the maximum proof reservation, below the 15-epoch cap. Test the modelled wallet sending one claim per wake every 12 epochs across several 26-epoch windows and count paid, pending and expired rewards separately.
+  - Owner: staking service and wallet lanes, [staking service](design/STAKING_SERVICE.md) STS-F6 and STS-Q14 and [claim capacity](design/ARCHIVAL_BOND_SIZING.md#claim-capacity-at-4096-holdings)
+  - Target: pre-genesis
+
 - **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. At 4,096 holdings the sim fits three fully credited epochs at the snapshot depths and one at the maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
   - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §§11 and 13
   - Target: pre-genesis (market claims)
