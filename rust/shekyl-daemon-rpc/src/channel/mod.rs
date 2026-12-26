@@ -26,7 +26,6 @@
 mod console;
 pub mod console_leg;
 pub mod listener;
-mod message;
 pub mod rendezvous;
 
 #[cfg(test)]

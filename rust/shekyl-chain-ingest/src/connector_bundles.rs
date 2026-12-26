@@ -15,7 +15,9 @@
 //!   tip: `judge_bundles` over the store's bundle view at
 //!   `h_incl = tip + 1`, in the same write that queues it. It is shaped
 //!   like offering an alternative block: the offer is judged, and the
-//!   verdict is the reply.
+//!   verdict is the reply. A bundle the producer filed is marked this
+//!   node's own in that write ([`BundleSource::ThisNode`]), and the relay
+//!   is woken ([`FiledSignal`]) to send it.
 //! - **The posted job is rebuilt on admission.** A bundle admitted at the
 //!   tip fires the tip follower's wake
 //!   ([`ConnectorArgs::bundle_queued`](super::ConnectorArgs::bundle_queued)),
@@ -38,25 +40,28 @@
 //!   rewriting that tip ([`WriteBatch::retip_bundle`]), or removed if
 //!   refused. An entry whose block is not on the chain leaves: `pop`
 //!   removes it, and a queue that still holds one is the same departure
-//!   (§7.5). A queue that does not change is not written.
+//!   (§7.5). A queue that does not change is not written. An own-bundle
+//!   mark leaves in the same write once no legal pop can reopen its
+//!   window (past `h + W₂` by more than the reorg cap); the pop drops the
+//!   mark of a block it pops.
 //! - **Reconcile**, at start: the store drops a body no entry names and an
 //!   entry whose body is gone (SI-41), and this actor logs what went.
 //!
 //! The queue is not the connect path: a block that names a queued bundle
 //! connects through validation like any other.
 
+use std::sync::Arc;
+
 use kameo::message::{Context, Message};
-use shekyl_archival_retention::{
-    constants::W2_MAX_DEFENSIBLE_BLOCKS, section_root, BundleBody, BundleRef, PassStream,
-};
+use shekyl_archival_retention::{section_root, BundleBody, BundleRef, PassStream};
 use shekyl_bundle_producer::{DrawTarget, Targets};
 use shekyl_chain_rules::{
     draw_targets, judge_bundles, remember_window_epochs, AdmissionFault, AtHeight, BundleInvalid,
     BundleRefused, CenRow, ChainView, DrawableMemo, HeaderView, RuleSet, ViewRead,
 };
 use shekyl_chain_store::store::{
-    ChainStore, QueueCannot, ReadSnapshot, SnapshotView, StoreBundleView, StoreCannot, StoreError,
-    WriteBatch,
+    BundleSource, ChainStore, QueueCannot, ReadSnapshot, SnapshotView, StoreBundleView,
+    StoreCannot, StoreError, WriteBatch,
 };
 use shekyl_mempool::TipChange;
 use shekyl_network::NetworkId;
@@ -72,28 +77,39 @@ pub struct OfferBundle {
     pub reference: BundleRef,
     /// The body it names.
     pub body: BundleBody,
+    /// Who filed it. Only [`BundleSource::ThisNode`] is marked this node's
+    /// own, and only an own bundle is ever sent again.
+    pub source: BundleSource,
 }
 
-/// A bundle this node filed and the queue admitted: what the sync owner
-/// relays to its peers (§7.5, `SCS-P25`). A peer's bundle is relayed by the
-/// owner from its own offer's reply and does not pass through here.
-#[derive(Clone, Debug)]
-pub struct FiledBundle {
-    /// The reference the queue holds.
-    pub reference: BundleRef,
-    /// The body it names.
-    pub body: BundleBody,
-}
+/// The wake the sync owner's relay takes when this node files a bundle
+/// the queue admits (§7.5, `SCS-P25`, "Resend"). It carries nothing: the
+/// relay reads this node's own open bundles from the store
+/// ([`ReadSnapshot::own_bundles`]) and sends those it has not sent,
+/// so a relay that was busy when two bundles were filed misses neither.
+/// Wakes coalesce, and a wake raised before the relay waits is kept for
+/// it. A peer's bundle is relayed by the owner from its own offer's reply
+/// and does not pass through here.
+#[derive(Clone, Debug, Default)]
+pub struct FiledSignal(Arc<tokio::sync::Notify>);
 
-/// How many filed bundles the relay feed holds for a receiver that has
-/// not read them: the queue's own bound. The queue holds at most `W₂`
-/// entries and `W₂` is at most [`W2_MAX_DEFENSIBLE_BLOCKS`] on every rule
-/// set `ArchivalParams::validate` admits, so a feed this long holds every
-/// bundle the queue can hold at once. A receiver further behind has
-/// missed a bundle whose window has already closed.
-// CLIPPY: cast_possible_truncation — W₂'s ruled upper edge is 500.
-#[allow(clippy::cast_possible_truncation)]
-pub const FILED_FEED_CAPACITY: usize = W2_MAX_DEFENSIBLE_BLOCKS as usize;
+impl FiledSignal {
+    /// A signal nobody has raised.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wake the relay: a bundle this node filed was queued.
+    pub fn raise(&self) {
+        self.0.notify_one();
+    }
+
+    /// Wait for the next wake, or take one raised while nobody waited.
+    pub async fn wait(&self) {
+        self.0.notified().await;
+    }
+}
 
 /// Why an offer through the door got no answer.
 #[derive(Debug, thiserror::Error)]
@@ -106,25 +122,28 @@ pub enum OfferFault {
     Stopped,
 }
 
-/// File a bundle this node produced: offer it to the queue, and when the
-/// queue admits it, publish it on `filed` for the sync owner to relay
-/// (`SCS-P25`). The one filing path: the producer's task and the door's
-/// [`file_bundle`](crate::service::Door::file_bundle) both call it.
+/// File a bundle this node produced: offer it to the queue as this node's
+/// own, and when the queue admits it, wake the sync owner's relay on
+/// `filed` (`SCS-P25`). The one filing path: the producer's task and the
+/// door's [`file_bundle`](crate::service::Door::file_bundle) both call it.
 ///
 /// # Errors
 ///
 /// [`OfferFault`] when the connector faulted or has stopped.
 pub async fn file_bundle(
     connector: &kameo::actor::ActorRef<Connector>,
-    filed: &tokio::sync::broadcast::Sender<FiledBundle>,
+    filed: &FiledSignal,
     reference: BundleRef,
     body: BundleBody,
 ) -> Result<BundleOffered, OfferFault> {
-    let filing = FiledBundle {
-        reference: reference.clone(),
-        body: body.clone(),
-    };
-    let offered = match connector.ask(OfferBundle { reference, body }).await {
+    let offered = match connector
+        .ask(OfferBundle {
+            reference,
+            body,
+            source: BundleSource::ThisNode,
+        })
+        .await
+    {
         Ok(offered) => offered,
         Err(kameo::error::SendError::HandlerError(fault)) => {
             return Err(OfferFault::Connector(fault))
@@ -132,9 +151,9 @@ pub async fn file_bundle(
         Err(_) => return Err(OfferFault::Stopped),
     };
     if matches!(offered, BundleOffered::Queued { .. }) {
-        // No receiver is a node with no sync owner yet: the bundle stays
-        // queued, and nothing else is lost.
-        let _relayed = filed.send(filing);
+        // A node with no sync owner yet keeps the wake for the owner it
+        // starts; the bundle is in the store either way.
+        filed.raise();
     }
     Ok(offered)
 }
@@ -245,6 +264,7 @@ impl Message<OfferBundle> for Connector {
                         batch,
                         &msg.reference,
                         &msg.body,
+                        msg.source,
                         tip_height,
                         tip_hash,
                         capacity,
@@ -558,12 +578,13 @@ fn queue(
     batch: &WriteBatch<'_, '_>,
     reference: &BundleRef,
     body: &BundleBody,
+    source: BundleSource,
     tip_height: BlockHeight,
     tip_hash: BlockHash,
     capacity: u64,
 ) -> Result<BundleOffered, RunFault> {
     let h = reference.h();
-    match batch.queue_bundle(reference, body, tip_height, tip_hash, capacity) {
+    match batch.queue_bundle(reference, body, source, tip_height, tip_hash, capacity) {
         Ok(()) => Ok(BundleOffered::Queued { h, tip_height }),
         Err(StoreError::Cannot(StoreCannot::Queue(QueueCannot::Held { h }))) => {
             Ok(BundleOffered::AlreadyQueued { h })
@@ -650,10 +671,15 @@ struct Retip {
     tip_hash: BlockHash,
 }
 
-/// What upkeep will write. Quiet means the queue does not change.
+/// What upkeep will write. Quiet means neither the queue nor the
+/// own-bundle marks change.
 struct Upkeep {
     departures: Vec<Departure>,
     retips: Vec<Retip>,
+    /// Own-bundle marks no legal pop can bring back into their window:
+    /// past `h + W₂` by more than the reorg cap. Until then a pop can
+    /// return the bundle to the queue, and the mark must still name it.
+    forgotten: Vec<BlockHeight>,
 }
 
 impl Upkeep {
@@ -661,18 +687,20 @@ impl Upkeep {
         Self {
             departures: Vec::new(),
             retips: Vec::new(),
+            forgotten: Vec::new(),
         }
     }
 
     fn is_quiet(&self) -> bool {
-        self.departures.is_empty() && self.retips.is_empty()
+        self.departures.is_empty() && self.retips.is_empty() && self.forgotten.is_empty()
     }
 }
 
-/// Classify the queue on one snapshot. A view fault is the writer's and
-/// writes nothing. An entry at or above the tip waits. A closed window
-/// leaves without being judged. An admitting tip still on the chain is
-/// kept as it stands.
+/// Classify the queue and the own-bundle marks on one snapshot. A view
+/// fault is the writer's and writes nothing. An entry at or above the tip
+/// waits. A closed window leaves without being judged. A mark leaves once
+/// no legal pop can reopen its window. An admitting tip still on the chain
+/// is kept as it stands.
 fn classify(
     store: &ChainStore,
     snapshot: &ReadSnapshot<'_>,
@@ -680,7 +708,8 @@ fn classify(
     memo: &mut DrawableMemo,
 ) -> Result<Upkeep, RunFault> {
     let entries = snapshot.queued_bundles().map_err(RunFault::Store)?;
-    if entries.is_empty() {
+    let marks = snapshot.filed_heights().map_err(RunFault::Store)?;
+    if entries.is_empty() && marks.is_empty() {
         return Ok(Upkeep::quiet());
     }
     let view = SnapshotView::new(snapshot);
@@ -698,6 +727,13 @@ fn classify(
         .map_or(BlockCount::ZERO, |w| BlockCount::from_raw(w.get()));
     let network_id = rules.trust().network_id();
     let mut plan = Upkeep::quiet();
+    // A mark stays while a legal pop could reopen its window and return
+    // its bundle to the queue: through the window and the reorg cap.
+    let reorg_cap = rule_set.reorg_cap();
+    plan.forgotten = marks
+        .into_iter()
+        .filter(|h| h_incl > h.saturating_add(window).saturating_add(reorg_cap))
+        .collect();
     for entry in entries {
         let h = entry.h;
         if h >= h_incl {
@@ -758,6 +794,9 @@ fn commit_upkeep(batch: &WriteBatch<'_, '_>, plan: &Upkeep) -> Result<(), RunFau
     }
     for retip in &plan.retips {
         batch.retip_bundle(retip.h, retip.tip_height, retip.tip_hash)?;
+    }
+    for h in &plan.forgotten {
+        batch.forget_filed(*h)?;
     }
     Ok(())
 }

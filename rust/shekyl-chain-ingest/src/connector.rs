@@ -94,8 +94,7 @@ mod switch;
 #[cfg(any(test, feature = "forge"))]
 pub(crate) use bundles::ApplyAdmitting;
 pub use bundles::{
-    file_bundle, BundleOffered, FiledBundle, LearnDraws, Learned, OfferBundle, OfferFault,
-    FILED_FEED_CAPACITY,
+    file_bundle, BundleOffered, FiledSignal, LearnDraws, Learned, OfferBundle, OfferFault,
 };
 pub(crate) use run_fault::{fault_reply, halt_on_corrupt};
 pub use run_fault::{PlanMismatchReason, RunEnd, RunFault};
@@ -924,7 +923,7 @@ impl Message<TablesDigest> for Connector {
         _: TablesDigest,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.writer.read()?.tables_digest_v1()?)
+        Ok(self.writer.read()?.tables_digest_v2()?)
     }
 }
 

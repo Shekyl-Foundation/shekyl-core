@@ -61,8 +61,8 @@ use crate::schedule::ChainRules;
 pub struct ProducerParts {
     /// The connector: the draws and the queue's admission.
     pub connector: kameo::actor::ActorRef<Connector>,
-    /// Where a queued bundle is published for the sync owner to relay.
-    pub filed: tokio::sync::broadcast::Sender<crate::connector::FiledBundle>,
+    /// The relay's wake when a bundle this node filed is queued.
+    pub filed: crate::connector::FiledSignal,
     /// The store, read for the blocks near the tip.
     pub store: Arc<shekyl_chain_store::store::ChainStore>,
     /// The rules by height.

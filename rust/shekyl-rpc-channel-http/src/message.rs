@@ -26,7 +26,7 @@
 //! ended, and drops the call. For any other call the session, and its place
 //! among its key's, are held until the call is done.
 //!
-//! And it is the node's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
+//! And it is the server's progress sender (`RPC_CHANNEL.md` `RT-O38`): from
 //! the request's last byte until the first byte of the answer it sends one
 //! progress record every
 //! [`PROGRESS_INTERVAL`](shekyl_rpc_stream::PROGRESS_INTERVAL), for as long
@@ -46,7 +46,7 @@ use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{sleep_until, Instant, Sleep};
 
-use crate::hangup::CallWatch;
+use crate::call::CallWatch;
 
 /// A request header longer than this is not one message this wrapper can
 /// bound. The bytes pass through, and the message is not a submission.
@@ -199,6 +199,9 @@ impl Progress {
 }
 
 /// The record stream hyper reads, one HTTP message at a time.
+///
+/// Built by [`crate::serve`] and by nothing else. A host that wrapped the
+/// stream itself would serve HTTP without the session's removal check.
 pub(crate) struct OneMessage<T> {
     inner: RecordStream<T>,
     shape: InboundShape,
@@ -226,6 +229,9 @@ pub(crate) struct OneMessage<T> {
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
+    /// `inner`, read one HTTP message at a time, for the connection whose
+    /// running call `watch` tells of.
+    #[must_use]
     pub(crate) fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
         Self {
             shape: inner.inbound_shape(),

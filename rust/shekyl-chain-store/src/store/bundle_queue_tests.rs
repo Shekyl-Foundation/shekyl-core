@@ -59,7 +59,16 @@ fn bundle(h: u64) -> (BundleRef, BundleBody) {
 fn queue(store: &ChainStore, h: u64) -> Result<(), StoreError> {
     let (reference, body) = bundle(h);
     let (height, hash) = tip();
-    store.write(|batch| batch.queue_bundle(&reference, &body, height, hash, CAPACITY))
+    store.write(|batch| {
+        batch.queue_bundle(
+            &reference,
+            &body,
+            BundleSource::Peer,
+            height,
+            hash,
+            CAPACITY,
+        )
+    })
 }
 
 fn entries(store: &ChainStore) -> Vec<QueueEntry> {
@@ -117,7 +126,14 @@ fn one_bundle_per_height_and_a_body_that_is_not_its_references_is_refused() {
     );
     let (height, hash) = tip();
     assert_eq!(
-        cannot(store.write(|batch| batch.queue_bundle(&second, &body, height, hash, CAPACITY))),
+        cannot(store.write(|batch| batch.queue_bundle(
+            &second,
+            &body,
+            BundleSource::Peer,
+            height,
+            hash,
+            CAPACITY
+        ))),
         QueueCannot::Held {
             h: BlockHeight::from_raw(40)
         }
@@ -130,6 +146,7 @@ fn one_bundle_per_height_and_a_body_that_is_not_its_references_is_refused() {
         cannot(store.write(|batch| batch.queue_bundle(
             &reference,
             &other_body,
+            BundleSource::Peer,
             height,
             hash,
             CAPACITY

@@ -115,6 +115,10 @@ shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 # the handshake, the enrolled set's store, the session index and the key's
 # files (RT-O34).
 shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
+# HTTP over a channel session: one message at a time, the running call
+# and its progress records, the session's serving loop, and the plaintext
+# listener's hang-up hold.
+shekyl-rpc-channel-http = { path = "../shekyl-rpc-channel-http" }
 shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }
 # The rendezvous names and records (the owner's Windows record, a service's

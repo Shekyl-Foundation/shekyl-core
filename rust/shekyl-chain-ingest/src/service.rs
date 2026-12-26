@@ -69,7 +69,7 @@ use std::time::Duration;
 
 use kameo::actor::ActorRef;
 use shekyl_chain_rules::InvalidBlock;
-use shekyl_chain_store::store::{ChainStore, StoreError};
+use shekyl_chain_store::store::{BundleSource, ChainStore, StoreError};
 use shekyl_hasher::Class;
 use shekyl_mempool::owner::{NodeDoor, PoolRead};
 use shekyl_mempool::PoolFault;
@@ -79,8 +79,8 @@ use tokio::task::JoinSet;
 
 use crate::admission::{ArrivalBound, Buckets};
 use crate::connector::{
-    BundleOffered, Connector, ConnectorArgs, ConnectorTask, FiledBundle, Launched, OfferBundle,
-    OfferFault, PopBeyondReorgCap, PopBlocks, Rewound, RunFault, WatchTip, FILED_FEED_CAPACITY,
+    BundleOffered, Connector, ConnectorArgs, ConnectorTask, FiledSignal, Launched, OfferBundle,
+    OfferFault, PopBeyondReorgCap, PopBlocks, Rewound, RunFault, WatchTip,
 };
 use crate::follower::JobSeat;
 use crate::pow::Pow;
@@ -615,8 +615,8 @@ pub(crate) struct Shared<P: Pow> {
     /// The proof-of-work boundary every hash goes through, inside a job.
     pow: Arc<P>,
     connector: ActorRef<Connector>,
-    /// The bundles this node filed and queued, for the sync owner to relay.
-    filed: tokio::sync::broadcast::Sender<FiledBundle>,
+    /// The relay's wake when this node files a bundle the queue admits.
+    filed: FiledSignal,
     /// Set with [`Self::request_stop`]. Every job's wait loads it.
     stop_flag: Arc<AtomicBool>,
     /// Set once: the service is stopping (a stop, or a fault).
@@ -853,7 +853,7 @@ pub struct Door {
     room: Arc<crate::room::Room>,
     admission: Arc<Admission>,
     connector: ActorRef<Connector>,
-    filed: tokio::sync::broadcast::Sender<FiledBundle>,
+    filed: FiledSignal,
     /// The follower's postings: a block mined on one is given its bundle
     /// section here ([`Door::offer_local`]).
     postings: crate::follower::Postings,
@@ -873,16 +873,21 @@ impl Door {
         reference: shekyl_archival_retention::BundleRef,
         body: shekyl_archival_retention::BundleBody,
     ) -> Result<BundleOffered, OfferFault> {
-        match self.connector.ask(OfferBundle { reference, body }).await {
+        let offer = OfferBundle {
+            reference,
+            body,
+            source: BundleSource::Peer,
+        };
+        match self.connector.ask(offer).await {
             Ok(offered) => Ok(offered),
             Err(kameo::error::SendError::HandlerError(fault)) => Err(OfferFault::Connector(fault)),
             Err(_) => Err(OfferFault::Stopped),
         }
     }
 
-    /// File a bundle this node produced (§7.5): the queue's admission, and
-    /// on admission the relay feed ([`Self::filed`]). The producer's task
-    /// files through the same path.
+    /// File a bundle this node produced (§7.5): the queue's admission as
+    /// this node's own, and on admission the relay's wake
+    /// ([`Self::filed`]). The producer's task files through the same path.
     ///
     /// # Errors
     ///
@@ -895,12 +900,12 @@ impl Door {
         crate::connector::file_bundle(&self.connector, &self.filed, reference, body).await
     }
 
-    /// The bundles this node files and queues from now on, for the sync
-    /// owner to relay (`SCS-P25`). A receiver that falls more than
-    /// [`FILED_FEED_CAPACITY`] behind misses the oldest.
+    /// The wake the sync owner's relay takes when this node files a bundle
+    /// the queue admits (`SCS-P25`; [`FiledSignal`]). The wake carries
+    /// nothing: the relay reads what to send from the store.
     #[must_use]
-    pub fn filed(&self) -> tokio::sync::broadcast::Receiver<FiledBundle> {
-        self.filed.subscribe()
+    pub fn filed(&self) -> FiledSignal {
+        self.filed.clone()
     }
 
     /// Seats a sync caller can take now. Zero when the door is closed.
@@ -1275,7 +1280,7 @@ where
             rules,
             pow,
             connector,
-            filed: tokio::sync::broadcast::Sender::new(FILED_FEED_CAPACITY),
+            filed: FiledSignal::new(),
             stop_flag: Arc::new(AtomicBool::new(false)),
             stop: tokio::sync::watch::Sender::new(false),
             fault: Mutex::new(None),

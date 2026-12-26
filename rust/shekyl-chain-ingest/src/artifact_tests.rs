@@ -276,9 +276,10 @@ fn trace_refusals_gap_unanchored_duplicate_reserved_and_trailer() {
         TraceFault::Truncated
     ));
 
-    // Version 0x01, the layout without event digests, is not read: every
+    // Versions 0x01, the layout without event digests, and 0x02, whose
+    // event digests commit to the store's layout, are not read: every
     // committed trace was re-baselined (`TRACE_VERSION`'s docs).
-    for version in [0x01, 0x03] {
+    for version in [0x01, 0x02, 0x04] {
         let mut bad_version = good.clone();
         bad_version[8] = version;
         assert!(

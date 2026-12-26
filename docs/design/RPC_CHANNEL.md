@@ -3225,8 +3225,9 @@ of scope stands.
    record until it seals the first record of the answer. It sends none
    inside an answer and none on a session with no call running. The
    sender is the layer that already watches the connection while a call
-   runs (the channel's one-message wrapper, `rust/shekyl-daemon-rpc`
-   `channel`), below HTTP, so every method is covered and none can forget.
+   runs (the channel's one-message wrapper,
+   `rust/shekyl-rpc-channel-http/src/message.rs`), below HTTP, so every
+   method is covered and none can forget.
    Sealing a record tells the stream's inbound cursor that the caller's
    message has ended (`Frame::sent`), which is already so while a call
    runs.
@@ -3408,7 +3409,7 @@ progress record is sent.
 **Built** (`RT-W16`). The record is `shekyl-noise`'s
 (`ClassedSealer::seal_progress`, `rust/shekyl-noise/src/classed.rs`). The
 node's sender is the one-message wrapper
-(`rust/shekyl-daemon-rpc/src/channel/message.rs`), which reads the running
+(`rust/shekyl-rpc-channel-http/src/message.rs`), which reads the running
 call's limit from the call watch. The client's reading, its limit on
 silence and both constants are the record stream's
 (`RecordStream::expect_progress`, `rust/shekyl-rpc-stream/src/lib.rs`),

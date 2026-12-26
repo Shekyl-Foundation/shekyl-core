@@ -256,16 +256,28 @@ impl Chain {
     /// An empty store and its service, with `follow` seated on the tip
     /// follower. Call from inside a runtime.
     #[must_use]
-    pub fn empty_following(
-        tag: &str,
-        rules: ChainRules,
-        own: OwnHasher,
-        mut follow: Follow,
-    ) -> Self {
+    pub fn empty_following(tag: &str, rules: ChainRules, own: OwnHasher, follow: Follow) -> Self {
         let dir = tempfile::Builder::new()
             .prefix(&format!("shekyl-cs3-{tag}-"))
             .tempdir()
             .expect("the store's directory");
+        Self::following_in(dir, rules, own, follow)
+    }
+
+    /// The store in `dir`, opened as it stands, and a new service over it,
+    /// with `follow` seated: the chain a daemon restarts on. An empty
+    /// directory is an empty store. Call from inside a runtime.
+    ///
+    /// # Panics
+    ///
+    /// The store does not open, or the service does not start.
+    #[must_use]
+    pub fn following_in(
+        dir: tempfile::TempDir,
+        rules: ChainRules,
+        own: OwnHasher,
+        mut follow: Follow,
+    ) -> Self {
         let store = Arc::new(open_store(&dir.path().join("chain.redb"), rules));
         // The frontier channel exists before either service starts, as
         // the daemon's node makes it.
@@ -356,6 +368,15 @@ impl Chain {
 
     /// Stop the service and remove the store.
     pub async fn stop(self) {
+        self.stop_keeping()
+            .await
+            .close()
+            .expect("remove the store's directory");
+    }
+
+    /// Stop the service and keep the store: the directory a restart opens
+    /// again ([`Self::following_in`]).
+    pub async fn stop_keeping(self) -> tempfile::TempDir {
         let Self {
             store,
             service,
@@ -409,7 +430,7 @@ impl Chain {
         let _stopped = service.stop().await;
         drop(store);
         drop(own);
-        dir.close().expect("remove the store's directory");
+        dir
     }
 }
 

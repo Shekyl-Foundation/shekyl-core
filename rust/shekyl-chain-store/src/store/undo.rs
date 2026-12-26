@@ -203,8 +203,11 @@ pub(crate) trait UndoTarget {
 
     /// Every row as stored bytes, in key order, absorbed into `digest` as
     /// it is read, nothing held: the table's part of the tables digest
-    /// ([`crate::tables_digest`]). `false` when the table does not exist in
-    /// `txn`'s view, and nothing is absorbed.
+    /// ([`crate::tables_digest`]). A table with no rows absorbs nothing.
+    /// The `properties` table is the one exception, and it is not this
+    /// walk: [`digest_properties`] leaves out the layout version and
+    /// buffers that table's handful of cells. `false` when the table does
+    /// not exist in `txn`'s view, and nothing is absorbed.
     ///
     /// # Errors
     ///
@@ -228,6 +231,49 @@ fn exists_or<T>(opened: Result<T, redb::TableError>) -> Result<bool, EngineError
         Err(redb::TableError::TableDoesNotExist(_)) => Ok(false),
         Err(e) => Err(EngineError::Table(e)),
     }
+}
+
+/// The `properties` table's part of the tables digest. The layout version
+/// is left out ([`crate::tables_digest::digests`]); every other cell is a
+/// row. The table is a handful of cells, so they are buffered and the
+/// count is known before they are absorbed. Every other table is one walk
+/// whose count is its length.
+fn digest_properties(
+    txn: &ReadTransaction,
+    digest: &mut crate::tables_digest::TablesDigest,
+) -> Result<bool, EngineError> {
+    use crate::codec::PropertyCellBytes;
+    use crate::schema::PROPERTIES;
+    if !exists_or(txn.open_table(PROPERTIES))? {
+        return Ok(false);
+    }
+    let table = txn.open_table(PROPERTIES).map_err(EngineError::Table)?;
+    let name = TableHandle::name(&PROPERTIES);
+    let length = table.len().map_err(EngineError::Storage)?;
+    let mut read = 0u64;
+    let mut kept = Vec::new();
+    for row in table.iter().map_err(EngineError::Storage)? {
+        let (key, value) = row.map_err(EngineError::Storage)?;
+        read += 1;
+        let stored_key = key.value();
+        let stored_value = value.value();
+        let key_str: &str = <&str as Value>::as_bytes(&stored_key);
+        if crate::tables_digest::digests(name, key_str.as_bytes()) {
+            let value_bytes: &[u8] = <Blob<PropertyCellBytes> as Value>::as_bytes(&stored_value);
+            kept.push((key_str.as_bytes().to_vec(), value_bytes.to_vec()));
+        }
+    }
+    if read != length {
+        return Err(EngineError::Storage(redb::StorageError::Corrupted(
+            format!("table `{name}` yielded {read} rows; its length is {length}"),
+        )));
+    }
+    let count = u64::try_from(kept.len()).expect("a properties table's row count fits u64");
+    digest.table(name, count);
+    for (key, value) in &kept {
+        digest.row(key, value);
+    }
+    Ok(true)
 }
 
 impl<K, V> UndoTarget for TableDefinition<'static, K, V>
@@ -269,27 +315,28 @@ where
         txn: &ReadTransaction,
         digest: &mut crate::tables_digest::TablesDigest,
     ) -> Result<bool, EngineError> {
+        if UndoTarget::name(self) == TableHandle::name(&schema::PROPERTIES) {
+            return digest_properties(txn, digest);
+        }
         if !self.exists(txn)? {
             return Ok(false);
         }
         let table = txn.open_table(*self).map_err(EngineError::Table)?;
+        let name = UndoTarget::name(self);
         let length = table.len().map_err(EngineError::Storage)?;
-        digest.table(UndoTarget::name(self), length);
+        digest.table(name, length);
         let mut read = 0u64;
         for row in table.iter().map_err(EngineError::Storage)? {
             let (key, value) = row.map_err(EngineError::Storage)?;
+            read += 1;
             digest.row(
                 K::as_bytes(&key.value()).as_ref(),
                 V::as_bytes(&value.value()).as_ref(),
             );
-            read += 1;
         }
         if read != length {
             return Err(EngineError::Storage(redb::StorageError::Corrupted(
-                format!(
-                    "table `{}` yielded {read} rows; its length is {length}",
-                    UndoTarget::name(self)
-                ),
+                format!("table `{name}` yielded {read} rows; its length is {length}"),
             )));
         }
         Ok(true)
