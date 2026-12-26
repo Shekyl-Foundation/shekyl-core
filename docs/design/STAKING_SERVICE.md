@@ -1391,7 +1391,12 @@ its own status.
   The kind decides whether a slot follows, so there is no zero standing
   in for "no slot" (rule 43). It is made from the operating system's
   random source and sealed in `shekyl-crypto-pq`. What uses it once
-  opened is the serving half's code.
+  opened is the serving half's code: it passes the key's bytes
+  (`PersonaBodyStoreKey::key_bytes`) to `shekyl_p_store::derive_store_key`,
+  which derives the store's own key under its registered label
+  (`shekyl/p-store-aead-v1`), as the wallet's body store does from its file
+  key. **STAGED** (rule 23): `key_bytes` has no caller until the serving
+  half's start, slice 5 of §8, which is that consumer.
 
   **Sealing.** `shekyl-crypto-pq` seals and opens every block. The
   seeds leave that crate in two forms only, both its own: the sealed

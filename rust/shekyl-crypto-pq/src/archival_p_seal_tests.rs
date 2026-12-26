@@ -279,6 +279,43 @@ fn each_kind_takes_its_own_cipher_key() {
     assert_ne!(*custody, *body);
 }
 
+#[test]
+fn a_plaintext_of_the_wrong_length_is_refused_at_seal() {
+    let key = wrapping_key(9);
+    let cases = [
+        (BlockId::Custody(SLOT), CUSTODY_PLAINTEXT_BYTES),
+        (BlockId::Serving(SLOT), SERVING_PLAINTEXT_BYTES),
+        (BlockId::BodyStore, BODY_STORE_KEY_BYTES),
+    ];
+    for (id, right) in cases {
+        for got in [right - 1, right + 1] {
+            let plaintext = vec![0u8; got];
+            assert_eq!(
+                seal(id, NET, &plaintext, &key, &[0u8; NONCE_BYTES]),
+                Err(PersonaBlockError::Length {
+                    expected: right,
+                    got
+                }),
+                "{:?} with {got} bytes",
+                id.kind()
+            );
+        }
+        assert!(seal(id, NET, &vec![0u8; right], &key, &[0u8; NONCE_BYTES]).is_ok());
+    }
+}
+
+#[test]
+fn a_block_id_carries_a_slot_exactly_for_the_kinds_with_one() {
+    for id in [
+        BlockId::Custody(SLOT),
+        BlockId::Serving(SLOT),
+        BlockId::BodyStore,
+    ] {
+        assert_eq!(id.slot().is_some(), id.kind().has_slot(), "{:?}", id.kind());
+        assert_eq!(header(id, NET).len(), id.kind().header_bytes());
+    }
+}
+
 /// The rule-142 pins: each kind's whole sealed encoding from a fixed seed,
 /// wrapping key and nonce. `schema-snapshot.yml` runs this module by its
 /// path and holds each kind's version constant to its snapshot.
@@ -295,6 +332,14 @@ mod snapshot {
 
     /// Each kind: its snapshot's stem, its version constant's name and
     /// value, and its encoding. Built inline (rule 142).
+    ///
+    /// The persona blocks' input is `derive_persona_handoff` of a fixed
+    /// seed, not literal key bytes, on purpose: so a change to the key
+    /// generation, and not only to the layout, also moves the snapshot and
+    /// asks for a version bump. Key generation is pinned by
+    /// `ARCHIVAL_P_DERIVE_V2`, and changing it would break every stored
+    /// block through the start's mismatch alarm anyway (STS-Q18,
+    /// requirement 1). Do not replace the derivation with literals.
     fn kinds() -> [(&'static str, &'static str, u8, Vec<u8>); 3] {
         let key = PersonaWrappingKey::from_bytes(&SNAP_WRAPPING_KEY);
         let (custody, serving) =

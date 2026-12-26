@@ -455,10 +455,12 @@ pub struct PersonaCustodyKeys {
     /// GF-1's bond-debit authorizer, secret half.
     pub bond_spend_sk: HybridSecretKey,
     /// The serving half's receipt key, carried: the bond post commits it,
-    /// and the custody half has no seed to rebuild it from.
-    pub receipt_sign_pk: FnDsaHybridPublicKey,
+    /// and the custody half has no seed to rebuild it from. Private, so
+    /// only the authenticated block sets it ([`Self::receipt_sign_pk`]).
+    receipt_sign_pk: FnDsaHybridPublicKey,
     /// The serving half's onion public key, carried for the bond post.
-    pub onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
+    /// Private, as the receipt key is ([`Self::onion_pk`]).
+    onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
     release_tx: HeapSecret<SEED_LABEL_BYTES>,
     release_r: [u8; 32],
 }
@@ -485,6 +487,21 @@ impl PersonaCustodyKeys {
     #[must_use]
     pub fn hybrid_bond_id(&self) -> &HybridPublicKey {
         &self.hybrid_sign_pk
+    }
+
+    /// The serving half's receipt key, as the authenticated block carries
+    /// it. The custody half has no seed for it, so no caller may replace
+    /// it: [`Self::bond_post_keys`] commits it.
+    #[must_use]
+    pub fn receipt_sign_pk(&self) -> &FnDsaHybridPublicKey {
+        &self.receipt_sign_pk
+    }
+
+    /// The serving half's onion public key, as the authenticated block
+    /// carries it.
+    #[must_use]
+    pub fn onion_pk(&self) -> &[u8; ONION_PUBLIC_KEY_BYTES] {
+        &self.onion_pk
     }
 
     /// The public keys a JoinMarket bond post carries, as one value:
