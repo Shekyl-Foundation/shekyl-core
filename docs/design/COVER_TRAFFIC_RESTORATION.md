@@ -1217,6 +1217,12 @@ not a floor for it.
 
 #### 3.1c(i) How to run it (2026-09-05)
 
+**Closed 2026-12-25 as a record (Rick).** No count is owed on cells: arms
+A, B and C were taken in 2026-09 on the Tor leg, and the carrier does not
+run on Tor now. What follows is how they were run. The size record
+(`rust/shekyl-capped-stream/src/sizes.rs`, one line per cell on either
+connector) gives any later count.
+
 **The switch had no operator path until now.** §3.1c was written as a
 pre-registration and left the arming to whoever ran it; in fact
 `set_carrier_development` had no caller outside `tests/unit_tests/levin.cpp`,
@@ -1317,9 +1323,10 @@ filter is widened by a byte, if `m_cb == WINDOW_BYTES` is accepted, if
 computed on the merge. UPDATE 2026-12-25: the counter and its tests are
 deleted. They read the Levin frame, which no node writes since the link
 layer's cells, so on a cell wire they counted nothing and `--expect-zero`
-passed on any capture. A carrier window on cells is twenty dummy cells
-(`rust/shekyl-link`); a count of them on this leg has no instrument, and
-the run that needs one builds it on cells.
+passed on any capture. A carrier window on cells is twenty cells
+(`rust/shekyl-link`), which are dummies only when no stem is in flight.
+No count is owed (the note at the head of this subsection); the size
+record gives any later one.
 
 **Arm A rehearsal (2026-09-10, seedusw).** Carrier off, `--expect-zero`:
 `windows=0 payload_bytes=0 flows=13`, 20 877 packets captured, 0 dropped by

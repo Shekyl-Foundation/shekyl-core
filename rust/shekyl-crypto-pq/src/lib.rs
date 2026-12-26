@@ -71,6 +71,7 @@ pub mod key_image;
 pub mod keys;
 pub mod label;
 pub mod leaf_commitment;
+pub mod member_file_layout;
 pub mod message_signing;
 pub mod montgomery;
 pub mod multisig;

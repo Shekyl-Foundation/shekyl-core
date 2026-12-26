@@ -25,6 +25,8 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::SocketId;
+
 const NANOS_PER_SEC: u128 = 1_000_000_000;
 
 /// How many slots "recent" covers, and how long each slot is.
@@ -238,9 +240,9 @@ impl Bucket {
 
 struct Lane {
     bucket: Option<Bucket>,
-    queue: VecDeque<u64>,
+    queue: VecDeque<SocketId>,
     total: Flow,
-    per: HashMap<u64, Flow>,
+    per: HashMap<SocketId, Flow>,
 }
 
 impl Lane {
@@ -270,17 +272,17 @@ impl Lane {
         }
     }
 
-    fn join(&mut self, conn: u64) {
+    fn join(&mut self, conn: SocketId) {
         if !self.queue.contains(&conn) {
             self.queue.push_back(conn);
         }
     }
 
-    fn leave(&mut self, conn: u64) {
+    fn leave(&mut self, conn: SocketId) {
         self.queue.retain(|id| *id != conn);
     }
 
-    fn note(&mut self, conn: u64, n: u64, now: u64) {
+    fn note(&mut self, conn: SocketId, n: u64, now: u64) {
         if n == 0 {
             return;
         }
@@ -292,7 +294,7 @@ impl Lane {
 
     /// One message finished. A grant is not a message: a rate-limited
     /// write takes several grants and still counts once.
-    fn record_message(&mut self, conn: u64) {
+    fn record_message(&mut self, conn: SocketId) {
         self.total.packets = self.total.packets.saturating_add(1);
         let flow = self.per.entry(conn).or_default();
         flow.packets = flow.packets.saturating_add(1);
@@ -307,7 +309,7 @@ impl Lane {
         }
     }
 
-    fn take(&mut self, conn: u64, class: MessageClass, want: u64, now: u64) -> Turn {
+    fn take(&mut self, conn: SocketId, class: MessageClass, want: u64, now: u64) -> Turn {
         let _ = class;
         if want == 0 {
             return Turn::Granted(0);
@@ -399,7 +401,7 @@ impl LinkBudget {
     }
 
     /// One message finished on `direction`. A grant is not a message.
-    pub fn record_message(&mut self, direction: LinkDirection, conn: u64) {
+    pub fn record_message(&mut self, direction: LinkDirection, conn: SocketId) {
         self.lane_mut(direction).record_message(conn);
     }
 
@@ -411,7 +413,7 @@ impl LinkBudget {
     pub fn take(
         &mut self,
         direction: LinkDirection,
-        conn: u64,
+        conn: SocketId,
         class: MessageClass,
         want: u64,
         now: u64,
@@ -421,7 +423,7 @@ impl LinkBudget {
 
     /// The connection no longer wants this direction. A paused head
     /// must not keep the turn after it has gone.
-    pub fn leave(&mut self, direction: LinkDirection, conn: u64) {
+    pub fn leave(&mut self, direction: LinkDirection, conn: SocketId) {
         self.lane_mut(direction).leave(conn);
     }
 
@@ -433,7 +435,7 @@ impl LinkBudget {
 
     /// `n` wire bytes reached or left the socket on `conn` at `now`: the
     /// counts and the recent speed. Tokens are the grant's business.
-    pub fn moved(&mut self, direction: LinkDirection, conn: u64, n: u64, now: u64) {
+    pub fn moved(&mut self, direction: LinkDirection, conn: SocketId, n: u64, now: u64) {
         self.lane_mut(direction).note(conn, n, now);
     }
 
@@ -453,7 +455,7 @@ impl LinkBudget {
     /// reading advances to `now` without a timer. A connection with no
     /// bytes in that window is zero.
     #[must_use]
-    pub fn speed(&self, conn: u64, now: u64) -> (u64, u64) {
+    pub fn speed(&self, conn: SocketId, now: u64) -> (u64, u64) {
         let up = self
             .up
             .per
@@ -471,7 +473,7 @@ impl LinkBudget {
 
     /// What this connection has moved. Absent means nothing yet.
     #[must_use]
-    pub fn connection(&self, conn: u64) -> Observed {
+    pub fn connection(&self, conn: SocketId) -> Observed {
         let up = self.up.per.get(&conn).copied().unwrap_or_default();
         let down = self.down.per.get(&conn).copied().unwrap_or_default();
         Observed {
@@ -492,10 +494,16 @@ impl Default for LinkBudget {
 #[cfg(test)]
 mod tests {
     use super::{LinkBudget, LinkDirection, MessageClass, Turn};
+    use crate::SocketId;
+
+    /// A socket id for a test that has no table.
+    fn id(n: u64) -> SocketId {
+        SocketId::from_ffi(n).expect("a test id is not zero")
+    }
 
     const SEC: u64 = 1_000_000_000;
 
-    fn drain(budget: &mut LinkBudget, direction: LinkDirection, conn: u64, end: u64) -> u64 {
+    fn drain(budget: &mut LinkBudget, direction: LinkDirection, conn: SocketId, end: u64) -> u64 {
         let mut now = 0u64;
         let mut total = 0u64;
         loop {
@@ -520,7 +528,7 @@ mod tests {
             let rate = 1_000u64;
             let span = 5 * SEC;
             budget.set(direction, Some(rate), 0);
-            let total = drain(&mut budget, direction, 1, span);
+            let total = drain(&mut budget, direction, id(1), span);
             let allowance = rate + rate * span / SEC;
             assert!(
                 total <= allowance,
@@ -540,7 +548,7 @@ mod tests {
             budget.set(direction, Some(100), 0);
             let mut sent = [0u64; 2];
             for _ in 0..20 {
-                for (i, conn) in [7u64, 8u64].into_iter().enumerate() {
+                for (i, conn) in [id(7), id(8)].into_iter().enumerate() {
                     match budget.take(direction, conn, MessageClass::Session, 10, 0) {
                         Turn::Granted(n) => sent[i] += n,
                         Turn::Paused { .. } | Turn::Wait => {}
@@ -559,15 +567,15 @@ mod tests {
         let mut budget = LinkBudget::new();
         budget.set(LinkDirection::Up, Some(4), 0);
         assert_eq!(
-            budget.take(LinkDirection::Up, 3, MessageClass::Session, 4, 0),
+            budget.take(LinkDirection::Up, id(3), MessageClass::Session, 4, 0),
             Turn::Granted(4)
         );
-        match budget.take(LinkDirection::Up, 3, MessageClass::Session, 4, 0) {
+        match budget.take(LinkDirection::Up, id(3), MessageClass::Session, 4, 0) {
             Turn::Paused { ready_ns } => assert!(ready_ns > 0 && ready_ns != u64::MAX),
             other => panic!("empty bucket returned {other:?}"),
         }
         assert_eq!(
-            budget.take(LinkDirection::Up, 3, MessageClass::Session, 4, SEC),
+            budget.take(LinkDirection::Up, id(3), MessageClass::Session, 4, SEC),
             Turn::Granted(4)
         );
     }
@@ -580,18 +588,19 @@ mod tests {
             let mut budget = LinkBudget::new();
             budget.set(direction, Some(8_192), 0);
             assert_eq!(
-                budget.take(direction, 2, MessageClass::Session, 8_192, 0),
+                budget.take(direction, id(2), MessageClass::Session, 8_192, 0),
                 Turn::Granted(8_192)
             );
-            assert_eq!(budget.connection(2), super::Observed::default());
+            assert_eq!(budget.connection(id(2)), super::Observed::default());
             assert_eq!(budget.totals(), super::Observed::default());
-            assert_eq!(budget.speed(2, SEC / 2), (0, 0));
-            budget.moved(direction, 2, 100, SEC / 2);
+            assert_eq!(budget.speed(id(2), SEC / 2), (0, 0));
+            budget.moved(direction, id(2), 100, SEC / 2);
             let (bytes, total) = match direction {
-                LinkDirection::Up => (budget.connection(2).bytes_up, budget.totals().bytes_up),
-                LinkDirection::Down => {
-                    (budget.connection(2).bytes_down, budget.totals().bytes_down)
-                }
+                LinkDirection::Up => (budget.connection(id(2)).bytes_up, budget.totals().bytes_up),
+                LinkDirection::Down => (
+                    budget.connection(id(2)).bytes_down,
+                    budget.totals().bytes_down,
+                ),
             };
             assert_eq!((bytes, total), (100, 100), "{direction:?}");
         }
@@ -604,17 +613,17 @@ mod tests {
         let mut budget = LinkBudget::new();
         budget.set(LinkDirection::Down, Some(10), 0);
         assert_eq!(
-            budget.take(LinkDirection::Down, 1, MessageClass::Session, 10, 0),
+            budget.take(LinkDirection::Down, id(1), MessageClass::Session, 10, 0),
             Turn::Granted(10)
         );
-        budget.moved(LinkDirection::Down, 1, 3, 0);
+        budget.moved(LinkDirection::Down, id(1), 3, 0);
         budget.refund(LinkDirection::Down, 7);
-        assert_eq!(budget.connection(1).bytes_down, 3);
+        assert_eq!(budget.connection(id(1)).bytes_down, 3);
         assert_eq!(
-            budget.take(LinkDirection::Down, 1, MessageClass::Session, 10, 0),
+            budget.take(LinkDirection::Down, id(1), MessageClass::Session, 10, 0),
             Turn::Granted(7)
         );
-        assert_eq!(budget.connection(1).bytes_down, 3);
+        assert_eq!(budget.connection(id(1)).bytes_down, 3);
     }
 
     #[test]
@@ -622,7 +631,7 @@ mod tests {
         assert_eq!(super::SPEED_BUCKETS, 10);
         assert_eq!(super::SPEED_SLOT_NS, SEC);
         let mut budget = LinkBudget::new();
-        let conn = 4u64;
+        let conn = id(4);
         let rate = 1_000u64;
         let mut now = 0u64;
         for _ in 0..super::SPEED_BUCKETS {
@@ -635,7 +644,7 @@ mod tests {
     #[test]
     fn a_steady_rate_mid_slot_and_on_a_young_connection_reads_back_as_that_rate() {
         let mut budget = LinkBudget::new();
-        let conn = 9u64;
+        let conn = id(9);
         let rate = 1_000u64;
         budget.moved(LinkDirection::Up, conn, rate / 2, 0);
         assert_eq!(budget.speed(conn, SEC / 2).0, rate);
@@ -647,7 +656,7 @@ mod tests {
     #[test]
     fn a_burst_lands_in_the_newest_bucket_and_ages_out() {
         let mut budget = LinkBudget::new();
-        let conn = 5u64;
+        let conn = id(5);
         let burst = 5_500u64;
         budget.moved(LinkDirection::Up, conn, burst, 0);
         assert_eq!(budget.speed(conn, SEC - 1).0, burst);
@@ -658,7 +667,7 @@ mod tests {
     #[test]
     fn an_idle_connection_is_zero_once_the_window_has_passed() {
         let mut budget = LinkBudget::new();
-        let conn = 6u64;
+        let conn = id(6);
         let window = super::SPEED_BUCKETS as u64 * SEC;
         budget.moved(LinkDirection::Down, conn, 5_500, 0);
         assert_eq!(budget.speed(conn, window - 1).1, 100);
@@ -670,13 +679,13 @@ mod tests {
     fn a_zero_rate_pauses_until_the_rate_changes() {
         let mut budget = LinkBudget::new();
         budget.set(LinkDirection::Down, Some(0), 0);
-        match budget.take(LinkDirection::Down, 1, MessageClass::Session, 1, 0) {
+        match budget.take(LinkDirection::Down, id(1), MessageClass::Session, 1, 0) {
             Turn::Paused { ready_ns } => assert_eq!(ready_ns, u64::MAX),
             other => panic!("zero rate returned {other:?}"),
         }
         budget.set(LinkDirection::Down, None, SEC);
         assert_eq!(
-            budget.take(LinkDirection::Down, 1, MessageClass::Session, 50, SEC),
+            budget.take(LinkDirection::Down, id(1), MessageClass::Session, 50, SEC),
             Turn::Granted(50)
         );
     }
@@ -687,17 +696,35 @@ mod tests {
         assert!(budget.rate(LinkDirection::Up).is_none());
         assert!(budget.rate(LinkDirection::Down).is_none());
         assert_eq!(
-            budget.take(LinkDirection::Up, 1, MessageClass::Session, 1_000_000, 0),
+            budget.take(
+                LinkDirection::Up,
+                id(1),
+                MessageClass::Session,
+                1_000_000,
+                0
+            ),
             Turn::Granted(1_000_000)
         );
         assert_eq!(
-            budget.take(LinkDirection::Down, 1, MessageClass::Session, 1_000_000, 0),
+            budget.take(
+                LinkDirection::Down,
+                id(1),
+                MessageClass::Session,
+                1_000_000,
+                0
+            ),
             Turn::Granted(1_000_000)
         );
         budget.set(LinkDirection::Up, Some(8), 0);
         budget.set(LinkDirection::Up, None, 0);
         assert_eq!(
-            budget.take(LinkDirection::Up, 2, MessageClass::Session, 1_000_000, 0),
+            budget.take(
+                LinkDirection::Up,
+                id(2),
+                MessageClass::Session,
+                1_000_000,
+                0
+            ),
             Turn::Granted(1_000_000)
         );
     }
@@ -705,7 +732,7 @@ mod tests {
     #[test]
     fn a_message_split_across_grants_counts_as_one_packet() {
         let mut budget = LinkBudget::new();
-        let conn = 1u64;
+        let conn = id(1);
         budget.set(LinkDirection::Up, Some(4), 0);
         assert_eq!(
             budget.take(LinkDirection::Up, conn, MessageClass::Session, 10, 0),

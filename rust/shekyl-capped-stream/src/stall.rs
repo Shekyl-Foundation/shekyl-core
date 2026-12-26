@@ -15,6 +15,8 @@ use std::fmt;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+use shekyl_transport_layer::SocketName;
+
 /// One bucket per bit of a nanosecond sample.
 ///
 /// Bucket `i` is `[2^i, 2^(i+1))` nanoseconds. Zero nanoseconds is bucket 0.
@@ -26,7 +28,7 @@ const STALL_BUCKETS: usize = u64::BITS as usize;
 /// before it returned is [`Self::in_flight_at_close_ns`], not a bucket:
 /// it did not finish.
 pub struct WriteStall {
-    conn: u64,
+    socket: SocketName,
     buckets: [u64; STALL_BUCKETS],
     max_ns: u64,
     in_flight_at_close_ns: Option<u64>,
@@ -36,9 +38,11 @@ pub struct WriteStall {
 
 impl WriteStall {
     #[must_use]
-    pub fn new(conn: u64) -> Self {
+    /// The histogram of `socket`'s writes: the name the socket table gave
+    /// the connector, which the copy and the size record also read here.
+    pub fn new(socket: SocketName) -> Self {
         Self {
-            conn,
+            socket,
             buckets: [0; STALL_BUCKETS],
             max_ns: 0,
             in_flight_at_close_ns: None,
@@ -48,8 +52,8 @@ impl WriteStall {
     }
 
     #[must_use]
-    pub fn conn(&self) -> u64 {
-        self.conn
+    pub fn socket(&self) -> SocketName {
+        self.socket
     }
 
     #[must_use]
@@ -197,10 +201,12 @@ fn bucket_of(ns: u64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::WriteStall;
+    use crate::test_sockets::name;
+    use shekyl_transport_layer::ConnectorId;
 
     #[test]
     fn buckets_are_powers_of_two() {
-        let mut stall = WriteStall::new(0);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         stall.record_ns(0);
         stall.record_ns(1);
         stall.record_ns(2);

@@ -45,7 +45,7 @@ use shekyl_socks::{Proxy, SocksUsername};
 use shekyl_timing_engine::{Clock, EngineService, Handle, MonotonicClock};
 use shekyl_transport_layer::{
     spans, ConnectorId, Direction, DownCause, InboundFacet, Links, PathReading, PathSource, Route,
-    RoutePublish, Sockets, CLEARNET_READING_WAIT_NANOS,
+    RoutePublish, SocketId, Sockets, CLEARNET_READING_WAIT_NANOS,
 };
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -648,7 +648,7 @@ impl Network {
 
     /// Traffic the link gate holds for one admission id.
     #[must_use]
-    pub fn socket_traffic(&self, id: u64) -> SocketTraffic {
+    pub fn socket_traffic(&self, id: SocketId) -> SocketTraffic {
         facts::socket_traffic(id)
     }
 

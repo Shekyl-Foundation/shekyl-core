@@ -50,7 +50,7 @@ pub use intent::{
     MAX_RECIPIENTS,
 };
 pub use invariants::{IntentRefusal, LedgerView, ValidatedIntent};
-pub use member_file::{MemberFile, MemberFileError, MemberSecrets};
+pub use member_file::{MemberFile, MemberFileError, MemberHandover, MemberSecrets};
 pub use messages::MessageType;
 
 #[cfg(test)]

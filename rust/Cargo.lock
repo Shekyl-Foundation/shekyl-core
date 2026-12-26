@@ -2818,8 +2818,12 @@ dependencies = [
 name = "shekyl-capped-stream"
 version = "3.1.0"
 dependencies = [
+ "shekyl-levin",
+ "shekyl-link",
+ "shekyl-peer-policy",
  "shekyl-transport-layer",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5358,7 +5362,7 @@ dependencies = [
 name = "shekyld"
 version = "3.1.0"
 dependencies = [
- "shekyl-clearnet",
+ "shekyl-capped-stream",
  "shekyl-daemon",
  "shekyl-relay",
  "shekyl-transport-layer",

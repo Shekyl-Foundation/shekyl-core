@@ -386,7 +386,9 @@ async fn run<C>(
 where
     C: Clock + Clone + Send + Sync + 'static,
 {
-    let conn = open.id().get();
+    let socket = open.name();
+    // The session number on this connector's own lines.
+    let conn = socket.id().get();
     let outbound = onion.is_some();
     let channel_at = Instant::now();
     let (mut read, mut write) = stream.into_split();
@@ -430,7 +432,7 @@ where
     }
     let gate = node_gate();
     let mut writer = tokio::spawn(async move {
-        let mut stall = shekyl_capped_stream::WriteStall::new(conn);
+        let mut stall = shekyl_capped_stream::WriteStall::new(socket);
         // Cold first contact (Rick, 2026-10-13): the dialler's SOCKS success
         // to its first bytes on the wire, the handshake request. The same
         // line on the responder is its first reply.
@@ -466,7 +468,7 @@ where
     });
     let frame_in = Arc::new(AtomicBool::new(false));
     let frame_seen = Arc::clone(&frame_in);
-    let read_fut = read_capped(&mut read, inbound, &gate, conn, |chunk| {
+    let read_fut = read_capped(&mut read, inbound, &gate, socket, |chunk| {
         if first_read {
             first_read = false;
             tracing::debug!(
