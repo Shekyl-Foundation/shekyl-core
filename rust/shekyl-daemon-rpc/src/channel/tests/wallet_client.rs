@@ -534,10 +534,9 @@ async fn stating_node(stated: usize) -> (Served, shekyl_rpc_transport::DaemonTra
 async fn the_same_node_stating_its_true_length_is_answered() {
     use shekyl_rpc_client::{ReplyBound, Rpc};
     let (served, transport) = stating_node(2).await;
-    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
-    assert_eq!(transport.post(version.to_vec()).await.unwrap(), b"{}");
+    assert_eq!(transport.post(super::cut_call()).await.unwrap(), b"{}");
     let bounded = transport
-        .post_bounded(version.to_vec(), ReplyBound::bytes(1024))
+        .post_bounded(super::cut_call(), ReplyBound::bytes(1024))
         .await;
     assert_eq!(bounded.unwrap(), b"{}");
     served.stop.send_replace(true);
@@ -554,12 +553,11 @@ async fn the_same_node_stating_its_true_length_is_answered() {
 async fn a_reply_cut_short_is_refused_on_the_channel() {
     use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
     let (served, transport) = stating_node(100).await;
-    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
 
-    let whole = transport.post(version.to_vec()).await;
+    let whole = transport.post(super::cut_call()).await;
     assert!(whole.is_err(), "{whole:?}");
     let bounded = transport
-        .post_bounded(version.to_vec(), ReplyBound::bytes(1024))
+        .post_bounded(super::cut_call(), ReplyBound::bytes(1024))
         .await;
     assert!(
         matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),

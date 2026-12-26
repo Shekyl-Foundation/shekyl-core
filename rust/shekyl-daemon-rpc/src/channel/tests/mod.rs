@@ -358,13 +358,32 @@ impl Session {
     }
 }
 
-/// A node whose every reply states a `Content-Length` of `stated` and
-/// sends two bytes, `{}`, then ends: at 100, a reply cut short; at 2, a
-/// whole one, the control that the two bytes reach the client.
+/// The call the [`stating`] node answers with its two bytes.
+pub(super) fn cut_call() -> Vec<u8> {
+    br#"{"jsonrpc":"2.0","id":1,"method":"chain_height","params":{}}"#.to_vec()
+}
+
+/// A node whose reply to each call but `version` states a
+/// `Content-Length` of `stated` and sends two bytes, `{}`, then ends: at
+/// 100, a reply cut short; at 2, a whole one, the control that the two
+/// bytes reach the client. `version` is the session's own first record
+/// ([`client::Session::confirm`]); answered whole, the session is open
+/// when the caller's call arrives, and the call's reply is the cut one.
 pub(super) fn stating(stated: usize) -> impl FnOnce(axum::Router) -> axum::Router {
     move |router| {
         router.layer(axum::middleware::from_fn(
-            move |_: axum::extract::Request, _: axum::middleware::Next| async move {
+            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let (parts, body) = request.into_parts();
+                let body = axum::body::to_bytes(body, 1 << 16)
+                    .await
+                    .expect("a request");
+                let method = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|call| call["method"].as_str().map(str::to_owned));
+                if method.as_deref() == Some("version") {
+                    let request = axum::extract::Request::from_parts(parts, body.into());
+                    return next.run(request).await;
+                }
                 axum::response::Response::builder()
                     .header("content-type", "application/json")
                     .header("content-length", stated.to_string())

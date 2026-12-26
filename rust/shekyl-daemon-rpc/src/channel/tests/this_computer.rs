@@ -208,14 +208,14 @@ async fn a_reply_cut_short_is_refused_on_the_door_s_channel() {
     account.publish(&served, &served);
     let transport = account.transport();
 
-    let whole = transport.post(version()).await;
+    let whole = transport.post(super::cut_call()).await;
     assert!(whole.is_err(), "{whole:?}");
     assert!(
         on_the_channel(&transport),
         "the door is the service's channel"
     );
     let bounded = transport
-        .post_bounded(version(), ReplyBound::bytes(1024))
+        .post_bounded(super::cut_call(), ReplyBound::bytes(1024))
         .await;
     assert!(
         matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),
