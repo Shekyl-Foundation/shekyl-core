@@ -146,6 +146,14 @@ pub enum Bound {
     /// this name, in its order: a reader that knows its request knows the
     /// count.
     Each(&'static str),
+    /// The least and the most an integer holds, where its reader's type is
+    /// narrower than its kind's: a percent, a 32-bit count, an exit code.
+    Range {
+        /// The least value.
+        least: i128,
+        /// The most value.
+        most: i128,
+    },
     /// A list the daemon fills from the chain, whose length the reader
     /// counts from its own state: at most the reader's count of this name,
     /// shared with the sibling fields named in `with`. The daemon names
@@ -158,6 +166,36 @@ pub enum Bound {
         with: &'static [&'static str],
     },
 }
+
+impl Bound {
+    /// The range of the integer type `T`, for a field whose reader holds
+    /// it in `T` under a wider kind.
+    #[must_use]
+    pub fn range_of<T: Bounded>() -> Self {
+        Self::Range {
+            least: T::LEAST,
+            most: T::MOST,
+        }
+    }
+}
+
+/// An integer type's least and most value, widened.
+pub trait Bounded {
+    /// The least value.
+    const LEAST: i128;
+    /// The most value.
+    const MOST: i128;
+}
+
+macro_rules! bounded_integer {
+    ($($ty:ty),*) => {$(
+        impl Bounded for $ty {
+            const LEAST: i128 = <$ty>::MIN as i128;
+            const MOST: i128 = <$ty>::MAX as i128;
+        }
+    )*};
+}
+bounded_integer!(u8, u16, u32, i8, i16, i32);
 
 impl Shape {
     /// `inner` with a stated maximum.
@@ -322,6 +360,14 @@ pub fn describe(shape: &Shape) -> String {
             bound: Bound::Each(parameter),
             inner,
         } => format!("{}, one for each {parameter} asked", describe_held(inner)),
+        Shape::Bounded {
+            bound: Bound::Range { least: 0, most },
+            inner,
+        } => format!("{}, at most {most}", describe(inner)),
+        Shape::Bounded {
+            bound: Bound::Range { least, most },
+            inner,
+        } => format!("{}, from {least} to {most}", describe(inner)),
         Shape::Bounded {
             bound: Bound::Reader { count, with },
             inner,
@@ -1066,6 +1112,17 @@ fn within(value: &serde_json::Value, bound: Bound, inner: &Shape) -> Result<(), 
             "{} entries past the maximum of {max}",
             object.len()
         )),
+        (Bound::Range { least, most }, Value::Number(number)) => {
+            let value = number
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| number.as_u64().map(i128::from));
+            match value {
+                Some(value) if (least..=most).contains(&value) => Ok(()),
+                Some(value) => Err(format!("{value} outside {least} to {most}")),
+                None => Err(format!("{number} is not an integer")),
+            }
+        }
         (Bound::Keys { entries, .. }, Value::Object(object)) if object.len() > entries => Err(
             format!("{} entries past the maximum of {entries}", object.len()),
         ),

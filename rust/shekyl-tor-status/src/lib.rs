@@ -928,6 +928,10 @@ pub struct Bootstrap {
     pub window: u64,
 }
 
+/// The most a bootstrap percent reads: Tor's `PROGRESS=` is a percent,
+/// and a reading past it is malformed and refused where it is parsed.
+pub const PROGRESS_MAX: u8 = 100;
+
 /// The managed Tor (§23).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManagedTor {
