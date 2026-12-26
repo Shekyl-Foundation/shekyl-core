@@ -28,9 +28,10 @@ use shekyl_rpc_types::operator::Command;
 use shekyl_types::{BlockHash, ChainCount};
 
 mod reply_bound;
+pub mod reply_width;
 pub mod tx_fee;
 
-pub use reply_bound::ReplyBound;
+pub use reply_bound::{ReplyBound, REPLY_ENVELOPE_MAX};
 
 /// What the operator is told when a call exceeds the bound it was opened under.
 ///
@@ -555,6 +556,17 @@ async fn exchange<M: RpcMethod, R: Rpc>(
     }
 }
 
+/// The bound `M`'s reply states ([`ReplyBound::of`]), or the error that it
+/// states none.
+fn fixed_bound<M: RpcMethod>() -> Result<ReplyBound, RpcError> {
+    ReplyBound::of::<M>().ok_or_else(|| {
+        RpcError::InternalError(format!(
+            "{} is not a read whose reply states a fixed bound",
+            M::NAME
+        ))
+    })
+}
+
 /// An RPC connection to a Shekyl daemon.
 ///
 /// Abstract over the transport, so a caller chooses its HTTP library, a
@@ -637,6 +649,44 @@ pub trait Rpc: Sync + Clone {
         }
     }
 
+    /// [`Self::call_bounded`] under the bound `M`'s reply states
+    /// ([`ReplyBound::of`]): a read the wallet makes whose reply is fixed in
+    /// size, whatever it asks.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call_bounded`], and [`RpcError::InternalError`] for a
+    /// method whose reply states no bound: a read this build does not make
+    /// with a fixed bound.
+    fn call_fixed<M: RpcMethod>(
+        &self,
+        request: M::Request,
+    ) -> impl Send + Future<Output = Result<M::Reply, RpcError>>
+    where
+        M::Request: Send,
+    {
+        async move { self.call_bounded::<M>(request, fixed_bound::<M>()?).await }
+    }
+
+    /// [`Self::call_or_refusal_bounded`] under the bound `M`'s reply states
+    /// ([`ReplyBound::of`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call_fixed`].
+    fn call_or_refusal_fixed<M: RpcMethod>(
+        &self,
+        request: M::Request,
+    ) -> impl Send + Future<Output = Result<Result<M::Reply, Refusal>, RpcError>>
+    where
+        M::Request: Send,
+    {
+        async move {
+            self.call_or_refusal_bounded::<M>(request, fixed_bound::<M>()?)
+                .await
+        }
+    }
+
     /// Call method `M`. A refusal is [`RpcError::Refused`].
     fn call<M: RpcMethod>(
         &self,
@@ -685,7 +735,7 @@ pub trait Rpc: Sync + Clone {
     fn get_height(&self) -> impl Send + Future<Output = Result<ChainCount, RpcError>> {
         async move {
             let tip = self
-                .call::<wire::ChainHeight>(shekyl_rpc_types::kinds::NoParams)
+                .call_fixed::<wire::ChainHeight>(shekyl_rpc_types::kinds::NoParams)
                 .await?;
             let count = tip.height.0.checked_add(1).ok_or_else(|| {
                 RpcError::InvalidNode("chain_height reports the last possible height".to_string())
@@ -703,7 +753,7 @@ pub trait Rpc: Sync + Clone {
             let height = u64::try_from(number)
                 .map_err(|_| RpcError::InternalError("a height wider than u64".to_string()))?;
             let header = self
-                .call::<wire::BlockHeaderShow>(wire::block::HeaderSelect(
+                .call_fixed::<wire::BlockHeaderShow>(wire::block::HeaderSelect(
                     wire::block::BlockSelect {
                         select: wire::shared::Selector::Height(Height(height)),
                         pow: false,
@@ -737,7 +787,7 @@ pub trait Rpc: Sync + Clone {
         let body = wire::tx::TxBody {
             body: Bytes(tx_blob.to_vec()),
         };
-        async move { self.call::<wire::TxSubmit>(body).await }
+        async move { self.call_fixed::<wire::TxSubmit>(body).await }
     }
 
     /// Generate `block_count` blocks (an armed lever). The daemon pays its

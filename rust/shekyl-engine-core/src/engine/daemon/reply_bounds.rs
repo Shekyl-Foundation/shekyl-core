@@ -69,13 +69,21 @@ const fn base64_len(n: usize) -> usize {
 /// test holds the largest such entry to it.
 const TX_ENTRY_FIELDS: usize = 2 * 1024;
 
-/// Room for the JSON-RPC envelope around a reply's `result`.
-const ENVELOPE: usize = 1024;
+/// A reply whose result takes at most `result` bytes, its envelope and
+/// the daemon's largest refusal included ([`ReplyBound::answer`]); `what`
+/// names the read when that does not fit this platform.
+fn answer(result: Option<usize>, what: impl FnOnce() -> String) -> Result<ReplyBound, RpcError> {
+    result.and_then(ReplyBound::answer).ok_or_else(|| {
+        RpcError::InternalError(format!("{} is past what this platform can read", what()))
+    })
+}
 
 /// The longest honest `tx_list` reply for `count` ids, pruned or whole.
-fn tx_list_reply(count: usize) -> ReplyBound {
+fn tx_list_reply(count: usize) -> Result<ReplyBound, RpcError> {
     let entry = base64_len(MAX_TX_SIZE) + TX_ENTRY_FIELDS;
-    ReplyBound::bytes(ENVELOPE + count * entry)
+    answer(count.checked_mul(entry), || {
+        format!("a tx_list of {count} ids")
+    })
 }
 
 /// The ids of one `tx_list`, at most [`TXS_PER_REQUEST`] of them: the only
@@ -108,7 +116,7 @@ impl TxListBatch {
     ///
     /// As [`Rpc::call`], and a reply past the bound.
     pub(crate) async fn list<R: Rpc>(self, rpc: &R) -> Result<wire::tx::TxList, RpcError> {
-        let bound = tx_list_reply(self.0.id.len());
+        let bound = tx_list_reply(self.0.id.len())?;
         rpc.call_bounded::<wire::TxList>(self.0, bound).await
     }
 }
@@ -119,8 +127,10 @@ const SPENT_ENTRY: usize = 16;
 
 /// The longest honest `chain_spent` reply for `count` key images: one
 /// keyword each.
-fn chain_spent_reply(count: usize) -> ReplyBound {
-    ReplyBound::bytes(ENVELOPE + count * SPENT_ENTRY)
+fn chain_spent_reply(count: usize) -> Result<ReplyBound, RpcError> {
+    answer(count.checked_mul(SPENT_ENTRY), || {
+        format!("a chain_spent of {count} key images")
+    })
 }
 
 /// Where each of `key_images` is spent, read under the reply their count
@@ -134,7 +144,7 @@ pub(crate) async fn chain_spent<R: Rpc>(
     rpc: &R,
     key_images: Vec<HashHex>,
 ) -> Result<Vec<wire::chain::Spent>, RpcError> {
-    let bound = chain_spent_reply(key_images.len());
+    let bound = chain_spent_reply(key_images.len())?;
     rpc.call_bounded::<wire::ChainSpent>(
         SpentQuery {
             key_image: key_images,
@@ -142,28 +152,25 @@ pub(crate) async fn chain_spent<R: Rpc>(
         bound,
     )
     .await
+    .map(shekyl_rpc_types::kinds::Each::into_vec)
 }
 
 /// The longest honest `shard_show` reply for a shard whose frame is at
 /// most `frame_ceiling` bytes, which the caller knows from its own scan of
-/// the shard's members: the frame in base64, and the envelope, which also
-/// holds a refusal.
+/// the shard's members: the frame in base64, or the largest refusal, in
+/// the envelope.
 ///
 /// # Errors
 ///
 /// [`RpcError::InternalError`] for a ceiling past what this platform can
 /// address.
 pub(crate) fn shard_show_reply(frame_ceiling: u64) -> Result<ReplyBound, RpcError> {
-    usize::try_from(frame_ceiling)
-        .ok()
-        .and_then(|ceiling| ceiling.div_ceil(3).checked_mul(4))
-        .and_then(|frame| frame.checked_add(ENVELOPE))
-        .map(ReplyBound::bytes)
-        .ok_or_else(|| {
-            RpcError::InternalError(format!(
-                "a shard frame of {frame_ceiling} bytes is past what this platform can read"
-            ))
-        })
+    answer(
+        usize::try_from(frame_ceiling)
+            .ok()
+            .and_then(|ceiling| ceiling.div_ceil(3).checked_mul(4)),
+        || format!("a shard frame of {frame_ceiling} bytes"),
+    )
 }
 
 /// The most bytes an honest block's own bytes take: its header, its
@@ -187,21 +194,26 @@ const BLOCK_TX_FIELDS: usize = 512;
 /// archival length. A test holds the largest to it.
 const BLOCK_FIELDS: usize = 512;
 
-/// The longest honest `block_show` reply that leaves out the section
+/// The longest honest `block_show` result that leaves out the section
 /// (IG-Q136), whole or pruned: the header, the block's own bytes, and at
 /// most [`MAX_BLOCK_TXS`] transactions whose bytes together are at most a
 /// maximum block's, each with its fields (Rick, 2026-12-26).
-const BLOCK_SHOW_REPLY: usize = ENVELOPE
-    + BLOCK_HEADER_FIELDS
+const BLOCK_SHOW_RESULT: usize = BLOCK_HEADER_FIELDS
     + BLOCK_FIELDS
     + base64_len(MAX_BLOCK_BLOB)
     + base64_len(MAX_BLOCK_BYTES)
     + MAX_BLOCK_TXS * BLOCK_TX_FIELDS;
 
-/// The figure at the provisional maximum block weight: 6,838,488 bytes,
+/// The figure at the provisional maximum block weight: 6,837,464 bytes,
 /// a maximum block's transactions and its own bytes in base64, and each
 /// transaction's fields.
-const _: () = assert!(BLOCK_SHOW_REPLY == 6_838_488);
+const _: () = assert!(BLOCK_SHOW_RESULT == 6_837_464);
+
+/// A `block_show` reply's bound: [`BLOCK_SHOW_RESULT`] in its envelope.
+const BLOCK_SHOW_REPLY: ReplyBound = match ReplyBound::answer(BLOCK_SHOW_RESULT) {
+    Some(bound) => bound,
+    None => panic!("a block's reply fits usize"),
+};
 
 /// The block at `height`, without its section, read under
 /// [`BLOCK_SHOW_REPLY`]: its bytes, and each of its other transactions
@@ -224,7 +236,7 @@ pub(crate) async fn block_show<R: Rpc>(
             prune: Some(prune),
             section: Some(false),
         }),
-        ReplyBound::bytes(BLOCK_SHOW_REPLY),
+        BLOCK_SHOW_REPLY,
     )
     .await
 }
@@ -281,16 +293,13 @@ pub(crate) fn coverage_shards(
 /// The longest honest `shard_coverage` reply naming at most `shards`
 /// shards, final or not.
 fn shard_coverage_reply(shards: u64) -> Result<ReplyBound, RpcError> {
-    usize::try_from(shards)
-        .ok()
-        .and_then(|shards| shards.checked_mul(COVERAGE_ENTRY))
-        .and_then(|entries| entries.checked_add(ENVELOPE + COVERAGE_FIELDS))
-        .map(ReplyBound::bytes)
-        .ok_or_else(|| {
-            RpcError::InternalError(format!(
-                "a coverage of {shards} shards is past what this platform can read"
-            ))
-        })
+    answer(
+        usize::try_from(shards)
+            .ok()
+            .and_then(|shards| shards.checked_mul(COVERAGE_ENTRY))
+            .and_then(|entries| entries.checked_add(COVERAGE_FIELDS)),
+        || format!("a coverage of {shards} shards"),
+    )
 }
 
 /// Every closed shard and how it is held, read under the reply `shards`

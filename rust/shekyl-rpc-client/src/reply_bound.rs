@@ -14,7 +14,17 @@
 //! fails as [`RpcError::ReplyPastBound`] ([`ReplyBound::exceeded`]), whose
 //! remedy is a malformed reply's.
 
+use shekyl_rpc_types::errors::ERROR_OBJECT_JSON_MAX;
+use shekyl_rpc_types::method::RpcMethod;
+use shekyl_rpc_types::schema::{Schema, WALLET_READS};
+
 use crate::RpcError;
+
+/// The most bytes a reply's envelope adds around its result or its error:
+/// `{"jsonrpc":"2.0","id":…,"result":…}`, the id this client wrote (a
+/// number, or a string of a few characters) at most a `u64`'s 20 bytes.
+/// `"error"` is as long as `"result"`.
+pub const REPLY_ENVELOPE_MAX: usize = r#"{"jsonrpc":"2.0","id":,"result":}"#.len() + 20;
 
 /// The most bytes a call's reply body may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +35,41 @@ impl ReplyBound {
     #[must_use]
     pub const fn bytes(bytes: usize) -> Self {
         Self(bytes)
+    }
+
+    /// A reply whose result takes at most `result` bytes: its envelope,
+    /// and the larger of the result and the largest error object the
+    /// daemon writes (`ERROR_OBJECT_JSON_MAX`), as one reply carries one or
+    /// the other. `None` when that does not fit `usize`.
+    #[must_use]
+    pub const fn answer(result: usize) -> Option<Self> {
+        let body = if result > ERROR_OBJECT_JSON_MAX {
+            result
+        } else {
+            ERROR_OBJECT_JSON_MAX
+        };
+        match body.checked_add(REPLY_ENVELOPE_MAX) {
+            Some(bytes) => Some(Self(bytes)),
+            None => None,
+        }
+    }
+
+    /// The bound of `M`'s reply as the wallet reads it: its result at its
+    /// largest, from the reply's shape with the switches the wallet turns on
+    /// for `M` (`WALLET_READS`), answered as [`Self::answer`].
+    ///
+    /// `None` when the wallet does not read `M`, or when its reply holds a
+    /// leaf whose shape states no maximum, or a list as long as something
+    /// the request asks: such a read's bound is built from the request.
+    #[must_use]
+    pub fn of<M: RpcMethod>() -> Option<Self> {
+        let read = WALLET_READS.iter().find(|read| read.method == M::NAME)?;
+        let result = crate::reply_width::largest_json(
+            &<M::Reply as Schema>::shape(),
+            read.switches,
+            &|_| None,
+        )?;
+        Self::answer(result)
     }
 
     /// The bound in bytes.

@@ -79,7 +79,7 @@ async fn the_largest_honest_reply_is_read() {
         .collect();
     let body = reply_body(&reply);
     assert!(
-        body.len() <= tx_list_reply(TXS_PER_REQUEST).get(),
+        body.len() <= tx_list_reply(TXS_PER_REQUEST).expect("four ids").get(),
         "the largest honest reply is {} bytes, past the bound",
         body.len()
     );
@@ -101,7 +101,7 @@ async fn the_largest_honest_reply_is_read() {
 /// body instead. Red edit: `TxListBatch::list` asks with `call`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_past_the_bound_is_refused_before_the_rest_is_read() {
-    let bound = tx_list_reply(1).get();
+    let bound = tx_list_reply(1).expect("one id").get();
     let mut raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
         Content-Length: 1000000000\r\nConnection: close\r\n\r\n"
         .to_vec();
@@ -145,14 +145,19 @@ async fn a_chain_spent_reply_is_read_under_its_count_s_bound() {
     use shekyl_rpc_types::wire::chain::{Spent, MAX_SPENT_KEY_IMAGES};
     let key_images = || vec![HashHex::from_bytes([1; 32]); MAX_SPENT_KEY_IMAGES];
     let body = reply_body(&vec![Spent::Unspent; MAX_SPENT_KEY_IMAGES]);
-    assert!(body.len() <= chain_spent_reply(MAX_SPENT_KEY_IMAGES).get());
+    assert!(
+        body.len()
+            <= chain_spent_reply(MAX_SPENT_KEY_IMAGES)
+                .expect("a page")
+                .get()
+    );
     let (_node, client) = node_answering(fake_owner::ok_json(&body));
     let read = chain_spent(&client, key_images())
         .await
         .expect("the reply is read");
     assert_eq!(read.len(), MAX_SPENT_KEY_IMAGES);
 
-    let (_node, client) = node_answering(past(chain_spent_reply(1)));
+    let (_node, client) = node_answering(past(chain_spent_reply(1).expect("one key image")));
     let refused = chain_spent(&client, ids(1))
         .await
         .expect_err("past its bound");
@@ -426,9 +431,10 @@ async fn a_block_show_reply_is_read_under_the_block_s_bound() {
     let tx = (0..MAX_BLOCK_TXS).map(|_| largest_block_tx(each)).collect();
     let body = reply_body(&largest_block(MAX_BLOCK_BLOB, tx));
     assert!(
-        body.len() <= BLOCK_SHOW_REPLY,
-        "the largest honest reply is {} bytes, past {BLOCK_SHOW_REPLY}",
-        body.len()
+        body.len() <= BLOCK_SHOW_REPLY.get(),
+        "the largest honest reply is {} bytes, past {}",
+        body.len(),
+        BLOCK_SHOW_REPLY.get()
     );
     let (_node, client) = node_answering(fake_owner::ok_json(&body));
     let shown = block_show(&client, 7, true)
@@ -436,7 +442,7 @@ async fn a_block_show_reply_is_read_under_the_block_s_bound() {
         .expect("the reply is read");
     assert_eq!(shown.tx.len(), MAX_BLOCK_TXS);
 
-    let (_node, client) = node_answering(past(ReplyBound::bytes(BLOCK_SHOW_REPLY)));
+    let (_node, client) = node_answering(past(BLOCK_SHOW_REPLY));
     let refused = block_show(&client, 7, true)
         .await
         .expect_err("past its bound");
