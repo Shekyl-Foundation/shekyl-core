@@ -393,8 +393,10 @@ pub enum Withdrawal {
     Withdrawn(EndedPlan),
     /// The post is already signed: a signed post refuses withdrawal.
     AlreadySigned,
-    /// The stake is not funded yet, so there is nothing to withdraw: it is
-    /// cancelled instead ([`PendingPostBlock::end_unfunded`](super::PendingPostBlock::end_unfunded)).
+    /// The stake is not funded yet, so there is nothing to withdraw: the
+    /// withdrawal is refused and nothing changes. A stake not yet funded is
+    /// ended by `stake cancel`
+    /// ([`PendingPostBlock::end_unfunded`](super::PendingPostBlock::end_unfunded)).
     NotFunded,
     /// The persona has no plan.
     NoPlan,
