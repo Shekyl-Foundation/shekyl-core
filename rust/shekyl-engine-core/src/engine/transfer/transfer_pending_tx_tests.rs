@@ -235,7 +235,7 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
         output_index,
         global_index,
         key,
-        commitment,
+        &commitment,
     );
     RecoveredWalletOutput::new_for_test(base, amount)
 }

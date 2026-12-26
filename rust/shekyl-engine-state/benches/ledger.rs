@@ -56,7 +56,10 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(seed),
         block_height: shekyl_types::BlockHeight::from_raw(height),
         key,
-        commitment: Commitment::new(Scalar::ONE, 1_000 + seed),
+        commitment: shekyl_engine_state::OutputCommitment::of(&Commitment::new(
+            Scalar::ONE,
+            1_000 + seed,
+        )),
         payment_id: None,
         spent: false,
         spent_height: None,

@@ -200,7 +200,12 @@ use crate::{
 /// `35` (2026-12-25): a ledger row keeps no key offset
 /// (`LEDGER_BLOCK_VERSION` 18). A version-34 wallet file is refused and
 /// restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 35;
+///
+/// `36` (2026-12-26): a ledger row keeps its output's commitment point and
+/// amount, not the mask (`LEDGER_BLOCK_VERSION` 19). A version-35 wallet
+/// file is refused and restored from its seed; pre-genesis does not
+/// migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 36;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -1206,7 +1211,10 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
             block_height: shekyl_types::BlockHeight::from_raw(block_height),
             key: ED25519_BASEPOINT_POINT,
-            commitment: shekyl_curve_primitives::Commitment::new(Scalar::ONE, 1_000),
+            commitment: crate::OutputCommitment::of(&shekyl_curve_primitives::Commitment::new(
+                Scalar::ONE,
+                1_000,
+            )),
             payment_id: None,
             spent: false,
             spent_height: None,

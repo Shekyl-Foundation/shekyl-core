@@ -21,7 +21,7 @@ fn row(gindex: u64, eligible: u64) -> TransferDetails {
         global_output_index: GlobalOutputIndex::from_raw(gindex),
         block_height: BlockHeight::from_raw(eligible.saturating_sub(10)),
         key: ED25519_BASEPOINT_POINT,
-        commitment: Commitment::new(Scalar::ZERO, 1_000),
+        commitment: crate::OutputCommitment::of(&Commitment::new(Scalar::ZERO, 1_000)),
         payment_id: None,
         spent: false,
         spent_height: None,

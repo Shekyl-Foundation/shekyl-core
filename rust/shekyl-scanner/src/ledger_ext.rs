@@ -66,7 +66,7 @@ impl TransferDetailsExt for TransferDetails {
             ),
             block_height,
             key: output.key(),
-            commitment: output.commitment().clone(),
+            commitment: *output.commitment(),
             payment_id: output.payment_id(),
             spent: false,
             spent_height: None,
@@ -304,7 +304,7 @@ mod x5_eligible_height_tests {
             0,
             1,
             key,
-            Commitment::new(Scalar::ONE, 1_000),
+            &Commitment::new(Scalar::ONE, 1_000),
         )
     }
 

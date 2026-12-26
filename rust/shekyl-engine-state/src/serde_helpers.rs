@@ -11,13 +11,8 @@
 //! etc.), and encode them through these helpers. This makes the postcard-encoded ledger
 //! section byte-stable regardless of future upstream serde choices.
 
-use curve25519_dalek::{
-    edwards::{CompressedEdwardsY, EdwardsPoint},
-    Scalar,
-};
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-use shekyl_curve_primitives::Commitment;
 
 // ── EdwardsPoint (compressed Y, 32 bytes, canonical) ──
 
@@ -42,36 +37,6 @@ pub mod edwards_point_bytes {
         CompressedEdwardsY(buf)
             .decompress()
             .ok_or_else(|| serde::de::Error::custom("point is not on the curve"))
-    }
-}
-
-// ── Commitment (32-byte scalar + u64 LE, matches Commitment::write/read) ──
-
-pub mod commitment_bytes {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(c: &Commitment, s: S) -> Result<S::Ok, S::Error> {
-        let mut buf = [0u8; 40];
-        buf[..32].copy_from_slice(&c.mask.to_bytes());
-        buf[32..].copy_from_slice(&c.amount.to_le_bytes());
-        serde_bytes::Bytes::new(&buf).serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Commitment, D::Error> {
-        let bytes = <serde_bytes::ByteBuf as Deserialize>::deserialize(d)?;
-        if bytes.len() != 40 {
-            return Err(serde::de::Error::invalid_length(
-                bytes.len(),
-                &"40-byte commitment (scalar || u64)",
-            ));
-        }
-        let mut mask_buf = [0u8; 32];
-        mask_buf.copy_from_slice(&bytes[..32]);
-        let mask = Option::<Scalar>::from(Scalar::from_canonical_bytes(mask_buf))
-            .ok_or_else(|| serde::de::Error::custom("commitment mask is not canonical"))?;
-        let mut amt = [0u8; 8];
-        amt.copy_from_slice(&bytes[32..]);
-        Ok(Commitment::new(mask, u64::from_le_bytes(amt)))
     }
 }
 
@@ -128,22 +93,6 @@ mod tests {
         };
         let s = serde_json::to_string(&w).unwrap();
         let back: PointWrapper = serde_json::from_str(&s).unwrap();
-        assert_eq!(w, back);
-    }
-
-    #[derive(Serialize, Deserialize, PartialEq, Debug)]
-    struct CommitmentWrapper {
-        #[serde(with = "commitment_bytes")]
-        c: Commitment,
-    }
-
-    #[test]
-    fn commitment_roundtrips_via_json() {
-        let w = CommitmentWrapper {
-            c: Commitment::new(Scalar::ONE, 12345),
-        };
-        let s = serde_json::to_string(&w).unwrap();
-        let back: CommitmentWrapper = serde_json::from_str(&s).unwrap();
         assert_eq!(w, back);
     }
 

@@ -80,10 +80,10 @@ pub(crate) mod ledger_ops {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                commitment: Commitment {
+                commitment: shekyl_engine_state::OutputCommitment::of(&Commitment {
                     mask: Scalar::ONE,
                     amount,
-                },
+                }),
             },
             metadata: Metadata {
                 additional_timelock: Timelock::None,
@@ -484,10 +484,10 @@ mod ledger_proptest {
             },
             data: OutputData {
                 key: unique_point(global_index),
-                commitment: Commitment {
+                commitment: shekyl_engine_state::OutputCommitment::of(&Commitment {
                     mask: Scalar::ONE,
                     amount,
-                },
+                }),
             },
             metadata: Metadata {
                 additional_timelock: Timelock::None,
@@ -680,10 +680,10 @@ mod sync_bookkeeping {
                 },
                 data: OutputData {
                     key: unique_point(global_index),
-                    commitment: Commitment {
+                    commitment: shekyl_engine_state::OutputCommitment::of(&Commitment {
                         mask: Scalar::ONE,
                         amount,
-                    },
+                    }),
                 },
                 metadata: Metadata {
                     additional_timelock: Timelock::None,

@@ -479,8 +479,7 @@ pub enum ScanOutcome {
 }
 
 // Manual `Debug` impl: [`Timelocked`] wraps
-// [`RecoveredWalletOutput`], which carries the commitment mask and
-// the label plaintext and intentionally does NOT derive `Debug`.
+// [`RecoveredWalletOutput`], which carries the label plaintext and intentionally does NOT derive `Debug`.
 // `ScanOutcome` is observability-relevant (matched in tests and
 // in producer-side coherence checks), so we surface the variant
 // discriminant + the recovered-output count without surfacing
@@ -628,11 +627,13 @@ impl Receive for SoloReceive {
         let leaf = LeafPublication::of(&derived_entry, extra.pqc_leaf_entry(o));
 
         let amount = recovered.amount;
-        let commitment = Commitment::new(
+        // The point and the amount; the mask is not kept: a spend derives
+        // it again from the output's secrets in the key owner.
+        let commitment = shekyl_engine_state::OutputCommitment::of(&Commitment::new(
             curve25519_dalek::Scalar::from_canonical_bytes(recovered.z)
                 .expect("z from wide_reduce is always canonical"),
             amount,
-        );
+        ));
 
         // --- Key image: KI = x * Hp(O) where x = ho + b ---
         // `Hp` is the *biased* hash-to-point — the canonical FCMP++ key-image

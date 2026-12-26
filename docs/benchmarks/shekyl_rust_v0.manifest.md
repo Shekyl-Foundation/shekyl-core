@@ -375,7 +375,7 @@ regression in one half be attributed correctly.
 - For each `i ∈ [0, K)`:
   - `WalletOutput::new_for_test(tx_hash, i, global_index = 1_000+i,
     key = unique_point(1_000+i),
-    commitment = Commitment::new(ONE, 1_000+i), subaddress = None)`.
+    commitment = &Commitment::new(ONE, 1_000+i), subaddress = None)`.
   - `RecoveredWalletOutput::new_for_test(wo, eligible_height =
     1_000+i)`.
 - `unique_point(seed)` is `seed · G` (Ed25519 basepoint) with `seed`

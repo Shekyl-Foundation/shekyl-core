@@ -698,7 +698,7 @@ mod tests {
             1,
             9,
             ED25519_BASEPOINT_POINT,
-            Commitment::new(Scalar::ONE, 1_000),
+            &Commitment::new(Scalar::ONE, 1_000),
         );
         // The copy the ledger owner hands a reader, as `get_transfers` sees it.
         let mut td =

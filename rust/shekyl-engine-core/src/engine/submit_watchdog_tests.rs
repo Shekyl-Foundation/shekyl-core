@@ -29,7 +29,9 @@ fn transfer_at(seed: u8) -> TransferDetails {
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(seed)),
         block_height: shekyl_types::BlockHeight::from_raw(100),
         key: ED25519_BASEPOINT_POINT,
-        commitment: shekyl_curve_primitives::Commitment::new(Scalar::ONE, 1_000),
+        commitment: shekyl_engine_state::OutputCommitment::of(
+            &shekyl_curve_primitives::Commitment::new(Scalar::ONE, 1_000),
+        ),
         payment_id: None,
         spent: false,
         spent_height: None,

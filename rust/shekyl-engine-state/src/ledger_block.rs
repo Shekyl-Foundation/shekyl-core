@@ -118,10 +118,15 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 ///   same tip, and in a list of their own, so that nothing that walks
 ///   [`LedgerBlock::transfers`] can select one. A version-16 block is
 ///   refused; pre-genesis does not migrate it, and a rescan rebuilds it.
-/// - Version `18` (this version) removes `TransferDetails::key_offset`: no
+/// - Version `18` removes `TransferDetails::key_offset`: no
 ///   reader ever had one, and the scan that found an output keeps it in the
 ///   key owner with the output's other derived secrets (`OWNERSHIP_ROUND.md`
 ///   `OW-R5` package 3). A version-17 block is refused; pre-genesis does not
+///   migrate it, and a rescan rebuilds it.
+/// - Version `19` (this version) keeps an output's commitment as its point
+///   and amount ([`crate::OutputCommitment`]) where it kept the opening, so
+///   no row holds the mask: a spend derives it in the key owner from the
+///   output's secrets. A version-18 block is refused; pre-genesis does not
 ///   migrate it, and a rescan rebuilds it.
 ///
 /// Any field addition / removal / renaming inside the block, or any
@@ -130,7 +135,7 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 /// the `.cursor/rules/15-deletion-and-debt.mdc` "no in-Shekyl
 /// migration code" rule (Shekyl is pre-genesis; `rm -rf ~/.shekyl` is
 /// the migration path).
-pub const LEDGER_BLOCK_VERSION: u32 = 18;
+pub const LEDGER_BLOCK_VERSION: u32 = 19;
 
 /// The most recently scanned block — "where the wallet is" on the
 /// chain. A wallet that has scanned nothing has no tip
@@ -639,7 +644,10 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(1_000 + u64::from(seed)),
             block_height: shekyl_types::BlockHeight::from_raw(100),
             key: ED25519_BASEPOINT_POINT,
-            commitment: Commitment::new(Scalar::ONE, 1_000_000 + u64::from(seed)),
+            commitment: crate::OutputCommitment::of(&Commitment::new(
+                Scalar::ONE,
+                1_000_000 + u64::from(seed),
+            )),
             payment_id: Some(PaymentId([seed; 8])),
             spent: false,
             spent_height: None,

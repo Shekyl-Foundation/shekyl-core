@@ -13,7 +13,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use curve25519_dalek::edwards::EdwardsPoint;
 
 use shekyl_curve_io::*;
-use shekyl_curve_primitives::Commitment;
+use shekyl_engine_state::OutputCommitment;
 use shekyl_types::{Timelock, TxHash};
 
 use crate::extra::{PaymentId, MAX_ARBITRARY_DATA_SIZE, MAX_EXTRA_SIZE_BY_RELAY_RULE};
@@ -72,10 +72,20 @@ impl RelativeId {
     }
 }
 
+/// An [`OutputCommitment`] as [`OutputData::write`] writes it: the point,
+/// then the amount, little-endian.
+fn read_commitment<R: Read>(r: &mut R) -> io::Result<OutputCommitment> {
+    let mut point = [0u8; 32];
+    r.read_exact(&mut point)?;
+    let amount = read_u64(r)?;
+    Ok(OutputCommitment::from_parts(point, amount))
+}
+
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub(crate) struct OutputData {
     pub(crate) key: EdwardsPoint,
-    pub(crate) commitment: Commitment,
+    /// The commitment's point and amount: the scan keeps no mask.
+    pub(crate) commitment: OutputCommitment,
 }
 
 impl core::fmt::Debug for OutputData {
@@ -90,13 +100,14 @@ impl core::fmt::Debug for OutputData {
 impl OutputData {
     pub(crate) fn write<W: Write>(&self, w: &mut W) -> io::Result<()> {
         w.write_all(&self.key.compress().to_bytes())?;
-        self.commitment.write(w)
+        w.write_all(&self.commitment.point())?;
+        w.write_all(&self.commitment.amount().to_raw().to_le_bytes())
     }
 
     pub(crate) fn read<R: Read>(r: &mut R) -> io::Result<OutputData> {
         Ok(OutputData {
             key: read_point(r)?,
-            commitment: Commitment::read(r)?,
+            commitment: read_commitment(r)?,
         })
     }
 }
@@ -234,8 +245,8 @@ impl WalletOutput {
         self.data.key
     }
 
-    /// The Pedersen commitment for this output.
-    pub fn commitment(&self) -> &Commitment {
+    /// The output's commitment: its point and amount, without the mask.
+    pub fn commitment(&self) -> &OutputCommitment {
         &self.data.commitment
     }
 
@@ -261,7 +272,7 @@ impl WalletOutput {
         index_in_transaction: u64,
         index_on_blockchain: u64,
         key: curve25519_dalek::edwards::EdwardsPoint,
-        commitment: shekyl_curve_primitives::Commitment,
+        commitment: &shekyl_curve_primitives::Commitment,
     ) -> Self {
         WalletOutput {
             absolute_id: AbsoluteId {
@@ -271,7 +282,10 @@ impl WalletOutput {
             relative_id: RelativeId {
                 index_on_blockchain,
             },
-            data: OutputData { key, commitment },
+            data: OutputData {
+                key,
+                commitment: OutputCommitment::of(commitment),
+            },
             metadata: Metadata {
                 additional_timelock: Timelock::None,
                 payment_id: None,

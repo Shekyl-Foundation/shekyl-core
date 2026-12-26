@@ -258,9 +258,8 @@ fn row(tag: u8, amount: u64, eligible: u64) -> shekyl_engine_state::TransferDeta
         global_output_index: shekyl_types::GlobalOutputIndex::from_raw(u64::from(tag)),
         block_height: shekyl_types::BlockHeight::from_raw(eligible.saturating_sub(10)),
         key: curve25519_dalek::constants::ED25519_BASEPOINT_POINT,
-        commitment: shekyl_curve_primitives::Commitment::new(
-            curve25519_dalek::Scalar::ZERO,
-            amount,
+        commitment: shekyl_engine_state::OutputCommitment::of(
+            &shekyl_curve_primitives::Commitment::new(curve25519_dalek::Scalar::ZERO, amount),
         ),
         payment_id: None,
         spent: false,

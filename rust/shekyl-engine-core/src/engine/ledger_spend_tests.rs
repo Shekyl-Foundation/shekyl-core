@@ -43,7 +43,9 @@ fn output(seed: u8) -> TransferDetails {
         global_output_index: GlobalOutputIndex::from_raw(u64::from(seed)),
         block_height: BlockHeight::from_raw(100),
         key: ED25519_BASEPOINT_POINT * Scalar::from(u64::from(seed) + 1),
-        commitment: shekyl_curve_primitives::Commitment::new(Scalar::from(seed), AMOUNT),
+        commitment: shekyl_engine_state::OutputCommitment::of(
+            &shekyl_curve_primitives::Commitment::new(Scalar::from(seed), AMOUNT),
+        ),
         payment_id: None,
         spent: false,
         spent_height: None,
