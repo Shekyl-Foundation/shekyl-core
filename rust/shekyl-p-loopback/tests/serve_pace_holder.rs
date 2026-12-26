@@ -17,6 +17,10 @@
 //!   --test serve_pace_holder -- --ignored --nocapture
 //! ```
 //!
+//! `SERVE_PACE_DIR` must be a directory no other account can write (on
+//! Windows, one under the running account's profile): the persona's Tor
+//! refuses a root another account can write, and never tightens it.
+//!
 //! What runs is production's serving path end to end:
 //! `PersonaServingHost::start` binds the endpoint on its own serving
 //! runtime and launches the persona's Tor from `SERVE_PACE_TOR`, which is
@@ -48,6 +52,7 @@ use shekyl_p_host::{
     DaemonTipCache, FirstInProcess, OnionIdentity, OnionReading, PersonaLine, PersonaLines,
     PersonaServing, PersonaServingHost, PersonaTor, PinReport, PinSource, Predecessor,
     PriorityFailures, ReportedSet, ServeCounters, ServeSetPinner, StoreFacts, StoreIdentity,
+    TorPosture,
 };
 use shekyl_p_loopback::{full_shard_body, FULL_SHARD_ID};
 use shekyl_p_serve::{HeldShardSource, TestReceiptKeySigner};
@@ -279,17 +284,29 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf) {
     // whose Tor never came up still returns from `start`, so "ready" waits
     // for the instance's own confirmation that directories hold the
     // descriptor.
+    // An instance that ended (a refused root, a binary that fails the pin)
+    // ends the run at once, naming why, rather than at the wait's end.
     let readings = host.onion_readings();
+    let posture = host.posture();
     let waited = tokio::time::Instant::now();
+    let mut last_said = None;
     loop {
         let reading = readings.read();
+        let now = posture.borrow().clone();
+        if last_said.as_ref() != Some(&(reading, now.clone())) {
+            say(&format!("waiting: reading {reading:?}, posture {now:?}"));
+            last_said = Some((reading, now.clone()));
+        }
         if reading == OnionReading::Confirmed {
             break;
         }
         assert!(
+            !matches!(now, TorPosture::Ended { .. } | TorPosture::Stopped),
+            "the persona's Tor is down before the onion was confirmed: {now:?}"
+        );
+        assert!(
             waited.elapsed() < PUBLISH_WAIT,
-            "the onion was not confirmed in {PUBLISH_WAIT:?}: last reading {reading:?}, posture {:?}",
-            *host.posture().borrow()
+            "the onion was not confirmed in {PUBLISH_WAIT:?}: last reading {reading:?}, posture {now:?}"
         );
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
