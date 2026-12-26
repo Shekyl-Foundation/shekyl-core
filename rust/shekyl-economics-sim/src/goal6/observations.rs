@@ -4,13 +4,71 @@
 // BSD-3-Clause
 
 //! Summarize each selected draw while its portfolios are in memory.
-//! Keep the archive attack instruments on their existing inputs.
+//! A3 reads the exact histogram here. A4 retains its historical inputs.
+mod stranding;
 use super::*;
 use crate::population::{honest_sigma_work_milli, Credit, DQ2H_TAIL};
+use crate::stranding::StrandingOutcome;
 use shekyl_staking_sim::placement::{MarketObservation, Role};
 
 /// Counts by exact value. Do not blend sizes, seeds or ages.
 type Histogram = BTreeMap<u64, u64>;
+
+/// The same population band, flat-25 budget and proxy send as Stage 2,
+/// evaluated on the selected history's years rather than its three picks.
+#[derive(Serialize)]
+pub(super) struct Historical {
+    basis: &'static str,
+    epoch_budget_atomic: u64,
+    ordinary_send_skl: f64,
+    window_epochs: u64,
+    by_archivers: BTreeMap<u64, Control>,
+}
+
+#[derive(Serialize)]
+struct Control {
+    every_epoch: StrandingOutcome,
+    window: StrandingOutcome,
+}
+
+impl Historical {
+    pub(super) fn read(a: &A1YearAgg, params: &SimParams) -> Self {
+        use crate::stage2::{historical_a3_terms, A3_ARCHIVER_BAND};
+        use crate::stranding::{measure, rational_claim_cadence_epochs, Scoring};
+        let (budget, cost) = historical_a3_terms(a, params);
+        let window_epochs = rational_claim_cadence_epochs(params);
+        let by_archivers = A3_ARCHIVER_BAND
+            .into_iter()
+            .map(|n| {
+                let run = |epochs| {
+                    measure(
+                        budget,
+                        a.n,
+                        n,
+                        cost,
+                        epochs,
+                        (Scoring::PostD1, Credit::Linear),
+                        params,
+                    )
+                };
+                (
+                    n,
+                    Control {
+                        every_epoch: run(1),
+                        window: run(window_epochs),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            basis: "historical_mixed_sizes_mean_replication_age_zero_post_d1_linear_flat_25",
+            epoch_budget_atomic: budget,
+            ordinary_send_skl: cost as f64 / crate::burden::COIN as f64,
+            window_epochs,
+            by_archivers,
+        }
+    }
+}
 
 #[derive(Serialize)]
 pub(super) struct Summary {
@@ -29,10 +87,15 @@ pub(super) struct Summary {
     rounding_loss_milli: u64,
     rounding_bound_milli: u64,
     historical_age_zero_milli: u64,
+    a3: stranding::Market,
 }
 
 impl Summary {
-    pub(super) fn read(market: &MarketObservation, params: &SimParams) -> Self {
+    pub(super) fn read(
+        market: &MarketObservation,
+        input: &crate::market_year::MarketYear,
+        params: &SimParams,
+    ) -> Result<Self, String> {
         let mut holder_counts_by_age_epochs = BTreeMap::new();
         for shard in &market.shards {
             let histogram = holder_counts_by_age_epochs
@@ -47,7 +110,9 @@ impl Summary {
             *persona_work_milli.entry(work).or_default() += 1;
         }
         let eligible_shards = market.shards.len() as u64;
-        Self {
+        let a3 = stranding::Market::read(market, input, &persona_work_milli)?;
+        Ok(Self {
+            a3,
             basis: "fresh_yearly_placement_one_size_zero_operating_cost_staggered_wallet_all_market_holders_serve",
             year: market.year,
             role: market.role,
@@ -65,6 +130,6 @@ impl Summary {
             historical_age_zero_milli: honest_sigma_work_milli(
                 eligible_shards, DQ2H_TAIL, market.size as u64, Credit::Linear, params,
             ),
-        }
+        })
     }
 }
