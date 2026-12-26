@@ -31,18 +31,20 @@ use tokio::sync::{oneshot, watch, Notify};
 use crate::board::{Board, Row};
 use crate::dial::{Channel, Dial};
 use crate::endpoint::Endpoint;
+use crate::door::Asks;
 use crate::handle::{Control, Established, SessionHandle};
 use crate::handshake;
-use crate::link::{self, Link};
+use crate::link;
 use crate::nonce::{HandshakeNonceSet, InFlightNonce};
-use crate::owners::{Owners, SessionFacts, SessionsSink};
-use crate::session::{self, Role};
+use crate::owners::{Owners, RelayOwner, SessionFacts, SessionsSink, Sinks, SyncOwner};
+use crate::session::{self, Role, Start};
 use crate::timing::Intervals;
 
 /// Messages a session hands to owners before it reads the next cell
-/// (brief §7.7): one. The owner's [`crate::Taken`] is the permit; a
+/// (brief §7.7): one. The owner's [`crate::Taken`] is the lease; a
 /// second slot would hide the stall from the peer, and the session's
-/// derived memory figure counts on there being one (`WSZ-6`).
+/// derived memory figure counts on there being one (`WSZ-6`). The task
+/// holds at most one lease (`session::Lease`).
 pub const SESSION_QUEUE_DEPTH: usize = 1;
 
 /// One value per connector.
@@ -254,12 +256,13 @@ pub struct AdvertisedTip {
     pub caps: TipCaps,
 }
 
-/// What the composition hands the layer.
-pub struct Parts<C: Clock + Clone> {
+/// What the composition hands the layer. `A` names the keys the two
+/// asking owners register their requests with.
+pub struct Parts<C: Clock + Clone, A: Asks> {
     /// The admission table, shared with the connectors.
     pub sockets: Sockets,
     pub config: SessionConfig,
-    pub owners: Owners,
+    pub owners: Owners<A>,
     /// The connectors, for outbound dials.
     pub connectors: Arc<dyn Dial>,
     /// The daemon's one timing engine.
@@ -400,10 +403,42 @@ fn held_sessions(board: &Board) -> PerConnector<u32> {
     }
 }
 
+/// The two owners that ask, with their keys' types: what a session's task
+/// is run with. The layer's shared state holds it erased ([`Seat`]), so
+/// the layer itself names no key.
+pub(crate) struct Typed<A: Asks> {
+    pub(crate) sync: Arc<dyn SyncOwner<Ask = A::Sync>>,
+    pub(crate) relay: Arc<dyn RelayOwner<Ask = A::Relay>>,
+}
+
+impl<A: Asks> Typed<A> {
+    /// Session `facts` closed with `end`: both owners hear it once.
+    pub(crate) fn closed(&self, facts: &SessionFacts, end: DialEnd) {
+        self.sync.on_closed(facts, end);
+        self.relay.on_closed(facts, end);
+    }
+}
+
+/// What starts a session's task with its owners' key types.
+pub(crate) trait Seat<C: Clock + Clone>: Send + Sync {
+    /// Run `start`'s task on `shared`'s runtime.
+    fn spawn(self: Arc<Self>, shared: Arc<Shared<C>>, start: Start);
+}
+
+impl<C: Clock + Clone + Send + Sync + 'static, A: Asks> Seat<C> for Typed<A> {
+    fn spawn(self: Arc<Self>, shared: Arc<Shared<C>>, start: Start) {
+        let runtime = shared.runtime.clone();
+        runtime.spawn(session::run(shared, self, start));
+    }
+}
+
 pub(crate) struct Shared<C: Clock + Clone> {
     pub(crate) sockets: Sockets,
     pub(crate) config: SessionConfig,
-    pub(crate) owners: Owners,
+    /// The owners that hold no places.
+    pub(crate) sinks: Sinks,
+    /// The owners that do, with their keys' types.
+    seat: Arc<dyn Seat<C>>,
     pub(crate) connectors: Arc<dyn Dial>,
     pub(crate) timing: Handle<C>,
     pub(crate) tip: watch::Receiver<AdvertisedTip>,
@@ -439,9 +474,18 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
     /// Build the layer. Nothing runs until a connection is adopted or
     /// dialed.
     #[must_use]
-    pub fn new(parts: Parts<C>) -> Self {
+    pub fn new<A: Asks>(parts: Parts<C, A>) -> Self {
+        let Owners {
+            peers,
+            sync,
+            relay,
+            probes,
+            sessions,
+            established,
+            holds,
+        } = parts.owners;
         let mut sessions_out = SessionsOut {
-            sink: parts.owners.sessions.clone(),
+            sink: sessions,
             delivered: None,
         };
         // Before the layer is shared, so this report cannot race a later one.
@@ -449,7 +493,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> SessionLayer<C> {
         let shared = Shared {
             sockets: parts.sockets,
             config: parts.config,
-            owners: parts.owners,
+            sinks: Sinks {
+                peers,
+                probes,
+                established,
+                holds,
+            },
+            seat: Arc::new(Typed::<A> { sync, relay }),
             connectors: parts.connectors,
             timing: parts.timing,
             tip: parts.tip,
@@ -747,11 +797,18 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
             table.republish()
         };
         self.deliver_sessions(report);
-        let shared = Arc::clone(self);
         let connector = endpoint.connector();
-        self.runtime.spawn(session::run(
-            shared, id, connector, session, gap, stop, role,
-        ));
+        Arc::clone(&self.seat).spawn(
+            Arc::clone(self),
+            Start {
+                id,
+                connector,
+                session,
+                gap,
+                stop,
+                role,
+            },
+        );
     }
 
     /// The first end wins. Closes the socket, discards the queue, and
@@ -787,11 +844,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
 
     /// The session's handshake completed: the row is established, the
     /// board republished.
-    pub(crate) fn establish(
-        self: &Arc<Self>,
-        id: SocketId,
-        link: Arc<Link>,
-    ) -> Option<Established> {
+    pub(crate) fn establish(self: &Arc<Self>, id: SocketId) -> Option<Established> {
         let (endpoint, report) = {
             let mut table = self.table.lock().expect("session table");
             let slot = table.slots.get_mut(&id)?;
@@ -804,14 +857,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
         };
         self.deliver_sessions(report);
         let control: Arc<dyn Control> = Arc::clone(self) as Arc<dyn Control>;
-        Some(Established::mint(SessionHandle::new(
-            id, endpoint, control, link,
-        )))
+        Some(Established::mint(SessionHandle::new(id, endpoint, control)))
     }
 
-    /// The task ended: take the row out, republish, tell the owners. The
-    /// end is the recorded one, or `fallback` when the task observed the
-    /// end itself (the peer closed, the connector errored).
+    /// The task ended: take the row out, republish, tell the peers owner.
+    /// The end is the recorded one, or `fallback` when the task observed
+    /// the end itself (the peer closed, the connector errored). The task
+    /// tells the owners that hold places, with their key types.
     pub(crate) fn finish(&self, id: SocketId, fallback: DialEnd) -> (SessionFacts, DialEnd) {
         let (slot, end, report) = {
             let mut table = self.table.lock().expect("session table");
@@ -835,7 +887,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Shared<C> {
             endpoint: slot.endpoint,
             established: slot.established,
         };
-        self.owners.closed(&facts, end);
+        self.sinks.peers.on_closed(&facts, end);
         (facts, end)
     }
 
@@ -871,7 +923,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Control for Shared<C> {
     }
 
     fn held(&self, command: Command, held: Duration) {
-        if let Some(sink) = &self.owners.holds {
+        if let Some(sink) = &self.sinks.holds {
             sink(command, held);
         }
     }
