@@ -339,8 +339,8 @@ where
 }
 
 /// The largest refusal and the envelope stay inside what the bound gives
-/// them. Red edit: in `ReplyBound::answer`, leave out the error object, and
-/// every fixed read's largest refusal is past its bound.
+/// them. Red edit: count the id at 19 characters in `REPLY_ENVELOPE_MAX`,
+/// and the widest id's envelope is past it.
 #[test]
 fn the_largest_refusal_fits_the_room_its_bound_gives_it() {
     let refusal = serde_json::to_vec(&largest_refusal()).expect("a refusal serializes");
@@ -350,8 +350,10 @@ fn the_largest_refusal_fits_the_room_its_bound_gives_it() {
 }
 
 /// **Each fixed reply the wallet reads fits its bound at its largest, and
-/// so does the largest refusal.** Red edit: count a hash at 64 bytes in
-/// `reply_width::scalar`, and the width is not reached.
+/// so does the largest refusal.** Red edits: count a hash at 64 bytes in
+/// `reply_width::scalar`, and the width is not reached; in
+/// `ReplyBound::answer`, leave out the error object, and the largest
+/// refusal is past every fixed read's bound.
 #[test]
 fn every_fixed_read_s_largest_reply_fits_its_bound() {
     use wire::block::{BlockSelect, HeaderSelect};
