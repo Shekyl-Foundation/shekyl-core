@@ -1150,9 +1150,12 @@ first:
 
 ## 8. Build order — PROPOSED, not ruled
 
-Slices in order, each bundled by what validates it (rule 119). Slice 1
-is built; nothing else is started. Every slice waits for the owners packages (STS-Q1) except the
-first three, which touch none of the wallet's owners.
+Slices in order, each bundled by what validates it (rule 119). Slices 1
+and 3 are built, and of slice 4 the onion-key test (STS-Q7). The first
+four slices touch none of the wallet's owners and go ahead of the
+owners packages (STS-Q1; slice 4 by Rick's ruling of 2026-12-25). Every
+later slice waits for them. STS-Q7's three measurements come before any
+keystore code.
 
 | Slice | What | Validated by |
 | --- | --- | --- |
