@@ -101,10 +101,10 @@ build. The transaction seed (`OKC-Q2`, #2031) moved every network's
 genesis, so this PR's chains are forged on that genesis, and are forged
 once.
 
-The `-v2` leaf record and the claim-key anchor (OKC-Q1) are not started
-(Crypto Audit on #2031, 2026-12-24): OKC Round 1 comes next, then the
-build, with no date. This PR's chains do not wait for
-it. When it lands every chain is forged again, since each `0x07` record
+The `-v2` leaf record and the claim-key anchor (OKC-Q1) are built in
+slices ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.10):
+the anchors exist, and slice 2 moves the record. This PR's chains do not
+wait for it. When slice 2 lands every chain is forged again, since each `0x07` record
 changes, but the registered bytes do not move: the hash covers the leaf
 point, which neither the amount nor the anchor enters, and no other
 field of `AmountFreeOutput` reads either (the amount tag byte comes from
@@ -154,6 +154,16 @@ amount bytes or the entry's 32-byte record. Those take the amount, which
 the fee sets (STS-F17): Rick's OKC-Q1 ruling (2026-12-23, #2027) makes
 the record bind it. `exit_outputs_hash` on `dev` has this coverage:
 `AmountFreeOutput` carries `pqc_leaf_point` and no record.
+
+**A release output's record binds the exit keys' anchor.** The record of
+each output a release pays to the exit keys binds the anchor of the exit
+keys' own claim keys (`OKC-D4`, [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md)
+§12.4; `derive_exit_claim_public_keys`), never the persona destination's,
+so a claim on a returned bond needs keys only the wallet holds. The
+staking service builds the release from the anchor the handoff gives it,
+never the claim keys. The record is not covered by the registered hash
+(REO-D7), so binding the anchor moves no registered byte. Whichever of
+this build and OKC-Q1 slice 2 lands second binds the exit anchor (§6).
 
 ## 4. Attacker objectives (rule 126 A3)
 
@@ -216,3 +226,10 @@ the record bind it. `exit_outputs_hash` on `dev` has this coverage:
   (REO-D7; §7 as merged in #2032 says the same).
 - §7: Chain L "after the DRS lane's PR". CI replays it, so it is forged
   from the PR's branch (REO-D5).
+- §3: a release output's record binds the exit keys' anchor. A release
+  pays the persona's own base today (`construct_vouts_to_base`, the
+  bond-post assembly every post shares), so OKC-Q1 slice 2 binds the
+  persona destination's anchor in a release's records: the anchor of what
+  the output pays (ruled 2026-12-26). Whichever of this build and slice 2
+  lands second binds the exit anchor
+  ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the registered exit outputs row).
