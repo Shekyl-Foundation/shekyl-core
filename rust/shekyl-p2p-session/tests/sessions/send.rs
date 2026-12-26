@@ -62,10 +62,13 @@ fn no_sync() -> Settings {
     }
 }
 
-// A notice's places are its room: with both of 2002's out, the owner
-// has nothing to send a third in, and nothing closes. The far side takes
-// no bytes; when it takes them again, the two arrive in order, both
-// places come back "sent", and the next notice goes out.
+// A notice's places are its room: with every 2002 place out, the owner
+// has nothing to send another in, and nothing closes. The far side takes
+// no bytes. A notice's place comes back when its last cell is cut, and the
+// queue takes a unit its writer has not, so the owner sends while it has a
+// place until none comes back. When the far side takes bytes again, the
+// notices arrive in order, the places come back "sent", and the next
+// notice goes out.
 //
 // Red edit: in `LinkState::finished`, do not give a notice's place back.
 // The places never come back.
@@ -78,28 +81,35 @@ session_test!(a_notice_waits_for_a_place_and_nothing_closes, async {
     tokio::time::sleep(Duration::from_millis(200)).await;
     wire.stall(true);
     assert_eq!(rig.count(id, |p| p.fluff.len()), PLACES_A_NOTICE);
-    let tags = u8::try_from(PLACES_A_NOTICE).expect("small");
-    for tag in 0..tags {
-        send(&rig, id, &notice(8, tag));
+    let mut sent = 0u8;
+    let mut settled = false;
+    // The stalled queue fills within a few rounds.
+    for _round in 0..8 {
+        while rig.count(id, |p| p.fluff.len()) > 0 {
+            send(&rig, id, &notice(8, sent));
+            sent += 1;
+        }
+        assert!(rig.no_close().await);
+        if rig.count(id, |p| p.fluff.len()) == 0 {
+            settled = true;
+            break;
+        }
     }
-    assert_eq!(rig.count(id, |p| p.fluff.len()), 0, "both are out");
-    assert!(rig.no_close().await);
+    assert!(settled, "places kept coming back with the far side stalled");
+    assert!(usize::from(sent) >= PLACES_A_NOTICE);
     assert_eq!(rig.layer.len(), 1, "nothing closes");
 
     wire.stall(false);
-    for tag in 0..tags {
+    for tag in 0..sent {
         let heard = wire.read().await;
         let batch =
             <NewTransactions as shekyl_levin::PortableMap>::load(&heard.payload).expect("decodes");
         assert_eq!(batch.txs, vec![vec![tag; 8]], "in the order taken");
     }
-    let mut back = 0;
     while rig.count(id, |p| p.fluff.len()) < PLACES_A_NOTICE {
         assert_eq!(rig.returned(Command::NewTransactions).await, Handed::Sent);
-        back += 1;
     }
-    assert!(back <= PLACES_A_NOTICE);
-    send(&rig, id, &notice(8, 9));
+    send(&rig, id, &notice(8, sent));
     assert_eq!(wire.read().await.command, Command::NewTransactions);
     assert_eq!(rig.layer.len(), 1);
 });

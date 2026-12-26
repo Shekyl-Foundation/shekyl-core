@@ -90,7 +90,8 @@ session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
 });
 
 // The time an owner held each message is reported by command, when the
-// session hears the lease end.
+// session hears the lease end. Only the 2002's hold is read: the
+// handshake's may be heard at any point of the test.
 //
 // Red edit: in `Task::serve_inbox`, do not report the hold at a lease's
 // end.
@@ -98,18 +99,26 @@ session_test!(the_time_a_message_is_held_is_reported_by_command, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(35));
     let _session = rig.establish_inbound(&mut wire).await;
-    rig.holds.lock().expect("holds").clear();
+    let fluff = |rig: &Rig<_>| -> Vec<(Command, std::time::Duration)> {
+        rig.holds
+            .lock()
+            .expect("holds")
+            .iter()
+            .filter(|(command, _)| *command == Command::NewTransactions)
+            .copied()
+            .collect()
+    };
     wire.inject(new_transactions(1)).await;
     let Event::Relay(_, _, taken) = rig.event().await else {
         panic!("2002 to the relay owner");
     };
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    assert!(rig.holds.lock().expect("holds").is_empty(), "still held");
+    assert!(fluff(&rig).is_empty(), "still held");
     drop(taken);
     // The session hears the lease end through its inbox.
     let holds = crate::common::within("the hold reported", async {
         loop {
-            let holds = rig.holds.lock().expect("holds").clone();
+            let holds = fluff(&rig);
             if !holds.is_empty() {
                 return holds;
             }
@@ -118,7 +127,6 @@ session_test!(the_time_a_message_is_held_is_reported_by_command, async {
     })
     .await;
     assert_eq!(holds.len(), 1);
-    assert_eq!(holds[0].0, Command::NewTransactions);
     assert!(
         holds[0].1 >= std::time::Duration::from_millis(100),
         "{holds:?}"
