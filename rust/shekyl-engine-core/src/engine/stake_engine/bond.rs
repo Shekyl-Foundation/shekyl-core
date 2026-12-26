@@ -88,7 +88,7 @@ impl Message<AssembleBond> for StakeEngine {
         msg: AssembleBond,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // The key owner's half here; the proofs on the prover, while the
+        // The keyed half here; the proofs on the prover, while the
         // mailbox answers ([`super::proving`]).
         let (delegated, reply) = ctx.reply_sender();
         match self.bond_half(msg) {
@@ -106,7 +106,7 @@ impl Message<AssembleBond> for StakeEngine {
 }
 
 impl StakeEngine {
-    /// The key owner's half of a JoinMarket post: the vin, the funding
+    /// The keyed half of a JoinMarket post: the vin, the funding
     /// arithmetic and [`prepare_bond_post`].
     fn bond_half(
         &self,

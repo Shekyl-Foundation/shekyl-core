@@ -15,7 +15,7 @@
 //!
 //! A post is made in two halves around its proofs, which the prover makes
 //! (`OWNERSHIP_ROUND.md` `OW-R5`, package 3): [`prepare_bond_post`] is the
-//! key owner's (outputs, spends, SAL proofs), and [`finish_bond_post_tx`]
+//! keyed half (outputs, spends, SAL proofs), and [`finish_bond_post_tx`]
 //! completes it once the proofs are back ([`super::proving`]).
 //!
 //! **GF-1 is named at the call site.** The caller builds

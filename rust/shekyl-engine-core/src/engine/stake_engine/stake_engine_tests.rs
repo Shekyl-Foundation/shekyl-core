@@ -2063,6 +2063,17 @@ mod drain_assembly_shape {
     /// its source.
     const RECEIPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+    /// Poll `ask` once, which sends it into the actor's mailbox; whether it
+    /// is still waiting for its reply.
+    async fn still_pending<F: std::future::Future + ?Sized>(
+        mut ask: std::pin::Pin<&mut F>,
+    ) -> bool {
+        std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(ask.as_mut(), cx).is_pending())
+        })
+        .await
+    }
+
     /// The stake engine signs a persona's receipt while a drain's proofs
     /// are made: the proof runs on the prover, and the stake engine's
     /// mailbox keeps answering (`OWNERSHIP_ROUND.md` package 3). The prover
@@ -2082,21 +2093,14 @@ mod drain_assembly_shape {
             .mint_handle(PSlot::from_raw(0))
             .await
             .expect("slot 0 held");
-        let (funding, tree_ctx, dest, _available) = drain_fixture();
-        let drain = {
-            let handle = handle.clone();
-            tokio::spawn(async move {
-                handle
-                    .assemble_drain(AssembleDrain {
-                        handle: h,
-                        funding,
-                        tree_ctx,
-                        dest,
-                        priced: drain_at_fee(10_000),
-                    })
-                    .await
-            })
-        };
+        // Polled once by hand, the drain's ask is in the stake engine's
+        // mailbox before the receipt's, so the receipt is answered after
+        // the drain's handler: behind its proof, if the handler proved.
+        let mut drain = Box::pin(handle.assemble_drain(drain_of(h)));
+        assert!(
+            still_pending(drain.as_mut()).await,
+            "the drain waits for its proofs"
+        );
 
         let receipt = tokio::time::timeout(
             RECEIPT_DEADLINE,
@@ -2105,14 +2109,167 @@ mod drain_assembly_shape {
         .await
         .expect("the receipt is answered within the requester's deadline");
         assert!(receipt.is_ok(), "the persona signs its receipt");
-        assert!(!drain.is_finished(), "the drain still waits for its proofs");
+        assert!(
+            still_pending(drain.as_mut()).await,
+            "the drain still waits for its proofs"
+        );
 
         release.send(()).expect("the prover waits on its hold");
         let built = drain
             .await
-            .expect("the drain's task ends")
             .expect("the drain completes once its proofs are made");
         assert_eq!(built.funding_gindexes.len(), 2, "both funding inputs spent");
+    }
+
+    /// [`drain_fixture`]'s drain, for the persona `handle` names.
+    fn drain_of(handle: PersonaHandle) -> AssembleDrain {
+        let (funding, tree_ctx, dest, _available) = drain_fixture();
+        AssembleDrain {
+            handle,
+            funding,
+            tree_ctx,
+            dest,
+            priced: drain_at_fee(10_000),
+        }
+    }
+
+    /// A persona wiped while its drain is proved is not signed for when the
+    /// proofs come back: the drain is refused as a stale handle, and the
+    /// stake engine goes on. Red edit: drop `validate_handle` from
+    /// `finish_drain`, which then panics on the missing bundle.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_persona_wiped_while_its_drain_proves_refuses_the_drain() {
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let release = prover.hold_for_test().await;
+        let handle = spawn_over_on(prover, &[0], &[0], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let mut drain = Box::pin(handle.assemble_drain(drain_of(h)));
+        assert!(
+            still_pending(drain.as_mut()).await,
+            "the drain waits for its proofs"
+        );
+
+        let witness = RetirementWitness::from_confirmed_release(
+            canonical_id(0),
+            SettlementEpoch::from_raw(0),
+            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+        )
+        .expect("eligible");
+        assert_eq!(
+            handle
+                .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
+                .await
+                .expect("retire"),
+            RetireOutcome::Retired {
+                slot: PSlot::from_raw(0)
+            }
+        );
+
+        release.send(()).expect("the prover waits on its hold");
+        let refused = drain.await;
+        assert!(
+            matches!(refused.as_ref().err(), Some(StakeEngineError::StaleHandle)),
+            "{:?}",
+            refused.as_ref().err()
+        );
+        assert!(handle.actor.is_alive(), "a refused drain stops nothing");
+    }
+
+    /// A stopped prover refuses the drain as `ProverStopped`, which tells
+    /// the wallet to reopen, and the stake engine goes on answering.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_prover_refuses_the_drain() {
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let handle = spawn_over_on(prover.clone(), &[0], &[], None);
+        prover.shutdown().await;
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let refused = handle.assemble_drain(drain_of(h)).await;
+        assert!(
+            matches!(
+                refused.as_ref().err(),
+                Some(StakeEngineError::ProverStopped)
+            ),
+            "{:?}",
+            refused.as_ref().err()
+        );
+        assert!(handle.actor.is_alive(), "a stopped prover stops nothing");
+    }
+
+    /// A panic while a spend is proved stops the stake engine, as a panic in
+    /// its handler does, and the ask is answered as the engine gone.
+    /// Red edit: drop `CatchPanic` from `prove_then`, and the engine keeps
+    /// running with the ask never answered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_panic_while_a_drain_proves_stops_the_stake_engine() {
+        use crate::engine::stake_engine::drain::DrainPanickingWhileProved;
+
+        let handle = spawn_over(&[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let answered = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            handle.actor.ask(DrainPanickingWhileProved(drain_of(h))),
+        )
+        .await
+        .expect("the ask is answered");
+        assert!(answered.is_err(), "the panicked drain is not built");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            handle.actor.wait_for_shutdown(),
+        )
+        .await
+        .expect("the stake engine stops");
+        assert!(!handle.actor.is_alive());
+    }
+
+    /// The stake engine's stop does not wait for a spend being proved: it
+    /// ends the proof, the ask is answered as the engine gone, and the stop
+    /// returns with the prover still held. Red edit: drop `stop_proofs`
+    /// from `on_stop`, and the ask waits on the hold.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stopped_stake_engine_answers_the_drain_being_proved() {
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let release = prover.hold_for_test().await;
+        let handle = spawn_over_on(prover, &[0], &[], None);
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let mut drain = Box::pin(handle.assemble_drain(drain_of(h)));
+        assert!(
+            still_pending(drain.as_mut()).await,
+            "the drain waits for its proofs"
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(30), handle.shutdown())
+            .await
+            .expect("the stop does not wait for the proof");
+        let refused = tokio::time::timeout(std::time::Duration::from_secs(30), drain)
+            .await
+            .expect("the ask is answered");
+        assert!(
+            matches!(
+                refused.as_ref().err(),
+                Some(StakeEngineError::StakeActorUnavailable)
+            ),
+            "{:?}",
+            refused.as_ref().err()
+        );
+        drop(release);
     }
 
     /// A drain priced over fewer funding inputs than it spends is refused

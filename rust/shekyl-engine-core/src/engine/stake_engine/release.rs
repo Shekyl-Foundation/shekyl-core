@@ -316,7 +316,7 @@ impl Message<AssembleRelease> for StakeEngine {
         msg: AssembleRelease,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // The key owner's half here; the proofs on the prover, while the
+        // The keyed half here; the proofs on the prover, while the
         // mailbox answers ([`super::proving`]).
         let (delegated, reply) = ctx.reply_sender();
         match self.release_half(msg) {
@@ -334,7 +334,7 @@ impl Message<AssembleRelease> for StakeEngine {
 }
 
 impl StakeEngine {
-    /// The key owner's half of an exit: the record checks, the debit
+    /// The keyed half of an exit: the record checks, the debit
     /// arithmetic and [`prepare_bond_post`].
     fn release_half(
         &self,

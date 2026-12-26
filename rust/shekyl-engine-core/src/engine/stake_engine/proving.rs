@@ -8,7 +8,7 @@
 //!
 //! A drain, a bond post, a release and an emission claim each prove for up
 //! to tens of seconds on the floor device, and a serving persona's receipt
-//! signatures wait in the same mailbox. So a handler makes the key owner's
+//! signatures wait in the same mailbox. So a handler makes the keyed
 //! half of the spend (its SAL proofs, and everything else that needs a
 //! persona secret), keeps what it still needs here ([`Waiting`]), and hands
 //! the proof requests to a task ([`StakeEngine::prove_then`]). The task asks

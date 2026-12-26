@@ -59,7 +59,7 @@ async fn the_funding_step_logs_its_time_and_inputs() {
 }
 
 /// Hold the next funding's build until the returned sender is used or
-/// dropped, and wait until the build has started.
+/// dropped, and wait (a minute at most) until the build has started.
 async fn hold_the_build(
     wallet: &Arc<Wallet>,
     stake: &StakeEngineHandle,
@@ -67,9 +67,13 @@ async fn hold_the_build(
     let (release, held) = tokio::sync::oneshot::channel();
     *wallet.build_held.lock().expect("build held") = Some(held);
     request(stake, wallet).await.expect("saved");
-    while !wallet.steps().contains(&"build") {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while !wallet.steps().contains(&"build") {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the funding's build starts");
     release
 }
 

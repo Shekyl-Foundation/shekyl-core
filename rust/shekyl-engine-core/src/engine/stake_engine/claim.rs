@@ -143,7 +143,7 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         msg: AssembleEmissionClaim,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // The key owner's half here (steps 1 to 10, and the two proofs'
+        // The keyed half here (steps 1 to 10, and the two proofs'
         // requests); the backing's and the spend's proofs on the prover,
         // while the mailbox answers ([`super::proving`]); the rest when they
         // come back ([`complete_claim`]).
@@ -210,7 +210,7 @@ struct ClaimRest {
 }
 
 impl StakeEngine {
-    /// The key owner's half of an emission claim: steps 1 to 10, the
+    /// The keyed half of an emission claim: steps 1 to 10, the
     /// backing's membership request (step 11) and the spend's (step 15),
     /// and the round that proves them.
     fn claim_half(
