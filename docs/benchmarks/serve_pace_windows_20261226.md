@@ -39,11 +39,17 @@ pace, and what the requester saw (whole or cut, at what byte and time).
   - Each fetch dials a relay of its own on loopback. The relay passes
     the SOCKS conversation to the requester's pinned Tor untouched, so
     each fetch takes its own circuit.
-  - The relay hands the client Tor's bytes no faster than the pace, a
-    tenth of a second's bytes per read, from a socket to Tor with a
-    16,384-byte receive buffer.
+  - The relay handed the client Tor's bytes on a cumulative deadline
+    from its own start: byte `sent` was due at `sent / rate`, read in
+    steps of a tenth of a second's bytes, from a socket to Tor with a
+    16,384-byte receive buffer. A silence was spent later as a burst of
+    about `dial × rate` bytes.
   - The relay's counts are what the requester saw: bytes handed over,
     first and last byte, the end, and the longest gap between reads.
+    On these rows that gap is the dial. The probe now waits one step
+    after each response write and does not bank a silence, and its
+    `longest_gap` starts at the first response byte, after the SOCKS
+    replies. The Linux run uses that pace. These rows are this clock.
 - **Arms.** The arms ran one after another, the control first. Each was
   12 fetches, three at a time. The holder's totals were read before an
   arm and 35 s after its last fetch ended. The holder was one process
@@ -100,10 +106,12 @@ Every cut came early at the holder and late at the requester.
 - **At the holder.** It wrote about 2.9 MB into Tor in the first 20 s
   or so of a fetch. Its next write then found no room for 30 s, and the
   stall rule ended the connection 37 to 62 s into the fetch.
-- **At the requester.** It kept reading, at its pace and without a pause
-  longer than 4.5 s, what Tor already held. It saw the end minutes
-  later, at 295 to 300 s at 10,000 bytes a second and 564 to 600 s at
-  5,000. By then it had received 2.26 to 2.78 MB after the holder's cut.
+- **At the requester.** It kept reading what Tor already held, and saw
+  the end minutes later, at 295 to 300 s at 10,000 bytes a second and
+  564 to 600 s at 5,000. The relay's gap on those rows is the dial,
+  4.5 s at most: no row's gap exceeds its dial, and a shorter pause in
+  the body is not in the column. By then it had received 2.26 to 2.78 MB
+  after the holder's cut.
   It lost only the tail: the last 64 KiB writes the holder never made
   (it ended at 2,818,048, 2,883,584, 2,925,848 or 2,949,120 bytes of
   the body), or only the 1,356-byte envelope (it ended at 3,001,503
@@ -116,8 +124,8 @@ Every cut came early at the holder and late at the requester.
   holder's bound runs on the holder's writes, and Tor took the whole
   response within the first minute. The client's own 600 s body bound
   did not end them either, but only just: it times the body from the
-  head, and their bodies took 596.4 s and 598.3 s, because the relay's
-  pace had been running since the dial.
+  head, and their bodies took 596.4 s and 598.3 s, because this run's
+  deadline had been running since the relay started, dial included.
 
 One cut at 20,000 bytes a second (fetch 7) is not the pace's. Tor stopped
 delivering to that requester 75 s in, after 1,053,866 bytes, while the

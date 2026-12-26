@@ -34,9 +34,6 @@ use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::net::TcpListener;
 
-#[path = "../../shekyl-dialer/tests/support/log_capture.rs"]
-mod log_capture;
-
 const OWN_HEIGHT: u64 = 10_000;
 const CLOSE_HEIGHT: u64 = 9_000;
 const SHARD: ShardId = ShardId::from_raw(FIXTURE_SHARD_ID);
@@ -269,7 +266,7 @@ async fn a_closed_shard_is_read_from_a_drawn_holder() {
 /// challenge's. Red edit: let the attempt loop count it as a stall.
 #[test]
 fn own_tor_down_is_one_refusal_and_no_holders_failure() {
-    let log = log_capture::log_text(tracing::Level::INFO, || {
+    let log = shekyl_test_log::logged(tracing::Level::INFO, || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -754,7 +751,7 @@ async fn a_challenge_rejection_retries_the_same_holder_only() {
 /// only a need that did.
 #[test]
 fn every_attempt_is_logged_with_its_times() {
-    let log = log_capture::log_text(tracing::Level::INFO, || {
+    let log = shekyl_test_log::logged(tracing::Level::INFO, || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -811,7 +808,6 @@ fn a_level_raised_during_a_fetch_still_names_the_caller() {
     use tracing_subscriber::filter::LevelFilter;
     use tracing_subscriber::layer::SubscriberExt as _;
 
-    log_capture::install();
     let log = SharedLog::default();
     let (level, raise) = tracing_subscriber::reload::Layer::new(LevelFilter::WARN);
     let writer = log.clone();
@@ -820,7 +816,7 @@ fn a_level_raised_during_a_fetch_still_names_the_caller() {
             .with_ansi(false)
             .with_writer(move || writer.clone()),
     );
-    tracing::subscriber::with_default(subscriber, || {
+    shekyl_test_log::with(subscriber, || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

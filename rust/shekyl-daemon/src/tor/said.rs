@@ -347,7 +347,7 @@ fn say_rotation_not_replaced(fault: GuardFault) {
 pub(super) fn rendered(said: Said) -> String {
     let (_owner, inbox) = super::node::actor::node_inbox();
     let node = inbox.poster();
-    crate::logged(|| say(said, &node))
+    shekyl_test_log::logged(tracing::Level::TRACE, || say(said, &node))
 }
 
 #[cfg(test)]
@@ -741,7 +741,7 @@ mod tests {
         ] {
             let (_owner, mut inbox) = node_inbox();
             let node = inbox.poster();
-            let out = crate::logged(|| say(said, &node));
+            let out = shekyl_test_log::logged(tracing::Level::TRACE, || say(said, &node));
             assert!(out.is_empty(), "{line:?} was logged: {out}");
             let arrived = runtime.block_on(inbox.wait());
             assert!(
@@ -759,7 +759,7 @@ mod tests {
             severity,
             message: message.to_owned(),
         };
-        let out = crate::logged(|| {
+        let out = shekyl_test_log::logged(tracing::Level::TRACE, || {
             super::say_tor_log(&line(LogSeverity::Notice, "Bootstrapped 100% (done): Done"));
             super::say_tor_log(&line(LogSeverity::Warn, "Problem bootstrapping."));
             super::say_tor_log(&line(LogSeverity::Err, "Couldn't open file for 'Log'"));
@@ -780,7 +780,7 @@ mod tests {
     /// it, and the escape sequence is in the log.
     #[test]
     fn a_control_character_in_tors_text_is_replaced() {
-        let out = crate::logged(|| {
+        let out = shekyl_test_log::logged(tracing::Level::TRACE, || {
             super::say_tor_log(&LogEvent {
                 severity: LogSeverity::Notice,
                 message: "relay \u{1b}[31mred\u{7} said hi".to_owned(),

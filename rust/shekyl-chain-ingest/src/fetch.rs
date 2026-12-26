@@ -44,6 +44,15 @@ pub enum FetchFault {
         /// The block's height.
         height: BlockHeight,
     },
+    /// The daemon left a block's section out of a reply that asked for it
+    /// with `section` (IG-Q136): a corpus without the section cannot be
+    /// replayed, and an empty list would read as a block that admits no
+    /// bundle.
+    #[error("the reply carried no section for height {height}, though the fetch asked for it")]
+    SectionNotCarried {
+        /// The block's height.
+        height: BlockHeight,
+    },
     /// The transport failed.
     #[error("rpc: {0}")]
     Rpc(#[from] RpcError),
@@ -107,6 +116,7 @@ pub async fn fetch_corpus<R: Rpc, W: Write + Seek>(
             .call::<wire::BlockList>(wire::block::BlockListQuery {
                 height: asked.iter().copied().map(Height).collect(),
                 prune: false,
+                section: true,
             })
             .await?;
         if slots.len() != asked.len() {
@@ -141,12 +151,13 @@ pub async fn fetch_corpus<R: Rpc, W: Write + Seek>(
             // reference names. A body the daemon no longer holds cannot be
             // replayed, so the capture stops there. The record's layout is
             // `shekyl-corpus`'s (`CORPUS_FORMAT_VERSION`).
-            let references: Vec<Vec<u8>> = block.section.into_iter().map(Bytes::into_vec).collect();
-            let carried: Vec<Vec<u8>> = block
-                .section_body
-                .into_iter()
-                .map(Bytes::into_vec)
-                .collect();
+            let (Some(section), Some(section_body)) =
+                (block.section.present(), block.section_body.present())
+            else {
+                return Err(FetchFault::SectionNotCarried { height: at });
+            };
+            let references: Vec<Vec<u8>> = section.into_iter().map(Bytes::into_vec).collect();
+            let carried: Vec<Vec<u8>> = section_body.into_iter().map(Bytes::into_vec).collect();
             let bodies = section_bodies(at, &references, &carried)?;
             writer.append_carrying(&block.body.0, &txs, &references, &bodies)?;
             written += 1;
