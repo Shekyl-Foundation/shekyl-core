@@ -1394,8 +1394,11 @@ its own status.
   random source and sealed in `shekyl-crypto-pq`. What uses it once
   opened is the serving half's code.
 
-  **Sealing.** `shekyl-crypto-pq` seals and opens every block, so the
-  seeds never leave that crate unsealed (rule 36). The keystore crate
+  **Sealing.** `shekyl-crypto-pq` seals and opens every block. The
+  seeds leave that crate in two forms only, both its own: the sealed
+  block at rest, and the handoff form below, which travels inside the
+  channel's encryption. No other crate reads a seed from either (rule
+  36). The keystore crate
   only fetches the wrapping key from the platform's store (STS-Q7) and
   reads and writes files.
   - The block is a clear header, then a 24-byte nonce, then the
@@ -1447,10 +1450,16 @@ its own status.
     accessor that yields a seed. They lock their pages and keep them out
     of a core dump, as the crate's other long-lived secret types do
     (rule 135).
-  - Each seed set has two forms. The handoff form travels inside the
-    channel's encryption, from the wallet to the custody half and, for
-    the serving seeds, on to the serving half (§3's table of what
-    crosses). The sealed form is the one at rest.
+  - Each seed set has two forms, and `shekyl-crypto-pq` writes and reads
+    both. The sealed form is the one at rest. The handoff form is the
+    seed set's fixed-width bytes with the same header, written into a
+    locked buffer that is wiped on drop. It travels inside the channel's
+    encryption, from the wallet to the custody half and, for the serving
+    seeds, on to the serving half (§3's table of what crosses). The
+    channel's code carries the buffer and never reads a seed from it;
+    the receiving half hands it back to `shekyl-crypto-pq`, which
+    rebuilds and checks the keys (requirement 1) before the half seals
+    them under its own wrapping key.
 
   **Tests and vectors.**
   - Each seed type has a constant list of the labels it expands. One
@@ -1473,8 +1482,13 @@ its own status.
 
   **The keystore crate** takes any number of blocks, and the two halves
   each run one (§8, slice 4). One file for each block, written to a
-  temporary name, synced and renamed into place. A persona's file goes
-  when its release is final. The platforms' stores for the wrapping key
+  temporary name, synced and renamed into place. A persona's files go
+  when the persona ends. The serving half's goes when it stops the
+  persona for good. The custody half's goes when its last act for the
+  persona is done: a release that is final, a cancellation before the
+  funding, or, for a fully slashed persona, the send of its pair to the
+  exit keys once it is final (§3). The
+  platforms' stores for the wrapping key
   are STS-Q7's:
   - **Linux:** on systemd 256 and later, a credential scoped to the
     half's account, which the half decrypts as that account with
