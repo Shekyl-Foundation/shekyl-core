@@ -412,8 +412,10 @@ async fn a_removed_key_is_closed() {
 /// **A program with no console key has no console cell.** Its vocabulary
 /// has no value that admits one, writes the cell or names the console's
 /// leg, so those do not compile for it. What is left is a file: a store a
-/// program with a console key wrote is refused at the open, and left as it
-/// is. Red edit: drop the check in `Store::open`, and the store opens.
+/// program with a console key wrote is refused by the read-only check and
+/// at the open, and not one byte of it changes. Red edit: drop the cell's
+/// read in `judge_file`, and the check passes and the open rewrites the
+/// file before it refuses.
 #[test]
 fn a_store_with_a_console_cell_is_not_this_programs() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -421,7 +423,16 @@ fn a_store_with_a_console_cell_is_not_this_programs() {
         .expect("the store opens");
     nodes.commit_console(&[9; 32], None).expect("the cell");
     drop(nodes);
+    let file = dir
+        .path()
+        .join(shekyl_rpc_channel_server::store::STORE_FILE);
+    let before = std::fs::read(&file).expect("the store's file");
 
+    let checked = Store::<Three>::check(dir.path(), Program::new("echo"));
+    assert!(
+        matches!(checked, Err(StoreError::ConsoleCell(..))),
+        "the read-only check: {checked:?}"
+    );
     let Err(refused) = Store::<Three>::open(dir.path(), Program::new("echo")) else {
         panic!("a store with a console key opened for a program that has none");
     };
@@ -429,6 +440,10 @@ fn a_store_with_a_console_cell_is_not_this_programs() {
     assert!(
         refused.to_string().contains("the echo has none"),
         "{refused}"
+    );
+    assert!(
+        std::fs::read(&file).expect("the store's file") == before,
+        "the refused file was written to"
     );
 
     let nodes = Store::<shekyl_rpc_grants::GrantSet>::open(dir.path(), Program::new("node"))

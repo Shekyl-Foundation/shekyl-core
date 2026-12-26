@@ -182,13 +182,23 @@ impl From<redb::Error> for StoreError {
 /// [`Store::check`] and [`Store::open`] share. A file redb must repair
 /// first is the writable open's to repair. Anything else redb will not open
 /// is refused, an empty file included, and so is a file holding either
-/// table under another type.
-fn judge_file(path: &Path, program: Program) -> Result<(), StoreError> {
+/// table under another type. For a program with no console key, so is a
+/// file that holds a console key's cell: it is read here, before anything
+/// opens the file for writing, so the refused file is left as it is.
+fn judge_file<G: Grants>(path: &Path, program: Program) -> Result<(), StoreError> {
     match redb::Builder::new().open_read_only(path) {
         Ok(read_only) => {
             let txn = read_only.begin_read().map_err(db_err)?;
             table_fits(txn.open_table(ENROLLMENTS).map(drop))?;
-            table_fits(txn.open_table(SINGLES).map(drop))
+            match txn.open_table(SINGLES) {
+                Ok(singles) => {
+                    if G::Console::HELD.is_none() && holds_console_cell(&singles)? {
+                        return Err(StoreError::ConsoleCell(path.to_path_buf(), program));
+                    }
+                    Ok(())
+                }
+                Err(refused) => table_fits(Err(refused)),
+            }
         }
         Err(redb::DatabaseError::RepairAborted) => Ok(()),
         Err(redb::DatabaseError::Storage(why)) if is_not_a_store(&why) => Err(
@@ -196,6 +206,14 @@ fn judge_file(path: &Path, program: Program) -> Result<(), StoreError> {
         ),
         Err(refused) => Err(db_err(refused)),
     }
+}
+
+/// Whether either of the console key's cells is written.
+fn holds_console_cell(
+    singles: &impl ReadableTable<&'static str, &'static [u8; SINGLE_CELL]>,
+) -> Result<bool, StoreError> {
+    Ok(singles.get(CONSOLE).map_err(db_err)?.is_some()
+        || singles.get(CONSOLE_RESET).map_err(db_err)?.is_some())
 }
 
 /// Whether redb's refusal is about the file's contents (its magic number, an
@@ -268,25 +286,22 @@ impl<G: Grants> Store<G> {
             let bytes = new_store_bytes(&redb::Builder::new(), make_tables)?;
             crate::files::create_private(&path, &bytes, program).map_err(StoreError::File)?;
         }
-        judge_file(&path, program)?;
+        judge_file::<G>(&path, program)?;
         let db = Database::open(&path).map_err(db_err)?;
         make_tables(&db)?;
         let store = Self {
             db,
             grants: std::marker::PhantomData,
         };
-        if G::Console::HELD.is_none() && store.holds_console_cell()? {
+        // The read-only judgment could not read a file redb had to repair
+        // first. That one is read here, after the repair.
+        let txn = store.db.begin_read().map_err(db_err)?;
+        let singles = txn.open_table(SINGLES).map_err(db_err)?;
+        if G::Console::HELD.is_none() && holds_console_cell(&singles)? {
             return Err(StoreError::ConsoleCell(path, program));
         }
+        drop((singles, txn));
         Ok(store)
-    }
-
-    /// Whether either of the console key's cells is written.
-    fn holds_console_cell(&self) -> Result<bool, StoreError> {
-        let txn = self.db.begin_read().map_err(db_err)?;
-        let table = txn.open_table(SINGLES).map_err(db_err)?;
-        Ok(table.get(CONSOLE).map_err(db_err)?.is_some()
-            || table.get(CONSOLE_RESET).map_err(db_err)?.is_some())
     }
 
     /// The read-only check of the store in `data_dir`: what
@@ -306,7 +321,7 @@ impl<G: Grants> Store<G> {
     pub fn check(data_dir: &Path, program: Program) -> Result<(), StoreError> {
         let path = data_dir.join(STORE_FILE);
         if crate::files::existing_private_store(&path, program).map_err(StoreError::File)? {
-            judge_file(&path, program)?;
+            judge_file::<G>(&path, program)?;
             std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
