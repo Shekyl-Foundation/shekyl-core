@@ -244,7 +244,10 @@ impl Engine<SoloSigner> {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
-        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys);
+        // The wallet's one prover: the key owner's sends and the stake
+        // engine's proofs are made on it (`OWNERSHIP_ROUND.md` package 3).
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys, prover.clone());
         let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
             ledger.sync_state.restore_from_height,
             file.effective_skip_to_height(),

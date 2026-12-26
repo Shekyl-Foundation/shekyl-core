@@ -80,6 +80,12 @@ pub enum SendError {
     #[error("the wallet's signer is unavailable")]
     SignerUnavailable,
 
+    /// The wallet's prover has stopped, so the send's proofs were not made:
+    /// the wallet closed while the build ran, or the prover fail-stopped.
+    /// Nothing was sent; reopening the wallet restores it.
+    #[error("the wallet's prover is unavailable")]
+    ProverStopped,
+
     /// The wallet's own signer hit an internal fault outside the builder:
     /// its state did not hold what signing needs (a key image, an output
     /// handle, a source ciphertext that decapsulates), or encoding the

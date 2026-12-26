@@ -309,6 +309,7 @@ pub mod network;
 pub mod output_selector;
 pub(crate) mod owner_home;
 pub(crate) mod ownership;
+pub(crate) mod prover_owner;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each
 // leg's weight from its shape (bond post, claim, drain, exit, the funding).
 pub(crate) mod p_lane_fee;
@@ -1035,7 +1036,7 @@ impl<
     /// // The engine does not expose its key owner, so start one over the
     /// // keys re-derived from the same seed and derivation params:
     /// let keys = CheckedKeys::check(rederive_test_blob())?;
-    /// let key = KeyEngineHandle::spawn(keys, ExitKeySets::none());
+    /// let key = KeyEngineHandle::spawn(keys, ExitKeySets::none(), ProverHandle::spawn());
     /// let refresh = FaultInjecting::new(LocalRefresh::new(key, 0));
     /// let hybrid: Engine<
     ///     SoloSigner, TestDaemon, LedgerHandle, LocalEconomics, FaultInjecting<LocalRefresh>,

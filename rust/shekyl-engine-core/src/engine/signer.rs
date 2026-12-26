@@ -538,6 +538,7 @@ mod tests {
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let signer = LocalSigner::new(engine_handle.clone());
 
@@ -563,6 +564,7 @@ mod tests {
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         ));
         let context = TransferSigningContext::from_tx(empty_tx_to_sign());
         let err = signer

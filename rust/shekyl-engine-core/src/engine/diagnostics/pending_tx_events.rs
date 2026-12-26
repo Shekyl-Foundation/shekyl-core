@@ -83,8 +83,9 @@ pub enum BuildErrorKind {
     /// RPC, etc.). Mirrors [`SendError::Io`](crate::engine::error::SendError::Io).
     DaemonUnavailable,
 
-    /// The ledger's owner stopped: the wallet closed while the build ran.
-    /// Mirrors [`SendError::LedgerStopped`](crate::engine::error::SendError::LedgerStopped).
+    /// The ledger's owner or the prover stopped: the wallet closed while the
+    /// build ran. Mirrors [`SendError::LedgerStopped`](crate::engine::error::SendError::LedgerStopped)
+    /// and [`SendError::ProverStopped`](crate::engine::error::SendError::ProverStopped).
     WalletClosed,
 
     /// The configured `OutputSelector` returned a set whose

@@ -261,7 +261,7 @@ pub(super) fn build_error_kind(err: &SendError) -> BuildErrorKind {
             BuildErrorKind::DaemonUnavailable
         }
         SendError::SubmitLoopBreakerTripped { .. } => BuildErrorKind::SubmitLoopBreakerTripped,
-        SendError::LedgerStopped(_) => BuildErrorKind::WalletClosed,
+        SendError::LedgerStopped(_) | SendError::ProverStopped => BuildErrorKind::WalletClosed,
     }
 }
 
@@ -307,6 +307,7 @@ pub(super) fn sign_fault_of(err: &SignerError) -> Option<shekyl_tx_builder::Sign
 pub(super) fn map_signer_error(err: &SignerError) -> SendError {
     match err {
         SignerError::Unavailable => SendError::SignerUnavailable,
+        SignerError::ProverStopped => SendError::ProverStopped,
         SignerError::Sign(fault) => SendError::Sign(*fault),
         SignerError::Internal { fault } => SendError::SignerFailed { fault: *fault },
     }

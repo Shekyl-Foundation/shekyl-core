@@ -106,6 +106,7 @@ fn test_signer_handle() -> KeyEngineHandle {
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
+        crate::engine::prover_owner::ProverHandle::spawn(),
     )
 }
 

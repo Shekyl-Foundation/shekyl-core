@@ -461,6 +461,7 @@ mod tests {
             CheckedKeys::check(blob).expect("a seed derives a valid spend key"),
             ExitKeySets::derive(&SEED, NETWORK, [SLOT, OTHER_SLOT])
                 .expect("a seed derives exit keys"),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         )
     }
 

@@ -1389,6 +1389,7 @@ mod check_workflows {
             crate::engine::local_keys::CheckedKeys::check(blob)
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let sender = LocalKeys::from_test_seed(SENDER_SEED);
         let ledger = LedgerHandle::empty_for_test();

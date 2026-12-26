@@ -63,7 +63,7 @@
 //! `STAGE_2_KEY_ENGINE_ACTOR.md` §6), [`LocalSigner`](super::signer::LocalSigner)
 //! holds a handle clone, and the merge's handles come from
 //! [`DeriveOutputHandles`]. The
-//! [`SignTransaction`] and related items are reached from non-test code and
+//! [`PrepareSend`] and [`AuthorizeSend`] and related items are reached from non-test code and
 //! carry no dead-code suppression; some stay cold until PR 5 / signing-engine
 //! work, which is not the same as "unwired."
 //!
@@ -79,6 +79,7 @@ use kameo::message::{Context, Message};
 
 use shekyl_crypto_pq::handle::OutputHandle;
 use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock};
+use shekyl_tx_builder::{PqcAuth, WireEncodeInput};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod key_set;
@@ -86,7 +87,8 @@ use super::error::{KeyEngineError, KeyOwnerStopped};
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::owner_home::OwnerHome;
 use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
-use super::sign_bridge;
+use super::prover_owner::ProverHandle;
+use super::sign_bridge::{self, PreparedSpend};
 #[cfg(doc)]
 use super::traits::key::MAX_OUTPUT_POSITIONS;
 use super::traits::key::{
@@ -101,7 +103,7 @@ use key_set::{ExitKeySets, KeySet, OutputCandidates, RecognizeOutputs, Recognize
 /// The Stage 2 `kameo` actor that owns the wallet's
 /// [`AllKeysBlob`](shekyl_crypto_pq::account::AllKeysBlob) and serves
 /// the actor-dispatched key operations ([`DeriveOutputHandles`],
-/// [`SignTransaction`], the proofs and the message signature).
+/// [`PrepareSend`] and [`AuthorizeSend`], the proofs and the message signature).
 ///
 /// Mirrors [`LocalKeys`]'s owned key material.
 /// The actor's single-threaded message loop serializes access to `keys`.
@@ -213,9 +215,20 @@ impl Message<ScanBlock> for KeyActor {
     }
 }
 
-/// Actor message for [`KeyEngine::sign_transaction`] (PF1: owned payload).
-pub(crate) struct SignTransaction {
-    pub tx: TxToSign,
+/// The key owner's first step of a send ([`sign_bridge::prepare_tx`]): the
+/// outputs, the inputs opened, and each input's SAL proof. The reply gives
+/// the send back for the last step, beside the prover's request, which
+/// holds no spend key. Asked only by [`KeyEngineHandle::sign_transaction`].
+pub(crate) struct PrepareSend {
+    pub(crate) tx: TxToSign,
+}
+
+/// The key owner's last step of a send ([`sign_bridge::authorize_tx`]): the
+/// PQC authorization of each spend over the wire with the prover's proofs
+/// in place. Asked only by [`KeyEngineHandle::sign_transaction`].
+pub(crate) struct AuthorizeSend {
+    pub(crate) tx: TxToSign,
+    pub(crate) wire: WireEncodeInput,
 }
 
 impl Message<DeriveOutputHandles> for KeyActor {
@@ -233,15 +246,28 @@ impl Message<DeriveOutputHandles> for KeyActor {
     }
 }
 
-impl Message<SignTransaction> for KeyActor {
-    type Reply = Result<TxSignatures, KeyEngineError>;
+impl Message<PrepareSend> for KeyActor {
+    type Reply = Result<(PreparedSpend, TxToSign), KeyEngineError>;
 
     async fn handle(
         &mut self,
-        msg: SignTransaction,
+        msg: PrepareSend,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        sign_bridge::sign_tx(&self.local, &self.exit, &msg.tx)
+        let prepared = sign_bridge::prepare_tx(&self.local, &self.exit, &msg.tx)?;
+        Ok((prepared, msg.tx))
+    }
+}
+
+impl Message<AuthorizeSend> for KeyActor {
+    type Reply = Result<Vec<PqcAuth>, KeyEngineError>;
+
+    async fn handle(
+        &mut self,
+        msg: AuthorizeSend,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        sign_bridge::authorize_tx(&self.local, &self.exit, &msg.tx, &msg.wire)
     }
 }
 
@@ -373,6 +399,9 @@ pub(crate) struct KeyEngineHandle {
     /// the cheap classical outer half; this covers the expensive PQ half
     /// in front of it.
     sign_permit: Arc<tokio::sync::Semaphore>,
+    /// The wallet's prover, which makes a send's long proofs from the key
+    /// owner's request ([`Self::sign_transaction`]).
+    prover: ProverHandle,
     /// Keeps the owner's runtime alive for as long as a handle does: held
     /// for its drop, never read.
     _home: Arc<OwnerHome>,
@@ -390,7 +419,7 @@ impl KeyEngineHandle {
     /// the last handle goes; the wallet's close stops the owner first and
     /// waits for its wipe ([`Self::shutdown`]), and a home dropped without a
     /// close drops the owner's state, whose key material wipes on drop.
-    pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets) -> Self {
+    pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets, prover: ProverHandle) -> Self {
         // Derive the public projection from `&keys` BEFORE moving it into the actor.
         let blob = keys.keys();
         let public = Arc::new(KeyPublicProjection {
@@ -415,6 +444,7 @@ impl KeyEngineHandle {
             actor,
             public,
             sign_permit: Arc::new(tokio::sync::Semaphore::new(1)),
+            prover,
             _home: Arc::new(home),
         }
     }
@@ -499,6 +529,9 @@ impl KeyEngineHandle {
     /// Stop the owner after the messages already in its inbox, and wait until
     /// its stop step has wiped the key material. A handle used afterwards
     /// answers that the owner has stopped. The wallet's close calls it.
+    ///
+    /// The prover stops after it: the wallet's close calls this last of the
+    /// owners, when every owner that asks the prover has stopped.
     pub(crate) async fn shutdown(&self) {
         // `stop_gracefully` errs only when the owner is no longer running,
         // which is a stop already under way; the wait below covers both.
@@ -510,6 +543,7 @@ impl KeyEngineHandle {
         if let Err(hook) = self.actor.wait_for_shutdown_result().await {
             tracing::warn!(?hook, "the key owner's stop hook failed");
         }
+        self.prover.shutdown().await;
     }
 
     /// A key owner over a test's derived keys, with no exit keys: what a
@@ -520,6 +554,7 @@ impl KeyEngineHandle {
         Self::spawn(
             CheckedKeys::check(keys).expect("a derived key set passes the open-time check"),
             ExitKeySets::none(),
+            ProverHandle::spawn(),
         )
     }
 
@@ -599,11 +634,32 @@ impl KeyEngine for KeyEngineHandle {
         &self.public.account_public_address
     }
 
+    /// A send in three steps, run here on the caller's task so no owner
+    /// waits on another (`OWNERSHIP_ROUND.md` package 3): the key owner
+    /// prepares it ([`PrepareSend`]: the outputs and each input's SAL
+    /// proof), the prover proves it (the range proof and the membership
+    /// proof, up to tens of seconds at the input cap on the floor device),
+    /// and the key owner authorizes the wire ([`AuthorizeSend`]). The key
+    /// owner answers other messages, scans included, while the proof runs.
     async fn sign_transaction(&self, tx: TxToSign) -> Result<TxSignatures, Self::Error> {
-        self.actor
-            .ask(SignTransaction { tx })
+        let (PreparedSpend { request, layout }, tx) = self
+            .actor
+            .ask(PrepareSend { tx })
             .await
-            .map_err(collapse_send_error)
+            .map_err(collapse_send_error)?;
+        let signed = self
+            .prover
+            .prove_spend(request)
+            .await
+            .map_err(|_stopped| KeyEngineError::ProverStopped)?
+            .map_err(|refused| sign_bridge::builder_refused(&refused))?;
+        let wire = layout.wire(&signed)?;
+        let pqc_auths = self
+            .actor
+            .ask(AuthorizeSend { tx, wire })
+            .await
+            .map_err(collapse_send_error)?;
+        Ok(layout.signatures(signed, &pqc_auths))
     }
 }
 
