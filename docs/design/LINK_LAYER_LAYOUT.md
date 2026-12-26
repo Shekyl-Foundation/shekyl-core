@@ -92,7 +92,7 @@ Both deadlines are fixed when the message is admitted, and no arriving byte move
 - the total deadline is `declared` × N ÷ `LINK_FLOOR_RATE`, plus the allowance;
 - the second-cell deadline is N × `MAX_CELL_LEN` ÷ `LINK_FLOOR_RATE`, plus the allowance: a turn of every other open message may come first.
 
-Only the rate and the allowance are measured, by `BA-T52` ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)) with N messages open over the managed Tor. Both are provisional until then; the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06). R is a protocol figure, the same on every node (Rick, 2026-12-24): each request command's capacity is the table's, and a peer that asks past one is closed (transition 17).
+Only the rate and the allowance are measured ([`BENCHMARK_ALIGNMENT.md`](BENCHMARK_ALIGNMENT.md)): the allowance by `BA-T52`, with N messages open over the managed Tor, and the rate from one reading of the "after" run (`BA-T58`; Rick, 2026-12-25), sustained per-session throughput on onion sessions, from the cell walker's record. The rate is set from that reading or confirmed at 8 KiB/s. Both are provisional until then; the condition they must meet is that an honest Tor peer passes (Rick, 2026-12-06). R is a protocol figure, the same on every node (Rick, 2026-12-24): each request command's capacity is the table's, and a peer that asks past one is closed (transition 17).
 
 13. A peer-started entry passes its second-cell or total deadline: close.
 14. A request's deadline passes before its reply has been delivered, whether the reply opened or not: close (closed on expiry).

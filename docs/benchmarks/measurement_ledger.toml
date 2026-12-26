@@ -2559,11 +2559,11 @@ spec = [
 name = "link_floor_rate"
 defined_in = "rust/shekyl-link/src/clock.rs"
 needle = "pub const LINK_FLOOR_RATE: u64 = 8 * 1024;"
-measured_by = ["BA-T52"]
+measured_by = ["BA-T58"]
 status = "unmeasured"
 compiler_built = false
 compiler_independent_reason = "The bytes a second the slowest honest Tor link carries: set by the link and the Tor network, not by codegen."
-carrier = "BA-T52. PROVISIONAL (2026-12-22): starts at chain sync's 8 KiB/s and is no longer held equal to it. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th, and the run reads the link with N open over the managed Tor. This node's own sender is held to the same figure: with a backlog it must never send below this rate, or this node misses other nodes' deadlines. That is a const assertion against the speed-up curve's figures once they exist (CBS-E5, the send scheduler, WSZ-8 step 3); until then this row carries it. Owner: the link layer."
+carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-25): 8 KiB/s, the figure chain sync's rate has, and not held equal to it. One reading of the after run sets it: sustained per-session throughput on onion sessions, from the cell walker's record. The figure is then set from that reading or confirmed at 8 KiB/s, and stays provisional until then. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th. This node's own sender is held to the same figure: with a backlog it must never send below this rate, or this node misses other nodes' deadlines; constant assertions in the send scheduler hold START_RATE at or above it. Owner: the link layer."
 path_set = "link-deadlines"
 disposition = "floor"
 

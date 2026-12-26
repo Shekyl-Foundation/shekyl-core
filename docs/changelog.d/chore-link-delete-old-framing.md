@@ -5,3 +5,4 @@
 - `docs/LEVIN_PROTOCOL.md` and `docs/design/P2P_DIFFERENTIAL_HARNESS.md` are archived under `docs/completed/`.
 - **`utils/carrier/count_windows.py` and its tests are deleted.** The counter found carrier windows in a capture by the old frame's signature, so on a cell wire it counted nothing.
 - The FOLLOWUPS row on the Levin bucket header's length field is closed, resolved by the header's deletion; the body response's byte budget (`CS-Q11`) and the announce cap's `margin` (C2-R2) each have a row under their owner.
+- **`LINK_FLOOR_RATE`'s basis is one reading of the "after" run** (`BA-T58`; Rick, 2026-12-25): sustained per-session throughput on onion sessions, from the cell walker's record. The figure is set from that reading or confirmed at 8 KiB/s; its ledger row is `BA-T58`'s and the run sheet lists it there. `WSZ-8` step 7 says the Noise flip is done and the fleet rehearsal on the final wire remains.
