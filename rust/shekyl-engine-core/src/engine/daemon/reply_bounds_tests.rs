@@ -372,7 +372,11 @@ fn largest_block(
     tx: Vec<OrArchived<shekyl_rpc_types::wire::block::BlockTx>>,
 ) -> wire::block::Block {
     wire::block::Block {
-        header: largest_block_header(),
+        // A scan's read does not ask for `pow`, so its header leaves it out.
+        header: shekyl_rpc_types::wire::block::BlockHeader {
+            pow: Asked::Unasked,
+            ..largest_block_header()
+        },
         body: Bytes(vec![0xff; bytes]),
         tx,
         output_index: Integer(u64::MAX),
@@ -401,7 +405,8 @@ fn a_block_s_fields_fit_their_room() {
         tx.len()
     );
     let block = serde_json::to_vec(&largest_block(0, Vec::new())).expect("serializes");
-    let own = block.len() - header.len();
+    let unasked = serde_json::to_vec(&largest_block(0, Vec::new()).header).expect("serializes");
+    let own = block.len() - unasked.len();
     assert!(
         own < BLOCK_FIELDS,
         "a block's own fields take {own} bytes, past their room of {BLOCK_FIELDS}"

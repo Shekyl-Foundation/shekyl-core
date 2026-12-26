@@ -982,6 +982,13 @@ fn post_over_within<S: Read + Write>(
     if raw.len() > framed {
         return Ok(Bounded::Over(bound));
     }
+    // A reply that states a length past the bound is past it, however much
+    // of it was sent: the channel's reader refuses it the same way, before
+    // the body.
+    let (head, _) = head_and_body(&raw)?;
+    if content_length(head)?.is_some_and(|stated| stated > bound.get()) {
+        return Ok(Bounded::Over(bound));
+    }
     let body = http_body(&raw)?;
     if body.len() > bound.get() {
         return Ok(Bounded::Over(bound));
@@ -1016,12 +1023,7 @@ fn write_request<S: Write>(stream: &mut S, payload: &[u8]) -> Result<(), String>
 /// Not an HTTP reply, a status other than 200, a body whose length is not
 /// its `Content-Length`, or a broken chunk.
 pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let sep = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| "truncated HTTP response".to_owned())?;
-    let head = std::str::from_utf8(&raw[..sep]).map_err(|_| "non-UTF-8 HTTP header".to_owned())?;
-    let body = &raw[sep + 4..];
+    let (head, body) = head_and_body(raw)?;
     let status_line = head.lines().next().unwrap_or("");
     let status = status_line
         .split_whitespace()
@@ -1046,6 +1048,16 @@ pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         // `Connection: close` with no length: the body runs to the end.
         (false, _) => Ok(Zeroizing::new(body.to_vec())),
     }
+}
+
+/// An HTTP reply's head, as text, and the bytes after it.
+fn head_and_body(raw: &[u8]) -> Result<(&str, &[u8]), String> {
+    let sep = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "truncated HTTP response".to_owned())?;
+    let head = std::str::from_utf8(&raw[..sep]).map_err(|_| "non-UTF-8 HTTP header".to_owned())?;
+    Ok((head, &raw[sep + 4..]))
 }
 
 /// The reply's `Content-Length`, if it states one. Repeated, every copy
