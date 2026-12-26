@@ -1413,9 +1413,12 @@ its own status.
     under the same wrapping key.
   - Each seal takes a fresh nonce from the operating system's random
     source. A failure to get one is a typed error.
-  - Opening takes the expected kind and network and refuses a mismatch
-    before any decryption. The binding as associated data refuses it
-    too, so the two checks agree.
+  - Opening takes the expected kind, network and, for a persona's
+    block, slot, the slot of the file it was asked for. It compares
+    them with the clear header and refuses a mismatch with a typed error
+    naming the field, before any decryption. The header is also the
+    associated data, so a header edited to pass that comparison fails
+    the tag.
   - **RULED (Rick, 2026-12-26):** a block's slot is taken from its
     authenticated header and checked against the slot expected, never
     from the file name. A block renamed or copied to another slot's
@@ -1479,6 +1482,9 @@ its own status.
   - The body-store kind's vector pins its header and associated data.
     Round trips and refusals cover the rest: wrong kind, wrong network,
     a changed header byte, a changed ciphertext byte.
+  - A persona's block renamed to another slot's file is refused at the
+    header; one whose header slot was edited to match is refused at the
+    tag. One test holds both.
   - Each kind is a persisted block: a version constant, a fixture
     snapshot under rule 142 with the gate's scope widened to take it,
     and a rule 148 row of kind secret, one row for each kind.
