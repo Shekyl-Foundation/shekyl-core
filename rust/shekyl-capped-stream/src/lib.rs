@@ -29,6 +29,8 @@ mod read;
 mod session;
 mod sizes;
 mod stall;
+#[cfg(test)]
+mod test_sockets;
 
 pub use accept::accept_error_is_transient;
 pub use copy::{read_capped, write_capped, write_granted, READ_CHUNK_BYTES};

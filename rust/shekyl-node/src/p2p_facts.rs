@@ -77,7 +77,7 @@ impl P2pFacts for NodeP2pFacts {
         let connections = board
             .rows()
             .iter()
-            .map(|row| connection_of(row, self.network.socket_traffic(row.id().get())))
+            .map(|row| connection_of(row, self.network.socket_traffic(row.id())))
             .collect();
         Ok(ConnectionsSnapshot { now, connections })
     }

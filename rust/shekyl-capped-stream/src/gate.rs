@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_transport_layer::{
-    monotonic_ms, unix_ms_of, LinkBudget, LinkDirection, MessageClass, Observed, Turn,
+    monotonic_ms, unix_ms_of, LinkBudget, LinkDirection, MessageClass, Observed, SocketId, Turn,
 };
 use tokio::sync::Notify;
 
@@ -25,8 +25,8 @@ struct GateInner {
     clock: Mutex<Arc<dyn Fn() -> u64 + Send + Sync>>,
     /// Per session. The byte path stores into the atomic. Looking the
     /// atomic up is the only lock, and a copy does it once.
-    send_stamps: Mutex<HashMap<u64, Arc<AtomicU64>>>,
-    recv_stamps: Mutex<HashMap<u64, Arc<AtomicU64>>>,
+    send_stamps: Mutex<HashMap<SocketId, Arc<AtomicU64>>>,
+    recv_stamps: Mutex<HashMap<SocketId, Arc<AtomicU64>>>,
 }
 
 /// The monotonic millisecond of the last byte on one direction.
@@ -131,7 +131,7 @@ impl LinkGate {
     pub async fn acquire(
         &self,
         direction: LinkDirection,
-        conn: u64,
+        conn: SocketId,
         class: MessageClass,
         want: u64,
     ) -> u64 {
@@ -175,7 +175,7 @@ impl LinkGate {
     }
 
     /// One message finished. Grants of a rate-limited message stay one count.
-    pub fn record_message(&self, direction: LinkDirection, conn: u64) {
+    pub fn record_message(&self, direction: LinkDirection, conn: SocketId) {
         self.inner
             .budget
             .lock()
@@ -198,7 +198,7 @@ impl LinkGate {
 
     /// `n` bytes reached or left the socket on `conn`: what the operator
     /// reads back. A grant is not this.
-    pub fn moved(&self, direction: LinkDirection, conn: u64, n: u64) {
+    pub fn moved(&self, direction: LinkDirection, conn: SocketId, n: u64) {
         if n == 0 {
             return;
         }
@@ -210,7 +210,7 @@ impl LinkGate {
             .moved(direction, conn, n, now);
     }
 
-    pub fn leave(&self, direction: LinkDirection, conn: u64) {
+    pub fn leave(&self, direction: LinkDirection, conn: SocketId) {
         self.inner
             .budget
             .lock()
@@ -231,7 +231,7 @@ impl LinkGate {
     /// Bytes per second as of the installed clock, over the link
     /// budget's recent-speed window.
     #[must_use]
-    pub fn speed(&self, conn: u64) -> (u64, u64) {
+    pub fn speed(&self, conn: SocketId) -> (u64, u64) {
         let now = self.now();
         self.inner
             .budget
@@ -241,7 +241,7 @@ impl LinkGate {
     }
 
     #[must_use]
-    pub fn connection(&self, conn: u64) -> Observed {
+    pub fn connection(&self, conn: SocketId) -> Observed {
         self.inner
             .budget
             .lock()
@@ -252,14 +252,14 @@ impl LinkGate {
     /// The atomic for `direction` on `conn`. A copy holds it and stores
     /// when a byte is read or written. The lookup is once per copy.
     #[must_use]
-    fn stamp_map(&self, direction: LinkDirection) -> &Mutex<HashMap<u64, Arc<AtomicU64>>> {
+    fn stamp_map(&self, direction: LinkDirection) -> &Mutex<HashMap<SocketId, Arc<AtomicU64>>> {
         match direction {
             LinkDirection::Up => &self.inner.send_stamps,
             LinkDirection::Down => &self.inner.recv_stamps,
         }
     }
 
-    pub fn byte_stamp(&self, direction: LinkDirection, conn: u64) -> ByteStamp {
+    pub fn byte_stamp(&self, direction: LinkDirection, conn: SocketId) -> ByteStamp {
         let mut stamps = self.stamp_map(direction).lock().expect("byte stamps");
         let ms = stamps
             .entry(conn)
@@ -271,7 +271,7 @@ impl LinkGate {
     /// Monotonic milliseconds of the last byte, `(send, recv)`.
     /// Zero until that direction has read or written a byte.
     #[must_use]
-    pub fn activity(&self, conn: u64) -> (u64, u64) {
+    pub fn activity(&self, conn: SocketId) -> (u64, u64) {
         let load = |direction: LinkDirection| {
             self.stamp_map(direction)
                 .lock()
@@ -285,14 +285,14 @@ impl LinkGate {
 
     /// Unix milliseconds of those instants, for the operator view.
     #[must_use]
-    pub fn activity_unix(&self, conn: u64) -> (u64, u64) {
+    pub fn activity_unix(&self, conn: SocketId) -> (u64, u64) {
         let (send, recv) = self.activity(conn);
         (unix_ms_of(send), unix_ms_of(recv))
     }
 
     /// Hold this across a copy. Drop releases the fairness slot and the stamp,
     /// including when the task is aborted before the copy returns.
-    pub(crate) fn lease(&self, direction: LinkDirection, conn: u64) -> DirectionLease {
+    pub(crate) fn lease(&self, direction: LinkDirection, conn: SocketId) -> DirectionLease {
         DirectionLease {
             gate: self.clone(),
             direction,
@@ -319,7 +319,7 @@ impl LinkGate {
 pub(crate) struct HeldGrant {
     gate: LinkGate,
     direction: LinkDirection,
-    conn: u64,
+    conn: SocketId,
     /// Tokens not yet accepted by the socket.
     left: u64,
 }
@@ -330,7 +330,7 @@ impl HeldGrant {
     pub(crate) async fn acquire(
         gate: &LinkGate,
         direction: LinkDirection,
-        conn: u64,
+        conn: SocketId,
         class: MessageClass,
         want: u64,
     ) -> Self {
@@ -372,7 +372,7 @@ impl Drop for HeldGrant {
 pub(crate) struct DirectionLease {
     gate: LinkGate,
     direction: LinkDirection,
-    conn: u64,
+    conn: SocketId,
 }
 
 impl Drop for DirectionLease {
@@ -403,7 +403,7 @@ mod tests {
     #[tokio::test]
     async fn a_grant_does_not_stamp_and_a_byte_does() {
         let gate = LinkGate::new();
-        let conn = 7u64;
+        let conn = crate::test_sockets::id(7);
         assert_eq!(gate.activity(conn), (0, 0));
         assert_eq!(gate.held_stamps(), 0);
         let granted = gate

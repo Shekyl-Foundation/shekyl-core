@@ -15,7 +15,9 @@
 
 use std::borrow::Cow;
 
-use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, LinkDirection, MessageClass};
+use shekyl_transport_layer::{
+    CloseCause, CloseKind, LinkDirection, MessageClass, SocketId, SocketName,
+};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::gate::{HeldGrant, LinkGate};
@@ -34,7 +36,7 @@ pub async fn write_granted<W>(
     write: &mut W,
     bytes: &[u8],
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     class: MessageClass,
 ) -> bool
 where
@@ -120,8 +122,9 @@ pub const READ_CHUNK_BYTES: usize = 8 * 1024;
 
 /// Write queued bytes until the queue closes.
 ///
-/// `connector` names the connector on the size record's lines: each
-/// queued buffer is fed to the tap before `encode` sees it.
+/// `stall` names the socket, as the socket table minted it: the budget
+/// keys on its id, and the size record's lines carry its id and connector.
+/// Each queued buffer is fed to the tap before `encode` sees it.
 /// `encode` turns one queued buffer into the socket bytes. An empty
 /// encoding is not written. A buffer's bytes go back to its lane when its
 /// write finishes. While the writer waits on the up budget the queue says
@@ -131,16 +134,15 @@ pub async fn write_capped<W, F>(
     outbound: &ByteQueue,
     gate: &LinkGate,
     stall: &mut WriteStall,
-    connector: ConnectorId,
     mut encode: F,
 ) -> CloseCause
 where
     W: AsyncWrite + Unpin,
     F: for<'a> FnMut(&'a [u8]) -> Result<Cow<'a, [u8]>, CloseKind>,
 {
-    let conn = stall.conn();
-    let _lease = gate.lease(LinkDirection::Up, conn);
-    let mut sizes = SizeTap::new(Way::Sent, conn, connector);
+    let socket = stall.socket();
+    let _lease = gate.lease(LinkDirection::Up, socket.id());
+    let mut sizes = SizeTap::new(Way::Sent, socket);
     let cause = write_queued(write, outbound, gate, stall, &mut sizes, &mut encode).await;
     outbound.set_limited(false);
     stall.fold();
@@ -152,7 +154,7 @@ where
 async fn grant_up(
     outbound: &ByteQueue,
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     class: MessageClass,
     want: usize,
 ) -> HeldGrant {
@@ -191,7 +193,7 @@ where
     W: AsyncWrite + Unpin,
     F: for<'a> FnMut(&'a [u8]) -> Result<Cow<'a, [u8]>, CloseKind>,
 {
-    let conn = stall.conn();
+    let conn = stall.socket().id();
     let stamp = gate.byte_stamp(LinkDirection::Up, conn);
     loop {
         let taken = match outbound.pop().await {
@@ -262,7 +264,8 @@ where
 
 /// Read socket bytes until the peer or the caller stops.
 ///
-/// `connector` names the connector on the size record's lines: each piece
+/// `socket` is the name the socket table minted: the budget keys on its
+/// id, and the size record's lines carry its id and connector. Each piece
 /// `decode` returns is fed to the tap before it is queued for the session.
 /// `decode` turns one read into session frames. A slow [`crate::Session::recv`]
 /// stops this function on a full inbound queue, and TCP pushes back on
@@ -275,24 +278,23 @@ pub async fn read_capped<R, F>(
     read: &mut R,
     inbound: InboundEnd,
     gate: &LinkGate,
-    conn: u64,
-    connector: ConnectorId,
+    socket: SocketName,
     mut decode: F,
 ) -> CloseCause
 where
     R: ReadyRead + Unpin,
     F: FnMut(&[u8]) -> Result<Vec<Vec<u8>>, CloseKind>,
 {
-    let _lease = gate.lease(LinkDirection::Down, conn);
-    let mut sizes = SizeTap::new(Way::Received, conn, connector);
-    read_queued(read, &inbound, gate, conn, &mut sizes, &mut decode).await
+    let _lease = gate.lease(LinkDirection::Down, socket.id());
+    let mut sizes = SizeTap::new(Way::Received, socket);
+    read_queued(read, &inbound, gate, socket.id(), &mut sizes, &mut decode).await
 }
 
 async fn read_queued<R, F>(
     read: &mut R,
     inbound: &InboundEnd,
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     sizes: &mut SizeTap,
     decode: &mut F,
 ) -> CloseCause
