@@ -2699,8 +2699,10 @@ mod live_tests {
         holding: Vec<PathBuf>,
     }
 
-    /// Read every file under `dir`. A file Tor names for an onion service's
-    /// key (`hs_ed25519_*`) counts as holding one whatever is in it.
+    /// Read every file under `dir` that has any bytes. A file Tor names for
+    /// an onion service's key (`hs_ed25519_*`) counts as holding one whatever
+    /// is in it. A file with bytes that cannot be read fails the walk: it
+    /// cannot be shown to hold no key.
     fn walk_for_onion_key(dir: &Path, forms: &[Vec<u8>]) -> KeyWalk {
         let mut walk = KeyWalk {
             files_read: 0,
@@ -2719,7 +2721,15 @@ mod live_tests {
                     .file_name()
                     .to_string_lossy()
                     .starts_with("hs_ed25519_");
-                let bytes = std::fs::read(&path).expect("a file under the data directory");
+                // An empty file holds nothing and is not opened. On Windows a
+                // running Tor holds its `lock` file, which is empty, under a
+                // lock that refuses every read of it.
+                let len = entry.metadata().expect("the entry's metadata").len();
+                let bytes = if len == 0 {
+                    Vec::new()
+                } else {
+                    std::fs::read(&path).expect("a file under the data directory")
+                };
                 walk.files_read += 1;
                 let held = forms
                     .iter()
