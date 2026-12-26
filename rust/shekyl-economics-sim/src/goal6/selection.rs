@@ -27,6 +27,10 @@ pub(crate) struct PlacementScope {
 }
 
 impl PlacementScope {
+    pub(super) fn includes_year(&self, year: u64) -> bool {
+        matches!(self.mode, Mode::On) && (self.years.is_empty() || self.years.contains(&year))
+    }
+
     pub(super) fn full(&self) -> bool {
         matches!(self.mode, Mode::On) && self.years.is_empty() && self.roles.is_empty()
     }
@@ -90,20 +94,22 @@ impl PlacementScope {
             return Ok(None);
         }
         let markets: Vec<_> = history
-            .filter(|m| self.years.is_empty() || self.years.contains(&m.input.snapshot.year))
+            .filter(|m| self.includes_year(m.input.snapshot.year))
             .collect();
         let mut years = Vec::with_capacity(markets.len());
         for result in crate::parallel::map(&markets, |m| {
             let mut summaries = Vec::new();
             let year = m.placement(
                 |role| self.roles.is_empty() || self.roles.contains(&role),
-                |market| summaries.push(Summary::read(market, params)),
+                |market| summaries.push(Summary::read(market, &m.input, params)),
             )?;
             Ok::<_, String>((year, summaries))
         }) {
             let (year, summaries) = result?;
             years.push(year);
-            observations.extend(summaries);
+            for summary in summaries {
+                observations.push(summary?);
+            }
         }
         if !self.years.is_empty() {
             return Ok(Some(placement::sample(years)));
@@ -186,6 +192,65 @@ mod tests {
             assert_eq!(row["pooled_milli"], 0);
             assert_eq!(row["rounding_bound_milli"], 0);
             assert_eq!(row["historical_age_zero_milli"], 10_000);
+            let a3 = &row["a3"];
+            assert_eq!(a3["epoch_budget_atomic"], 0);
+            assert_eq!(a3["window"]["minted_atomic"], 0);
+            assert!(a3["free_entry"].is_null());
+            assert!(a3["window"]["stranded_fraction"].is_null());
+            assert!(a3["every_epoch"]["non_claiming_fraction"].is_null());
+            assert!(a3["epoch_reward_p10_p50_p90_skl"].is_null());
+        }
+    }
+
+    #[test]
+    fn market_claims_use_the_priced_book_and_legal_prefixes() {
+        let mut market = tiny_market();
+        let input = &mut market.input;
+        input.snapshot.circulating_atomic = input.bond_floor_atomic * 30;
+        input.purse_atomic = crate::burden::COIN * input.blocks_per_year;
+        input.snapshot.emission_skl_per_epoch = input.epoch_blocks as f64;
+        market.price(Purpose::Yearly).unwrap();
+        let mut summaries = Vec::new();
+        scope(&["--placement-role=accessibility"])
+            .unwrap()
+            .place(
+                std::iter::once(&market),
+                &SimParams::default(),
+                &mut summaries,
+            )
+            .unwrap();
+        let rows = to_value(summaries).unwrap();
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row["personas"], 3);
+            let a3 = &row["a3"];
+            let schedule = &a3["free_entry"];
+            let batch = schedule["window"].as_array().unwrap();
+            let epochs = a3["window"]["epochs"].as_u64().unwrap();
+            let cap = shekyl_archival_retention::MAX_SETTLEMENT_EPOCHS_PER_EMISSION as u64;
+            assert_eq!(
+                batch
+                    .iter()
+                    .map(|q| q["epochs"].as_u64().unwrap())
+                    .sum::<u64>(),
+                epochs
+            );
+            assert!(batch.iter().all(|q| q["epochs"].as_u64().unwrap() <= cap));
+            assert!(schedule["scheduled_paid_epochs"].as_u64().unwrap() > 0);
+            assert_eq!(schedule["scheduled_expired_atomic"], 0);
+            let reward = schedule["scheduled_reward_atomic"].as_u64().unwrap();
+            assert_eq!(a3["every_epoch"]["minted_atomic"], 3 * reward);
+            assert_eq!(a3["window"]["minted_atomic"], 3 * reward * epochs);
+            assert_eq!(
+                a3["one_transaction_per_window"]["minted_atomic"],
+                3 * reward * epochs.min(cap)
+            );
+            assert_eq!(a3["window"]["non_claiming_personas"], 0);
+            assert!(
+                batch[0]["fee_atomic"].as_u64().unwrap()
+                    > schedule["every_epoch"]["fee_atomic"].as_u64().unwrap()
+            );
         }
     }
 

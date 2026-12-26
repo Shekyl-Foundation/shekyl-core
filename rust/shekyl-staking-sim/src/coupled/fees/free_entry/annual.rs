@@ -6,6 +6,8 @@
 //! Price the economics simulator's annual purses with the same free-entry
 //! search as the snapshot control. Placement uses a floor probe only
 //! to size the scheduled claim. It never sets the population.
+mod claim_schedule;
+pub use claim_schedule::{ClaimBatch, ClaimSchedule};
 pub mod placement;
 use super::*;
 use shekyl_tx_weight::SpendLayers;
