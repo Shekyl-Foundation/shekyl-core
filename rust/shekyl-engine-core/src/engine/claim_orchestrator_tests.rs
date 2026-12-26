@@ -111,11 +111,12 @@ fn provability_boundary_refuses_a_coin_maturing_at_the_reference_height() {
     let (earlier, mut at) = (coin(7), coin(8));
     at.spendable_height = BlockHeight::from_raw(earlier.spendable_height.to_raw() + 1);
     let designate = |records: &[PFundingOutputRecord], reference: BlockHeight| {
-        BackingSet::of_persona(records, PSlot::from_raw(0), reference).designate_pair(
-            &SpentRecordsDurablyPruned::for_test(),
-            &BTreeSet::new(),
-            reference,
+        BackingSet::of_persona(
+            records,
+            PSlot::from_raw(0),
+            crate::engine::test_support::horizon_at(reference.to_raw()),
         )
+        .designate_pair(&SpentRecordsDurablyPruned::for_test(), &BTreeSet::new())
     };
 
     let reference = at.spendable_height;
@@ -378,6 +379,7 @@ mod end_to_end {
                     funding_records: &funding_records,
                     reserved: &reserved,
                     p_canonical_id: p_id,
+                    reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
                 |_| panic!("a refused lane must not reach the block-hash lookup"),
@@ -411,6 +413,7 @@ mod end_to_end {
                     funding_records: &[],
                     reserved: &reserved,
                     p_canonical_id: p_id,
+                    reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
                 |_| panic!("a refused claim must not reach the block-hash lookup"),
@@ -446,6 +449,7 @@ mod end_to_end {
                 funding_records: &funding_records,
                 reserved: &reserved,
                 p_canonical_id: p_id,
+                reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
             },
             estimates,
             |height| {

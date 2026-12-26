@@ -5953,10 +5953,10 @@ async fn pending_block(
 }
 
 /// Mine until a funding output of the persona at `p_slot`, as the sealed
-/// persona scan holds it, is in the tree at the canonical reference for the
-/// daemon-claimed tip: the sweep's own eligibility test
-/// (`in_tree_at_reference`), so a plan signed without its draw still signs
-/// no earlier than its funding allows.
+/// persona scan holds it, is ready at the canonical reference for the
+/// daemon-claimed tip under the session's reorg depth: the post's own
+/// eligibility test (`PFundingOutputRecord::ready`), so a plan signed
+/// without its draw still signs no earlier than its funding allows.
 async fn mine_until_funding_at_reference(
     daemon: &RegtestDaemon,
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
@@ -5965,7 +5965,10 @@ async fn mine_until_funding_at_reference(
     max_batches: usize,
 ) {
     for _ in 0..=max_batches {
-        let daemon_client = { arc.read().await.daemon().clone() };
+        let (daemon_client, depth) = {
+            let g = arc.read().await;
+            (g.daemon().clone(), g.file().effective_max_reorg_depth())
+        };
         let tip = super::pscan::block_source::daemon_claimed_tip(&daemon_client)
             .await
             .expect("claimed tip");
@@ -5974,10 +5977,14 @@ async fn mine_until_funding_at_reference(
             .expect("pscan seal")
             .expect("the persona scan has sealed its state");
         let at_reference = super::bond_plan::canonical_reference(tip).is_some_and(|reference| {
-            state.funding_outputs().iter().any(|r| {
-                r.p_slot == p_slot
-                    && shekyl_curve_tree::in_tree_at_reference(r.spendable_height, reference)
-            })
+            let Some(top) = tip.tip() else {
+                return false;
+            };
+            let horizon = shekyl_engine_state::SpendHorizon::anchored(top, reference, depth);
+            state
+                .funding_outputs()
+                .iter()
+                .any(|r| r.p_slot == p_slot && r.ready(horizon))
         });
         if at_reference {
             return;
@@ -7785,6 +7792,7 @@ async fn e2e_release_accepted_and_connected() {
                 | ReleaseRequestError::Stake(StakeEngineError::Assembly(
                     BondAssemblyError::ReferenceResyncing { .. }
                     | BondAssemblyError::OutputNotYetDrained { .. }
+                    | BondAssemblyError::FundingNotYetDeep { .. }
                     | BondAssemblyError::OutputNotYetRegistered { .. },
                 ))),
             ) => {

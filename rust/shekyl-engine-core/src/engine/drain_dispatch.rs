@@ -275,7 +275,7 @@ where
         // needs, and capture the wallet's own primary address (the drain
         // destination is engine-resolved, T-DS-3). A drain anchors off the
         // wallet's own synced tip (self-initiated, like a bond post).
-        let (daemon, stake, curve_tree, store, ledger, primary) = {
+        let (daemon, stake, curve_tree, store, ledger, primary, reorg_depth) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainRequestError::NotStaker)?;
             (
@@ -285,6 +285,7 @@ where
                 g.pending_store(),
                 g.ledger.clone(),
                 g.primary_address(),
+                g.file().effective_max_reorg_depth(),
             )
         };
         // One question: the tip and the hashes below it are one ledger's.
@@ -385,6 +386,7 @@ where
                 fee_estimates,
                 retired,
                 chain_tip,
+                reorg_depth,
             },
             block_hash_at,
         )

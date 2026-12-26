@@ -107,6 +107,24 @@ pub(crate) enum BondAssemblyError {
         gindex: u64,
     },
 
+    /// A funding output in the reference tree whose block is not yet the
+    /// session's reorg depth deep (`max(17, effective_max_reorg_depth)`):
+    /// a reorg the session follows could still take it back, so nothing
+    /// spends it yet. Wait-and-retry, like [`Self::OutputNotYetDrained`],
+    /// and never folded into it: the tree has the leaf; the chain is not
+    /// yet deep enough over it.
+    #[error(
+        "funding output (gindex {gindex}) is not yet the session's reorg depth deep; \
+         it is in {} more blocks",
+        wait.to_raw()
+    )]
+    FundingNotYetDeep {
+        /// The global output index waiting for depth.
+        gindex: u64,
+        /// Blocks the tip must advance until it is deep enough.
+        wait: shekyl_types::BlockCount,
+    },
+
     /// A funding output the curve tree does not serve yet, so it holds no
     /// captures for its membership path. The wallet's outputs are registered
     /// when it loads and at each refresh, and a spend never registers one

@@ -180,6 +180,11 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
              syncing; retry after the next refresh"
                 .to_owned()
         }
+        BondAssemblyError::FundingNotYetDeep { .. } => {
+            "a persona funding output is not yet deep enough in the chain to spend; \
+             wait a few blocks and retry"
+                .to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -500,14 +505,15 @@ where
     /// own output ([`plan_funding`] over `own`) out of the sealed records,
     /// the floor and fee it must cover (including the
     /// [`BondAssemblyError::BondFloorZero`] typed refusal), and the reference
-    /// at `reference_height` (the canonical one for the daemon-claimed tip,
-    /// BD-Q3).
+    /// at `horizon`'s (the canonical one for the daemon-claimed tip,
+    /// BD-Q3). The funding is spent only once it is ready at `horizon`:
+    /// in that reference's tree and the session's reorg depth deep.
     #[allow(clippy::too_many_arguments)] // the post's full funding surface
     pub(crate) async fn bond_funding_at(
         self_arc: Arc<RwLock<Self>>,
         store: &PendingPostStore<WalletFilePendingSealStore>,
         curve_tree: &CurveTreeHandle,
-        reference_height: BlockHeight,
+        horizon: shekyl_engine_state::SpendHorizon,
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
         p_slot: PSlot,
         holdings: &HoldingsDescriptor,
@@ -515,6 +521,12 @@ where
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
     ) -> Result<BondFunding, BondAssemblyError> {
+        let reference_height =
+            horizon
+                .reference()
+                .ok_or(BondAssemblyError::ReferenceResyncing {
+                    detail: "chain too short to anchor a reference",
+                })?;
         let (reference, tree_depth) =
             reference_block_at(curve_tree, reference_height, tip_hash_at).await?;
 
@@ -537,7 +549,7 @@ where
             basis.pscan().map_or(&[][..], |s| s.funding_outputs()),
             p_slot,
             own,
-            reference_height,
+            horizon,
         )?;
 
         let floor = AtomicUnits::from_raw(bond_floor(

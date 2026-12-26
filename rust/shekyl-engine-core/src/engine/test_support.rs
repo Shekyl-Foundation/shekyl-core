@@ -1221,6 +1221,17 @@ pub(crate) fn wire_tx_bytes() -> Vec<u8> {
 
 /// Canonical [`PFundingOutputRecord`] test fixture — delegates to the
 /// feature-gated `__test_helpers` builder, which owns the full field list
+/// The horizon of a persona spend that anchors at its own tip under the
+/// default reorg depth: the fixture shape where a record's readiness is
+/// its maturity alone (the default depth is below the 17 blocks the tree
+/// takes). A test of the depth builds its own [`SpendHorizon::anchored`].
+///
+/// [`SpendHorizon::anchored`]: shekyl_engine_state::SpendHorizon::anchored
+pub(crate) fn horizon_at(tip: u64) -> shekyl_engine_state::SpendHorizon {
+    let tip = shekyl_types::BlockHeight::from_raw(tip);
+    shekyl_engine_state::SpendHorizon::anchored(tip, tip, shekyl_engine_state::MIN_REORG_DEPTH)
+}
+
 /// (one owner: a field added to the record is applied there once, and the
 /// in-crate suites and the `test-helpers` downstream consumers share it).
 /// `spendable_height` is derived through the same shared X5 maturity math the

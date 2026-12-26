@@ -170,7 +170,7 @@ fn only_the_cooldown_waits_for_the_close() {
         ReleaseRequestError::InputRaced,
         ReleaseRequestError::Pair(PersonaPairError::InFlight),
         ReleaseRequestError::Pair(PersonaPairError::NotYetProvable {
-            provable_at: shekyl_types::BlockHeight::from_raw(95),
+            wait: shekyl_types::BlockCount::ONE,
         }),
         ReleaseRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
             kind: AmbiguousErrorKind::NotTaken,
@@ -375,7 +375,7 @@ fn a_drain_waits_for_what_lifts_it() {
         drain(DrainOrchestrationError::Pair(PersonaPairError::InFlight)),
         drain(DrainOrchestrationError::Pair(
             PersonaPairError::NotYetProvable {
-                provable_at: BlockHeight::from_raw(7),
+                wait: shekyl_types::BlockCount::ONE,
             },
         )),
         DrainRequestError::Submit(BroadcastSubmitError::Submit(SubmitterError::Ambiguous {

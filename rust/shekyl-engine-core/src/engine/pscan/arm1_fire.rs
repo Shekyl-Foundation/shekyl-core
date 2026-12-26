@@ -255,7 +255,11 @@ pub async fn run_arm1_fire() -> Result<Arm1FireReport, String> {
             records.iter(),
             PSlot::from_raw(SLOT),
             &[spent],
-            BlockHeight::from_raw(u64::MAX),
+            shekyl_engine_state::SpendHorizon::anchored(
+                BlockHeight::from_raw(u64::MAX),
+                BlockHeight::from_raw(u64::MAX),
+                shekyl_engine_state::MIN_REORG_DEPTH,
+            ),
         ),
         Err(BondAssemblyError::PlanFundingGone)
     );

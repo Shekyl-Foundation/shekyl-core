@@ -305,7 +305,7 @@ where
     ) -> Result<EmissionClaimReceipt, EmissionClaimRequestError> {
         // Brief read: clone the actor handles + the ledger snapshot the
         // pipeline needs (same discipline as the stake's due sign).
-        let (daemon, stake, curve_tree, pending_gate, store, ledger) = {
+        let (daemon, stake, curve_tree, pending_gate, store, ledger, reorg_depth) = {
             let g = self_arc.read().await;
             let stake = g
                 .stake_handle()
@@ -317,6 +317,7 @@ where
                 g.pending_gate.clone(),
                 g.pending_store(),
                 g.ledger.clone(),
+                g.file().effective_max_reorg_depth(),
             )
         };
         let snapshot = ledger.snapshot().await?;
@@ -380,6 +381,7 @@ where
                 funding_records,
                 reserved,
                 p_canonical_id,
+                reorg_depth,
             },
             estimates,
             block_hash_at,

@@ -72,7 +72,8 @@ pub enum PlanWait {
     NodeSyncing,
     /// Temporary: the persona scan, the curve tree or the wallet ledger is
     /// behind the chain, so the funding, the final shards or a canonical
-    /// reference cannot be read yet.
+    /// reference cannot be read yet; or the funding is not yet spendable,
+    /// in the reference's tree and the session's reorg depth deep.
     WalletBehind,
     /// Limited: the fee at the live rate is above what the funding holds
     /// beyond the bond's floor.

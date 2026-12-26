@@ -432,7 +432,7 @@ where
         // Brief read: clone the actor handles + the ledger snapshot the
         // assembly needs (same discipline as submit_drain). The exit anchors
         // off the wallet's own synced tip, like a bond post.
-        let (daemon, stake, curve_tree, pending_gate, store, ledger) = {
+        let (daemon, stake, curve_tree, pending_gate, store, ledger, reorg_depth) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(ReleaseRequestError::NotStaker)?;
             (
@@ -442,6 +442,7 @@ where
                 g.pending_gate.clone(),
                 g.pending_store(),
                 g.ledger.clone(),
+                g.file().effective_max_reorg_depth(),
             )
         };
         // One question: the tip and the hashes below it are one ledger's.
@@ -577,9 +578,13 @@ where
         // claim uses. The count is judged over every coin of the persona's
         // own, so a wallet that holds one or three refuses by name before
         // anything is proved.
-        let pair = BackingSet::of_persona(funding_records, p_slot, chain_tip)
-            .designate_pair(pruning_landed, reserved, reference_height)?
-            .into_records();
+        let pair = BackingSet::of_persona(
+            funding_records,
+            p_slot,
+            shekyl_engine_state::SpendHorizon::anchored(chain_tip, reference_height, reorg_depth),
+        )
+        .designate_pair(pruning_landed, reserved)?
+        .into_records();
 
         // The exit's fee is the `P`-lane fee on its own weight: the
         // extra-input model over its `Release` vin and its two spends. The

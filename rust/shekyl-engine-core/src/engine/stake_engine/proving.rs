@@ -37,6 +37,13 @@
 //! and a release, selects only unreserved ones. The owner's withdrawal of
 //! the plan frees the output while the post is proved, and the post then
 //! finds its plan gone and is dropped unsent.
+//!
+//! **Withdrawal while proving.** The withdrawal does not end the post's
+//! round: the proof runs on, its answer is wasted, and the post is dropped
+//! unsent as above. That is safe, since nothing is sent and the freed
+//! output is spent by nothing the dropped post holds. It is one cell of the
+//! stake lifecycle table (OW-R5 package 12, `STAKE_LIFECYCLE.md`), whose
+//! owner decides every event on its own state.
 
 use std::collections::BTreeMap;
 use std::future::Future;

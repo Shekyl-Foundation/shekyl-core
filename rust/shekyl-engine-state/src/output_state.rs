@@ -75,6 +75,20 @@ impl SpendHorizon {
         }
     }
 
+    /// The horizon of a spend built at `tip` that anchors to `reference`,
+    /// a block the spend chose itself (a persona's spends anchor below
+    /// the tree's ingested tip when the tree lags the chain), under the
+    /// session's `reorg_depth`. The depth is counted from `tip`, as in
+    /// [`Self::at_tip`].
+    #[must_use]
+    pub fn anchored(tip: BlockHeight, reference: BlockHeight, reorg_depth: BlockCount) -> Self {
+        Self {
+            tip,
+            reference: Some(reference),
+            reorg_depth,
+        }
+    }
+
     /// The synced tip this horizon is at.
     #[must_use]
     pub const fn tip(self) -> BlockHeight {

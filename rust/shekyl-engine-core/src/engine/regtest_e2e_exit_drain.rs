@@ -88,13 +88,14 @@ async fn release_paying_the_exit_keys(
     persona: PCanonicalId,
 ) -> Result<(Vec<u8>, [u64; RELEASE_OUTPUTS]), String> {
     let slot = PSlot::from_raw(SLOT);
-    let (daemon, curve_tree, store, ledger) = {
+    let (daemon, curve_tree, store, ledger, reorg_depth) = {
         let g = arc.read().await;
         (
             g.daemon().clone(),
             g.curve_tree.clone(),
             g.pending_store(),
             g.ledger.clone(),
+            g.file().effective_max_reorg_depth(),
         )
     };
     let snapshot = ledger.snapshot().await.expect("the ledger owner runs");
@@ -129,14 +130,14 @@ async fn release_paying_the_exit_keys(
         anchored_reference_block(&curve_tree, Some(tip), move |h| snapshot.block_hash_at(h))
             .await
             .map_err(|e| e.to_string())?;
-    let pair = BackingSet::of_persona(funding_records, slot, tip)
-        .designate_pair(
-            &SpentRecordsDurablyPruned::for_test(),
-            basis.reserved(),
-            reference.height,
-        )
-        .map_err(|e| e.to_string())?
-        .into_records();
+    let pair = BackingSet::of_persona(
+        funding_records,
+        slot,
+        shekyl_engine_state::SpendHorizon::anchored(tip, reference.height, reorg_depth),
+    )
+    .designate_pair(&SpentRecordsDurablyPruned::for_test(), basis.reserved())
+    .map_err(|e| e.to_string())?
+    .into_records();
     let layers = shekyl_tx_weight::SpendLayers::new(tree_depth)
         .expect("the reference tree has leaves")
         .as_proof();

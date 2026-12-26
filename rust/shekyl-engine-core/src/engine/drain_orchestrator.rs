@@ -24,9 +24,9 @@ use std::collections::BTreeSet;
 
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
-use shekyl_engine_state::PendingPostBlock;
+use shekyl_engine_state::{PendingPostBlock, SpendHorizon};
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId};
+use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
 use super::backing_set::{BackingSet, PersonaPairError};
@@ -201,19 +201,18 @@ impl NoExitOwed {
         records: &[PFundingOutputRecord],
         slot: super::stake_engine::PSlot,
         reserved: &BTreeSet<GlobalOutputIndex>,
-        tip: BlockHeight,
-        reference_height: BlockHeight,
+        horizon: SpendHorizon,
     ) -> Result<Vec<PFundingOutputRecord>, DrainOrchestrationError> {
         match &self.owed {
-            OwedCoins::PersonasOwn { .. } => Ok(BackingSet::of_persona(records, slot, tip)
-                .designate_pair(pruning_landed, reserved, reference_height)?
+            OwedCoins::PersonasOwn { .. } => Ok(BackingSet::of_persona(records, slot, horizon)
+                .designate_pair(pruning_landed, reserved)?
                 .into_records()
                 .into()),
             OwedCoins::PlanFunding(_) => {
                 let funding: Vec<PFundingOutputRecord> =
                     scoped_records(pruning_landed, records, slot, reserved)
                         .into_iter()
-                        .filter(|r| self.covers(r) && is_mature(r, reference_height))
+                        .filter(|r| self.covers(r) && r.ready(horizon))
                         .collect();
                 // A funding coin with no record left was spent elsewhere, and
                 // the rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md`
@@ -261,15 +260,6 @@ impl std::fmt::Debug for NoExitOwed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("NoExitOwed(<redacted persona>)")
     }
-}
-
-/// Whether a record can be spent at `reference_height`: a
-/// record is provable (spendable) once its leaf is in the curve tree at the
-/// reference height — [`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference),
-/// the rule the backing/claim paths apply (a record whose leaf is not yet in the tree has no
-/// membership path and cannot be spent).
-fn is_mature(record: &PFundingOutputRecord, reference_height: BlockHeight) -> bool {
-    shekyl_curve_tree::in_tree_at_reference(record.spendable_height, reference_height)
 }
 
 /// Why the drain orchestration pipeline refused before (or at) the actor
@@ -386,6 +376,10 @@ pub(crate) struct DrainCtx<'a> {
     /// before the first block is scanned; the anchor refuses it as
     /// resyncing.
     pub chain_tip: Option<shekyl_types::BlockHeight>,
+    /// The session's reorg depth (`WalletFile::effective_max_reorg_depth`):
+    /// a coin is drained only once its block is that deep, and in the
+    /// reference's tree.
+    pub reorg_depth: shekyl_types::BlockCount,
 }
 
 /// One orchestrated drain: the actor's assembled reply plus what the
@@ -521,8 +515,7 @@ pub(crate) async fn orchestrate_drain(
         ctx.funding_records,
         p_slot,
         ctx.reserved,
-        tip,
-        reference_height,
+        SpendHorizon::anchored(tip, reference_height, ctx.reorg_depth),
     )?;
     let total = AtomicUnits::checked_sum(coins.iter().map(|r| r.amount))
         .ok_or(DrainError::AmountOverflow)?;

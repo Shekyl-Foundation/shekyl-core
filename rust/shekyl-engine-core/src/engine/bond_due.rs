@@ -140,7 +140,8 @@ impl DueBlock {
         match e {
             BondAssemblyError::InsufficientFunding { .. } => Self::Wait(PlanWait::FeeAboveFunding),
             BondAssemblyError::ReferenceResyncing { .. }
-            | BondAssemblyError::OutputNotYetDrained { .. } => Self::Wait(PlanWait::WalletBehind),
+            | BondAssemblyError::OutputNotYetDrained { .. }
+            | BondAssemblyError::FundingNotYetDeep { .. } => Self::Wait(PlanWait::WalletBehind),
             BondAssemblyError::PlanFundingGone => {
                 tracing::warn!(reason = %e, "staking: a due stake was not signed");
                 Self::Wait(PlanWait::WalletBehind)
@@ -156,6 +157,7 @@ impl DueBlock {
             }
             StakeEngineError::Assembly(
                 BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::FundingNotYetDeep { .. }
                 | BondAssemblyError::OutputNotYetRegistered { .. },
             ) => Self::Wait(PlanWait::WalletBehind),
             other => Self::assembly("bond assembly", other),
@@ -328,6 +330,14 @@ where
             Err(e) => return Err(DueBlock::from_serving_turn("begin serving", e)),
         }
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        // The post spends its funding once it is ready at this reference
+        // under the session's reorg depth (`max(17, depth)`).
+        let top = tip.tip().ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        let horizon = shekyl_engine_state::SpendHorizon::anchored(
+            top,
+            canonical,
+            self_arc.read().await.file().effective_max_reorg_depth(),
+        );
 
         // The live fee snapshot, refused by name when unusable; the post is
         // priced on its own weight from it.
@@ -386,7 +396,7 @@ where
             self_arc.clone(),
             &store,
             &curve_tree,
-            canonical,
+            horizon,
             tip_hash_at,
             p_slot,
             filled.descriptor(),

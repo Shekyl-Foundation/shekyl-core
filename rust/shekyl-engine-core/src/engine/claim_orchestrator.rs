@@ -100,9 +100,8 @@ use shekyl_curve_tree::{
     TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-#[cfg(test)]
-use shekyl_types::BlockCount;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_engine_state::SpendHorizon;
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 
 /// Why the claim pipeline refused before (or at) the actor hand-off. Every
 /// arm is caller-recoverable state, not a defect: refetch/resync/refund and
@@ -184,6 +183,10 @@ pub(crate) struct ClaimAssemblyContext<'a> {
     pub reserved: &'a BTreeSet<GlobalOutputIndex>,
     /// The claimant persona's canonical id — the fetch's single query field.
     pub p_canonical_id: PCanonicalId,
+    /// The session's reorg depth (`WalletFile::effective_max_reorg_depth`):
+    /// the pair is spent only once its block is that deep, and in the
+    /// reference's tree.
+    pub reorg_depth: BlockCount,
 }
 
 /// The gather tip and the claim's curve-tree reference height, or a refusal
@@ -328,11 +331,12 @@ async fn anchor_claim<R: WalletChainReader>(
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
     // designation moves into the build's seal).
-    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip).designate_pair(
-        ctx.pruning_landed,
-        ctx.reserved,
-        reference_height,
-    )?;
+    BackingSet::of_persona(
+        ctx.funding_records,
+        p_slot,
+        SpendHorizon::anchored(gather_tip, reference_height, ctx.reorg_depth),
+    )
+    .designate_pair(ctx.pruning_landed, ctx.reserved)?;
 
     // 5 (the snapshot). One reference, every membership path against it;
     // its depth prices the claim.
@@ -372,8 +376,16 @@ async fn build_claim(
     //    the gather tip, provable at the reference — so the handler's
     //    same-tip operand holds by construction (`backing_set.rs` stores
     //    ONE height).
-    let pair = BackingSet::of_persona(ctx.funding_records, p_slot, anchored.gather_tip)
-        .designate_pair(ctx.pruning_landed, ctx.reserved, anchored.reference.height)?;
+    let pair = BackingSet::of_persona(
+        ctx.funding_records,
+        p_slot,
+        SpendHorizon::anchored(
+            anchored.gather_tip,
+            anchored.reference.height,
+            ctx.reorg_depth,
+        ),
+    )
+    .designate_pair(ctx.pruning_landed, ctx.reserved)?;
 
     // The claim's shape, before any path exists. The emission input's length
     // and the mint come from the kept epochs; the spends are the pair.

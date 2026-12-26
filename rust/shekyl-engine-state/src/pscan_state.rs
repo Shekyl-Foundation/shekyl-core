@@ -292,6 +292,18 @@ pub struct PFundingOutputRecord {
     pub spendable_height: BlockHeight,
 }
 
+impl PFundingOutputRecord {
+    /// Whether a persona's spend at `horizon` can spend this output: its
+    /// leaf is in the tree at the spend's reference and its block is the
+    /// session's reorg depth deep ([`SpendHorizon::ready`]). Every persona
+    /// spend asks this, so none spends an output a reorg the session
+    /// follows could still take back.
+    #[must_use]
+    pub fn ready(&self, horizon: crate::SpendHorizon) -> bool {
+        horizon.ready(self.height, self.spendable_height)
+    }
+}
+
 impl std::fmt::Debug for PFundingOutputRecord {
     /// **Redacted on purpose** — a row of `P`'s funding history (persona slot,
     /// amount, placement). Same discipline as [`BondPostRecord`].
