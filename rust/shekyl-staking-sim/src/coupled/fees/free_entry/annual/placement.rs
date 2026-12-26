@@ -6,9 +6,11 @@
 //! Fresh entry conditional on the priced population. No balances or
 //! holdings flow back to the search or across years.
 mod draw;
+mod observation;
 use super::*;
 use crate::market_entry::{EntryPolicy, Timing};
 use crate::metrics::N_BANDS;
+pub use observation::{MarketObservation, Shard};
 use shekyl_archival_retention::join_scarcity_micro;
 use std::collections::BTreeMap;
 
@@ -154,14 +156,45 @@ fn mask(ages: &[Cohort], held: &[u64], witness: usize, policy: EntryPolicy) -> M
     }
 }
 
+struct Capture<'a> {
+    snapshot: &'a Snapshot,
+    role: Role,
+    observe: &'a mut dyn FnMut(&MarketObservation),
+}
+
 fn measure(
     ages: &[Cohort],
     price: &Price,
     policy: EntryPolicy,
     timing: Timing,
     compare: bool,
+    capture: Option<Capture<'_>>,
 ) -> Result<Coverage, String> {
-    let held = draw::place(ages, price, policy, timing)?;
+    let mut picks = Vec::new();
+    if capture.is_some() {
+        let pairs =
+            usize::try_from(price.book.pairs).map_err(|_| "pair count exceeds address space")?;
+        picks
+            .try_reserve_exact(pairs)
+            .map_err(|_| "cannot allocate portfolio list")?;
+    }
+    let held = draw::place(
+        ages,
+        price,
+        policy,
+        timing,
+        capture.as_ref().map(|_| &mut picks),
+    )?;
+    if let Some(Capture {
+        snapshot,
+        role,
+        observe,
+    }) = capture
+    {
+        observe(&MarketObservation::new(
+            snapshot, role, price, ages, &held, picks,
+        )?);
+    }
     let b = price.book;
     let mut minimum = b.personas;
     let mut witness = 0;
@@ -249,8 +282,14 @@ struct Cell {
 impl Cell {
     fn compare(&mut self, ages: &[Cohort]) -> Result<(), String> {
         for policy in [EntryPolicy::ServedPlusNew, EntryPolicy::ShortfallFirst] {
-            self.comparisons
-                .push(measure(ages, &self.price, policy, Timing::Staggered, true)?);
+            self.comparisons.push(measure(
+                ages,
+                &self.price,
+                policy,
+                Timing::Staggered,
+                true,
+                None,
+            )?);
         }
         Ok(())
     }
@@ -260,6 +299,7 @@ pub fn place_year<'a>(
     input: &MarketYear,
     readings: impl Iterator<Item = &'a Reading>,
     selected: impl Fn(Role) -> bool,
+    mut observe: impl FnMut(&MarketObservation),
 ) -> Result<PlacementYear, String> {
     input.validate()?;
     let y = &input.snapshot;
@@ -281,13 +321,22 @@ pub fn place_year<'a>(
         };
         assert_eq!(shards, p.eligible_pruned);
         let milestone = matches!(y.year, 1 | 10 | 30);
-        let wallet = |timing| {
+        let mut wallet = |timing| {
             measure(
                 &ages,
                 p,
                 EntryPolicy::Wallet,
                 timing,
                 timing == Timing::Staggered,
+                if timing == Timing::Staggered && p.cost_fraction == 0. {
+                    Some(Capture {
+                        snapshot: y,
+                        role,
+                        observe: &mut observe,
+                    })
+                } else {
+                    None
+                },
             )
         };
         let mut cell = Cell {
