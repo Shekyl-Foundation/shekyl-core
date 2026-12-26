@@ -33,8 +33,15 @@
 //! [`crate::message_signing`]'s one split of a 72-byte expansion.
 //!
 //! The input keying material is the account's master seed. A multisig
-//! member expands its own 32-byte claim seed through the same derivation
-//! (§12.8; the multisig slice of the build).
+//! member expands its own 32-byte [`MemberClaimSeed`], drawn at setup and
+//! kept in its member file, through the same derivation (§12.8). The
+//! group's anchor frames the group's two points, its threshold and size,
+//! and its members' anchors (§12.3, [`group_anchor`]):
+//!
+//! ```text
+//! group_anchor = frame("shekyl/multisig-claim-anchor-v1", name_id,
+//!                      [B_group, Y_group, m ‖ n, a_1 ‖ … ‖ a_n])   32 bytes
+//! ```
 //!
 //! **Staged** (rule 23): the consumer is the address's anchor field and the
 //! record's `-v2` preimage, the byte-moving slice of the `OKC-Q1` build
@@ -82,6 +89,15 @@ impl ClaimAnchor {
     /// The anchor's bytes.
     pub fn as_bytes(&self) -> &[u8; CLAIM_ANCHOR_LEN] {
         &self.0
+    }
+
+    /// 32 bytes read off the wire (a group descriptor, an address) as an
+    /// anchor, unverified: nothing here checks that they are the name
+    /// frame of any two keys. An anchor that is not can be written into a
+    /// record but can never be claimed, since a claim's verifier
+    /// recomputes the frame with the network's `name_id` (§12.2).
+    pub fn from_wire_unverified(bytes: [u8; CLAIM_ANCHOR_LEN]) -> Self {
+        Self(bytes)
     }
 }
 
@@ -149,6 +165,135 @@ pub fn account_claim_public_keys(
     network: Network,
 ) -> Result<ClaimPublicKeys, CryptoError> {
     claim_public_keys_from_ikm(master_seed, network)
+}
+
+/// Bytes of a multisig member's claim seed (§12.8).
+pub const MEMBER_CLAIM_SEED_LEN: usize = 32;
+
+/// A multisig member's claim seed: 32 bytes from the system's random
+/// source, kept in the member's file, from which its claim keys expand
+/// through the account's derivation (§12.8, `OKC-Q3` (i)). A member file
+/// is not derived from a seed, so losing it loses the claim, as it loses
+/// the share. No `Debug`, wiped on drop (rule 35).
+pub struct MemberClaimSeed(Zeroizing<[u8; MEMBER_CLAIM_SEED_LEN]>);
+
+impl MemberClaimSeed {
+    /// A fresh seed from `rng`. The member calls this once, at setup.
+    pub fn generate(rng: &mut (impl rand::RngCore + rand::CryptoRng)) -> Self {
+        let mut seed = Zeroizing::new([0u8; MEMBER_CLAIM_SEED_LEN]);
+        rng.fill_bytes(seed.as_mut());
+        Self(seed)
+    }
+
+    /// The seed as the member file stores it.
+    pub fn from_bytes(bytes: Zeroizing<[u8; MEMBER_CLAIM_SEED_LEN]>) -> Self {
+        Self(bytes)
+    }
+
+    /// The seed's bytes, for the member file's encrypted body.
+    pub fn as_bytes(&self) -> &[u8; MEMBER_CLAIM_SEED_LEN] {
+        &self.0
+    }
+
+    /// The member's claim keys: the account's derivation with this seed as
+    /// the input keying material, under the network's salt (§12.8).
+    ///
+    /// # Errors
+    ///
+    /// As [`account_claim_public_keys`].
+    pub fn claim_public_keys(&self, network: Network) -> Result<ClaimPublicKeys, CryptoError> {
+        claim_public_keys_from_ikm(self.0.as_ref(), network)
+    }
+}
+
+/// The group anchor's domain: the frame of
+/// `[B_group, Y_group, m ‖ n, a_1 ‖ … ‖ a_n]` under the network's
+/// `name_id`, 32 bytes (§12.3).
+pub const MULTISIG_CLAIM_ANCHOR: NameDomain<4> =
+    NameDomain::new(b"shekyl/multisig-claim-anchor-v1");
+
+/// Why a group anchor was refused (§12.3).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GroupAnchorError {
+    /// The members' anchors are not `n` in number.
+    #[error("the group has {n} members but {got} anchors")]
+    MemberCount {
+        /// The group's size.
+        n: u8,
+        /// The anchors given.
+        got: usize,
+    },
+    /// The threshold is zero or exceeds the group's size.
+    #[error("threshold {m} of {n}")]
+    Threshold {
+        /// The threshold.
+        m: u8,
+        /// The group's size.
+        n: u8,
+    },
+    /// Two members sent the same anchor, which would let one member's
+    /// claim keys count twice toward `m`.
+    #[error("members {first} and {second} have the same claim anchor")]
+    RepeatedAnchor {
+        /// The first member holding it, in member order.
+        first: usize,
+        /// The second.
+        second: usize,
+    },
+}
+
+/// The group anchor of an `m`-of-`n` group: the frame of its two points,
+/// its threshold and size, and its members' anchors in member order,
+/// under the network's name (§12.3). `m ‖ n` is one two-byte field and
+/// the members' anchors one field of `32·n` bytes.
+///
+/// # Errors
+///
+/// [`GroupAnchorError`]: the anchors are not `n`, `m` is not in `1..=n`,
+/// or two members' anchors are the same.
+pub fn group_anchor(
+    network: Network,
+    b_group: &[u8; 32],
+    y_group: &[u8; 32],
+    m: u8,
+    n: u8,
+    members: &[ClaimAnchor],
+) -> Result<ClaimAnchor, GroupAnchorError> {
+    if members.len() != usize::from(n) {
+        return Err(GroupAnchorError::MemberCount {
+            n,
+            got: members.len(),
+        });
+    }
+    if m == 0 || m > n {
+        return Err(GroupAnchorError::Threshold { m, n });
+    }
+    refuse_repeated_anchor(members)?;
+    let joined: Vec<u8> = members.iter().flat_map(|a| a.0).collect();
+    Ok(ClaimAnchor(
+        MULTISIG_CLAIM_ANCHOR
+            .frame(&network.name_id(), [b_group, y_group, &[m, n], &joined])
+            .into_bytes(),
+    ))
+}
+
+/// Refuses a member list in which an anchor repeats (§12.3): the dealer
+/// at setup, a wallet when it loads a descriptor.
+///
+/// # Errors
+///
+/// [`GroupAnchorError::RepeatedAnchor`] naming the first pair, in member
+/// order.
+pub fn refuse_repeated_anchor(members: &[ClaimAnchor]) -> Result<(), GroupAnchorError> {
+    for (first, a) in members.iter().enumerate() {
+        if let Some(offset) = members[first + 1..].iter().position(|b| b == a) {
+            return Err(GroupAnchorError::RepeatedAnchor {
+                first,
+                second: first + 1 + offset,
+            });
+        }
+    }
+    Ok(())
 }
 
 // Both crates' private keys wipe on drop (fips204 0.5.2 `types.rs:84`,
@@ -312,5 +457,104 @@ mod tests {
         drop(sk);
         let keys = account_claim_public_keys(&SEED, Network::Mainnet).unwrap();
         assert_eq!(keys.ml_dsa_65(), &from_xi);
+    }
+
+    fn anchor_of(byte: u8) -> ClaimAnchor {
+        ClaimAnchor::from_wire_unverified([byte; CLAIM_ANCHOR_LEN])
+    }
+
+    #[test]
+    fn a_member_seed_expands_through_the_account_derivation() {
+        let seed = MemberClaimSeed::from_bytes(Zeroizing::new([0x5a; MEMBER_CLAIM_SEED_LEN]));
+        let keys = seed.claim_public_keys(Network::Testnet).unwrap();
+        assert_eq!(
+            keys,
+            claim_public_keys_from_ikm(&[0x5a; MEMBER_CLAIM_SEED_LEN], Network::Testnet).unwrap()
+        );
+        assert_ne!(
+            keys,
+            account_claim_public_keys(&SEED, Network::Testnet).unwrap()
+        );
+        assert_ne!(
+            keys.anchor(),
+            seed.claim_public_keys(Network::Mainnet).unwrap().anchor()
+        );
+    }
+
+    #[test]
+    fn a_generated_member_seed_is_the_generator_s_32_bytes() {
+        use rand::SeedableRng as _;
+        let mut a = rand_chacha::ChaCha20Rng::from_seed([7; 32]);
+        let mut b = rand_chacha::ChaCha20Rng::from_seed([7; 32]);
+        let mut expect = [0u8; MEMBER_CLAIM_SEED_LEN];
+        rand::RngCore::fill_bytes(&mut b, &mut expect);
+        assert_eq!(MemberClaimSeed::generate(&mut a).as_bytes(), &expect);
+    }
+
+    #[test]
+    fn the_group_anchor_frames_points_counts_and_anchors_in_order() {
+        let (b, y) = ([1u8; 32], [2u8; 32]);
+        let members = [anchor_of(10), anchor_of(11), anchor_of(12)];
+        let got = group_anchor(Network::Mainnet, &b, &y, 2, 3, &members).unwrap();
+        let joined: Vec<u8> = members.iter().flat_map(|a| *a.as_bytes()).collect();
+        let name = Network::Mainnet.name_id();
+        let expect = MULTISIG_CLAIM_ANCHOR.frame(&name, [&b, &y, &[2, 3], &joined]);
+        assert_eq!(got.as_bytes(), &expect.into_bytes());
+
+        let swapped = [anchor_of(11), anchor_of(10), anchor_of(12)];
+        assert_ne!(
+            got,
+            group_anchor(Network::Mainnet, &b, &y, 2, 3, &swapped).unwrap(),
+            "member order is bound"
+        );
+        assert_ne!(
+            got,
+            group_anchor(Network::Mainnet, &b, &y, 3, 3, &members).unwrap(),
+            "the threshold is bound"
+        );
+        assert_ne!(
+            got,
+            group_anchor(Network::Testnet, &b, &y, 2, 3, &members).unwrap(),
+            "the network's name is bound"
+        );
+        assert_ne!(
+            got,
+            group_anchor(Network::Mainnet, &y, &b, 2, 3, &members).unwrap(),
+            "B_group and Y_group are not interchangeable"
+        );
+    }
+
+    #[test]
+    fn the_group_anchor_refuses_a_repeated_anchor_a_short_list_and_a_bad_threshold() {
+        let (b, y) = ([1u8; 32], [2u8; 32]);
+        let repeated = [anchor_of(10), anchor_of(11), anchor_of(10)];
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 2, 3, &repeated),
+            Err(GroupAnchorError::RepeatedAnchor {
+                first: 0,
+                second: 2
+            })
+        );
+        assert_eq!(
+            refuse_repeated_anchor(&repeated),
+            Err(GroupAnchorError::RepeatedAnchor {
+                first: 0,
+                second: 2
+            })
+        );
+        let two = [anchor_of(10), anchor_of(11)];
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 2, 3, &two),
+            Err(GroupAnchorError::MemberCount { n: 3, got: 2 })
+        );
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 0, 2, &two),
+            Err(GroupAnchorError::Threshold { m: 0, n: 2 })
+        );
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 3, 2, &two),
+            Err(GroupAnchorError::Threshold { m: 3, n: 2 })
+        );
+        assert_eq!(refuse_repeated_anchor(&two), Ok(()));
     }
 }
