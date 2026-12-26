@@ -200,7 +200,7 @@ async fn a_reply_cut_short_is_refused_on_the_door_s_channel() {
     let served = Served::start_with(
         false,
         shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
-        super::cut_short,
+        super::stating(100),
     )
     .await;
     let account = Account::new();
