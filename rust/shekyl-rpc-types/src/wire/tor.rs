@@ -19,7 +19,7 @@ use shekyl_tor_status::{
 };
 
 use crate::kinds::{Count, Duration, Integer, Signed, Size};
-use crate::schema::{Field, Schema, Shape};
+use crate::schema::{Bound, Field, Schema, Shape};
 
 fn field(name: &'static str, shape: Shape) -> Field {
     Field {
@@ -127,7 +127,13 @@ impl Schema for TorCause {
             ("directory-unreachable", None),
             ("clock-skew", Some(nullable(Skew::shape()))),
             ("descriptor-limit", Some(Count::shape())),
-            ("exited", Some(nullable(Signed::shape()))),
+            (
+                "exited",
+                Some(nullable(Shape::bounded(
+                    Bound::range_of::<i32>(),
+                    Signed::shape(),
+                ))),
+            ),
             ("unanswered", None),
             ("launch-failed", None),
             ("install-defect", None),
@@ -191,8 +197,20 @@ impl Schema for ManagedTor {
                 field("state", TorState::shape()),
                 field("cause", nullable(TorCause::shape())),
                 field("age", Duration::shape()),
-                field("respawn_count", Count::shape()),
-                field("progress", nullable(Integer::shape())),
+                field(
+                    "respawn_count",
+                    Shape::bounded(Bound::range_of::<u32>(), Count::shape()),
+                ),
+                field(
+                    "progress",
+                    nullable(Shape::bounded(
+                        Bound::Range {
+                            least: 0,
+                            most: i128::from(shekyl_tor_status::PROGRESS_MAX),
+                        },
+                        Integer::shape(),
+                    )),
+                ),
                 field("flagged", bool::shape()),
                 field("fix", KeywordList::<Fix>::shape()),
                 field("onion", nullable(Onion::shape())),

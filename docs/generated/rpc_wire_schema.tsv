@@ -314,8 +314,8 @@ daemon_status	field	tor	cause	status	state outbound-blocked|directory-unreachabl
 daemon_status	field	disk	free	status	size
 daemon_status	field	disk	needed	status	size
 daemon_status	field	tor	age	status	duration
-daemon_status	field	tor	respawn_count	status	count
-daemon_status	field	tor	progress	status	integer or null
+daemon_status	field	tor	respawn_count	status	count, at most 4294967295
+daemon_status	field	tor	progress	status	integer, at most 100 or null
 daemon_status	field	tor	flagged	status	switch
 daemon_status	field	tor	fix	status	list of one-of restore-managed|system-package|upgrade-shekyl|operator|clearnet-on|clearnet-only, at most 6
 daemon_status	field	tor	onion	status	object (tor onion) or null
