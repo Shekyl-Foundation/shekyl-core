@@ -152,23 +152,28 @@ The read itself (unchanged from the TJ round):
    `ARCHIVAL_SHARD_FETCH.md`'s own `SF-D8` step 2 still reads "recompute
    `R_k`": `PDM-Q6` item 4 reopened that content half, and `SF` sub-PR 2
    re-keys it in the owning contract. This document states the ruled form.
-3. P countersigns the read, proving it reached P's link. **As of
-   2026-09-13 (`SF-D8`; verifier LANDED by `ARCHIVAL_SHARD_FETCH.md`
-   §9.1 step (a0), signer lands with (a)):** the message is the decoded
-   72-byte request header `nonce[32] ‖ anchor_height_le[8] ‖
-   anchor_hash[32]` — requester-random nonce plus the requester's chain
-   anchor at `tip − 720` — followed by `shard_id_le[8]`, the route id P
-   parsed, and `D[32]`, a cSHAKE256 digest of the response P delivered
-   salted with the nonce (2026-10-04; under
-   `shekyl/archival-attestation-scheme-v3`), all under the bond record's
-   hybrid identity key (`SF-D13`; the
-   §7.2(i) anchor-key fork is **closed**). P gates `anchor_height`
-   against its own height ±`L` before signing; admission looks the anchor
-   hash up on the connecting chain inside `[h − 720 − L, h − 720]`. The
-   v1 block-bound-nonce-alone message is deleted. *This step describes the
-   landed verifier. The receipt the specification rules — a nonce bound to
-   `(h, j)`, a separate receipt key, no anchor bound at admission — is its
-   §5, §6 and §9.1, and is not built.*
+3. P countersigns the read, proving it reached P's link. The message is
+   the decoded 73-byte request header `stream[1] ‖ nonce[32] ‖
+   anchor_height_le[8] ‖ anchor_hash[32]`, then `shard_id_le[8]`, the
+   route id P parsed, then `D[32]`. The stream byte names an economy or a
+   complete-tree support draw (`ARCHIVAL_SUPPORT_DRAW.md` §5). A
+   challenge's nonce is `challenge_nonce(seed, block_hash(h), j,
+   attempt)`; an organic read's is random. The anchor is the requester's
+   chain at `tip − 720`. `D` is a cSHAKE256 digest of the response P
+   delivered, salted with the nonce
+   (`shekyl/archival-pass-delivery-digest-v1`). P signs with the
+   persona's **receipt key** (hybrid scheme 3, Ed25519 + FN-DSA-1024)
+   under the receipt domain `shekyl/archival-receipt-scheme-v1`, and the
+   chain verifies the signature under the bond record's `receipt_sign_pk`
+   (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §6; `FN_DSA_HYBRID.md` §9). One
+   function, `verify_receipt_transcript`, is that check for the fetch
+   client and for admission alike. The §7.2(i) anchor-key fork is
+   **closed**. P gates `anchor_height` against its daemon's tip, within
+   `L` of `tip − 720`, before signing. Admission refuses a record
+   anchored at or above `h` (`SCS-P32`), and it verifies the receipt over
+   the chain's own hash at `anchor_height`, so a record that names
+   another chain's block fails its signature. The v1
+   block-bound-nonce-alone message is deleted.
 4. The producer of `h` files the block's pass records in one bundle it
    signs, within the resolution window **W₂** (specification §7; the
    carrier transaction this step named was replaced 2026-10-11,
