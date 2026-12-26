@@ -506,9 +506,14 @@ member signs every file it sends with its secret, and every other member
 checks it under the public key at the sender's index (§12.1). The file
 refuses a list of the wrong length, a malformed key, two equal keys (a
 file could not then say which of them sent it), and an envelope secret
-that is not behind the member's own slot. A version-1 file, which had no
-envelope keys, and a version-2 file, which had no claim seed or anchors,
-are refused.
+that is not behind the member's own slot. The file versions its own
+layout; the wallet file that carries it bounds its length and leaves the
+rest to the file's decoder, which reads the version first. A version-1
+file, which had no envelope keys, and a version-2 file, which had no
+claim seed or anchors, are refused by name as from an earlier Shekyl
+version (`MemberFileError::EarlierVersion`), not migrated. A version-3
+file whose length is not its layout's for the group its address names is
+refused as malformed (`MemberFileError::Length`).
 
 The **claim seed** is the member's own: under `OKC-Q3` (i) the member
 draws 32 bytes from the system's random source

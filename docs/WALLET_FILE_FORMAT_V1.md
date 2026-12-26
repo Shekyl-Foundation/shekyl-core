@@ -144,7 +144,7 @@ were AAD-bound to region 1, rotation would require re-encrypting region
 | `0x01`      | `FULL` — a solo wallet    | `seed[32]`                                  | 32                |
 | `0x02`      | RETIRED — never reuse     | parser refuses with `UnknownCapabilityMode` | —                 |
 | `0x03`      | RETIRED — never reuse     | parser refuses with `UnknownCapabilityMode` | —                 |
-| `0x04`      | `GROUP_MEMBER` — a group wallet (R-30) | the member file (`PQC_MULTISIG.md` §6.6) | one per group size `n`, 2 to 5 |
+| `0x04`      | `GROUP_MEMBER` — a group wallet (R-30) | the member file (`PQC_MULTISIG.md` §6.6) | bounded: the member file's 9-byte prefix to the largest group's file |
 | other       | unknown                   | parser refuses with `UnknownCapabilityMode` | —                 |
 
 **FULL** is a solo wallet: its 32-byte
@@ -155,7 +155,11 @@ network's name (`rust/shekyl-crypto-pq/src/account.rs`;
 wallet open re-runs the derivation; no derived key is stored.
 
 **GROUP_MEMBER** is a group wallet: one member's member file, whose exact
-length for each group size is `group_member_content_len(n)`. The file is
+length for each group size is `group_member_content_len(n)`. The envelope
+only bounds it, from the member file's fixed prefix to the largest group's
+length: the member file versions its own layout, and its decoder refuses
+an earlier version by name and a current-version file of the wrong length
+as malformed. This document's format version covers the envelope only. The file is
 the wallet's backup, and a group wallet has no recovery words. It is its
 own wallet and its own handle (`GroupWalletFile`): a solo open refuses this
 byte by name (`GroupWalletKeysFile`), the group open refuses any other

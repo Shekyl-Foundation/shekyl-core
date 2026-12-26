@@ -362,6 +362,46 @@ mod tests {
         ));
     }
 
+    /// A keys file holding a member file of the earlier layout (version 2,
+    /// without the claim seed and anchors) opens past the envelope and is
+    /// refused by the member file's version, by name.
+    #[test]
+    fn a_keys_file_with_an_earlier_member_file_refuses_by_its_version() {
+        use shekyl_crypto_pq::claim_key::{CLAIM_ANCHOR_LEN, MEMBER_CLAIM_SEED_LEN};
+        use shekyl_crypto_pq::signature::HybridPublicKey;
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("group.wallet");
+        let held = member(Network::Testnet, 0x21, 0);
+        let current = held.to_bytes().to_vec();
+        let n = usize::from(N);
+        let anchors_at = current.len() - n * CLAIM_ANCHOR_LEN;
+        let publics_at = anchors_at - n * HybridPublicKey::CANONICAL_LEN;
+        let mut earlier = current[..publics_at - MEMBER_CLAIM_SEED_LEN].to_vec();
+        earlier.extend_from_slice(&current[publics_at..anchors_at]);
+        earlier[4] = 2;
+        let empty = GroupWalletLedger::empty();
+        drop(
+            GroupWalletFile::create(&GroupCreateParams {
+                base_path: &base,
+                password: PASSWORD,
+                group_address: held.address(),
+                member_file: &earlier,
+                creation_timestamp: 0,
+                restore_height_hint: 0,
+                kdf: fast_kdf(),
+                initial_ledger: &empty,
+            })
+            .unwrap(),
+        );
+        let credentials = Credentials::password_only(PASSWORD);
+        assert!(matches!(
+            GroupWallet::open(&base, &credentials, Network::Testnet),
+            Err(GroupWalletError::MemberFile(
+                MemberFileError::EarlierVersion(2)
+            ))
+        ));
+    }
+
     /// The wrong password is the envelope's one refusal.
     #[test]
     fn the_wrong_password_refuses() {

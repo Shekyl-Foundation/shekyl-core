@@ -79,12 +79,23 @@ const FIELD_LEN: usize = 32;
 pub enum MemberFileError {
     #[error("not a member file (bad magic)")]
     Magic,
+    /// A member file of an earlier layout version, from an earlier Shekyl
+    /// version: version 1 had no envelope keys, version 2 no claim seed or
+    /// anchors. Pre-genesis it is refused, not migrated.
+    #[error("member file version {0} is from an earlier Shekyl version; this one reads version {current}", current = MEMBER_FILE_VERSION)]
+    EarlierVersion(u8),
+    /// A version byte that names no layout this or an earlier Shekyl wrote.
     #[error("unsupported member file version {0}")]
     UnsupportedVersion(u8),
+    /// Too short to hold the fixed prefix and the address payload it
+    /// announces, so no group size is known yet.
     #[error("member file truncated")]
     Truncated,
-    #[error("member file has {0} trailing bytes")]
-    TrailingBytes(usize),
+    /// A current-version file whose length is not its layout's for the
+    /// group its address names: malformed, refused before any field past
+    /// the address is read.
+    #[error("member file is {got} bytes; a version {current} file of a {n}-member group is {expected}", current = MEMBER_FILE_VERSION)]
+    Length { n: u8, expected: usize, got: usize },
     #[error("address payload: {0}")]
     Address(String),
     #[error("member index {index} is not below the group size {n}")]
@@ -416,7 +427,15 @@ impl MemberFile {
         if r.take(4)? != MEMBER_FILE_MAGIC {
             return Err(MemberFileError::Magic);
         }
+        // The version is read before anything its layout decides, so an
+        // earlier file is refused by its version, never by a length or a
+        // field it happens to misalign. A version-3 file whose bytes do not
+        // fit the layout is refused as malformed once its address names the
+        // group's size: [`MemberFileError::Length`].
         let version = r.byte()?;
+        if (1..MEMBER_FILE_VERSION).contains(&version) {
+            return Err(MemberFileError::EarlierVersion(version));
+        }
         if version != MEMBER_FILE_VERSION {
             return Err(MemberFileError::UnsupportedVersion(version));
         }
@@ -424,6 +443,15 @@ impl MemberFile {
         let address_len = usize::try_from(u32::from_le_bytes(address_len))
             .map_err(|_| MemberFileError::Truncated)?;
         let address = MultisigAddressPayload::from_canonical_bytes(r.take(address_len)?)?;
+        let n = address.n_total();
+        let expected = group_member_content_len(n);
+        if bytes.len() != expected {
+            return Err(MemberFileError::Length {
+                n,
+                expected,
+                got: bytes.len(),
+            });
+        }
         let member_index = r.byte()?;
         let b = Zeroizing::new(r.field()?);
         let y_share = Zeroizing::new(r.field()?);
@@ -452,9 +480,6 @@ impl MemberFile {
         let claim_anchors = (0..address.n_total())
             .map(|_| r.field().map(ClaimAnchor::from_wire_unverified))
             .collect::<Result<Vec<_>, _>>()?;
-        if !r.0.is_empty() {
-            return Err(MemberFileError::TrailingBytes(r.0.len()));
-        }
         Self::new(
             address,
             member_index,
@@ -639,8 +664,17 @@ mod tests {
             MemberFileError::Magic
         );
         // Version 1 had no envelope keys, version 2 no claim seed or
-        // anchors: refused, not migrated.
-        for v in [1, 2, 4] {
+        // anchors: refused by name as earlier, not migrated. Versions no
+        // Shekyl wrote are unsupported.
+        for v in [1, 2] {
+            let mut version = bytes.clone();
+            version[4] = v;
+            assert_eq!(
+                MemberFile::from_bytes(&version).unwrap_err(),
+                MemberFileError::EarlierVersion(v)
+            );
+        }
+        for v in [0, 4, 0xFF] {
             let mut version = bytes.clone();
             version[4] = v;
             assert_eq!(
@@ -648,15 +682,24 @@ mod tests {
                 MemberFileError::UnsupportedVersion(v)
             );
         }
+        let len = group_member_content_len(3);
         assert_eq!(
             MemberFile::from_bytes(&bytes[..bytes.len() - 1]).unwrap_err(),
-            MemberFileError::Truncated
+            MemberFileError::Length {
+                n: 3,
+                expected: len,
+                got: len - 1
+            }
         );
         let mut long = bytes.clone();
         long.push(0);
         assert_eq!(
             MemberFile::from_bytes(&long).unwrap_err(),
-            MemberFileError::TrailingBytes(1)
+            MemberFileError::Length {
+                n: 3,
+                expected: len,
+                got: len + 1
+            }
         );
         let index_at = 4 + 1 + 4 + MultisigAddressPayload::canonical_len_for(3);
         let mut index = bytes.clone();
@@ -771,6 +814,46 @@ mod tests {
         assert_eq!(
             build(other_network, 1),
             Some(MemberFileError::ClaimAnchorMismatch)
+        );
+    }
+
+    /// A version-2 file as it was laid out (the current file without the
+    /// claim seed and anchors) is refused by its version, not its length; a
+    /// version-3 file of a length its layout does not fit is refused as
+    /// malformed.
+    #[test]
+    fn an_earlier_file_is_refused_by_version_and_a_misfit_one_as_malformed() {
+        let n = 3u8;
+        let current = file(n, 1).to_bytes().to_vec();
+        let anchors_at = current.len() - usize::from(n) * CLAIM_ANCHOR_LEN;
+        let publics_at = anchors_at - usize::from(n) * HybridPublicKey::CANONICAL_LEN;
+        let seed_at = publics_at - MEMBER_CLAIM_SEED_LEN;
+        let mut v2 = current[..seed_at].to_vec();
+        v2.extend_from_slice(&current[publics_at..anchors_at]);
+        v2[4] = 2;
+        assert_eq!(
+            v2.len(),
+            group_member_content_len(n) - MEMBER_CLAIM_SEED_LEN - usize::from(n) * CLAIM_ANCHOR_LEN
+        );
+        assert_eq!(
+            MemberFile::from_bytes(&v2).unwrap_err(),
+            MemberFileError::EarlierVersion(2)
+        );
+        // The same bytes marked version 3: they do not fit, and say so.
+        let mut misfit = v2.clone();
+        misfit[4] = MEMBER_FILE_VERSION;
+        assert_eq!(
+            MemberFile::from_bytes(&misfit).unwrap_err(),
+            MemberFileError::Length {
+                n,
+                expected: group_member_content_len(n),
+                got: v2.len()
+            }
+        );
+        // Shorter than the version byte: nothing to read a version from.
+        assert_eq!(
+            MemberFile::from_bytes(&current[..4]).unwrap_err(),
+            MemberFileError::Truncated
         );
     }
 
