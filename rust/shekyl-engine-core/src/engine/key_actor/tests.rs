@@ -443,6 +443,105 @@ fn block_paying(owner: &AllKeysBlob, n: usize) -> shekyl_scanner::ScannableBlock
     )
 }
 
+/// The most outputs one block holds, as `(outputs, transactions)`: the
+/// spend shape with the most outputs a maximum block fits, over every
+/// output count a spend may have and every depth its proof may be at.
+/// One input, the fewest a spend has: each further input only adds weight.
+fn the_most_outputs_a_block_holds() -> (usize, usize) {
+    use shekyl_wire::transaction::weight::{pqc_auth_weight, spend_weight, NonCoinbaseOutputs};
+    let block = usize::try_from(shekyl_economics::BLOCK_WEIGHT_MAX_BYTES)
+        .expect("a block weight fits usize");
+    let mut most = (0, 0);
+    for outputs in NonCoinbaseOutputs::each() {
+        for layers in shekyl_curve_generators::SpendLayers::each() {
+            let weight = spend_weight(1, outputs.get(), layers.as_proof(), 0, pqc_auth_weight(), 0);
+            let txs = block / weight;
+            if txs * outputs.get() > most.0 * most.1 {
+                most = (outputs.get(), txs);
+            }
+        }
+    }
+    most
+}
+
+// The most outputs a maximum block holds is a spend shape the scanner
+// takes whole: no more outputs than a transaction may have, and at
+// least the lightest spend's two in each of `MAX_BLOCK_TXS`.
+#[test]
+fn the_most_outputs_a_block_holds_are_a_shape_the_scanner_takes() {
+    let (outputs, txs) = the_most_outputs_a_block_holds();
+    assert!(outputs <= shekyl_scanner::MAX_OUTPUTS);
+    assert!(txs <= shekyl_wire::transaction::weight::MAX_BLOCK_TXS);
+    assert!(outputs * txs >= 2 * shekyl_wire::transaction::weight::MAX_BLOCK_TXS);
+}
+
+// One maximum block's scan in the key owner, for the figure the
+// package's floor-device row states (Rick, 2026-12-26). Run on the floor
+// device:
+//
+//   cargo test --release -p shekyl-engine-core --lib \
+//       a_maximum_block_s_scan_on_this_machine -- --ignored --nocapture
+//
+// The block holds the most outputs a maximum block can
+// ([`the_most_outputs_a_block_holds`]). Every output pays the wallet, so
+// each takes the whole recovery and its key image: the longest a block's
+// scan holds the key owner. The same block paying another wallet is the
+// usual cost, each output refused at its view tag. It asserts only that
+// every output is recovered, and none of the other wallet's; the time is
+// read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a wall-clock measurement for the floor device, read by a person"]
+async fn a_maximum_block_s_scan_on_this_machine() {
+    const ROUNDS: usize = 10;
+    let (outputs, txs) = the_most_outputs_a_block_holds();
+    let owner = make_blob(TEST_SEED);
+    let kem = shekyl_crypto_pq::kem::HybridKemPublicKey {
+        x25519: owner.x25519_pk,
+        ml_kem: owner.ml_kem_ek.to_vec(),
+    };
+    let other = shekyl_scanner::bench_fixtures::make_bench_wallet();
+    let block_to = |kem: &shekyl_crypto_pq::kem::HybridKemPublicKey, spend: &[u8; 32]| {
+        let all: Vec<_> = (0..txs)
+            .map(|_| {
+                shekyl_scanner::bench_fixtures::transaction_for_recipient(
+                    outputs,
+                    kem,
+                    spend,
+                    &shekyl_scanner::bench_fixtures::fresh_tx_key(),
+                )
+            })
+            .collect();
+        shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&all)
+    };
+    let ours = block_to(&kem, owner.spend_pk.as_canonical_bytes());
+    let theirs = block_to(&other.wallet_kem_pk, owner.spend_pk.as_canonical_bytes());
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    for (name, block, found_each) in [("ours", ours, outputs * txs), ("theirs", theirs, 0)] {
+        let mut millis = Vec::with_capacity(ROUNDS);
+        for _ in 0..ROUNDS {
+            let started = std::time::Instant::now();
+            let outcome = handle
+                .scan_block(block.clone(), tokio_util::sync::CancellationToken::new())
+                .await
+                .expect("the owner is running")
+                .expect("the block is well formed");
+            millis.push(started.elapsed().as_millis());
+            let shekyl_scanner::ScanOutcome::Completed(found) = outcome else {
+                panic!("an uncancelled scan completes");
+            };
+            assert_eq!(found.len(), found_each, "{name}");
+        }
+        millis.sort_unstable();
+        println!(
+            "maximum block scan ({name}): txs={txs} outputs={} rounds={ROUNDS} min={}ms median={}ms max={}ms",
+            outputs * txs,
+            millis[0],
+            millis[ROUNDS / 2],
+            millis[ROUNDS - 1],
+        );
+    }
+}
+
 // The scan of a block runs in the key owner (`OW-F7`): it recovers the
 // outputs a block pays the wallet, each with its key image.
 #[tokio::test]

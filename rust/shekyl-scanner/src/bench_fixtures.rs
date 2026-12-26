@@ -262,6 +262,30 @@ fn assemble_scannable_block(
     recipient_spend_pub: &[u8; 32],
     tx_key: &TxKey,
 ) -> ScannableBlock {
+    scannable_block_carrying(&transaction_for_recipient(
+        n_outputs,
+        recipient_pk,
+        recipient_spend_pub,
+        tx_key,
+    ))
+}
+
+/// A spend whose `n_outputs` outputs were all constructed via
+/// [`construct_output`] against `recipient_pk` and `recipient_spend_pub`,
+/// under `tx_key`: the one non-miner transaction of
+/// [`scannable_block_for_recipient`], for a test that lays several in one
+/// block ([`scannable_block_carrying_all`]).
+///
+/// # Panics
+///
+/// On a malformed recipient key: a fixture's keys are derived ones.
+#[must_use]
+pub fn transaction_for_recipient(
+    n_outputs: usize,
+    recipient_pk: &HybridKemPublicKey,
+    recipient_spend_pub: &[u8; 32],
+    tx_key: &TxKey,
+) -> Transaction {
     // Pre-allocate the on-wire fields.
     let mut outputs: Vec<Output> = Vec::with_capacity(n_outputs);
     let mut commitments: Vec<[u8; 32]> = Vec::with_capacity(n_outputs);
@@ -324,7 +348,7 @@ fn assemble_scannable_block(
     extra.push_pqc_leaf_entries(leaf_entries);
     let extra_serialized = extra.serialize();
 
-    let tx = Transaction {
+    Transaction {
         prefix: TxPrefix {
             unlock_time: TxPrefix::NO_UNLOCK_TIME,
             inputs: vec![Input::ToKey {
@@ -346,14 +370,20 @@ fn assemble_scannable_block(
             pqc_auths: vec![],
             prunable: Some(fixture_prunable(1)),
         },
-    };
-    scannable_block_carrying(&tx)
+    }
 }
 
 /// A block whose one non-miner transaction is `tx`, its first output at
 /// global index 0: a transaction a test built, as a scanner receives it.
 #[must_use]
 pub fn scannable_block_carrying(tx: &Transaction) -> ScannableBlock {
+    scannable_block_carrying_all(core::slice::from_ref(tx))
+}
+
+/// A block whose non-miner transactions are `txs`, in order, its first
+/// output at global index 0.
+#[must_use]
+pub fn scannable_block_carrying_all(txs: &[Transaction]) -> ScannableBlock {
     // The scanner reads only the *count* of `block.transaction_hashes` (it
     // must equal `transactions.len()`), never the hash values themselves, so
     // a placeholder hash is structurally sufficient and invariant across
@@ -390,12 +420,12 @@ pub fn scannable_block_carrying(tx: &Transaction) -> ScannableBlock {
     let block = Block {
         header,
         miner_transaction: miner_tx,
-        transaction_hashes: vec![placeholder_tx_hash],
+        transaction_hashes: vec![placeholder_tx_hash; txs.len()],
     };
 
     let mut scannable = ScannableBlock {
         block,
-        transactions: vec![bound(tx)],
+        transactions: txs.iter().map(bound).collect(),
         first_output_index: Some(0),
         archival_cumulative: shekyl_types::ArchivalLength::ZERO,
     };
