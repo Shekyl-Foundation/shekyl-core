@@ -1,10 +1,9 @@
 # Staking service: persona keys in their own service
 
 **Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23,
-2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Fifteen of its eighteen
-questions are ruled (§5); STS-Q3 is open, of STS-Q11 the binary's
-name is ruled and its words are open, and STS-Q18, the keystore's
-blocks, is proposed with Rick's word on its three requirements. §7, the registered exit
+2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Sixteen of its eighteen
+questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
+name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
 build order, is proposed and not ruled. Of §8, slices 1 and 3 are built
 (the derivations and the hash in `shekyl-crypto-pq`; the channel server
@@ -1325,13 +1324,13 @@ its own status.
     replies of the user's own node, the wallet's channel (enrolled keys
     only) and the serving half's replies.
   - An administrator-level compromise is as §4.1.
-- **STS-Q18 — PROPOSED 2026-12-26 — the keystore's blocks.** What each
+- **STS-Q18 — RULED 2026-12-26 — the keystore's blocks.** What each
   half's keystore stores, how a block is sealed, and what a half checks
   before it uses a key. Worked out with the Crypto Audit lane, which
   owns `shekyl-crypto-pq` and will review its part. Slice 4 builds it
   (§8).
 
-  **Rick's word (2026-12-26), for this text:** each half stores the
+  **RULED (Rick, 2026-12-26), as written here, with the rulings marked below:** each half stores the
   seeds its keys are made from, not the keys themselves, as the Crypto
   Audit lane proposed, with three requirements:
   1. Each block stores the public half of every key its seeds rebuild.
@@ -1387,8 +1386,8 @@ its own status.
   slice 5, and the exclusion test takes it then.
 
   **The body-store key.** The serving half's body store has a key of its
-  own (STS-F28): 32 random bytes for each half, with no seed and no
-  slot. It is a third kind of block. Its header carries no slot field.
+  own (STS-F28): 32 random bytes, the serving half's alone, with no
+  seed and no slot. It is a third kind of block. Its header carries no slot field.
   The kind decides whether a slot follows, so there is no zero standing
   in for "no slot" (rule 43). It is made from the operating system's
   random source and sealed in `shekyl-crypto-pq`. What uses it once
@@ -1417,6 +1416,10 @@ its own status.
   - Opening takes the expected kind and network and refuses a mismatch
     before any decryption. The binding as associated data refuses it
     too, so the two checks agree.
+  - **RULED (Rick, 2026-12-26):** a block's slot is taken from its
+    authenticated header and checked against the slot expected, never
+    from the file name. A block renamed or copied to another slot's
+    file is refused, naming both slots.
 
   **The start's check (requirement 1).** For each block, the half
   rebuilds every key from its seeds, encodes each to its canonical
@@ -1425,7 +1428,7 @@ its own status.
   that names the key, never its bytes, and the alarm says which persona
   and which key.
 
-  Proposed, and put to Rick: a mismatch refuses that persona alone.
+  **RULED (Rick, 2026-12-26):** a mismatch refuses that persona alone.
   The half keeps serving or holding the others, and the alarm names the
   one refused. Refusing the whole half would stop personas whose blocks
   are sound and burn their bonds, and would protect nothing, since the
@@ -1487,15 +1490,21 @@ its own status.
   persona for good. The custody half's goes when its last act for the
   persona is done: a release that is final, a cancellation before the
   funding, or, for a fully slashed persona, the send of its pair to the
-  exit keys once it is final (§3). The
-  platforms' stores for the wrapping key
-  are STS-Q7's:
+  exit keys once it is final (§3).
+
+  **RULED (Rick, 2026-12-26):** the wrapping key is never a command-line
+  argument, an environment variable, or a file outside its store, on
+  any platform. Where an installer hands it to the platform's store, it
+  goes on standard input or through the store's own interface. The
+  platforms' stores for the wrapping key are STS-Q7's:
   - **Linux:** on systemd 256 and later, a credential scoped to the
     half's account, which the half decrypts as that account with
     `systemd-creds --user decrypt`, the path STS-F28 measured. On 250 to
     255, the `LoadCredentialEncrypted=` file, read at its fixed path
     under `/run/credentials/` and not through the service manager's
     environment (rule 83). Below 250, a key file in the half's account.
+    The install makes the credential with `systemd-creds encrypt`, the
+    key on standard input.
   - **Windows:** a key held by the TPM's key storage provider under the
     half's virtual service account, which unwraps the wrapping key at
     each start, as STS-F25 measured. With no TPM, the software key
@@ -1504,14 +1513,16 @@ its own status.
     crate that holds the workspace's Windows security calls
     (`shekyl-win-sec`, rule 145).
   - **macOS:** a System keychain item that trusts only the half's
-    signed binary. The installer makes it with Apple's `security`
-    tool, trusting the binary's path. The half reads it in its own
-    process, so the trusted program is the half and not a tool it
-    runs. No crate in the tree reads the keychain. Reading it needs one,
+    signed binary. The half makes its own item at its first start, in
+    its own process, so the key is never an argument to a tool; or, if
+    the platform does not let a daemon that is not root add an item to
+    the System keychain, the installer makes it and gives the key in a
+    way that is not an argument. The half reads it in its own process,
+    so the trusted program is the half and not a tool it runs. No crate in the tree reads the keychain. Reading it needs one,
     checked at its source under rule 17 before it is added, or
     bindings of our own in a crate that carries `unsafe` (rule 145).
-    Slice 4's macOS measurements (§8) decide between the item and the
-    key file.
+    Slice 4's macOS measurements (§8) decide which of the two makes
+    the item, and between the item and the key file.
   - **FreeBSD:** a key file in the half's account.
 
 ## 6. Where the Round 1 brief and the code disagree
