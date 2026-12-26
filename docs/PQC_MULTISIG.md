@@ -283,13 +283,16 @@ Concrete steps for participants forming a new group:
    over the canonical encoding of all participants' public keys).
 3. Each participant independently computes the **address fingerprint**
    (§5.3 / §6.3) and verifies all others derived the same 67-char string.
-4. The owner deals the threshold spend secret and writes each member's
-   file (§5.2, §6.6).
-5. Each participant constructs the full multisig address locally; all
+4. Each member draws its own 32-byte claim seed and sends the dealer only
+   its claim anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3, §12.8). The dealer
+   refuses a setup in which two members send the same anchor.
+5. The owner deals the threshold spend secret and writes each member's
+   file, with every member's anchor (§5.2, §6.6).
+6. Each participant constructs the full multisig address locally; all
    should produce byte-identical addresses.
-6. Address is exported as a file (too large for QR/clipboard at most N
+7. Address is exported as a file (too large for QR/clipboard at most N
    values).
-7. Each participant keeps its member file (§6.6).
+8. Each participant keeps its member file (§6.6).
 
 ---
 
@@ -460,12 +463,12 @@ explicitly out of V3.1 scope and would be a consensus change.
 ### 6.6 The member file
 
 The dealer gives each member one file (`shekyl-multisig::member_file`,
-layout version 2). It holds everything that member needs to receive and to
-sign:
+layout version 3). It holds everything that member needs to receive, to
+sign, and, after V4's switch, to claim:
 
 | Field | Size | What it is |
 |---|---|---|
-| magic, version | 4 + 1 B | `"SKMF"`, `2` |
+| magic, version | 4 + 1 B | `"SKMF"`, `3` |
 | address payload | `u32_le` length + §6.2 payload | the group's public state and identity |
 | `member_index` | 1 B | `0..n` |
 | `b` | 32 B | the group-plaintext spend scalar |
@@ -475,7 +478,9 @@ sign:
 | member KEM secret | 2432 B | this member's own, same layout |
 | transport secret | 32 B | keys the ceremony files (§12) |
 | envelope secret | 64 B | this member's long-term envelope key: Ed25519 seed ‖ ML-DSA-65 seed (R-6) |
+| claim seed | 32 B | this member's claim seed, which the member drew (`PQ_OUTPUT_KEY_CUSTODY.md` §12.8) |
 | envelope public keys | `n × 1996` B | every member's, member order |
+| claim anchors | `n × 32` B | every member's claim anchor, member order (§12.3 there) |
 
 `y_share` is the Shamir share at FROST participant `member_index + 1`.
 `shekyl_fcmp::frost_sal::threshold_keys` loads it, with the verification
@@ -502,7 +507,23 @@ checks it under the public key at the sender's index (§12.1). The file
 refuses a list of the wrong length, a malformed key, two equal keys (a
 file could not then say which of them sent it), and an envelope secret
 that is not behind the member's own slot. A version-1 file, which had no
-envelope keys, is refused.
+envelope keys, and a version-2 file, which had no claim seed or anchors,
+are refused.
+
+The **claim seed** is the member's own: under `OKC-Q3` (i) the member
+draws 32 bytes from the system's random source
+(`shekyl_crypto_pq::claim_key::MemberClaimSeed`) and sends the dealer only
+the anchor of the claim keys it expands to, through the account's
+claim-key derivation with the seed as input keying material. The dealer
+never holds a member's claim key, so after V4's switch the dealer, which
+holds `b` and every KEM secret, cannot sign a claim. The **claim anchors**
+are held as the envelope keys are: the file refuses a list of the wrong
+length, two equal anchors (one member's claim keys would count twice
+toward `m`), and a claim seed whose anchor on the address's network is
+not the one at the member's own index. That check runs one
+SLH-DSA-192s key generation at every open. Losing the file loses the
+claim, as it loses the share: neither comes back from a seed. The group
+descriptor carries the same anchors, public, and refuses a repeat.
 
 This is the plaintext serialization. Keeping the file encrypted at rest is
 the wallet's job, as for every other key file. Every secret is wiped on

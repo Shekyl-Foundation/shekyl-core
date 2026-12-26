@@ -351,6 +351,7 @@ mod tests {
     use rand::rngs::OsRng;
     use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
     use shekyl_address::Network;
+    use shekyl_crypto_pq::claim_key::MemberClaimSeed;
     use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
     use shekyl_crypto_pq::multisig_blob::BLOB_VERSION_LEN;
     use shekyl_crypto_pq::multisig_envelope::{
@@ -377,6 +378,16 @@ mod tests {
             .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
             .collect();
         let publics: Vec<_> = keys.iter().map(|(pk, _)| pk.clone()).collect();
+        let claim_seed =
+            |i: u8| MemberClaimSeed::from_bytes(Zeroizing::new([tag ^ (0xC0 + i); 32]));
+        let anchors: Vec<_> = (0..n)
+            .map(|i| {
+                claim_seed(i)
+                    .claim_public_keys(Network::Testnet)
+                    .unwrap()
+                    .anchor()
+            })
+            .collect();
         (0u8..)
             .zip(keys)
             .map(|(i, (_, envelope_secret))| {
@@ -385,6 +396,7 @@ mod tests {
                     i,
                     (0..n).map(|j| [0x50 + j; 32]).collect(),
                     publics.clone(),
+                    anchors.clone(),
                     MemberSecrets {
                         b: Zeroizing::new([0x0B; 32]),
                         y_share: Zeroizing::new([0x0F; 32]),
@@ -398,6 +410,7 @@ mod tests {
                         .unwrap(),
                         transport_secret: Zeroizing::new([tag; 32]),
                         envelope_secret,
+                        claim_seed: claim_seed(i),
                     },
                 )
                 .unwrap()

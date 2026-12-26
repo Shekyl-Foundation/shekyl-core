@@ -178,7 +178,9 @@ pub const fn group_member_content_len(n_total: u8) -> usize {
         + MEMBER_FILE_FIELD_BYTES * (3 + n) // b, y share, transport, a share per member
         + 2 * HYBRID_KEM_SECRET_LEN
         + ENVELOPE_SECRET_LEN
+        + MEMBER_FILE_FIELD_BYTES // the member's claim seed
         + HybridPublicKey::CANONICAL_LEN * n
+        + MEMBER_FILE_FIELD_BYTES * n // a claim anchor per member
 }
 
 // `cap_content_len` is a `u16`: the largest group's member file must fit.

@@ -33,19 +33,32 @@
 //! `member_index` into the 1-based FROST participant) — so this crate does
 //! no curve arithmetic, as `shekyl-address` does none.
 //!
-//! Layout, version 2:
+//! Layout, version 3:
 //!
 //! ```text
-//! magic "SKMF" ‖ version(2) ‖ u32_le(len) ‖ address payload(len) ‖
+//! magic "SKMF" ‖ version(3) ‖ u32_le(len) ‖ address payload(len) ‖
 //! member_index(1) ‖ b(32) ‖ y_share(32) ‖ verification_share × n (32 each) ‖
 //! group_kem_secret(HYBRID_KEM_SECRET_LEN) ‖ member_kem_secret(HYBRID_KEM_SECRET_LEN) ‖
-//! transport_secret(32) ‖ envelope_secret(ENVELOPE_SECRET_LEN) ‖
-//! envelope_public_key × n (HybridPublicKey::CANONICAL_LEN each)
+//! transport_secret(32) ‖ envelope_secret(ENVELOPE_SECRET_LEN) ‖ claim_seed(32) ‖
+//! envelope_public_key × n (HybridPublicKey::CANONICAL_LEN each) ‖
+//! claim_anchor × n (32 each)
 //! ```
 //!
-//! Version 1 had no envelope keys. Pre-genesis, it is refused, not migrated.
+//! The claim seed is the member's own, drawn by the member at setup; the
+//! claim anchors are every member's, as the dealer collected them
+//! (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3, §12.8). Like the envelope keys, the
+//! file is checked to hold its own anchor at its index and no anchor
+//! twice. A member file is not derived from a seed: losing it loses the
+//! claim as it loses the share.
+//!
+//! Version 1 had no envelope keys, version 2 no claim seed or anchors.
+//! Pre-genesis, both are refused, not migrated.
 
 use shekyl_address::multisig_address::{MultisigAddressError, MultisigAddressPayload};
+use shekyl_crypto_pq::claim_key::{
+    refuse_repeated_anchor, ClaimAnchor, MemberClaimSeed, RepeatedAnchor, CLAIM_ANCHOR_LEN,
+    MEMBER_CLAIM_SEED_LEN,
+};
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
 use shekyl_crypto_pq::multisig_envelope::{MultisigEnvelopeSecret, ENVELOPE_SECRET_LEN};
 use shekyl_crypto_pq::multisig_output::{MultisigGroupKey, MultisigMemberView};
@@ -57,7 +70,7 @@ use zeroize::Zeroizing;
 /// The file's first four bytes.
 pub const MEMBER_FILE_MAGIC: [u8; 4] = *b"SKMF";
 /// The layout version this module writes and reads.
-pub const MEMBER_FILE_VERSION: u8 = 2;
+pub const MEMBER_FILE_VERSION: u8 = 3;
 /// Bytes of a scalar, a point, or the transport secret.
 const FIELD_LEN: usize = 32;
 
@@ -88,6 +101,14 @@ pub enum MemberFileError {
     DuplicateEnvelopeKeys,
     #[error("this member's envelope secret does not match its public key in the list")]
     EnvelopeKeyMismatch,
+    #[error("expected {expected} claim anchors, got {got}")]
+    ClaimAnchorCount { expected: u8, got: usize },
+    #[error("members {first} and {second} have the same claim anchor")]
+    RepeatedClaimAnchor { first: usize, second: usize },
+    #[error("this member's claim seed does not give its anchor in the list")]
+    ClaimAnchorMismatch,
+    #[error("the claim keys could not be derived: {0}")]
+    ClaimKeys(String),
 }
 
 impl From<MultisigAddressError> for MemberFileError {
@@ -109,7 +130,9 @@ pub struct MemberFile {
     member_kem_secret: HybridKemSecretKey,
     transport_secret: Zeroizing<[u8; FIELD_LEN]>,
     envelope_secret: MultisigEnvelopeSecret,
+    claim_seed: MemberClaimSeed,
     envelope_public_keys: Vec<HybridPublicKey>,
+    claim_anchors: Vec<ClaimAnchor>,
 }
 
 impl std::fmt::Debug for MemberFile {
@@ -139,6 +162,9 @@ pub struct MemberSecrets {
     /// This member's long-term envelope secret, minted by the dealer
     /// (`shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair`).
     pub envelope_secret: MultisigEnvelopeSecret,
+    /// This member's claim seed, which the member drew itself
+    /// (`MemberClaimSeed::generate`); the dealer sees only its anchor.
+    pub claim_seed: MemberClaimSeed,
 }
 
 impl MemberFile {
@@ -155,12 +181,20 @@ impl MemberFile {
     /// could not then say which of them sent it); and
     /// [`MemberFileError::EnvelopeKeyMismatch`] unless this member's
     /// envelope secret is the one behind its own public key, as the loader
-    /// checks the FROST share against its verification share.
+    /// checks the FROST share against its verification share. The claim
+    /// anchors are held the same way: [`MemberFileError::ClaimAnchorCount`]
+    /// unless there are `n`, [`MemberFileError::RepeatedClaimAnchor`] if two
+    /// are equal (one member's claim keys would count twice toward `m`), and
+    /// [`MemberFileError::ClaimAnchorMismatch`] unless this member's claim
+    /// seed gives the anchor at its index on the address's network. That
+    /// check runs one SLH-DSA-192s key generation, about 415 ms on the floor
+    /// device, on a path the file's Argon2 already dominates.
     pub fn new(
         address: MultisigAddressPayload,
         member_index: u8,
         verification_shares: Vec<[u8; FIELD_LEN]>,
         envelope_public_keys: Vec<HybridPublicKey>,
+        claim_anchors: Vec<ClaimAnchor>,
         secrets: MemberSecrets,
     ) -> Result<Self, MemberFileError> {
         let n = address.n_total();
@@ -205,6 +239,23 @@ impl MemberFile {
         if own != canonical[usize::from(member_index)] {
             return Err(MemberFileError::EnvelopeKeyMismatch);
         }
+        if claim_anchors.len() != usize::from(n) {
+            return Err(MemberFileError::ClaimAnchorCount {
+                expected: n,
+                got: claim_anchors.len(),
+            });
+        }
+        refuse_repeated_anchor(&claim_anchors).map_err(|RepeatedAnchor { first, second }| {
+            MemberFileError::RepeatedClaimAnchor { first, second }
+        })?;
+        let own_anchor = secrets
+            .claim_seed
+            .claim_public_keys(address.network())
+            .map_err(|e| MemberFileError::ClaimKeys(e.to_string()))?
+            .anchor();
+        if own_anchor != claim_anchors[usize::from(member_index)] {
+            return Err(MemberFileError::ClaimAnchorMismatch);
+        }
         Ok(Self {
             address,
             member_index,
@@ -215,7 +266,9 @@ impl MemberFile {
             member_kem_secret: secrets.member_kem_secret,
             transport_secret: secrets.transport_secret,
             envelope_secret: secrets.envelope_secret,
+            claim_seed: secrets.claim_seed,
             envelope_public_keys,
+            claim_anchors,
         })
     }
 
@@ -299,7 +352,19 @@ impl MemberFile {
         &self.envelope_public_keys
     }
 
-    /// The version 2 bytes. Secret-bearing, so returned `Zeroizing`.
+    /// This member's claim seed.
+    #[must_use]
+    pub fn claim_seed(&self) -> &MemberClaimSeed {
+        &self.claim_seed
+    }
+
+    /// Every member's claim anchor, member order.
+    #[must_use]
+    pub fn claim_anchors(&self) -> &[ClaimAnchor] {
+        &self.claim_anchors
+    }
+
+    /// The version 3 bytes. Secret-bearing, so returned `Zeroizing`.
     #[must_use]
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let address = self.address.to_canonical_bytes();
@@ -326,16 +391,20 @@ impl MemberFile {
         }
         out.extend_from_slice(self.transport_secret.as_ref());
         out.extend_from_slice(self.envelope_secret.as_bytes());
+        out.extend_from_slice(self.claim_seed.as_bytes());
         for key in &self.envelope_public_keys {
             out.extend_from_slice(
                 &key.to_canonical_bytes()
                     .expect("new() checked every envelope public key encodes"),
             );
         }
+        for anchor in &self.claim_anchors {
+            out.extend_from_slice(anchor.as_bytes());
+        }
         out
     }
 
-    /// Read a version 2 member file.
+    /// Read a version 3 member file.
     ///
     /// # Errors
     ///
@@ -373,11 +442,15 @@ impl MemberFile {
                 .try_into()
                 .expect("ENVELOPE_SECRET_LEN bytes"),
         ));
+        let claim_seed = MemberClaimSeed::from_bytes(Zeroizing::new(r.field()?));
         let envelope_public_keys = (0..address.n_total())
             .map(|member| {
                 HybridPublicKey::from_canonical_bytes(r.take(HybridPublicKey::CANONICAL_LEN)?)
                     .map_err(|_| MemberFileError::EnvelopeKey { member })
             })
+            .collect::<Result<Vec<_>, _>>()?;
+        let claim_anchors = (0..address.n_total())
+            .map(|_| r.field().map(ClaimAnchor::from_wire_unverified))
             .collect::<Result<Vec<_>, _>>()?;
         if !r.0.is_empty() {
             return Err(MemberFileError::TrailingBytes(r.0.len()));
@@ -387,6 +460,7 @@ impl MemberFile {
             member_index,
             verification_shares,
             envelope_public_keys,
+            claim_anchors,
             MemberSecrets {
                 b,
                 y_share,
@@ -394,10 +468,13 @@ impl MemberFile {
                 member_kem_secret,
                 transport_secret,
                 envelope_secret,
+                claim_seed,
             },
         )
     }
 }
+
+const _: () = assert!(MEMBER_CLAIM_SEED_LEN == FIELD_LEN && CLAIM_ANCHOR_LEN == FIELD_LEN);
 
 struct Reader<'a>(&'a [u8]);
 
@@ -448,7 +525,24 @@ mod tests {
         .unwrap()
     }
 
-    fn secrets(envelope_secret: MultisigEnvelopeSecret) -> MemberSecrets {
+    /// Member `index`'s claim seed in every test group.
+    fn claim_seed(index: u8) -> MemberClaimSeed {
+        MemberClaimSeed::from_bytes(Zeroizing::new([0xC0 + index; 32]))
+    }
+
+    /// Every member's claim anchor, as the dealer collects them.
+    fn anchors(n: u8) -> Vec<ClaimAnchor> {
+        (0..n)
+            .map(|i| {
+                claim_seed(i)
+                    .claim_public_keys(Network::Testnet)
+                    .unwrap()
+                    .anchor()
+            })
+            .collect()
+    }
+
+    fn secrets(envelope_secret: MultisigEnvelopeSecret, index: u8) -> MemberSecrets {
         MemberSecrets {
             b: Zeroizing::new([0x0B; 32]),
             y_share: Zeroizing::new([0x0F; 32]),
@@ -462,6 +556,7 @@ mod tests {
             .unwrap(),
             transport_secret: Zeroizing::new([0x5E; 32]),
             envelope_secret,
+            claim_seed: claim_seed(index),
         }
     }
 
@@ -475,7 +570,8 @@ mod tests {
             index,
             (0..n).map(|i| [0x50 + i; 32]).collect(),
             publics,
-            secrets(own),
+            anchors(n),
+            secrets(own, index),
         )
         .unwrap()
     }
@@ -515,6 +611,11 @@ mod tests {
                 canonical(read.envelope_public_keys()),
                 canonical(original.envelope_public_keys())
             );
+            assert_eq!(
+                read.claim_seed().as_bytes(),
+                original.claim_seed().as_bytes()
+            );
+            assert_eq!(read.claim_anchors(), original.claim_anchors());
             assert_eq!(*read.to_bytes(), *bytes);
         }
     }
@@ -537,8 +638,9 @@ mod tests {
             MemberFile::from_bytes(&magic).unwrap_err(),
             MemberFileError::Magic
         );
-        // Version 1 had no envelope keys: refused, not migrated.
-        for v in [1, 3] {
+        // Version 1 had no envelope keys, version 2 no claim seed or
+        // anchors: refused, not migrated.
+        for v in [1, 2, 4] {
             let mut version = bytes.clone();
             version[4] = v;
             assert_eq!(
@@ -565,7 +667,7 @@ mod tests {
         );
         // The last envelope public key with its version byte edited.
         let mut key = bytes.clone();
-        let last_key_at = key.len() - HybridPublicKey::CANONICAL_LEN;
+        let last_key_at = key.len() - HybridPublicKey::CANONICAL_LEN - 3 * CLAIM_ANCHOR_LEN;
         key[last_key_at] ^= 0xFF;
         assert_eq!(
             MemberFile::from_bytes(&key).unwrap_err(),
@@ -583,7 +685,8 @@ mod tests {
                 1,
                 (0..3).map(|i| [0x50 + i; 32]).collect(),
                 publics,
-                secrets(own),
+                anchors(3),
+                secrets(own, 1),
             )
             .err()
         };
@@ -614,6 +717,93 @@ mod tests {
         assert_eq!(
             build(publics, someone_else),
             Some(MemberFileError::EnvelopeKeyMismatch)
+        );
+    }
+
+    /// The list must hold `n` distinct anchors, and the member's own claim
+    /// seed must give the anchor in its own slot, on the file's network.
+    #[test]
+    fn the_claim_anchors_are_checked_on_assembly() {
+        let build = |list: Vec<ClaimAnchor>, seed_of: u8| {
+            let mut keys = envelope_keys(3);
+            let publics = keys.iter().map(|(pk, _)| pk.clone()).collect();
+            let (_, own) = keys.swap_remove(1);
+            let mut secrets = secrets(own, 1);
+            secrets.claim_seed = claim_seed(seed_of);
+            MemberFile::new(
+                address(3),
+                1,
+                (0..3).map(|i| [0x50 + i; 32]).collect(),
+                publics,
+                list,
+                secrets,
+            )
+            .err()
+        };
+        assert_eq!(build(anchors(3), 1), None);
+        assert_eq!(
+            build(anchors(2), 1),
+            Some(MemberFileError::ClaimAnchorCount {
+                expected: 3,
+                got: 2
+            })
+        );
+        let mut repeated = anchors(3);
+        repeated[2] = repeated[0];
+        assert_eq!(
+            build(repeated, 1),
+            Some(MemberFileError::RepeatedClaimAnchor {
+                first: 0,
+                second: 2
+            })
+        );
+        // Member 1's file holding member 0's claim seed.
+        assert_eq!(
+            build(anchors(3), 0),
+            Some(MemberFileError::ClaimAnchorMismatch)
+        );
+        // The right seed, its anchor taken on another network.
+        let mut other_network = anchors(3);
+        other_network[1] = claim_seed(1)
+            .claim_public_keys(Network::Mainnet)
+            .unwrap()
+            .anchor();
+        assert_eq!(
+            build(other_network, 1),
+            Some(MemberFileError::ClaimAnchorMismatch)
+        );
+    }
+
+    /// A file whose own anchor or claim seed was altered on disk is refused.
+    #[test]
+    fn an_altered_claim_seed_or_anchor_is_refused_on_reading() {
+        let bytes = file(3, 1).to_bytes().to_vec();
+        let own_anchor_at = bytes.len() - 2 * CLAIM_ANCHOR_LEN;
+        let mut anchor = bytes.clone();
+        anchor[own_anchor_at] ^= 1;
+        assert_eq!(
+            MemberFile::from_bytes(&anchor).unwrap_err(),
+            MemberFileError::ClaimAnchorMismatch
+        );
+        let seed_at = bytes.len()
+            - 3 * CLAIM_ANCHOR_LEN
+            - 3 * HybridPublicKey::CANONICAL_LEN
+            - MEMBER_CLAIM_SEED_LEN;
+        let mut seed = bytes.clone();
+        seed[seed_at] ^= 1;
+        assert_eq!(
+            MemberFile::from_bytes(&seed).unwrap_err(),
+            MemberFileError::ClaimAnchorMismatch
+        );
+        let mut repeated = bytes.clone();
+        let (head, tail) = repeated.split_at_mut(bytes.len() - CLAIM_ANCHOR_LEN);
+        tail.copy_from_slice(&head[bytes.len() - 3 * CLAIM_ANCHOR_LEN..][..CLAIM_ANCHOR_LEN]);
+        assert_eq!(
+            MemberFile::from_bytes(&repeated).unwrap_err(),
+            MemberFileError::RepeatedClaimAnchor {
+                first: 0,
+                second: 2
+            }
         );
     }
 

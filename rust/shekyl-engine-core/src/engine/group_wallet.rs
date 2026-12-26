@@ -190,6 +190,7 @@ mod tests {
     use super::*;
     use rand_core::OsRng;
     use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
+    use shekyl_crypto_pq::claim_key::MemberClaimSeed;
     use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
     use shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair;
     use shekyl_multisig::MemberSecrets;
@@ -231,11 +232,21 @@ mod tests {
             HybridKemSecretKey::from_canonical_bytes(&[byte; HYBRID_KEM_SECRET_LEN])
                 .expect("a canonical KEM secret")
         };
+        let claim_seed = |i: u8| MemberClaimSeed::from_bytes(Zeroizing::new([0xC0 + i; 32]));
+        let anchors = (0..N)
+            .map(|i| {
+                claim_seed(i)
+                    .claim_public_keys(network)
+                    .expect("the claim keys derive")
+                    .anchor()
+            })
+            .collect();
         MemberFile::new(
             address(network, fill),
             index,
             vec![[0x7A; 32]; usize::from(N)],
             publics,
+            anchors,
             MemberSecrets {
                 b: Zeroizing::new([0x0B; 32]),
                 y_share: Zeroizing::new([0x0F; 32]),
@@ -243,6 +254,7 @@ mod tests {
                 member_kem_secret: kem(0x6B),
                 transport_secret: Zeroizing::new([0x5E; 32]),
                 envelope_secret,
+                claim_seed: claim_seed(index),
             },
         )
         .expect("a valid member file")

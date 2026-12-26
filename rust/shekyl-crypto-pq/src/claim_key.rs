@@ -99,6 +99,29 @@ impl ClaimAnchor {
     pub fn from_wire_unverified(bytes: [u8; CLAIM_ANCHOR_LEN]) -> Self {
         Self(bytes)
     }
+
+    /// The anchor as 64 lowercase hex digits: its form in a JSON file (the
+    /// group descriptor).
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// 64 hex digits read as an anchor, unverified as
+    /// [`ClaimAnchor::from_wire_unverified`] is. `None` for any other
+    /// length or a non-hex digit. Either case is accepted.
+    pub fn from_hex_unverified(text: &str) -> Option<Self> {
+        let digits = text.as_bytes();
+        if digits.len() != 2 * CLAIM_ANCHOR_LEN {
+            return None;
+        }
+        let mut out = [0u8; CLAIM_ANCHOR_LEN];
+        for (byte, pair) in out.iter_mut().zip(digits.chunks_exact(2)) {
+            let hi = char::from(pair[0]).to_digit(16)?;
+            let lo = char::from(pair[1]).to_digit(16)?;
+            *byte = u8::try_from(hi * 16 + lo).ok()?;
+        }
+        Some(Self(out))
+    }
 }
 
 /// A claim's two public keys, and the network they were derived for.
@@ -268,7 +291,9 @@ pub fn group_anchor(
     if m == 0 || m > n {
         return Err(GroupAnchorError::Threshold { m, n });
     }
-    refuse_repeated_anchor(members)?;
+    refuse_repeated_anchor(members).map_err(|RepeatedAnchor { first, second }| {
+        GroupAnchorError::RepeatedAnchor { first, second }
+    })?;
     let joined: Vec<u8> = members.iter().flat_map(|a| a.0).collect();
     Ok(ClaimAnchor(
         MULTISIG_CLAIM_ANCHOR
@@ -277,17 +302,27 @@ pub fn group_anchor(
     ))
 }
 
+/// Two members of a list hold the same anchor: the first pair, in member
+/// order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("members {first} and {second} have the same claim anchor")]
+pub struct RepeatedAnchor {
+    /// The first member holding it.
+    pub first: usize,
+    /// The second.
+    pub second: usize,
+}
+
 /// Refuses a member list in which an anchor repeats (§12.3): the dealer
 /// at setup, a wallet when it loads a descriptor.
 ///
 /// # Errors
 ///
-/// [`GroupAnchorError::RepeatedAnchor`] naming the first pair, in member
-/// order.
-pub fn refuse_repeated_anchor(members: &[ClaimAnchor]) -> Result<(), GroupAnchorError> {
+/// [`RepeatedAnchor`] naming the first pair, in member order.
+pub fn refuse_repeated_anchor(members: &[ClaimAnchor]) -> Result<(), RepeatedAnchor> {
     for (first, a) in members.iter().enumerate() {
         if let Some(offset) = members[first + 1..].iter().position(|b| b == a) {
-            return Err(GroupAnchorError::RepeatedAnchor {
+            return Err(RepeatedAnchor {
                 first,
                 second: first + 1 + offset,
             });
@@ -537,7 +572,7 @@ mod tests {
         );
         assert_eq!(
             refuse_repeated_anchor(&repeated),
-            Err(GroupAnchorError::RepeatedAnchor {
+            Err(RepeatedAnchor {
                 first: 0,
                 second: 2
             })
@@ -556,5 +591,24 @@ mod tests {
             Err(GroupAnchorError::Threshold { m: 3, n: 2 })
         );
         assert_eq!(refuse_repeated_anchor(&two), Ok(()));
+    }
+
+    #[test]
+    fn an_anchor_s_hex_form_round_trips_and_refuses_bad_text() {
+        let a = ClaimAnchor::from_wire_unverified(core::array::from_fn(|i| {
+            u8::try_from(i * 7).unwrap()
+        }));
+        assert_eq!(ClaimAnchor::from_hex_unverified(&a.to_hex()), Some(a));
+        assert_eq!(
+            ClaimAnchor::from_hex_unverified(&a.to_hex().to_uppercase()),
+            Some(a)
+        );
+        assert_eq!(ClaimAnchor::from_hex_unverified(&a.to_hex()[..62]), None);
+        assert_eq!(ClaimAnchor::from_hex_unverified(&(a.to_hex() + "00")), None);
+        let mut bad = a.to_hex();
+        bad.replace_range(10..11, "g");
+        assert_eq!(ClaimAnchor::from_hex_unverified(&bad), None);
+        // A multi-byte character is not two hex digits.
+        assert_eq!(ClaimAnchor::from_hex_unverified(&"é".repeat(32)), None);
     }
 }

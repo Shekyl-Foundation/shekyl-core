@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::Network;
+use shekyl_crypto_pq::claim_key::{refuse_repeated_anchor, MemberClaimSeed};
 use shekyl_crypto_pq::derivation::derive_output_secrets;
 use shekyl_crypto_pq::kem::{
     HybridKemPublicKey, HybridX25519MlKem, KeyEncapsulation, MlKemDecapsKey, X25519_KEM_CT_LEN,
@@ -84,15 +85,27 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
         .collect();
     let envelope_publics: Vec<_> = envelope_keys.iter().map(|(pk, _)| pk.clone()).collect();
+    // Each member draws its own claim seed and sends the dealer only its
+    // anchor (`OKC-Q3` (i)); the dealer refuses a repeated anchor
+    // (PQ_OUTPUT_KEY_CUSTODY.md section 12.3).
+    let claim_seeds: Vec<_> = (0..n)
+        .map(|_| MemberClaimSeed::generate(&mut OsRng))
+        .collect();
+    let claim_anchors: Vec<_> = claim_seeds
+        .iter()
+        .map(|seed| seed.claim_public_keys(Network::Testnet).unwrap().anchor())
+        .collect();
+    refuse_repeated_anchor(&claim_anchors).unwrap();
 
     let files = (0u8..)
-        .zip(envelope_keys)
-        .map(|(i, (_, envelope_secret))| {
+        .zip(envelope_keys.into_iter().zip(claim_seeds))
+        .map(|(i, ((_, envelope_secret), claim_seed))| {
             let file = MemberFile::new(
                 address.clone(),
                 i,
                 split.verification_shares.clone(),
                 envelope_publics.clone(),
+                claim_anchors.clone(),
                 MemberSecrets {
                     b: Zeroizing::new(b.to_bytes()),
                     y_share: split.shares[usize::from(i)].clone(),
@@ -100,6 +113,7 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
                     member_kem_secret: member_sks[usize::from(i)].clone(),
                     transport_secret: transport.clone(),
                     envelope_secret,
+                    claim_seed,
                 },
             )
             .unwrap();
