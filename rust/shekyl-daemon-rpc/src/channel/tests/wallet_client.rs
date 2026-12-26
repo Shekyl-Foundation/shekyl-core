@@ -527,6 +527,72 @@ async fn stating_node(stated: usize) -> (Served, shekyl_rpc_transport::DaemonTra
     )
 }
 
+/// A node whose answer to `version`, the session's own first record, is
+/// `len` spaces, its true length; every other call is answered as usual.
+fn padding_version(len: usize) -> impl FnOnce(axum::Router) -> axum::Router {
+    move |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let (parts, body) = request.into_parts();
+                let body = axum::body::to_bytes(body, 1 << 16)
+                    .await
+                    .expect("a request");
+                let method = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|call| call["method"].as_str().map(str::to_owned));
+                if method.as_deref() != Some("version") {
+                    let request = axum::extract::Request::from_parts(parts, body.into());
+                    return next.run(request).await;
+                }
+                axum::response::Response::builder()
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(" ".repeat(len)))
+                    .expect("a response")
+            },
+        ))
+    }
+}
+
+/// **The session's own `version` is read under the bound any answer to it
+/// has**, its largest refusal included (Rick, 2026-12-26: no read without
+/// a bound). A node whose answer runs one byte past it fails the caller's
+/// call as a reply past that bound, before the call is sent; the session
+/// is dropped. Red edit: in `Session::confirm`, read the answer with
+/// `self.post(body, within)`, and the padding is read whole, the session
+/// confirmed, and the call answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_s_own_version_is_read_under_its_bound() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let bound = ReplyBound::of::<shekyl_rpc_types::wire::Version>().expect("version's bound");
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        padding_version(bound.get() + 1),
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let transport = shekyl_rpc_transport::DaemonTransport::Channel(wallet);
+    let refused = transport.post(super::cut_call()).await;
+    assert!(
+        matches!(&refused, Err(RpcError::ReplyPastBound(past)) if *past == bound),
+        "{refused:?}"
+    );
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
 /// The control for the cut reply: the same node, stating the two bytes it
 /// sends, is answered with them, so the cut reply's bytes do reach the
 /// client and its refusal is the length's.
