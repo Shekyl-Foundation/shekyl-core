@@ -131,6 +131,96 @@ pub fn fixture_expectation(shard_id: u64) -> ExpectedShard {
         .expect("one row closing its shard")
 }
 
+/// The shard [`full_shard_body`] fills: the first, so its range starts at
+/// archival length zero.
+pub const FULL_SHARD_ID: u64 = 0;
+
+/// Transactions in [`full_shard_body`].
+const FULL_SHARD_TXS: u64 = 300;
+/// Bytes of each full-shard transaction's `pqc_auths` segment, as one
+/// authorization.
+const FULL_SHARD_PQC_AUTHS_LEN: usize = 4_000;
+/// Bytes of each full-shard transaction's prunable region.
+const FULL_SHARD_PRUNABLE_LEN: usize = 6_000;
+
+// The fixture fills its shard exactly: 300 transactions of 10,000 bytes of
+// archival good are `W`, so the range closes at the next shard's start.
+const _: () = assert!(
+    FULL_SHARD_TXS * (FULL_SHARD_PQC_AUTHS_LEN as u64 + FULL_SHARD_PRUNABLE_LEN as u64)
+        == SHARD_LENGTH.to_raw()
+);
+
+/// Transaction `index`'s two segments in [`full_shard_body`]. Distinct per
+/// transaction and per segment, so a swapped or shifted segment fails its
+/// row's hash.
+fn full_shard_segments(index: u64) -> (Vec<u8>, Vec<u8>) {
+    const DISTINCT: u64 = 251;
+    let byte = |salt: u64, i: usize| {
+        let i = u64::try_from(i).expect("an offset fits u64");
+        u8::try_from((index * 7 + salt + i) % DISTINCT).expect("modulus fits in a byte")
+    };
+    let pqc_auths = (0..FULL_SHARD_PQC_AUTHS_LEN).map(|i| byte(3, i)).collect();
+    let prunable = (0..FULL_SHARD_PRUNABLE_LEN).map(|i| byte(5, i)).collect();
+    (pqc_auths, prunable)
+}
+
+/// Transaction `index`'s txid in [`full_shard_body`]: any value distinct
+/// per transaction (see [`FIXTURE_TXID`]).
+fn full_shard_txid(index: u64) -> TxHash {
+    let mut hash = [0x3c; 32];
+    hash[..8].copy_from_slice(&index.to_le_bytes());
+    TxHash::from_bytes(hash)
+}
+
+fn full_shard_txs() -> Vec<(Vec<u8>, Vec<u8>)> {
+    (0..FULL_SHARD_TXS).map(full_shard_segments).collect()
+}
+
+fn full_shard_frame_tx((pqc_auths, prunable): &(Vec<u8>, Vec<u8>)) -> FrameTx<'_> {
+    FrameTx {
+        pqc_auth_count: 1,
+        pqc_auths,
+        prunable,
+    }
+}
+
+/// A shard body the size a full shard is on the chain: a `shard_frame` of
+/// 300 transactions whose archival good is exactly `W` (3,000,000 bytes),
+/// at [`FULL_SHARD_ID`]. The same bytes on every host, so a holder and a
+/// requester on different machines agree on it without exchanging it.
+#[must_use]
+pub fn full_shard_body() -> Arc<[u8]> {
+    let txs = full_shard_txs();
+    let frame: Vec<FrameTx<'_>> = txs.iter().map(full_shard_frame_tx).collect();
+    Arc::from(encode_frame(&frame))
+}
+
+/// What a requester expects of [`full_shard_body`]: its 300 rows, from
+/// the shard's start, closing it.
+///
+/// # Panics
+///
+/// Never: the range is a closed shard by the assertion above.
+#[must_use]
+pub fn full_shard_expectation() -> ExpectedShard {
+    let txs = full_shard_txs();
+    let rows = txs
+        .iter()
+        .zip(0..)
+        .map(|(tx, index)| {
+            let (pqc_auth_hash, prunable_hash, archival_len) = rows_of(&full_shard_frame_tx(tx));
+            TxidParts {
+                hash: full_shard_txid(index),
+                pqc_auth_hash,
+                prunable_hash,
+                archival_len,
+            }
+        })
+        .collect();
+    ExpectedShard::new(ShardId::from_raw(FULL_SHARD_ID), ArchivalLength::ZERO, rows)
+        .expect("300 rows of 10,000 bytes close shard 0")
+}
+
 /// A request header with the fixture nonce and anchor hash, at `anchor`.
 #[must_use]
 pub fn request_header(anchor: BlockHeight) -> RequestHeader {
@@ -282,12 +372,29 @@ fn protocol_error(detail: &'static str) -> std::io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_p_fetch::RECEIPT_ENVELOPE_LEN;
 
     #[test]
     fn the_fixture_prunable_is_not_a_run_of_zeroes() {
         let prunable = fixture_prunable();
         assert_eq!(prunable.len(), FIXTURE_PRUNABLE_LEN);
         assert!(prunable.iter().any(|byte| *byte != 0));
+    }
+
+    #[test]
+    fn the_full_shard_fills_its_shard_and_its_expectation_closes_it() {
+        let expected = full_shard_expectation();
+        assert_eq!(expected.shard_id().to_raw(), FULL_SHARD_ID);
+        assert_eq!(expected.tx_count(), FULL_SHARD_TXS);
+        assert_eq!(expected.archival_len(), SHARD_LENGTH);
+        let body = full_shard_body();
+        let body_len = u64::try_from(body.len()).unwrap();
+        // The version byte, the count's two-byte varint, and per transaction
+        // three varints (1, 2 and 2 bytes) ahead of its 10,000 bytes.
+        assert_eq!(body_len, 3_001_503);
+        assert!(
+            body_len + u64::try_from(RECEIPT_ENVELOPE_LEN).unwrap() <= expected.max_response_len()
+        );
     }
 
     #[test]
