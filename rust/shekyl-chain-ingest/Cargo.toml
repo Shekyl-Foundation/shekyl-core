@@ -362,6 +362,8 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 sha2 = { workspace = true }
 # The hosted shard-fill chain's pin and the check a fetched copy passes
 # (`forged_fill`, CHAIN_FORGE.md CF-4a). The forge's library only: no

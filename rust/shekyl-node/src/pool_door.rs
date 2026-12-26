@@ -72,12 +72,6 @@ impl Departures {
         if left.is_empty() {
             return;
         }
-        // The pool tests in this binary also reach the line below, and
-        // tracing keeps the first answer it got for a callsite. The capture
-        // subscriber is in place before the line, so a test that opened a
-        // buffer sees the count whichever test logs first.
-        #[cfg(test)]
-        log_tests::install();
         if let Some(counts) = shekyl_mempool::departure::tally(left.iter().map(|(_, why)| *why)) {
             tracing::info!(target: "txpool", "the pool dropped transactions: {counts}");
         }

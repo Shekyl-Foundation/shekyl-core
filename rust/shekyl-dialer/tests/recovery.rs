@@ -26,14 +26,11 @@
 //! 2026-10-24): the failed draw left gray, and the stranded wake
 //! re-admitted it.*
 
-#[path = "support/log_capture.rs"]
-mod log_capture;
 #[path = "support/rig.rs"]
 mod rig;
 #[path = "support/tables.rs"]
 mod tables;
 
-use log_capture::log_text;
 use rig::{Answer, Build, Rig, NETWORK, OTHER_NETWORK};
 use std::net::Ipv4Addr;
 
@@ -329,7 +326,7 @@ fn the_recovery_log_is_one_episode_while_a_dead_configured_address_cools() {
         .expect("the first dial is kept");
     assert_eq!(dialer.kept_sessions(CLEARNET), 1);
 
-    let text = log_text(tracing::Level::INFO, || {
+    let text = shekyl_test_log::logged(tracing::Level::INFO, || {
         for _ in 0..WAKES {
             dialer.wake(CLEARNET, &mut rng);
         }
@@ -426,7 +423,7 @@ fn a_gained_session_closes_the_episode_on_the_following_wake() {
     );
     assert_eq!(dialer.kept_sessions(CLEARNET), 1);
 
-    let text = log_text(tracing::Level::INFO, || {
+    let text = shekyl_test_log::logged(tracing::Level::INFO, || {
         assert!(
             !dialer.wake(CLEARNET, &mut rng),
             "the stranded wake re-admits and dials nothing"
@@ -542,7 +539,7 @@ fn a_keep_dial_in_flight_does_not_end_the_episode() {
         rig.layer.board().rows().len() == 1
     });
 
-    let text = log_text(tracing::Level::INFO, || {
+    let text = shekyl_test_log::logged(tracing::Level::INFO, || {
         assert!(
             !dialer.wake(CLEARNET, &mut rng),
             "the stranded wake opens the episode"
@@ -628,7 +625,7 @@ fn a_learned_address_that_thaws_and_fails_does_not_end_the_episode() {
     assert!(dialer.shared().lists.is_cooling(&peer(5)), "and cools");
     settled();
 
-    let text = log_text(tracing::Level::INFO, || {
+    let text = shekyl_test_log::logged(tracing::Level::INFO, || {
         for _ in 0..DRAWS {
             assert!(
                 !dialer.wake(CLEARNET, &mut rng),

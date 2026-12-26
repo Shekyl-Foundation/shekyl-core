@@ -24,7 +24,7 @@ use shekyl_types::{
 };
 use shekyl_units::AtomicUnits;
 
-use crate::chain_facts::FactsFault;
+use crate::chain_facts::{FactsFault, FilledSection};
 use crate::store_facts::PoolBody;
 
 /// One alternative chain: a tip no alt block extends, and every alt block
@@ -209,10 +209,10 @@ pub struct BlockRead {
     pub block: Vec<u8>,
     /// Each listed transaction.
     pub txs: Vec<ListedTx>,
-    /// The block's bundle references, undecoded; empty when it admits none.
-    pub bundle_references: Vec<Vec<u8>>,
-    /// The bodies of those references this node holds.
-    pub bundle_bodies: Vec<Vec<u8>>,
+    /// The block's bundle section when the read asked for it, as
+    /// [`crate::chain_facts::BlockFacts::section`]. `None` when the
+    /// switch was off.
+    pub section: Option<FilledSection>,
     /// `count(h)`, while this node holds the row (as
     /// [`crate::chain_facts::BlockFacts::draws`]).
     pub draws: Option<u32>,
@@ -355,14 +355,19 @@ pub enum SpentAt {
 /// (module docs). Every method reads one committed snapshot.
 pub trait ChainReadFacts: Send + Sync {
     /// The blocks at `heights`, each with its listed transactions as the
-    /// store holds them (`block_list`).
+    /// store holds them (`block_list`). `fill_section` asks for each
+    /// block's bundle section; left off, the section is not read.
     ///
     /// # Errors
     ///
     /// [`FactsFault::NotReady`] on an empty store; the store's faults;
     /// [`FactsFault::Inconsistent`] when a listed transaction has no
     /// record.
-    fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault>;
+    fn blocks_by_height(
+        &self,
+        heights: &[BlockHeight],
+        fill_section: bool,
+    ) -> Result<BlocksAt, FactsFault>;
 
     /// Each id in `source` from the chain, or else from the pool when
     /// `source` is [`BodySource::Pooled`], or missed. A pooled source is
