@@ -842,9 +842,13 @@ its own status.
   supplied key Tor's data directory holds no onion key, and, where the
   platform allows, core dumps off for the service and decrypted key
   memory locked. Both are the keystore slice's (§8, slice 4). The test
-  needs a Tor and no service: the Tor control client already has tests
-  that run a real Tor from a named binary
-  (`rust/shekyl-tor-control-client/src/control/actor.rs`).
+  is `tors_data_directory_holds_no_onion_key_after_add_onion`
+  (`rust/shekyl-tor-control-client/src/control/actor.rs`). It needs a
+  Tor and no service, and it is written once: the node and the service
+  publish through the one control client and its managed launch. It
+  reads every file under the directory while Tor holds the service and
+  again after Tor has stopped, for each disk-write setting a launch
+  takes, with and without the flag that stops Tor returning the key.
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
 
   **RULED (Rick, 2026-12-23):** the service is the only source of staking
@@ -1165,9 +1169,12 @@ first:
 
 ## 8. Build order — PROPOSED, not ruled
 
-Slices in order, each bundled by what validates it (rule 119). Slice 1
-is built; nothing else is started. Every slice waits for the owners packages (STS-Q1) except the
-first three, which touch none of the wallet's owners.
+Slices in order, each bundled by what validates it (rule 119). Slices 1
+and 3 are built, and of slice 4 the onion-key test (STS-Q7). The first
+four slices touch none of the wallet's owners and go ahead of the
+owners packages (STS-Q1; slice 4 by Rick's ruling of 2026-12-25). Every
+later slice waits for them. STS-Q7's three measurements come before any
+keystore code.
 
 | Slice | What | Validated by |
 | --- | --- | --- |
