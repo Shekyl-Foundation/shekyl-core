@@ -31,6 +31,8 @@ thiserror = { workspace = true }
 tracing = "0.1"
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time", "net"] }
 # One real serving endpoint behind the loopback SOCKS shim, so a need runs
 # through the production client against the production serve loop.

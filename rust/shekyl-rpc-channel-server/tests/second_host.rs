@@ -352,7 +352,7 @@ impl tracing::Subscriber for Lines {
 #[tokio::test(flavor = "current_thread")]
 async fn an_unenrolled_key_and_another_vocabulary_are_not_served() {
     let lines = Lines::default();
-    let _captured = tracing::subscriber::set_default(lines.clone());
+    let _captured = shekyl_test_log::scoped(lines.clone());
     let served = served().await;
     let stranger = StaticKeypair::generate().expect("a key");
     assert!(open(&served, &stranger, &write_payload(Three::ALL))

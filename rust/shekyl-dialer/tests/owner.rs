@@ -19,8 +19,6 @@
 //! (`shekyl-p2p-session/tests/sessions.rs`); what stays here is what the
 //! peers owner does with each outcome.*
 
-#[path = "support/log_capture.rs"]
-mod log_capture;
 #[path = "support/rig.rs"]
 mod rig;
 #[path = "support/tables.rs"]
@@ -31,7 +29,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log_capture::log_text;
 use rig::{peer, reply, reply_at, wait_until, Answer, Rig, Told, NETWORK};
 use shekyl_dialer::{session_of, DialAim, LinkCensus};
 use shekyl_draw_rng::SplitMix64;
@@ -321,11 +318,11 @@ fn a_dial_that_cannot_open_is_dial_failed_with_the_cause() {
 }
 
 fn info_text(run: impl FnOnce()) -> String {
-    log_text(tracing::Level::INFO, run)
+    shekyl_test_log::logged(tracing::Level::INFO, run)
 }
 
 fn warn_text(run: impl FnOnce()) -> String {
-    log_text(tracing::Level::WARN, run)
+    shekyl_test_log::logged(tracing::Level::WARN, run)
 }
 
 fn count(text: &str, needle: &str) -> usize {

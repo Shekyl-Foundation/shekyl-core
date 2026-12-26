@@ -7,14 +7,13 @@
 //! §6.4, RT-O27).
 //!
 //! The pool's own tests share this binary and can be the first to reach
-//! the count's callsite. `tracing` keeps the first answer it got for a
-//! callsite, and with no subscriber that answer is never. `install` is
-//! the subscriber for the process, asked on every event, and
-//! `Departures::departed` calls it before the line.
+//! the count's callsite. The capture is this thread's `txpool` lines,
+//! installed through `shekyl-test-log`, so that first answer cannot stick
+//! as never. Every field of the event is recorded, a hash beside the
+//! message included.
 
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Once;
 
 use shekyl_chain_rules::CenRow;
 use shekyl_mempool::Departure;
@@ -30,11 +29,10 @@ std::thread_local! {
 
 static NEXT_SPAN: AtomicU64 = AtomicU64::new(1);
 
-/// Installed once. The buffer is the calling thread's, so each test reads
-/// only its own, and a callsite cannot stick at never.
-struct Global;
+/// The buffer is the calling thread's, so each test reads only its own.
+struct TxpoolLines;
 
-impl Subscriber for Global {
+impl Subscriber for TxpoolLines {
     fn enabled(&self, meta: &Metadata<'_>) -> bool {
         meta.target() == "txpool" && LINES.with(|slot| slot.borrow().is_some())
     }
@@ -82,27 +80,19 @@ impl Visit for Fields<'_> {
     }
 }
 
-/// The capture subscriber, before any departure line in this binary.
-pub(super) fn install() {
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        tracing::subscriber::set_global_default(Global)
-            .expect("no other global subscriber in this test binary");
-    });
-}
-
 /// This thread's `txpool` lines, from `open` until drop.
 ///
 /// `!Send`: the buffer is the thread's.
 struct Capture {
+    _scoped: shekyl_test_log::Scoped,
     _thread: PhantomData<*const ()>,
 }
 
 impl Capture {
     fn open() -> Self {
-        install();
         LINES.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
         Self {
+            _scoped: shekyl_test_log::scoped(TxpoolLines),
             _thread: PhantomData,
         }
     }
