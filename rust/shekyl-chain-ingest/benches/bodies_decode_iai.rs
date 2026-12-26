@@ -71,8 +71,8 @@ fn crypto_bench_levin_bodies_decode(
 }
 
 library_benchmark_group!(
-    name = levin_bodies_group;
+    name = bodies_decode_group;
     benchmarks = crypto_bench_levin_bodies_decode
 );
 
-main!(library_benchmark_groups = levin_bodies_group);
+main!(library_benchmark_groups = bodies_decode_group);

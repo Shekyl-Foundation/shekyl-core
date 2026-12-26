@@ -204,9 +204,9 @@ name = "serve_bodies_iai"
 harness = false
 required-features = ["bench-internals", "harness"]
 
-# One inbound body response read off the session and decoded (BA-T45).
+# One inbound body response's payload decoded (BA-T45).
 [[bench]]
-name = "levin_bodies_iai"
+name = "bodies_decode_iai"
 harness = false
 required-features = ["bench-internals", "harness"]
 
@@ -384,7 +384,7 @@ shekyl-tor-status = { path = "../shekyl-tor-status" }
 # version every other gated bench uses.
 gungraun = "0.19"
 # `serve_bodies`, the subject of `benches/serve_bodies_iai.rs` and the
-# producer of the frame `benches/levin_bodies_iai.rs` decodes. That crate
+# producer of the frame `benches/bodies_decode_iai.rs` decodes. That crate
 # depends on this one, so the edge is a dev-dependency cycle, as
 # `shekyl-chain-sync`'s edge back to this crate is.
 shekyl-chain-sync-runtime = { path = "../shekyl-chain-sync-runtime" }

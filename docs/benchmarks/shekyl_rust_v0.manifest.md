@@ -1158,12 +1158,15 @@ is what any peer can ask of a node, so a rise here is a rise in what a
 stranger's request costs.
 
 **One inbound body response (`BA-T45`).** In `shekyl-chain-ingest`
-`benches/levin_bodies_iai.rs`, over that response's payload (command
+`benches/bodies_decode_iai.rs`, over that response's payload (command
 2014): `crypto_bench_levin_bodies_decode` (`ResponseBodies::decode` and
 `check_form`, 1,022,813 instructions). Record decryption is not in it; it
 is the record rows below. `crypto_bench_levin_frame_read`
 (`BucketReader::feed` and `next_message`, 130,871 instructions as last
-captured) is retired 2026-12-25 with the bucket reader it timed.
+captured) is retired 2026-12-25 with the bucket reader it timed, and the
+row `levin_bodies_iai`, which held both functions, is retired from the
+set with it. The decode is the row `bodies_decode_iai`; its baseline is
+seeded at that row's first merge.
 `replaced_by`: the CPU test of many small cells that `WSZ-1` owes
 (`WIRE_SIZE_SYSTEM.md`; run at `WSZ-8` step 5), which has no `BA-` row yet.
 
