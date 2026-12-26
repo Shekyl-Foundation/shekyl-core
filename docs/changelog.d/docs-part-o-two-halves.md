@@ -1,5 +1,6 @@
 - **The staking service's input grammar now covers its two halves** (`INPUT_GRAMMAR.md` Part O, IG-Q137 to IG-Q139; `STAKING_SERVICE.md` STS-Q17). These are proposals except where marked ruled.
-  - The serving half, `shekyl-shardd`, gets its own option table. It reaches its node with the `view` preset, listens on loopback alone, and takes the Tor binary's row from the custody half.
-  - The custody half dials the serving half, finds it by its machine-wide record and is admitted with three grants: `handoff`, `stop` and `status`.
-  - The install and remove words act on both halves.
-  - A new switch, `status-only`, lets a half whose keystore credential was refused on systemd 250 to 255 stay up to say so. Ruled (2026-12-26): a half started that way answers status and does nothing else: no handoff, no serving, no post.
+  - The serving half, `shekyl-shardd`, gets its own option table. Its node key is enrolled with the ceiling `chain` and `health` alone, it listens on loopback alone, and it takes the Tor binary's row from the custody half. Neither half has a `data-dir` row: each runs only as a service, so its fixed home is its data directory.
+  - The custody half dials the serving half and is admitted with three grants: `handoff`, `stop` and `status`. It finds the serving half by a record in the serving half's own directory. It reads that record only when the serving half's account owns it, and it refuses a changed serving key while it holds a persona.
+  - The install and remove words act on both halves, and a Linux or FreeBSD package prints the four enrolment commands in full.
+  - A new switch, `service-failed`, lets a half whose start failed on systemd 250 to 255 stay up to say so. Ruled (2026-12-26): a half started that way answers status and does nothing else: no handoff, no serving, no post.
+  - The wallet's handoff key option is `stake-handoff-key-fingerprint`, which walks the wallet's own path for that key. IG-7 now names a class of switches that are command line only: those that act and exit, and those that change what one start does.
