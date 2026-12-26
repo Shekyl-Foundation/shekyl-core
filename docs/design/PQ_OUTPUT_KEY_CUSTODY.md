@@ -730,7 +730,7 @@ findings.
 What other work has already settled, and this round does not reopen:
 
 - **The staking service holds no claim key.** The handoff carries the
-  exit keys' anchor, never the keys
+  exit keys' anchor and the persona destination's (§12.4), never the keys
   ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, the `OKC-Q1` item).
 - **The release's registered hash covers the leaf point, not the
   record** (`REO-Q3`, ruled 2026-12-24;

@@ -104,11 +104,12 @@ once.
 The `-v2` leaf record and the claim-key anchor (OKC-Q1) are built in
 slices ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.10):
 the anchors exist, and slice 2 moves the record. This PR's chains do not
-wait for it. When slice 2 lands every chain is forged again, since each `0x07` record
-changes, but the registered bytes do not move: the hash covers the leaf
-point, which neither the amount nor the anchor enters, and no other
-field of `AmountFreeOutput` reads either (the amount tag byte comes from
-the shared secret, `rust/shekyl-crypto-pq/src/exit_outputs.rs:99-101`).
+wait for it. Whichever of this build and slice 2 lands second forges the
+chains again, since each `0x07` record changes; the registered bytes do
+not move: the hash covers the leaf point, which neither the amount nor
+the anchor enters, and no other field of `AmountFreeOutput` reads either
+(the amount tag byte comes from the shared secret,
+`rust/shekyl-crypto-pq/src/exit_outputs.rs:99-101`).
 If the exit destination carries the anchor, `release_outputs_ahead` may
 take it as an input and still return the same bytes. Round 1 keeps the
 anchor out of the leaf point's key and blind, and a draft that does

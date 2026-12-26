@@ -1116,7 +1116,9 @@ first:
 
 - `OKC-Q1`: an output's record binds a 32-byte anchor of claim keys
   that only the recipient holds. The exit keys gain such an anchor, and
-  the handoff carries the anchor, never the claim keys. The `0x07`
+  so does the persona destination, and the handoff carries both anchors,
+  never the claim keys
+  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). The `0x07`
   entry stays 64 bytes, and the hash covers its leaf point alone
   (above). The anchor closes
   the gap where it matters: a claim on an exit output must also sign
