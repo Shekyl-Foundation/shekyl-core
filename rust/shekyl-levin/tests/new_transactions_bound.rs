@@ -26,12 +26,8 @@
 //! a stem is now its own command (2019), with its own cap.
 
 use shekyl_levin::{
-    ingress_payload_cap, notify, BucketHead, BucketReader, Command, Error, Flags, NewTransactions,
-    NewTransactionsSize, PortableMap, Received, CAP_NEW_TRANSACTIONS, NOTIFY_NEW_TRANSACTIONS,
+    Command, NewTransactions, NewTransactionsSize, PortableMap, CAP_NEW_TRANSACTIONS,
 };
-
-#[path = "support/caps.rs"]
-mod caps;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
 fn notice(lens: &[usize]) -> NewTransactions {
@@ -66,7 +62,9 @@ fn the_cap_is_a_notice_of_one_maximum_size_transaction() {
     assert_eq!(encoded_len(&[MAX_TX_SIZE + 1]), CAP_NEW_TRANSACTIONS + 1);
 }
 
-/// The receiver's 2002 cap is that figure, on a request and a response.
+/// The receiver's 2002 cap is that figure. A message one byte over it is
+/// refused at its opening cell (`link_commands_tests`,
+/// `each_command_is_admitted_to_its_cap`).
 ///
 /// Red edit: point `Command::NewTransactions`'s arm of `payload_cap` at
 /// the cap of a body response.
@@ -75,54 +73,6 @@ fn the_receiver_caps_2002_at_the_derived_figure() {
     assert_eq!(
         Command::NewTransactions.payload_cap(),
         shekyl_levin::PayloadCap::Fixed(CAP_NEW_TRANSACTIONS)
-    );
-    for flags in [Flags::REQUEST, Flags::RESPONSE] {
-        assert_eq!(
-            ingress_payload_cap(NOTIFY_NEW_TRANSACTIONS, flags, &caps::session().in_force())
-                .expect("defined"),
-            CAP_NEW_TRANSACTIONS
-        );
-    }
-}
-
-/// On an established session the reader refuses a 2002 one byte over the
-/// cap at its header, before any of its body is buffered, and admits one
-/// at the cap. Other commands admit far more there, so the cap is what
-/// refuses.
-///
-/// Red edit: the same as above; the header one byte over is then admitted
-/// and the reader waits for a megabyte of body.
-#[test]
-fn a_2002_one_byte_over_the_cap_is_refused_at_its_header() {
-    let over = BucketHead::make(
-        NOTIFY_NEW_TRANSACTIONS,
-        CAP_NEW_TRANSACTIONS + 1,
-        Flags::REQUEST,
-        false,
-    );
-    let mut reader = BucketReader::new();
-    reader.complete_handshake(caps::session());
-    reader.feed(&over.write()).expect("a header");
-    assert_eq!(
-        reader.next_message(),
-        Err(Error::OversizePacket {
-            claimed: CAP_NEW_TRANSACTIONS + 1,
-            limit: CAP_NEW_TRANSACTIONS,
-        })
-    );
-
-    let stem = notice(&[MAX_TX_SIZE]).store().expect("stores");
-    let mut reader = BucketReader::new();
-    reader.complete_handshake(caps::session());
-    reader
-        .feed(&notify(NOTIFY_NEW_TRANSACTIONS, &stem))
-        .expect("within the buffer cap");
-    assert_eq!(
-        reader.next_message(),
-        Ok(Some(Received::Notification {
-            command: NOTIFY_NEW_TRANSACTIONS,
-            payload: stem,
-        }))
     );
 }
 

@@ -1157,15 +1157,18 @@ byte budget, so the deferred and missed paths are not counted. The serve
 is what any peer can ask of a node, so a rise here is a rise in what a
 stranger's request costs.
 
-**One inbound frame (`BA-T45`).** In `shekyl-chain-ingest`
-`benches/levin_bodies_iai.rs`, over that response as the notification a
-serving node sends (command 2014): `crypto_bench_levin_frame_read`
-(`BucketReader::feed` and `next_message` on a reader past the handshake,
-130,871 instructions) and `crypto_bench_levin_bodies_decode`
-(`ResponseBodies::decode` and `check_form`, 1,022,813). The frame's
-record decryption is not in either; it is the record rows below. The
-session reads cells (`shekyl_link::Receiver`), so the first row is the
-bucket reader's own cost and goes with that reader (`WSZ-8`, slice 5).
+**One inbound body response (`BA-T45`).** In `shekyl-chain-ingest`
+`benches/bodies_decode_iai.rs`, over that response's payload (command
+2014): `crypto_bench_levin_bodies_decode` (`ResponseBodies::decode` and
+`check_form`, 1,022,813 instructions). Record decryption is not in it; it
+is the record rows below. `crypto_bench_levin_frame_read`
+(`BucketReader::feed` and `next_message`, 130,871 instructions as last
+captured) is retired 2026-12-25 with the bucket reader it timed, and the
+row `levin_bodies_iai`, which held both functions, is retired from the
+set with it. The decode is the row `bodies_decode_iai`; its baseline is
+seeded at that row's first merge.
+`replaced_by`: the CPU test of many small cells that `WSZ-1` owes
+(`WIRE_SIZE_SYSTEM.md`; run at `WSZ-8` step 5), which has no `BA-` row yet.
 
 **A block template (`BA-T46`).** `crypto_bench_block_template_build`, in
 `shekyl-chain-ingest` `benches/block_template_iai.rs`:

@@ -1022,7 +1022,16 @@ info:
   # release paid them). No method of this interface signs under them, so no
   # call here answers either; a client that matches the keywords
   # exhaustively adds the two arms. api_version stays 1.
-  version: 0.59.0
+  #
+  # 0.60.0 (follows 0.59.0): staking_info gains the required serving_cuts
+  # (StakingInfoDetailResult), the detailed level of the staking status
+  # read (STAKING_SERVICE.md STS-Q8). It is the serving endpoint's two cut
+  # totals since its host started: stall, connections ended because the
+  # requester made no progress for 30 seconds, and overrun, connections
+  # ended because the response was not finished within 600 seconds. A
+  # connection is in one of them only. null means no host is up; zero is a
+  # reading. get_wallet_info.staking does not carry it. api_version stays 1.
+  version: 0.60.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -4720,6 +4729,54 @@ components:
             threads that are still running. It does not say whether the
             daemon received more CPU: that depends on how the two
             processes are scheduled against each other.
+
+    StakingInfoDetailResult:
+      description: >
+        `staking_info`'s reply: the staking block `get_wallet_info.staking`
+        also carries, and the detailed level of the staking status read
+        (`STAKING_SERVICE.md` STS-Q8), which only this method shows.
+      allOf:
+        - $ref: "#/components/schemas/StakingInfoResult"
+        - type: object
+          required:
+            - serving_cuts
+          properties:
+            serving_cuts:
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/ServingCuts"
+              description: >
+                The serving endpoint's cut totals since its host started.
+                **`null` means no host is up**; the field is required
+                (rule 43). Zero is a reading. A restarted host starts again
+                at zero. Shown here and nowhere else, and never logged when
+                it moves (`REQUESTER_PROGRESS.md` §3.6, invariant 5).
+
+    ServingCuts:
+      type: object
+      required:
+        - stall
+        - overrun
+      description: >
+        Aggregate and monotone totals that name no peer, shard or time. A
+        connection is counted in one of the two only. They raise no alarm:
+        a requester that stops reading moves them as surely as a slow
+        circuit does.
+      properties:
+        stall:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Connections ended because the requester made no progress for
+            30 seconds.
+        overrun:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Connections ended because the response was not finished within
+            600 seconds.
 
     StakingInFlightEntry:
       type: object

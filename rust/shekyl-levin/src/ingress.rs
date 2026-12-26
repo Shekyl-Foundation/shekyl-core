@@ -3,37 +3,12 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! PWD-B3 / PWD-B3a / PWD-B4: per-command payload caps and the ingress
-//! discriminator that applies them.
+//! PWD-B3: the closed command set and each command's payload cap.
 //!
-//! The codec ([`crate::BucketHead::read`]) still round-trips unknown flag
-//! bits (PWC-A6). This module is the **ingress** check: a field this
-//! protocol does not define is not a field it forwards, stores, or sizes a
-//! buffer from. Placement is after the header is parsed, in
-//! [`crate::BucketReader`].
-//!
-//! # Discriminator (PWD-B3a)
-//!
-//! The check is by **flag class**, not command id:
-//!
-//! - Flags carry **neither** [`Flags::REQUEST`] nor [`Flags::RESPONSE`] →
-//!   noise / fragment class. The command field is filler (often 0). Do
-//!   **not** reject on the id. A bucket of this class is a dummy or a
-//!   piece of a transaction notice and nothing else, so its bound is
-//!   [`CAP_NOISE_CLASS`]: one transaction notice and its header (PWD-B12).
-//!   That is the class of a bucket on the wire. The inner message a
-//!   fragment train reassembles to is never of this class, and is always
-//!   a transaction notice: [`crate::BucketReader`] refuses any other when
-//!   it reads the inner header (PWD-B12).
-//! - Flags carry Q or S → dispatch. The command must convert to
-//!   [`Command`], and the payload is then bounded by that command's
-//!   cap.
-//! - Bits outside the five defined flags are rejected on **every**
-//!   bucket, including noise. A bit this protocol does not define is not a
-//!   bit it sizes a buffer from.
-//!
-//! Carving out literal command `0` would be wrong: it would admit a
-//! Q-flagged command 0, which is a dispatch of an undefined command.
+//! The link layer holds every message to its command's cap at the
+//! message's opening cell (`shekyl-link`, through [`crate::LINK_COMMANDS`]),
+//! and a command outside [`Command`] is refused there. This module is
+//! where the set and the caps are written.
 //!
 //! # Caps (PWD-B3)
 //!
@@ -52,16 +27,12 @@
 //! - **2014 and 2017 are answers this node asked for**: each request
 //!   registers its answer's cap before it is sent ([`CapsInForce`]), and
 //!   the cap is spent when the answer is delivered. With no answer
-//!   awaited, the command takes [`CAP_BEFORE_SESSION`], so an answer
-//!   nothing asked for is refused at its header.
+//!   awaited, the command takes the handshake's cap, so an answer
+//!   nothing asked for is refused at its opening cell.
 //!
 //! # No packet limit
 //!
-//! There is no packet limit beside these caps (`PWD-T6`). Before the
-//! session is established the only legal message is the Levin handshake,
-//! so every bucket is held to [`CAP_BEFORE_SESSION`]; after it, to its
-//! command's cap. The largest bucket a reader admits is derived from the
-//! caps in force ([`CapsInForce::largest`]).
+//! There is no packet limit beside these caps (`PWD-T6`).
 //!
 //! # Retired
 //!
@@ -70,32 +41,22 @@
 //! block and chain requests `NOTIFY_REQUEST_GET_OBJECTS` (2003),
 //! `NOTIFY_RESPONSE_GET_OBJECTS` (2004), `NOTIFY_REQUEST_CHAIN` (2006) and
 //! `NOTIFY_RESPONSE_CHAIN_ENTRY` (2007), which chain sync's cutover (CS-5)
-//! replaced with 2011–2014. A Q/S-flagged bucket naming any of them is
-//! unknown dispatch, and the ingress refuses it as it refuses any
-//! undefined command.
+//! replaced with 2011–2014. None converts to a [`Command`], and a message
+//! naming one is refused as any command outside the set is.
 
 use shekyl_peer_bounds::DISCLOSE_COUNT;
 
-use crate::header::{Flags, HEADER_SIZE};
 use crate::payload::TipCaps;
 use crate::{
-    Error, CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES,
-    CAP_REQUEST_BUNDLE_BODIES, CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS,
-    CAP_RESPONSE_HEADERS, CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION, COMMAND_HANDSHAKE,
-    COMMAND_TIMED_SYNC, HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE,
-    NOTIFY_NEW_COMPACT_BLOCK, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES,
-    NOTIFY_REQUEST_BUNDLE_BODIES, NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS,
-    NOTIFY_RESPONSE_BODIES, NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS,
-    NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
+    CAP_GET_TXPOOL_COMPLEMENT, CAP_NEW_TRANSACTIONS, CAP_REQUEST_BODIES, CAP_REQUEST_BUNDLE_BODIES,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_REQUEST_HEADERS, CAP_RESPONSE_HEADERS,
+    CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION, COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC,
+    HASH_SIZE, NOTIFY_GET_TXPOOL_COMPLEMENT, NOTIFY_NEW_BUNDLE, NOTIFY_NEW_COMPACT_BLOCK,
+    NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_BODIES, NOTIFY_REQUEST_BUNDLE_BODIES,
+    NOTIFY_REQUEST_COMPACT_MISSING_TX, NOTIFY_REQUEST_HEADERS, NOTIFY_RESPONSE_BODIES,
+    NOTIFY_RESPONSE_BUNDLE_BODIES, NOTIFY_RESPONSE_HEADERS, NOTIFY_RESPONSE_TXPOOL_COMPLEMENT,
+    NOTIFY_STEM_TRANSACTION,
 };
-
-/// The four defined Levin flag bits. Bits outside this mask are unknown at
-/// ingress (PWD-B3a). `0x10`, the compressed-payload bit, is not one of
-/// them: compression is not part of the protocol (Rick, 2026-10-19), so a
-/// bucket carrying it is refused like any undefined bit.
-pub const FLAGS_DEFINED: Flags = Flags::from_bits(
-    Flags::REQUEST.bits() | Flags::RESPONSE.bits() | Flags::BEGIN.bits() | Flags::END.bits(),
-);
 
 /// What the largest `peerlist_entry` this codec writes adds to a message
 /// that already carries one — its bytes inside the array, without the
@@ -120,7 +81,7 @@ pub const HANDSHAKE_FIXED_MAX_BYTES: u64 = 239;
 /// [`PEERLIST_ENTRY_MAX_ENCODED_BYTES`], beside a fixed part of at most
 /// [`HANDSHAKE_FIXED_MAX_BYTES`]. Derived, not inherited: the 65536
 /// envelope the C++ reconstructed from 250 entries is gone with the C++.
-const CAP_HANDSHAKE: u64 =
+pub(crate) const CAP_HANDSHAKE: u64 =
     DISCLOSE_COUNT as u64 * PEERLIST_ENTRY_MAX_ENCODED_BYTES + HANDSHAKE_FIXED_MAX_BYTES;
 
 const _: () = assert!(CAP_HANDSHAKE < 65_536);
@@ -239,7 +200,7 @@ impl Command {
     }
 
     /// Payload cap for this command, applied at ingress once the session
-    /// is established ([`CAP_BEFORE_SESSION`] before it).
+    /// is established (the handshake's cap before it).
     #[must_use]
     pub const fn payload_cap(self) -> PayloadCap {
         match self {
@@ -348,73 +309,15 @@ impl CapsInForce {
             PayloadCap::Answer(AnswerCommand::BundleBodies) => awaited(self.bundle_bodies),
         }
     }
-
-    /// The largest payload any bucket is admitted with under these caps:
-    /// the largest command cap, or the noise class's. Derived from the
-    /// caps, so a cap that moves moves it.
-    #[must_use]
-    pub const fn largest(&self) -> u64 {
-        let mut largest = CAP_NOISE_CLASS;
-        let mut i = 0;
-        while i < Command::ALL.len() {
-            let cap = self.cap(Command::ALL[i].payload_cap());
-            if cap > largest {
-                largest = cap;
-            }
-            i += 1;
-        }
-        largest
-    }
 }
 
-/// An answer's cap: the awaited one, or [`CAP_BEFORE_SESSION`] when
-/// nothing is awaited, so an answer nobody asked for is refused at its
-/// header.
+/// An answer's cap: the awaited one, or the handshake's when nothing is
+/// awaited, so an answer nobody asked for is refused at its opening cell.
 const fn awaited(cap: Option<u64>) -> u64 {
     match cap {
         Some(cap) => cap,
-        None => CAP_BEFORE_SESSION,
+        None => CAP_HANDSHAKE,
     }
-}
-
-/// The payload cap of one bucket of the noise / fragment class (PWD-B12).
-///
-/// Such a bucket is a dummy or a piece of a transaction notice, so the
-/// most one can usefully carry is a whole notice of one largest
-/// transaction behind its inner header. Derived from
-/// [`CAP_NEW_TRANSACTIONS`], not chosen.
-pub const CAP_NOISE_CLASS: u64 = CAP_NEW_TRANSACTIONS + HEADER_SIZE as u64;
-
-/// The cap on every bucket before the session is established (`PWD-T6`):
-/// the Levin handshake's, the only legal message in that state.
-pub const CAP_BEFORE_SESSION: u64 = CAP_HANDSHAKE;
-
-const _: () = assert!(CAP_BEFORE_SESSION < CAP_NOISE_CLASS);
-
-/// Admit one parsed bucket header at ingress (PWD-B3a / PWD-B4).
-///
-/// Returns the payload cap to apply once the session is established,
-/// under `caps`. Every class has one: the noise / fragment class takes
-/// [`CAP_NOISE_CLASS`], a dispatch its command's cap. No path answers
-/// "unlimited".
-///
-/// # Errors
-///
-/// [`Error::UnknownFlags`] if any bit outside [`FLAGS_DEFINED`] is set.
-/// [`Error::UnknownCommand`] if this is a dispatch whose command is not
-/// a [`Command`].
-pub fn ingress_payload_cap(command: u32, flags: Flags, caps: &CapsInForce) -> Result<u64, Error> {
-    if flags.difference(FLAGS_DEFINED).bits() != 0 {
-        return Err(Error::UnknownFlags {
-            flags: flags.bits(),
-        });
-    }
-    if !flags.intersects(Flags::REQUEST.union(Flags::RESPONSE)) {
-        return Ok(CAP_NOISE_CLASS);
-    }
-    Command::from_wire(command)
-        .map(|command| caps.cap(command.payload_cap()))
-        .ok_or(Error::UnknownCommand { command })
 }
 
 #[cfg(test)]
@@ -463,83 +366,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn noise_dummy_is_not_rejected_on_command_zero() {
-        let flags = Flags::BEGIN.union(Flags::END);
-        assert!(!flags.intersects(Flags::REQUEST.union(Flags::RESPONSE)));
-        assert_eq!(
-            ingress_payload_cap(0, flags, &caps()).unwrap(),
-            CAP_NOISE_CLASS
-        );
-    }
-
-    #[test]
-    fn q_flagged_command_zero_is_rejected() {
-        assert_eq!(
-            ingress_payload_cap(0, Flags::REQUEST, &caps()),
-            Err(Error::UnknownCommand { command: 0 })
-        );
-    }
-
-    #[test]
-    fn ping_dispatch_is_unknown() {
-        assert_eq!(
-            ingress_payload_cap(1003, Flags::REQUEST, &caps()),
-            Err(Error::UnknownCommand { command: 1003 })
-        );
-    }
-
-    #[test]
-    fn new_block_dispatch_is_unknown() {
-        // PWD-B6 deleted 2001; Q/S-flagged 2001 is the same class as ping.
-        assert_eq!(
-            ingress_payload_cap(2001, Flags::REQUEST, &caps()),
-            Err(Error::UnknownCommand { command: 2001 })
-        );
-        assert_eq!(
-            ingress_payload_cap(2001, Flags::RESPONSE, &caps()),
-            Err(Error::UnknownCommand { command: 2001 })
-        );
-    }
-
-    /// `0x10` was the compressed-payload bit. Compression left the
-    /// protocol (Rick, 2026-10-19), so a bucket carrying it is refused at
-    /// ingress like any undefined bit, never read as plaintext.
-    #[test]
-    fn the_retired_compression_bit_is_refused() {
-        for flags in [
-            Flags::from_bits(Flags::REQUEST.bits() | 0x10),
-            Flags::from_bits(Flags::RESPONSE.bits() | 0x10),
-            Flags::from_bits(Flags::BEGIN.bits() | 0x10),
-        ] {
-            assert_eq!(
-                ingress_payload_cap(NOTIFY_NEW_TRANSACTIONS, flags, &caps()),
-                Err(Error::UnknownFlags {
-                    flags: flags.bits()
-                })
-            );
-        }
-        assert_eq!(FLAGS_DEFINED.bits(), 0x0f);
-    }
-
-    #[test]
-    fn unknown_flag_bit_rejected_on_dispatch_and_noise() {
-        let extra = Flags::from_bits(Flags::REQUEST.bits() | 0x20);
-        assert_eq!(
-            ingress_payload_cap(COMMAND_HANDSHAKE, extra, &caps()),
-            Err(Error::UnknownFlags {
-                flags: extra.bits()
-            })
-        );
-        let noise_extra = Flags::from_bits(Flags::BEGIN.bits() | Flags::END.bits() | 0x20);
-        assert_eq!(
-            ingress_payload_cap(0, noise_extra, &caps()),
-            Err(Error::UnknownFlags {
-                flags: noise_extra.bits()
-            })
-        );
-    }
-
     /// The four section commands take the caps in force, not a constant:
     /// 2008 and 2015 the tip's, 2014 and 2017 the awaited answer's.
     ///
@@ -552,44 +378,23 @@ mod tests {
         caps.bodies = Some(3);
         caps.bundle_bodies = Some(4);
         for (command, cap) in [
-            (NOTIFY_NEW_COMPACT_BLOCK, caps.tip.compact_block),
-            (NOTIFY_NEW_BUNDLE, caps.tip.new_bundle),
-            (NOTIFY_RESPONSE_BODIES, 3),
-            (NOTIFY_RESPONSE_BUNDLE_BODIES, 4),
+            (Command::NewCompactBlock, caps.tip.compact_block),
+            (Command::NewBundle, caps.tip.new_bundle),
+            (Command::ResponseBodies, 3),
+            (Command::ResponseBundleBodies, 4),
         ] {
-            assert_eq!(
-                ingress_payload_cap(command, Flags::REQUEST, &caps),
-                Ok(cap),
-                "{command}"
-            );
+            assert_eq!(caps.cap(command.payload_cap()), cap, "{command:?}");
         }
     }
 
-    /// The inherited block and chain requests are retired (CS-5): a peer
-    /// that still sends one, in either direction, is dispatching an
-    /// unknown command, and the ingress refuses it as it refuses any.
+    /// An answer nothing awaits takes the handshake's cap.
+    ///
+    /// Red edit: in `awaited`, answer `u64::MAX` when nothing is awaited.
     #[test]
-    fn the_retired_chain_commands_are_unknown_dispatch() {
-        for command in [2003, 2004, 2006, 2007] {
-            for flags in [Flags::REQUEST, Flags::RESPONSE] {
-                assert_eq!(
-                    ingress_payload_cap(command, flags, &caps()),
-                    Err(Error::UnknownCommand { command })
-                );
-            }
-        }
-    }
-
-    /// The support-flags request (1007) went with the word it carried
-    /// (Rick, 2026-10-19): a peer that still asks is dispatching an unknown
-    /// command, in either direction.
-    #[test]
-    fn support_flags_dispatch_is_unknown() {
-        for flags in [Flags::REQUEST, Flags::RESPONSE] {
-            assert_eq!(
-                ingress_payload_cap(1007, flags, &caps()),
-                Err(Error::UnknownCommand { command: 1007 })
-            );
+    fn an_answer_nothing_awaits_takes_the_handshakes_cap() {
+        let caps = caps();
+        for command in [Command::ResponseBodies, Command::ResponseBundleBodies] {
+            assert_eq!(caps.cap(command.payload_cap()), CAP_HANDSHAKE);
         }
     }
 
@@ -597,13 +402,8 @@ mod tests {
     fn handshake_and_timed_sync_are_bounded_by_the_disclosure_count() {
         let cap =
             DISCLOSE_COUNT as u64 * PEERLIST_ENTRY_MAX_ENCODED_BYTES + HANDSHAKE_FIXED_MAX_BYTES;
-        assert_eq!(
-            ingress_payload_cap(COMMAND_HANDSHAKE, Flags::RESPONSE, &caps()).unwrap(),
-            cap
-        );
-        assert_eq!(
-            ingress_payload_cap(COMMAND_TIMED_SYNC, Flags::RESPONSE, &caps()).unwrap(),
-            cap
-        );
+        for command in [Command::Handshake, Command::TimedSync] {
+            assert_eq!(caps().cap(command.payload_cap()), cap);
+        }
     }
 }

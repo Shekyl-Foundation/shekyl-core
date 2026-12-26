@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Levin p2p framing layer and typed command maps (LV-2b). See docs/LEVIN_PROTOCOL.md."
+description = "The p2p command set: each command's payload codec and the cap on its size. The link layer's cells carry the payloads."
 
 [dependencies]
 thiserror = { workspace = true }
@@ -26,9 +26,6 @@ shekyl-types = { path = "../shekyl-types" }
 shekyl-wire = { path = "../shekyl-wire" }
 
 [dev-dependencies]
-# Round-trip property tests (rule 50): builder → chunked reader → same
-# message, over arbitrary payloads, commands, and chunk boundaries.
-proptest = "1"
 # Test-only: the section bound (`MAX_BUNDLE_REFERENCES`, the body-request
 # cap) is pinned against the W₂ band's top, the retention crate's constant.
 # Not a production dependency: a framing crate does not take that stack.

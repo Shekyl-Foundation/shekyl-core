@@ -15,7 +15,8 @@ use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,
-    ServeCounters, ServeObligation, ServeSetPinner, StalenessBound, StartFailed,
+    ServeCounterReader, ServeCounters, ServeObligation, ServeSetPinner, StalenessBound,
+    StartFailed,
 };
 use shekyl_timing_engine::{EngineService, MonotonicClock};
 use tokio::sync::watch;
@@ -192,6 +193,27 @@ pub struct ServingStatus {
     /// Serving threads of this lifecycle at normal priority because
     /// lowering failed. Zero is a reading.
     pub priority_not_lowered: u32,
+    /// The serving endpoint's two cut totals, or `None` while no host is
+    /// up: the standoff, a failed start, teardown. Zero is a reading.
+    pub cuts: Option<ServingCuts>,
+}
+
+/// The serving endpoint's two cut totals for the host this lifecycle
+/// started (`REQUESTER_PROGRESS.md` §3.6, invariant 5).
+///
+/// Aggregate and monotone for the host's life, naming no peer, shard or
+/// time. They are shown at the detailed level of the staking status read
+/// and nowhere else (`STAKING_SERVICE.md` STS-Q8), they raise no alarm,
+/// and nothing logs them when they move. A restarted lifecycle starts a
+/// new host, and its totals start at zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServingCuts {
+    /// Connections ended because one write found no room for the stall
+    /// bound.
+    pub stall: u64,
+    /// Connections ended because the response was still being written at
+    /// the whole-response bound. A connection is in one of the two only.
+    pub whole_response: u64,
 }
 
 /// A running serving lifecycle: the cancel token plus the task's join handle.
@@ -210,6 +232,7 @@ pub struct ServingHandle {
     join: Option<JoinHandle<()>>,
     posture: watch::Receiver<Option<ServingPosture>>,
     priority_failures: PriorityFailures,
+    cuts: watch::Receiver<Option<ServeCounterReader>>,
 }
 
 impl ServingHandle {
@@ -244,17 +267,32 @@ impl ServingHandle {
         *self.posture.borrow()
     }
 
-    /// Posture and unlowered count together.
+    /// The host's two cut totals, or `None` while no host is up.
     ///
-    /// The two reads are this handle's watch and its counter. They are one
-    /// lifecycle by construction: this value is the lifecycle. The slot
-    /// that parks the handle is what a caller holds when a restart must
-    /// not swap the lifecycle between the two reads.
+    /// Read through the host's detached counter reader, which the task
+    /// publishes when the host has pinned and clears at teardown, the same
+    /// span as [`Self::posture`]. Two loads, not one snapshot: each total
+    /// is monotone, and a cut landing between them shows at the next read.
+    #[must_use]
+    pub fn cuts(&self) -> Option<ServingCuts> {
+        self.cuts.borrow().as_ref().map(|reader| ServingCuts {
+            stall: reader.stall_cut_count(),
+            whole_response: reader.whole_response_cut_count(),
+        })
+    }
+
+    /// Posture, unlowered count and cut totals together.
+    ///
+    /// The reads are this handle's two watches and its counter. They are
+    /// one lifecycle by construction: this value is the lifecycle. The
+    /// slot that parks the handle is what a caller holds when a restart
+    /// must not swap the lifecycle between the reads.
     #[must_use]
     pub fn status(&self) -> ServingStatus {
         ServingStatus {
             posture: self.posture(),
             priority_not_lowered: self.priority_not_lowered(),
+            cuts: self.cuts(),
         }
     }
 
@@ -328,6 +366,8 @@ where
     // established what it serves, so the standoff window reads "not
     // serving" — which it is.
     let (posture_tx, posture_rx) = watch::channel(None);
+    // Absent for the same span: there are no cut totals until a host is up.
+    let (cuts_tx, cuts_rx) = watch::channel(None);
     // Born here, beside the handle the embedder reads, and handed to the
     // host: the count of serving threads the platform would not lower is
     // readable whether or not the host ever started (SH-3).
@@ -340,6 +380,7 @@ where
         ServingReporters {
             alarms,
             posture: posture_tx,
+            cuts: cuts_tx,
         },
         ServingSetup {
             config,
@@ -358,6 +399,7 @@ where
         cancel_token,
         join: Some(join),
         priority_failures,
+        cuts: cuts_rx,
     }
 }
 
@@ -390,6 +432,8 @@ struct ServingReporters {
     alarms: Arc<OperatorAlarms>,
     /// The live serving-obligation snapshot the embedder reads.
     posture: watch::Sender<Option<ServingPosture>>,
+    /// The host's counter reader, for the cut totals the embedder reads.
+    cuts: watch::Sender<Option<ServeCounterReader>>,
 }
 
 /// Construction-site facts that are not host inputs: the timing
@@ -432,6 +476,7 @@ async fn run_serving_task<P>(
     let ServingReporters {
         alarms,
         posture: serving_posture,
+        cuts: serving_cuts,
     } = reporters;
     let ServingSetup {
         config,
@@ -543,6 +588,9 @@ async fn run_serving_task<P>(
     // is up. The tip watch is given what this first witness says the
     // persona owes, so a wake it finds queued is judged by it.
     let owes = OwesReads::new(publish_posture(&serving_posture, &host));
+    // The cut totals are this host's, readable from the same moment as its
+    // posture. A dropped receiver is a wallet closing, not a serving fault.
+    let _sent = serving_cuts.send(Some(host.counter_reader()));
     let tip_watch = spawn_tip_watch(
         TipWatch {
             tip,
@@ -698,6 +746,8 @@ async fn run_serving_task<P>(
     // embedder released the handle, which is a wallet closing rather than a
     // serving fault.
     let _sent = serving_posture.send(None);
+    // So are the cut totals: they are this host's, and it has stopped.
+    let _sent = serving_cuts.send(None);
 }
 
 /// Publish what the host is currently obligated to serve, read from the

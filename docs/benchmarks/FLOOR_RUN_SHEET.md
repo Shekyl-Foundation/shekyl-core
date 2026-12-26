@@ -403,13 +403,13 @@ length, over the managed Tor and over clearnet, with N messages open at
 once: the K a peer may start and the R replies this node may await
 (`LINK_LAYER_LAYOUT.md` §5, "Clocks"). The total and second-cell deadlines
 are derived from the rate, the allowance and N, so the session checks them
-and does not set them.
+and does not set them. The rate, `link_floor_rate`, is not this session's:
+the "after" run sets it (section 17).
 
 **Preconditions.** The session sends cells (`WSZ-8` step 3).
 
 | Constant | What the session reads |
 | --- | --- |
-| `link_floor_rate` | bytes per second the link carries with N messages open, the slowest honest Tor peer |
 | `link_deadline_allowance_s` | the stalls and round trips a message's length does not count |
 | `link_request_table_capacity` | R as the session runs it: the sum of each request command's room on one session |
 | `link_requests_in_flight_timed_sync` | whether one timed sync (1002) at a time is all a session needs |
@@ -432,12 +432,17 @@ cell length on the built layer (`WSZ-8` step 5). The scheduler is
 senders: shape must not depend on the hardware that sends. Each starting
 rate read (16, 32, 64 and 256 KiB/s, and no pace) is its own build of the
 measuring nodes, the commit and a one-line patch kept with the captures.
+`link_floor_rate`'s reading needs the cell walker's record from onion
+sessions. The walker is the size record of
+`rust/shekyl-clearnet/src/sizes.rs`, which a clearnet session writes; the
+Tor connector's sessions do not write it.
 
 | Constant | What the session reads |
 | --- | --- |
 | `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
 | `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
 | `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |
+| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record; the figure is set from that one reading or confirmed at 8 KiB/s |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)
 

@@ -1,7 +1,7 @@
 # Staking service: persona keys in their own service
 
-**Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23
-and 2026-12-24 recorded). A public design round. Fourteen of its sixteen
+**Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23,
+2026-12-24 and 2026-12-25 recorded). A public design round. Fourteen of its sixteen
 questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
 name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
@@ -469,9 +469,9 @@ line).
 
 | Step | Who | Key |
 | --- | --- | --- |
-| Enrol the wallet's key with the service, once, at setup | The person | the two channel keys |
+| Enrol the wallet's channel key and its handoff key's fingerprint with the service, once, at setup | The person | the two channel keys; the handoff key's public half, from the seed (STS-Q16) |
 | `stake`: ask the service for the shard list and work out the funding from the chain | Wallet, attended | none |
-| Derive slot S's persona bundle, its exit keys' public half, its control key's public half, the release's transaction key and the hash of the release's two output keys; hand them over | Wallet, attended | seed |
+| Derive slot S's persona bundle, its exit keys' public half, its control key's public half, the release's transaction key and the hash of the release's two output keys; hand them over, signed by the wallet's handoff key (STS-Q16) | Wallet, attended | seed |
 | Gather the shards, keep the plan, report ready | Service | none |
 | Funding (SL-D19) | Wallet, attended | Principal spend |
 | Bond post at its due, carrying the hash | Service | persona identity and payment keys |
@@ -492,6 +492,13 @@ under its own label: a hybrid signing key, the scheme the persona's
 identity key uses. The service holds its public half. A message that
 stops a persona's serving or ends its plan is obeyed only under its
 signature (STS-Q16).
+
+**The handoff key** is one key for the wallet, derived from the seed
+under its own label with the network bound: a hybrid signing key of the
+same scheme. The service is enrolled with it at setup, beside the
+wallet's channel key, and takes a handoff only under its signature
+(STS-Q16). The slot's control key and exit keys arrive under that
+signature.
 
 The rulings, all Rick's, 2026-12-23; §5 has each in full:
 
@@ -514,8 +521,9 @@ The rulings, all Rick's, 2026-12-23; §5 has each in full:
 - The wallet sends the drain, from the exit keys. The service never
   holds the Principal's destination.
 - A stop is signed. Every message that stops a persona's serving or ends
-  its plan carries a signature from the slot's control key; the handoff
-  and the status reads need the channel key only (STS-Q16).
+  its plan carries a signature from the slot's control key. A handoff is
+  signed too, by the wallet's handoff key. The status reads need the
+  channel key only (STS-Q16).
 - The service's engine is a third signer kind. Send and fund do not
   exist on its type (STS-F5 is what of that is built).
 - One service serves one wallet.
@@ -587,7 +595,7 @@ Four adversaries, by route. Under each, what it takes from the service.
 | --- | --- | --- | --- |
 | **A stranger, through the published onion:** a bug in the serving path or in the service's Tor | The service's account while it runs: every handed-over persona key, `bond_spend_sk` included | The reward pair. A funding that has arrived and is not yet posted, and a no-bond plan's coins before they are sent on (STS-F26). The persona's coin history, through its view key. It can stop serving, which is a slash that burns bond and takes none; and it can release early, which pays the exit keys | A posted bond whose record carries the wallet's hash. Anything of the Principal, of another slot, or on the exit keys |
 | **Whoever runs or backs up the machine:** a copy of the disk, a backup, a snapshot | The keystore, encrypted, and whatever the platform stores of its wrapping key (STS-F25) | Nothing from a disk copy where the key is bound to a TPM the copy does not include. Everything the first row lists where it is not: macOS, a root-only key file, and a virtual machine copied with its virtual TPM. A running copy is also a second service (§4.8) | As the first row |
-| **Anything running as the person:** it reads the wallet's channel key, a file in the person's account that is not encrypted and that the CLI, the wallet server and the graphical wallet share (STS-F23) | A session with the service under the wallet's grants | Staking state, at the status grant's detail. It can make no handoff, which takes the seed, and no stop: a stop without the control key's signature is refused (STS-Q16), so it cannot force a slash | Any key or coin |
+| **Anything running as the person:** it reads the wallet's channel key, a file in the person's account that is not encrypted and that the CLI, the wallet server and the graphical wallet share (STS-F23) | A session with the service under the wallet's grants | Staking state, at the status grant's detail. It can make no handoff, its own persona's or one built from another seed: a handoff without the enrolled handoff key's signature is refused. It can make no stop: a stop without the control key's signature is refused (STS-Q16), so it cannot force a slash | Any key or coin |
 | **An administrator-level compromise of the person's own machine** | The service as in the first row, and the wallet at its next attended open | Everything. Not defended: this adversary has the wallet | Nothing |
 
 Built today, the first row's bug is in the wallet's own process and takes
@@ -640,7 +648,7 @@ to any loopback port and read any file it has permission for.
 | Design | What it reaches |
 | --- | --- |
 | Built | On Linux the server listens only on a socket in a 0700 directory (`STAKING_WALLET_RESTART.md` §2.1). On Windows it can listen on this account's pipe alone (`rpc-pipe`, STS-F7), and no Windows recipe exists yet to require that; a server started on `rpc-listen` still has a loopback port open to every account. |
-| Service | The loopback port, and nothing past the handshake: a key that is not enrolled gets no session (STS-Q6). The keystore and the service's channel key are files of the service's account. What remains is the wallet's own client key, a file in the person's account that the CLI, the wallet server and the graphical wallet all read (STS-F23). It reads status and stops nothing (STS-Q16). |
+| Service | The loopback port, and nothing past the handshake: a key that is not enrolled gets no session (STS-Q6). The keystore and the service's channel key are files of the service's account. What remains is the wallet's own client key, a file in the person's account that the CLI, the wallet server and the graphical wallet all read (STS-F23). By itself it reads status, hands nothing over and stops nothing (STS-Q16). |
 
 ### 4.4 The handoff
 
@@ -853,8 +861,16 @@ its own status.
   whole-response bound has ended (`shekyl-p-serve`,
   `REQUESTER_PROGRESS.md` §3.6), are shown at the detailed level of the
   status read, under the status grant, and nowhere else. They are never
-  logged when they move (invariant 5). The endpoint counts them now; the
-  status read that shows them is built with the service.
+  logged when they move (invariant 5).
+
+  **RULED (Rick, 2026-12-25), later:** the two totals are added to the
+  detailed level of the status read before the throttled Windows fetch
+  (`REQUESTER_PROGRESS.md` §8 item 1), which records them. Until slice 8
+  the status read is the wallet RPC's `staking_info`: its detailed level
+  is the field `serving_cuts`, which `get_wallet_info`'s staking block
+  does not carry. The wallet RPC has one credential, and its holder holds
+  every level. Slice 8 moves the read to the channel, where the status
+  grant decides who sees them.
 - **STS-Q9 — RULED 2026-12-23 — the shard store, the gather and the
   plan.**
 
@@ -876,8 +892,8 @@ its own status.
   **RULED (Rick, 2026-12-23), added:** the person's word that the first
   service is gone, already required for a second handoff, also clears
   the service's onion check. The refusal message says when the old
-  descriptor expires. The word travels in the handoff, which only a
-  holder of the seed can make.
+  descriptor expires. The word travels in the handoff, under the handoff
+  key's signature (STS-Q16), which only a holder of the seed can make.
 
   STS-F27 is the reading behind the third check, and §4.8 its limits.
 - **STS-Q11 — the name RULED 2026-12-24, the words OPEN — the name of
@@ -891,7 +907,7 @@ its own status.
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
   words, the three grants' names and the words the wallet uses for the
   handoff and the stop. A new binary is a new Part there, carried by this
-  lane.
+  lane: Part O (§36), proposed and not ruled.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
@@ -935,7 +951,8 @@ its own status.
   signature (STS-Q16 covers messages). No walk slashes a real persona
   today. The regtest that does is this lane's, in slice 6 of §8: the
   staking service lane is the persona serve lane.
-- **STS-Q16 — RULED 2026-12-23 — a signed stop.** The wallet's channel
+- **STS-Q16 — RULED 2026-12-23, amended 2026-12-25 — a signed stop and
+  a signed handoff.** The wallet's channel
   key is not encrypted, sits in the person's account and is shared by
   the CLI, the wallet server and the graphical wallet (STS-F23). So
   anything running as that person could tell the service to stop, and
@@ -946,19 +963,43 @@ its own status.
   for each slot, derived from the seed. The service receives the public
   half at the handoff. The key is hybrid, the scheme the persona's
   identity key uses. The signature binds the slot and a challenge the
-  service issues. The handoff and the status reads need the channel key
-  only.
+  service issues. The status reads need the channel key only.
+
+  **RULED (Rick, 2026-12-25):** a handoff is signed too. The ruling of
+  2026-12-23 left it on the channel key. "A handoff takes the seed to make" holds for the wallet's own
+  persona and not for one built from another seed, which is as well
+  formed; anything running as the person holds the channel key and
+  could hand the service a persona it did not expect. So the wallet has
+  a handoff key, one for the wallet and not one for each slot, derived
+  from the seed with the network bound. The service is enrolled with it
+  beside the wallet's channel key, and refuses a handoff that does not
+  carry its signature. The signature covers the service's challenge,
+  the service's fingerprint and a hash of the handoff's contents: a
+  handoff signed for one service is refused by another, and the slot's
+  control key and exit keys arrive under the signature. Enrolling a new
+  handoff key is refused while the service holds a persona that is not
+  released, and the refusal names each one. The channel key alone reads
+  status and nothing else; which slots the service holds is such a
+  read.
+
+  How it is carried is not part of the ruling. Proposed with the
+  service's words (`INPUT_GRAMMAR.md` Part O, IG-Q131): the key is hybrid, the control
+  key's scheme, so its public half is too long to type. The service is
+  enrolled with its fingerprint, each handoff carries the public half,
+  and the service checks the one against the other before the
+  signature.
 
   The messages covered, as the wallet has them today: `unstake`, which
   stops a live persona for good or withdraws a stake that is still a
   plan (`engine/unstake_facade.rs:641`), and `cancel`, which ends an
   open stake before it is funded (`engine/stake_facade.rs:253`). Any
-  later message that stops serving or ends a plan joins them. Not
-  covered: the handoff, which takes the seed to make, and the status
-  reads. The wallet's pause at close (`engine/stake_facade.rs:200`) has
+  later message that stops serving or ends a plan joins them. The
+  handoff is signed by the handoff key, not a control key. Not covered
+  by either: the status reads. The wallet's pause at close (`engine/stake_facade.rs:200`) has
   no message: the service does not close with the wallet. The control
   key is the fourth derivation of slice 1 (§8), with its label in the
-  domain registry.
+  domain registry. The handoff key's derivation, its label and its
+  pinned vectors come with slice 5, which builds the check.
 
 ## 6. Where the Round 1 brief and the code disagree
 
@@ -1134,9 +1175,9 @@ first three, which touch none of the wallet's owners.
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
 | 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
-| 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
+| 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys, the checks of a signed handoff and a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
-| 7. The wallet's side | The handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
+| 7. The wallet's side | The signed handoff and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet | The wallet RPC contract's tests; the graphical wallet's |
 | 9. One persona, one service | STS-Q10's three checks, and the restores of §4.9 | A second service and a cloned one on the testnet |
 | 10. The testnet walk | Stake, serve, claim, unstake, release and drain on the real system, on each platform | The market walk on the alpha.14 testnet after the cut |

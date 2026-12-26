@@ -93,11 +93,13 @@ impl AnnualMarket {
     pub fn placement(
         &self,
         selected: impl Fn(shekyl_staking_sim::placement::Role) -> bool,
+        observe: impl FnMut(&shekyl_staking_sim::placement::MarketObservation),
     ) -> Result<shekyl_staking_sim::placement::PlacementYear, String> {
         shekyl_staking_sim::placement::place_year(
             &self.input,
             self.readings.iter().map(|o| &o.reading),
             selected,
+            observe,
         )
     }
 
@@ -309,7 +311,7 @@ pub(crate) mod tests {
             }
         }
         let before = serde_json::to_value(&yearly).unwrap();
-        let placement = serde_json::to_value(yearly.placement(|_| true).unwrap()).unwrap();
+        let placement = serde_json::to_value(yearly.placement(|_| true, |_| {}).unwrap()).unwrap();
         assert_eq!(placement["cells"].as_array().unwrap().len(), 3 * 11);
         assert_eq!(
             placement["unavailable"],

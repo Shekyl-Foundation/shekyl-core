@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! CS-Q11 end to end (`P2P_3_CHAIN_SYNC_BRIEF.md`, CS-3 §5): the sync
-//! model, driven by real Levin frames over the seam, with real RandomX
+//! model, driven by real cells over the seam, with real RandomX
 //! under the hasher budget, syncing a real store through the real ingest
 //! entry, against each scripted peer.
 //!

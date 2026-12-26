@@ -15,7 +15,7 @@ publish = false
 
 [dependencies]
 shekyl-capped-stream = { path = "../shekyl-capped-stream" }
-# The first complete Levin frame ends the handshake gap (2026-10-14).
+# The first whole handshake message ends the handshake gap (2026-10-14).
 shekyl-levin = { path = "../shekyl-levin" }
 shekyl-net-address = { path = "../shekyl-net-address" }
 shekyl-p2p-transport = { path = "../shekyl-p2p-transport" }
@@ -26,6 +26,9 @@ shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tracing = "0.1"
+# The cell decoder the size tap walks with (`src/sizes.rs`), in a
+# measurement build only.
+shekyl-link = { path = "../shekyl-link", optional = true }
 
 # The dial socket's SYN retry cap (`drive.rs`, `dial_socket`): one Win32 call,
 # which needs `unsafe`, and this crate denies it.
@@ -40,11 +43,12 @@ shekyl-link = { path = "../shekyl-link" }
 shekyl-network = { path = "../shekyl-network" }
 
 [features]
-# The step 7 message-size tap. Empty on purpose: it must not enable
+# The step 7 size tap. It turns on the tap's own decoder and no other
+# crate's feature: it must not enable
 # `shekyl-transport-layer/measurement-spans`. The xtask turns both features
 # on together, under `--measurement-spans` (rust/xtask/matrix.toml). A Cargo edge would
 # fail `check_measurement_spans.py`.
-measurement-spans = []
+measurement-spans = ["dep:shekyl-link"]
 
 [lints]
 workspace = true

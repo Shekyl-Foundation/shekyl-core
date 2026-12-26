@@ -3965,7 +3965,6 @@ dependencies = [
 name = "shekyl-levin"
 version = "3.1.0"
 dependencies = [
- "proptest",
  "shekyl-archival-retention",
  "shekyl-crypto-hash",
  "shekyl-economics",
@@ -4405,11 +4404,9 @@ dependencies = [
  "shekyl-miner",
  "shekyl-network",
  "shekyl-p2p-session",
- "shekyl-p2p-transport",
  "shekyl-peer-policy",
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
- "shekyl-runtime",
  "shekyl-timing-engine",
  "shekyl-tor",
  "shekyl-transport-layer",
