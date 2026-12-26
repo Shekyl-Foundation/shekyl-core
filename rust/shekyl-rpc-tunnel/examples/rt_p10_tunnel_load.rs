@@ -675,6 +675,7 @@ fn request(arm: Arm, id: u64, draws: &mut Stream) -> Result<Vec<u8>, String> {
                     select: Selector::Height(Height(height)),
                     pow: false,
                     prune: Some(true),
+                    section: Some(false),
                 }),
             )?
         }

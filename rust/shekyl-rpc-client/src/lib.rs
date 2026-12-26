@@ -700,6 +700,7 @@ pub trait Rpc: Sync + Clone {
                         select: wire::shared::Selector::Height(Height(height)),
                         pow: false,
                         prune: None,
+                        section: None,
                     },
                 ))
                 .await?;

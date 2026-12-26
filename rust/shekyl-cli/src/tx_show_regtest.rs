@@ -670,6 +670,7 @@ impl Regtest {
                 select: Selector::Height(Height(0)),
                 pow: false,
                 prune: None,
+                section: None,
             }))
             .await
             .expect("genesis header")

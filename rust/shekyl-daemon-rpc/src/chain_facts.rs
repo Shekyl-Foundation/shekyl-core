@@ -258,10 +258,33 @@ pub trait ChainFacts: Send + Sync {
     /// The dynamic base-fee estimate: a function of chain state alone
     /// (FL-R20, FL-R26), so it takes no parameter.
     fn fee_estimate(&self) -> Result<FeeEstimate, FactsFault>;
-    /// A whole block, named either way. Absence is data ([`BlockAt::block`]
-    /// is `None`) for both lookups; the caller knows which it asked for and
-    /// so which refusal to produce.
-    fn block_at(&self, at: BlockLookup, fill_pow_hash: bool) -> Result<BlockAt, FactsFault>;
+    /// A whole block, named either way. `fill_pow_hash` asks for the
+    /// header's proof-of-work hash. `fill_section` asks for the block's
+    /// bundle section and the bodies this node holds; left off, neither
+    /// is read. The section grows with the chain's bundles, not with the
+    /// block (IG-Q136). Absence of the block is data ([`BlockAt::block`]
+    /// is `None`) for both lookups; the caller knows which it asked for
+    /// and so which refusal to produce.
+    fn block_at(
+        &self,
+        at: BlockLookup,
+        fill_pow_hash: bool,
+        fill_section: bool,
+    ) -> Result<BlockAt, FactsFault>;
+}
+
+/// A block's bundle section, filled only when the read asked for it.
+///
+/// Empty [`Self::references`] is a block that admits no bundle. Absence
+/// of this value is a read that left the `section` switch off (IG-Q136).
+/// An empty list must not stand for the read that was not asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilledSection {
+    /// References in section order, as the header's `section_root`
+    /// commits them.
+    pub references: Vec<Vec<u8>>,
+    /// Bodies of those references this node still holds, in no set order.
+    pub bodies: Vec<Vec<u8>>,
 }
 
 /// How a caller named the block it wants.
@@ -299,12 +322,12 @@ pub struct BlockFacts {
     /// the field duplicates `blob`, and RK-W retires it.
     pub json: Option<String>,
     pub tx_hashes: Vec<TxHash>,
-    /// The block's bundle references, undecoded, as its header's root
-    /// commits them: the main chain's row, or an alt block's own record.
-    /// Empty when it admits none.
-    pub bundle_references: Vec<Vec<u8>>,
-    /// The bodies of those references this node holds.
-    pub bundle_bodies: Vec<Vec<u8>>,
+    /// The block's bundle section when `fill_section` was set: the main
+    /// chain's row, or an alt block's own record, and the bodies this
+    /// node holds. `None` when the read left the switch off, so the
+    /// references and bodies were not loaded. Empty references inside
+    /// `Some` are a block that admits no bundle.
+    pub section: Option<FilledSection>,
     /// The draws the count rule issued at this block, `count(h)`
     /// (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §4.3): consensus state every node
     /// writes at connect. `None` where this node holds no row for the
