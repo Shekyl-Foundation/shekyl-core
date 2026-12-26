@@ -273,7 +273,17 @@ async fn fetch_version(inner: &DaemonTransport) -> Result<Value, HandshakeFail> 
         "params": {},
     }))
     .map_err(|e| HandshakeFail::Transport(RpcError::InternalError(e.to_string())))?;
-    let raw = inner.post(body).await.map_err(HandshakeFail::Transport)?;
+    // Read no further than the largest `version` reply, or the largest
+    // refusal, can be (Rick, 2026-12-26).
+    let bound = shekyl_rpc_client::ReplyBound::of::<wire::Version>().ok_or_else(|| {
+        HandshakeFail::Transport(RpcError::InternalError(
+            "version states no bound".to_string(),
+        ))
+    })?;
+    let raw = inner
+        .post_bounded(body, bound)
+        .await
+        .map_err(HandshakeFail::Transport)?;
     let envelope: Value = serde_json::from_slice(&raw).map_err(unreadable_reply)?;
     if let Some(error) = envelope.get("error") {
         // A daemon of another RPC major has no method by this name: the
@@ -357,7 +367,7 @@ impl DaemonEngine for DaemonClient {
         async move {
             // No parameters: the ladder is a function of chain state alone
             // (FL-R20, FL-R26).
-            let reply = self.call::<wire::Fee>(NoParams).await?;
+            let reply = self.call_fixed::<wire::Fee>(NoParams).await?;
             fee_estimates_from_reply(&reply)
         }
     }
@@ -438,7 +448,7 @@ impl DaemonEngine for DaemonClient {
     /// cross-check is how a field's meaning drifts on one side only.
     fn get_health(&self) -> impl Send + Future<Output = Result<DaemonHealth, Self::Error>> {
         async move {
-            let status = self.call::<wire::DaemonStatus>(NoParams).await?;
+            let status = self.call_fixed::<wire::DaemonStatus>(NoParams).await?;
             Ok(synced_chain_facts::health_from_daemon_status(&status))
         }
     }

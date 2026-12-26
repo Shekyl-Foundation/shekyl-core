@@ -293,6 +293,9 @@ impl Session {
     /// `version` is answered. [`ChannelFault::SessionCap`] when that answer
     /// is `bound.sessions`: the session was not admitted.
     /// [`ChannelFault::Budget`] when it is not answered inside `within`.
+    /// [`ChannelFault::PastBound`] when the answer runs past the bound any
+    /// answer to `version` has, its refusal included: the session still
+    /// owes the rest of the body, and its holder drops it.
     /// [`ChannelFault::Local`] when the request cannot be built.
     pub async fn confirm(&mut self, within: Duration) -> Result<(), ChannelFault> {
         if self.confirmed {
@@ -308,7 +311,12 @@ impl Session {
         // A close before any answer is `Closed`. A `bound.sessions` answer
         // means this session was not admitted. Any other answer, including
         // a method refusal, means the node admitted the session.
-        let response = self.post(body, within).await?;
+        let bound = ReplyBound::of::<shekyl_rpc_types::wire::Version>()
+            .ok_or_else(|| ChannelFault::Local("version states no reply bound".to_owned()))?;
+        let response = match self.post_within(body, within, Some(bound)).await? {
+            Bounded::Within(response) => response,
+            Bounded::Over(bound) => return Err(ChannelFault::PastBound(bound)),
+        };
         admission(&response)?;
         self.confirmed = true;
         Ok(())

@@ -75,6 +75,13 @@ pub enum ChannelFault {
     /// connections: it has shut down. Every call on the pool ends this way,
     /// and connecting again does not help. The program is restarted.
     RuntimeGone,
+    /// The node's answer to the session's first request, `version`, passed
+    /// the bound any answer to it has ([`Session::confirm`](super::Session::confirm),
+    /// rule 44). The session still owes the rest of the body and is
+    /// dropped. A daemon breaking the protocol, as
+    /// [`RpcError::ReplyPastBound`](shekyl_rpc_client::RpcError::ReplyPastBound)
+    /// is on a call.
+    PastBound(shekyl_rpc_client::ReplyBound),
     /// This client's own state failed before anything was sent: its key,
     /// randomness, or a request it could not build. A session it was on is
     /// intact.
@@ -84,10 +91,18 @@ pub enum ChannelFault {
 impl ChannelFault {
     /// The operator sentence. The leg and the operating-system cause stay in
     /// [`Self::place`]: one catalog, shared with the wallet wire.
-    #[must_use]
-    pub fn wallet_fault(&self) -> shekyl_rpc_client::WalletChannelFault {
+    ///
+    /// # Errors
+    ///
+    /// The bound of [`Self::PastBound`], the one fault that is not the
+    /// channel's: the daemon's answer broke its call, and the wallet hears it
+    /// as [`RpcError::ReplyPastBound`](shekyl_rpc_client::RpcError::ReplyPastBound),
+    /// as on any call.
+    pub fn wallet_fault(
+        &self,
+    ) -> Result<shekyl_rpc_client::WalletChannelFault, shekyl_rpc_client::ReplyBound> {
         use shekyl_rpc_client::WalletChannelFault as Wallet;
-        match self {
+        Ok(match self {
             Self::NotEnrolled {
                 network,
                 fingerprint,
@@ -114,7 +129,8 @@ impl ChannelFault {
             Self::Silent => Wallet::Silent,
             Self::RuntimeGone => Wallet::RuntimeGone,
             Self::Local(_) => Wallet::Local,
-        }
+            Self::PastBound(bound) => return Err(*bound),
+        })
     }
 
     /// Where this failure happened, when the sentence does not already say.
@@ -134,7 +150,8 @@ impl ChannelFault {
             | Self::SessionCap
             | Self::Closed
             | Self::Silent
-            | Self::RuntimeGone => None,
+            | Self::RuntimeGone
+            | Self::PastBound(_) => None,
         }
     }
 
@@ -158,7 +175,10 @@ impl ChannelFault {
 
 impl std::fmt::Display for ChannelFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let sentence = self.wallet_fault();
+        let sentence = match self.wallet_fault() {
+            Ok(sentence) => sentence,
+            Err(bound) => return write!(f, "{}", bound.exceeded()),
+        };
         match self.place() {
             Some(place) => write!(f, "{sentence} ({place})"),
             None => write!(f, "{sentence}"),
@@ -168,9 +188,10 @@ impl std::fmt::Display for ChannelFault {
 
 impl From<ChannelFault> for shekyl_rpc_client::RpcError {
     fn from(fault: ChannelFault) -> Self {
-        let detail = fault.place().unwrap_or_default();
-        let kind = fault.wallet_fault();
-        Self::Channel(kind, detail)
+        match fault.wallet_fault() {
+            Ok(kind) => Self::Channel(kind, fault.place().unwrap_or_default()),
+            Err(bound) => bound.exceeded(),
+        }
     }
 }
 

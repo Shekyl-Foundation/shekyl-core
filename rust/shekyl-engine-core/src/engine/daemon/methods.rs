@@ -204,9 +204,10 @@ mod tests {
             .collect()
     }
 
-    /// `shekyl-rpc-client`'s helpers, each with the method it calls, read
-    /// from that crate's source: every `fn` whose body makes one typed call.
-    fn client_helpers() -> Vec<(String, String)> {
+    /// `shekyl-rpc-client`'s helpers, each with the method it calls and
+    /// whether it reads the reply under a bound, read from that crate's
+    /// source: every `fn` whose body makes one typed call.
+    fn client_helpers() -> Vec<(String, String, bool)> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shekyl-rpc-client/src/lib.rs");
         let text = std::fs::read_to_string(&path).expect("shekyl-rpc-client's source");
         let code: String = text
@@ -224,16 +225,31 @@ mod tests {
             else {
                 continue;
             };
-            if let Some(method) = named_after(body, "call::<", '>').into_iter().next() {
-                helpers.push((name.to_owned(), method));
+            for (markers, bounded) in [
+                (&BOUNDED_MARKERS[..], true),
+                (&UNBOUNDED_MARKERS[..], false),
+            ] {
+                if let Some(method) = markers
+                    .iter()
+                    .find_map(|marker| named_after(body, marker, '>').into_iter().next())
+                {
+                    helpers.push((name.to_owned(), method, bounded));
+                }
             }
         }
         helpers
     }
 
-    /// The typed calls that read the reply under a bound
-    /// ([`shekyl_rpc_client::Rpc::call_bounded`]).
-    const BOUNDED_MARKERS: [&str; 2] = ["call_bounded::<", "call_or_refusal_bounded::<"];
+    /// The typed calls that read the reply under a bound: one the caller
+    /// sizes from its request ([`shekyl_rpc_client::Rpc::call_bounded`]), or
+    /// the one the reply's shape states
+    /// ([`shekyl_rpc_client::Rpc::call_fixed`]).
+    const BOUNDED_MARKERS: [&str; 4] = [
+        "call_bounded::<",
+        "call_or_refusal_bounded::<",
+        "call_fixed::<",
+        "call_or_refusal_fixed::<",
+    ];
 
     /// The typed calls that read the reply whole.
     const UNBOUNDED_MARKERS: [&str; 2] = ["call::<", "call_or_refusal::<"];
@@ -248,16 +264,81 @@ mod tests {
         "BlockShow",
     ];
 
-    /// Each method the engine's production code calls under `markers`.
+    /// The one read the engine makes without a bound: `archival_claim_show`,
+    /// whose reply carries every holder of every shard the persona's claim
+    /// names until the DRS lane's reshape states it over a persona-sized
+    /// view (Rick, 2026-12-26; `docs/FOLLOWUPS.md`).
+    const READ_WITHOUT_A_BOUND: [&str; 1] = ["ArchivalClaimShow"];
+
+    /// Each method the engine's production code calls under `markers`, or
+    /// through a client helper whose own call is one of them.
     fn called_with(markers: &[&str]) -> BTreeSet<String> {
+        let bounded = markers == BOUNDED_MARKERS;
+        let helpers = client_helpers();
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = BTreeSet::new();
         for (_, text) in production_sources(&src) {
             for marker in markers {
                 found.extend(named_after(&text, marker, '>'));
             }
+            for (helper, method, helper_bounded) in &helpers {
+                if *helper_bounded == bounded && text.contains(&format!(".{helper}(")) {
+                    found.insert(method.clone());
+                }
+            }
         }
         found
+    }
+
+    /// The engine reads nothing without a bound but the one named read
+    /// (Rick, 2026-12-26): every typed call it makes, directly or through a
+    /// client helper, is bounded, and a body it builds by hand goes out
+    /// through `post_bounded`. The one plain `.post(` in its production
+    /// code is the transport's forwarding impl, which the named read's
+    /// `call` comes through. Red edits: `call::<wire::Fee>` in
+    /// `DaemonClient::get_fee_estimates`; `inner.post(body)` in
+    /// `fetch_version`; a helper in `shekyl-rpc-client` turned back to `call`.
+    #[test]
+    fn the_engine_reads_nothing_without_a_bound() {
+        let whole = called_with(&UNBOUNDED_MARKERS);
+        let expected: BTreeSet<String> = READ_WITHOUT_A_BOUND
+            .iter()
+            .map(|m| (*m).to_owned())
+            .collect();
+        assert_eq!(
+            whole, expected,
+            "the engine reads only {READ_WITHOUT_A_BOUND:?} without a bound; read the rest with call_fixed or call_bounded"
+        );
+        let bounded = called_with(&BOUNDED_MARKERS);
+        assert!(
+            bounded.len() >= READ_UNDER_A_BOUND.len(),
+            "the scan found only {bounded:?} read under a bound"
+        );
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let forwarder = src.join("engine/daemon/mod.rs");
+        let mut posts = Vec::new();
+        for (file, text) in production_sources(&src) {
+            for (at, _) in text.match_indices(".post(") {
+                let line = text[..at].lines().count();
+                posts.push((
+                    file.clone(),
+                    line,
+                    text[..at]
+                        .rfind("fn ")
+                        .map(|f| text[f..at].split('(').next().unwrap_or("").to_owned()),
+                ));
+            }
+        }
+        assert_eq!(
+            posts.len(),
+            1,
+            "the engine posts a body whole outside the transport's forwarder: {posts:?}"
+        );
+        let (file, _, within) = &posts[0];
+        assert!(
+            *file == forwarder && within.as_deref() == Some("fn post"),
+            "the one plain post is not the transport's forwarder: {posts:?}"
+        );
     }
 
     /// A read whose reply grows is asked only under its bound: never by a
@@ -302,7 +383,7 @@ mod tests {
                     found.insert(name.to_owned());
                 }
             }
-            for (helper, method) in &helpers {
+            for (helper, method, _) in &helpers {
                 if text.contains(&format!(".{helper}(")) {
                     found.insert(method.clone());
                 }
@@ -382,8 +463,10 @@ mod tests {
         let helpers = client_helpers();
         for name in ["get_height", "get_block_hash", "publish_transaction"] {
             assert!(
-                helpers.iter().any(|(helper, _)| helper == name),
-                "shekyl-rpc-client has no helper `{name}` making a typed call: {helpers:?}"
+                helpers
+                    .iter()
+                    .any(|(helper, _, bounded)| helper == name && *bounded),
+                "shekyl-rpc-client has no helper `{name}` making a bounded typed call: {helpers:?}"
             );
         }
     }

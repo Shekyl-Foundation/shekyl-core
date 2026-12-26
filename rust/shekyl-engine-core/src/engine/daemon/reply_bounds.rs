@@ -155,10 +155,14 @@ pub(crate) async fn chain_spent<R: Rpc>(
     .map(shekyl_rpc_types::kinds::Each::into_vec)
 }
 
+/// A shard body's fields around its base64: the widest id, a `u64`
+/// as decimal, and the names and quotes.
+const SHARD_BODY_FIELDS: usize = r#"{"id":,"body":""}"#.len() + 20;
+
 /// The longest honest `shard_show` reply for a shard whose frame is at
 /// most `frame_ceiling` bytes, which the caller knows from its own scan of
-/// the shard's members: the frame in base64, or the largest refusal, in
-/// the envelope.
+/// the shard's members: the frame in base64 with the body's fields, or the
+/// largest refusal, in the envelope.
 ///
 /// # Errors
 ///
@@ -168,7 +172,8 @@ pub(crate) fn shard_show_reply(frame_ceiling: u64) -> Result<ReplyBound, RpcErro
     answer(
         usize::try_from(frame_ceiling)
             .ok()
-            .and_then(|ceiling| ceiling.div_ceil(3).checked_mul(4)),
+            .and_then(|ceiling| ceiling.div_ceil(3).checked_mul(4))
+            .and_then(|body| body.checked_add(SHARD_BODY_FIELDS)),
         || format!("a shard frame of {frame_ceiling} bytes"),
     )
 }

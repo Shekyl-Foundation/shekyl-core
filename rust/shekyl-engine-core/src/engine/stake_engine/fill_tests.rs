@@ -209,9 +209,10 @@ async fn a_frame_that_is_not_the_sealed_shard_is_refused() {
     }
 }
 
-/// A body longer than the members can frame to is refused as the node's
-/// fault. The members' lengths bound the reply, so it is refused at the
-/// read, before the rest is read or anything is parsed
+/// A body longer than the members can frame to, by more than the room the
+/// bound keeps for the largest refusal, is refused as the node's fault. The
+/// members' lengths bound the reply, so it is refused at the read, before
+/// the rest is read or anything is parsed
 /// ([`shard_show_reply`](crate::engine::daemon::reply_bounds::shard_show_reply));
 /// without that bound the parse would refuse the trailing bytes too, so the
 /// bound is a cost guard, not a second check. Red edit: ask `shard_show`
@@ -220,7 +221,11 @@ async fn a_frame_that_is_not_the_sealed_shard_is_refused() {
 #[tokio::test]
 async fn a_body_past_the_members_ceiling_is_refused() {
     let mut body = frame();
-    body.resize(body.len() + 64 * 1024, 0);
+    // Past whichever of the frame and the largest refusal is longer.
+    body.resize(
+        body.len() + shekyl_rpc_types::errors::ERROR_OBJECT_JSON_MAX + 64 * 1024,
+        0,
+    );
     let daemon = Handoff::new(Answer::Body {
         id: SHARD.to_raw(),
         body,
