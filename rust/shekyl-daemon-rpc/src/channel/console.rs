@@ -28,9 +28,10 @@ use std::path::{Path, PathBuf};
 
 use shekyl_rpc_channel::handshake::StaticKeypair;
 
-use super::files::{self, FileRefused};
-use super::store::{Store, StoreError};
+use super::Store;
 use shekyl_os_account::private_file::{self, Access, Journal, StagedWrite};
+use shekyl_rpc_channel_server::files::{self, FileRefused};
+use shekyl_rpc_channel_server::store::StoreError;
 
 /// What [`reconcile`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,12 +110,14 @@ pub(crate) fn install(
     let fingerprint = fingerprint_of(&key);
     let live = dir.join(files::CONSOLE_KEY_FILE);
     let journal = StagedWrite::<Journal>::create(&live, &key.to_key_file(), Access::Console)
-        .map_err(FileRefused::from)?;
+        .map_err(|error| FileRefused::from_commit(error, files::Program::DAEMON))?;
     // A store failure leaves the journal unnamed; the next start's
     // reconcile sets it aside.
     store.commit_console(&fingerprint, reset_at)?;
-    let durability = journal.commit().map_err(FileRefused::from)?;
-    files::note_durability(&live, &durability);
+    let durability = journal
+        .commit()
+        .map_err(|error| FileRefused::from_commit(error, files::Program::DAEMON))?;
+    files::note_durability(&live, &durability, files::Program::DAEMON);
     Ok(live)
 }
 
@@ -143,8 +146,8 @@ pub(crate) fn reconcile(
             let durability = StagedWrite::<Journal>::resume(&live)
                 .map_err(|error| FileRefused::Io(journal.clone(), error))?
                 .commit()
-                .map_err(FileRefused::from)?;
-            files::note_durability(&live, &durability);
+                .map_err(|error| FileRefused::from_commit(error, files::Program::DAEMON))?;
+            files::note_durability(&live, &durability, files::Program::DAEMON);
             Ok(Reconcile::Placed)
         }
         Step::DiscardStaged => {
@@ -195,7 +198,7 @@ struct Seen {
 }
 
 fn seen(path: &Path) -> Seen {
-    match files::read_console_key(path) {
+    match files::read_console_key(path, files::Program::DAEMON) {
         Ok(None) => Seen {
             material: KeyMaterial::Absent,
             fault: None,
@@ -415,10 +418,12 @@ mod tests {
     #[test]
     fn install_commits_the_fingerprint_with_the_note_then_renames() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = Store::open(dir.path(), files::Program::DAEMON).unwrap();
         let live = install(dir.path(), &store, Some(9)).unwrap();
         assert!(!private_file::staged_path(&live).exists());
-        let key = files::read_key(&live).unwrap().unwrap();
+        let key = files::read_key(&live, files::Program::DAEMON)
+            .unwrap()
+            .unwrap();
         assert_eq!(store.console().unwrap(), Some(fingerprint_of(&key)));
         assert_eq!(store.take_console_reset().unwrap(), Some(9));
     }
@@ -430,7 +435,7 @@ mod tests {
     #[test]
     fn reconcile_finishes_a_commit_and_refuses_a_disagreement() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = Store::open(dir.path(), files::Program::DAEMON).unwrap();
         let live = install(dir.path(), &store, None).unwrap();
         let cell = store.console().unwrap().unwrap();
         let record = std::fs::read(&live).unwrap();
@@ -445,7 +450,11 @@ mod tests {
         );
         assert!(!private_file::staged_path(&live).exists());
         assert_eq!(
-            fingerprint_of(&files::read_key(&live).unwrap().unwrap()),
+            fingerprint_of(
+                &files::read_key(&live, files::Program::DAEMON)
+                    .unwrap()
+                    .unwrap()
+            ),
             cell
         );
 
@@ -464,7 +473,11 @@ mod tests {
         assert!(refused.to_string().contains("does not match"), "{refused}");
         assert_eq!(store.console().unwrap(), Some(cell));
         assert_eq!(
-            fingerprint_of(&files::read_key(&live).unwrap().unwrap()),
+            fingerprint_of(
+                &files::read_key(&live, files::Program::DAEMON)
+                    .unwrap()
+                    .unwrap()
+            ),
             fingerprint_of(&other),
             "a refused file is left as it was"
         );
@@ -476,7 +489,7 @@ mod tests {
     #[test]
     fn a_file_with_no_cell_is_not_adopted() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
+        let store = Store::open(dir.path(), files::Program::DAEMON).unwrap();
         let live = dir.path().join(files::CONSOLE_KEY_FILE);
         let planted = StaticKeypair::generate().unwrap();
         private_file::write_private(&live, &planted.to_key_file()).unwrap();
@@ -493,7 +506,11 @@ mod tests {
         );
         let installed = install(dir.path(), &store, None).unwrap();
         assert_ne!(
-            fingerprint_of(&files::read_key(&installed).unwrap().unwrap()),
+            fingerprint_of(
+                &files::read_key(&installed, files::Program::DAEMON)
+                    .unwrap()
+                    .unwrap()
+            ),
             fingerprint_of(&planted)
         );
         assert!(!private_file::staged_path(&installed).exists());

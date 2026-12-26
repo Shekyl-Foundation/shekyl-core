@@ -10,7 +10,7 @@
 //! only it can open. The channel's handshake runs over it unchanged: the leg
 //! decides who reaches the console's reserved slots, and the key still
 //! decides the authority. A connection there that claims any other key is
-//! closed at message 3 ([`super::listener::Leg::Console`]).
+//! closed at message 3 ([`shekyl_rpc_channel_server::listener::Leg::Console`]).
 //!
 //! - **Unix:** a socket at [`CONSOLE_SOCKET_FILE`] in the network's data
 //!   directory, which must be the service account's alone, bound through
@@ -105,8 +105,17 @@ pub fn bind(dir: &Path) -> Result<ConsoleListener, crate::run::StartFault> {
         .map_err(|e| format!("the console's pipe: {e}"))?;
     let path = place(dir);
     let replaced = shekyl_os_account::private_file::replace_console(&path, name.as_bytes())
-        .map_err(super::files::FileRefused::from)?;
-    super::files::note_replaced(&path, &replaced);
+        .map_err(|error| {
+            shekyl_rpc_channel_server::files::FileRefused::from_private(
+                error,
+                shekyl_rpc_channel_server::Program::DAEMON,
+            )
+        })?;
+    shekyl_rpc_channel_server::files::note_replaced(
+        &path,
+        &replaced,
+        shekyl_rpc_channel_server::Program::DAEMON,
+    );
     Ok(crate::owner::OwnerListener::from(listener))
 }
 

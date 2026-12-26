@@ -56,7 +56,7 @@ async fn the_pool_reuses_its_sessions_and_waits_at_its_cap() {
         pool.give_back(lent);
     }
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         1,
         "one session, reused"
     );
@@ -100,7 +100,7 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
     served.enroll(&key, &[CeilingWord::View]);
     let pool = pool_to(&served, key, GrantSet::ALL);
     let open_comes_to = |want: usize| {
-        let sessions = Arc::clone(&served.channel.sessions);
+        let sessions = Arc::clone(&served.channel.server.sessions);
         async move {
             let deadline = Instant::now() + Duration::from_secs(5);
             while sessions.open(&fingerprint) != want {
@@ -165,7 +165,7 @@ async fn a_renewed_pool_lends_no_old_session_and_stays_inside_the_cap() {
 /// The node's count of `fingerprint`'s sessions comes to `want` within five
 /// seconds.
 pub(super) async fn open_comes_to(
-    sessions: &Arc<super::super::sessions::Sessions>,
+    sessions: &Arc<shekyl_rpc_channel_server::sessions::Sessions>,
     fingerprint: &[u8; 32],
     want: usize,
 ) {
@@ -249,7 +249,7 @@ fn the_pools_runtime_is_gone_and_no_lend_succeeds() {
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
-    let sessions = Arc::clone(&served.channel.sessions);
+    let sessions = Arc::clone(&served.channel.server.sessions);
 
     let (pool, lent) = home.block_on(async {
         let pool = pool_to(&served, key, GrantSet::ALL);
@@ -300,7 +300,7 @@ async fn a_kept_pool_opens_its_session_again_and_says_a_revocation() {
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::Wallet]);
     let pool = pool_to(&served, key, GrantSet::ALL);
-    let sessions = Arc::clone(&served.channel.sessions);
+    let sessions = Arc::clone(&served.channel.server.sessions);
     let (_ceiling, granted) = pool.open_kept().await.expect("the kept session");
     assert_eq!(granted, Preset::Wallet.grants());
     let (ended, mut said) = watch::channel(None);
@@ -581,7 +581,7 @@ async fn an_abandoned_slow_call_holds_its_place(proxy: Option<SocketAddr>) {
         ),
         GrantSet::ALL,
     );
-    let sessions = Arc::clone(&served.channel.sessions);
+    let sessions = Arc::clone(&served.channel.server.sessions);
     let cap = shekyl_rpc_channel::SESSIONS_PER_CLIENT;
 
     // The session is open and confirmed first, so the bound is the slow
@@ -649,7 +649,7 @@ type Seen = Arc<std::sync::Mutex<Option<usize>>>;
 /// when it dropped it.
 struct Counting {
     inner: crate::bind::ChannelListener,
-    sessions: Arc<super::super::sessions::Sessions>,
+    sessions: Arc<shekyl_rpc_channel_server::sessions::Sessions>,
     fingerprint: [u8; 32],
     at_shutdown: Seen,
     at_drop: Seen,
@@ -685,7 +685,7 @@ impl crate::conn_limit::AdmitAs for Counting {
 /// One of [`Counting`]'s connections.
 struct CountingIo {
     io: TcpStream,
-    sessions: Arc<super::super::sessions::Sessions>,
+    sessions: Arc<shekyl_rpc_channel_server::sessions::Sessions>,
     fingerprint: [u8; 32],
     at_shutdown: Seen,
     at_drop: Seen,
@@ -760,7 +760,7 @@ async fn the_node_closes_a_sessions_connection_only_once_it_has_left_the_count()
         |router| router,
         |inner, channel| Counting {
             inner,
-            sessions: Arc::clone(&channel.sessions),
+            sessions: Arc::clone(&channel.server.sessions),
             fingerprint,
             at_shutdown: Arc::clone(&at_shutdown),
             at_drop: Arc::clone(&at_drop),
@@ -772,7 +772,7 @@ async fn the_node_closes_a_sessions_connection_only_once_it_has_left_the_count()
         .await
         .expect("a session");
     assert!(session.call("version", json!({})).await.is_some());
-    assert_eq!(served.channel.sessions.open(&fingerprint), 1);
+    assert_eq!(served.channel.server.sessions.open(&fingerprint), 1);
     drop(session);
     tokio::time::timeout(Duration::from_secs(5), async {
         while at_drop.lock().unwrap().is_none() {
@@ -869,7 +869,7 @@ async fn a_failed_streams_connection_is_read_until_the_node_has_closed() {
     let key = StaticKeypair::generate().unwrap();
     let fingerprint = *key.public().fingerprint().as_bytes();
     served.enroll(&key, &[CeilingWord::View]);
-    let sessions = Arc::clone(&served.channel.sessions);
+    let sessions = Arc::clone(&served.channel.server.sessions);
 
     let dropped = Arc::new(AtomicBool::new(false));
     let io = Watched {
@@ -1023,7 +1023,7 @@ async fn at_the_cap(
         held.push(admitted_lend(Arc::clone(pool)).await);
     }
     open_comes_to(
-        &served.channel.sessions,
+        &served.channel.server.sessions,
         fingerprint,
         shekyl_rpc_channel::SESSIONS_PER_CLIENT,
     )
@@ -1077,7 +1077,7 @@ async fn a_later_lend_does_not_take_a_session_from_one_that_waits() {
         .expect("the waiting lend is served")
         .expect("a session");
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         shekyl_rpc_channel::SESSIONS_PER_CLIENT,
         "the waiting lend was given the session back, and nothing more was dialed"
     );
@@ -1317,7 +1317,7 @@ async fn a_session_handed_to_a_lend_that_is_dropped_is_parked_again() {
         .expect("the session handed to the dropped lend is parked")
         .expect("a session");
     assert_eq!(
-        served.channel.sessions.open(&fingerprint),
+        served.channel.server.sessions.open(&fingerprint),
         shekyl_rpc_channel::SESSIONS_PER_CLIENT,
         "the session was parked again, and nothing more was dialed"
     );

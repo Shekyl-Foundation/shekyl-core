@@ -496,6 +496,8 @@ count_pattern() {
 # rows, shekyl/tx-proof-ck-v1 and shekyl/reserve-proof-ck-v1. The message
 # signature's own checksum site and its test's recomputation go (-2); its
 # tests read the checksum through the armor.
+# The OKC-Q1 build slice 1 (OKC-D2) adds no site: shekyl/claim-anchor-v1
+# is a NameDomain, framed through the envelope's one cSHAKE site.
 MECH1_EXPECTED=81
 mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then

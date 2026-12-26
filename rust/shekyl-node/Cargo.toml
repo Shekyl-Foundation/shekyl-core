@@ -36,6 +36,9 @@ shekyl-chain-rules = { path = "../shekyl-chain-rules" }
 shekyl-chain-store = { path = "../shekyl-chain-store" }
 shekyl-daemon-config = { path = "../shekyl-daemon-config" }
 shekyl-daemon-rpc = { path = "../shekyl-daemon-rpc" }
+# The warning a key file's unconfirmed write is logged with, which the
+# channel's server owns (`files::warn_unconfirmed`).
+shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
 shekyl-genesis-tool = { path = "../shekyl-genesis-tool" }
 # The budget the node's one hasher takes its permits from: the node
 # starts the hasher over it and hands every consumer the hasher, never the

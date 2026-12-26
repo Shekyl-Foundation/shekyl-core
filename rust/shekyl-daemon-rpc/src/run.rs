@@ -162,9 +162,9 @@ impl From<String> for StartFault {
     }
 }
 
-impl From<crate::channel::files::FileRefused> for StartFault {
-    fn from(error: crate::channel::files::FileRefused) -> Self {
-        use crate::channel::files::FileRefused;
+impl From<shekyl_rpc_channel_server::files::FileRefused> for StartFault {
+    fn from(error: shekyl_rpc_channel_server::files::FileRefused) -> Self {
+        use shekyl_rpc_channel_server::files::FileRefused;
         match error {
             FileRefused::HeldOpen(held) => Self::HeldOpen(held),
             FileRefused::ReadOnly(path) => Self::ReadOnly(path),
@@ -361,7 +361,7 @@ pub fn start(
                 .iter()
                 .map(crate::bind::BoundChannelListener::local_addr)
                 .collect();
-            let bundle = crate::channel::bundle(&channel.key);
+            let bundle = channel.server.bundle();
             let views: Vec<SocketAddr> = view.iter().map(BoundListener::local_addr).collect();
             Some(
                 crate::channel::rendezvous::ServiceRendezvous::publish(

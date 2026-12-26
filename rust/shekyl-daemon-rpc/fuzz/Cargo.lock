@@ -1529,7 +1529,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rand_core",
- "redb",
  "serde",
  "serde_json",
  "shekyl-archival-retention",
@@ -1546,20 +1545,19 @@ dependencies = [
  "shekyl-hasher",
  "shekyl-mempool",
  "shekyl-network",
- "shekyl-noise",
  "shekyl-options",
  "shekyl-os-account",
  "shekyl-owner-socket",
  "shekyl-peerlist",
  "shekyl-pow-randomx",
  "shekyl-rpc-channel",
+ "shekyl-rpc-channel-server",
  "shekyl-rpc-grants",
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-stream",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-runtime",
- "shekyl-store-image",
  "shekyl-thread-ledger",
  "shekyl-tor-status",
  "shekyl-types",
@@ -1963,6 +1961,23 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "shekyl-rpc-channel-server"
+version = "3.1.0"
+dependencies = [
+ "hex",
+ "redb",
+ "shekyl-noise",
+ "shekyl-os-account",
+ "shekyl-rpc-channel",
+ "shekyl-rpc-grants",
+ "shekyl-rpc-rendezvous",
+ "shekyl-rpc-stream",
+ "shekyl-store-image",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
