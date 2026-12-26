@@ -19,9 +19,10 @@
 //!   `AllKeysBlob` is `ZeroizeOnDrop`; secrets are wiped when `LocalKeys`
 //!   is dropped.
 //! - the wallet's [`Scanner`], built once by [`CheckedKeys::check`] from the
-//!   checked spend point and the view and spend secrets. The scan of a block
-//!   runs here ([`LocalKeys::scan_block`]), so no other owner holds a copy
-//!   of those secrets (`OWNERSHIP_ROUND.md` `OW-F7`).
+//!   checked spend point and the view and spend secrets. The scan of a
+//!   block, one transaction a step, runs here
+//!   ([`LocalKeys::scan_transaction`]), so no other owner holds a copy of
+//!   those secrets (`OWNERSHIP_ROUND.md` `OW-F7`).
 //! - the account's public address, cached at construction for the
 //!   in-thread `KeyEngine` impl, which tests and benches build.
 //!
@@ -80,7 +81,7 @@ use shekyl_crypto_pq::handle::{derive_output_handle, OutputHandle};
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::keys::{MlKem768DecapKey, SpendSecret, ViewSecret};
 use shekyl_crypto_pq::output::recover_combined_ss;
-use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Scanner, ViewPair};
+use shekyl_scanner::{ScanError, ScanOutcome, Scanner, TxToScan, ViewPair};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -230,21 +231,21 @@ impl LocalKeys {
         zeroize::Zeroize::zeroize(&mut self.scanner);
     }
 
-    /// Scan one block for the wallet's outputs ([`Scanner::scan_with_cancel`]),
-    /// stopping between two outputs once `cancel` is cancelled. The body of
-    /// the key owner's scan step
-    /// ([`ScanBlock`](super::key_actor::ScanBlock)).
+    /// Scan one transaction of a block for the wallet's outputs
+    /// ([`Scanner::scan_transaction_with_cancel`]), stopping between two
+    /// outputs once `cancel` is cancelled. The body of the key owner's scan
+    /// step ([`ScanTransaction`](super::key_actor::ScanTransaction)).
     ///
     /// # Errors
     ///
-    /// The scanner's refusal of a malformed block.
-    pub(crate) fn scan_block(
-        &mut self,
-        block: ScannableBlock,
+    /// The scanner's refusal of a malformed transaction.
+    pub(crate) fn scan_transaction(
+        &self,
+        tx: &TxToScan,
         cancel: &CancellationToken,
     ) -> Result<ScanOutcome, ScanError> {
         self.scanner
-            .scan_with_cancel(block, &mut || cancel.is_cancelled())
+            .scan_transaction_with_cancel(tx, &mut || cancel.is_cancelled())
     }
 
     /// The handle of each output in `positions`, in order: one per

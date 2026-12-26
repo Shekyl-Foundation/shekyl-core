@@ -91,7 +91,7 @@ pub use multisig_scan::{GroupScanned, GroupScannedOutput};
 pub use output::WalletOutput;
 pub use scan::{
     GroupScanOutcome, GroupScanner, GuaranteedScanner, LeafPublication, MultisigMemberScan,
-    RecoveredWalletOutput, ScanError, ScanOutcome, ScannableBlock, Scanner, Timelocked,
+    RecoveredWalletOutput, ScanError, ScanOutcome, ScannableBlock, Scanner, Timelocked, TxToScan,
     MAX_OUTPUTS,
 };
 pub use view_pair::{GuaranteedViewPair, ViewPair, ViewPairError};

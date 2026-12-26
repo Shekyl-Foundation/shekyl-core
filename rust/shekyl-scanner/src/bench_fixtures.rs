@@ -874,4 +874,72 @@ mod tests {
              (one 0x06 field per output instead of one concatenated field)"
         );
     }
+
+    /// A block scanned one transaction at a time (the key owner's step,
+    /// `ScannableBlock::into_transactions`) recovers what its whole scan
+    /// recovers: the same outputs at the same places on the chain, with
+    /// the same key images, in the same order. Red edit: in
+    /// `into_transactions`, give each transaction the block's first output
+    /// index, and the later transactions' outputs move.
+    #[test]
+    fn a_block_scanned_a_transaction_at_a_time_recovers_its_whole_scan() {
+        use crate::scan::{ScanOutcome, Scanner};
+
+        let kem = HybridX25519MlKem;
+        let (kem_pk, kem_sk) = kem
+            .keypair_generate()
+            .expect("HybridX25519MlKem::keypair_generate is infallible under OsRng");
+        let sk_x25519: [u8; 32] = kem_sk.x25519;
+        let sk_ml_kem: Vec<u8> = kem_sk.ml_kem.clone();
+        drop(kem_sk);
+        let spend_scalar = Scalar::from_bytes_mod_order([0x0Au8; 32]);
+        let spend_point = spend_scalar * ED25519_BASEPOINT_POINT;
+        let view_pair = ViewPair::new(
+            spend_point,
+            Zeroizing::new(Scalar::from_bytes_mod_order([0x0Bu8; 32])),
+            Zeroizing::new(sk_x25519),
+            Zeroizing::new(sk_ml_kem),
+        )
+        .expect("scalar * basepoint is torsion-free");
+        let spend = spend_point.compress().to_bytes();
+        let other = make_bench_wallet();
+        // Three transactions paying the wallet, one between them paying
+        // another, so each transaction's first output index differs.
+        let txs = [
+            transaction_for_recipient(3, &kem_pk, &spend, &fresh_tx_key()),
+            transaction_for_recipient(2, &other.wallet_kem_pk, &spend, &fresh_tx_key()),
+            transaction_for_recipient(4, &kem_pk, &spend, &fresh_tx_key()),
+            transaction_for_recipient(1, &kem_pk, &spend, &fresh_tx_key()),
+        ];
+        let block = scannable_block_carrying_all(&txs);
+        let mut scanner = Scanner::new(view_pair, Zeroizing::new(spend_scalar.to_bytes()));
+        let places = |outputs: &[crate::RecoveredWalletOutput]| -> Vec<(u64, [u8; 32])> {
+            outputs
+                .iter()
+                .map(|o| {
+                    (
+                        o.wallet_output().index_on_blockchain(),
+                        o.key_image().to_bytes(),
+                    )
+                })
+                .collect()
+        };
+
+        let whole = scanner
+            .scan(block.clone())
+            .expect("the block is well formed")
+            .into_inner();
+        let mut stepped = Vec::new();
+        for tx in block.into_transactions().expect("the block is well formed") {
+            match scanner
+                .scan_transaction_with_cancel(&tx, &mut || false)
+                .expect("the transaction is well formed")
+            {
+                ScanOutcome::Completed(found) => stepped.extend(found.into_inner()),
+                ScanOutcome::Cancelled => panic!("nothing cancelled the step"),
+            }
+        }
+        assert_eq!(places(&whole).len(), 8, "every output paying the wallet");
+        assert_eq!(places(&stepped), places(&whole));
+    }
 }

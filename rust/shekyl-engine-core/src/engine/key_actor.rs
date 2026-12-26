@@ -40,9 +40,9 @@
 //!
 //! The wallet's scanner lives here, built from the checked keys
 //! ([`CheckedKeys::check`]): the refresh worker sends each block it fetched
-//! ([`ScanBlock`], [`KeyEngineHandle::scan_block`]) and receives the outputs
-//! the scan recovered. The worker holds no view or spend secret. One block
-//! is one step; see [`ScanBlock`] for what bounds it.
+//! ([`KeyEngineHandle::scan_block`]) and receives the outputs the scan
+//! recovered. The worker holds no view or spend secret. One transaction is
+//! one step ([`ScanTransaction`]); see it for what bounds the step.
 //!
 //! # Fail-stop, not supervised (§4.5)
 //!
@@ -78,7 +78,7 @@ use kameo::error::{ActorStopReason, Infallible, PanicError, SendError};
 use kameo::message::{Context, Message};
 
 use shekyl_crypto_pq::handle::OutputHandle;
-use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock};
+use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Timelocked, TxToScan};
 use shekyl_tx_builder::{PqcAuth, WireEncodeInput};
 use tokio_util::sync::CancellationToken;
 
@@ -115,6 +115,10 @@ pub(crate) struct KeyActor {
     /// The exit keys of the slots the bond watch covers, moved in at start
     /// ([`ExitKeySets`]).
     exit: ExitKeySets,
+    /// How many scan steps this owner has taken, for the test that a
+    /// signing waits for one step at most.
+    #[cfg(test)]
+    scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// OS thread name and ledger label of the key owner's runtime.
@@ -125,6 +129,8 @@ const KEY_THREAD_NAME: &str = "sk-keys";
 pub(crate) struct KeyActorArgs {
     pub(crate) keys: CheckedKeys,
     pub(crate) exit: ExitKeySets,
+    #[cfg(test)]
+    pub(crate) scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Actor for KeyActor {
@@ -136,6 +142,8 @@ impl Actor for KeyActor {
         Ok(Self {
             local: LocalKeys::from_keys_blob(args.keys),
             exit: args.exit,
+            #[cfg(test)]
+            scanned: args.scanned,
         })
     }
 
@@ -180,45 +188,50 @@ pub(crate) struct DeriveOutputHandles {
     pub(crate) positions: OutputPositions,
 }
 
-/// Actor message for the scan of one block ([`KeyEngineHandle::scan_block`]).
+/// Actor message for one step of a block's scan: one transaction of it
+/// ([`KeyEngineHandle::scan_block`], [`ScannableBlock::into_transactions`]).
 ///
-/// The block is public chain data. The reply is the scan's outcome: the
-/// outputs it recovered, each with its key image, amount, commitment (whose
-/// mask is the output's amount blinding) and label plaintext, which the
-/// merge writes on the outputs' rows. No view or spend secret is in it.
+/// The transaction is public chain data. The reply is its outputs that pay
+/// the wallet, each with its key image, amount, commitment (whose mask is
+/// the output's amount blinding) and label plaintext, which the merge
+/// writes on the outputs' rows. No view or spend secret is in it.
 ///
-/// **The step's bound.** One block is one step, and a signing asked
-/// meanwhile waits for it. The block was read under the block's own bound
-/// (`daemon::reply_bounds::block_show`), and its parse holds each
-/// transaction to `shekyl_wire::MAX_TX_SIZE` bytes and
-/// [`shekyl_scanner::MAX_OUTPUTS`] (16) outputs. A block the chain accepts
-/// holds at most 1,840 outputs at the provisional maximum block weight:
-/// 115 one-input spends of 16 outputs each. On the floor device such a
-/// block, every output paying the wallet, takes a median of 9.13 s and
-/// 9.30 s at the most in 10 rounds, each output recovered with its key
-/// image; paying another wallet, 650 ms, each output refused at its view
-/// tag (a Raspberry Pi 4, a release build, 2026-12-26; the test
+/// **The step's bound** (Rick, 2026-12-26). One transaction is one step,
+/// and a signing asked meanwhile waits for one transaction, never a
+/// block: the handle asks a block's transactions one at a time, in block
+/// order. A transaction holds at most [`shekyl_scanner::MAX_OUTPUTS`] (16)
+/// outputs (its parse refuses more, and the scanner again before any
+/// output is read), so the longest step is a transaction of 16 outputs
+/// that all pay the wallet, each recovered with its key image (the test
+/// `one_transaction_s_scan_on_this_machine`). A block is many steps: at
+/// the provisional maximum block weight a block holds at most 1,840
+/// outputs, 115 one-input spends of 16 (the test
 /// `a_maximum_block_s_scan_on_this_machine`). `cancel` stops the step
-/// between two outputs, so a closing wallet does not wait for a whole
-/// block.
+/// between two outputs, and the handle asks no further step once it is
+/// cancelled, so a closing wallet waits for one output at most.
 ///
 /// Its reply is a `Result` and the message is only ever asked, never told:
 /// kameo answers a handler's `Err` to the asker, and calls `on_panic` for one
-/// only when nobody asked. A refused block therefore never stops this owner.
-pub(crate) struct ScanBlock {
-    pub(crate) block: ScannableBlock,
+/// only when nobody asked. A refused transaction therefore never stops this
+/// owner.
+pub(crate) struct ScanTransaction {
+    pub(crate) tx: TxToScan,
     pub(crate) cancel: CancellationToken,
 }
 
-impl Message<ScanBlock> for KeyActor {
+impl Message<ScanTransaction> for KeyActor {
     type Reply = Result<ScanOutcome, ScanError>;
 
     async fn handle(
         &mut self,
-        msg: ScanBlock,
+        msg: ScanTransaction,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.local.scan_block(msg.block, &msg.cancel)
+        let scanned = self.local.scan_transaction(&msg.tx, &msg.cancel);
+        #[cfg(test)]
+        self.scanned
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        scanned
     }
 }
 
@@ -445,6 +458,9 @@ pub(crate) struct KeyEngineHandle {
     /// Keeps the owner's runtime alive for as long as a handle does: held
     /// for its drop, never read.
     _home: Arc<OwnerHome>,
+    /// The owner's count of scan steps ([`Self::scan_steps_for_test`]).
+    #[cfg(test)]
+    scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl KeyEngineHandle {
@@ -472,10 +488,19 @@ impl KeyEngineHandle {
         // The blob moves into the actor here: no `&AllKeysBlob` escapes (the
         // by-construction property of `STAGE_2_KEY_ENGINE_ACTOR.md`).
         let home = OwnerHome::start(KEY_THREAD_NAME);
+        #[cfg(test)]
+        let scanned = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        #[cfg(test)]
+        let scanned_steps = Arc::clone(&scanned);
         let (started, owner) = std::sync::mpsc::sync_channel(1);
         home.runtime().spawn(async move {
             started
-                .send(KeyActor::spawn(KeyActorArgs { keys, exit }))
+                .send(KeyActor::spawn(KeyActorArgs {
+                    keys,
+                    exit,
+                    #[cfg(test)]
+                    scanned: scanned_steps,
+                }))
                 .expect("the spawning task is still waiting for its owner");
         });
         let actor = owner.recv().expect("the key runtime accepted its owner");
@@ -486,6 +511,8 @@ impl KeyEngineHandle {
             sign_permit: Arc::new(tokio::sync::Semaphore::new(1)),
             prover,
             _home: Arc::new(home),
+            #[cfg(test)]
+            scanned,
         }
     }
 
@@ -517,7 +544,12 @@ impl KeyEngineHandle {
             .map_err(|_stopped| KeyOwnerStopped)
     }
 
-    /// Scan `block` for the wallet's outputs in the key owner ([`ScanBlock`]).
+    /// Scan `block` for the wallet's outputs in the key owner, one
+    /// transaction a step ([`ScanTransaction`]), in block order: each step
+    /// is asked once the one before has answered, so a signing asked
+    /// meanwhile waits for one transaction. `cancel` is read before each
+    /// step and inside it, between two outputs; a cancelled scan recovers
+    /// nothing, the steps already taken included.
     ///
     /// # Errors
     ///
@@ -529,16 +561,38 @@ impl KeyEngineHandle {
         block: ScannableBlock,
         cancel: CancellationToken,
     ) -> Result<Result<ScanOutcome, ScanError>, KeyOwnerStopped> {
-        match self.actor.ask(ScanBlock { block, cancel }).await {
-            Ok(outcome) => Ok(Ok(outcome)),
-            Err(SendError::HandlerError(refused)) => Ok(Err(refused)),
-            Err(
-                SendError::ActorNotRunning(_)
-                | SendError::ActorStopped
-                | SendError::MailboxFull(_)
-                | SendError::Timeout(_),
-            ) => Err(KeyOwnerStopped),
+        let txs = match block.into_transactions() {
+            Ok(txs) => txs,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        let mut found = Vec::new();
+        for tx in txs {
+            if cancel.is_cancelled() {
+                return Ok(Ok(ScanOutcome::Cancelled));
+            }
+            let step = ScanTransaction {
+                tx,
+                cancel: cancel.clone(),
+            };
+            match self.actor.ask(step).await {
+                Ok(ScanOutcome::Completed(outputs)) => found.extend(outputs.into_inner()),
+                Ok(ScanOutcome::Cancelled) => return Ok(Ok(ScanOutcome::Cancelled)),
+                Err(SendError::HandlerError(refused)) => return Ok(Err(refused)),
+                Err(
+                    SendError::ActorNotRunning(_)
+                    | SendError::ActorStopped
+                    | SendError::MailboxFull(_)
+                    | SendError::Timeout(_),
+                ) => return Err(KeyOwnerStopped),
+            }
         }
+        Ok(Ok(ScanOutcome::Completed(Timelocked::from_vec(found))))
+    }
+
+    /// How many scan steps the owner has taken.
+    #[cfg(test)]
+    pub(crate) fn scan_steps_for_test(&self) -> usize {
+        self.scanned.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The outputs of `candidates` that `key_set` owns, as ledger rows

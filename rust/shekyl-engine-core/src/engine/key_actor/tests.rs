@@ -475,9 +475,159 @@ fn the_most_outputs_a_block_holds_are_a_shape_the_scanner_takes() {
     assert!(outputs * txs >= 2 * shekyl_wire::transaction::weight::MAX_BLOCK_TXS);
 }
 
-// One maximum block's scan in the key owner, for the figure the
-// package's floor-device row states (Rick, 2026-12-26). Run on the floor
-// device:
+/// A maximum block ([`the_most_outputs_a_block_holds`]) whose every
+/// output pays the wallet whose KEM key is `kem` and spend key `spend`.
+fn maximum_block_to(
+    kem: &shekyl_crypto_pq::kem::HybridKemPublicKey,
+    spend: &[u8; 32],
+) -> shekyl_scanner::ScannableBlock {
+    let (outputs, txs) = the_most_outputs_a_block_holds();
+    let all: Vec<_> = (0..txs)
+        .map(|_| {
+            shekyl_scanner::bench_fixtures::transaction_for_recipient(
+                outputs,
+                kem,
+                spend,
+                &shekyl_scanner::bench_fixtures::fresh_tx_key(),
+            )
+        })
+        .collect();
+    shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&all)
+}
+
+/// The wallet's KEM key, as a sender pays it.
+fn kem_of(owner: &AllKeysBlob) -> shekyl_crypto_pq::kem::HybridKemPublicKey {
+    shekyl_crypto_pq::kem::HybridKemPublicKey {
+        x25519: owner.x25519_pk,
+        ml_kem: owner.ml_kem_ek.to_vec(),
+    }
+}
+
+// The key owner's longest step, for its rustdoc and the package's
+// floor-device row (Rick, 2026-12-26): one transaction of the most outputs
+// a transaction may have, every one paying the wallet, so each takes the
+// whole recovery and its key image. The same transaction paying another
+// wallet is the usual step, each output refused at its view tag. Run on
+// the floor device:
+//
+//   cargo test --release -p shekyl-engine-core --lib \
+//       one_transaction_s_scan_on_this_machine -- --ignored --nocapture
+//
+// Each round is one `ScanTransaction` asked of the running owner, its
+// mailbox included. It asserts only what each step recovers; the time is
+// read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a wall-clock measurement for the floor device, read by a person"]
+async fn one_transaction_s_scan_on_this_machine() {
+    const ROUNDS: usize = 100;
+    let outputs = shekyl_scanner::MAX_OUTPUTS;
+    let owner = make_blob(TEST_SEED);
+    let other = shekyl_scanner::bench_fixtures::make_bench_wallet();
+    let step_to = |kem: &shekyl_crypto_pq::kem::HybridKemPublicKey| {
+        let tx = shekyl_scanner::bench_fixtures::transaction_for_recipient(
+            outputs,
+            kem,
+            owner.spend_pk.as_canonical_bytes(),
+            &shekyl_scanner::bench_fixtures::fresh_tx_key(),
+        );
+        let mut steps = shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&[tx])
+            .into_transactions()
+            .expect("the block is well formed");
+        // The coinbase is first; the paying transaction is the step.
+        steps.pop().expect("the block carries the transaction")
+    };
+    let ours = step_to(&kem_of(&owner));
+    let theirs = step_to(&other.wallet_kem_pk);
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    for (name, tx, found_each) in [("ours", ours, outputs), ("theirs", theirs, 0)] {
+        let mut micros = Vec::with_capacity(ROUNDS);
+        for _ in 0..ROUNDS {
+            let step = ScanTransaction {
+                tx: tx.clone(),
+                cancel: tokio_util::sync::CancellationToken::new(),
+            };
+            let started = std::time::Instant::now();
+            let outcome = handle
+                .actor
+                .ask(step)
+                .await
+                .expect("the owner scans the transaction");
+            micros.push(started.elapsed().as_micros());
+            let shekyl_scanner::ScanOutcome::Completed(found) = outcome else {
+                panic!("an uncancelled step completes");
+            };
+            assert_eq!(found.len(), found_each, "{name}");
+        }
+        micros.sort_unstable();
+        println!(
+            "one transaction's scan ({name}): outputs={outputs} rounds={ROUNDS} min={}us median={}us max={}us",
+            micros[0],
+            micros[ROUNDS / 2],
+            micros[ROUNDS - 1],
+        );
+    }
+}
+
+/// **A signing asked while a maximum block is scanned waits for one
+/// transaction, not the block** (Rick, 2026-12-26). The block holds the
+/// most outputs a maximum block can, every one paying the wallet. Once its
+/// scan has taken a step, a message signing is asked; when it is
+/// answered, the owner has taken at most one more step, and the block is
+/// not done. Red edit: in `KeyEngineHandle::scan_block`, ask every
+/// transaction at once (`futures::future::join_all`) rather than one after
+/// another, and the signing waits behind the block's queued steps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signing_asked_while_a_maximum_block_is_scanned_waits_one_transaction() {
+    let (_, txs) = the_most_outputs_a_block_holds();
+    let owner = make_blob(TEST_SEED);
+    let block = maximum_block_to(&kem_of(&owner), owner.spend_pk.as_canonical_bytes());
+    let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let scanning = {
+        let (handle, cancel) = (handle.clone(), cancel.clone());
+        tokio::spawn(async move { handle.scan_block(block, cancel).await })
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while handle.scan_steps_for_test() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the scan took no step"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let before = handle.scan_steps_for_test();
+    let signed = handle
+        .sign_message_outer(SignMessageOuter {
+            preimage: shekyl_crypto_pq::message_signing::message_preimage(
+                shekyl_crypto_pq::account::Network::Testnet,
+                b"a segment",
+                b"asked while a block is scanned",
+            ),
+            sig_pq: Box::new([0; shekyl_crypto_pq::message_signing::SLH_192S_SIG_LEN]),
+        })
+        .await;
+    let after = handle.scan_steps_for_test();
+    assert!(signed.is_ok(), "{signed:?}");
+    assert!(
+        after - before <= 1,
+        "the signing waited for {} transactions",
+        after - before
+    );
+    // The coinbase is one more step than the spends.
+    assert!(after < txs + 1, "the block was done before the signing");
+    // The rest of the block is not needed: the cancel ends it at once.
+    cancel.cancel();
+    let outcome = scanning
+        .await
+        .expect("the scan task ends")
+        .expect("the owner is running")
+        .expect("the block is well formed");
+    assert!(matches!(outcome, shekyl_scanner::ScanOutcome::Cancelled));
+}
+
+// One maximum block's scan in the key owner, one transaction a step, for
+// the total the package's floor-device row states beside the step (Rick,
+// 2026-12-26). Run on the floor device:
 //
 //   cargo test --release -p shekyl-engine-core --lib \
 //       a_maximum_block_s_scan_on_this_machine -- --ignored --nocapture
@@ -495,26 +645,9 @@ async fn a_maximum_block_s_scan_on_this_machine() {
     const ROUNDS: usize = 10;
     let (outputs, txs) = the_most_outputs_a_block_holds();
     let owner = make_blob(TEST_SEED);
-    let kem = shekyl_crypto_pq::kem::HybridKemPublicKey {
-        x25519: owner.x25519_pk,
-        ml_kem: owner.ml_kem_ek.to_vec(),
-    };
     let other = shekyl_scanner::bench_fixtures::make_bench_wallet();
-    let block_to = |kem: &shekyl_crypto_pq::kem::HybridKemPublicKey, spend: &[u8; 32]| {
-        let all: Vec<_> = (0..txs)
-            .map(|_| {
-                shekyl_scanner::bench_fixtures::transaction_for_recipient(
-                    outputs,
-                    kem,
-                    spend,
-                    &shekyl_scanner::bench_fixtures::fresh_tx_key(),
-                )
-            })
-            .collect();
-        shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&all)
-    };
-    let ours = block_to(&kem, owner.spend_pk.as_canonical_bytes());
-    let theirs = block_to(&other.wallet_kem_pk, owner.spend_pk.as_canonical_bytes());
+    let ours = maximum_block_to(&kem_of(&owner), owner.spend_pk.as_canonical_bytes());
+    let theirs = maximum_block_to(&other.wallet_kem_pk, owner.spend_pk.as_canonical_bytes());
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
     for (name, block, found_each) in [("ours", ours, outputs * txs), ("theirs", theirs, 0)] {
         let mut millis = Vec::with_capacity(ROUNDS);
@@ -656,21 +789,32 @@ fn the_wipe_leaves_the_scanner_unable_to_recover() {
     let mut local = LocalKeys::from_keys_blob(checked(make_blob(TEST_SEED)));
     let owner = make_blob(TEST_SEED);
     let never = tokio_util::sync::CancellationToken::new();
-    let before = local
-        .scan_block(block_paying(&owner, 1), &never)
-        .expect("the block is well formed");
-    assert!(
-        matches!(&before, shekyl_scanner::ScanOutcome::Completed(found) if found.len() == 1),
+    // Each step of the block, as the owner takes them; `None` when the
+    // scanner refuses one.
+    let recovered = |local: &LocalKeys| -> Option<usize> {
+        let mut found = 0;
+        for tx in block_paying(&owner, 1)
+            .into_transactions()
+            .expect("the block is well formed")
+        {
+            match local.scan_transaction(&tx, &never) {
+                Ok(shekyl_scanner::ScanOutcome::Completed(outputs)) => found += outputs.len(),
+                Ok(shekyl_scanner::ScanOutcome::Cancelled) => panic!("nothing cancelled the scan"),
+                Err(_refused) => return None,
+            }
+        }
+        Some(found)
+    };
+    assert_eq!(
+        recovered(&local),
+        Some(1),
         "before the wipe the scanner recovers the wallet's output",
     );
     local.wipe();
-    match local.scan_block(block_paying(&owner, 1), &never) {
-        Ok(shekyl_scanner::ScanOutcome::Completed(found)) => {
-            assert!(found.is_empty(), "a wiped scanner recovers nothing");
-        }
-        Ok(shekyl_scanner::ScanOutcome::Cancelled) => panic!("nothing cancelled the scan"),
-        Err(_refused) => {}
-    }
+    assert!(
+        matches!(recovered(&local), None | Some(0)),
+        "a wiped scanner recovers nothing"
+    );
 }
 
 /// Test-only message whose handler panics, to exercise the §4.5 fail-stop
