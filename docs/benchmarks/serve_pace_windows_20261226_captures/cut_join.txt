@@ -1,0 +1,65 @@
+== pace-none: 12 fetches, 12 whole
+   0 whole                                                        bytes 3,002,957 end    12.9 s gap   5.9 s -
+   1 whole                                                        bytes 3,002,957 end    34.9 s gap   5.6 s -
+   2 whole                                                        bytes 3,002,957 end    17.0 s gap   3.6 s -
+   3 whole                                                        bytes 3,002,957 end     9.6 s gap   3.1 s -
+   4 whole                                                        bytes 3,002,957 end    30.8 s gap   2.9 s -
+   5 whole                                                        bytes 3,002,957 end    26.8 s gap   3.7 s -
+   6 whole                                                        bytes 3,002,957 end    15.9 s gap   3.3 s -
+   7 whole                                                        bytes 3,002,957 end    15.6 s gap   2.2 s -
+   8 whole                                                        bytes 3,002,957 end    35.5 s gap   2.5 s -
+   9 whole                                                        bytes 3,002,957 end     8.7 s gap   3.0 s -
+  10 whole                                                        bytes 3,002,957 end    25.8 s gap   2.9 s -
+  11 whole                                                        bytes 3,002,957 end    11.4 s gap   2.8 s -
+== pace-70000: 12 fetches, 12 whole
+   0 whole                                                        bytes 3,002,957 end    42.9 s gap   2.6 s -
+   1 whole                                                        bytes 3,002,957 end    42.9 s gap   2.0 s -
+   2 whole                                                        bytes 3,002,957 end    42.9 s gap   3.2 s -
+   3 whole                                                        bytes 3,002,957 end    42.9 s gap   1.7 s -
+   4 whole                                                        bytes 3,002,957 end    42.9 s gap   4.4 s -
+   5 whole                                                        bytes 3,002,957 end    42.9 s gap   2.2 s -
+   6 whole                                                        bytes 3,002,957 end    42.9 s gap   2.4 s -
+   7 whole                                                        bytes 3,002,957 end    42.9 s gap   2.2 s -
+   8 whole                                                        bytes 3,002,957 end    42.9 s gap   4.2 s -
+   9 whole                                                        bytes 3,002,957 end    42.9 s gap   1.6 s -
+  10 whole                                                        bytes 3,002,957 end    42.9 s gap   2.9 s -
+  11 whole                                                        bytes 3,002,957 end    42.9 s gap   2.8 s -
+== pace-20000: 12 fetches, 10 whole
+   0 whole                                                        bytes 3,002,957 end   150.1 s gap   4.0 s -
+   1 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   150.1 s gap   1.7 s holder stall at 37.2 s | requester ended 150.1 s, ~2,257,640 B after the cut
+   2 whole                                                        bytes 3,002,957 end   150.1 s gap   2.7 s -
+   3 whole                                                        bytes 3,002,957 end   150.1 s gap   1.8 s -
+   4 whole                                                        bytes 3,002,957 end   150.1 s gap   2.5 s -
+   5 whole                                                        bytes 3,002,957 end   150.1 s gap   2.8 s -
+   6 whole                                                        bytes 3,002,957 end   150.1 s gap   1.7 s -
+   7 Stall(BodyTimeout)                                           bytes 1,053,866 end   105.0 s gap  22.5 s holder stall at 43.0 s | requester ended 105.0 s, ~1,240,400 B after the cut
+   8 whole                                                        bytes 3,002,957 end   150.1 s gap   2.5 s -
+   9 whole                                                        bytes 3,002,957 end   150.1 s gap   1.4 s -
+  10 whole                                                        bytes 3,002,957 end   150.1 s gap   1.8 s -
+  11 whole                                                        bytes 3,002,957 end   150.1 s gap   2.9 s -
+== pace-10000: 12 fetches, 5 whole
+   0 Stall(Truncated { declared: 3002859, received: 2949120 })    bytes 2,949,218 end   294.9 s gap   1.9 s holder stall at 57.5 s | requester ended 294.9 s, ~2,373,980 B after the cut
+   1 Stall(Truncated { declared: 3002859, received: 2949120 })    bytes 2,949,218 end   294.9 s gap   4.5 s holder stall at 46.4 s | requester ended 294.9 s, ~2,485,150 B after the cut
+   2 whole                                                        bytes 3,002,957 end   300.3 s gap   4.6 s -
+   3 whole                                                        bytes 3,002,957 end   300.3 s gap   1.9 s -
+   4 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   300.2 s gap   3.3 s holder stall at 43.2 s | requester ended 300.2 s, ~2,569,169 B after the cut
+   5 Stall(Truncated { declared: 3002859, received: 2949120 })    bytes 2,949,218 end   294.9 s gap   1.6 s holder stall at 56.5 s | requester ended 294.9 s, ~2,384,160 B after the cut
+   6 whole                                                        bytes 3,002,957 end   300.3 s gap   2.1 s -
+   7 whole                                                        bytes 3,002,957 end   300.3 s gap   2.4 s -
+   8 Stall(Truncated { declared: 3002859, received: 2949120 })    bytes 2,949,218 end   294.9 s gap   2.8 s holder stall at 52.9 s | requester ended 294.9 s, ~2,420,670 B after the cut
+   9 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   300.2 s gap   1.6 s holder stall at 50.9 s | requester ended 300.2 s, ~2,492,600 B after the cut
+  10 whole                                                        bytes 3,002,957 end   300.3 s gap   2.1 s -
+  11 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   300.2 s gap   2.7 s holder stall at 62.2 s | requester ended 300.2 s, ~2,379,640 B after the cut
+== pace-5000: 12 fetches, 2 whole
+   0 Stall(Truncated { declared: 3002859, received: 2925848 })    bytes 2,925,946 end   585.2 s gap   1.7 s holder stall at 46.3 s | requester ended 585.2 s, ~2,694,630 B after the cut
+   1 whole                                                        bytes 3,002,957 end   600.6 s gap   3.6 s -
+   2 Stall(Truncated { declared: 3002859, received: 2818048 })    bytes 2,818,146 end   563.6 s gap   1.8 s holder stall at 38.7 s | requester ended 563.6 s, ~2,624,715 B after the cut
+   3 Stall(Truncated { declared: 3002859, received: 2883584 })    bytes 2,883,682 end   576.7 s gap   1.6 s holder stall at 53.9 s | requester ended 576.7 s, ~2,614,375 B after the cut
+   4 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   600.3 s gap   1.7 s holder stall at 44.4 s | requester ended 600.3 s, ~2,779,640 B after the cut
+   5 Stall(Truncated { declared: 3002859, received: 2883584 })    bytes 2,883,682 end   576.7 s gap   1.4 s holder stall at 43.6 s | requester ended 576.7 s, ~2,665,840 B after the cut
+   6 whole                                                        bytes 3,002,957 end   600.6 s gap   1.8 s -
+   7 Stall(Truncated { declared: 3002859, received: 2883584 })    bytes 2,883,682 end   576.7 s gap   1.9 s holder stall at 44.0 s | requester ended 576.7 s, ~2,663,740 B after the cut
+   8 Stall(Truncated { declared: 3002859, received: 2883584 })    bytes 2,883,682 end   576.7 s gap   1.7 s holder stall at 49.9 s | requester ended 576.7 s, ~2,634,065 B after the cut
+   9 Stall(Truncated { declared: 3002859, received: 3001503 })    bytes 3,001,601 end   600.3 s gap   1.8 s holder stall at 47.0 s | requester ended 600.3 s, ~2,766,415 B after the cut
+  10 Stall(Truncated { declared: 3002859, received: 2883584 })    bytes 2,883,682 end   576.7 s gap   1.9 s holder stall at 44.5 s | requester ended 576.7 s, ~2,661,060 B after the cut
+  11 Stall(Truncated { declared: 3002859, received: 2818048 })    bytes 2,818,146 end   563.6 s gap   1.4 s holder stall at 45.9 s | requester ended 563.6 s, ~2,588,610 B after the cut
