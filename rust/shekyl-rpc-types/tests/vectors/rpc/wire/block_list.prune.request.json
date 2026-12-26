@@ -3,5 +3,6 @@
     1199,
     1200
   ],
-  "prune": true
+  "prune": true,
+  "section": false
 }

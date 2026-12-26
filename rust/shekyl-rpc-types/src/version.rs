@@ -237,7 +237,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// remedy, which `fix` now carries when `flagged` is true and no install
 /// cause stands. A 4.24 reader reads either as an unknown fix and says to
 /// update.
-pub const CORE_RPC_VERSION_MINOR: u32 = 25;
+///
+/// 4.26: a block read carries its section only when asked (`INPUT_GRAMMAR.md`
+/// IG-Q136; Rick, 2026-12-26). `block_show` and `block_list` take a
+/// `section` switch, off by default, and a block's `section` and
+/// `section_body` are present exactly when it is on. A section grows with
+/// the chain's bundles, not with the block's weight, so a reader that bounds
+/// a block read's reply by the block's weight leaves the switch off. A 4.25
+/// reader requires both keys on every block, so it refuses a 4.26 block
+/// after the version read reports the daemon newer.
+pub const CORE_RPC_VERSION_MINOR: u32 = 26;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -251,15 +260,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 25)` is `(4 << 16) | 25` = 262169. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 26)` is `(4 << 16) | 26` = 262170. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_169);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 25);
+        assert_eq!(CORE_RPC_VERSION, 262_170);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 26);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 25);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.25");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 26);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.26");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

@@ -107,6 +107,7 @@ fn prepared(corpus: &[u8]) -> Prepared {
     let request = BlockListQuery {
         height: (tip + 1 - requested..=tip).map(Height).collect(),
         prune: false,
+        section: false,
     };
     let (store, file, dir) = tail.chain.into_shared();
     let facts = StoreFacts::new(

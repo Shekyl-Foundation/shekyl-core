@@ -146,8 +146,6 @@ fn served_block(block: &Block, tx: &[OrArchived<BlockTx>], output_index: u64) ->
         "body": Bytes(block.serialize()),
         "tx": tx,
         "output_index": output_index,
-        "section": [],
-        "section_body": [],
         "draws": 1,
         "archival_cumulative": SERVED_ARCHIVAL_TOTAL,
     })
@@ -157,8 +155,12 @@ fn served_block(block: &Block, tx: &[OrArchived<BlockTx>], output_index: u64) ->
 /// height under `prune`; the reply's bytes become the block, its `tx` the
 /// bound bodies, and its `output_index` the first global output index.
 ///
-/// The edit that turns this red is the fetch asking for the whole form, or
-/// dropping the reply's `output_index` or its `archival_cumulative`.
+/// The section is left unasked (IG-Q136): it grows with the chain's
+/// bundles, not the block's weight, and the scan never reads it.
+///
+/// The edit that turns this red is the fetch asking for the whole form or
+/// the section, or dropping the reply's `output_index` or its
+/// `archival_cumulative`.
 #[tokio::test]
 async fn the_fetch_is_one_block_show_under_prune() {
     let block = coinbase_block(3);
@@ -185,7 +187,7 @@ async fn the_fetch_is_one_block_show_under_prune() {
     );
     assert_eq!(
         crate::engine::test_support::requested_params(&asked),
-        serde_json::json!({"height": 3, "pow": false, "prune": true})
+        serde_json::json!({"height": 3, "pow": false, "prune": true, "section": false})
     );
 }
 

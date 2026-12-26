@@ -66,6 +66,7 @@ block_header_list	field	tx	shard	chain	integer
 block_show	method		block_show	chain	object (block)
 block_show	parameter	block header	pow	chain	switch, optional
 block_show	parameter	tx	prune	chain	switch, optional
+block_show	parameter	block	section	chain	switch, optional
 block_show	parameter	block	height	chain	height
 block_show	parameter	block	hash	chain	hash
 block_show	parameter	block	tip	chain	null
@@ -99,13 +100,14 @@ block_show	field	tx	archival_size	chain	size, when asked by prune
 block_show	field	tx	id	chain	hash
 block_show	field	tx	shard	chain	integer
 block_show	field	block	output_index	chain	integer
-block_show	field	block	section	chain	list of bytes
-block_show	field	block	section_body	chain	list of bytes
+block_show	field	block	section	chain	list of bytes, when asked by section
+block_show	field	block	section_body	chain	list of bytes, when asked by section
 block_show	field	block	draws	chain	count or null
 block_show	field	block	archival_cumulative	chain	size or null
 block_list	method		block_list	chain	list of object (block), or state missing|archived or null
 block_list	parameter	block	height	chain	list of height
 block_list	parameter	tx	prune	chain	switch, optional
+block_list	parameter	block	section	chain	switch, optional
 block_list	field	block	header	chain	object (block header)
 block_list	field	block header	version_major	chain	integer
 block_list	field	block header	version_minor	chain	integer
@@ -136,8 +138,8 @@ block_list	field	tx	archival_size	chain	size, when asked by prune
 block_list	field	tx	id	chain	hash
 block_list	field	tx	shard	chain	integer
 block_list	field	block	output_index	chain	integer
-block_list	field	block	section	chain	list of bytes
-block_list	field	block	section_body	chain	list of bytes
+block_list	field	block	section	chain	list of bytes, when asked by section
+block_list	field	block	section_body	chain	list of bytes, when asked by section
 block_list	field	block	draws	chain	count or null
 block_list	field	block	archival_cumulative	chain	size or null
 block_list	field	tx	id	chain	hash

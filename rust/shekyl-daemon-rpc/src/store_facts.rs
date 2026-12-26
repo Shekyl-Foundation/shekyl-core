@@ -43,12 +43,13 @@ use shekyl_chain_rules::{
     BlockDrawsFloor, Fault, RuleSet, ViewRead,
 };
 use shekyl_chain_store::store::{ChainStore, ReadSnapshot, SnapshotView, StoreError};
+use shekyl_types::archival::BundleReferences;
 use shekyl_types::{ArchivalLength, BlockCount, BlockHash, BlockHeight, ChainCount};
 use shekyl_wire::Block;
 
 use crate::chain_facts::{
     BlockAt, BlockFacts, BlockHashAt, BlockHeaderAt, BlockHeaderFacts, BlockLookup, ChainFacts,
-    ChainTip, DaemonIdentity, FactsFault, FeeEstimate,
+    ChainTip, DaemonIdentity, FactsFault, FeeEstimate, FilledSection,
 };
 use crate::info_facts::{
     store_file_size, InfoChainFacts, InfoFacts, InfoStatusFacts, PeerFacts, SessionCounts,
@@ -494,6 +495,28 @@ fn adjusted_time(
     Ok(projected.min(next))
 }
 
+/// The section a read asked for. `references` is the block's row, `None`
+/// when the block admits no bundle; the bodies are the ones this snapshot
+/// still holds. The caller skips this when the read left `section` off,
+/// so an unasked read never loads the bodies.
+pub(crate) fn held_section(
+    snap: &ReadSnapshot<'_>,
+    references: Option<BundleReferences>,
+) -> Result<FilledSection, FactsFault> {
+    let bodies = snap
+        .held_section_bodies(references.as_ref())
+        .map_err(store_fault)?
+        .iter()
+        .map(|body| body.as_bytes().to_vec())
+        .collect();
+    Ok(FilledSection {
+        references: references
+            .map(BundleReferences::into_inner)
+            .unwrap_or_default(),
+        bodies,
+    })
+}
+
 impl ChainFacts for StoreFacts {
     fn chain_tip(&self) -> Result<ChainTip, FactsFault> {
         let snap = self.snapshot()?;
@@ -567,7 +590,12 @@ impl ChainFacts for StoreFacts {
         }
     }
 
-    fn block_at(&self, at: BlockLookup, fill_pow_hash: bool) -> Result<BlockAt, FactsFault> {
+    fn block_at(
+        &self,
+        at: BlockLookup,
+        fill_pow_hash: bool,
+        fill_section: bool,
+    ) -> Result<BlockAt, FactsFault> {
         let snap = self.snapshot()?;
         let (tip, _) = tip_of(&snap)?;
         let Some((header, block)) = header_for(&snap, tip, at, fill_pow_hash)? else {
@@ -576,27 +604,28 @@ impl ChainFacts for StoreFacts {
                 chain_height: count_at(tip),
             });
         };
-        // The block's own section: an alt block carries it in its record;
-        // a main-chain block's is the row at its height.
-        let references = if header.orphan_status {
-            snap.alt_block(&header.hash)
-                .map_err(store_fault)?
-                .and_then(|alt| alt.bundle_references().cloned())
+        // The block's own section, and only when the read asked: an alt
+        // block carries it in its record; a main-chain block's is the row
+        // at its height. Left unasked, the references and the bodies stay
+        // unread.
+        let section = if fill_section {
+            let references = if header.orphan_status {
+                snap.alt_block(&header.hash)
+                    .map_err(store_fault)?
+                    .and_then(|alt| alt.bundle_references().cloned())
+            } else {
+                match snap
+                    .bundle_references_at(header.height)
+                    .map_err(store_fault)?
+                {
+                    AtHeight::Recorded(section) => section,
+                    AtHeight::AboveTip => return Err(FactsFault::Inconsistent),
+                }
+            };
+            Some(held_section(&snap, references)?)
         } else {
-            match snap
-                .bundle_references_at(header.height)
-                .map_err(store_fault)?
-            {
-                AtHeight::Recorded(section) => section,
-                AtHeight::AboveTip => return Err(FactsFault::Inconsistent),
-            }
+            None
         };
-        let bundle_bodies = snap
-            .held_section_bodies(references.as_ref())
-            .map_err(store_fault)?
-            .iter()
-            .map(|body| body.as_bytes().to_vec())
-            .collect();
         // An alternative block has no draws row: the count rule writes it
         // when a block connects.
         let (draws, archival_cumulative) = if header.orphan_status {
@@ -612,10 +641,7 @@ impl ChainFacts for StoreFacts {
             blob: block.serialize(),
             json: None,
             header,
-            bundle_references: references
-                .map(shekyl_types::archival::BundleReferences::into_inner)
-                .unwrap_or_default(),
-            bundle_bodies,
+            section,
             draws,
             archival_cumulative,
         });

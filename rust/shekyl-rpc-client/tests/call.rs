@@ -198,6 +198,7 @@ fn tip(pow: bool) -> shekyl_rpc_types::wire::block::HeaderSelect {
         select: Selector::Tip,
         pow,
         prune: None,
+        section: None,
     })
 }
 

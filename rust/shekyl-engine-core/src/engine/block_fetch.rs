@@ -110,6 +110,7 @@ pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
             select: Selector::Height(Height(height)),
             pow: false,
             prune: Some(true),
+            section: Some(false),
         }))
         .await?;
     let block = parse_block_blob(&reply.body.0, number)?;

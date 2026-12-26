@@ -55,19 +55,36 @@ pub struct BlockSelect {
     pub select: Selector,
     /// Fill the header's `pow` (IG-Q56). Off by default.
     pub pow: bool,
-    /// Carry each body pruned (IG-Q55); `None` on a method with no such
+    /// Carry each body pruned (IG-Q55). `None` on a method with no such
     /// switch.
     pub prune: Option<bool>,
+    /// Carry the block's `section` and `section_body` (IG-Q136). `None`
+    /// on a method with no such switch (a header read). `Some(false)`
+    /// leaves both keys out of the reply.
+    pub section: Option<bool>,
+}
+
+impl BlockSelect {
+    /// Whether this read asked for the block's section. A header read's
+    /// `section` is `None` and does not ask.
+    #[must_use]
+    pub const fn asks_section(self) -> bool {
+        matches!(self.section, Some(true))
+    }
 }
 
 /// `block_header_show`'s request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderSelect(pub BlockSelect);
 
-/// `block_show`'s request.
+/// `block_show`'s request. A newtype of [`BlockSelect`]: `section` is
+/// `Some` because a whole block takes the switch, and a header read
+/// leaves it `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockShowSelect(pub BlockSelect);
 
+/// The request's keys. A switch the method does not take stays `None`
+/// and is omitted.
 fn write_select<S: serde::Serializer>(
     select: &BlockSelect,
     serializer: S,
@@ -78,6 +95,9 @@ fn write_select<S: serde::Serializer>(
     map.serialize_entry("pow", &select.pow)?;
     if let Some(prune) = select.prune {
         map.serialize_entry("prune", &prune)?;
+    }
+    if let Some(section) = select.section {
+        map.serialize_entry("section", &section)?;
     }
     map.end()
 }
@@ -94,7 +114,7 @@ crate::wire_exclusive! {
         [hash: HashHex] => Selector::Hash(hash);
         [tip: null] => Selector::Tip;
         switch pow ["block header"];
-        build(select, pow) Self(BlockSelect { select, pow, prune: None })
+        build(select, pow) Self(BlockSelect { select, pow, prune: None, section: None })
     }
 }
 
@@ -111,7 +131,13 @@ crate::wire_exclusive! {
         [tip: null] => Selector::Tip;
         switch pow ["block header"];
         switch prune ["tx"];
-        build(select, pow, prune) Self(BlockSelect { select, pow, prune: Some(prune) })
+        switch section ["block"];
+        build(select, pow, prune, section) Self(BlockSelect {
+            select,
+            pow,
+            prune: Some(prune),
+            section: Some(section),
+        })
     }
 }
 
@@ -194,11 +220,17 @@ crate::wire_object! {
         pub output_index: Integer,
         /// The block's bundle references, in section order, as its header's
         /// `section_root` commits them. Empty when the block admits no
-        /// bundle.
-        pub section: Vec<Bytes>,
+        /// bundle. Present exactly when the request asked with `section`
+        /// (IG-Q136): the list grows with the chain's bundles, not with the
+        /// block's weight, so a reader that does not replay sections never
+        /// receives it.
+        #[serde(default, skip_serializing_if = "crate::kinds::Asked::is_unasked")]
+        pub section [asked "section"]: crate::kinds::Asked<Vec<Bytes>>,
         /// The body of each reference this node still holds, in no set
-        /// order: a reader matches each to its reference by hash.
-        pub section_body: Vec<Bytes>,
+        /// order: a reader matches each to its reference by hash. Present
+        /// exactly when the request asked with `section`.
+        #[serde(default, skip_serializing_if = "crate::kinds::Asked::is_unasked")]
+        pub section_body [asked "section"]: crate::kinds::Asked<Vec<Bytes>>,
         /// The draws the count rule issued at this block, `count(h)`
         /// (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §4.3): public consensus state,
         /// written by every node at connect and carried by the reference of
@@ -218,12 +250,17 @@ crate::wire_object! {
 }
 
 crate::wire_object! {
-    /// `block_list`'s request: heights, and the `prune` switch.
+    /// `block_list`'s request: heights, and the `prune` and `section`
+    /// switches.
     ["block"]
     pub struct BlockListQuery {
         pub height: Vec<Height>,
         #[serde(default)]
         pub prune [optional "tx"]: bool,
+        /// Carry each block's `section` and `section_body` (IG-Q136); off
+        /// by default.
+        #[serde(default)]
+        pub section [optional "block"]: bool,
     }
 }
 

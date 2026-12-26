@@ -380,8 +380,13 @@ impl ChainFacts for ChainBridge {
         self.with(ChainFacts::fee_estimate)
     }
 
-    fn block_at(&self, at: BlockLookup, fill_pow_hash: bool) -> Result<BlockAt, FactsFault> {
-        self.with(|facts| facts.block_at(at, fill_pow_hash))
+    fn block_at(
+        &self,
+        at: BlockLookup,
+        fill_pow_hash: bool,
+        fill_section: bool,
+    ) -> Result<BlockAt, FactsFault> {
+        self.with(|facts| facts.block_at(at, fill_pow_hash, fill_section))
     }
 }
 
@@ -421,8 +426,12 @@ impl ChainReadFacts for ChainBridge {
         self.with(|facts| facts.transactions(source))
     }
 
-    fn blocks_by_height(&self, heights: &[BlockHeight]) -> Result<BlocksAt, FactsFault> {
-        self.with(|facts| facts.blocks_by_height(heights))
+    fn blocks_by_height(
+        &self,
+        heights: &[BlockHeight],
+        fill_section: bool,
+    ) -> Result<BlocksAt, FactsFault> {
+        self.with(|facts| facts.blocks_by_height(heights, fill_section))
     }
 
     fn output_indices(&self, txid: &TxHash) -> Result<Option<Vec<u64>>, FactsFault> {

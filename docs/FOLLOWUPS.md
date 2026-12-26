@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Page `shard_coverage` and `archival_claim_show` (Rick, 2026-12-26).** Their lists (coverage's `shard` and `unfinal`, a claim's `shard`, `claimed` and `epoch`) grow with chain state, not with anything the request names, so a reader cannot bound the reply before it reads it. The block reads' half is [IG-Q136](design/INPUT_GRAMMAR.md), the `section` switch. Page both reads in their own PR.
+  - Owner: DRS chain lane, next after the `section` switch; [RPC wire](design/INPUT_GRAMMAR.md) §17
+  - Target: pre-genesis
+
 - **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis

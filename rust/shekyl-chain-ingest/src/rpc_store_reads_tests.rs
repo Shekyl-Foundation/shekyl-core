@@ -849,6 +849,7 @@ async fn pow_hashes_under_the_warm_caches_the_validator_formed_under() {
                     select: Selector::Height(Height(m.height.to_raw())),
                     pow: true,
                     prune: None,
+                    section: None,
                 }),
             )
             .unwrap_or_else(|_| panic!("in range"))

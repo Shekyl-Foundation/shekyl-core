@@ -306,6 +306,7 @@ async fn measure_bytes(client: &DaemonClient, height: u64) -> Result<(u64, u64),
             select: Selector::Height(Height(height)),
             pow: false,
             prune: Some(true),
+            section: Some(false),
         }))
         .await
         .map_err(|e| format!("block_show: {e}"))?;
