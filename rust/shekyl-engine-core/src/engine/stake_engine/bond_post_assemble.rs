@@ -333,7 +333,7 @@ impl StakeEngine {
         reply: BondPostReply,
         actor: &ActorRef<Self>,
     ) {
-        let prover = self.prover.clone();
+        let (prover, asking) = self.prover.for_round();
         let proving: Proving<_> = Box::pin(async move {
             prove_spend(&prover, request, |e| {
                 BondAssemblyError::build("proving", e).into()
@@ -341,7 +341,12 @@ impl StakeEngine {
             .await
         });
         let finish = BondPostFinish { rest, reply };
-        self.prove_then(slot, proving, SpendFinish::BondPost(finish), actor);
+        self.prove_then(
+            slot,
+            (proving, asking),
+            SpendFinish::BondPost(finish),
+            actor,
+        );
     }
 
     /// The post's proofs are back: complete it under the persona's bundle

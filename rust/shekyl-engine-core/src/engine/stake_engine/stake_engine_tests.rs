@@ -2145,10 +2145,13 @@ mod drain_assembly_shape {
     }
 
     /// A round ended while its request waits in the prover's inbox, behind
-    /// a proof in progress (the hold), is never started: the wipe aborted
-    /// the task that asked, and the prover finds its asker gone before it
-    /// starts. Red edit: drop the asker check in `ProverActor::prove_for`,
-    /// and the prover starts the proof no one waits for.
+    /// a proof in progress (the hold), is never started: the wipe ends the
+    /// round and drops its token in the same step, and the prover finds the
+    /// asker gone before it starts. The hold is released as soon as the
+    /// retire is answered, so a token left to the aborted task's next poll
+    /// would race the prover. Red edit: drop the asker check in
+    /// `ProverActor::prove_for`, and the prover starts the proof no one
+    /// waits for.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_round_ended_behind_another_proof_is_never_started() {
         use crate::engine::prover_owner::PROVER_INBOX;

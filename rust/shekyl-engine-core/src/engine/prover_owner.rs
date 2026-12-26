@@ -25,7 +25,11 @@
 //! proof round by aborting the task that asked, so its proof would go to no
 //! one. Each request carries a token the asking future holds ([`Asker`]);
 //! the prover checks it before it starts and drops the request unproved
-//! when the asker has gone. A proof already started runs to its end.
+//! when the asker has gone. A proof already started runs to its end. An
+//! owner whose round runs in a task of its own asks with a handle for that
+//! round ([`ProverHandle::for_round`]) and keeps the token's strong half in
+//! its record of the round ([`RoundAsking`]), so ending the round drops the
+//! token in the same step, before the task's abort takes effect.
 //!
 //! **Secrets.** The requests carry the outputs' openings and the inputs'
 //! rerandomizations and leaf blinds, which are privacy secrets. They wipe
@@ -105,11 +109,16 @@ impl ProverActor {
     }
 }
 
-/// Whether the owner that asked for a proof still waits for it. The asking
-/// future holds the strong half ([`ask_proof`]), so the token goes when
-/// that future does: an owner that aborts the task that asked leaves only
-/// this weak half.
+/// Whether the owner that asked for a proof still waits for it. The strong
+/// half is the asking future's ([`ask_proof`]), or the owner's record of a
+/// round ([`RoundAsking`]), so the token goes when that does.
 pub(crate) struct Asker(Weak<()>);
+
+/// The strong half of a round's [`Asker`] token
+/// ([`ProverHandle::for_round`]). The owner keeps it in its record of the
+/// round and drops it when it ends the round. Held for its drop, never
+/// read.
+pub(crate) struct RoundAsking(#[allow(dead_code, reason = "held for its drop")] Arc<()>);
 
 impl Asker {
     /// Whether the asking future still runs.
@@ -202,6 +211,9 @@ impl Message<HoldForTest> for ProverActor {
 #[derive(Clone)]
 pub(crate) struct ProverHandle {
     actor: ActorRef<ProverActor>,
+    /// The round this handle asks for ([`Self::for_round`]); `None` asks
+    /// for the asking future, which then holds the token itself.
+    round: Option<Weak<()>>,
     /// Keeps the prover's runtime alive for as long as a handle does: held
     /// for its drop, never read.
     _home: Arc<OwnerHome>,
@@ -224,8 +236,22 @@ impl ProverHandle {
         let actor = owner.recv().expect("the prover runtime accepted its owner");
         Self {
             actor,
+            round: None,
             _home: Arc::new(home),
         }
+    }
+
+    /// A handle that asks for one round, and the round's token. The owner
+    /// keeps the [`RoundAsking`] in its record of the round; a request this
+    /// handle sends after the owner dropped it, or still in the inbox when
+    /// it does, is never started.
+    pub(crate) fn for_round(&self) -> (Self, RoundAsking) {
+        let held = Arc::new(());
+        let handle = Self {
+            round: Some(Arc::downgrade(&held)),
+            ..self.clone()
+        };
+        (handle, RoundAsking(held))
     }
 
     /// A spend's proofs from the key owner's half. The caller waits; the
@@ -239,7 +265,11 @@ impl ProverHandle {
         &self,
         request: SpendProofRequest,
     ) -> Result<Result<SignedProofs, TxBuilderError>, ProverStopped> {
-        ask_proof(&self.actor, |asker| ProveSpend { request, asker }).await
+        ask_proof(&self.actor, self.round.as_ref(), |asker| ProveSpend {
+            request,
+            asker,
+        })
+        .await
     }
 
     /// A backing's membership-only proof from the key owner's half.
@@ -251,7 +281,11 @@ impl ProverHandle {
         &self,
         request: BackingProofRequest,
     ) -> Result<Result<MembershipOnlyProof, TxBuilderError>, ProverStopped> {
-        ask_proof(&self.actor, |asker| ProveBacking { request, asker }).await
+        ask_proof(&self.actor, self.round.as_ref(), |asker| ProveBacking {
+            request,
+            asker,
+        })
+        .await
     }
 
     /// Hold the prover until the returned sender is used or dropped
@@ -298,11 +332,12 @@ impl ProverHandle {
 /// Ask the prover, keeping the builder's refusal apart from a stopped
 /// prover. kameo hands a handler's `Err` to the asker as
 /// [`SendError::HandlerError`]; every other send error means the prover is
-/// gone. The request made by `msg` carries the [`Asker`] token this future
-/// holds, so a caller that drops the future (an aborted round) leaves a
+/// gone. The request made by `msg` carries an [`Asker`] token: `round`'s,
+/// or one this future holds, so a caller that drops the future leaves a
 /// request the prover will not start.
 async fn ask_proof<M, T>(
     actor: &ActorRef<ProverActor>,
+    round: Option<&Weak<()>>,
     msg: impl FnOnce(Asker) -> M,
 ) -> Result<Result<T, TxBuilderError>, ProverStopped>
 where
@@ -310,8 +345,14 @@ where
     M: Send + 'static,
     T: Send + 'static,
 {
-    let waiting = Arc::new(());
-    let asked = actor.ask(msg(Asker(Arc::downgrade(&waiting)))).await;
+    let (asker, waiting) = match round {
+        Some(round) => (Asker(round.clone()), None),
+        None => {
+            let waiting = Arc::new(());
+            (Asker(Arc::downgrade(&waiting)), Some(waiting))
+        }
+    };
+    let asked = actor.ask(msg(asker)).await;
     drop(waiting);
     match asked {
         Ok(proved) => Ok(Ok(proved)),

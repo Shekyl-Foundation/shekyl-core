@@ -106,8 +106,9 @@ impl StakeEngine {
         match prepared {
             Ok(PreparedDrain { request, rest }) => {
                 let finish = DrainFinish { rest, reply };
-                let proving = prove(self.prover.clone(), request);
-                self.prove_then(slot, proving, SpendFinish::Drain(finish), actor);
+                let (prover, asking) = self.prover.for_round();
+                let proving = prove(prover, request);
+                self.prove_then(slot, (proving, asking), SpendFinish::Drain(finish), actor);
             }
             Err(refused) => answer(reply, Err(refused)),
         }

@@ -22,10 +22,11 @@
 //! task, answers the ask with the reason ([`RoundEnd`]) and forgets the
 //! round, so nothing is compared when the proofs come back: a [`Proved`] for
 //! a round that is no longer there is dropped, and the mailbox's order
-//! covers one already queued behind the change. An aborted task stops asking
-//! the prover, and the prover does not start a request whose asker has gone
-//! (`prover_owner.rs`); a proof it has already started runs to its end, and
-//! its answer goes to no one.
+//! covers one already queued behind the change. A round asks the prover with
+//! a handle for that round, and its record holds the round's token
+//! ([`RoundAsking`]): ending the round drops it in the same step, and the
+//! prover does not start a request whose round has ended. A proof it has
+//! already started runs to its end, and its answer goes to no one.
 //!
 //! **A bond post's input.** Nothing else selects it while the post is
 //! proved. The post spends the one output its plan's funding send paid, and
@@ -52,10 +53,14 @@ use super::bond_post_assemble::BondPostFinish;
 use super::claim::ClaimFinish;
 use super::drain::DrainFinish;
 use super::types::{PSlot, RoundEnd, StakeEngineError};
-use crate::engine::prover_owner::ProverHandle;
+use crate::engine::prover_owner::{ProverHandle, RoundAsking};
 
 /// A proof round: the requests, already made, and the prover to ask.
 pub(super) type Proving<P> = Pin<Box<dyn Future<Output = Result<P, StakeEngineError>> + Send>>;
+
+/// A proof round and the token of the handle it asks with
+/// ([`ProverHandle::for_round`]), which the round's record holds.
+pub(super) type AskingRound<P> = (Proving<P>, RoundAsking);
 
 /// What a handler keeps in the actor while its spend is proved, and the ask
 /// it answers. Each kind of round has its own proofs, so a finish is only
@@ -148,6 +153,9 @@ pub(super) struct Waiting<R> {
     slot: PSlot,
     task: JoinHandle<()>,
     finish: R,
+    /// The round's token: its requests to the prover are started only
+    /// while this is held, so ending the round stops them in this step.
+    _asking: RoundAsking,
 }
 
 /// End the rounds in `rounds` that `ends` picks: abort each task, answer its
@@ -199,11 +207,12 @@ pub(super) fn answer<R: kameo::Reply>(reply: Option<ReplySender<R>>, value: R) {
 
 impl StakeEngine {
     /// Run `proving` off the mailbox for the persona at `slot`, and `finish`
-    /// when it is done.
+    /// when it is done. `asking` is the token of the handle `proving` asks
+    /// with ([`ProverHandle::for_round`]); the round's record holds it.
     pub(super) fn prove_then<R: Round>(
         &mut self,
         slot: PSlot,
-        proving: Proving<R::Proofs>,
+        (proving, asking): AskingRound<R::Proofs>,
         finish: R,
         actor: &ActorRef<Self>,
     ) where
@@ -223,7 +232,15 @@ impl StakeEngine {
                     .await;
             }
         });
-        R::waiting(&mut self.proofs).insert(ticket, Waiting { slot, task, finish });
+        R::waiting(&mut self.proofs).insert(
+            ticket,
+            Waiting {
+                slot,
+                task,
+                finish,
+                _asking: asking,
+            },
+        );
     }
 
     /// End every round of the persona at `slot` (the module doc): the handler

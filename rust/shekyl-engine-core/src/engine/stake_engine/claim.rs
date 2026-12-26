@@ -46,7 +46,7 @@ use super::actor::StakeEngine;
 use super::helpers::{
     construct_vouts_to_base, derive_spend_parts, prepare_funding_inputs, ConstructedVouts,
 };
-use super::proving::{answer, prove_spend, Proving};
+use super::proving::{answer, prove_spend, AskingRound, Proving};
 use super::types::*;
 
 // ---------------------------------------------------------------------------
@@ -209,7 +209,7 @@ impl StakeEngine {
     fn claim_half(
         &self,
         msg: AssembleEmissionClaim,
-    ) -> Result<(PSlot, Proving<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+    ) -> Result<(PSlot, AskingRound<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
         // ── Step 1: the slot is held, checked as the message arrives (no
         // entry-seam draw — see the message doc). ───────────────────────
         let slot = msg.p_slot;
@@ -481,7 +481,7 @@ impl StakeEngine {
         // The round: the backing proof, its check by the landed consensus
         // verifier over the assembled vin (step 7's self-check, backing leg,
         // cause-blind on refusal, CB-5), then the spend's proofs.
-        let prover = self.prover.clone();
+        let (prover, asking) = self.prover.for_round();
         let tree_root = msg.tree_ctx.tree_root;
         let tree_depth = msg.tree_ctx.tree_depth;
         let proving: Proving<Box<ClaimProofs>> = Box::pin(async move {
@@ -511,7 +511,7 @@ impl StakeEngine {
 
         Ok((
             slot,
-            proving,
+            (proving, asking),
             ClaimRest {
                 source: ops.source,
                 own,
