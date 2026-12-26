@@ -55,11 +55,21 @@ use store::{Store, StoreError};
 ///
 /// The handshake's payload is one length for every set of every vocabulary
 /// (RT-O31), and a record keeps a set as sixteen bits. A vocabulary refuses
-/// the bits and the payloads it does not define, so a client of one server
-/// is never read by another's table.
+/// the bits it does not define. Whose table a payload is read by is not
+/// left to each vocabulary: the payload's first byte is the vocabulary's
+/// own ([`Vocabulary`]), and the server reads and writes it for every host
+/// ([`read_payload`], [`write_payload`]).
 pub trait Grants: Copy + Eq + Debug + Send + Sync + 'static {
     /// Every grant of the vocabulary: the console key's ceiling.
     const ALL: Self;
+
+    /// Which vocabulary this is, as the payload's first byte says it.
+    const VOCABULARY: Vocabulary;
+
+    /// Whether the vocabulary's program has a console key ([`Keyed`]) or
+    /// has none ([`NoConsole`]). With none, no value of this type exists,
+    /// so nothing can admit a console key, write its cell or open its leg.
+    type Console: ConsoleKey;
 
     /// The set as a stored record keeps it.
     fn bits(self) -> u16;
@@ -87,8 +97,77 @@ pub trait Grants: Copy + Eq + Debug + Send + Sync + 'static {
     fn names(self) -> Vec<&'static str>;
 }
 
+/// The vocabularies, each with the byte its handshake payloads start
+/// with. A session's request and its ceiling are sixteen bytes whatever
+/// the program, and a grant's bit means something different in each, so a
+/// payload of one vocabulary must never be read by another's table. The
+/// discriminants are the bytes, and the compiler refuses two variants
+/// with one value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Vocabulary {
+    /// The node's grants (`shekyl_rpc_grants`).
+    Node = shekyl_rpc_grants::PAYLOAD_VERSION,
+    /// No program's: the vocabulary this crate's own tests serve.
+    Test = 0xF0,
+}
+
+impl Vocabulary {
+    /// The byte a payload of this vocabulary starts with.
+    #[must_use]
+    pub const fn byte(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The set `payload` carries, when it is one of `G`'s: the first byte is
+/// `G`'s own, and the vocabulary reads the rest. A payload of another
+/// vocabulary is `None` before `G` sees it.
+#[must_use]
+pub fn read_payload<G: Grants>(payload: &[u8; PAYLOAD_LEN]) -> Option<G> {
+    if payload[0] != G::VOCABULARY.byte() {
+        return None;
+    }
+    G::from_payload(payload)
+}
+
+/// `set` as a handshake carries it, its first byte `G`'s own whatever the
+/// vocabulary wrote there.
+#[must_use]
+pub fn write_payload<G: Grants>(set: G) -> [u8; PAYLOAD_LEN] {
+    let mut payload = set.to_payload();
+    payload[0] = G::VOCABULARY.byte();
+    payload
+}
+
+/// Whether a program has a console key, as a type: [`Keyed`] or
+/// [`NoConsole`].
+pub trait ConsoleKey: Copy + Eq + Debug + Send + Sync + 'static {
+    /// The proof that the program has a console key, when it has one.
+    const HELD: Option<Self>;
+}
+
+/// The program has a console key (`RPC_CHANNEL.md` §5): the daemon run as
+/// a service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keyed;
+
+impl ConsoleKey for Keyed {
+    const HELD: Option<Self> = Some(Self);
+}
+
+/// The program has no console key. The type has no value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoConsole {}
+
+impl ConsoleKey for NoConsole {
+    const HELD: Option<Self> = None;
+}
+
 impl Grants for shekyl_rpc_grants::GrantSet {
     const ALL: Self = Self::ALL;
+    const VOCABULARY: Vocabulary = Vocabulary::Node;
+    type Console = Keyed;
 
     fn bits(self) -> u16 {
         self.bits()
@@ -121,10 +200,10 @@ impl Grants for shekyl_rpc_grants::GrantSet {
 
 /// What a fingerprint is admitted as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admitted<G> {
+pub enum Admitted<G: Grants> {
     /// The console key: every grant and the host's classes (§5). Only a
-    /// server whose store holds a console key admits one.
-    Console,
+    /// program that has one can be admitted so ([`Grants::Console`]).
+    Console(G::Console),
     /// An enrolled client, under its ceiling.
     Client(G),
 }
@@ -134,7 +213,7 @@ impl<G: Grants> Admitted<G> {
     #[must_use]
     pub fn ceiling(self) -> G {
         match self {
-            Self::Console => G::ALL,
+            Self::Console(_) => G::ALL,
             Self::Client(ceiling) => ceiling,
         }
     }
@@ -145,7 +224,7 @@ impl<G: Grants> Admitted<G> {
     #[must_use]
     pub fn still(self, now: Self) -> bool {
         match (self, now) {
-            (Self::Console, Self::Console) => true,
+            (Self::Console(_), Self::Console(_)) => true,
             (Self::Client(then), Self::Client(now)) => then.within(now),
             _ => false,
         }
@@ -154,7 +233,7 @@ impl<G: Grants> Admitted<G> {
 
 /// One server's channel state: its key, what it admits and what it holds
 /// open. One per serving program, shared by its listeners.
-pub struct Server<G> {
+pub struct Server<G: Grants> {
     /// The server's static identity. The private half is read by the
     /// handshake alone.
     key: StaticKeypair,
@@ -208,8 +287,10 @@ impl<G: Grants> Server<G> {
     ///
     /// [`StoreError`].
     pub fn admitted(&self, fingerprint: &[u8; 32]) -> Result<Option<Admitted<G>>, StoreError> {
-        if self.store.console()?.as_ref() == Some(fingerprint) {
-            return Ok(Some(Admitted::Console));
+        if let Some(held) = G::Console::HELD {
+            if self.store.console()?.as_ref() == Some(fingerprint) {
+                return Ok(Some(Admitted::Console(held)));
+            }
         }
         Ok(self
             .store
@@ -260,7 +341,7 @@ impl Stop {
 
 /// An authenticated session, registered in the index, as the host is
 /// handed it.
-pub struct Opened<G, P, S> {
+pub struct Opened<G: Grants, P, S> {
     /// The authenticated client's fingerprint.
     pub client: [u8; 32],
     /// What the client was admitted as.
@@ -309,7 +390,9 @@ pub trait Host: Send + Sync + 'static {
     fn place(&self, client: &[u8; 32], admitted: Admitted<Self::Grants>) -> Self::Place;
 
     /// Serve one session until it ends. The listener's stop waits for this
-    /// to return.
+    /// to return, and the session's place in the index is given up when
+    /// its stream is dropped: a host keeps neither the stream nor the
+    /// [`Stop`] past this call's return.
     fn serve<S>(
         &self,
         session: Opened<Self::Grants, Self::Place, S>,
