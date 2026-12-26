@@ -85,7 +85,7 @@ fn handle_connection<S>(
 {
     // A hang-up reaches hyper, which drops the call, only when the call is
     // one that ends with its caller.
-    let watch = crate::hangup::CallWatch::default();
+    let watch = shekyl_rpc_channel_http::call::CallWatch::default();
     let io = TokioIo::new(crate::hangup::HoldHangUp::new(io, watch.clone()));
     let make_service = make_service.layer(axum::Extension(watch.clone()));
     // `Router<()>` serves `http::Request<Incoming>` directly: its body

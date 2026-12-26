@@ -406,7 +406,7 @@ pub async fn dev_block_generate(
     chain: &dyn ChainFacts,
     _armed: Armed,
     request: block::GenerateCount,
-    watch: &crate::hangup::CallWatch,
+    watch: &shekyl_rpc_channel_http::call::CallWatch,
 ) -> Result<block::Generated, RpcError> {
     let count = request.count.0;
     if count == 0 {
@@ -548,7 +548,7 @@ mod tests {
         crate::lane::Lanes::start().expect("the lanes")
     }
     use crate::handles::Handles;
-    use crate::hangup::CallWatch;
+    use shekyl_rpc_channel_http::call::CallWatch;
     use shekyl_rpc_types::method::{admit_armed, Row};
     use shekyl_rpc_types::wire;
 

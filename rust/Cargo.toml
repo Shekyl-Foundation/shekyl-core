@@ -399,6 +399,10 @@ members = [
     # and the key files (STAKING_SERVICE.md section 8, slice 3). The daemon
     # is its first host; it holds no HTTP and no method.
     "shekyl-rpc-channel-server",
+    # HTTP over a channel session, for any program that serves the channel:
+    # one message at a time, the running call and the serving loop. Depends
+    # on the server crate, which takes no HTTP.
+    "shekyl-rpc-channel-http",
     # The RPC channel's stream adapter: AsyncRead and AsyncWrite over
     # ClassedRecord, for hyper and axum (RPC_CHANNEL.md section 4.4, RT-W9
     # step 5b). Depends on shekyl-noise, never on the handshake.

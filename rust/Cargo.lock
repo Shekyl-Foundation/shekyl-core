@@ -3410,6 +3410,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-rpc-channel",
+ "shekyl-rpc-channel-http",
  "shekyl-rpc-channel-server",
  "shekyl-rpc-client",
  "shekyl-rpc-grants",
@@ -4145,6 +4146,7 @@ dependencies = [
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
  "shekyl-relay",
+ "shekyl-rpc-channel-http",
  "shekyl-rpc-channel-server",
  "shekyl-rpc-stream",
  "shekyl-rpc-types",
@@ -4605,6 +4607,21 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "shekyl-rpc-channel-http"
+version = "3.1.0"
+dependencies = [
+ "hyper",
+ "hyper-util",
+ "shekyl-rpc-channel",
+ "shekyl-rpc-channel-server",
+ "shekyl-rpc-stream",
+ "shekyl-rpc-types",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

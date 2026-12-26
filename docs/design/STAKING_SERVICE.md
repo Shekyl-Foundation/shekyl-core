@@ -343,7 +343,7 @@ finding was read at the ground. Paths under `engine/` are in
   forge, the harness spender and the hand-built fixtures. Chain L was to
   be forged once, in #1908, which is merged; this forges it again.
 - **STS-F23 — the RPC channel exists as a client and as a server a
-  program hosts; the grants and the HTTP above it are the daemon's.** The
+  program hosts; the grants and the methods above it are the daemon's.** The
   handshake is hybrid and mutual: X25519 with ML-KEM-768, both static
   identities hybrid ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) RT-10, RT-11,
   §4.1). A client is enrolled by the fingerprint of its key
@@ -797,6 +797,17 @@ its own status.
   handshake says which kind of server answered; the pinned key does. The
   wallet's key is shared by the CLI, the wallet server and the graphical
   wallet, so each holds whatever that key is granted.
+
+  **RULED (Rick, 2026-12-25), the wire:** the service's channel carries
+  the same HTTP JSON-RPC as the daemon's, with the same client, the same
+  time-limit header and the same progress records. The service does not
+  copy the serving loop: it moves out of the daemon and both hosts share
+  it, in a crate beside the server's (`shekyl-rpc-channel-http`) that
+  depends on it. The crate that does the handshake and the admission
+  takes no HTTP dependency. The daemon keeps its authority stamp, its
+  answer to a session past its key's cap, the submission claim and its
+  methods, and the shared loop keeps its ordering: it does not read past
+  the session's last record.
 - **STS-Q7 — RULED 2026-12-23 — the keystore.** The service restarts with
   nobody present, so no person's password seals its keys.
 
@@ -1121,7 +1132,7 @@ first three, which touch none of the wallet's owners.
 | --- | --- | --- |
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
-| 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream; the HTTP loop above it is the daemon's in this slice | The channel's tests and the daemon's RPC suite, unchanged; a second host with three grants of its own |
+| 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
 | 4. The keystore | One encrypted format, and a wrapping-key provider for each platform, after the three measurements of STS-Q7 | The format's vectors; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
 | 5. The service's shell | The binary, its account, its install on Linux, macOS, Windows and FreeBSD, its stop, its runtime directory (§3), its own Tor (the wallet's Tor manager, moved here), its channel listener with three grants, the check of a signed stop (STS-Q16), and its words (STS-Q11) | The launch-recipe gate; an install, a reboot and a failed exit on a host of each platform |
 | 6. Personas in the service | The stake engine, the persona scan, the body store, the gather, the plan, the post, the claims and the release, run from the keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |

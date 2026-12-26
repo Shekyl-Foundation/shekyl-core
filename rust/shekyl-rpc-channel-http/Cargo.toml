@@ -1,0 +1,41 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-rpc-channel-http"
+description = "HTTP over an RPC channel session, for any program that serves the channel: one message at a time on the record stream, the progress records of a running call, and the session's serving loop. No router and no method"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# The session a host is handed: its closing and the listener's stop. That
+# crate does the handshake and the admission and takes no HTTP; this one
+# depends on it, never the reverse.
+shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
+# The record stream HTTP is served over, its message spans and its
+# progress records.
+shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }
+# What a hang-up does to a call (`OnHangUp`), a column of the method table
+# every host's methods are rows of.
+shekyl-rpc-types = { path = "../shekyl-rpc-types" }
+# HTTP/1 over the session. The seam is hyper's service: a host brings its
+# router already turned into one, so no router's crate is named here.
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.20", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+# The second-host test: a client's handshake, a store in a directory of
+# its own, and a service that is no router.
+shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
+tempfile = "3"
+tokio = { version = "1", features = ["full", "test-util"] }
+
+[lints]
+workspace = true

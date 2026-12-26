@@ -88,7 +88,7 @@ pub mod conn_limit;
 pub mod core;
 pub mod handlers;
 pub mod handles;
-pub mod hangup;
+mod hangup;
 #[cfg(test)]
 mod hangup_tests;
 pub mod hash_budget;

@@ -85,7 +85,7 @@ pub async fn handle(
     call: Option<Extension<crate::channel::ChannelCall>>,
     owner: Option<Extension<crate::authority::OwnerLeg>>,
     client: Option<Extension<crate::submit::ClientPlace>>,
-    watch: Option<Extension<crate::hangup::CallWatch>>,
+    watch: Option<Extension<shekyl_rpc_channel_http::call::CallWatch>>,
     body: Bytes,
 ) -> (StatusCode, Json<JsonRpcResponse>) {
     let call = call.map(|Extension(call)| call);
@@ -120,7 +120,7 @@ struct Caller<'a> {
     /// The client key's own place at the pool.
     client: Option<crate::submit::ClientPlace>,
     /// The connection's watch on its running call.
-    watch: Option<&'a crate::hangup::CallWatch>,
+    watch: Option<&'a shekyl_rpc_channel_http::call::CallWatch>,
 }
 
 /// One call, from the body to its answer.

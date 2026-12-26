@@ -46,7 +46,7 @@ use shekyl_rpc_types::method::OnHangUp;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::{sleep_until, Instant, Sleep};
 
-use crate::hangup::CallWatch;
+use crate::call::CallWatch;
 
 /// A request header longer than this is not one message this wrapper can
 /// bound. The bytes pass through, and the message is not a submission.
@@ -199,7 +199,7 @@ impl Progress {
 }
 
 /// The record stream hyper reads, one HTTP message at a time.
-pub(crate) struct OneMessage<T> {
+pub struct OneMessage<T> {
     inner: RecordStream<T>,
     shape: InboundShape,
     /// The call the handler is running.
@@ -226,7 +226,10 @@ pub(crate) struct OneMessage<T> {
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
-    pub(crate) fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
+    /// `inner`, read one HTTP message at a time, for the connection whose
+    /// running call `watch` tells of.
+    #[must_use]
+    pub fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
         Self {
             shape: inner.inbound_shape(),
             inner,

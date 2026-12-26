@@ -3408,7 +3408,7 @@ progress record is sent.
 **Built** (`RT-W16`). The record is `shekyl-noise`'s
 (`ClassedSealer::seal_progress`, `rust/shekyl-noise/src/classed.rs`). The
 node's sender is the one-message wrapper
-(`rust/shekyl-daemon-rpc/src/channel/message.rs`), which reads the running
+(`rust/shekyl-rpc-channel-http/src/message.rs`), which reads the running
 call's limit from the call watch. The client's reading, its limit on
 silence and both constants are the record stream's
 (`RecordStream::expect_progress`, `rust/shekyl-rpc-stream/src/lib.rs`),
