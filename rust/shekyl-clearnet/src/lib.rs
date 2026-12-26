@@ -60,7 +60,6 @@ mod handshake;
 mod inode;
 mod linger;
 mod seam;
-mod sizes;
 mod stamping;
 
 #[cfg(unix)]

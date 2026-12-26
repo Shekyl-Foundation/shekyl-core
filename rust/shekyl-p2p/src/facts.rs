@@ -17,7 +17,7 @@ use shekyl_dialer::Dialer;
 use shekyl_p2p_session::{Board, Command, HoldSink};
 use shekyl_peerlist::{ListName, NetworkAddress, Peerlist};
 use shekyl_timing_engine::MonotonicClock;
-use shekyl_transport_layer::{ConnectorId, Direction, Sockets};
+use shekyl_transport_layer::{ConnectorId, Direction, SocketId, Sockets};
 
 /// Bytes and times the link gate has observed on one socket.
 ///
@@ -77,7 +77,7 @@ fn count_width(count: usize) -> u64 {
 }
 
 /// Traffic the link gate holds for `id`.
-pub(crate) fn socket_traffic(id: u64) -> SocketTraffic {
+pub(crate) fn socket_traffic(id: SocketId) -> SocketTraffic {
     let gate = node_gate();
     let (last_send_ms, last_recv_ms) = gate.activity_unix(id);
     let observed = gate.connection(id);

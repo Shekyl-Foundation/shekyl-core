@@ -249,7 +249,7 @@ impl PathSource for OutboundSessions {
                 .filter(|row| {
                     outbound_session(row.established(), row.connector(), row.direction(), want)
                 })
-                .map(|row| gate.activity(row.id().get()).1),
+                .map(|row| gate.activity(row.id()).1),
             mark,
         )
     }

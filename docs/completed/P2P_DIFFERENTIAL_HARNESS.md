@@ -35,6 +35,17 @@ request is the named consumer.
 - no local/remote timer split (`no-timer-split`);
 - no TOS setting (`no-tos`).
 
+UPDATE 2026-12-25 (Rick): no test is owed for the last three; what holds
+each is named here. The first cause winning: the one-cause assertion in
+`rust/shekyl-clearnet/src/flip_tests.rs` and
+`rust/shekyl-transport-layer/src/admission_tests.rs`'s close-once tests. No timer split: one
+gap constant per connector (`CLEARNET_GAP_WITHIN_NANOS` and
+`TOR_GAP_WITHIN_NANOS`, `rust/shekyl-transport-layer/src/spans.rs`). No
+TOS: `tos-flag` is a rejected name in the daemon's input table
+(`rust/shekyl-daemon-config/src/table.rs`), whose reason is that a
+traffic-class marking is a label any on-path observer can classify
+Shekyl traffic by.
+
 ## How two stacks are compared
 
 The goldens were recorded from the epee side, C++ in

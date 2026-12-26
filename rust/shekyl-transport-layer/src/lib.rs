@@ -43,7 +43,7 @@ pub use accept_rate::{
 };
 pub use admission::{
     AcceptRefusals, CloseResult, Direction, ObservedEndpoint, OpenError, OpenSocket, SocketId,
-    Sockets,
+    SocketName, Sockets,
 };
 pub use ban::{
     deadline_after, BanEntry, BanEvent, BanFeed, BanLeft, BanList, BanRings, BanSet, Ipv4Subnet,
