@@ -585,7 +585,8 @@ Each item is run and recorded before the first production commit
      holder's next write waits for room Tor gives back only as its queue
      drains. The Linux holder's run with the same probe and paces, and a
      slow-circuit run on both holders (the reader unthrottled, the
-     requester's link shaped to about 5, 10 and 20 KB/s), follow.
+     requester's link shaped to about 5, 10 and 20 KB/s), are BA-T61's,
+     below.
    - **What stops and restarts the holder's Tor** (the Tor lane, from
      the pinned Tor's source, tor 0.4.9.18, 2026-12-26; line numbers are
      that release's). Onion-service circuits run congestion control
@@ -619,13 +620,39 @@ Each item is run and recorded before the first production commit
      - **The inference, not from the source.** A reader that takes
        every byte at once never fills its Tor's buffer, so on a slow
        circuit only those two stop the holder, and each SENDME restarts
-       it. This is what BA-T61's slow-circuit arms test.
+       it. This is what BA-T61's slow-circuit arms test. They sent no
+       XOFF, as it says; but the holder still went 30 s without room on
+       the slowest links, held on the loopback socket between the holder
+       and its own Tor (BA-T61's run, below).
    - **The Linux holder and the slow circuit (BA-T61).** The same probe
      on a Linux holder, at the same paces. Then, on both holders, the
      reader unthrottled and the requester's link shaped to 5,000,
      10,000 and 20,000 bytes a second, with each requester Tor's XOFF
      and XON recorded. Registered in `BENCHMARK_ALIGNMENT.md` before the
-     run.
+     run. **Run 2026-12-26
+     ([`serve_pace_linux_slow_circuit_20261226.md`](../benchmarks/serve_pace_linux_slow_circuit_20261226.md)):**
+     - **The paced reader.** The Linux holder was whole 12, 12, 10, 5
+       and 0 of 12 from unthrottled down to 5,000 bytes a second, the
+       rest cut by the stall rule but for four at 5,000 that the
+       client's own 600 s bound ended. At 20,000 and 10,000 that is
+       BA-T60's Windows count exactly, and the Windows holder on the same
+       relay was whole 12, 12, 10, 6 and 0. The Linux cuts came 27 to
+       31 s after the requester's Tor sent an XOFF; the Windows cuts
+       followed an XOFF too, less tightly.
+     - **The slow circuit.** The reader took every byte, and no
+       requester Tor sent an XOFF. At 20,000 bytes a second both holders
+       were whole (one Windows fetch ended by the client's bound on a
+       circuit that stopped). At 10,000 the Linux holder was whole 12 of
+       12 and the Windows holder 7, with 3 cut by the stall rule and 2
+       circuits destroyed, the cuts on circuits that delivered least. At
+       5,000, where no fetch can be whole inside the client's 600 s, the
+       stall rule cut 19 of 24 on the two holders, most 54 to 220 s in,
+       and the whole-response bound 3.
+     - **What held the holder there** (one Linux fetch, sampled; not
+       counted). Tor kept reading, but the holder's loopback socket to it
+       was acknowledged in steps of 94,336 bytes, about 20 s apart at
+       5,000 bytes a second, each found at the holder's next probe of a
+       closed window; the cut came 29.7 s after the last step.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
      persona, both totals read through `staking_info`'s `serving_cuts`
      (§3.6). It follows the gate and does not hold it. Alpha.13's
