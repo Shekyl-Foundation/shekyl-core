@@ -6,7 +6,9 @@ posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
-Nothing of (a) is built. Both land before genesis: neither reaches an
+Of (a), the build's first slice is in code: the claim keys and the
+anchor (`rust/shekyl-crypto-pq/src/claim_key.rs`, §12.2); nothing reads
+them yet. Both land before genesis: neither reaches an
 output that already exists (`OKC-F7`).
 
 **Ground:** every code anchor below was read at `dev` `27eca1d13c`.
@@ -272,8 +274,9 @@ the same (`OKC-F5`).
   spend tier: scanning never needs them, and no view-secret holder or
   staking service is handed them.
 - **The anchor.**
-  `a = cSHAKE256("shekyl/claim-anchor-v1", ml_dsa_pk ‖ slh_dsa_pk)`,
-  32 bytes. The address carries `a`.
+  `a = frame("shekyl/claim-anchor-v1", name_id, [ml_dsa_pk, slh_dsa_pk])`,
+  32 bytes, framed under the network's name (§12.2). The address
+  carries `a`.
 - **The record.** The creator reads `a` from the address and writes
 
       record = cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount ‖ r_h)
@@ -301,7 +304,7 @@ record.
 | --- | --- |
 | `shekyl/claim-key-ml-dsa-65-v1` | HKDF info for the ML-DSA claim key's seed, under the master-derive salt the message-signing key uses |
 | `shekyl/claim-key-slh-dsa-v1` | HKDF info for the SLH-DSA claim key's seed, same salt |
-| `shekyl/claim-anchor-v1` | cSHAKE256 customization of the anchor |
+| `shekyl/claim-anchor-v1` | the anchor's frame domain, under the network's name (§12.2) |
 | `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ amount ‖ r_h`, replacing `-v1` |
 
 ### 5.2 Wargame
@@ -769,13 +772,26 @@ Pinned here; registered with the code that uses them (rule 30).
 | --- | --- | --- |
 | `shekyl/claim-key-ml-dsa-65-v1` | HKDF-SHA-512 info for the account's ML-DSA-65 claim key, under the master-derive salt the message-signing key uses | 32 (`ξ`) |
 | `shekyl/claim-key-slh-dsa-v1` | HKDF-SHA-512 info for the account's SLH-DSA claim key, same salt | 72 (`SK.seed ‖ SK.prf ‖ PK.seed`, one expand, as SM-R-4 rules for the message-signing key) |
-| `shekyl/claim-anchor-v1` | cSHAKE256 customization of an anchor over `ml_dsa_pk ‖ slh_dsa_pk` (1,952 + 48 bytes) | 32 |
-| `shekyl/multisig-claim-anchor-v1` | cSHAKE256 customization of a group anchor (§12.3) | 32 |
+| `shekyl/claim-anchor-v1` | the anchor: `frame(this domain, name_id, [ml_dsa_pk, slh_dsa_pk])`, the keys 1,952 and 48 bytes | 32 |
+| `shekyl/multisig-claim-anchor-v1` | a group anchor, framed under the network's name the same way (§12.3) | 32 |
 | `shekyl/pqc-leaf-record-v2` | cSHAKE256 customization of the record over `pk ‖ a ‖ amount ‖ r_h` | 32 |
 | `shekyl/reserve-proof-message-v2` | the reserve proof's signed message, once each output carries its opening (§12.6); replaces `-v1` | — |
 | `shekyl-archival-p-claim-ml-dsa-65-v1`, `shekyl-archival-p-claim-slh-dsa-v1` | slot labels for a persona destination's claim keys (§12.4) | 32, 72 |
 | `shekyl-archival-p-exit-claim-ml-dsa-65-v1`, `shekyl-archival-p-exit-claim-slh-dsa-v1` | slot labels for the exit keys' claim keys (§12.4) | 32, 72 |
 
+- **The anchor is framed under the network's name** (ruled 2026-12-25):
+  the signing envelope's frame, the `name_id` at position 0, binding
+  `name`. A V4 verifier recomputes the anchor with the network's
+  `name_id`, so an anchor from one network cannot stand on another,
+  whatever network its keys were derived for. It binds the name, not
+  the genesis-derived id, so a regenerated genesis moves no anchor.
+- **The ML-DSA-65 claim key is FIPS 204's key generation from `ξ`
+  itself** (`ml_dsa_65::KG::keygen_from_seed`), not the ChaCha20 stream
+  over 32 seed bytes the workspace's other ML-DSA keys come from
+  ([`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md)), so any
+  FIPS 204 implementation rebuilds it from its 32 bytes. NIST's ACVP
+  key-generation cases hold it (`docs/test_vectors/ML_DSA_65_ACVP/`),
+  as they hold the SLH-DSA key generation.
 - **The SLH-DSA parameter set is SLH-DSA-SHA2-192s.** It is the one
   SLH-DSA set the workspace already carries (`fips205`, pinned exactly;
   [`CRYPTOGRAPHIC_INVENTORY.md`](../CRYPTOGRAPHIC_INVENTORY.md)), it
@@ -793,15 +809,18 @@ Pinned here; registered with the code that uses them (rule 30).
 
 ### 12.3 `OKC-D3` — the multisig group anchor, and `OKC-Q3` (RULED 2026-12-25: the member generates its claim keys)
 
-    group_anchor = cSHAKE256("shekyl/multisig-claim-anchor-v1",
-                             B_group ‖ Y_group ‖ m ‖ n ‖ a_1 ‖ … ‖ a_n)
+    group_anchor = frame("shekyl/multisig-claim-anchor-v1", name_id,
+                         [B_group, Y_group, m ‖ n, a_1 ‖ … ‖ a_n])
 
 `a_i` is member `i`'s anchor over its own pair of claim keys, in member
 order. The address payload carries `group_anchor`; the group descriptor
 carries `a_1 … a_n`, which are public, so a claim can open the group
 anchor. A claim reveals `a_1 … a_n` and at least `m` members' claim
 keys, and carries a signature under each of those, of the kind V4
-chooses. `m` and `n` are one byte each, as in the payload.
+chooses. `m` and `n` are one byte each, as in the payload, framed
+together as one two-byte field; the members' anchors are one field of
+`32·n` bytes. Framed under the network's name, as an account's anchor
+is (§12.2).
 
 **The members' anchors are distinct.** The dealer refuses a setup in
 which two members send the same anchor, and a wallet refuses a
