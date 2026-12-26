@@ -210,7 +210,7 @@ impl postcard_schema::Schema for FcmpPrecomputedPath {
 /// selection and out of the balance's `spendable`, because signing would
 /// fail at the leaf (`TxBuilderError::PqcLeafMismatch`). The RPC's
 /// `get_transfers` states describe the chain, not spendability; this one is
-/// `UNSPENDABLE` there.
+/// `unspendable` there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, postcard_schema::Schema)]
 pub enum UnspendableReason {
     /// The published `0x07` entry is not this wallet's derivation of
@@ -248,15 +248,15 @@ impl UnspendableReason {
     #[must_use]
     pub const fn rpc_name(self) -> &'static str {
         match self {
-            Self::PqcLeafMismatch => "PQC_LEAF_MISMATCH",
-            Self::PqcLeafEntryAbsent => "PQC_LEAF_ENTRY_ABSENT",
-            Self::MultisigEntryAbsent => "MULTISIG_ENTRY_ABSENT",
-            Self::MultisigGroupSize => "MULTISIG_GROUP_SIZE",
-            Self::MultisigHashesUndecryptable => "MULTISIG_HASHES_UNDECRYPTABLE",
-            Self::MultisigMemberDecap => "MULTISIG_MEMBER_DECAP",
-            Self::MultisigMemberKeyHash => "MULTISIG_MEMBER_KEY_HASH",
-            Self::MultisigDuplicateKeyHash => "MULTISIG_DUPLICATE_KEY_HASH",
-            Self::MultisigLeafMismatch => "MULTISIG_LEAF_MISMATCH",
+            Self::PqcLeafMismatch => "pqc-leaf-mismatch",
+            Self::PqcLeafEntryAbsent => "pqc-leaf-entry-absent",
+            Self::MultisigEntryAbsent => "multisig-entry-absent",
+            Self::MultisigGroupSize => "multisig-group-size",
+            Self::MultisigHashesUndecryptable => "multisig-hashes-undecryptable",
+            Self::MultisigMemberDecap => "multisig-member-decap",
+            Self::MultisigMemberKeyHash => "multisig-member-key-hash",
+            Self::MultisigDuplicateKeyHash => "multisig-duplicate-key-hash",
+            Self::MultisigLeafMismatch => "multisig-leaf-mismatch",
         }
     }
 }

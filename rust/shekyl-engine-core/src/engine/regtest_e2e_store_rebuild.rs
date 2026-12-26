@@ -5,7 +5,7 @@
 
 //! The remedy `-29016` names, walked through the wallet server: a wallet
 //! whose `.curvetree` file is not a store is refused with the cause
-//! `not_a_store`, and once the file is deleted the wallet opens, rebuilds
+//! `not-a-store`, and once the file is deleted the wallet opens, rebuilds
 //! the store from the chain and spends an output it received before the
 //! deletion (shekyl-dev #59).
 //!
@@ -101,7 +101,7 @@ fn outgoing_state(server: &WalletServer, txid: &str) -> Option<String> {
         .as_array()
         .expect("get_transfers lists rows")
         .iter()
-        .find(|row| row["tx_hash"] == txid && row["direction"] == "OUTGOING")
+        .find(|row| row["tx_hash"] == txid && row["direction"] == "outgoing")
         .map(|row| row["state"].as_str().expect("state").to_owned())
 }
 
@@ -135,7 +135,7 @@ async fn a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_delet
     let paid = send(&daemon, &server, &payee_address, PAID).await;
     daemon.generate_blocks(1).await;
     refresh(&server);
-    assert_eq!(outgoing_state(&server, &paid).as_deref(), Some("CONFIRMED"));
+    assert_eq!(outgoing_state(&server, &paid).as_deref(), Some("confirmed"));
     server.ok("close_wallet", json!({}));
 
     open(&server, PAYEE);
@@ -157,7 +157,7 @@ async fn a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_delet
             message,
             data,
         }) => {
-            assert_eq!(data, Some(json!({"cause": "not_a_store"})), "{message}");
+            assert_eq!(data, Some(json!({"cause": "not-a-store"})), "{message}");
             assert!(message.contains("delete that file"), "{message}");
         }
         other => panic!("the half-made store is not a store: {other:?}"),
@@ -177,7 +177,7 @@ async fn a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_delet
     refresh(&server);
     assert_eq!(
         outgoing_state(&server, &back).as_deref(),
-        Some("CONFIRMED"),
+        Some("confirmed"),
         "the send from the rebuilt store was mined"
     );
 }

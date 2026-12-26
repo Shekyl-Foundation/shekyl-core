@@ -340,7 +340,7 @@ only, never the read path.
   `WatchOrigin`: `Dispatched` when the wallet stopped watching a send
   still in flight, `Abandoned` when the user had already given it up.
   Either origin holds no lock, keeps the tx key and the saved bytes, and
-  is `UNWATCHED` on the wire, whose words tell the user to ask the
+  is `unwatched` on the wire, whose words tell the user to ask the
   recipient before paying again. A later scan that holds a carried input
   again restores the origin. Until that scan the end date is not
   evidence, and the bytes stay, because the return re-enters the
@@ -713,9 +713,9 @@ reopen criteria at ratification. Then:
      is `mark_presumed_dead`. A row the ledger can no longer see is
      `mark_out_of_view`, which stores where the send left
      (`WatchOrigin::Dispatched`, or `Abandoned` when the user had already
-     given it up). The wire of either is `UNWATCHED` (Rick, 2026-12-23):
+     given it up). The wire of either is `unwatched` (Rick, 2026-12-23):
      nothing shows that send failed, and it may have been mined, so it
-     is never reported as `DROPPED`. The saved bytes stay. A return
+     is never reported as `dropped`. The saved bytes stay. A return
      re-enters the watchdog, or restores the abandon. Conservative by
      construction — the out-of-view leg is gated on
      `ledger.height() >= dispatched_at_height`, so a wiped-but-still-

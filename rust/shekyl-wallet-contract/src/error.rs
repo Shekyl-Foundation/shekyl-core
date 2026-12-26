@@ -38,7 +38,7 @@ pub use shekyl_rpc_types::shard_refusal::FetchFailed;
 /// contract keeps the words its callers read until it is renamed in its
 /// own right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum RejectCause {
     /// The bytes do not parse, or break a structural or static rule.
     Malformed,
@@ -51,7 +51,7 @@ pub enum RejectCause {
     /// The reference block is younger than the minimum age.
     ReferenceTooRecent,
     /// The daemon does not know the reference block.
-    ReferenceNotFound,
+    ReferenceUnknown,
     /// A consensus row refused the transaction; the row rides beside it.
     ConsensusRule,
     /// A cause this build does not know: the fail-safe disposition.
@@ -83,7 +83,7 @@ impl RejectCause {
                 "this payment was prepared from a block that is still too new for the node to \
                  accept"
             }
-            Self::ReferenceNotFound => {
+            Self::ReferenceUnknown => {
                 "this payment was prepared from a block the node does not have"
             }
             Self::ConsensusRule => {
@@ -267,8 +267,8 @@ wallet_rpc_error_codes! {
     SubmitRejected = -29106 => "SUBMIT_REJECTED",
     /// Submit: transport-level ambiguity.
     SubmitAmbiguous = -29107 => "SUBMIT_AMBIGUOUS",
-    /// `abandon_tx`: the send's state forbids abandoning (`CONFIRMED`
-    /// is on chain; `FAILED` was never relayed). A state conflict, not
+    /// `abandon_tx`: the send's state forbids abandoning (`confirmed`
+    /// is on chain; `failed` was never relayed). A state conflict, not
     /// a bad request — refresh the view and re-decide.
     AbandonStateForbids = -29108 => "ABANDON_STATE_FORBIDS",
     /// Build / fee quote: the daemon's fee snapshot failed
@@ -1601,7 +1601,7 @@ pub enum WalletRpcError {
          does"
     )]
     ShardViewNotOffered {
-        /// Why: `restricted` or `tor_off`.
+        /// Why: `restricted` or `tor-off`.
         cause: ShardViewNotOfferedCause,
         /// The daemon's message.
         detail: String,
@@ -3067,8 +3067,8 @@ impl CurveTreeStoreCause {
         match self {
             Self::Corrupt => "corrupt",
             Self::Unsupported => "unsupported",
-            Self::OtherChain => "other_chain",
-            Self::NotAStore => "not_a_store",
+            Self::OtherChain => "other-chain",
+            Self::NotAStore => "not-a-store",
         }
     }
 }
@@ -3300,7 +3300,7 @@ fn retryable_to_reject_cause(cause: RetryableRejectCause) -> RejectCause {
     match cause {
         RetryableRejectCause::StaleRoot => RejectCause::StaleRoot,
         RetryableRejectCause::ReferenceTooRecent => RejectCause::ReferenceTooRecent,
-        RetryableRejectCause::ReferenceNotFound => RejectCause::ReferenceNotFound,
+        RetryableRejectCause::ReferenceNotFound => RejectCause::ReferenceUnknown,
         _ => RejectCause::Unrecognized,
     }
 }
@@ -4008,7 +4008,7 @@ mod tests {
         .into();
         assert_eq!(err.code(), WalletRpcErrorCode::AbandonStateForbids);
         assert_eq!(err.code().as_i32(), -29108);
-        assert_eq!(err.data().expect("data")["state"], "CONFIRMED");
+        assert_eq!(err.data().expect("data")["state"], "confirmed");
         assert!(
             matches!(
                 err,
@@ -4028,10 +4028,10 @@ mod tests {
             state: SendState::TerminalRejected,
         }
         .into();
-        assert_eq!(err.data().expect("data")["state"], "FAILED");
+        assert_eq!(err.data().expect("data")["state"], "failed");
         assert_eq!(
             err.message(),
-            "cannot abandon: the send is FAILED",
+            "cannot abandon: the send is failed",
             "Display uses TransferState::as_str"
         );
     }
@@ -4104,7 +4104,7 @@ mod tests {
         assert_eq!(err.code(), WalletRpcErrorCode::SubmitRejected);
         let data = err.data().expect("data");
         assert_eq!(data["verdict"], "rejected");
-        assert_eq!(data["cause"], "fee_too_low");
+        assert_eq!(data["cause"], "fee-too-low");
         assert!(
             data.get("row").is_none(),
             "no row for a cause that has none"
@@ -4116,7 +4116,7 @@ mod tests {
         }
         .into();
         let data = err.data().expect("data");
-        assert_eq!(data["cause"], "consensus_rule");
+        assert_eq!(data["cause"], "consensus-rule");
         assert_eq!(
             data["row"], "CEN-J15",
             "the row rides to the wallet's caller"
@@ -4139,7 +4139,7 @@ mod tests {
             RejectCause::DoubleSpendConflict,
             RejectCause::StaleRoot,
             RejectCause::ReferenceTooRecent,
-            RejectCause::ReferenceNotFound,
+            RejectCause::ReferenceUnknown,
             RejectCause::ConsensusRule,
             RejectCause::Unrecognized,
         ];
@@ -4175,27 +4175,27 @@ mod tests {
             ended(ResendError::RejectedRetryable {
                 cause: RetryableRejectCause::StaleRoot,
             }),
-            (json!("stale_root"), json!(false))
+            (json!("stale-root"), json!(false))
         );
         assert_eq!(
             ended(ResendError::RejectedRetryable {
                 cause: RetryableRejectCause::ReferenceTooRecent,
             }),
-            (json!("reference_too_recent"), json!(false))
+            (json!("reference-too-recent"), json!(false))
         );
         assert_eq!(
             ended(ResendError::RejectedTerminal {
                 kind: TerminalErrorKind::FeeTooLow,
                 released: true,
             }),
-            (json!("fee_too_low"), json!(true))
+            (json!("fee-too-low"), json!(true))
         );
         assert_eq!(
             ended(ResendError::RejectedTerminal {
                 kind: TerminalErrorKind::FeeTooLow,
                 released: false,
             }),
-            (json!("fee_too_low"), json!(false)),
+            (json!("fee-too-low"), json!(false)),
             "a release the save did not confirm does not say the inputs are free"
         );
 
@@ -4702,7 +4702,7 @@ mod tests {
             (
                 StoreOpenFault::NotAStore,
                 WalletRpcErrorCode::CurveTreeStoreUnusable,
-                unusable("not_a_store"),
+                unusable("not-a-store"),
             ),
             (
                 StoreOpenFault::Io,
@@ -5705,7 +5705,7 @@ mod tests {
             WalletRpcError::from_rescan_failure_after_reset(&fault()),
         ] {
             assert_eq!(err.code(), WalletRpcErrorCode::CurveTreeStoreUnusable);
-            assert_eq!(err.data(), Some(json!({ "cause": "other_chain" })));
+            assert_eq!(err.data(), Some(json!({ "cause": "other-chain" })));
             let message = err.message();
             assert!(message.contains("another chain"), "{message}");
             assert!(!message.contains("seed"), "{message}");

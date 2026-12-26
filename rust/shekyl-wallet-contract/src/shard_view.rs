@@ -107,7 +107,7 @@ impl From<ShardView> for ShardViewResult {
 
 /// Why a daemon does not serve shard views (`-29536`'s `data.cause`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum ShardViewNotOfferedCause {
     /// The call is outside the wallet's grant on this daemon (`SV-D6`).
     /// The wallet's own node, on a connection that holds the grant,
@@ -123,7 +123,7 @@ impl ShardViewNotOfferedCause {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Restricted => "restricted",
-            Self::TorOff => "tor_off",
+            Self::TorOff => "tor-off",
         }
     }
 }
@@ -333,7 +333,7 @@ mod tests {
 
         let tor_off = by_method(&ShardRefusal::TorOff);
         assert_eq!(tor_off.code(), WalletRpcErrorCode::ShardViewNotOffered);
-        assert_eq!(tor_off.data().unwrap()["cause"], "tor_off");
+        assert_eq!(tor_off.data().unwrap()["cause"], "tor-off");
 
         let tor_down = by_method(&ShardRefusal::TorDown);
         assert_eq!(tor_down.code().as_i32(), -29_558);

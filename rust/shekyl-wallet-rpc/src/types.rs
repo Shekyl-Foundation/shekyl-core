@@ -201,8 +201,8 @@ pub struct GetVersionResult {
 }
 wire_names!(["version"] struct GetVersionResult { version, api_version });
 
-/// OpenAPI `CapabilityMode` for FULL wallets (Phase 4b create/open).
-pub const CAPABILITY_FULL: &str = "FULL";
+/// OpenAPI `CapabilityMode` for full wallets (Phase 4b create/open).
+pub const CAPABILITY_FULL: &str = "full";
 
 /// Map an Engine [`Capability`] to its OpenAPI `CapabilityMode` string.
 ///
@@ -216,18 +216,12 @@ pub fn capability_mode_str(cap: Capability) -> &'static str {
     }
 }
 
-/// The wallet-rpc wire spelling of a network. Uppercase and frozen:
-/// `MAINNET`, `TESTNET`, `STAGENET`, `REGTEST`
-/// (`docs/api/wallet_rpc.yaml`). The operator grammar is
-/// [`Network::name`], lowercase.
+/// The wallet-rpc wire spelling of a network: [`Network::name`], the
+/// operator grammar's word, the same one every error's `data.network`
+/// carries (`docs/api/wallet_rpc.yaml`).
 #[must_use]
 pub(crate) fn network_wire(network: Network) -> &'static str {
-    match network {
-        Network::Mainnet => "MAINNET",
-        Network::Testnet => "TESTNET",
-        Network::Stagenet => "STAGENET",
-        Network::Regtest => "REGTEST",
-    }
+    network.name()
 }
 
 /// `WalletHandle` returned by lifecycle methods that leave a wallet open.
@@ -235,9 +229,9 @@ pub(crate) fn network_wire(network: Network) -> &'static str {
 pub struct WalletHandle {
     /// Wallet file stem within the served wallet directory.
     pub name: String,
-    /// Capability mode. Always `FULL` — the only capability (rule 23).
+    /// Capability mode. Always `full` — the only capability (rule 23).
     pub capability: String,
-    /// Network (`MAINNET` / `TESTNET` / `STAGENET` / `REGTEST`).
+    /// Network (`mainnet` / `testnet` / `stagenet` / `regtest`).
     pub network: String,
     /// Present when open reconstructed state from `restore_height_hint`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -425,7 +419,7 @@ wire_names!(["wallet"] struct GetHeightResult { wallet_height, daemon_height });
 
 /// Transfer direction (OpenAPI `Transfer.direction`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum TransferDirection {
     /// Received output (ledger / scan-derived row).
     Incoming,
@@ -440,7 +434,7 @@ pub use shekyl_wallet_contract::TransferState;
 
 /// Receive-attribution kind for INCOMING transfer rows (FA-8 / WI-RPC-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum ReceiveAttributionKind {
     /// No cooperative label echo.
     Unattributed,
@@ -462,13 +456,13 @@ pub enum ReceiveAttributionKind {
 pub struct ReceiveAttributionView {
     /// Attribution kind.
     pub kind: ReceiveAttributionKind,
-    /// Decimal payment-request id when `MATCHED` / `MANUAL_MATCH`.
+    /// Decimal payment-request id when `matched` / `manual-match`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// 64-char lowercase hex of the echoed label hash when `LABEL_UNKNOWN`.
+    /// 64-char lowercase hex of the echoed label hash when `label-unknown`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub echoed_label_hash: Option<String>,
-    /// Dispute reason string when `DISPUTED` (`WrongLabel` / `WrongAmount` /
+    /// Dispute reason string when `disputed` (`WrongLabel` / `WrongAmount` /
     /// `Other(...)`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispute_reason: Option<String>,
@@ -479,7 +473,7 @@ wire_names!(["tx"] struct ReceiveAttributionView {
 
 /// Optional `get_transfers` filter on receive attribution (WI-RPC-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum ReceiveAttributionFilter {
     /// `ReceiveAttribution::Unattributed` only.
     Unattributed,
@@ -521,8 +515,8 @@ pub struct TransferView {
     /// Inclusion height — the height the transaction was mined at.
     ///
     /// Absent exactly when the wallet has not seen the transaction on
-    /// chain: an OUTGOING row in `PENDING`, `FAILED`, `DROPPED`,
-    /// `ABANDONED` or `UNWATCHED`. The wallet knows the height it
+    /// chain: an outgoing row in `pending`, `failed`, `dropped`,
+    /// `abandoned` or `unwatched`. The wallet knows the height it
     /// dispatched at, but that is not an inclusion height and emitting it
     /// here would render a plausible block number beside a send the wallet
     /// never saw mined (rule 82). INCOMING rows are always mined, so the
@@ -534,14 +528,14 @@ pub struct TransferView {
     /// Height at which the output was spent, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spent_height: Option<i64>,
-    /// Why the output is `UNSPENDABLE` (present exactly when `state` is
-    /// `UNSPENDABLE`). Solo: `PQC_LEAF_MISMATCH` — the published leaf entry
-    /// is not this wallet's derivation; `PQC_LEAF_ENTRY_ABSENT` — the
+    /// Why the output is `unspendable` (present exactly when `state` is
+    /// `unspendable`). Solo: `pqc-leaf-mismatch` — the published leaf entry
+    /// is not this wallet's derivation; `pqc-leaf-entry-absent` — the
     /// transaction carries no leaf entry for the output. Multisig:
-    /// `MULTISIG_ENTRY_ABSENT`, `MULTISIG_GROUP_SIZE`,
-    /// `MULTISIG_HASHES_UNDECRYPTABLE`, `MULTISIG_MEMBER_DECAP`,
-    /// `MULTISIG_MEMBER_KEY_HASH`, `MULTISIG_DUPLICATE_KEY_HASH`,
-    /// `MULTISIG_LEAF_MISMATCH` — the check of that name failed, and the
+    /// `multisig-entry-absent`, `multisig-group-size`,
+    /// `multisig-hashes-undecryptable`, `multisig-member-decap`,
+    /// `multisig-member-key-hash`, `multisig-duplicate-key-hash`,
+    /// `multisig-leaf-mismatch` — the check of that name failed, and the
     /// output can never be spent from this wallet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unspendable_reason: Option<String>,
@@ -550,7 +544,7 @@ pub struct TransferView {
     /// Present on INCOMING rows only. Receive attribution answers "which
     /// payment request did this arrive against", which has no meaning for
     /// a row the wallet sent, so an OUTGOING row omits the field rather
-    /// than carrying an invented `UNATTRIBUTED`.
+    /// than carrying an invented `unattributed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attribution: Option<ReceiveAttributionView>,
     /// User-authored note for this transaction (SJ-DQ-7), set via
@@ -573,9 +567,9 @@ wire_names!(["tx"] struct TransferView {
 pub struct GetWalletInfoResult {
     /// Wallet file stem within the served wallet directory.
     pub name: String,
-    /// Capability mode. Always `FULL` — the only capability (rule 23).
+    /// Capability mode. Always `full` — the only capability (rule 23).
     pub capability: String,
-    /// Network (`MAINNET` / `TESTNET` / `STAGENET` / `REGTEST`).
+    /// Network (`mainnet` / `testnet` / `stagenet` / `regtest`).
     pub network: String,
     /// Primary address.
     pub address: String,
@@ -1243,7 +1237,7 @@ pub struct DiscardPendingTxResult {}
 wire_names!(["tx"] struct DiscardPendingTxResult {});
 
 /// `abandon_tx` result (PR-SJ-3): the row's resulting state — always
-/// `ABANDONED` on success (fresh abandon and idempotent re-abandon
+/// `abandoned` on success (fresh abandon and idempotent re-abandon
 /// answer identically, SJ-DQ-8).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AbandonTxResult {
@@ -1284,7 +1278,7 @@ wire_names!(["tx"] struct GetTxNoteResult { tx_hash, note });
 
 /// Payment-request lifecycle state (WI-RPC-1 receiving).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum PaymentRequestStateView {
     /// Awaiting a matching incoming payment.
     Pending,
@@ -1723,7 +1717,7 @@ pub struct GetTxProofResult {
     /// OUTBOUND strings carry the tx key in signed plaintext (contract
     /// DISCLOSURE SEMANTICS); share only with the intended verifier.
     pub proof: String,
-    /// `OUTBOUND` / `INBOUND`, selected by decoded-address ownership.
+    /// `outbound` / `inbound`, selected by decoded-address ownership.
     pub direction: String,
 }
 wire_names!(["tx"] struct GetTxProofResult { proof, direction });
@@ -1746,7 +1740,7 @@ wire_names!(["tx output"] struct TxProofOutputView { output_index, amount });
 pub struct CheckTxProofResult {
     /// Whether the proof verifies.
     pub valid: bool,
-    /// `OUTBOUND` / `INBOUND`, read from the proof payload (never guessed).
+    /// `outbound` / `inbound`, read from the proof payload (never guessed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<String>,
     /// Sum of the verified outputs' decrypted amounts.

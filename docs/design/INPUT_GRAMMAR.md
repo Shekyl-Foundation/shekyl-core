@@ -914,18 +914,18 @@ The wallet RPC and the console publish the names they carry, as `shekyl-rpc-type
 
 ### 16.12 The send the wallet stopped watching
 
-A send none of whose spent coins the wallet's ledger holds (a rescan began above their blocks, or a reorg removed them) can no longer be seen to confirm, and nothing shows it failed (Rick, 2026-12-23). It has its own value, so no client words it as a payment that was not made. The journal stores where the send left (`Dispatched`, or `Abandoned` when the user had given it up). While the coins stay out of view the wire is `UNWATCHED` either way, so the list and a resend agree. A later scan that holds a carried input again, unspent by another send, returns the row to in flight or to `ABANDONED`. Wallet RPC 0.56.0, under the same rules as §16.1:
+A send none of whose spent coins the wallet's ledger holds (a rescan began above their blocks, or a reorg removed them) can no longer be seen to confirm, and nothing shows it failed (Rick, 2026-12-23). It has its own value, so no client words it as a payment that was not made. The journal stores where the send left (`Dispatched`, or `Abandoned` when the user had given it up). While the coins stay out of view the wire is `unwatched` either way, so the list and a resend agree. A later scan that holds a carried input again, unspent by another send, returns the row to in flight or to `abandoned`. Wallet RPC 0.56.0, under the same rules as §16.1:
 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
-| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `UNWATCHED` | an OUTGOING send only, including one the user abandoned whose coins then left view. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again. Coins visible again, and unspent by another send, return the row to `PENDING` or `ABANDONED` |
-| `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal for every `UNWATCHED` send. An abandoned send whose coins have left view is this value until they return |
+| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `unwatched` | an outgoing send only, including one the user abandoned whose coins then left view. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again. Coins visible again, and unspent by another send, return the row to `pending` or `abandoned` |
+| `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal for every `unwatched` send. An abandoned send whose coins have left view is this value until they return |
 
-**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `UNWATCHED`, in the form of the field's other values, which keep their names until the wallet's rename (§16.11); the keyword then is `unwatched`.
+**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `unwatched`, lower-case as every keyword on the wire is since wallet RPC 0.61.0 (§16.14).
 
 - **One meaning (IG-2).** `untracked` is taken: a transaction the node holds with no record of publishing it (§19, `publication`). This state is about the wallet's scan, not the relay.
 - **No negation (IG-4).** `un-` forms a keyword of its own, as `unheld`, `unfinal` and `unspent` do. `not`, `no` and `non` are refused.
-- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it. An abandoned send whose coins then leave view is `UNWATCHED` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
+- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `dropped` and `failed` say the send ended, and `abandoned` that the user ended it. An abandoned send whose coins then leave view is `unwatched` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
 
 ### 16.13 The wallet file that cannot be made private
 
@@ -941,6 +941,24 @@ Every open and create makes each of a wallet's files mode `0600` (decision log, 
 - **The same key for the same fault (IG-5).** The daemon refuses a data directory that is a symbolic link, not a directory, or another account's as `config.data-dir.unusable`, and one other accounts can enter as `config.data-dir.exposed` (§5). This refusal is the first class. The second never refuses here: a wallet file other accounts can read is tightened. `-29016 CURVE_TREE_STORE_UNUSABLE` and the persona Tor's `unusable` cause (§23) use the word the same way: the thing is there and this program cannot use it as it is.
 - **`exposed` is not the name.** It would say other accounts can read the file, which is the case that is repaired without a word, and it is false for a link to a private file.
 - **`data.file`'s values are the files' own suffixes**, which a person sees in the folder, so no second vocabulary names them. `wallet` is the wallet file, whose default extension it is.
+
+### 16.14 The wallet RPC's keywords are lower-case
+
+Every keyword the wallet RPC sends or reads is lower-case and hyphenated, as its verdicts became at 0.57.0 and as the node's are (IG-Q86; Rick, 2026-12-26). The refusal causes are hyphenated, and the one IG-4 refused takes the node's name. No old spelling is read or sent. Wallet RPC 0.61.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | values: `pending`, `confirmed`, `spent`, `unspendable`, `failed`, `dropped`, `abandoned`, `unwatched` | were upper-case |
+| the same | `direction`, and `get_transfers`' `direction` filter | values: `incoming`, `outgoing` | were upper-case |
+| the same | `unspendable_reason` | values: `pqc-leaf-mismatch`, `pqc-leaf-entry-absent`, `multisig-entry-absent`, `multisig-group-size`, `multisig-hashes-undecryptable`, `multisig-member-decap`, `multisig-member-key-hash`, `multisig-duplicate-key-hash`, `multisig-leaf-mismatch` | were upper-case with underscores |
+| the same | `attribution.kind`, and `get_transfers`' `attribution` filter | values: `unattributed`, `matched`, `label-unknown`, `manual-match`, `disputed` | were upper-case with underscores |
+| `abandon_tx` | `state` | value: `abandoned` | was `ABANDONED`; `-29108`'s `data.state` and message name the state the same way |
+| `list_payment_requests` | each request's `state`; the `filter` parameter | values: `pending`, `matched`, `expired`, `cancelled`; the filter `all`, `pending`, `matched` | were upper-case |
+| `open_wallet`, `create_wallet`, `restore_wallet`, `get_wallet_info` | `capability`, `network` | values: `full`; `mainnet`, `testnet`, `stagenet`, `regtest` | were upper-case. The network is now the word every error's `data.network` carries |
+| `get_tx_proof`, `check_tx_proof` | `direction` | values: `outbound`, `inbound` | were upper-case |
+| `submit_pending_tx`, `tx_resend` | `-29106`'s and `-29114`'s `data.cause` | values: `fee-too-low`, `double-spend-conflict`, `stale-root`, `reference-too-recent`, `reference-unknown`, `consensus-rule`; `malformed`, `unrecognized` unchanged | were snake_case. `reference-unknown` was `reference_not_found` (IG-Q86 refuses `not`), as the node's `tx_submit` names it |
+| `get_shard_view` | `-29536`'s `data.cause` | value: `tor-off` | was `tor_off` |
+| `open_wallet`, `refresh`, `rescan_blockchain` | `-29016`'s `data.cause` | values: `other-chain`, `not-a-store` | were snake_case |
 
 ## 17. The method census
 

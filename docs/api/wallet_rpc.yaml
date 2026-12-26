@@ -1031,7 +1031,29 @@ info:
   # ended because the response was not finished within 600 seconds. A
   # connection is in one of them only. null means no host is up; zero is a
   # reading. get_wallet_info.staking does not carry it. api_version stays 1.
-  version: 0.60.0
+  #
+  # 0.61.0 (follows 0.60.0): every other keyword the wallet sends or reads
+  # is lower-case and hyphenated, as 0.57.0 made the verdicts (INPUT_GRAMMAR.md
+  # IG-Q86; Rick, 2026-12-26). A transfer's state (pending, confirmed,
+  # spent, unspendable, failed, dropped, abandoned, unwatched), direction
+  # (incoming, outgoing) and unspendable_reason (pqc-leaf-mismatch and the
+  # rest); receive attribution (unattributed, matched, label-unknown,
+  # manual-match, disputed); a payment request's state (pending, matched,
+  # expired, cancelled) and list_payment_requests' filter (all, pending,
+  # matched); the wallet's capability (full) and network (mainnet, testnet,
+  # stagenet, regtest, the words every error's data.network already
+  # carries); and a tx proof's direction (outbound, inbound). They were
+  # upper-case with underscores. The refusal causes are hyphenated:
+  # -29106's and -29114's cause (fee-too-low, double-spend-conflict,
+  # stale-root, reference-too-recent, consensus-rule, and reference-unknown,
+  # which was reference_not_found and now reads as the node's tx_submit
+  # names it), -29536's tor-off and -29016's other-chain and not-a-store.
+  # The -29108 message names the state in its new spelling. No old
+  # spelling is accepted or sent. A client that matches these strings
+  # changes with this version; the fields and their meanings are
+  # unchanged. The notes above spell each keyword as it was at their
+  # version. api_version stays 1.
+  version: 0.61.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1334,7 +1356,7 @@ components:
         - -29002   # WALLET_FILE_EXISTS
         - -29003   # WALLET_FILE_NOT_FOUND
         - -29004   # INVALID_PASSWORD
-        # -29005 CAPABILITY_FORBIDS is RETIRED (never reuse): FULL is the
+        # -29005 CAPABILITY_FORBIDS is RETIRED (never reuse): full is the
         # only capability (rule 23; decision log 2026-09-07), so no
         # operation can be refused on capability grounds. The number stays
         # out of the enum — emitting it is a conformance failure — and
@@ -1525,7 +1547,7 @@ components:
           -29002 WALLET_FILE_EXISTS       create: refusing to overwrite
           -29003 WALLET_FILE_NOT_FOUND    open: no such wallet file
           -29004 INVALID_PASSWORD         open/change_password: MAC failure
-          -29005 (RETIRED — never reuse)  was CAPABILITY_FORBIDS. FULL is
+          -29005 (RETIRED — never reuse)  was CAPABILITY_FORBIDS. full is
                                           the only capability, so the
                                           refusal is unreachable; the
                                           number is retired, not freed
@@ -1602,8 +1624,8 @@ components:
                                           number: a wallet stopped while it
                                           was being created can leave one)
                                           (data: {"cause": "corrupt" |
-                                          "unsupported" | "other_chain" |
-                                          "not_a_store"}).
+                                          "unsupported" | "other-chain" |
+                                          "not-a-store"}).
                                           It holds no keys and no balance:
                                           delete it and open again — the wallet
                                           rebuilds it from the chain, and
@@ -1713,8 +1735,8 @@ components:
                                           later submit or discard of it is
                                           -29103). Never rebuild it
           -29108 ABANDON_STATE_FORBIDS    abandon_tx: the send's state
-                                          forbids abandoning (CONFIRMED is
-                                          on chain; FAILED never relayed).
+                                          forbids abandoning (confirmed is
+                                          on chain; failed never relayed).
                                           data: {"state": "..."} in
                                           get_transfers vocabulary. There
                                           is no force override (P3-4)
@@ -2402,7 +2424,7 @@ components:
                                           their holders. data.cause is
                                           "restricted" (the call is outside
                                           the wallet's grant there — point it
-                                          at its own node) or "tor_off" (the
+                                          at its own node) or "tor-off" (the
                                           daemon runs with Tor
                                           off and has no client to fetch a
                                           shard through). Not transient
@@ -2580,11 +2602,11 @@ components:
 
     CapabilityMode:
       type: string
-      enum: [FULL]
+      enum: [full]
       description: >
         Typed projection of the wallet envelope capability
         (`shekyl_engine_file::Capability`). Carried explicitly on every
-        wallet-handle response; never inferred by the client. FULL is the
+        wallet-handle response; never inferred by the client. full is the
         only capability: ViewOnly is REJECTED and hardware-offload is
         DEFERRED with zero code (rule 23; decision log 2026-09-07). The
         envelope capability byte is still validated at open — any byte
@@ -2643,7 +2665,7 @@ components:
           $ref: "#/components/schemas/CapabilityMode"
         network:
           type: string
-          enum: [MAINNET, TESTNET, STAGENET, REGTEST]
+          enum: [mainnet, testnet, stagenet, regtest]
         restore_height_hint:
           type: integer
           format: int64
@@ -3151,7 +3173,7 @@ components:
           $ref: "#/components/schemas/AtomicUnits"
           description: >
             Money in received-but-unspendable outputs (`get_transfers`
-            state UNSPENDABLE; `FCMP_SPEND_LINKABILITY.md` §6.2, `PL-D3`):
+            state unspendable; `FCMP_SPEND_LINKABILITY.md` §6.2, `PL-D3`):
             on chain and retained, never spendable by this wallet. Beside
             the balance. Always present; `"0"` is a true zero.
         staked:
@@ -3206,7 +3228,7 @@ components:
             payee's `shekyl:` link (`parse_uri`). Echoed in the output's
             encrypted label (`SUBADDRESS_UNDER_PQC.md` §5.7.11) so the
             payee's wallet attributes the receive (`get_transfers`
-            attribution `MATCHED`); omitted, the output carries the
+            attribution `matched`); omitted, the output carries the
             sentinel. A value that is zero or above u48 is refused at
             build, never downgraded to the sentinel. Not a payment_id: it
             rides inside the uniform `enc_label` slot every output carries,
@@ -3322,16 +3344,16 @@ components:
       required: [tx_hash]
       description: >
         `abandon_tx` (WALLET_SEND_RECORD.md P3-4 / SJ-DQ-8): give up on a
-        dispatched send. The send record moves to ABANDONED and its
+        dispatched send. The send record moves to abandoned and its
         retention reference migrates off the live pending set; the
-        retained per-tx secret is kept, so `get_tx_proof` OUTBOUND still
+        retained per-tx secret is kept, so `get_tx_proof` outbound still
         works for the abandoned txid. Input locks are NOT released by
         intent: an abandoned-but-still-landable send keeps its spent-input
         locks until the watchdog's confirmed-absent evidence releases them
         (the self-link defence), and a late confirmation flips the row to
-        CONFIRMED loudly. Idempotent: re-abandoning an ABANDONED row
+        confirmed loudly. Idempotent: re-abandoning an abandoned row
         succeeds with the same result. Refusals: unknown txid -29400;
-        CONFIRMED / FAILED rows -29108 (no force override — deleting a row
+        confirmed / failed rows -29108 (no force override — deleting a row
         from view is the deletion surface's job, not abandon's).
       properties:
         tx_hash:
@@ -3343,8 +3365,8 @@ components:
       properties:
         state:
           type: string
-          enum: [ABANDONED]
-          description: The row's resulting state (always ABANDONED).
+          enum: [abandoned]
+          description: The row's resulting state (always abandoned).
 
     TxAlarmParams:
       type: object
@@ -3750,10 +3772,10 @@ components:
         reorg depth past it, whatever any daemon says. A resend of that
         id is -29121. The message says the funds are free when those
         outputs are still unspent, and that they are not available when
-        the ledger shows them spent or gone. A resend of an UNWATCHED
+        the ledger shows them spent or gone. A resend of an unwatched
         send is -29121 too, and the message says to ask the recipient
         before paying again. That covers a send the user abandoned whose
-        coins have since left view: the wire stays UNWATCHED until a
+        coins have since left view: the wire stays unwatched until a
         later scan holds those coins again, and then the abandon is what
         the list shows. No verdict
         is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
@@ -3769,7 +3791,7 @@ components:
         user-authored note on a transaction. The note is keyed by the bare
         txid, so it annotates the transaction rather than one output — it
         surfaces on every `get_transfers` / `get_transfer_by_id` row for
-        that txid, both the INCOMING change row and the OUTGOING row of a
+        that txid, both the incoming change row and the outgoing row of a
         self-send. Purely local wallet UX state: never on the wire, never in
         a proof. A non-empty note is accepted only for a **transaction this
         wallet is a party to** — received, spent, pending, or seen in the
@@ -3839,9 +3861,9 @@ components:
     # ── History ──────────────────────────────────────────────────────
     ReceiveAttributionKind:
       type: string
-      enum: [UNATTRIBUTED, MATCHED, LABEL_UNKNOWN, MANUAL_MATCH, DISPUTED]
+      enum: [unattributed, matched, label-unknown, manual-match, disputed]
       description: >
-        FA-8 receive-attribution kind on an INCOMING transfer row. Cleartext
+        FA-8 receive-attribution kind on an incoming transfer row. Cleartext
         request labels never appear here — they stay on `list_payment_requests`.
 
     ReceiveAttribution:
@@ -3852,29 +3874,29 @@ components:
           $ref: "#/components/schemas/ReceiveAttributionKind"
         request_id:
           type: string
-          description: Decimal payment-request id when MATCHED / MANUAL_MATCH.
+          description: Decimal payment-request id when matched / manual-match.
         echoed_label_hash:
           type: string
-          description: 64-char lowercase hex of the echoed label hash (LABEL_UNKNOWN).
+          description: 64-char lowercase hex of the echoed label hash (label-unknown).
         dispute_reason:
           type: string
-          description: WrongLabel / WrongAmount / Other(...) when DISPUTED.
+          description: WrongLabel / WrongAmount / Other(...) when disputed.
 
     Transfer:
       type: object
       required: [id, direction, tx_hash, amount, fee, state]
       description: >
-        Client-facing transfer history row. INCOMING projects
+        Client-facing transfer history row. incoming projects
         `shekyl_engine_state::TransferDetails` (scan ledger outputs);
-        OUTGOING projects `SendJournalBlock` rows (SJ-DQ-7 / PR-SJ-2).
+        outgoing projects `SendJournalBlock` rows (SJ-DQ-7 / PR-SJ-2).
         Internal fields (key material, key offsets, commitments) never cross
         this boundary — the RPC exposes accounting facts only.
 
 
         One transaction can produce several rows: each receive-side
         output the wallet owns (including the change output of the
-        wallet's own send) projects an INCOMING row, and the send's
-        journal record projects an OUTGOING row. `tx_hash` is therefore
+        wallet's own send) projects an incoming row, and the send's
+        journal record projects an outgoing row. `tx_hash` is therefore
         **not** unique across the result set — `id` is the unique key.
         A client that groups or totals history by transaction must
         expect both directions under one hash and must not sum `amount`
@@ -3883,12 +3905,12 @@ components:
         id:
           type: string
           description: >
-            Stable per-wallet transfer identifier. INCOMING:
-            `{tx_hash_hex}:{internal_output_index}`. OUTGOING: bare
+            Stable per-wallet transfer identifier. incoming:
+            `{tx_hash_hex}:{internal_output_index}`. outgoing: bare
             `{tx_hash_hex}` (journal is txid-keyed; no output index).
         direction:
           type: string
-          enum: [INCOMING, OUTGOING]
+          enum: [incoming, outgoing]
         tx_hash:
           $ref: "#/components/schemas/Hex32"
         amount:
@@ -3901,22 +3923,22 @@ components:
           description: >
             Inclusion height — the height the transaction was mined at.
             **Absent** exactly when the wallet has not seen the
-            transaction on chain: an OUTGOING row in `PENDING`, `FAILED`,
-            `DROPPED`, `ABANDONED` or `UNWATCHED`. The wallet
+            transaction on chain: an outgoing row in `pending`, `failed`,
+            `dropped`, `abandoned` or `unwatched`. The wallet
             knows the height it dispatched at, but that is a local sync
             counter, not an inclusion height; emitting it here would put
             a plausible block number beside a send the wallet never saw
             mined.
-            INCOMING rows are scanner-observed and always carry it.
+            incoming rows are scanner-observed and always carry it.
         state:
           type: string
-          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED, UNWATCHED]
+          enum: [pending, confirmed, spent, unspendable, failed, dropped, abandoned, unwatched]
           description: >
-            PENDING = unsettled (receive awaiting confirmation, or send
-            still in flight). CONFIRMED = on-chain. SPENT = receive
-            output consumed. FAILED = OUTGOING only: the daemon refused
-            dispatch (`TerminalRejected`); never mined. DROPPED =
-            OUTGOING only: the wallet ended the send without it reaching
+            pending = unsettled (receive awaiting confirmation, or send
+            still in flight). confirmed = on-chain. spent = receive
+            output consumed. failed = outgoing only: the daemon refused
+            dispatch (`TerminalRejected`); never mined. dropped =
+            outgoing only: the wallet ended the send without it reaching
             the chain (`PresumedDead`): a daemon refused its bytes for
             good when they were offered again, another send spent one of
             its inputs, or its end date (its reference height plus the
@@ -3925,13 +3947,13 @@ components:
             stays spent. The recipient was not paid by it, and a payment
             still meant must be sent again. A node keeps no record of a
             send it dropped, so this row is where the user learns it. A
-            late confirmation still flips such a row to CONFIRMED.
-            ABANDONED = OUTGOING only: the user
-            gave up on the send (`abandon_tx`); unlike DROPPED the
+            late confirmation still flips such a row to confirmed.
+            abandoned = outgoing only: the user
+            gave up on the send (`abandon_tx`); unlike dropped the
             release claim is intent, not evidence, so the input locks
             may still be held until the watchdog resolves — and a late
-            confirmation still flips such a row to CONFIRMED. UNWATCHED =
-            OUTGOING only: the wallet stopped watching the send and holds
+            confirmation still flips such a row to confirmed. unwatched =
+            outgoing only: the wallet stopped watching the send and holds
             no evidence whether it was mined (`OutOfView`, carrying the
             state the row returns to). The wallet's ledger holds none of
             the coins the send spent (a rescan began above their blocks,
@@ -3943,13 +3965,13 @@ components:
             send it again, and says to ask the recipient first. No input
             lock is held for it, and its saved bytes stay until the
             wallet can judge the send. A confirmation the scan later sees
-            flips such a row to CONFIRMED. A later scan that holds a
+            flips such a row to confirmed. A later scan that holds a
             carried input again, unspent by any other send, returns the
-            row to PENDING or to ABANDONED, whichever it left. A carried
+            row to pending or to abandoned, whichever it left. A carried
             input spent by another send returns a row that left from in
-            flight to DROPPED, and a row that left from an abandon back
-            to ABANDONED with nothing held. UNSPENDABLE =
-            INCOMING only: received but unspendable — the sender's
+            flight to dropped, and a row that left from an abandon back
+            to abandoned with nothing held. unspendable =
+            incoming only: received but unspendable — the sender's
             transaction (`tx_hash`) published a `tx_extra` `0x07` leaf entry
             that does not open to this wallet's derivation for the output
             (`FCMP_SPEND_LINKABILITY.md` §6.2, `PL-D3`), so no spend of it
@@ -3960,11 +3982,11 @@ components:
 
 
             Each value is a distinct situation and none collapses into
-            another: a DROPPED send reported as PENDING would say the
+            another: a dropped send reported as pending would say the
             wallet is still waiting while the same wallet reports those
-            funds available; an ABANDONED send reported as DROPPED would
-            claim evidence the wallet never observed; an UNWATCHED send
-            reported as DROPPED would say a payment was not made that may
+            funds available; an abandoned send reported as dropped would
+            claim evidence the wallet never observed; an unwatched send
+            reported as dropped would say a payment was not made that may
             have been.
         spent_height:
           type: integer
@@ -3972,19 +3994,19 @@ components:
         unspendable_reason:
           type: string
           enum:
-            - PQC_LEAF_MISMATCH
-            - PQC_LEAF_ENTRY_ABSENT
-            - MULTISIG_ENTRY_ABSENT
-            - MULTISIG_GROUP_SIZE
-            - MULTISIG_HASHES_UNDECRYPTABLE
-            - MULTISIG_MEMBER_DECAP
-            - MULTISIG_MEMBER_KEY_HASH
-            - MULTISIG_DUPLICATE_KEY_HASH
-            - MULTISIG_LEAF_MISMATCH
+            - pqc-leaf-mismatch
+            - pqc-leaf-entry-absent
+            - multisig-entry-absent
+            - multisig-group-size
+            - multisig-hashes-undecryptable
+            - multisig-member-decap
+            - multisig-member-key-hash
+            - multisig-duplicate-key-hash
+            - multisig-leaf-mismatch
           description: >
-            Present exactly when `state` is UNSPENDABLE. PQC_LEAF_MISMATCH:
+            Present exactly when `state` is unspendable. pqc-leaf-mismatch:
             the published `0x07` entry (`CM ‖ record`) is not this wallet's
-            derivation for the output. PQC_LEAF_ENTRY_ABSENT: the
+            derivation for the output. pqc-leaf-entry-absent: the
             transaction carries no `0x07` entry for the output (a shape
             consensus refuses; reachable only from a non-consensus block
             source). The MULTISIG_* values are the same fact for a group
@@ -3997,10 +4019,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/ReceiveAttribution"
           description: >
-            Present on INCOMING rows only. Receive attribution answers
+            Present on incoming rows only. Receive attribution answers
             which payment request a receive arrived against, which has no
-            meaning for a row the wallet sent, so an OUTGOING row omits
-            the field rather than carrying an invented `UNATTRIBUTED`.
+            meaning for a row the wallet sent, so an outgoing row omits
+            the field rather than carrying an invented `unattributed`.
         note:
           type: string
           description: >
@@ -4015,10 +4037,10 @@ components:
       properties:
         direction:
           type: string
-          enum: [INCOMING, OUTGOING]
+          enum: [incoming, outgoing]
         state:
           type: string
-          enum: [PENDING, CONFIRMED, SPENT, UNSPENDABLE, FAILED, DROPPED, ABANDONED, UNWATCHED]
+          enum: [pending, confirmed, spent, unspendable, failed, dropped, abandoned, unwatched]
         since_height:
           type: integer
           format: int64
@@ -4028,16 +4050,16 @@ components:
             are rejected with `-32602 InvalidParams`.
         attribution:
           type: string
-          enum: [UNATTRIBUTED, MATCHED, LABEL_UNKNOWN, MANUAL_MATCH, DISPUTED]
+          enum: [unattributed, matched, label-unknown, manual-match, disputed]
           description: >
             Filter by FA-8 receive attribution. CLI `history incoming
-            --unattributed` sends `direction: INCOMING` +
-            `attribution: UNATTRIBUTED`.
+            --unattributed` sends `direction: incoming` +
+            `attribution: unattributed`.
 
 
             Bounds *inclusion* height only: a row with no `block_height`
-            (an OUTGOING send in `PENDING`, `FAILED`, `DROPPED`,
-            `ABANDONED` or `UNWATCHED`) has
+            (an outgoing send in `pending`, `failed`, `dropped`,
+            `abandoned` or `unwatched`) has
             nothing to compare against and is **always** returned. This
             is what makes the filter usable as a polling watermark —
             a never-mined row could never rise above a rising bound, so
@@ -4049,7 +4071,7 @@ components:
       type: object
       required: [transfers]
       description: >
-        Ordered: ascending `block_height`, then INCOMING before OUTGOING
+        Ordered: ascending `block_height`, then incoming before outgoing
         within a height, then transaction hash, then output index. Rows
         with no `block_height` (never mined) sort after every mined row.
         The order is total and stable across calls; it is computed from
@@ -4119,7 +4141,7 @@ components:
           $ref: "#/components/schemas/CapabilityMode"
         network:
           type: string
-          enum: [MAINNET, TESTNET, STAGENET, REGTEST]
+          enum: [mainnet, testnet, stagenet, regtest]
         address:
           type: string
         wallet_height:
@@ -4287,7 +4309,7 @@ components:
 
     PaymentRequestState:
       type: string
-      enum: [PENDING, MATCHED, EXPIRED, CANCELLED]
+      enum: [pending, matched, expired, cancelled]
 
     PaymentRequest:
       type: object
@@ -4319,11 +4341,11 @@ components:
           $ref: "#/components/schemas/PaymentRequestState"
         matched_tx_hash:
           $ref: "#/components/schemas/Hex32"
-          description: Present iff state is MATCHED.
+          description: Present iff state is matched.
         matched_output_index:
           type: integer
           format: int64
-          description: Present iff state is MATCHED.
+          description: Present iff state is matched.
 
     CreatePaymentRequestParams:
       type: object
@@ -4367,9 +4389,9 @@ components:
       properties:
         filter:
           type: string
-          enum: [ALL, PENDING, MATCHED]
-          default: ALL
-          description: Unknown filter values are rejected (-32602), never ALL.
+          enum: [all, pending, matched]
+          default: all
+          description: Unknown filter values are rejected (-32602), never all.
 
     ListPaymentRequestsResult:
       type: object
@@ -5098,7 +5120,7 @@ components:
 
     # ── Proofs — WI-RPC-3 (Phase 2c) ─────────────────────────────────
     # DLEQ-based payment and reserve proofs over rust/shekyl-proofs. Two
-    # method pairs; the generate half needs an open FULL wallet, the check
+    # method pairs; the generate half needs an open full wallet, the check
     # half is WALLET-LESS (a verifier checks someone else's proof against
     # an address + the chain; it holds no wallet). Both check methods dial
     # the daemon for on-chain data and never touch tenant wallet state.
@@ -5123,8 +5145,8 @@ components:
     #   tx proof       prefix "shekyltxproof1."
     #                  checksum domain "shekyl/tx-proof-ck-v1"
     #                  payload: direction[1] ‖ proof_bytes
-    #                    direction 0x01 = OUTBOUND (prover = sender),
-    #                              0x02 = INBOUND  (prover = recipient);
+    #                    direction 0x01 = outbound (prover = sender),
+    #                              0x02 = inbound  (prover = recipient);
     #                    proof_bytes = shekyl-proofs tx_proof wire format
     #                    (version-prefixed, Schnorr-sealed)
     #   reserve proof  prefix "shekylreserveproof1."
@@ -5164,7 +5186,7 @@ components:
     #   adversary: proof-string holder (intended verifier, or anyone a
     #   verifier leaks/sells the string to; strings cannot be revoked)
     #
-    #   OUTBOUND tx proof — carries the transaction's seed in plaintext
+    #   outbound tx proof — carries the transaction's seed in plaintext
     #     (tx_proof.rs header: version ‖ tx_seed[32] ‖ sig ‖ count).
     #     Holder re-derives the combined shared secret for EVERY output
     #     of that tx: decrypts all amounts and can test any candidate
@@ -5188,7 +5210,7 @@ components:
     #     deliberate: tx-wide disclosure bought PQ-complete
     #     verification.
     #     RE-MINT COROLLARY: because the signing key travels inside
-    #     the proof, any holder of an OUTBOUND string can re-sign a
+    #     the proof, any holder of an outbound string can re-sign a
     #     fresh proof for the SAME tx under a DIFFERENT challenge
     #     message (re-binding to an unpaid address fails output
     #     derivation, but the message is free). Outbound
@@ -5197,10 +5219,10 @@ components:
     #     proof for challenge C1 can answer a third party's C2 as if
     #     they were the sender. Freshness is exactly as strong as
     #     tx-key secrecy, which the proof destroys on first share.
-    #     Verifiers must scope conclusions accordingly. INBOUND does
+    #     Verifiers must scope conclusions accordingly. inbound does
     #     not have this property (the view scalar never travels;
     #     only per-output projections do).
-    #   INBOUND tx proof — carries per-output view-side secrets
+    #   inbound tx proof — carries per-output view-side secrets
     #     (ho/y/z/k_amount) for the DISCLOSED outputs only. Holder
     #     decrypts those outputs' amounts and links them to the
     #     recipient address. Scoped to the disclosed outputs.
@@ -5226,7 +5248,7 @@ components:
     # Client guidance the servers of this contract must surface: share a
     # proof string only with the party it is generated for; prefer
     # amount-bounded reserve proofs (smallest disclosed output set);
-    # prefer INBOUND direction when both sides can prove.
+    # prefer inbound direction when both sides can prove.
     GetTxProofParams:
       type: object
       required: [txid, address]
@@ -5234,11 +5256,11 @@ components:
         Generate a payment proof for `txid` bound to `address`. Direction
         is selected by address ownership, mirroring the prover's actual
         capability: `address` equal to the open wallet's primary address
-        selects INBOUND (the wallet proves it RECEIVED outputs in the tx,
+        selects inbound (the wallet proves it RECEIVED outputs in the tx,
         signing with view material over per-output secrets re-derived
         from the stored source ciphertexts — the scan path records a
         source ciphertext for every incoming transfer, so an owned
-        output is always provable); any other address selects OUTBOUND
+        output is always provable); any other address selects outbound
         (the wallet proves it PAID that address, disclosing the per-tx
         secret inside the sealed proof — see the section's DISCLOSURE
         SEMANTICS block — -29301 when this wallet holds no retained
@@ -5246,16 +5268,16 @@ components:
         comparison is between DECODED addresses (canonical forms), never
         raw strings — Bech32m admits an all-uppercase encoding of the
         same address, and a string compare would silently misroute
-        INBOUND to OUTBOUND and fail -29301 on correct-looking input.
-        Capability: neither direction is capability-gated (FULL is the
-        only capability). INBOUND needs only view material; OUTBOUND
+        inbound to outbound and fail -29301 on correct-looking input.
+        Capability: neither direction is capability-gated (full is the
+        only capability). inbound needs only view material; outbound
         needs the retained tx secret, not spend material, and a wallet
         that did not send the tx answers -29301 naturally.
-        OUTBOUND PREREQUISITE (in-scope for WI-RPC-3, its own commit
+        outbound PREREQUISITE (in-scope for WI-RPC-3, its own commit
         ordered before the proof wrapper): the send path must persist
         the per-tx secret into TxMetaBlock.tx_keys — the schema exists
         but has no production writer as of 2026-07-24; without that
-        retention commit every OUTBOUND request truthfully answers
+        retention commit every outbound request truthfully answers
         -29301. The retention write's lifecycle pins: (1) WRITE at
         DISPATCH, not at build and not at the accept verdict
         (review-hardened 2026-07-24 from the original submit-accepted
@@ -5304,10 +5326,10 @@ components:
         also feeds the TransferDirection::Outgoing projection (typed
         as reserved for exactly this datum) and outbound-proof
         enumeration. Retention policy (deliberate): per-tx secrets are
-        retained indefinitely with the OUTBOUND proof as their sole
+        retained indefinitely with the outbound proof as their sole
         consumer — the raw-export surface stays rejected (see
         get_tx_key in the header registry).
-        Requires an open wallet; OUTBOUND additionally fetches the tx
+        Requires an open wallet; outbound additionally fetches the tx
         body from the daemon to enumerate outputs.
       properties:
         txid:
@@ -5316,7 +5338,7 @@ components:
           type: string
           description: >
             The counterparty address the proof is bound to (or the
-            wallet's own primary address for INBOUND). Parse/network
+            wallet's own primary address for inbound). Parse/network
             failures are -29100 INVALID_RECIPIENT.
         message:
           type: string
@@ -5335,12 +5357,12 @@ components:
           description: >
             An armored `shekyltxproof1.` string (the section's framing).
             A disclosure artifact — see
-            the DISCLOSURE SEMANTICS block (OUTBOUND strings carry the
+            the DISCLOSURE SEMANTICS block (outbound strings carry the
             tx key; treat as sensitive, share only with the intended
             verifier).
         direction:
           type: string
-          enum: [OUTBOUND, INBOUND]
+          enum: [outbound, inbound]
 
     CheckTxProofParams:
       type: object
@@ -5381,7 +5403,7 @@ components:
           type: boolean
         direction:
           type: string
-          enum: [OUTBOUND, INBOUND]
+          enum: [outbound, inbound]
         received:
           $ref: "#/components/schemas/AtomicUnits"
           description: Sum of the verified outputs' decrypted amounts.
@@ -5428,7 +5450,7 @@ components:
         caller emerges that needs value-under-surveillance minimized
         instead.
         Requires an open wallet (-29001 otherwise; the proof signs with
-        the spend key, which every wallet holds — FULL is the only
+        the spend key, which every wallet holds — full is the only
         capability). -29302 when the wallet has no eligible outputs or
         the unspent total is below `amount`.
       properties:
@@ -5536,7 +5558,7 @@ components:
     # canonical bytes) for the one shipping scheme. Decode enforces a
     # 64 KB ceiling on the ENCODED length before any decoding.
     #
-    # sign_message needs the open FULL wallet (the signing identity is
+    # sign_message needs the open full wallet (the signing identity is
     # derived on demand from the master seed) and is MULTI-SECOND BY
     # DESIGN: ~4.3 s per call on the smallest supported device (Pi 4
     # floor, SM-R-8 — signing is a rare, deliberate act; verification

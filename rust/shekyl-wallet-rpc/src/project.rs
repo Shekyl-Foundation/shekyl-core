@@ -64,7 +64,7 @@ pub use shekyl_wallet_contract::transfer_id::{
 /// Shared by [`transfer_view`] and the `get_transfers` filter so both agree on
 /// how a row maps to [`TransferState`] without re-projecting the whole row.
 /// `spend_locks` is the journal-derived lock map (PR-SJ-1b): a locked,
-/// unspent receive row is a spend in flight, so it reads `PENDING`.
+/// unspent receive row is a spend in flight, so it reads `pending`.
 pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> TransferState {
     // The list has no horizon: confirmed is on chain, spendable or not.
     // The standing's precedence is the classifier's, so an unspendable row
@@ -473,12 +473,12 @@ mod tests {
 
         // Wire pins for the two kinds the filter newly distinguishes.
         let json = serde_json::to_value(attribution_view(&manual)).expect("serialize");
-        assert_eq!(json["kind"], "MANUAL_MATCH");
+        assert_eq!(json["kind"], "manual-match");
         let json = serde_json::to_value(attribution_view(&ReceiveAttribution::Disputed {
             reason: DisputeReason::WrongAmount,
         }))
         .expect("serialize");
-        assert_eq!(json["kind"], "DISPUTED");
+        assert_eq!(json["kind"], "disputed");
         assert_eq!(json["dispute_reason"], "WrongAmount");
     }
 
@@ -683,8 +683,8 @@ mod tests {
     }
 
     /// `PL-D3` §6.2 (rule 82): a received-but-unspendable row projects as
-    /// `UNSPENDABLE` with its reason and the sender's transaction hash, and
-    /// the verdict outranks both the in-flight lock and `CONFIRMED`.
+    /// `unspendable` with its reason and the sender's transaction hash, and
+    /// the verdict outranks both the in-flight lock and `confirmed`.
     #[test]
     fn unspendable_row_projects_state_reason_and_sender() {
         use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
@@ -713,10 +713,10 @@ mod tests {
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Unspendable);
         let view = transfer_view(&td, &no_locks, &std::collections::BTreeMap::new());
         assert_eq!(view.state, TransferState::Unspendable);
-        assert_eq!(view.state.as_str(), "UNSPENDABLE");
+        assert_eq!(view.state.as_str(), "unspendable");
         assert_eq!(
             view.unspendable_reason.as_deref(),
-            Some("PQC_LEAF_MISMATCH")
+            Some("pqc-leaf-mismatch")
         );
         assert_eq!(
             view.tx_hash,
@@ -727,7 +727,7 @@ mod tests {
         td.unspendable = Some(UnspendableReason::PqcLeafEntryAbsent);
         assert_eq!(
             unspendable_reason_string(&td).as_deref(),
-            Some("PQC_LEAF_ENTRY_ABSENT")
+            Some("pqc-leaf-entry-absent")
         );
     }
 
@@ -863,10 +863,10 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(TransferState::Abandoned).expect("serialize"),
-            serde_json::json!("ABANDONED")
+            serde_json::json!("abandoned")
         );
-        assert_eq!(TransferState::Abandoned.as_str(), "ABANDONED");
-        assert_eq!(TransferState::Dropped.as_str(), "DROPPED");
+        assert_eq!(TransferState::Abandoned.as_str(), "abandoned");
+        assert_eq!(TransferState::Dropped.as_str(), "dropped");
         // UNWATCHED is its own value: read as DROPPED it would say a
         // payment was not made that may have been.
         assert_eq!(
@@ -877,9 +877,9 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(TransferState::Unwatched).expect("serialize"),
-            serde_json::json!("UNWATCHED")
+            serde_json::json!("unwatched")
         );
-        assert_eq!(TransferState::Unwatched.as_str(), "UNWATCHED");
+        assert_eq!(TransferState::Unwatched.as_str(), "unwatched");
     }
 
     /// Only a refresh-observed confirmation yields a height. The
@@ -951,8 +951,8 @@ mod tests {
         // send that was never mined serializes no `block_height` key at
         // all rather than a plausible-looking height (rule 82).
         let json = serde_json::to_value(&failed).expect("serialize");
-        assert_eq!(json["state"], "FAILED");
-        assert_eq!(json["direction"], "OUTGOING");
+        assert_eq!(json["state"], "failed");
+        assert_eq!(json["direction"], "outgoing");
         assert!(
             json.get("block_height").is_none(),
             "unmined send must not carry a block_height: {json}"
@@ -962,7 +962,7 @@ mod tests {
             outgoing_transfer_view(&txid, &sample_send_record(SendState::PresumedDead), &empty)
                 .expect("project");
         let json = serde_json::to_value(&dropped).expect("serialize");
-        assert_eq!(json["state"], "DROPPED");
+        assert_eq!(json["state"], "dropped");
 
         // A send the wallet stopped watching may be in a block, but the
         // wallet holds no height for it, so it reports none.
@@ -975,7 +975,7 @@ mod tests {
         )
         .expect("project");
         let json = serde_json::to_value(&unwatched).expect("serialize");
-        assert_eq!(json["state"], "UNWATCHED");
+        assert_eq!(json["state"], "unwatched");
         assert!(json.get("block_height").is_none(), "{json}");
     }
 
