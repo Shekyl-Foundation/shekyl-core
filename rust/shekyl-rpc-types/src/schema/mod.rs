@@ -146,6 +146,17 @@ pub enum Bound {
     /// this name, in its order: a reader that knows its request knows the
     /// count.
     Each(&'static str),
+    /// A list the daemon fills from the chain, whose length the reader
+    /// counts from its own state: at most the reader's count of this name,
+    /// shared with the sibling fields named in `with`. The daemon names
+    /// only what the chain holds, so a node at the reader's tip stays
+    /// inside it; a reply past it is a node ahead of the reader, refused.
+    Reader {
+        /// The reader's count, by name.
+        count: &'static str,
+        /// The sibling fields the count is shared with.
+        with: &'static [&'static str],
+    },
 }
 
 impl Shape {
@@ -311,6 +322,20 @@ pub fn describe(shape: &Shape) -> String {
             bound: Bound::Each(parameter),
             inner,
         } => format!("{}, one for each {parameter} asked", describe_held(inner)),
+        Shape::Bounded {
+            bound: Bound::Reader { count, with },
+            inner,
+        } => {
+            let shared = if with.is_empty() {
+                String::new()
+            } else {
+                format!(", together with {}", with.join(" and "))
+            };
+            format!(
+                "{}, at most the reader's {count}{shared}",
+                describe_held(inner)
+            )
+        }
         Shape::Empty => "nothing".to_owned(),
         Shape::Null => "null".to_owned(),
     }

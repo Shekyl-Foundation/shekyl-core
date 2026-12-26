@@ -148,10 +148,13 @@ crate::wire_object! {
         pub budget: Nullable<Amount>,
         /// `null` before the first settlement pass.
         pub work: Nullable<Milli>,
-        pub shard: Vec<CoverageShard>,
+        /// Together with `unfinal`, at most the shards the reader counts
+        /// to its own tip (the wallet's `coverage_shards`): the chain's
+        /// closed shards grow with it, so no figure fixed here holds them.
+        pub shard [reader "coverage_shards" with ["unfinal"]]: Vec<CoverageShard>,
         /// The closed shards `shard` leaves out, oldest first. With it the
         /// reply names every closed shard.
-        pub unfinal: Vec<UnfinalShard>,
+        pub unfinal [reader "coverage_shards" with ["shard"]]: Vec<UnfinalShard>,
     }
 }
 
