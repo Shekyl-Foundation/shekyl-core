@@ -124,7 +124,7 @@
 //! fires at the **per-output safe-point** between consecutive
 //! per-output decap iterations within a transaction's scan loop.
 //! The safe-point is the iteration boundary AFTER the prior
-//! per-output [`Zeroizing<…>`](Zeroizing) materials drop and
+//! per-output `Zeroizing<…>` materials drop and
 //! BEFORE the next per-output view-tag / hybrid-decap / key-image
 //! derivation begins. Mid-derivation firing is forbidden;
 //! the per-output drop window is the audited safe-point pin.

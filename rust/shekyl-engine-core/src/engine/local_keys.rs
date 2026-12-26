@@ -22,8 +22,8 @@
 //!   checked spend point and the view and spend secrets. The scan of a block
 //!   runs here ([`LocalKeys::scan_block`]), so no other owner holds a copy
 //!   of those secrets (`OWNERSHIP_ROUND.md` `OW-F7`).
-//! - [`LocalKeys::account_public_address`]: cached at construction;
-//!   trait-method [`KeyEngine::account_public_address`] returns a borrow.
+//! - the account's public address, cached at construction for the
+//!   in-thread `KeyEngine` impl, which tests and benches build.
 //!
 //! Change is paid the `spend_pk` bytes. The decompressed spend point is
 //! taken once, by [`CheckedKeys::check`], which builds the scanner from it.
@@ -59,10 +59,15 @@
 //!
 //! # Signing
 //!
-//! [`KeyEngine::sign_transaction`] delegates to
-//! [`sign_tx`](super::sign_bridge::sign_tx), which signs through
-//! `shekyl_tx_builder::sign_transaction`, exercised end-to-end against
-//! `construct_output`-produced ciphertexts.
+//! A send is signed in three steps: the key owner's half
+//! ([`prepare_tx`](super::sign_bridge::prepare_tx)), the prover's proof, and
+//! the key owner's authorizations over the assembled wire
+//! ([`authorize_tx`](super::sign_bridge::authorize_tx)), driven by the key
+//! owner's handle
+//! ([`KeyEngine::sign_transaction`](super::traits::key::KeyEngine::sign_transaction)
+//! on [`KeyEngineHandle`](super::key_actor::KeyEngineHandle)).
+//! The in-thread `KeyEngine` impl, which tests and benches build, composes
+//! the same steps on the caller's thread (`sign_bridge::sign_tx`).
 //!
 //! [`docs/design/STAGE_1_PR_3_KEY_ENGINE.md`]: ../../../../../docs/design/STAGE_1_PR_3_KEY_ENGINE.md
 //! [`KeyEngine`]: super::traits::key::KeyEngine

@@ -431,7 +431,7 @@ async fn a_held_pass_shows_no_wait_while_the_funding_is_built() {
 /// it spent: the stake engine's longest step (`OW-R2`) is read off a staker's
 /// own log, on whatever device it runs.
 ///
-/// Red edit: drop the `tracing::info!` from [`StakeEngine::fund`].
+/// Red edit: drop the `tracing::info!` from [`run_funding`](super::run_funding).
 #[tokio::test(start_paused = true)]
 async fn the_funding_step_logs_its_time_and_inputs() {
     #[derive(Clone, Default)]
@@ -452,8 +452,8 @@ async fn the_funding_step_logs_its_time_and_inputs() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    // This test's runtime has one thread, so the stake engine's handler runs
-    // on the thread the subscriber is set on.
+    // This test's runtime has one thread, so the funding task runs on the
+    // thread the subscriber is set on.
     let _subscriber = tracing::subscriber::set_default(subscriber);
     tracing::callsite::rebuild_interest_cache();
 
@@ -814,7 +814,7 @@ async fn a_pause_stops_the_gather_and_keeps_the_approval() {
 
 /// A gather's result that was queued behind the pause funds nothing, so the
 /// close that follows the pause meets no funding.
-/// Red edit: drop `open.gather.is_some()` from `StakeGathered`'s handler.
+/// Red edit: drop `open.gather.is_some()` from `StakeEngine::gathered`.
 #[tokio::test(start_paused = true)]
 async fn a_result_queued_behind_a_pause_funds_nothing() {
     let wallet = Wallet::with_passes([Pass::Hangs]);
@@ -863,7 +863,7 @@ async fn a_stopped_stake_engine_leaves_no_gather_behind() {
 /// No funding overlaps the drain of a stopped persona's funds
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6): with its shards held the stake waits
 /// for them, says so, and is funded once they are gone.
-/// Red edit: take `Ok(true)` as `Ok(false)` in `fund`.
+/// Red edit: take `Ok(true)` as `Ok(false)` in `order_funding`.
 #[tokio::test(start_paused = true)]
 async fn a_funding_waits_for_an_earlier_stakes_funds() {
     let wallet = Wallet::new();
@@ -995,5 +995,256 @@ async fn a_confirm_for_an_opening_that_ended_does_not_approve_the_next() {
         wallet.read(|block| block.unfunded().expect("untouched").amount),
         saved
     );
+    stake.shutdown().await;
+}
+
+/// Hold the next funding's build until the returned sender is used or
+/// dropped, and wait until the build has started.
+async fn hold_the_build(
+    wallet: &Arc<Wallet>,
+    stake: &StakeEngineHandle,
+) -> tokio::sync::oneshot::Sender<()> {
+    let (release, held) = tokio::sync::oneshot::channel();
+    *wallet.build_held.lock().expect("build held") = Some(held);
+    request(stake, wallet).await.expect("saved");
+    while !wallet.steps().contains(&"build") {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    release
+}
+
+/// The stake engine answers while a funding is built: the funding's proof
+/// runs in a task of its own, never in a handler (`OWNERSHIP_ROUND.md`
+/// `OW-R5`, package 3), so nothing in the mailbox waits behind it.
+/// Red edit: await `run_funding` in `start_funding` instead of spawning it.
+#[tokio::test(start_paused = true)]
+async fn the_stake_engine_answers_while_a_funding_is_built() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        stake.resume_stake(wallet.services()),
+    )
+    .await
+    .expect("answered while the funding is built")
+    .expect("the open stake goes on");
+
+    release.send(()).expect("the build waits");
+    until_closed(&stake).await;
+    assert_eq!(wallet.steps(), FUNDED);
+    stake.shutdown().await;
+}
+
+/// A pause that comes while a funding is built answers once the funding is
+/// sent, so the close that follows meets no funding half made.
+/// Red edit: answer the pause at once in `PauseGather`'s handler.
+#[tokio::test(start_paused = true)]
+async fn a_pause_waits_for_the_funding_being_made() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    let pause = stake.pause_gather();
+    tokio::pin!(pause);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(60), &mut pause)
+            .await
+            .is_err(),
+        "the pause answered with the funding half made"
+    );
+
+    release.send(()).expect("the build waits");
+    pause.await;
+    assert_eq!(wallet.steps(), FUNDED);
+    assert_eq!(stake.stake_progress(), None);
+    stake.shutdown().await;
+}
+
+/// A cancel while the funding is built ends the stake at once, and the
+/// funding is released when it is built: never recorded, never sent.
+/// Red edit: drop the release from `record_built`'s opening check.
+#[tokio::test(start_paused = true)]
+async fn a_stake_cancelled_while_its_funding_is_built_releases_it() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        stake.cancel_stake(wallet.services()),
+    )
+    .await
+    .expect("a cancel does not wait for the build")
+    .expect("cancelled");
+    assert_eq!(wallet.outcome(), Some(OutcomeKind::Cancelled));
+
+    release.send(()).expect("the build waits");
+    // The pause answers once the funding is settled.
+    stake.pause_gather().await;
+    assert_eq!(wallet.steps(), ["gather", "build", "discard"]);
+    assert!(wallet.read(|b| b.plans().is_empty()));
+    stake.shutdown().await;
+}
+
+/// The actor's stop leaves no funding behind, so the wallet's file and
+/// stores are free once it has stopped.
+/// Red edit: drop `stop_funding` from `on_stop`.
+#[tokio::test(start_paused = true)]
+async fn a_stopped_stake_engine_leaves_no_funding_behind() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    stake.shutdown().await;
+    assert_eq!(
+        Arc::strong_count(&wallet),
+        1,
+        "the funding still holds the wallet"
+    );
+    drop(release);
+}
+
+/// A withdrawal that comes while a funding is made waits for it, so it never
+/// lands between the funding's record and its send: it then withdraws the
+/// plan the funding made.
+/// Red edit: withdraw at once in `WithdrawPlan`'s handler.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_waits_for_the_funding_being_made() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    let persona = stake.stake_progress().expect("open").persona;
+    let withdraw = stake.withdraw_plan(WithdrawPlan {
+        services: wallet.services(),
+        persona,
+        at: BlockHeight::from_raw(TIP),
+    });
+    tokio::pin!(withdraw);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(60), &mut withdraw)
+            .await
+            .is_err(),
+        "the withdrawal met a funding half made"
+    );
+
+    release.send(()).expect("the build waits");
+    let withdrawn = withdraw.await.expect("saved");
+    assert!(
+        matches!(withdrawn, Withdrawal::Withdrawn(_)),
+        "{withdrawn:?}"
+    );
+    assert_eq!(wallet.steps(), FUNDED);
+    stake.shutdown().await;
+}
+
+/// A funding task that panics stops the stake engine, as a panic in its own
+/// handler would, and what waited behind the funding is let go rather than
+/// left waiting.
+/// Red edit: tell `FundingSettled` with `panicked: false` in `start_funding`.
+#[tokio::test(start_paused = true)]
+async fn a_funding_that_panics_stops_the_stake_engine() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    let pause = stake.pause_gather();
+    tokio::pin!(pause);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(60), &mut pause)
+            .await
+            .is_err(),
+        "the pause waits for the funding"
+    );
+    // The held build panics on its dropped release.
+    drop(release);
+    tokio::time::timeout(std::time::Duration::from_secs(60), pause)
+        .await
+        .expect("the pause is let go");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        stake.actor.wait_for_shutdown(),
+    )
+    .await
+    .expect("the stake engine stopped");
+    assert!(!wallet.steps().contains(&"record plan"));
+}
+
+/// An agreement to a new amount while the funding is built releases that
+/// funding and funds the stake again for what the owner agreed to.
+/// Red edit: take any unfunded stake of the persona as unchanged in
+/// `record_built`.
+#[tokio::test(start_paused = true)]
+async fn a_new_agreement_while_the_funding_is_built_funds_it_again() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        confirm(&stake, &wallet, AMOUNT + 500),
+    )
+    .await
+    .expect("a confirm does not wait for the build")
+    .expect("agreed");
+
+    release.send(()).expect("the build waits");
+    until_closed(&stake).await;
+    assert_eq!(
+        wallet.steps(),
+        [&["gather", "build", "discard"], &FUNDED[..]].concat()
+    );
+    stake.shutdown().await;
+}
+
+/// A stake opened while an ended one's funding is still built waits for it,
+/// and shows why: one funding at a time, so no input is spent twice.
+/// Red edit: drop the in-flight check from `StakeEngine::gathered`.
+#[tokio::test(start_paused = true)]
+async fn a_stake_opened_while_another_funding_is_built_waits_for_it() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    stake
+        .cancel_stake(wallet.services())
+        .await
+        .expect("cancelled");
+    request(&stake, &wallet).await.expect("saved again");
+    until(&stake, "the new stake shows its wait", |p| {
+        p.is_some_and(|p| {
+            p.phase
+                == OpenStakePhase::Gathering {
+                    wait: Some(GatherWait::BalanceNotReady),
+                }
+        })
+    })
+    .await;
+    let builds = |steps: &[&str]| steps.iter().filter(|step| **step == "build").count();
+    assert_eq!(builds(&wallet.steps()), 1, "{:?}", wallet.steps());
+
+    release.send(()).expect("the build waits");
+    until_closed(&stake).await;
+    let steps = wallet.steps();
+    assert_eq!(builds(&steps), 2, "{steps:?}");
+    assert_eq!(steps.iter().filter(|step| **step == "discard").count(), 1);
+    assert!(steps.ends_with(&FUNDED[1..]), "{steps:?}");
+    stake.shutdown().await;
+}
+
+/// A persona's stop that comes while a funding is made waits for it, so it
+/// never lands between the funding's record and its send.
+/// Red edit: stop at once in `StopPersona`'s handler.
+#[tokio::test(start_paused = true)]
+async fn a_stop_waits_for_the_funding_being_made() {
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let release = hold_the_build(&wallet, &stake).await;
+    let stop = stake.stop_persona(wallet.services(), PSlot::from_raw(1));
+    tokio::pin!(stop);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(60), &mut stop)
+            .await
+            .is_err(),
+        "the stop met a funding half made"
+    );
+
+    release.send(()).expect("the build waits");
+    stop.await.expect("running").expect("saved");
+    assert_eq!(wallet.steps(), FUNDED);
     stake.shutdown().await;
 }

@@ -29,7 +29,7 @@ use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
 use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
-use super::open_stake::{OpenStake, StakeProgress};
+use super::open_stake::{FundingInFlight, OpenStake, StakeProgress};
 use super::types::*;
 
 /// The `kameo` actor owning the held archival personas (the derive-forward
@@ -98,6 +98,11 @@ pub(crate) struct StakeEngine {
     /// The stake being gathered or waiting to be funded, if one is open
     /// ([`super::open_stake`]).
     pub(super) open: Option<OpenStake>,
+    /// The funding being built or sent, if one is. It may outlive the
+    /// opening it funds.
+    pub(super) funding: Option<FundingInFlight>,
+    /// The next [`FundingInFlight`] identity.
+    pub(super) next_funding: u64,
     /// The next [`OpenStake`] identity. A gather result and a confirm name
     /// the opening they were started for, so a replacement that reuses the
     /// persona does not inherit them.
@@ -651,6 +656,8 @@ impl Actor for StakeEngine {
             observer: args.observer,
             network: args.network,
             open: None,
+            funding: None,
+            next_funding: 1,
             next_opening: 1,
             progress: args.progress,
         })
@@ -677,8 +684,12 @@ impl Actor for StakeEngine {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
-        // The gather first, awaited: it holds the wallet file and the stores,
-        // and the close expects them free once this actor has stopped.
+        // The funding and the gather first, awaited: they hold the wallet
+        // file and the stores, and the close expects them free once this
+        // actor has stopped. The close paused the gather first, which waited
+        // for the funding (`PauseGather`), so a funding is aborted here only
+        // when the actor stops without a close.
+        self.stop_funding().await;
         self.forget_open_stake().await;
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
         self.set_active(None);

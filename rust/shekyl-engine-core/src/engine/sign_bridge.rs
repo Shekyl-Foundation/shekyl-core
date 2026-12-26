@@ -85,7 +85,7 @@ pub(super) fn sign_spend_auths(
 }
 
 /// Assemble the transfer-shaped [`WireEncodeInput`] shared by the ordinary
-/// transfer path ([`sign_tx`]) and the F-D2 drain
+/// transfer path ([`SendLayout::wire`]) and the F-D2 drain
 /// ([`assemble_drain_tx`](super::drain_assembly::assemble_drain_tx)).
 ///
 /// This is the **single definition** of a confidential FCMP++ spend's wire
@@ -106,7 +106,7 @@ pub(super) fn sign_spend_auths(
 /// (`enc_amounts`, `enc_labels`, `commitments`, `pseudo_outs`, `fcmp_proof`)
 /// straight into the [`WireEncodeInput`] rather than cloning them. The drain
 /// path — which discards `signed` after this call — passes it by move for free;
-/// [`sign_tx`], which still needs the proofs to build its [`TxSignatures`],
+/// [`SendLayout::wire`], whose proofs still build the [`TxSignatures`],
 /// hands in a `signed.clone()`. Keeping this one owning constructor (rather than
 /// a borrowed + owned pair) is what preserves the "one constructor, two callers"
 /// compile-time transfer-parity guarantee for T-DS-6 ∧ T-DS-7.
