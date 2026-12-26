@@ -84,9 +84,11 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) mod key_set;
 use super::error::{KeyEngineError, KeyOwnerStopped};
+use super::ledger_owner::LedgerHandle;
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::owner_home::OwnerHome;
-use super::proof_bridge::{self, InboundProofRequest, ReserveProofRequest};
+use super::proof_bridge::{self, InboundProofRequest, OutboundProofRequest, ReserveProofRequest};
+use super::proofs::ProofsError;
 use super::prover_owner::ProverHandle;
 use super::sign_bridge::{self, PreparedSpend};
 #[cfg(doc)]
@@ -350,6 +352,28 @@ impl Message<GenerateReserveProof> for KeyActor {
     }
 }
 
+/// Actor message for OUTBOUND tx-proof generation: the key owner's
+/// transaction-key operation. Sent only by
+/// [`KeyEngineHandle::generate_outbound_proof`], which takes the send's
+/// journal row and brings the stored key beside the request. See
+/// [`proof_bridge::generate_outbound_proof`].
+pub(crate) struct GenerateOutboundProof {
+    tx_key: shekyl_crypto_pq::TxKey,
+    req: OutboundProofRequest,
+}
+
+impl Message<GenerateOutboundProof> for KeyActor {
+    type Reply = Result<Vec<u8>, ProofsError>;
+
+    async fn handle(
+        &mut self,
+        msg: GenerateOutboundProof,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        proof_bridge::generate_outbound_proof(&msg.tx_key, &msg.req)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Handle projections
 // ---------------------------------------------------------------------------
@@ -594,6 +618,45 @@ impl KeyEngineHandle {
             .ask(GenerateReserveProof { req })
             .await
             .map_err(collapse_send_error)
+    }
+
+    /// Generate an OUTBOUND tx proof for the send `req.row` names: the
+    /// transaction-key operation (`OWNERSHIP_ROUND.md` package 3). Every use
+    /// of a send's transaction key is this operation, and it takes the send's
+    /// journal row ([`super::ledger_owner::SendRow`]).
+    ///
+    /// The key owner signs. The key it signs with is the one the ledger
+    /// stored at dispatch: this method asks the ledger owner for it
+    /// ([`LedgerHandle::stored_tx_key`]), on the caller's task, so no owner
+    /// waits on another (`OW-R4`), and moves it to the key owner with the
+    /// request. A ledger that no longer holds it answers
+    /// [`ProofsError::TxSecretUnavailable`].
+    ///
+    /// **Open: the crypto lane's derivation round** (a label, its vectors and
+    /// a spec). It derives the transaction key from the key owner's own
+    /// secret and the journal row, so the ledger stores no transaction key
+    /// and this method asks the ledger for none. Until then the stored key
+    /// crosses the key owner's mailbox here, once per proof.
+    ///
+    /// Same inherent-method disposition as [`Self::generate_inbound_proof`].
+    pub(crate) async fn generate_outbound_proof(
+        &self,
+        req: OutboundProofRequest,
+        ledger: &LedgerHandle,
+    ) -> Result<Vec<u8>, ProofsError> {
+        let Some(tx_key) = ledger.stored_tx_key(&req.row).await? else {
+            return Err(ProofsError::TxSecretUnavailable);
+        };
+        self.actor
+            .ask(GenerateOutboundProof { tx_key, req })
+            .await
+            .map_err(|err| match err {
+                SendError::HandlerError(refused) => refused,
+                SendError::ActorNotRunning(_)
+                | SendError::ActorStopped
+                | SendError::MailboxFull(_)
+                | SendError::Timeout(_) => KeyEngineError::KeyActorUnavailable.into(),
+            })
     }
 
     /// Sign the classical half of a wallet message signature (PR-SM-1).

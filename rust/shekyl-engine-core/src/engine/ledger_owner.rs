@@ -359,6 +359,7 @@ impl LedgerActor {
 
 #[path = "ledger_messages.rs"]
 mod messages;
+pub(crate) use messages::SendRow;
 
 /// The owner's test hooks.
 #[cfg(any(test, feature = "test-helpers"))]

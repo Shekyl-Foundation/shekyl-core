@@ -411,7 +411,7 @@ mod check_workflows {
 
     use super::*;
 
-    use shekyl_proofs::tx_proof::generate_outbound_proof;
+    use shekyl_proofs::tx_proof::{generate_outbound_proof, generate_outbound_proof_with_secrets};
 
     use shekyl_crypto_pq::output::{
         compute_output_key_image, construct_output, recover_combined_ss, OutputData,
@@ -422,6 +422,7 @@ mod check_workflows {
 
     use crate::engine::local_keys::LocalKeys;
     use crate::engine::proof_bridge;
+    use crate::engine::proof_bridge::discover_recipient_outputs;
     use shekyl_rpc_types::hash::HashHex;
     use shekyl_rpc_types::kinds::{Bytes, Count, Height, Size, Time};
     use shekyl_rpc_types::nullable::Nullable;
@@ -1372,14 +1373,58 @@ mod check_workflows {
         assert_eq!(verified.len(), 2);
     }
 
+    /// The send journal row a dispatch writes for the fixture's
+    /// transaction (`WalletLedger::record_dispatched_send`); an outbound
+    /// proof reads only that it is there.
+    fn sent_row() -> shekyl_engine_state::SendRecord {
+        shekyl_engine_state::SendRecord {
+            signer: shekyl_engine_state::KeySet::Principal,
+            dispatched_at_height: shekyl_types::BlockHeight::from_raw(7),
+            reference_height: shekyl_types::BlockHeight::from_raw(7),
+            fee: 700,
+            recipients: vec![shekyl_engine_state::SendRecipient {
+                destination: shekyl_engine_state::SendDestination::Address(
+                    "shekyl1example".to_owned(),
+                ),
+                amount: 7_000,
+                rid: None,
+            }],
+            change_amount: 0,
+            inputs: vec![shekyl_engine_state::SendInputRef {
+                gindex: 11,
+                amount: 7_700,
+            }],
+            lock_baseline: None,
+            state: shekyl_engine_state::SendState::Dispatched,
+            tx_bytes: None,
+        }
+    }
+
+    /// What the fixture's ledger holds of the fixture's transaction: the
+    /// journal row and the stored key a dispatch writes together, or one of
+    /// them alone.
+    struct Sent {
+        row: bool,
+        retained: Option<shekyl_engine_state::TxSecretKey>,
+    }
+
+    impl Sent {
+        /// A send as a dispatch records it: its row and its key.
+        fn dispatched(retained: shekyl_engine_state::TxSecretKey) -> Self {
+            Self {
+                row: true,
+                retained: Some(retained),
+            }
+        }
+    }
+
     /// What `get_tx_proof` reads for an OUTBOUND proof: the fixture's
-    /// ledger holding `retained` (if any) under the fixture's txid, a key
-    /// actor for another wallet (OUTBOUND never signs in the actor), and
-    /// that other wallet's address as the primary, so the fixture's own
-    /// address is a counterparty.
+    /// ledger holding `sent` under the fixture's txid, a key owner for
+    /// another wallet (the sender), and that wallet's address as the
+    /// primary, so the fixture's own address is a counterparty.
     async fn outbound_from_ledger(
         fx: &CheckFixture,
-        retained: Option<shekyl_engine_state::TxSecretKey>,
+        sent: Sent,
     ) -> Result<GeneratedTxProof, ProofsError> {
         const SENDER_SEED: [u8; 32] = [0x5C; 32];
         let (_, blob) =
@@ -1393,12 +1438,15 @@ mod check_workflows {
         );
         let sender = LocalKeys::from_test_seed(SENDER_SEED);
         let ledger = LedgerHandle::empty_for_test();
-        if let Some(retained) = retained {
-            let txid = fx.txid;
-            ledger.with_state(move |state| {
+        let txid = fx.txid;
+        ledger.with_state(move |state| {
+            if sent.row {
+                state.ledger.send_journal.rows.insert(txid, sent_row());
+            }
+            if let Some(retained) = sent.retained {
                 state.ledger.record_retained_tx_key(txid, retained);
-            });
-        }
+            }
+        });
         let ctx = ProofsCtx {
             key: &key,
             daemon: &fx.rpc,
@@ -1416,7 +1464,7 @@ mod check_workflows {
         let retained = shekyl_engine_state::TxSecretKey::new(
             shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET).store(),
         );
-        let generated = outbound_from_ledger(&fx, Some(retained))
+        let generated = outbound_from_ledger(&fx, Sent::dispatched(retained))
             .await
             .expect("the retained key proves the payment");
         assert_eq!(generated.direction, TxProofDirection::Outbound);
@@ -1445,7 +1493,7 @@ mod check_workflows {
         let anothers: shekyl_engine_state::TxSecretKey =
             serde_json::from_value(serde_json::json!([0xFFu8; 32].to_vec()))
                 .expect("the record reads");
-        let err = outbound_from_ledger(&fx, Some(anothers))
+        let err = outbound_from_ledger(&fx, Sent::dispatched(anothers))
             .await
             .expect_err("another transaction's record proves nothing");
         assert!(
@@ -1454,13 +1502,64 @@ mod check_workflows {
         );
     }
 
-    /// No retained record: this wallet did not send the transaction.
+    /// No row and no key: this wallet did not send the transaction.
     #[tokio::test]
     async fn an_outbound_proof_with_no_retained_key_is_unavailable() {
         let fx = make_fixture(vec![]);
-        let err = outbound_from_ledger(&fx, None)
-            .await
-            .expect_err("no retained key proves nothing");
+        let err = outbound_from_ledger(
+            &fx,
+            Sent {
+                row: false,
+                retained: None,
+            },
+        )
+        .await
+        .expect_err("no retained key proves nothing");
+        assert!(
+            matches!(err, ProofsError::TxSecretUnavailable),
+            "expected TxSecretUnavailable, got {err:?}"
+        );
+    }
+
+    /// The row is there and its key is not: the ledger's retention of the
+    /// key ended. The key owner's operation asks for the key and refuses.
+    #[tokio::test]
+    async fn a_send_whose_key_the_ledger_no_longer_holds_is_unavailable() {
+        let fx = make_fixture(vec![]);
+        let err = outbound_from_ledger(
+            &fx,
+            Sent {
+                row: true,
+                retained: None,
+            },
+        )
+        .await
+        .expect_err("a row with no key proves nothing");
+        assert!(
+            matches!(err, ProofsError::TxSecretUnavailable),
+            "expected TxSecretUnavailable, got {err:?}"
+        );
+    }
+
+    /// The operation takes the send's journal row: a stored key with no row
+    /// proves nothing. A dispatch writes the two together and only its undo
+    /// removes the row, with the key, so the ledger never holds this; the
+    /// test pins that the key alone is not asked for.
+    #[tokio::test]
+    async fn a_stored_key_with_no_journal_row_proves_nothing() {
+        let fx = make_fixture(vec![]);
+        let retained = shekyl_engine_state::TxSecretKey::new(
+            shekyl_crypto_pq::TxKey::seeded(TX_KEY_SECRET).store(),
+        );
+        let err = outbound_from_ledger(
+            &fx,
+            Sent {
+                row: false,
+                retained: Some(retained),
+            },
+        )
+        .await
+        .expect_err("a key with no row proves nothing");
         assert!(
             matches!(err, ProofsError::TxSecretUnavailable),
             "expected TxSecretUnavailable, got {err:?}"
