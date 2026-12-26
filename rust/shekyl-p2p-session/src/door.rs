@@ -297,3 +297,95 @@ macro_rules! door_as {
 
 door_as!(SyncDoor, Sync, Sync);
 door_as!(RelayDoor, Relay, Relay);
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// A session layer that records the closes it is asked for.
+    #[derive(Default)]
+    struct Closes(Mutex<Vec<CloseKind>>);
+
+    impl Control for Closes {
+        fn close(&self, _id: SocketId, cause: CloseCause) {
+            self.0.lock().expect("closes").push(cause.kind());
+        }
+
+        fn now(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn held(&self, _command: Command, _held: Duration) {}
+    }
+
+    struct Keys;
+
+    impl Asks for Keys {
+        type Sync = ();
+        type Relay = ();
+    }
+
+    fn door() -> (
+        Arc<SessionDoor<Keys>>,
+        mpsc::Receiver<Inbox<Keys>>,
+        Arc<Closes>,
+    ) {
+        let closes = Arc::new(Closes::default());
+        let control: Arc<dyn Control> = Arc::clone(&closes) as Arc<dyn Control>;
+        let (door, inbox) = SessionDoor::open(SocketId::from_ffi(7).expect("an id"), control);
+        (door, inbox, closes)
+    }
+
+    fn closes(closes: &Closes) -> Vec<CloseKind> {
+        closes.0.lock().expect("closes").clone()
+    }
+
+    // The inbox holds one message for each token there can be. One more
+    // is this node's own count gone wrong: the session closes as an
+    // overrun (28), and nothing waits or panics (Rick, 2026-12-26,
+    // `LO-3`).
+    //
+    // Red edit: in `SessionDoor::post`, drop a message that finds the
+    // inbox full. Nothing closes.
+    #[test]
+    fn a_full_inbox_closes_the_session_as_an_overrun() {
+        let (door, _inbox, closed) = door();
+        for _ in 0..SESSION_INBOX {
+            door.hand(Hand::LeaseEnd { at: Duration::ZERO });
+        }
+        assert!(
+            closes(&closed).is_empty(),
+            "the inbox holds {SESSION_INBOX}"
+        );
+        door.hand(Hand::LeaseEnd { at: Duration::ZERO });
+        assert_eq!(closes(&closed), vec![CloseKind::InboxOverrun]);
+    }
+
+    // A message to a session that has ended is taken and dropped, and a
+    // token dropped there closes nothing: the owner hears the end once,
+    // by its `on_closed`.
+    //
+    // Red edit: in `SessionDoor::dropped`, close whether or not the inbox
+    // is closed. A close is asked for.
+    #[test]
+    fn a_session_that_has_ended_takes_and_drops() {
+        let (door, inbox, closed) = door();
+        drop(inbox);
+        door.hand(Hand::LeaseEnd { at: Duration::ZERO });
+        door.dropped();
+        assert!(closes(&closed).is_empty());
+    }
+
+    // A token dropped unspent on a live session closes it as this node's
+    // own close (`LO-1`).
+    //
+    // Red edit: in `SessionDoor::dropped`, do nothing.
+    #[test]
+    fn a_token_dropped_on_a_live_session_closes_it() {
+        let (door, _inbox, closed) = door();
+        door.dropped();
+        assert_eq!(closes(&closed), vec![CloseKind::LocalClose]);
+    }
+}

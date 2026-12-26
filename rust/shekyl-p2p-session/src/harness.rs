@@ -107,7 +107,8 @@ impl Reassembly {
             let (consumed, done) = match decode(&self.bytes) {
                 Ok(Decoded::Incomplete) => return Ok(None),
                 Err(refusal) => return Err(format!("a cell a reader refuses: {refusal}")),
-                Ok(Decoded::Cell { cell, consumed }) => {
+                Ok(Decoded::Cell { cell, rest }) => {
+                    let consumed = self.bytes.len().saturating_sub(rest.len());
                     let header = cell.header();
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
                     let last = header.flags().contains(Flags::LAST);
@@ -237,8 +238,9 @@ impl Wire {
                     // writer is in the middle of its write, and the queue's
                     // room is not given back.
                     flowing();
-                    queue.release(&taken);
-                    if let Err(_test_gone) = tx.send(taken.bytes) {}
+                    let bytes = taken.bytes.clone();
+                    queue.release(taken);
+                    if let Err(_test_gone) = tx.send(bytes) {}
                 }
             })
         });

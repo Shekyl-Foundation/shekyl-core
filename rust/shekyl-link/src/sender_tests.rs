@@ -1237,3 +1237,22 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
         Err(Late { name: name(5) })
     );
 }
+
+/// Ids count up from 1 and none is given twice: past `u32::MAX` none is
+/// left, and asking again does not move the counter. The counter is put
+/// one short of its end here; a session reaches it only by starting four
+/// thousand million messages, and then closes (`Untaken::IdsSpent`).
+///
+/// Red edit: in `Ids::mint`, `wrapping_add(1)` for `checked_add(1)?`. The
+/// id after the last is 0, and the one after it 1 again.
+#[test]
+fn ids_count_up_from_one_and_end_at_the_last() {
+    let mut ids = Ids::default();
+    assert_eq!(ids.mint().map(|f| f.id()), Some(MessageId::new(1)));
+    ids.last = u32::MAX - 1;
+    assert_eq!(ids.mint().map(|f| f.id()), Some(MessageId::new(u32::MAX)));
+    for _ in 0..2 {
+        assert!(ids.mint().is_none(), "no id is left");
+        assert_eq!(ids.last, u32::MAX, "the counter left its end");
+    }
+}

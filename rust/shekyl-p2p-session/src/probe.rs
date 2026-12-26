@@ -7,57 +7,76 @@
 //! bytes a peer sent go in, and what the session makes of them comes out,
 //! one step at a time and with no runtime.
 //!
-//! The probe is the session's task with its waiting taken out. It reads
-//! through the session's own reader, takes the session's own decisions
-//! (`route`: what opens a session, the dispatch table, the end a refusal
-//! carries), registers requests through a real [`SessionHandle`] and holds
-//! a delivered message under a real [`Taken`]. What it leaves out is what
-//! a task does with a message once it is routed: no owner hears of it, no
-//! reply is written, no nonce is taken. So it answers one question, for
-//! bytes from anyone: what does the reader deliver, and how does the
-//! session close?
+//! The probe owns the same link state the session's task drives and calls
+//! the same handlers (`SESSION_OWNER_ROUND.md` §7): it reads through the
+//! session's reader, takes the session's own decisions (`route`: what
+//! opens a session, the dispatch table, the end a refusal carries), sends
+//! requests in the session's own places and holds a delivered message
+//! under a real [`Taken`]. What it leaves out is what a task does with a
+//! message once it is routed: no owner hears of it, no reply is written,
+//! no nonce is taken. So it answers one question, for bytes from anyone:
+//! what does the reader deliver, and how does the session close?
 //!
 //! The session's fuzz target drives it
 //! (`fuzz/fuzz_targets/fuzz_session_reader.rs`).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_capped_stream::{ByteQueue, StreamEnds};
-use shekyl_levin::{PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps};
-use shekyl_link::{CellHeader, Charged, Message, MessageId, CELL_HEADER_LEN};
+use shekyl_levin::{
+    GetTxpoolComplement, PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx,
+    RequestHeaders, TimedSyncRequest, TimedSyncResponse, TipCaps,
+};
+use shekyl_link::{CellHeader, Charge, Charged, Message, Place, CELL_HEADER_LEN};
 use shekyl_transport_layer::{CloseCause, ConnectorId, DialEnd, SocketId};
-use tokio::sync::Semaphore;
 
-use crate::endpoint::Endpoint;
-use crate::handle::{Control, Request, RequestId, SendRefused, SessionHandle};
+use crate::door::{Door, Hand};
 use crate::handshake;
-use crate::layer::SESSION_QUEUE_DEPTH;
-use crate::link::{self, under, Link, Owed, Read, Refused, Unread};
+use crate::link::{self, request_of, under, LinkState, Owed, Read, Refused, Under, Unread};
 use crate::owners::Taken;
+use crate::place::within_cap;
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::Command;
 
-/// What the probe's handle and leases reach: a clock the probe moves.
+/// What the probe's tokens reach: a clock the probe moves, and what they
+/// posted, which the probe serves as the task would.
 #[derive(Debug)]
 struct Bench {
+    id: SocketId,
     now: Mutex<Duration>,
     closed: Mutex<Option<CloseCause>>,
+    posted: Mutex<Vec<Hand>>,
 }
 
-impl Control for Bench {
-    fn close(&self, _id: SocketId, cause: CloseCause) {
-        self.closed
-            .lock()
-            .expect("the bench's close")
-            .get_or_insert(cause);
-    }
-
+impl Bench {
     fn now(&self) -> Duration {
         *self.now.lock().expect("the bench's clock")
     }
+}
 
-    fn held(&self, _command: Command, _held: Duration) {}
+impl Door for Bench {
+    fn id(&self) -> SocketId {
+        self.id
+    }
+
+    fn hand(&self, hand: Hand) {
+        self.posted.lock().expect("the bench's inbox").push(hand);
+    }
+
+    fn dropped(&self) {
+        self.closed
+            .lock()
+            .expect("the bench's close")
+            .get_or_insert(CloseCause::new(
+                shekyl_transport_layer::CloseKind::LocalClose,
+            ));
+    }
+
+    fn now(&self) -> Duration {
+        Self::now(self)
+    }
 }
 
 /// Where the probe's session stands.
@@ -104,11 +123,72 @@ pub enum Step {
     Closed(DialEnd),
 }
 
+/// A request an owner sends, as the probe takes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// 2009.
+    CompactMissingTx(RequestCompactMissingTx),
+    /// 2010.
+    TxpoolComplement(GetTxpoolComplement),
+    /// 2011.
+    Headers(RequestHeaders),
+    /// 2013, and the most bytes its answer may be.
+    Bodies {
+        /// The request.
+        request: RequestBodies,
+        /// The longest answer it can have.
+        answer_cap: u64,
+    },
+    /// 2016, and the most bytes its answer may be.
+    BundleBodies {
+        /// The request.
+        request: RequestBundleBodies,
+        /// The longest answer it can have.
+        answer_cap: u64,
+    },
+}
+
+impl Request {
+    /// The command it is sent as.
+    #[must_use]
+    pub const fn command(&self) -> Command {
+        match self {
+            Self::CompactMissingTx(_) => Command::RequestCompactMissingTx,
+            Self::TxpoolComplement(_) => Command::GetTxpoolComplement,
+            Self::Headers(_) => Command::RequestHeaders,
+            Self::Bodies { .. } => Command::RequestBodies,
+            Self::BundleBodies { .. } => Command::RequestBundleBodies,
+        }
+    }
+
+    /// Its payload, and what its answer is entitled to.
+    fn encode(&self) -> Option<(Arc<[u8]>, Under)> {
+        let (payload, answer) = match self {
+            Self::CompactMissingTx(m) => (m.store(), under::NEW_COMPACT_BLOCK),
+            Self::TxpoolComplement(m) => (m.store(), under::RESPONSE_TXPOOL_COMPLEMENT),
+            Self::Headers(m) => (m.store(), under::RESPONSE_HEADERS),
+            Self::Bodies {
+                request,
+                answer_cap,
+            } => (request.store(), Under::Bound(*answer_cap)),
+            Self::BundleBodies {
+                request,
+                answer_cap,
+            } => (request.store(), Under::Bound(*answer_cap)),
+        };
+        Some((within_cap(self.command(), payload.ok()?).ok()?, answer))
+    }
+}
+
 /// One session's reader, driven by hand.
 pub struct Probe {
-    link: Arc<Link>,
+    /// The session's link state; a request is keyed by its own command,
+    /// so its place goes back to that command's places.
+    link: LinkState<Command>,
+    /// The places of the commands this node starts, the session's own
+    /// and every owner's, held here.
+    places: BTreeMap<Command, Vec<Place>>,
     bench: Arc<Bench>,
-    handle: SessionHandle,
     /// The connector's side of the session's queue, and the ends that
     /// keep it open.
     wire: ByteQueue,
@@ -120,10 +200,9 @@ pub struct Probe {
     connector: ConnectorId,
     network_id: [u8; 16],
     caps: TipCaps,
-    permits: Arc<Semaphore>,
     held: Option<Held>,
     /// The probe's own 1002 while its reply is awaited.
-    sync_asked: Option<MessageId>,
+    sync_asked: bool,
     /// Whether the reader has taken a cell from the peer.
     heard: bool,
     /// Whether the close was the link layer's own.
@@ -139,7 +218,7 @@ enum Unanswered {
     /// One the session's task answers itself: 1001 or 1002.
     Own(#[expect(dead_code, reason = "held for the place it keeps")] Owed),
     /// One an owner answers.
-    Routed(#[expect(dead_code, reason = "held for the place it keeps")] Route),
+    Routed(#[expect(dead_code, reason = "held for the place it keeps")] Route<Command>),
 }
 
 impl std::fmt::Debug for Probe {
@@ -152,33 +231,32 @@ impl std::fmt::Debug for Probe {
 }
 
 impl Probe {
-    fn open(endpoint: Endpoint, network_id: [u8; 16], caps: TipCaps, phase: Phase) -> Self {
+    fn open(network_id: [u8; 16], caps: TipCaps, connector: ConnectorId, phase: Phase) -> Self {
         let now = Duration::from_secs(1);
+        let id = SocketId::from_ffi(1).expect("one is an id");
         let bench = Arc::new(Bench {
+            id,
             now: Mutex::new(now),
             closed: Mutex::new(None),
+            posted: Mutex::new(Vec::new()),
         });
         let ends = StreamEnds::open(link::CONNECTOR_QUEUE);
         let wire = ends.writer_queue.clone();
-        let link = Arc::new(Link::new(caps, now, ends.session.send_half()));
-        let id = SocketId::from_ffi(1).expect("one is an id");
-        let control: Arc<dyn Control> = Arc::clone(&bench) as Arc<dyn Control>;
-        let handle = SessionHandle::new(id, endpoint, control, Arc::clone(&link));
+        let (link, places) = LinkState::open(caps, now, &ends.session.send_half());
         Self {
             link,
+            places,
             bench,
-            handle,
             wire,
             _ends: ends,
             stalled: false,
             unread: Unread::default(),
             stage: Stage::Opening(phase),
-            connector: endpoint.connector(),
+            connector,
             network_id,
             caps,
-            permits: Arc::new(Semaphore::new(SESSION_QUEUE_DEPTH)),
             held: None,
-            sync_asked: None,
+            sync_asked: false,
             heard: false,
             link_closed: false,
             unanswered: Vec::new(),
@@ -189,28 +267,34 @@ impl Probe {
     /// `caps`: it waits for the peer's 1001.
     #[must_use]
     pub fn accepted(network_id: [u8; 16], caps: TipCaps) -> Self {
-        Self::open(Endpoint::TorInbound, network_id, caps, Phase::Accepted)
+        Self::open(network_id, caps, ConnectorId::Tor, Phase::Accepted)
     }
 
     /// A session this node dialed: its 1001 is sent, under the id this
     /// returns, and it waits for the reply.
     ///
     /// # Panics
-    /// A new session did not register its handshake.
+    /// A new session did not send its handshake.
     #[must_use]
     pub fn dialed(network_id: [u8; 16], caps: TipCaps) -> (Self, u32) {
-        let endpoint = Endpoint::Tor {
-            key: [7; 32],
-            port: 1,
-        };
-        let probe = Self::open(endpoint, network_id, caps, Phase::Dialing);
-        let now = probe.bench.now();
+        let mut probe = Self::open(network_id, caps, ConnectorId::Tor, Phase::Dialing);
         let id = probe
+            .ask(Command::Handshake, Arc::from([]), under::HANDSHAKE)
+            .expect("a new session sends its handshake");
+        (probe, id)
+    }
+
+    /// Send a request of `command` in one of its places, keyed by the
+    /// command, and pump: the id it went under.
+    fn ask(&mut self, command: Command, payload: Arc<[u8]>, answer: Under) -> Option<u32> {
+        let place = self.places.get_mut(&command)?.pop()?;
+        let now = self.bench.now();
+        let id = self
             .link
-            .lock()
-            .ask(Command::Handshake, under::HANDSHAKE, now)
-            .expect("a new session registers its handshake");
-        (probe, id.get())
+            .request(now, place, request_of(command), payload, answer, command)
+            .ok()?;
+        self.drain();
+        Some(id.get())
     }
 
     /// Bytes the transport delivered. A closed session takes none.
@@ -227,8 +311,7 @@ impl Probe {
     /// When the reader breaks what the session relies on: bytes left
     /// unread that hold a whole cell; a refusal as another framing after a
     /// cell was read; a message the link layer admitted and the dispatch
-    /// table has no place for; a timed-sync reply the session did not
-    /// await.
+    /// table has no place for.
     pub fn read(&mut self) -> Step {
         let phase = match self.stage {
             Stage::Closed(end) => return Step::Closed(end),
@@ -238,23 +321,17 @@ impl Probe {
         if self.held.is_some() {
             return Step::Held;
         }
-        let permit = Arc::clone(&self.permits)
-            .try_acquire_owned()
-            .expect("no message is held, so the permit is free");
         let now = self.bench.now();
         let before = self.unread.rest().len();
-        let read = {
-            let mut link = self.link.lock();
-            link.set_caps(self.caps);
-            link::read(&mut link, now, &mut self.unread)
-        };
+        self.link.set_caps(self.caps);
+        let read = link::read(&mut self.link, now, &mut self.unread);
         let took = self.unread.rest().len() < before;
         let heard_before = self.heard;
         self.heard |= took;
-        match read {
+        let (message, charge, delivered) = match read {
             Ok(Read::More) => {
                 self.nothing_whole_is_left();
-                Step::More
+                return Step::More;
             }
             Err(refused) => {
                 if refused == Refused::NotThisWire {
@@ -264,49 +341,57 @@ impl Probe {
                     );
                 }
                 self.link_closed = matches!(refused, Refused::Link(_));
-                self.close(route::refused_end(phase, self.connector, refused))
+                return self.close(route::refused_end(phase, self.connector, refused));
             }
-            Ok(Read::Message(message, charge, owed)) => {
-                let command = Command::from_wire(u32::from(message.command.get()))
-                    .expect("the link layer admits only the table's commands");
-                let reply = message.reply;
-                let id = message.id.get();
-                let bytes = u64::try_from(message.payload.len()).unwrap_or(u64::MAX);
-                assert_eq!(
-                    u64::from(charge.declared().get()),
-                    bytes,
-                    "a delivered message is what it declared"
-                );
-                if let Err(end) = self.take(phase, command, message, owed) {
-                    return self.close(end);
-                }
-                let since = self.bench.now();
-                let control: Arc<dyn Control> = Arc::clone(&self.bench) as Arc<dyn Control>;
-                self.held = Some(Held {
-                    command,
-                    reply,
-                    bytes,
-                    _taken: Taken::lease(
-                        permit,
-                        charge,
-                        Arc::clone(&self.link),
-                        control,
-                        command,
-                        since,
-                    ),
-                });
-                Step::Delivered {
-                    command,
-                    id,
-                    reply,
-                    bytes,
-                }
-            }
+            Ok(Read::Message(message, charge, owed)) => (message, charge, Delivered::Started(owed)),
+            Ok(Read::Answer {
+                message,
+                charge,
+                key,
+                place,
+            }) => (message, charge, Delivered::Answer(key, place)),
+        };
+        let command = Command::from_wire(u32::from(message.command.get()))
+            .expect("the link layer admits only the table's commands");
+        let reply = message.reply;
+        let id = message.id.get();
+        let bytes = u64::try_from(message.payload.len()).unwrap_or(u64::MAX);
+        assert_eq!(
+            u64::from(charge.declared().get()),
+            bytes,
+            "a delivered message is what it declared"
+        );
+        let taken = match delivered {
+            Delivered::Started(owed) => self.take(phase, command, message, owed),
+            Delivered::Answer(key, place) => self.answered(phase, command, &message, key, place),
+        };
+        if let Err(end) = taken {
+            return self.close(end);
+        }
+        self.held = Some(Held {
+            command,
+            reply,
+            bytes,
+            _taken: self.lease(charge),
+        });
+        Step::Delivered {
+            command,
+            id,
+            reply,
+            bytes,
         }
     }
 
-    /// What the session does with one whole message, up to the owner it
-    /// would go to.
+    /// The lease on a delivered message: the link's deadlines stop until
+    /// it ends.
+    fn lease(&mut self, charge: Charge) -> Taken {
+        self.link.receiver.pause(self.bench.now());
+        let door: Arc<dyn Door> = Arc::clone(&self.bench) as Arc<dyn Door>;
+        Taken::lease(charge, door)
+    }
+
+    /// What the session does with one whole message the peer started, up
+    /// to the owner it would go to.
     fn take(
         &mut self,
         phase: Phase,
@@ -315,23 +400,16 @@ impl Probe {
         owed: Option<Owed>,
     ) -> Result<(), DialEnd> {
         if let Stage::Opening(_) = self.stage {
-            if !route::opens(phase, command, message.reply) {
+            if phase == Phase::Dialing || !route::opens(phase, command, message.reply) {
                 return Err(route::form_end(phase, self.connector));
             }
-            match phase {
-                Phase::Accepted => {
-                    handshake::check_request(&message.payload, self.network_id, self.connector)?;
-                }
-                Phase::Dialing => {
-                    handshake::check_response(&message.payload, self.network_id, self.connector)?;
-                }
-            }
-            self.link.lock().receiver.establish();
-            self.stage = Stage::Open;
+            handshake::check_request(&message.payload, self.network_id, self.connector)?;
+            self.establish();
             self.unanswered.extend(owed.map(Unanswered::Own));
             return Ok(());
         }
-        let route = match route::route(command, message, owed, &self.handle) {
+        let door: Arc<dyn Door> = Arc::clone(&self.bench) as Arc<dyn Door>;
+        let route = match route::route(command, message, owed, &door) {
             Ok(route) => route,
             Err(Unrouted::Payload) => return Err(handshake::form_failure()),
             Err(Unrouted::OffTable) => {
@@ -345,25 +423,49 @@ impl Probe {
                     .map(drop)
                     .map_err(|_| handshake::form_failure())
             }
-            Route::TimedSyncReply(id, payload) => {
-                assert_eq!(
-                    self.sync_asked.take(),
-                    Some(id),
-                    "a timed-sync reply is delivered only for the request awaited"
-                );
-                TimedSyncResponse::load(&payload)
-                    .map(drop)
-                    .map_err(|_| handshake::form_failure())
-            }
-            route @ (Route::Fluff(_)
-            | Route::Stem(_)
-            | Route::Complement(..)
-            | Route::Refill(..)
-            | Route::Sync(_)) => {
+            route @ (Route::Fluff(_) | Route::Stem(_) | Route::Complement(..) | Route::Sync(_)) => {
                 self.unanswered.push(Unanswered::Routed(route));
                 Ok(())
             }
         }
+    }
+
+    /// A reply to a request the probe sent, keyed by its command: the
+    /// place goes back to that command's places.
+    fn answered(
+        &mut self,
+        phase: Phase,
+        command: Command,
+        message: &Message,
+        key: Command,
+        place: Place,
+    ) -> Result<(), DialEnd> {
+        self.places.entry(key).or_default().push(place);
+        match (self.stage, key) {
+            (Stage::Opening(Phase::Dialing), Command::Handshake) => {
+                handshake::check_response(&message.payload, self.network_id, self.connector)?;
+                self.establish();
+                Ok(())
+            }
+            (Stage::Opening(_), _) => Err(route::form_end(phase, self.connector)),
+            (_, Command::TimedSync) => {
+                self.sync_asked = false;
+                TimedSyncResponse::load(&message.payload)
+                    .map(drop)
+                    .map_err(|_| handshake::form_failure())
+            }
+            (_, Command::Handshake) => Err(handshake::form_failure()),
+            // An owner decodes its own replies.
+            (_, _) => {
+                let _ = command;
+                Ok(())
+            }
+        }
+    }
+
+    fn establish(&mut self) {
+        self.link.receiver.establish();
+        self.stage = Stage::Open;
     }
 
     fn close(&mut self, end: DialEnd) -> Step {
@@ -382,10 +484,23 @@ impl Probe {
         }
     }
 
-    /// The owner lets the delivered message go: its charge is released
-    /// and the session reads again.
+    /// The owner lets the delivered message go: its charge is released,
+    /// the lease's end is served as the task serves it, and the session
+    /// reads again.
     pub fn release(&mut self) {
         self.held = None;
+        self.serve();
+    }
+
+    /// Serve what the probe's tokens posted: a lease's end resumes the
+    /// link's deadlines from its instant.
+    fn serve(&mut self) {
+        let posted = std::mem::take(&mut *self.bench.posted.lock().expect("the bench's inbox"));
+        for hand in posted {
+            if let Hand::LeaseEnd { at } = hand {
+                self.link.receiver.resume(at);
+            }
+        }
     }
 
     /// Time passes. A reply past its deadline closes the session; none is
@@ -401,25 +516,24 @@ impl Probe {
             Stage::Opening(phase) => phase,
             Stage::Open => Phase::Accepted,
         };
-        let expired = {
-            let mut link = self.link.lock();
-            let due = link.receiver.next_deadline().is_some_and(|by| by <= now);
-            if due {
-                link.receiver.expire(now)
-            } else {
-                Ok(())
-            }
-        };
-        if let Err(close) = expired {
-            self.link_closed = true;
-            let end = route::refused_end(phase, self.connector, Refused::Link(close));
-            self.close(end);
-            return Some(end);
-        }
-        // What is due leaves first, as the task's timers have it: a message
+        // What is due leaves first, as the task's timers have it: a
+        // request's reply deadline starts when it has left, and a message
         // is late only when the far side did not take it.
         self.drain();
-        let late = self.link.lock().expire_sends(now, &self.link.send).err()?;
+        let due = self
+            .link
+            .receiver
+            .next_deadline()
+            .is_some_and(|by| by <= now);
+        if due {
+            if let Err(close) = self.link.receiver.expire(now) {
+                self.link_closed = true;
+                let end = route::refused_end(phase, self.connector, Refused::Link(close));
+                self.close(end);
+                return Some(end);
+            }
+        }
+        let late = self.link.expire_sends(now).err()?;
         tracing::debug!(%late, "a send deadline passed");
         let end = handshake::send_stalled();
         self.close(end);
@@ -428,16 +542,16 @@ impl Probe {
 
     /// The far side takes what the session has queued and what is due
     /// behind it, unless it is stalled.
-    fn drain(&self) {
+    fn drain(&mut self) {
         let now = self.bench.now();
         loop {
-            let _next = self.link.lock().pump(now, &self.link.send);
+            let _next = self.link.pump(now);
             if self.stalled {
                 break;
             }
             let mut took = false;
             while let Some(taken) = self.wire.pop_now() {
-                self.wire.release(&taken);
+                self.wire.release(taken);
                 took = true;
             }
             if !took {
@@ -446,52 +560,28 @@ impl Probe {
         }
     }
 
-    /// An owner sends `request` on the established session.
-    ///
-    /// # Errors
-    /// As [`SessionHandle::request`]; [`SendRefused::Closed`] before the
-    /// handshake is done and after a close.
-    pub fn request(&mut self, request: &Request) -> Result<RequestId, SendRefused> {
-        // What is due has left before the request is judged, so the room
-        // it finds is the room [`Self::has_room`] reported.
-        self.drain();
-        let sent = match self.stage {
-            Stage::Open => self.handle.request(request),
-            Stage::Opening(_) | Stage::Closed(_) => Err(SendRefused::Closed),
-        };
-        self.drain();
-        sent
+    /// An owner sends `request` on the established session, in one of the
+    /// command's places: the id it went under. `None` before the handshake
+    /// is done, after a close, when the request does not encode within its
+    /// cap, and when every place of the command is out
+    /// ([`Self::has_room`]).
+    pub fn request(&mut self, request: &Request) -> Option<u32> {
+        if !matches!(self.stage, Stage::Open) {
+            return None;
+        }
+        let (payload, answer) = request.encode()?;
+        self.ask(request.command(), payload, answer)
     }
 
     /// The session sends its own 1002, unless one is unanswered or the
     /// session is not established. The id it went under.
     pub fn timed_sync(&mut self) -> Option<u32> {
-        if !matches!(self.stage, Stage::Open) || self.sync_asked.is_some() {
+        if !matches!(self.stage, Stage::Open) || self.sync_asked {
             return None;
         }
-        let now = self.bench.now();
-        let id = {
-            let mut link = self.link.lock();
-            let id = link.ask(Command::TimedSync, under::TIMED_SYNC, now).ok()?;
-            if link
-                .start(
-                    now,
-                    id,
-                    Command::TimedSync,
-                    Arc::from([]),
-                    under::TIMED_SYNC,
-                )
-                .is_err()
-            {
-                link.receiver.withdraw(id);
-                link.unmint(id);
-                return None;
-            }
-            id
-        };
-        self.drain();
-        self.sync_asked = Some(id);
-        Some(id.get())
+        let id = self.ask(Command::TimedSync, Arc::from([]), under::TIMED_SYNC)?;
+        self.sync_asked = true;
+        Some(id)
     }
 
     /// The node's tip moved: the session reads under `caps` from the next
@@ -511,7 +601,7 @@ impl Probe {
     /// What the session's receive side holds charged.
     #[must_use]
     pub fn charged(&self) -> Charged {
-        self.link.lock().receiver.charged()
+        self.link.receiver.charged()
     }
 
     /// The delivered message that is held: whether it is a reply, and its
@@ -546,11 +636,15 @@ impl Probe {
         matches!(self.stage, Stage::Open)
     }
 
-    /// Whether another request of `command` has room on the session.
+    /// Whether a place of `command` is free on the session: a request of
+    /// it would be sent.
     #[must_use]
     pub fn has_room(&self, command: Command) -> bool {
-        self.drain();
-        self.handle.has_room(command)
+        matches!(self.stage, Stage::Open)
+            && self
+                .places
+                .get(&command)
+                .is_some_and(|places| !places.is_empty())
     }
 
     /// The payload bytes the session's scheduler holds; the most they
@@ -558,12 +652,11 @@ impl Probe {
     /// bound under the caps in force (`WSZ-7`). Each is at most the next.
     #[must_use]
     pub fn send_bytes(&self) -> (u64, u64, u64) {
-        let link = self.link.lock();
-        let (held, under) = link.send_bytes();
+        let (held, under) = self.link.send_bytes();
         (
             u64::try_from(held).unwrap_or(u64::MAX),
             under,
-            link.send_bound(),
+            self.link.send_bound(),
         )
     }
 
@@ -571,6 +664,27 @@ impl Probe {
     /// opened counts it.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Duration> {
-        self.link.lock().receiver.next_deadline()
+        self.link.receiver.next_deadline()
     }
+
+    /// Whether a request the peer made was answered by nobody yet and
+    /// dropped: the probe keeps every one, so a close from a dropped
+    /// token is a defect here.
+    #[must_use]
+    pub fn dropped_a_token(&self) -> bool {
+        self.bench
+            .closed
+            .lock()
+            .expect("the bench's close")
+            .is_some()
+    }
+}
+
+/// How a whole message reached the probe.
+enum Delivered {
+    /// The peer started it; a request comes with its reply's place.
+    Started(Option<Owed>),
+    /// It answers the probe's request keyed by this command, whose place
+    /// it brings back.
+    Answer(Command, Place),
 }

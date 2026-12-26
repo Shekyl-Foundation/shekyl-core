@@ -51,8 +51,8 @@ use shekyl_levin::{
 };
 use shekyl_link::{
     Cap, Charge, Class, Close, Entitlement, Event, Finished, Ids, Late, Message, MessageId,
-    Outgoing, Place, Placed, Poll, Received, Receiver, Request, Sender, WindowCut,
-    PLACES_A_NOTICE, SEND_CELL_LEN, WINDOW_LEN,
+    Outgoing, Place, Placed, Poll, Received, Receiver, Request, Sender, WindowCut, PLACES_A_NOTICE,
+    SEND_CELL_LEN, WINDOW_LEN,
 };
 use shekyl_timing_engine::Tick;
 
@@ -861,5 +861,197 @@ pub(crate) fn read<K>(
             }
             Event::Dropped | Event::Admitted | Event::Appended => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use shekyl_capped_stream::StreamEnds;
+    use shekyl_levin::{
+        TipCaps, LINK_COMMANDS, MAX_UNFINISHED_MESSAGES, REQUESTS_IN_FLIGHT_BUNDLE_BODIES,
+        REQUEST_TABLE_CAPACITY,
+    };
+    use shekyl_link::{Late, MessageId, Name, PLACES_A_NOTICE};
+
+    use super::*;
+
+    /// A session's link state on a queue the test is the writer of, and
+    /// the places it opened with.
+    fn opened() -> (LinkState<()>, BTreeMap<Command, Vec<Place>>, StreamEnds) {
+        let ends = StreamEnds::open(CONNECTOR_QUEUE);
+        let (state, places) = LinkState::open(
+            TipCaps::of_empty_sections(),
+            Duration::from_secs(1),
+            &ends.session.send_half(),
+        );
+        (state, places, ends)
+    }
+
+    fn byte() -> Arc<[u8]> {
+        Arc::from([0u8].as_slice())
+    }
+
+    /// The places are made once, when the session opens, and are the
+    /// whole of what it may have in flight (`LO-1`): each command this
+    /// node starts gets its room, each reply it may owe one place, and
+    /// `SEND_ROOM` is their sum. Every place held at once is the scheduler
+    /// full, and one more reply owed is past the table.
+    ///
+    /// Red edit: in `LinkState::open`, make one place fewer for 2011 than
+    /// its room. The count is short.
+    #[test]
+    fn every_place_the_table_gives_is_made_once_and_held_at_once() {
+        let (mut state, mut places, _ends) = opened();
+        let now = Duration::from_secs(1);
+        let mut made = 0;
+        for command in Command::ALL {
+            let room = LINK_COMMANDS.started_room(command.link()).unwrap_or(0);
+            let given = places.get(&command).map_or(0, Vec::len);
+            assert_eq!(given, room, "{command:?}'s places");
+            made += given;
+        }
+        let notices = LINK_COMMANDS.notices();
+        assert_eq!(
+            made,
+            PLACES_A_NOTICE * notices + REQUEST_TABLE_CAPACITY + 1,
+            "each notice's two and each request's in-flight figure"
+        );
+        let mut last = 0;
+        let mut id = || {
+            last += 1;
+            MessageId::new(last)
+        };
+        let mut owed = 0;
+        for command in Command::ALL {
+            let most = LINK_COMMANDS.owed(command.link());
+            for _ in 0..most {
+                let place = state.owe(command, id()).expect("a place");
+                state
+                    .answer(now, place, command, byte(), Under::Bound(1))
+                    .expect("within its bound");
+                owed += 1;
+            }
+            if most > 0 {
+                assert!(state.owe(command, id()).is_err(), "past the table");
+            }
+        }
+        assert_eq!(owed, REQUEST_TABLE_CAPACITY + 1);
+        assert_eq!(
+            LINK_COMMANDS.owed(Command::ResponseBundleBodies.link()),
+            REQUESTS_IN_FLIGHT_BUNDLE_BODIES
+        );
+        for (command, places) in std::mem::take(&mut places) {
+            for place in places {
+                state
+                    .start(now, place, command, byte(), Under::Bound(1), None)
+                    .expect("a command's own place");
+            }
+        }
+        assert_eq!(state.sender.held(), SEND_ROOM);
+        assert!(MAX_UNFINISHED_MESSAGES >= notices);
+    }
+
+    /// The connector's writer runs beside the pump and may take a cell
+    /// the pump queued a moment ago, while the pump still loops: the lane
+    /// has room again, and that room is the cell's acknowledgement. Two
+    /// one-cell notices are due at every pump here, their places coming
+    /// back as they are cut, and a thread takes each cell as fast as it
+    /// can.
+    ///
+    /// No red edit: the pump cannot ask for a cell without the
+    /// acknowledgement (`Sender::cell_taken` returns the one way to ask),
+    /// so the fault this test was written for does not build. It stays as
+    /// the writer and the pump run against each other.
+    #[test]
+    fn a_cell_the_writer_takes_mid_pump_is_acknowledged() {
+        const PUMPS: u32 = 20_000;
+        // The taking thread ends when the pumps do, a panic included.
+        struct Done<'a>(&'a AtomicBool);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let (mut state, mut places, ends) = opened();
+        let mut free = places.remove(&Command::NewTransactions).expect("2002's");
+        assert_eq!(free.len(), PLACES_A_NOTICE);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _done = Done(&done);
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    if let Some(taken) = ends.writer_queue.pop_now() {
+                        ends.writer_queue.release(taken);
+                    }
+                }
+            });
+            for pump in 0..PUMPS {
+                let now = Duration::from_secs(u64::from(pump) + 1);
+                for place in std::mem::take(&mut free) {
+                    // A second notice waits for the first to leave.
+                    if let Err((untaken, _)) = state.start(
+                        now,
+                        place,
+                        Command::NewTransactions,
+                        byte(),
+                        Under::Bound(1),
+                        None,
+                    ) {
+                        panic!("a place is taken: {untaken:?}");
+                    }
+                }
+                for back in state.pump(now).back {
+                    let Back::Notice { place, .. } = back else {
+                        panic!("only notices are out");
+                    };
+                    free.push(place);
+                }
+            }
+        });
+    }
+
+    /// A last cell the writer took before its deadline is not late when
+    /// the deadline's wake reaches the task before the writer's does: the
+    /// expiry hears the connector first. The same cell still in the queue
+    /// at its deadline is late.
+    ///
+    /// Red edit: in `LinkState::expire_sends`, do not hear the connector.
+    /// The taken cell is then late.
+    #[test]
+    fn a_cell_taken_before_its_deadline_is_not_late_at_the_wake() {
+        let (mut state, mut places, ends) = opened();
+        let now = Duration::from_secs(1);
+        let place = places
+            .get_mut(&Command::NewTransactions)
+            .and_then(Vec::pop)
+            .expect("2002's");
+        state
+            .start(
+                now,
+                place,
+                Command::NewTransactions,
+                byte(),
+                Under::Bound(1),
+                None,
+            )
+            .map_err(|(untaken, _)| untaken)
+            .expect("taken");
+        let _back = state.pump(now);
+        let deadline = state.sender.next_deadline().expect("the cell is untaken");
+        assert_eq!(
+            state.expire_sends(deadline),
+            Err(Late {
+                name: Name {
+                    id: MessageId::new(1),
+                    reply: false
+                }
+            }),
+            "untaken at its deadline"
+        );
+        let taken = ends.writer_queue.pop_now().expect("the cell");
+        ends.writer_queue.release(taken);
+        assert_eq!(state.expire_sends(deadline), Ok(()));
     }
 }

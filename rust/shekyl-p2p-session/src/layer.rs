@@ -30,8 +30,8 @@ use tokio::sync::{oneshot, watch, Notify};
 
 use crate::board::{Board, Row};
 use crate::dial::{Channel, Dial};
-use crate::endpoint::Endpoint;
 use crate::door::Asks;
+use crate::endpoint::Endpoint;
 use crate::handle::{Control, Established, SessionHandle};
 use crate::handshake;
 use crate::link;

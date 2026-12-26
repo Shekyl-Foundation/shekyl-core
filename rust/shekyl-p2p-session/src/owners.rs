@@ -41,8 +41,8 @@ use crate::endpoint::Endpoint;
 use crate::handle::{Asked, Established};
 use crate::layer::PerConnector;
 use crate::place::{
-    BundleBodies, Complement, Headers, MissingTxs, RelayPlace, RelayPlaces, RequestPlace,
-    RequestKind, SyncPlace, SyncPlaces, Bodies,
+    Bodies, BundleBodies, Complement, Headers, MissingTxs, RelayPlace, RelayPlaces, RequestKind,
+    RequestPlace, SyncPlace, SyncPlaces,
 };
 
 /// The lease on one delivered message (`WSZ-6`, amended 2026-12-22): the

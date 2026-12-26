@@ -45,8 +45,7 @@ use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::door::{
-    Ask, AskHand, Asks, Door, Hand, Inbox, KeyDoor, Own, RelayDoor, SessionDoor, StemKey,
-    SyncDoor,
+    Ask, AskHand, Asks, Door, Hand, Inbox, KeyDoor, Own, RelayDoor, SessionDoor, StemKey, SyncDoor,
 };
 use crate::handle::{Control, Established};
 use crate::handshake;
@@ -57,8 +56,8 @@ use crate::link::{
 use crate::nonce::{InFlightNonce, NonceTake};
 use crate::owners::{Answered, ClaimCarrier, ProbeArrival, SyncInbound, Taken};
 use crate::place::{
-    Handed, NoticeKind, NoticePlace, RequestKind, RelayPlace, RelayPlaces, RequestPlace, StemVerdict, SyncPlace,
-    SyncPlaces, WindowToken,
+    Handed, NoticeKind, NoticePlace, RelayPlace, RelayPlaces, RequestKind, RequestPlace,
+    StemVerdict, SyncPlace, SyncPlaces, WindowToken,
 };
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::timing::{after, ticks, Deadlines, Due};
@@ -569,12 +568,10 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 match self.link.carry(now, places, payload, under, key) {
                     Ok(()) => {}
                     Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
-                    Err((_, [first, second])) => self.deliver(Back::Stem {
-                        key,
-                        at: now,
-                        first,
-                        second: Some(second),
-                    }),
+                    Err((untaken, [first, second])) => {
+                        tracing::debug!(id = ?self.id, ?untaken, "a carried stem over its cap was not taken");
+                        self.verdict(key, StemVerdict::NotSent, first, Some(second));
+                    }
                 }
             }
             Hand::Answer {
@@ -683,10 +680,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 match command {
                     Command::NewTransactions => relay.returned(
                         session,
-                        RelayPlace::Fluff(
-                            NoticePlace::new(place, self.relay_door()),
-                            Handed::Sent,
-                        ),
+                        RelayPlace::Fluff(NoticePlace::new(place, self.relay_door()), Handed::Sent),
                     ),
                     Command::NewCompactBlock => sync.returned(
                         session,
@@ -711,9 +705,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 second,
             } => self.verdict(
                 key,
-                StemVerdict::Finished {
-                    at: link::tick(at),
-                },
+                StemVerdict::Finished { at: link::tick(at) },
                 first,
                 second,
             ),
@@ -912,7 +904,12 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
             return;
         };
         match (std::mem::replace(&mut self.state, State::Closing), key) {
-            (State::Handshaking(Role::Outbound { nonce, aim, reply, .. }), Ask::Own(Own::Handshake)) => {
+            (
+                State::Handshaking(Role::Outbound {
+                    nonce, aim, reply, ..
+                }),
+                Ask::Own(Own::Handshake),
+            ) => {
                 // The handshake's place ends here: one is sent a session.
                 let _spent = place;
                 self.outbound_response(nonce, aim, reply, &message.payload, charge);
@@ -921,11 +918,16 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 self.state = State::Established(session.clone());
                 match key {
                     Ask::Own(Own::TimedSync) => {
-                        self.places.entry(Command::TimedSync).or_default().push(place);
+                        self.places
+                            .entry(Command::TimedSync)
+                            .or_default()
+                            .push(place);
                         self.timed_sync_response(&session, &message.payload, charge);
                     }
                     Ask::Own(Own::Handshake) => self.close(handshake::form_failure()),
-                    Ask::Sync(key) => self.sync_answer(&session, command, message, charge, key, place),
+                    Ask::Sync(key) => {
+                        self.sync_answer(&session, command, message, charge, key, place)
+                    }
                     Ask::Relay(key) => {
                         let Ok(batch) = route::decode_refill(&message.payload) else {
                             self.close(handshake::form_failure());
