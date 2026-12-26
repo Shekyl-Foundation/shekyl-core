@@ -261,7 +261,8 @@ pub(super) fn build_error_kind(err: &SendError) -> BuildErrorKind {
             BuildErrorKind::DaemonUnavailable
         }
         SendError::SubmitLoopBreakerTripped { .. } => BuildErrorKind::SubmitLoopBreakerTripped,
-        SendError::LedgerStopped(_) | SendError::ProverStopped => BuildErrorKind::WalletClosed,
+        SendError::LedgerStopped(_) => BuildErrorKind::WalletClosed,
+        SendError::ProverStopped => BuildErrorKind::ProverUnavailable,
     }
 }
 

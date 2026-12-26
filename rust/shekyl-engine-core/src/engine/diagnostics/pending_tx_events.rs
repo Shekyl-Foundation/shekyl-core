@@ -70,6 +70,11 @@ pub enum BuildErrorKind {
     /// `Signer` trait lands in C4α.
     SignerUnavailable,
 
+    /// The wallet's prover stopped, so the build's proofs were not made: the
+    /// wallet closed while the build ran, or the prover fail-stopped.
+    /// Mirrors [`SendError::ProverStopped`](crate::engine::error::SendError::ProverStopped).
+    ProverUnavailable,
+
     /// `LedgerEngine` reports the snapshot is not yet ready for
     /// build (e.g., wallet has not yet completed its first scan).
     /// V3.0 has no caller-visible "engine not ready" variant on
@@ -83,9 +88,8 @@ pub enum BuildErrorKind {
     /// RPC, etc.). Mirrors [`SendError::Io`](crate::engine::error::SendError::Io).
     DaemonUnavailable,
 
-    /// The ledger's owner or the prover stopped: the wallet closed while the
-    /// build ran. Mirrors [`SendError::LedgerStopped`](crate::engine::error::SendError::LedgerStopped)
-    /// and [`SendError::ProverStopped`](crate::engine::error::SendError::ProverStopped).
+    /// The ledger's owner stopped: the wallet closed while the build ran.
+    /// Mirrors [`SendError::LedgerStopped`](crate::engine::error::SendError::LedgerStopped).
     WalletClosed,
 
     /// The configured `OutputSelector` returned a set whose

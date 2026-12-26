@@ -80,10 +80,7 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::error::{KeyEngineError, KeyError};
-use super::traits::key::{
-    AccountPublicAddress, KeyEngine, OutputPosition, OutputPositions, SourceSecretsBundle,
-    TxSignatures, TxToSign,
-};
+use super::traits::key::{OutputPosition, OutputPositions, SourceSecretsBundle};
 
 /// The M3a in-process `KeyEngine` implementor.
 ///
@@ -123,8 +120,10 @@ pub struct LocalKeys {
     scanner: Scanner,
 
     /// Cached account-level public address material. Returned by
-    /// reference from [`KeyEngine::account_public_address`].
-    account_public_address: AccountPublicAddress,
+    /// reference from the in-thread key engine's `account_public_address`,
+    /// which only tests and the bench surface build.
+    #[cfg(any(test, feature = "bench-internals"))]
+    account_public_address: super::traits::key::AccountPublicAddress,
 }
 
 /// Key material whose spend public key is a prime-order point: the only
@@ -263,15 +262,14 @@ impl LocalKeys {
     /// path reads the bytes.
     pub(crate) fn from_keys_blob(keys: CheckedKeys) -> Self {
         let CheckedKeys { keys, scanner } = keys;
-        let account_public_address = AccountPublicAddress {
-            pqc_public_key: keys.pqc_public_key.to_vec(),
-            classical_address_bytes: keys.classical_address_bytes.to_vec(),
-        };
-
         Self {
+            #[cfg(any(test, feature = "bench-internals"))]
+            account_public_address: super::traits::key::AccountPublicAddress {
+                pqc_public_key: keys.pqc_public_key.to_vec(),
+                classical_address_bytes: keys.classical_address_bytes.to_vec(),
+            },
             keys,
             scanner,
-            account_public_address,
         }
     }
 
@@ -474,14 +472,22 @@ pub(crate) fn output_handles_under(
         .collect()
 }
 
-impl KeyEngine for LocalKeys {
+/// The in-thread key engine, for tests and the bench surface only: it
+/// proves on the caller's thread ([`super::sign_bridge::sign_tx`]). The
+/// wallet signs through [`KeyEngineHandle`](super::key_actor::KeyEngineHandle),
+/// whose proofs run on the prover (`OWNERSHIP_ROUND.md` package 3).
+#[cfg(any(test, feature = "bench-internals"))]
+impl super::traits::key::KeyEngine for LocalKeys {
     type Error = KeyEngineError;
 
-    fn account_public_address(&self) -> &AccountPublicAddress {
+    fn account_public_address(&self) -> &super::traits::key::AccountPublicAddress {
         &self.account_public_address
     }
 
-    async fn sign_transaction(&self, tx: TxToSign) -> Result<TxSignatures, Self::Error> {
+    async fn sign_transaction(
+        &self,
+        tx: super::traits::key::TxToSign,
+    ) -> Result<super::traits::key::TxSignatures, Self::Error> {
         super::sign_bridge::sign_tx(self, &super::key_actor::key_set::ExitKeySets::none(), &tx)
     }
 }

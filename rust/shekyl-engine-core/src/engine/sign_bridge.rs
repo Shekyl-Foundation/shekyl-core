@@ -19,9 +19,9 @@ use shekyl_curve_tree::WidePath;
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::outputs::{BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys};
 use shekyl_tx_builder::{
-    phase1_payload_hashes, prepare_spend_proof, prove_spend, sign_pqc_auths,
-    tx_prefix_hash_from_parts, InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs,
-    SpendInput, SpendProofRequest, TxBuilderError, WireEncodeInput,
+    phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
+    InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs, SpendInput, SpendProofRequest,
+    TxBuilderError, WireEncodeInput,
 };
 use shekyl_units::AtomicUnits;
 
@@ -671,15 +671,16 @@ pub(crate) fn authorize_tx(
 
 /// A whole send in one call, on the caller's thread: [`prepare_tx`], the
 /// prover's half ([`prove_spend`]), the wire, and [`authorize_tx`]. The
-/// in-thread [`LocalKeys`] signs this way; the key owner runs the steps
-/// apart, with the proof on the prover.
+/// in-thread [`LocalKeys`] signs this way, in tests and benches only; the
+/// key owner runs the steps apart, with the proof on the prover.
+#[cfg(any(test, feature = "bench-internals"))]
 pub(crate) fn sign_tx(
     local: &LocalKeys,
     exit: &ExitKeySets,
     tx: &TxToSign,
 ) -> Result<TxSignatures, KeyEngineError> {
     let PreparedSpend { request, layout } = prepare_tx(local, exit, tx)?;
-    let signed = prove_spend(request).map_err(|e| builder_refused(&e))?;
+    let signed = shekyl_tx_builder::prove_spend(request).map_err(|e| builder_refused(&e))?;
     let wire = layout.wire(&signed)?;
     let pqc_auths = authorize_tx(local, exit, tx, &wire)?;
     Ok(layout.signatures(signed, &pqc_auths))

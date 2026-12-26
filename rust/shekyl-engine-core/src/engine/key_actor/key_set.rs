@@ -62,8 +62,10 @@ pub(crate) use shekyl_engine_state::KeySet;
 pub(crate) struct ExitKeySets(BTreeMap<u32, ExitKeys>);
 
 impl ExitKeySets {
-    /// No exit keys: a wallet that stakes nothing, and the tests of
-    /// everything else.
+    /// No exit keys: the tests of everything else, and the in-thread
+    /// key engine. An open wallet derives its set ([`Self::derive`]), empty
+    /// when it stakes nothing.
+    #[cfg(any(test, feature = "bench-internals"))]
     pub(crate) fn none() -> Self {
         Self(BTreeMap::new())
     }
