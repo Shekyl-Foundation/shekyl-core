@@ -54,6 +54,11 @@ pub(crate) static RESPONSES: Mutex<Vec<(String, Response)>> = Mutex::new(Vec::ne
 /// the node tag and the line's fields.
 pub(crate) static SEATED: Mutex<Vec<(String, Seated)>> = Mutex::new(Vec::new());
 
+/// Every body request the owner logged as finding no place on its session:
+/// the node tag. The planner asks for a 2013 place when it chooses its
+/// session, so a sync logs none.
+pub(crate) static UNPLACED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The fields of one `a sync response` line. Read by
 /// `chain_sync_loopback.rs`; every test crate that includes this file
 /// records them.
@@ -158,7 +163,8 @@ where
         let profiles = fields.message.contains("the phases so far");
         let responses = fields.message.contains("a sync response");
         let seated = fields.message.contains("a body span seated");
-        if !closes && !profiles && !responses && !seated {
+        let unplaced = fields.message.contains("a body request found no place");
+        if !closes && !profiles && !responses && !seated && !unplaced {
             return;
         }
         let tag = ctx.event_scope(event).and_then(|scope| {
@@ -166,6 +172,12 @@ where
                 .from_root()
                 .find_map(|span| span.extensions().get::<Tag>().map(|tag| tag.0.clone()))
         });
+        if unplaced {
+            if let Some(tag) = tag {
+                UNPLACED.lock().expect("unplaced").push(tag);
+            }
+            return;
+        }
         if profiles {
             if let (Some(tag), Some(profile)) = (tag, fields.profile) {
                 PROFILES.lock().expect("profiles").push((tag, profile));

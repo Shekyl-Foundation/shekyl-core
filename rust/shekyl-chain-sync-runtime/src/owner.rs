@@ -72,17 +72,22 @@
 //!   the body store holds goes back at once and the rest is asked of the
 //!   sender as 2016; its 2017 answers the ask whose request id it
 //!   carries and is accepted body by body.
-//! - **Requests** this node sends carry the id the session gave them, and
-//!   a reply is matched to its request by that id alone. Each command has
-//!   a capacity per session, held by the link's table: the owner asks the
-//!   session whether the command has room before it sends, and the
-//!   table's refusal is its signal. The model does not emit a header or
-//!   body request the table cannot hold, and a request it did emit that
-//!   the table refuses is forgotten here: the link does not have it. A
-//!   2009 or a 2016 with no room is not sent, and the model is told. A
-//!   reply to a header place the model is not judging frees that place. A
-//!   reply to any other request the model does not await is dropped, with
-//!   no fault to the peer.
+//! - **Places** are the session's, handed to this task when the session is
+//!   established and held by it alone (`SESSION_OWNER_ROUND.md`, `LO-1`):
+//!   one per request each command may have in flight, and two for each
+//!   notice. A request is sent in its command's place with a [`SyncKey`]
+//!   saying what it asked; the reply comes back with that key and the
+//!   place, and is matched by nothing else (`LO-2`). A notice's place comes
+//!   back when its last cell is cut. The model does not emit a header or
+//!   body request with no place, and a request it did emit that finds none
+//!   is forgotten here: the link does not have it. A 2009 or a 2016 with no
+//!   place is not sent, and the model is told. A reply to a header place
+//!   the model is not judging frees that place. A reply to any other
+//!   request the model does not await is dropped, with no fault to the
+//!   peer. A place dropped unspent closes its session, so every place is
+//!   spent, held, or dropped with the session's seat once it has closed.
+//!   When this task ends its seats drop, and each session it still held
+//!   closes as this node's own close.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -105,9 +110,10 @@ use shekyl_levin::{
     RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
-    Asked, ClaimCarrier, CloseCause, CloseKind, Command as WireCommand, EncodedNotice,
-    EncodedReply, Established, Notice, Reply as Answer, Request as Asking, RequestId, SendRefused,
-    SocketId, SyncInbound, Taken,
+    Answered, Asked, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk,
+    ClaimCarrier, CloseCause, CloseKind, CompactBlock, Encoded, EncodedReply, Established, Handed,
+    Headers, MissingTxs, NoticeKind, Reply as Answer, RequestKind, RequestPlace, SocketId,
+    SyncInbound, SyncPlace, SyncPlaces, Taken,
 };
 use shekyl_runtime::{Pool, RuntimeBudget, ThreadName};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
@@ -500,7 +506,7 @@ enum Input {
         session: Session,
         h: BlockHeight,
         offered: Result<BundleOffered, String>,
-        relay: Option<EncodedNotice>,
+        relay: Option<Encoded<Bundle>>,
     },
     /// The latch write a `RaiseAlarm` asked for was refused.
     AlarmRefused,
@@ -547,8 +553,8 @@ fn encode_reply(reply: &Answer) -> Result<EncodedReply, String> {
 }
 
 /// Encode a notice once, for every session it goes to.
-fn encode_notice(notice: &Notice) -> Result<EncodedNotice, String> {
-    notice.encode().map_err(|err| err.to_string())
+fn encode_notice<C: NoticeKind>(notice: &C::Payload) -> Result<Encoded<C>, String> {
+    Encoded::<C>::encode(notice).map_err(|err| err.to_string())
 }
 
 /// A body request the owner did not send, told to the model after the
@@ -642,9 +648,10 @@ enum Served {
     Close(MissingTxsRefused),
 }
 
-/// What this node asked a session, kept under the id the request went
-/// under until its reply. The link layer matches a reply to its request
-/// by that id; this is what the owner needs to hand the reply on.
+/// What this node asked a session: the key a request is sent with, back
+/// with its reply (`LO-2`). The link layer matches a reply to its request
+/// by the id the request went under; this is what the owner needs to hand
+/// the reply on.
 enum Out {
     /// A 2011, and the model's id for it.
     Headers(u64),
@@ -656,70 +663,48 @@ enum Out {
     Bundles(BundleAsk),
 }
 
-/// One session's requests out, by the id each went under. A reply is
-/// matched to its request by that id and by nothing else: replies come
-/// in any order (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5, amended
-/// 2026-12-22). `I` is the id a request goes out under.
-struct Asks<I = RequestId> {
-    out: HashMap<I, Out>,
-}
+/// The key chain sync asks a session with: what the request asked, back
+/// with its reply. The session holds it in the request's entry and never
+/// reads it (`LO-2`).
+pub struct SyncKey(Out);
 
-impl<I> Default for Asks<I> {
-    fn default() -> Self {
-        Self {
-            out: HashMap::new(),
-        }
+impl std::fmt::Debug for SyncKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SyncKey")
     }
 }
 
-impl<I: Eq + std::hash::Hash> Asks<I> {
-    /// The request that went out under `id` is answered: what it was.
-    /// `None` for an id nothing is held under.
-    fn answered(&mut self, id: &I) -> Option<Out> {
-        self.out.remove(id)
-    }
+/// An established session as this owner holds it: the handle it closes
+/// through, and the places it sends in. Dropped when the session layer
+/// says the session closed, and not before: a place dropped on a live
+/// session closes it.
+struct Seat {
+    handle: Established,
+    places: SyncPlaces<SyncKey>,
 }
 
-/// The sessions' command tables, as the model's body planner asks them:
-/// each session's own answer for 2013, read when it is asked. A session
-/// this owner does not hold has no room.
-struct Tables<'a>(&'a BTreeMap<Session, Established>);
+/// The sessions' places, as the model's body planner asks them: a session
+/// has room for a 2013 when this owner holds a place for one on it. A
+/// session this owner does not hold has no room.
+struct Tables<'a>(&'a BTreeMap<Session, Seat>);
 
 impl CommandTables<Session> for Tables<'_> {
     fn has_room_for_bodies(&self, session: Session) -> bool {
         self.0
             .get(&session)
-            .is_some_and(|handle| handle.has_room(WireCommand::RequestBodies))
+            .is_some_and(|seat| !seat.places.bodies.is_empty())
     }
 }
 
 /// Why a request was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unasked {
-    /// The session did not take it and is still open: the command has no
-    /// room in its table or no place in its send scheduler. The request
-    /// is held back or dropped, and the session keeps its standing.
+    /// The session is held and had no place for it, or its payload did
+    /// not encode: nothing was sent, and the session keeps its standing.
+    /// The request is held back or dropped.
     NoRoom,
-    /// The session is closed.
+    /// The session is not held: the session layer said it closed.
     Gone,
-}
-
-impl Unasked {
-    /// What a session's refusal of a request is to sync. Only a closed
-    /// session is gone: any other refusal leaves the session open, and
-    /// the request is one it did not take.
-    fn of(refused: &SendRefused) -> Self {
-        match refused {
-            SendRefused::Closed => Self::Gone,
-            // No room, a refusal that is not a request's, or a payload
-            // that did not encode: nothing was sent, and nothing closed.
-            SendRefused::Full { .. }
-            | SendRefused::Encoding(_)
-            | SendRefused::Open { .. }
-            | SendRefused::Busy
-            | SendRefused::NotTheAnswer { .. } => Self::NoRoom,
-        }
-    }
 }
 
 /// What the owner keeps beside the model.
@@ -747,10 +732,10 @@ struct Owner<C: Clock + Clone, R> {
     /// Header and body requests in flight, and seat waits. Records the
     /// profile is timed from. Nothing the owner decides reads them.
     transit: Transit,
-    /// The established sessions, as the session layer handed them. The
-    /// owner sends to these and no other: there is no handle to a session
-    /// whose handshake has not completed.
-    sessions: BTreeMap<Session, Established>,
+    /// The established sessions, as the session layer handed them, with
+    /// this owner's places on each. The owner sends to these and no other:
+    /// there is no place on a session whose handshake has not completed.
+    sessions: BTreeMap<Session, Seat>,
     seats: Option<usize>,
     /// The header frontier, published for the ingest's ranked list after
     /// each batch of commands (`RANDOMX_CACHE_ACTOR.md` §5.1). The ingest
@@ -758,8 +743,6 @@ struct Owner<C: Clock + Clone, R> {
     frontier: watch::Sender<Option<Frontier>>,
     state_tx: watch::Sender<SyncState>,
     published: Published,
-    /// What each session has been asked and has not answered, by request id.
-    asks: HashMap<Session, Asks>,
     /// The rules in force at each height: a body request's answer cap is
     /// read under the rules of the span it asks for.
     rules: ChainRules,
@@ -813,6 +796,11 @@ struct SentResidence {
 ///   any pop that could return it. A returned bundle is the same hash, so
 ///   it is never fanned out a second time.
 ///
+/// - A session that returns a 2015's place "not taken" forgets what it has
+///   been sent. The place does not say which bundle it carried, and the
+///   session was not sent it: the next claim of a dialed session sends
+///   what it lacks again, and a duplicate is only bytes.
+///
 /// After a restart the session sets are empty, so each dialed session is
 /// sent the own open bundles once more. The fan-out record is filled from
 /// the marks at start. Until that read lands it stays [`OneShot::Unread`],
@@ -860,6 +848,15 @@ impl OwnSent {
         }
         if let OneShot::Sent(relayed) = &mut self.one_shot {
             relayed.retain(|hash| marks.iter().any(|(_, mark)| mark.hash == *hash));
+        }
+    }
+
+    /// A 2015's place came back on `session`. One not taken was not sent,
+    /// and the place does not say which bundle it carried: the session
+    /// forgets every own bundle it was recorded as sent (the type's docs).
+    fn returned(&mut self, session: Session, handed: Handed) {
+        if handed == Handed::NotTaken {
+            self.on.remove(&session);
         }
     }
 
@@ -992,7 +989,6 @@ where
         frontier,
         state_tx,
         published,
-        asks: HashMap::new(),
         rules,
         memo: DrawableMemo::new(),
         named_stall: None,
@@ -1336,28 +1332,79 @@ where
         self.commands(out);
     }
 
-    /// A session the layer established. The first `Inbound` of a session
-    /// is its `Established`; a message or a claim that arrives for one not
-    /// yet held is still an established session, by type, and is admitted
-    /// the same way.
-    fn opened(&mut self, established: &Established) -> Session {
+    /// A session the layer established, with this owner's places on it.
+    /// The first `Inbound` of a session is its `Established`: the session
+    /// layer tells the owners before it delivers anything of the session's.
+    fn opened(&mut self, established: Established, places: SyncPlaces<SyncKey>) {
         let session = Session::new(established.id());
-        if self.sessions.contains_key(&session) {
-            return session;
-        }
         let transit = match declaration(established.connector().column()).transit_ms() {
             Assessment::Assessed(ms) => Duration::from_millis(u64::from(ms.ms())),
             Assessment::NotAssessed => Duration::ZERO,
         };
-        self.sessions.insert(session, established.clone());
+        let seat = Seat {
+            handle: established,
+            places,
+        };
+        if self.sessions.insert(session, seat).is_some() {
+            // One session is established once; a second would be the
+            // layer's fault, and the first seat's places closed it.
+            tracing::error!(%session, "a session was established twice");
+            return;
+        }
         self.event(Event::SessionOpened { session, transit });
-        session
+    }
+
+    /// The session `established` names, when this owner holds it. One it
+    /// does not hold has closed: the session layer said so before
+    /// anything else of the session's could arrive after it.
+    fn held(&self, established: &Established) -> Option<Session> {
+        let session = Session::new(established.id());
+        self.sessions.contains_key(&session).then_some(session)
+    }
+
+    /// A notice's place came back on `session`.
+    fn returned(&mut self, session: Session, place: SyncPlace) {
+        let handed = match place {
+            SyncPlace::CompactBlock(place, handed) => {
+                if let Some(seat) = self.sessions.get_mut(&session) {
+                    seat.places.compact_blocks.push(place);
+                }
+                handed
+            }
+            SyncPlace::Bundle(place, handed) => {
+                if let Some(seat) = self.sessions.get_mut(&session) {
+                    seat.places.bundles.push(place);
+                }
+                self.own.returned(session, handed);
+                handed
+            }
+        };
+        if handed == Handed::NotTaken {
+            // Over the cap in force at hand-over (`LO-2`): the session is
+            // open, and the peer learns of it elsewhere. A cap falls at
+            // once on a reorg onto a shorter chain.
+            tracing::debug!(%session, "a notice over the cap in force was not taken");
+        }
+    }
+
+    /// A request's place came back with its answer: `session` may ask in
+    /// it again. One whose session this owner no longer holds is dropped
+    /// with it; that session has closed.
+    fn place_back<K: RequestKind>(
+        &mut self,
+        session: Session,
+        place: RequestPlace<K, SyncKey>,
+        of: fn(&mut SyncPlaces<SyncKey>) -> &mut Vec<RequestPlace<K, SyncKey>>,
+    ) {
+        if let Some(seat) = self.sessions.get_mut(&session) {
+            of(&mut seat.places).push(place);
+        }
     }
 
     fn inbound(&mut self, inbound: Inbound) {
         match inbound {
-            Inbound::Established(established) => {
-                self.opened(&established);
+            Inbound::Established(established, places) => {
+                self.opened(established, places);
             }
             Inbound::Claim {
                 session,
@@ -1365,7 +1412,9 @@ where
                 carrier,
                 taken,
             } => {
-                let session = self.opened(&session);
+                let Some(session) = self.held(&session) else {
+                    return;
+                };
                 self.claim(session, &sync, carrier);
                 drop(taken);
                 self.give_own(session);
@@ -1375,8 +1424,13 @@ where
                 message,
                 taken,
             } => {
-                let session = self.opened(&session);
+                let Some(session) = self.held(&session) else {
+                    return;
+                };
                 self.message(session, message, taken);
+            }
+            Inbound::Returned(established, place) => {
+                self.returned(Session::new(established.id()), place);
             }
             Inbound::Closed(facts) => {
                 let session = Session::new(facts.id);
@@ -1386,7 +1440,6 @@ where
                 }
                 self.transit.forget_session(session);
                 self.serving.remove(&session);
-                self.asks.remove(&session);
                 self.own.on.remove(&session);
                 self.door.session_closed(SessionId(session.socket().get()));
                 self.event(Event::SessionClosed { session });
@@ -1398,14 +1451,19 @@ where
     /// model still awaits it, and `taken` drops with it; a request is
     /// served, and `taken` is held until the answer is sent. A relayed
     /// bundle is held to the queue's verdict the same way.
-    fn message(&mut self, session: Session, message: SyncInbound, taken: Taken) {
+    fn message(&mut self, session: Session, message: SyncInbound<SyncKey>, taken: Taken) {
         match message {
             SyncInbound::NewCompactBlock(payload) => {
                 self.announce(session, &payload);
                 drop(taken);
             }
-            SyncInbound::MissingTxs(id, payload) => {
-                if let Some(Out::MissingTxs(block)) = self.answered(session, id) {
+            SyncInbound::MissingTxs(Answered {
+                key,
+                place,
+                payload,
+            }) => {
+                self.place_back(session, place, |places| &mut places.missing_txs);
+                if let Out::MissingTxs(block) = key.0 {
                     self.missing_txs_answered(session, block, &payload);
                 }
                 drop(taken);
@@ -1421,9 +1479,14 @@ where
                     }
                 }
             }
-            SyncInbound::ResponseHeaders(id, payload) => {
-                match self.answered(session, id) {
-                    Some(Out::Headers(request)) if self.sync.awaits(session, request) => {
+            SyncInbound::ResponseHeaders(Answered {
+                key,
+                place,
+                payload,
+            }) => {
+                self.place_back(session, place, |places| &mut places.headers);
+                match key.0 {
+                    Out::Headers(request) if self.sync.awaits(session, request) => {
                         if let Some(sent) = self.transit.take_headers(session) {
                             let transit = sent.elapsed();
                             self.executor
@@ -1442,22 +1505,25 @@ where
                             bytes: payload,
                         });
                     }
-                    Some(Out::Headers(request)) => {
+                    Out::Headers(request) => {
                         // The place was held: the answer is not judged, and
-                        // the link has released it. The model builds the
-                        // next request for that place.
+                        // its place is back. The model builds the next
+                        // request for that place.
                         tracing::debug!(%session, "a header response to a request sync no longer awaits frees its place");
                         self.event(Event::HeaderPlaceFreed { session, request });
                     }
-                    Some(_) | None => {}
+                    Out::Bodies(_) | Out::MissingTxs(_) | Out::Bundles(_) => {}
                 }
                 drop(taken);
             }
-            SyncInbound::ResponseBodies(id, payload) => {
-                let awaited = match self.answered(session, id) {
-                    Some(Out::Bodies(request)) if self.sync.awaits(session, request) => {
-                        Some(request)
-                    }
+            SyncInbound::ResponseBodies(Answered {
+                key,
+                place,
+                payload,
+            }) => {
+                self.place_back(session, place, |places| &mut places.bodies);
+                let awaited = match key.0 {
+                    Out::Bodies(request) if self.sync.awaits(session, request) => Some(request),
                     _ => None,
                 };
                 if let Some(request) = awaited {
@@ -1513,9 +1579,14 @@ where
                     }
                 }
             }
-            SyncInbound::ResponseBundleBodies(id, payload) => {
+            SyncInbound::ResponseBundleBodies(Answered {
+                key,
+                place,
+                payload,
+            }) => {
                 drop(taken);
-                if let Some(Out::Bundles(ask)) = self.answered(session, id) {
+                self.place_back(session, place, |places| &mut places.bundle_bodies);
+                if let Out::Bundles(ask) = key.0 {
                     self.bundle_bodies_answered(session, &ask, &payload);
                 }
             }
@@ -1541,7 +1612,7 @@ where
         let h = reference.h();
         tokio::spawn(async move {
             // Encoded before the offer takes the two: sent only if queued.
-            let relay = encode_notice(&relay_message(&reference, &body)).ok();
+            let relay = encode_notice::<Bundle>(&relay_message(&reference, &body)).ok();
             let offered = door
                 .offer_bundle(reference, body)
                 .await
@@ -1563,10 +1634,10 @@ where
     /// the store's part as the store's, never as the session's answer, and
     /// counts the ask until that answer or until no 2016 went out.
     ///
-    /// **The asks a session may leave unanswered are bounded by the
-    /// session's command table**, which gives 2016 its room. Past it no
-    /// 2016 is sent and the command is reported as not asked; nobody is
-    /// closed for it. A 2017 is matched to its 2016 by the request's id.
+    /// **The asks a session may leave unanswered are bounded by its 2016
+    /// places.** With none held no 2016 is sent and the command is
+    /// reported as not asked; nobody is closed for it. A 2017 comes back
+    /// with its 2016's key.
     fn ask_bundle_bodies(
         &mut self,
         session: Session,
@@ -1605,8 +1676,8 @@ where
     }
 
     /// Send `session` a 2016 for `references`, `block`'s bodies the store
-    /// does not hold, and keep it under its id for its 2017. `false` when
-    /// no 2016 went out: the session is gone, or 2016 has no room on it.
+    /// does not hold, keyed with what it asked for its 2017. `false` when
+    /// no 2016 went out: the session is gone, or holds no 2016 place.
     fn send_bundle_ask(
         &mut self,
         session: Session,
@@ -1635,21 +1706,21 @@ where
             block,
             references: asked.into_references(),
         });
-        let asking = Asking::BundleBodies {
+        let asking = BundleBodiesAsk {
             request,
             answer_cap,
         };
-        match self.ask(session, &asking, out) {
+        match self.ask::<BundleBodies>(session, &asking, out, |places| &mut places.bundle_bodies) {
             Ok(()) => true,
             Err(Unasked::NoRoom) => {
-                tracing::debug!(%session, %block, "bundle body requests have no room on the session: not asked");
+                tracing::debug!(%session, %block, "no 2016 place on the session: not asked");
                 false
             }
             Err(Unasked::Gone) => false,
         }
     }
 
-    /// A session's 2017, for the 2016 `ask`, matched by the request's id.
+    /// A session's 2017, for the 2016 `ask`, back with that 2016's key.
     /// One that is not an answer to the references asked closes the
     /// session (`accept_bundle_bodies`). The bodies it carries go to the
     /// model, which decides what an empty answer means.
@@ -1703,43 +1774,49 @@ where
         }
     }
 
-    /// The request `id` on `session` is answered: what it was. `None` for
-    /// an id this owner holds nothing under.
-    fn answered(&mut self, session: Session, id: RequestId) -> Option<Out> {
-        self.asks.get_mut(&session)?.answered(&id)
-    }
-
-    /// Send `asking` to `session` and keep `out` under its id.
+    /// Send `payload` to `session` in one of its places for `K`, keyed
+    /// with `out`, which comes back with the answer.
     ///
-    /// The table is asked first: a command with no room is not built into
-    /// bytes, and the caller holds its request back or drops it.
-    fn ask(&mut self, session: Session, asking: &Asking, out: Out) -> Result<(), Unasked> {
-        let Some(handle) = self.sessions.get(&session) else {
+    /// The place is looked for first: a command with no place is not
+    /// built into bytes, and the caller holds its request back or drops
+    /// it. A payload that does not encode leaves the place held.
+    fn ask<K: RequestKind>(
+        &mut self,
+        session: Session,
+        payload: &K::Payload,
+        out: Out,
+        of: fn(&mut SyncPlaces<SyncKey>) -> &mut Vec<RequestPlace<K, SyncKey>>,
+    ) -> Result<(), Unasked> {
+        let Some(seat) = self.sessions.get_mut(&session) else {
             return Err(Unasked::Gone);
         };
-        if !handle.has_room(asking.command()) {
+        let places = of(&mut seat.places);
+        if places.is_empty() {
             return Err(Unasked::NoRoom);
         }
-        match handle.request(asking) {
-            Ok(id) => {
-                self.asks.entry(session).or_default().out.insert(id, out);
-                Ok(())
+        let asking = match Asking::<K>::encode(payload) {
+            Ok(asking) => asking,
+            Err(err) => {
+                tracing::error!(%session, %err, "a request did not encode: not asked");
+                return Err(Unasked::NoRoom);
             }
-            Err(refused) => {
-                tracing::debug!(%session, %refused, "a request was not taken");
-                Err(Unasked::of(&refused))
-            }
+        };
+        if let Some(place) = places.pop() {
+            place.ask(&asking, SyncKey(out));
         }
+        Ok(())
     }
 
     /// Send the model's header request `id`. `true` when it went out.
     ///
     /// The model emits one only when its place is free, which is the
-    /// link's place for that request. A table that refuses it disagrees
-    /// with that account: the request was not sent, so the model forgets
-    /// it and the next event plans again.
-    fn ask_headers(&mut self, session: Session, id: u64, request: RequestHeaders) -> bool {
-        match self.ask(session, &Asking::Headers(request), Out::Headers(id)) {
+    /// session's place for that request. A session with no place
+    /// disagrees with that account: the request was not sent, so the model
+    /// forgets it and the next event plans again.
+    fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> bool {
+        match self.ask::<Headers>(session, request, Out::Headers(id), |places| {
+            &mut places.headers
+        }) {
             Ok(()) => {
                 self.transit.note_headers(session, Instant::now());
                 true
@@ -1756,10 +1833,10 @@ where
     /// Send the model's body request `id`, whose answer may be
     /// `answer_cap` bytes. `true` when it went out.
     ///
-    /// The planner asked the session's table before it emitted this
-    /// request. A refusal means that account and the table disagree: the
-    /// span leaves, and the session is not excluded for a request it was
-    /// not sent.
+    /// The planner asked whether the session had a place before it emitted
+    /// this request. None now means that account and the places disagree:
+    /// the span leaves, and the session is not excluded for a request it
+    /// was not sent.
     fn ask_bodies(
         &mut self,
         session: Session,
@@ -1768,11 +1845,13 @@ where
         answer_cap: u64,
     ) -> bool {
         let hashes = request.hashes.len();
-        let asking = Asking::Bodies {
+        let asking = BodiesAsk {
             request,
             answer_cap,
         };
-        match self.ask(session, &asking, Out::Bodies(id)) {
+        match self.ask::<Bodies>(session, &asking, Out::Bodies(id), |places| {
+            &mut places.bodies
+        }) {
             Ok(()) => {
                 self.transit.note_bodies(session, Instant::now(), hashes);
                 true
@@ -1848,7 +1927,7 @@ where
         let dialed = self
             .sessions
             .get(&session)
-            .is_some_and(|established| established.direction() == Direction::Outbound);
+            .is_some_and(|seat| seat.handle.direction() == Direction::Outbound);
         if !dialed {
             return;
         }
@@ -1863,10 +1942,10 @@ where
     /// Send `bundle` as 2015, encoded once, through [`relay::fan_out`].
     /// `only` names the one session to consider; `None` is every
     /// established session. A session that already has this residence, or
-    /// that the gate holds back, or that has no room, is not recorded.
+    /// that the gate holds back, or that holds no place, is not recorded.
     /// `false` when the notice did not encode: the fan-out was not attempted.
     fn relay_marked(&mut self, bundle: &MarkedBundle, only: Option<Session>) -> bool {
-        let encoded = match encode_notice(&relay_message(
+        let encoded = match encode_notice::<Bundle>(&relay_message(
             &bundle.entry.queued.reference,
             &bundle.entry.body,
         )) {
@@ -1880,9 +1959,12 @@ where
         let own = &self.own;
         let sync = &self.sync;
         let sent = relay::fan_out(
-            self.sessions.iter().filter(|(session, _)| {
-                only.is_none_or(|one| one == **session) && !own.has(**session, &bundle.mark)
-            }),
+            self.sessions
+                .iter_mut()
+                .filter(|(session, _)| {
+                    only.is_none_or(|one| one == **session) && !own.has(**session, &bundle.mark)
+                })
+                .map(|(session, seat)| (session, &mut seat.places.bundles)),
             None,
             &encoded,
             relay::Relayed::Bundle(bundle.entry.h),
@@ -1989,13 +2071,16 @@ where
                 // session, as the supplier had it (`SCS-P25`).
                 Ok(BundleOffered::Queued { .. }) => {
                     if let Some(encoded) = relay {
+                        let sync = &self.sync;
                         relay::fan_out(
-                            self.sessions.iter(),
+                            self.sessions
+                                .iter_mut()
+                                .map(|(session, seat)| (session, &mut seat.places.bundles)),
                             Some(session),
                             &encoded,
                             relay::Relayed::Bundle(h),
-                            &self.sync.rules_at(h),
-                            |session| self.sync.claimed_count(session),
+                            &sync.rules_at(h),
+                            |session| sync.claimed_count(session),
                         );
                     }
                 }
@@ -2091,20 +2176,23 @@ where
             }
         };
         // Encoded once, sent to every session.
-        let encoded = match Notice::NewCompactBlock(compact).encode() {
+        let encoded = match encode_notice::<CompactBlock>(&compact) {
             Ok(encoded) => encoded,
             Err(err) => {
                 tracing::error!(%err, "a relayed block did not encode");
                 return;
             }
         };
+        let sync = &self.sync;
         relay::fan_out(
-            self.sessions.iter(),
+            self.sessions
+                .iter_mut()
+                .map(|(session, seat)| (session, &mut seat.places.compact_blocks)),
             from,
             &encoded,
             relay::Relayed::Block(height),
-            &self.sync.rules_at(height),
-            |session| self.sync.claimed_count(session),
+            &sync.rules_at(height),
+            |session| sync.claimed_count(session),
         );
     }
 
@@ -2191,8 +2279,8 @@ where
     /// records the close and tells every owner; this owner forgets the
     /// session on that call, not here.
     fn close(&mut self, session: Session) {
-        if let Some(handle) = self.sessions.get(&session) {
-            handle.close(CloseCause::new(CloseKind::LocalClose));
+        if let Some(seat) = self.sessions.get(&session) {
+            seat.handle.close(CloseCause::new(CloseKind::LocalClose));
         }
     }
 
@@ -2246,7 +2334,10 @@ where
     /// A header refused by this node's clock. Its session is still held:
     /// the model asks for the close after this record.
     fn ahead_of_clock(&mut self, session: Session, dated: AheadOfClock) {
-        let endpoint = self.sessions.get(&session).map(|held| *held.endpoint());
+        let endpoint = self
+            .sessions
+            .get(&session)
+            .map(|seat| *seat.handle.endpoint());
         let past = |at: Timestamp| at.to_raw().saturating_sub(dated.clock.to_raw());
         let (header, newest) = (past(dated.header), past(dated.newest));
         let standing = self.warnings.clock.standing().is_some();
@@ -2400,7 +2491,7 @@ where
                     // The deadline starts when the request is sent. It
                     // ends the model's wait and closes nobody. A request
                     // the table refused was not sent, and has no deadline.
-                    if self.ask_headers(session, id, request) {
+                    if self.ask_headers(session, id, &request) {
                         self.arm(deadline, session, id);
                     }
                 }
@@ -2526,10 +2617,11 @@ where
                                 current_blockchain_height: current,
                                 missing_tx_indices: indices,
                             };
-                            self.ask(
+                            self.ask::<MissingTxs>(
                                 session,
-                                &Asking::CompactMissingTx(request),
+                                &request,
                                 Out::MissingTxs(block),
+                                |places| &mut places.missing_txs,
                             )
                             .is_ok()
                         }

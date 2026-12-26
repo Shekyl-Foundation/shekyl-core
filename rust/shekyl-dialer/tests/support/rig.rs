@@ -31,9 +31,10 @@ use shekyl_levin::{
 };
 use shekyl_p2p_session::harness::{self, Loopback, Wire};
 use shekyl_p2p_session::{
-    Asked, Channel, ClaimCarrier, Command, ConnectFuture, CoreSyncData, Dial, Endpoint,
+    Asked, Channel, ClaimCarrier, Command, Complement, ConnectFuture, CoreSyncData, Dial, Endpoint,
     Established, Intervals, Owners, Parts, PerConnector, ProbeArrival, ProbeSink, RelayOwner,
-    RequestId, SessionConfig, SessionFacts, SessionLayer, SyncInbound, SyncOwner, Taken,
+    RelayPlace, RelayPlaces, Reply, RequestPlace, SessionConfig, SessionFacts, SessionLayer,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_peerlist::{ConnectorId, NetworkAddress, RefusedSet, Tick};
@@ -121,10 +122,22 @@ pub enum Told {
     Probe(ProbeArrival),
 }
 
-/// Stands in for the sync and relay owners and the probe sink.
+/// The keys the rig's owners ask with: none, since they ask nothing.
+pub struct NoKeys;
+
+impl shekyl_p2p_session::Asks for NoKeys {
+    type Sync = ();
+    type Relay = ();
+}
+
+/// Stands in for the sync and relay owners and the probe sink. It holds
+/// both owners' places on each session and spends none: a place dropped
+/// on a live session closes it.
 #[derive(Default)]
 pub struct Recorder {
     told: Mutex<Vec<Told>>,
+    sync_places: Mutex<std::collections::HashMap<SocketId, SyncPlaces<()>>>,
+    relay_places: Mutex<std::collections::HashMap<SocketId, RelayPlaces<()>>>,
 }
 
 impl Recorder {
@@ -172,6 +185,8 @@ impl Recorder {
 }
 
 impl SyncOwner for Recorder {
+    type Ask = ();
+
     fn claim(
         &self,
         session: &Established,
@@ -182,20 +197,39 @@ impl SyncOwner for Recorder {
         self.note(Told::Claim(session.id(), sync.current_height, carrier));
     }
 
-    fn message(&self, session: &Established, message: SyncInbound, _taken: Taken) {
+    fn message(&self, session: &Established, message: SyncInbound<()>, _taken: Taken) {
         self.note(Told::Sync(session.id(), message.command()));
     }
 
-    fn on_established(&self, session: &Established) {
+    fn on_established(&self, session: &Established, places: SyncPlaces<()>) {
+        self.sync_places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
         self.note(Told::Established(session.id()));
     }
 
+    fn returned(&self, session: &Established, place: SyncPlace) {
+        let mut held = self.sync_places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            SyncPlace::CompactBlock(place, _) => places.compact_blocks.push(place),
+            SyncPlace::Bundle(place, _) => places.bundles.push(place),
+        }
+    }
+
     fn on_closed(&self, facts: &SessionFacts, end: DialEnd) {
+        let gone = self.sync_places.lock().expect("places").remove(&facts.id);
+        drop(gone);
         self.note(Told::Closed(facts.id, end));
     }
 }
 
 impl RelayOwner for Recorder {
+    type Ask = ();
+
     fn new_transactions(&self, session: &Established, batch: NewTransactions, _taken: Taken) {
         self.note(Told::Relay(session.id(), batch.txs.len()));
     }
@@ -208,20 +242,54 @@ impl RelayOwner for Recorder {
         &self,
         session: &Established,
         request: GetTxpoolComplement,
-        _asked: Asked,
+        asked: Asked,
         _taken: Taken,
     ) {
         self.note(Told::Complement(session.id(), request.hashes.len()));
+        // An empty pool: a 2010 left unanswered would close the session.
+        let empty = Reply::TxpoolComplement(ResponseTxpoolComplement {
+            txs: Vec::new(),
+            more: false,
+        })
+        .encode()
+        .expect("an empty 2018 encodes");
+        let _closed = asked.reply(&empty);
     }
 
     fn txpool_refill(
         &self,
         session: &Established,
-        _request: RequestId,
+        _key: (),
+        _place: RequestPlace<Complement, ()>,
         reply: ResponseTxpoolComplement,
         _taken: Taken,
     ) {
         self.note(Told::Refill(session.id(), reply.txs.len()));
+    }
+
+    fn on_established(&self, session: &Established, places: RelayPlaces<()>) {
+        self.relay_places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
+    }
+
+    fn returned(&self, session: &Established, place: RelayPlace) {
+        let mut held = self.relay_places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            RelayPlace::Fluff(place, _) => places.fluff.push(place),
+            RelayPlace::Stem { places: back, .. } => places.stems.extend(back),
+            // The rig never spends its token, so none comes back.
+            RelayPlace::Window { token, .. } => places.window = token,
+        }
+    }
+
+    fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {
+        let gone = self.relay_places.lock().expect("places").remove(&facts.id);
+        drop(gone);
     }
 }
 
@@ -533,7 +601,7 @@ impl Rig {
                 handshake_within: PerConnector::both(build.handshake_within),
                 intervals: build.intervals,
             },
-            owners: Owners {
+            owners: Owners::<NoKeys> {
                 peers: dialer.clone(),
                 sync: recorder.clone(),
                 relay: recorder.clone(),

@@ -596,74 +596,34 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
     );
 }
 
-/// A reply is matched to the request that went out under its id, in
-/// whatever order replies come (Rick, 2026-12-22: a 2017 is matched to its
-/// 2016 by request id). Two 2016s are out on one session, and the second
-/// is answered first: it is the second block's ask that the reply is
-/// judged against, the first's stays out, and an id answered once holds
-/// nothing.
+/// A 2015 a session returns "not taken" was not sent, and its place does
+/// not say which bundle it carried: the session forgets every own bundle
+/// it was recorded as sent, so its next claim sends what it lacks again. A
+/// 2015 sent leaves the record as it was.
 ///
-/// Red edit: have `Asks::answered` take the oldest request out, whatever
-/// id the reply carries. The first assert reads the first block.
+/// Red edit: in `OwnSent::returned`, forget nothing. The session then
+/// still reads as sent the bundle it never had.
 #[test]
-fn a_reply_is_matched_to_its_request_by_id_in_any_order() {
-    use super::{Asks, BundleAsk, Out};
+fn a_bundle_not_taken_leaves_its_session_unrecorded() {
+    use shekyl_chain_store::codec::{BundleResidence, FiledMark};
+    use shekyl_p2p_session::{Handed, SocketId};
+    use shekyl_types::PrunableHash;
 
-    let ask = |block: u8| {
-        Out::Bundles(BundleAsk {
-            block: BlockHash::from_bytes([block; 32]),
-            references: Vec::new(),
-        })
+    use super::OwnSent;
+    use crate::session::Session;
+
+    let mark = FiledMark {
+        hash: PrunableHash::from_bytes([7; 32]),
+        residence: BundleResidence::FIRST,
     };
-    let block_of = |out: Option<Out>| match out {
-        Some(Out::Bundles(ask)) => Some(ask.block),
-        Some(_) => panic!("a 2016 was kept"),
-        None => None,
-    };
-    let mut asks = Asks::<u32>::default();
-    asks.out.insert(5, ask(1));
-    asks.out.insert(9, ask(2));
-    assert_eq!(
-        block_of(asks.answered(&9)),
-        Some(BlockHash::from_bytes([2; 32]))
-    );
-    assert_eq!(block_of(asks.answered(&9)), None, "an id is answered once");
-    assert_eq!(
-        block_of(asks.answered(&5)),
-        Some(BlockHash::from_bytes([1; 32]))
-    );
-    assert!(asks.out.is_empty());
-}
-
-/// A request a session refuses is held back unless the session is closed
-/// (Rick, 2026-12-24: no owner treats a refusal as "the session is gone").
-/// A command with no place in the send scheduler, and any other refusal
-/// that leaves the session open, is a request not taken; only
-/// [`SendRefused::Closed`] is the session's end.
-///
-/// Red edit: in `Unasked::of`, map every refusal but `Full` to `Gone`. A
-/// payload that did not encode then reads as a closed session.
-///
-/// [`SendRefused::Closed`]: shekyl_p2p_session::SendRefused::Closed
-#[test]
-fn only_a_closed_session_is_gone_to_sync() {
-    use shekyl_p2p_session::{Command, SendRefused};
-
-    use super::Unasked;
-
-    assert_eq!(Unasked::of(&SendRefused::Closed), Unasked::Gone);
-    let open = [
-        SendRefused::Full {
-            command: Command::RequestBundleBodies,
-            held: 2,
-        },
-        SendRefused::Open {
-            command: Command::StemTransaction,
-        },
-        SendRefused::Busy,
-        SendRefused::Encoding(shekyl_levin::PayloadError::OverCap { got: 2, max: 1 }),
-    ];
-    for refused in open {
-        assert_eq!(Unasked::of(&refused), Unasked::NoRoom, "{refused}");
-    }
+    let session = Session::new(SocketId::from_ffi(3).expect("an id"));
+    let other = Session::new(SocketId::from_ffi(4).expect("an id"));
+    let mut own = OwnSent::default();
+    own.record(session, &mark);
+    own.record(other, &mark);
+    own.returned(session, Handed::Sent);
+    assert!(own.has(session, &mark), "a 2015 sent is kept");
+    own.returned(session, Handed::NotTaken);
+    assert!(!own.has(session, &mark), "the session was not sent it");
+    assert!(own.has(other, &mark), "another session keeps its record");
 }

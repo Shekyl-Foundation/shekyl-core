@@ -66,7 +66,7 @@ impl Reply {
     /// The reply's payload, to send with [`Asked::reply`].
     ///
     /// # Errors
-    /// As [`Notice::encode`].
+    /// As [`Encoded::encode`](crate::Encoded::encode).
     pub fn encode(&self) -> Result<EncodedReply, PayloadError> {
         let payload = match self {
             Self::CompactBlock(m) => m.store()?,

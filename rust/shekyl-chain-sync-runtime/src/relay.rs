@@ -15,7 +15,7 @@
 use shekyl_chain_rules::{AtHeight, RuleSet, SectionOf, Tip};
 use shekyl_chain_store::store::{ChainStore, StoreError};
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock};
-use shekyl_p2p_session::{EncodedNotice, Established};
+use shekyl_p2p_session::{Encoded, NoticeKind, NoticePlace};
 use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use crate::session::Session;
@@ -112,26 +112,30 @@ impl Relayed {
 
 /// Send `encoded`, which carries `relayed`, to every established session
 /// but `from` that the gate lets it reach ([`Relayed::reaches`] over the
-/// session's `claimed` count, under `rules`). With no `from` it goes to
-/// every such session. The returned sessions are the ones that took the
-/// notice. A session that has no place for it is absent from that list and
-/// stays open: two announcements of the command are held for it already,
-/// and it learns of this block from its other peers or from this node's
-/// next claim.
-pub(crate) fn fan_out<'a>(
-    sessions: impl IntoIterator<Item = (&'a Session, &'a Established)>,
+/// session's `claimed` count, under `rules`), in one of the session's
+/// places for the command. With no `from` it goes to every such session.
+/// The returned sessions are the ones it was handed to. A session that
+/// holds no place for it is absent from that list and stays open: two
+/// announcements of the command are on their way to it already, and it
+/// learns of this block from its other peers or from this node's next
+/// claim. The place comes back when the notice's last cell is cut, or at
+/// once marked "not taken" when the notice is over the session's cap in
+/// force; the owner hears which.
+pub(crate) fn fan_out<'a, C: NoticeKind>(
+    sessions: impl IntoIterator<Item = (&'a Session, &'a mut Vec<NoticePlace<C>>)>,
     from: Option<Session>,
-    encoded: &EncodedNotice,
+    encoded: &Encoded<C>,
     relayed: Relayed,
     rules: &RuleSet,
     claimed: impl Fn(Session) -> Option<ChainCount>,
 ) -> Vec<Session> {
     let mut sent = Vec::new();
-    for (session, handle) in sessions {
-        if Some(*session) != from
-            && relayed.reaches(claimed(*session), rules)
-            && handle.send_encoded(encoded).is_ok()
-        {
+    for (session, places) in sessions {
+        if Some(*session) == from || !relayed.reaches(claimed(*session), rules) {
+            continue;
+        }
+        if let Some(place) = places.pop() {
+            place.send(encoded);
             sent.push(*session);
         }
     }

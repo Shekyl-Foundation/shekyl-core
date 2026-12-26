@@ -227,6 +227,63 @@ async fn two_bundles_filed_together_both_reach_a_peer() {
     b.stop().await;
 }
 
+/// A session holds `PLACES_A_NOTICE` places for 2015s, and each comes back
+/// to the owner once its notice is taken (`LO-1`, `LO-2`): three bundles
+/// filed one after another each reach a peer, the third in a place the
+/// first gave back. B dialed A, so nothing is sent again on a claim; the
+/// wake alone relays. Red edit: the owner drops a returned bundle place
+/// instead of keeping it, and the third bundle never reaches B.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn more_bundles_than_a_sessions_places_each_reach_a_peer_in_a_returned_place() {
+    logs();
+    let (corpus, steps) = spend();
+    let rules = corpus.rules();
+    let mut a = Node::start(
+        "places-a",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        super::support::pace,
+    )
+    .await;
+    let mut b = Node::start(
+        "places-b",
+        rules,
+        &steps,
+        2,
+        rng(),
+        session_rng(),
+        super::support::pace,
+    )
+    .await;
+    let witnesses = [Witness::new(0x55), Witness::new(0x56), Witness::new(0x57)];
+    let mut hs = Vec::new();
+    for witness in &witnesses {
+        hs.push(committed_on_all(&[&a, &b], rules, witness).await);
+    }
+
+    // B dials A: A holds an inbound session.
+    let Link {
+        a_id: b_side,
+        b_id: a_side,
+        ..
+    } = link(&mut b, &mut a).await;
+    for (witness, h) in witnesses.iter().zip(hs.iter().copied()) {
+        file(&a, rules, witness, h).await;
+        assert!(
+            b.wait(LIMIT, |node| queued(node).contains(&h)).await,
+            "B queued {:?}, not {h}",
+            queued(&b)
+        );
+    }
+    assert_eq!(a.closed(a_side), None);
+    assert_eq!(b.closed(b_side), None);
+    a.stop().await;
+    b.stop().await;
+}
+
 /// A bundle another node filed is never sent again, on either path. B
 /// queues A's bundle from A's relay. B then dials a tap, whose claim sends
 /// B's own open bundles, and files one of its own, whose wake relays it.
