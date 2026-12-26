@@ -135,6 +135,11 @@ fn bounded(
     on: &[&str],
     each: &dyn Fn(&str) -> Option<usize>,
 ) -> Option<usize> {
+    // A number whose type is narrower than its kind: the wider of its two
+    // ends, the sign counted.
+    if let (Bound::Range { least, most }, Shape::Scalar(_)) = (bound, inner) {
+        return Some(decimal_width(least)?.max(decimal_width(most)?));
+    }
     match inner {
         // A bound on a field that may be `null`, or shown only to some, or
         // asked, is a bound on what it holds.
@@ -158,7 +163,10 @@ fn bounded(
                 // A count the reader holds and shares with sibling lists
                 // (`shard_coverage`'s) is no width of the shape's: that
                 // read's bound is built by its caller.
-                Bound::Bytes(_) | Bound::Keys { .. } | Bound::Reader { .. } => return None,
+                Bound::Bytes(_)
+                | Bound::Keys { .. }
+                | Bound::Reader { .. }
+                | Bound::Range { .. } => return None,
             };
             let entry = largest_json(entry, on, each)?;
             Some(listing(core::iter::repeat_n(entry, count)))
@@ -176,6 +184,15 @@ fn bounded(
         // A fixed-key map, or anything else, is its own width.
         other => largest_json(other, on, each),
     }
+}
+
+/// How many characters `value` takes in decimal, its sign included.
+fn decimal_width(value: i128) -> Option<usize> {
+    let digits = value
+        .unsigned_abs()
+        .checked_ilog10()
+        .map_or(Some(1), |log| usize::try_from(log).ok()?.checked_add(1))?;
+    digits.checked_add(usize::from(value < 0))
 }
 
 /// An object's width: its braces, and each present field's name and value.

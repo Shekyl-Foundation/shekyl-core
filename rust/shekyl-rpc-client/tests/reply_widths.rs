@@ -170,7 +170,15 @@ fn largest(shape: &Shape, on: &[&str]) -> Value {
 /// The largest value of `inner` under `bound`.
 fn bounded(bound: Bound, inner: &Shape, on: &[&str]) -> Value {
     match (bound, inner) {
-        (_, Shape::Nullable(held)) => bounded(bound, held, on),
+        // `null` when what it holds is shorter, as the width counts it.
+        (_, Shape::Nullable(held)) => {
+            let value = bounded(bound, held, on);
+            if value.to_string().len() < "null".len() {
+                Value::Null
+            } else {
+                value
+            }
+        }
         (_, Shape::Hidden { inner: held, .. } | Shape::Asked { inner: held, .. }) => {
             bounded(bound, held, on)
         }
@@ -179,6 +187,15 @@ fn bounded(bound: Bound, inner: &Shape, on: &[&str]) -> Value {
                 .expect("bytes serialize")
         }
         (Bound::Bytes(bytes), Shape::Scalar(_)) => Value::from(widest_text(bytes)),
+        // The end with more characters, the sign counted.
+        (Bound::Range { least, most }, Shape::Scalar(_)) => {
+            let widest = if least.to_string().len() > most.to_string().len() {
+                least
+            } else {
+                most
+            };
+            serde_json::from_str(&widest.to_string()).expect("an integer in JSON")
+        }
         (Bound::Entries(count), Shape::List(entry)) => {
             Value::Array(vec![largest(entry, on); count])
         }
