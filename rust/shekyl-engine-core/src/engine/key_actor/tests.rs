@@ -495,6 +495,20 @@ fn maximum_block_to(
     shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&all)
 }
 
+/// A block whose first step the key owner refuses: its coinbase is a
+/// spend paying the wallet whose outputs have no encrypted labels. The
+/// block passes the checks made before any step is asked, its hashes
+/// matching its transactions, so the refusal is the owner's.
+fn block_refused_at_its_coinbase(owner: &AllKeysBlob) -> shekyl_scanner::ScannableBlock {
+    let mut block = block_paying(owner, 1);
+    let mut coinbase = block.transactions[0].tx().clone();
+    match &mut coinbase.ct {
+        shekyl_wire::Ct::Null(base) | shekyl_wire::Ct::Fcmp { base, .. } => base.enc_labels.clear(),
+    }
+    block.block.miner_transaction = coinbase;
+    block
+}
+
 /// The wallet's KEM key, as a sender pays it.
 fn kem_of(owner: &AllKeysBlob) -> shekyl_crypto_pq::kem::HybridKemPublicKey {
     shekyl_crypto_pq::kem::HybridKemPublicKey {
@@ -716,8 +730,8 @@ async fn a_cancelled_scan_recovers_nothing() {
 // does not stop the owner: the reply is a `Result` and each step is
 // asked, never told, so kameo never routes the refusal to `on_panic`. Two
 // refusals: a block whose hashes do not match its transactions, refused
-// before any step is asked, and one whose first step, its coinbase, the
-// owner refuses (its outputs have no encrypted labels).
+// before any step is asked, and one whose first step the owner refuses
+// (`block_refused_at_its_coinbase`).
 #[tokio::test]
 async fn a_refused_block_does_not_stop_the_key_owner() {
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
@@ -726,10 +740,7 @@ async fn a_refused_block_does_not_stop_the_key_owner() {
         .block
         .transaction_hashes
         .push(shekyl_types::TxHash::from_bytes([0xEE; 32]));
-    let mut unlabelled = block_paying(&make_blob(TEST_SEED), 1);
-    match &mut unlabelled.block.miner_transaction.ct {
-        shekyl_wire::Ct::Null(base) | shekyl_wire::Ct::Fcmp { base, .. } => base.enc_labels.clear(),
-    }
+    let unlabelled = block_refused_at_its_coinbase(&make_blob(TEST_SEED));
     for (name, block) in [("unmatched", unmatched), ("unlabelled", unlabelled)] {
         let refused = handle
             .scan_block(block, tokio_util::sync::CancellationToken::new())
@@ -750,8 +761,8 @@ async fn a_refused_block_does_not_stop_the_key_owner() {
 // A worker whose refresh is cancelled drops its ask while the owner
 // scans: the owner's reply, here a refusal, then goes to nobody, which
 // kameo discards (`ReplySender::send` ignores a closed channel), and the
-// owner keeps answering. The block's first step, its coinbase, is the
-// refused one: its outputs have no encrypted labels. The owner is held
+// owner keeps answering. The block's first step is the refused one
+// (`block_refused_at_its_coinbase`). The owner is held
 // while the ask is polled once (which sends it into the owner's mailbox)
 // and dropped, so the drop always comes
 // before the reply: a timer could not order them, because the owner
@@ -759,10 +770,7 @@ async fn a_refused_block_does_not_stop_the_key_owner() {
 #[tokio::test]
 async fn a_dropped_scan_ask_does_not_stop_the_key_owner() {
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
-    let mut block = block_paying(&make_blob(TEST_SEED), 1);
-    match &mut block.block.miner_transaction.ct {
-        shekyl_wire::Ct::Null(base) | shekyl_wire::Ct::Fcmp { base, .. } => base.enc_labels.clear(),
-    }
+    let block = block_refused_at_its_coinbase(&make_blob(TEST_SEED));
     let refused = block.clone();
     let (release, held) = tokio::sync::oneshot::channel();
     handle
