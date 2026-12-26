@@ -35,9 +35,9 @@ use tokio::sync::{mpsc, Notify, Semaphore};
 use super::pool::open_comes_to;
 use super::{open_over, session_over, Served, Session};
 use crate::handles::DoorHandle;
-use crate::hangup::CallWatch;
 use crate::hangup_tests::{a_shard_show, Held};
 use crate::shard_view::ShardViewHandle;
+use shekyl_rpc_channel_http::call::CallWatch;
 
 /// Longer than any wait in this file: the caller's own limit never ends a
 /// call here.

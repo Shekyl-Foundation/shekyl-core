@@ -35,7 +35,9 @@ Every persisted field is one of five kinds, and says which.
    with. It is stamped with the height and block hash it was read at. It
    is rebuilt from the chain and those keys alone, so deleting it loses
    nothing. When its stamp no longer matches the daemon's chain, it rewinds
-   and scans again. It has no other sync logic.
+   and scans again. A view that reads only blocks below the reorg horizon
+   has nothing to rewind to: on a mismatch it halts, and that is allowed.
+   It has no other sync logic.
 3. **A record of the program's own.** A decision or an event: a plan, a
    handoff, a stop. Exactly one program writes it and stores it. Another
    program that needs it asks over the channel and does not persist the

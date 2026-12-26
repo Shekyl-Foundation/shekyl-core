@@ -76,6 +76,9 @@ tracing = "0.1"
 tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 
 [dev-dependencies]
+# The connection's running call, which the mining methods' tests hand a
+# method as its listener would.
+shekyl-rpc-channel-http = { path = "../shekyl-rpc-channel-http" }
 # A permit held on a thread of its own, for tests that hold one while the
 # code under test asks (`testing::HeldElsewhere`).
 shekyl-processor-budget = { path = "../shekyl-processor-budget", features = ["test-support"] }

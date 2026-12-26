@@ -206,7 +206,18 @@ impl Node {
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
     {
-        Self::start_seated(tag, rules, before, permits, rng, session_rng, pace, None).await
+        Self::start_seated(
+            tag,
+            rules,
+            before,
+            permits,
+            rng,
+            session_rng,
+            pace,
+            None,
+            None,
+        )
+        .await
     }
 
     /// [`Node::start`], with the tip follower's job seated: templates pay
@@ -242,6 +253,44 @@ impl Node {
             session_rng,
             pace,
             Some(keys),
+            None,
+        )
+        .await
+    }
+
+    /// Stop this node and start it again over the same store, as a daemon
+    /// restarts: the store holds what it held, and the sync owner, the
+    /// session layer and every session start empty. `rng`, `session_rng`
+    /// and `pace` are the new run's. A node started with
+    /// [`Node::start_mining`] restarts without its miner.
+    ///
+    /// # Panics
+    ///
+    /// A part does not stop, or does not start again.
+    pub async fn restart<R, S>(
+        self,
+        tag: &str,
+        permits: usize,
+        rng: R,
+        session_rng: S,
+        pace: Pace,
+    ) -> Self
+    where
+        R: RelayRng + Send + 'static,
+        S: RelayRng + Send + 'static,
+    {
+        let rules = self.chain.rules;
+        let dir = self.stop_keeping().await;
+        Self::start_seated(
+            tag,
+            rules,
+            &[],
+            permits,
+            rng,
+            session_rng,
+            pace,
+            None,
+            Some(dir),
         )
         .await
     }
@@ -259,6 +308,7 @@ impl Node {
         session_rng: S,
         pace: Pace,
         keys: Option<MinerKeys>,
+        reopen: Option<tempfile::TempDir>,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
@@ -302,7 +352,10 @@ impl Node {
                 )
             }
         };
-        let chain = Chain::empty_following(tag, rules, own, follow);
+        let chain = match reopen {
+            None => Chain::empty_following(tag, rules, own, follow),
+            Some(dir) => Chain::following_in(dir, rules, own, follow),
+        };
         chain.apply(before).await;
 
         let clock = ManualClock::new(Tick::new(1));
@@ -653,7 +706,15 @@ impl Node {
     }
 
     /// Stop the owner, the layer and the service, and remove the store.
-    pub async fn stop(mut self) {
+    pub async fn stop(self) {
+        self.stop_keeping()
+            .await
+            .close()
+            .expect("remove the store's directory");
+    }
+
+    /// [`Self::stop`], keeping the store's directory for a restart.
+    async fn stop_keeping(mut self) -> tempfile::TempDir {
         if let Some(running) = self.running.take() {
             tokio::task::spawn_blocking(move || running.stop(Duration::from_secs(10)))
                 .await
@@ -662,6 +723,6 @@ impl Node {
         self.layer.shutdown();
         self.engine.close();
         let Self { chain, .. } = self;
-        chain.stop().await;
+        chain.stop_keeping().await
     }
 }

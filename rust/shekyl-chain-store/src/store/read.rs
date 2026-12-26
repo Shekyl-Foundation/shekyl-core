@@ -1025,25 +1025,18 @@ impl ReadSnapshot<'_> {
         Ok(out)
     }
 
-    /// The tables digest of this snapshot: one commitment to every table
-    /// [`Self::table_rows`] reads, row for row ([`crate::tables_digest`]),
-    /// absorbed as the rows are read, so it holds one row at a time.
+    /// The tables digest of this snapshot: one commitment to every row
+    /// [`Self::table_rows`] reads but the layout version, nothing for a
+    /// table with no rows ([`crate::tables_digest`]), absorbed as the rows
+    /// are read, so it holds one row at a time.
     /// What a forged chain's trace carries at each indexed event, and what
     /// a snapshot opened at that event is held to.
     ///
     /// # Errors
     ///
     /// Engine errors.
-    pub fn tables_digest_v1(&self) -> Result<[u8; 32], StoreError> {
-        // In name order, as `table_rows`' map holds them; each table's rows
-        // are absorbed as they are read, never held (`tables_digest` docs).
-        let mut targets: Vec<_> = crate::schema::undo_targets().iter().collect();
-        targets.sort_by(|a, b| a.name().cmp(b.name()));
-        let mut digest = crate::tables_digest::TablesDigest::new();
-        for target in targets {
-            target.digest_rows(&self.txn, &mut digest)?;
-        }
-        Ok(digest.finish())
+    pub fn tables_digest_v2(&self) -> Result<[u8; 32], StoreError> {
+        Ok(tables_digest_of(&self.txn)?)
     }
 
     /// The proof-of-work hash this node recorded for the block at `height`
@@ -1415,4 +1408,18 @@ fn clamp_to_tip(
     }
     let end = range.end.to_raw().min(tip.saturating_add(1));
     Some(start..end)
+}
+
+/// The tables digest of the file as `txn` sees it
+/// ([`ReadSnapshot::tables_digest_v2`]): in name order, as `table_rows`'
+/// map holds them, each table's rows absorbed as they are read, never held
+/// (`tables_digest` docs).
+pub(super) fn tables_digest_of(txn: &redb::ReadTransaction) -> Result<[u8; 32], EngineError> {
+    let mut targets: Vec<_> = crate::schema::undo_targets().iter().collect();
+    targets.sort_by(|a, b| a.name().cmp(b.name()));
+    let mut digest = crate::tables_digest::TablesDigest::new();
+    for target in targets {
+        target.digest_rows(txn, &mut digest)?;
+    }
+    Ok(digest.finish())
 }

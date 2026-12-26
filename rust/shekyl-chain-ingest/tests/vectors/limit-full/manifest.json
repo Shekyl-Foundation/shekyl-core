@@ -1,5 +1,5 @@
 {
-  "baseline_built_at_dev_sha": "71960dda5",
+  "baseline_built_at_dev_sha": "ad9bf2652",
   "block_count": 214,
   "built_at_dev_sha": "71960dda5",
   "captured_by_daemon_version": "3.1.0-71960dda5",
@@ -14,5 +14,6 @@
   "shape": "limit-full",
   "spend_txid": null,
   "tip_height": 213,
+  "trace_rebaseline_decision": "2026-12-25 #2061 (Rick): the tables digest commits to rows, not to the layout; trace version 0x03. The trace moves by its version byte alone, as a captured chain indexes no event and carries no event digest; no corpus byte moves",
   "tx_count": 50
 }

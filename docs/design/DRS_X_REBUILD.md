@@ -125,7 +125,7 @@ The three hash and length rows are derived at connect from bytes a pruned node l
 
 **Node-local: not chain state, not reproducible, and not owed by a rebuild (§11.2).**
 - `alt_blocks` and `alt_block_bodies`;
-- the bundle queue and the bundle bodies (`archival_bundle_queue`, `archival_bundle_body`);
+- the bundle queue, the bundle bodies and the marks of which queued bundles this node filed (`archival_bundle_queue`, `archival_bundle_body`, `archival_bundle_filed`);
 - the pool file;
 - `properties`' engine cells: `following_degraded`, `apply_policy` and `rule_coverage_gaps` (RB-Q9).
 

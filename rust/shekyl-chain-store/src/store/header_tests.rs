@@ -744,3 +744,85 @@ fn a_corrupt_cell_read_through_a_batch_poisons_it() {
 // The write bound is the permission: `upsert_property::<SchemaVersionCell>`
 // and `upsert_property::<ApplyPolicyCell>` do not compile. Pinned by the
 // `compile_fail` doctests on `WriteBatch::upsert_property`.
+
+/// The tables digest of the file at `path`, read through a raw handle: the
+/// store's own digest function, over a file the store may refuse to open.
+fn raw_tables_digest(path: impl AsRef<std::path::Path>) -> [u8; 32] {
+    let db = redb::Database::open(path.as_ref()).expect("raw open");
+    let txn = db.begin_read().expect("raw read");
+    super::read::tables_digest_of(&txn).expect("digest")
+}
+
+/// The tables digest commits to rows, not layout (`tables_digest`, *Rows,
+/// not layout*), on a sealed store: a file whose `schema_version` names
+/// another layout digests like the one sealed under this binary's. Red if
+/// `tables_digest::digests` keeps the `schema_version` row.
+#[test]
+fn the_tables_digest_leaves_the_schema_version_out() {
+    let path = tmp("digest-schema-version");
+    let store = ChainStore::create(&path, EPOCH).expect("create");
+    store
+        .write(|batch| probe_row(batch, "k", 1))
+        .expect("commit");
+    let sealed = store
+        .begin_read()
+        .expect("read")
+        .tables_digest_v2()
+        .expect("digest");
+    drop(store);
+    assert_eq!(
+        raw_tables_digest(&path),
+        sealed,
+        "the raw read is the store's"
+    );
+    let next = SchemaVersion::new(SCHEMA_VERSION.get() + 1).encode();
+    raw_put(&path, SchemaVersionCell::KEY, Some(&next));
+    assert_eq!(raw_tables_digest(&path), sealed, "a layout bump alone");
+    // The control: any other property is a row, and moves it.
+    raw_put(
+        &path,
+        TotalBurnedCell::KEY,
+        Some(&AtomicUnits::from_raw(9).encode()),
+    );
+    assert_ne!(raw_tables_digest(&path), sealed, "a chain-state property");
+}
+
+/// A sealed store holds every catalogued table, most of them empty; a file
+/// without one of the empty tables, as a store sealed before the table was
+/// catalogued would be, digests alike. Red if `TablesDigest::table` absorbs
+/// a table with no rows.
+#[test]
+fn the_tables_digest_does_not_see_an_empty_table() {
+    let path = tmp("digest-empty-table");
+    seeded(&path, ApplyPolicy::Full);
+    let sealed = raw_tables_digest(&path);
+    {
+        let db = redb::Database::open(&path).expect("raw open");
+        let txn = db.begin_write().expect("raw write");
+        assert!(
+            txn.delete_table(crate::schema::ARCHIVAL_BUNDLE_FILED)
+                .expect("delete"),
+            "the seal created the table"
+        );
+        txn.commit().expect("raw commit");
+    }
+    assert_eq!(raw_tables_digest(&path), sealed, "an empty table gone");
+    // The control: a row in that table moves it.
+    {
+        let db = redb::Database::open(&path).expect("raw open");
+        let txn = db.begin_write().expect("raw write");
+        {
+            let mut t = txn
+                .open_table(crate::schema::ARCHIVAL_BUNDLE_FILED)
+                .expect("raw table");
+            let mark = crate::codec::FiledMark {
+                hash: shekyl_types::PrunableHash::from_bytes([7; 32]),
+                residence: crate::codec::BundleResidence::FIRST,
+            }
+            .encoded();
+            t.insert(3u64, mark.as_encoded()).expect("raw insert");
+        }
+        txn.commit().expect("raw commit");
+    }
+    assert_ne!(raw_tables_digest(&path), sealed, "a row in it");
+}

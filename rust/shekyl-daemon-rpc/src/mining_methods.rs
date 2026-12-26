@@ -327,10 +327,11 @@ pub async fn block_submit(
 
 /// Stops, on drop, a miner `dev_block_generate` started: a call that is
 /// dropped mid-wait leaves no miner running. A caller that hangs up does
-/// not drop it ([`crate::hangup`]); a session whose key is revoked does. It
-/// is built inside the start on the mining lane, so a call dropped while
-/// that start is still joining drops this when the start finishes, and the
-/// miner the start goes on to spawn is stopped. The stop can wait out one
+/// not drop it ([`shekyl_rpc_channel_http::hangup::HoldHangUp`]); a session
+/// whose key is revoked does. It is built inside the start on the mining
+/// lane, so a call dropped while that start is still joining drops this
+/// when the start finishes, and the miner the start goes on to spawn is
+/// stopped. The stop can wait out one
 /// earlier hash on the join gate, so it runs on the mining lane, and the
 /// wait is detached: the lane, not this caller, waits.
 struct StartedMiner {
@@ -406,7 +407,7 @@ pub async fn dev_block_generate(
     chain: &dyn ChainFacts,
     _armed: Armed,
     request: block::GenerateCount,
-    watch: &crate::hangup::CallWatch,
+    watch: &shekyl_rpc_channel_http::call::CallWatch,
 ) -> Result<block::Generated, RpcError> {
     let count = request.count.0;
     if count == 0 {
@@ -548,7 +549,7 @@ mod tests {
         crate::lane::Lanes::start().expect("the lanes")
     }
     use crate::handles::Handles;
-    use crate::hangup::CallWatch;
+    use shekyl_rpc_channel_http::call::CallWatch;
     use shekyl_rpc_types::method::{admit_armed, Row};
     use shekyl_rpc_types::wire;
 

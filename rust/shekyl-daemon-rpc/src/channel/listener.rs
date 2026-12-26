@@ -19,11 +19,10 @@
 use std::sync::Arc;
 
 use axum::Router;
-use hyper::server::conn::http1;
-use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE;
 use shekyl_rpc_channel::SESSIONS_PER_CLIENT;
+use shekyl_rpc_channel_http::call::CallWatch;
 use shekyl_rpc_channel_server::listener::{Accept, PeerLabel};
 use shekyl_rpc_channel_server::{Admitted, Host, Keyed, Opened, Server};
 use shekyl_rpc_grants::GrantSet;
@@ -169,16 +168,16 @@ impl Host for Serving {
             grant,
             place,
             stream,
-            mut closing,
-            mut stop,
+            closing,
+            stop,
         } = session;
         let console = admitted == Admitted::Console(Keyed);
         let authority = Authority::channel(grant, console);
-        // One HTTP message at a time. The submission claim is that message's
-        // bytes, not the last record hyper would otherwise read ahead into.
+        // The submission claim is one message's bytes: the serving loop reads
+        // one HTTP message at a time and records each on the stream's shape,
+        // which this call's handlers read.
         let shape = stream.inbound_shape();
-        let watch = crate::hangup::CallWatch::default();
-        let stream = super::message::OneMessage::new(stream, watch.clone());
+        let watch = CallWatch::default();
         let call = ChannelCall {
             client,
             console,
@@ -195,32 +194,8 @@ impl Host for Serving {
             None => app,
         }
         .layer(axum::Extension(watch.clone()));
-        // No hyper timer: the record stream owns the idle and the stalls (§6.3,
-        // step 2), so a session is not opened again through a new handshake.
-        let mut served = std::pin::pin!(http1::Builder::new()
-            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(app)));
-        let mut shutting_down = false;
-        loop {
-            // The removal is read first: a session whose key was removed or
-            // lowered serves no request that reaches it afterwards (§5). Polled
-            // in random order, hyper could read and answer that request in the
-            // same wake that also saw the close.
-            tokio::select! {
-                biased;
-                () = closing.closed() => break,
-                () = stop.stopped(), if !shutting_down => {
-                    shutting_down = true;
-                    watch.stop();
-                    served.as_mut().graceful_shutdown();
-                }
-                result = served.as_mut() => {
-                    if let Err(error) = result {
-                        tracing::trace!("channel connection ended: {error:#}");
-                    }
-                    break;
-                }
-            }
-        }
+        shekyl_rpc_channel_http::serve(stream, TowerToHyperService::new(app), watch, closing, stop)
+            .await;
     }
 
     /// A session past its key's cap (RT-O37): its first request is answered
@@ -236,10 +211,7 @@ impl Host for Serving {
                 .unwrap_or(serde_json::Value::Null);
             axum::Json(crate::authority::refusal(id, &at_cap()))
         });
-        let served = http1::Builder::new()
-            .keep_alive(false)
-            .serve_connection(TokioIo::new(stream), TowerToHyperService::new(app));
-        drop(served.await);
+        shekyl_rpc_channel_http::answer_once(stream, TowerToHyperService::new(app)).await;
     }
 }
 

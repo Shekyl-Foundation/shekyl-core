@@ -43,21 +43,23 @@ linux_amd64 = "66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0"
 linux_arm64 = "b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1"
 windows_amd64 = "ec3d19f386d5d2f0892288772d7b242475a05332aafa64b6773378ca771d76d3"
 
-# shard-fill (CF-4a, CF-R28; corpus layout 5 from CF-3; trace version 2
-# from CF-4b; forged fees from CF-R29): published by shekyl-test-chains'
-# publish workflow, run 51643983003, at shekyl-core cc7c9b2d6b (pull
-# request #2031, whose transaction seed, OKC-Q2, moves the regtest
-# genesis), the layers named by that commit's `forge --layers`. 982
-# blocks, tip 981, 832 transactions; every forged transaction pays the
-# standard rung served for its block and passed the daemon's pool. It
-# regenerates from its plan at that commit.
+# shard-fill (CF-4a, CF-R28; corpus layout 5 from CF-3; trace version 3,
+# the tables digest's version 2, from pull request #2061; forged fees from
+# CF-R29): published by shekyl-test-chains' publish workflow, run
+# 51812782546, at shekyl-core b2b8363365 (pull request #2061), the layers
+# named by that commit's `forge --layers`. Its corpus is the one forged at
+# cc7c9b2d6b (pull request #2031, whose transaction seed, OKC-Q2, moves
+# the regtest genesis), byte for byte: only the trace and the manifest's
+# trace_sha256 moved. 982 blocks, tip 981, 832 transactions; every forged
+# transaction pays the standard rung served for its block and passed the
+# daemon's pool. It regenerates from its plan at that commit.
 [[chain]]
 name = "shard-fill"
 plan = "rust/shekyl-chain-forge/plans/shard-fill.toml"
-commit = "cc7c9b2d6b1e2c9fb175f52520d6bf7a3954e371"
-created = "2026-12-24T18:22:23Z"
+commit = "b2b8363365403365e3e472b726c680e1c10b4382"
+created = "2026-12-25T16:12:58Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/shard-fill"
-digest = "sha256:0b8c40c815100bf54a55ef4194cde3c4d368a32594e27330da0da33de7b8b948"
+digest = "sha256:2e877e363f0f8d0e799c971991b9a21be846eebc2384ad4179c5569ed15caddb"
 
 [[chain.layer]]
 file = "corpus.e2"
@@ -67,30 +69,33 @@ sha256 = "2b138d659f9e3028eb8236b29d31bb98e0b3ab4f20c95b36b54a7b15978d35d0"
 
 [[chain.layer]]
 file = "trace.e2"
-media_type = "application/vnd.shekyl.trace.v2"
+media_type = "application/vnd.shekyl.trace.v3"
 size = 95912
-sha256 = "91e62ae497d14bb144da5afd2d6f2f51a354abc30a111d2c1bd4642ca911c816"
+sha256 = "c047b881125ef41eaf70af73fda61252cd6b833cf66cc802c773f6a512c3059d"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 1163
-sha256 = "022077beb1da46bc70d9dda360a25d7ccea1da2b8ecc9fdfa57742f5d0c81484"
+sha256 = "2a632b5ecc6bada49c228fa44d1d2367d6af8c20a6f1fac4c87d38f587cad222"
 
 # chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): forged
 # under the fixed persona shapes and the 100 SKL complete-tree bond (SL-D13,
 # ABS-D1, CF-R34) on the transaction seed's genesis (OKC-Q2) and published
-# by shekyl-test-chains' publish workflow, run 51644005804, at shekyl-core
-# cc7c9b2d6b (pull request #2031). 5,213 corpus records, tip 5,181, 838
-# transactions; every forged transaction pays the standard rung served for
-# its block and passed the daemon's pool (CF-R29).
+# by shekyl-test-chains' publish workflow, run 51812779938, at shekyl-core
+# b2b8363365 (pull request #2061: trace version 3, the tables digest's
+# version 2). Its corpus is the one forged at cc7c9b2d6b (pull request
+# #2031), byte for byte: only the trace and the manifest's trace_sha256
+# moved. 5,213 corpus records, tip 5,181, 838 transactions; every forged
+# transaction pays the standard rung served for its block and passed the
+# daemon's pool (CF-R29).
 [[chain]]
 name = "chain-l"
 plan = "rust/shekyl-chain-forge/plans/chain-l.toml"
-commit = "cc7c9b2d6b1e2c9fb175f52520d6bf7a3954e371"
-created = "2026-12-24T18:22:23Z"
+commit = "b2b8363365403365e3e472b726c680e1c10b4382"
+created = "2026-12-25T16:12:58Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/chain-l"
-digest = "sha256:1237a005ff5b80b35d8d778eb213fa6fe506d39efe46ccae62eb322abd4b8190"
+digest = "sha256:d8f9ac0f4065d0c0617f29f6d06c029cc166ee86f65462b201ef58d9b61130e9"
 
 [[chain.layer]]
 file = "corpus.e2"
@@ -100,29 +105,31 @@ sha256 = "e153cf85b9c9642102b4554e90f8d86659fceef2ebab9fc8a9ddf166e4c4e47f"
 
 [[chain.layer]]
 file = "trace.e2"
-media_type = "application/vnd.shekyl.trace.v2"
+media_type = "application/vnd.shekyl.trace.v3"
 size = 536077
-sha256 = "a3b3ae4d62b1e6df65b1c7ce6e09f43c9e00eedb65076289390f066b33a346f1"
+sha256 = "2e7c21171a50d55c57fad74ec27eaf0021179d2630c1b0937c5355462267e334"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 4962
-sha256 = "0209ee836d83aa3022957015a3252b4f7ef9409e74f6ef73e52a05d14501bce2"
+sha256 = "35995d99d38e5c24dc9820b79003442c0d11b4a859e37f3164ce82e60ccc6891"
 
 # chain-m (CF-7; Chain M, the max-bundle chain): forged on the transaction
 # seed's genesis (OKC-Q2) and published by shekyl-test-chains' publish
-# workflow, run 51643994123, at shekyl-core cc7c9b2d6b (pull request
-# #2031). 1,130 ledger lines, tip 1,125, 15,113 transactions, four
-# controls on branches of their own. Corpus 509,241,984 bytes, trace
-# 2,152,161 bytes.
+# workflow, run 51812777234, at shekyl-core b2b8363365 (pull request #2061:
+# trace version 3, the tables digest's version 2). Its corpus is the one
+# forged at cc7c9b2d6b (pull request #2031), byte for byte: only the trace
+# and the manifest's trace_sha256 moved. 1,130 ledger lines, tip 1,125,
+# 15,113 transactions, four controls on branches of their own. Corpus
+# 509,241,984 bytes, trace 2,152,161 bytes.
 [[chain]]
 name = "chain-m"
 plan = "rust/shekyl-chain-forge/plans/chain-m.toml"
-commit = "cc7c9b2d6b1e2c9fb175f52520d6bf7a3954e371"
-created = "2026-12-24T18:22:23Z"
+commit = "b2b8363365403365e3e472b726c680e1c10b4382"
+created = "2026-12-25T16:12:58Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/chain-m"
-digest = "sha256:93d8765bf2c7a6fd07f90bbc7ce1bc982bdbc2d83e249cbacd833ba93b31f9a7"
+digest = "sha256:c2edc17491d7e9039805833629f9620538c20b94dd06547c1187815d5f08a0c2"
 
 [[chain.layer]]
 file = "corpus.e2"
@@ -132,12 +139,12 @@ sha256 = "d6a010f6a3f91f1813746b3486bf31a4d73aa77cfbb53f717c58168b5c4d829e"
 
 [[chain.layer]]
 file = "trace.e2"
-media_type = "application/vnd.shekyl.trace.v2"
+media_type = "application/vnd.shekyl.trace.v3"
 size = 2152161
-sha256 = "8ecff556ba9f3bd9bdcbf31d312786e56aa76b250c834978b29826dea0911b55"
+sha256 = "7d3d136a7e4565550decf10dc09ce9d69bedaee18f45ed286c3868d2a6c2a06a"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 8619
-sha256 = "aa5444c0379f2192a11a29be094e5986e3c722f88b1ddadcf6a15ccdb3e2b86f"
+sha256 = "ffb6a77f00d01f1653efaf3e0e76cf7e37b082c8ee51d852b9e362429fd28555"

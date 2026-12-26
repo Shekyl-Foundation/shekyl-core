@@ -146,6 +146,9 @@ impl Subsystem {
             Self::Rpc => &[
                 "shekyl_daemon_rpc",
                 "shekyl_rpc_channel",
+                // The session's serving loop, which was the daemon's own:
+                // its lines stay in this category.
+                "shekyl_rpc_channel_http",
                 "shekyl_rpc_transport",
                 "shekyl_rpc_tunnel",
             ],

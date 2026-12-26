@@ -219,6 +219,7 @@ impl WriteBatch<'_, '_> {
             self.queue_table()?
                 .insert(reference.h().to_raw(), row.as_encoded())
                 .map_err(EngineError::Storage)?;
+            self.note_bundle_returned(reference)?;
         }
         Ok(())
     }

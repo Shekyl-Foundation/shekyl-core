@@ -96,7 +96,7 @@
 //!
 //! # Not chain state, so not journaled
 //!
-//! Alt rows are `Excluded` from every digest (§11.2) and are **not**
+//! Alt rows are `Excluded` from every chain-state digest (§11.2) and are **not**
 //! pop-journaled: a pop must not delete an alt block that was demoted in the
 //! same batch. The journal records only while a `connect` holds its
 //! recording (`undo.rs`, *Recording is a property of the verb*), and these

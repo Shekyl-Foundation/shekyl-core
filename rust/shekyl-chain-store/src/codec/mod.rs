@@ -87,7 +87,7 @@ pub use archival::{
     SigmaWorkMilli, SlashLogEntry, SlashedHolding, SupportCount, SupportIssued, SupportRow,
     SupportSeats, MAX_BOND_KEY_BYTES,
 };
-pub use bundle::{QueuedBody, QueuedBundle};
+pub use bundle::{BundleResidence, FiledMark, QueuedBody, QueuedBundle};
 pub(crate) use chain::stored_timelock;
 pub use chain::{
     BlockBody, BlockInfo, OutKey, OutTx, RecordedPow, RuleSetInForce, TxIndex, TxOutputIndices,
