@@ -90,7 +90,14 @@ honest requester on a slow circuit, or only a reader that will not read?
   moving while fetches the holder had ended went without one, so it was
   replaced, after the rows were seen. Both outputs are in the captures.
   In every arm the joined stall and whole-response cuts equal the
-  holder's own before-and-after differences.
+  holder's own before-and-after differences, as any full matching must.
+  **The join is not unique.** Of the 61 moves, 18 lie in one fetch's
+  span only; the others lie in two or three, mostly fetches that
+  started together (`join_ambiguity.txt`). So this record gives per-arm
+  counts, which need no join, and figures that hold for any attribution:
+  when the requester's Tor saw the holder's side end a stream early, and
+  whether every cut can be given its own fetch with an XOFF before it.
+  The matching's per-fetch times are in the captures only.
 - **One diagnostic fetch, not counted.** After part (b) on the Linux
   holder, one more fetch at 5,000 bytes a second with the holder's
   sockets sampled twice a second (`ss`: send and receive queues, socket
@@ -132,19 +139,20 @@ honest requester on a slow circuit, or only a reader that will not read?
   with 2,897,440 to 2,950,724 bytes read: a 3,002,957-byte response
   takes 600.6 s at that pace. BA-T60's two whole fetches at 5,000 came
   on its cumulative relay, which spent the dial's silence later.
-- **The cuts.** They came 35.7 to 70.0 s into a fetch at the holder. The
-  requester went on reading what Tor held and saw the end later: at 146
-  to 156 s at 20,000, 290 to 319 s at 10,000 and 553 to 583 s at 5,000,
-  having received 2,660,770 to 2,978,018 bytes.
-- **Each cut followed an XOFF by about 30 s.** Every paced fetch at 70,000 and
+- **The cuts.** The requester's Tor saw the holder's side end every cut
+  stream early: by 49.5 to 56.1 s into the fetch at 20,000, 79.3 to
+  125.7 s at 10,000 and 73.4 to 188.0 s at 5,000; the holder's cut came
+  before that. The requester went on reading what Tor held and saw the
+  end later: at 146 to 156 s at 20,000, 290 to 319 s at 10,000 and 553
+  to 583 s at 5,000, having received 2,660,770 to 2,978,018 bytes.
+- **Every cut fits an XOFF about 30 s before it.** Every paced fetch at 70,000 and
   below had XOFFs from the requester's Tor; the control had none. Each
   XOFF came when that Tor held 244,000 bytes or more of the stream that
   the reader had not taken (its info log: `total-buffered` 244,388 and
-  up against `xoff-limit=244000`). Every one of the 17 cuts came 27.0
-  to 30.8 s after an XOFF to that fetch began. In 15 the XOFF was still
-  outstanding at the cut. In two, at 10,000, the XON had come, 24.8 s
-  and 28.1 s into the hold, and the cut followed 5.9 s and 2.8 s after
-  it.
+  up against `xoff-limit=244000`). The 17 cuts can each be given a fetch
+  of its own on which an XOFF began 27 to 31 s before the cut; that
+  holds whichever of the fetches that could take a cut is chosen where
+  it matters, and the counts do not depend on it.
 - **On one reader, Linux and Windows match.** At 20,000 and 10,000 the
   Linux holder's whole and cut counts are BA-T60's Windows counts
   exactly; part (c) repeats the Windows holder on this run's relay
@@ -166,15 +174,14 @@ honest requester on a slow circuit, or only a reader that will not read?
   whole 12, 12, 10, 6 and 0 of 12 against Linux's 12, 12, 10, 5 and 0.
   At 5,000 the two fetches not cut were the holder's `served`, ended at
   the client's 600 s bound, as on Linux.
-- **The cuts.** At the holder, 33.0 to 61.1 s into a fetch; the
-  requester saw the end at 159 to 170 s at 20,000, 299 to 319 s at
-  10,000 and 575 to 604 s at 5,000, having received 2,661,410 to
-  3,001,601 bytes.
+- **The cuts.** The requester's Tor saw the holder's side end the cut
+  streams whose body came short by 52.8 s at 20,000, 108.7 to 125.9 s
+  at 10,000 and 194.6 to 224.2 s at 5,000. The requester saw the end at
+  159 to 170 s at 20,000, 299 to 319 s at 10,000 and 575 to 604 s at
+  5,000, having received 2,661,410 to 3,001,601 bytes.
 - **The XOFFs.** Every paced fetch at 20,000 and below had XOFFs, and 11
-  of 12 at 70,000. Of the 18 cuts, 9 came 28.5 to 29.9 s after an XOFF
-  to that fetch began and 8 came 17.7 to 45.6 s after; one, at 20,000,
-  fell in no hold. On Windows the cut does not sit as tightly on the
-  XOFF's 30 s as on Linux; this record does not say why.
+  of 12 at 70,000. As on Linux, the 18 cuts can each be given a fetch of
+  its own on which an XOFF began 27 to 31 s before the cut.
 
 ### (b) The slow circuit
 
@@ -209,23 +216,25 @@ logs and control-port records hold none.
   and TLS take the rest of the link.
 - **The reader still saw long silences on a link that was not idle.** A
   whole fetch at 10,000 on Linux went up to 23.2 s without a byte; on
-  Windows the cut fetches at 10,000 went 19.6 to 29.4 s.
+  Windows at 10,000 the fetches the cuts could belong to went 19.6 to
+  29.4 s.
 - **At 5,000 both holders cut early.** Payload reached the reader at
   2,675 to 4,415 bytes a second. The holders' stall rule ended 19 of the
-  24 fetches, 54.5 to 220.4 s in on Linux and Windows alike, but for two
-  on Windows at 489.7 and 619.5 s; the whole-response bound ended three
-  more, 604.5 to 619.8 s in. The requesters had received 491,042 to 2,647,964
-  bytes. At that link no fetch could have been whole: the registration
+  24 fetches and the whole-response bound three more. The requester's
+  Tor saw the holder's side end 17 of those streams early, with the body
+  short: 144.5 to 274.9 s into the fetch on Linux and 127.4 to 575.2 s on
+  Windows. The requesters had received 491,042 to 2,647,964 bytes. At that link no fetch could have been whole: the registration
   expected the arm to end at a 600 s bound, and `stall_cuts` not to
   move.
-- **At 10,000 the Windows cuts sat on the worse circuits.** The three
-  cuts came 119.9 to 235.6 s in. One of them ended at the requester with
-  its circuit destroyed. The other two were in the namespace whose link
-  carried 5.9 MB in the arm, 41 % of what the link could carry; its two
-  in-transit fetches ended the same way, 16.7 s and 203.2 s in. The two
-  other namespaces' links carried 12.7 MB and 13.5 MB (89 % and 95 %),
-  and one cut came on the first of them. On Linux the three links
-  carried 13.5 MB to 13.7 MB each, about 95 %, and nothing was cut.
+- **At 10,000 the Windows cuts sat on the worse circuits.** Two of the
+  three cuts belong to fetches in the namespace whose link carried
+  5.9 MB in the arm, 41 % of what the link could carry. The third belongs
+  to one of two fetches that started together, one in that namespace and
+  one in the namespace whose link carried 12.7 MB (89 %). Both of those
+  circuits were later destroyed, and the join cannot tell which fetch was
+  cut. The namespace whose link carried 13.5 MB (95 %) had no cut. On
+  Linux the three links carried 13.5 MB to 13.7 MB each, about 95 %, and
+  nothing was cut.
 
 ### What held the holder on the slow circuit (one Linux fetch, not counted)
 
@@ -241,27 +250,28 @@ reader. Its sockets, sampled twice a second:
   receiver's window for all of its busy time (`rwnd_limited` 100 %).
   It was probing a closed window, its backoff climbing to 6 before each
   step: about 13 s between probes.
-- **Tor's side of the loopback socket stayed at its memory limit.** Its
-  receive memory read 95,296 bytes at every sample from the second step
-  on. What it had not read fell steadily between steps, from about
-  94,000 bytes to between 128 and 46,528, and the next step came
-  whether or not it had emptied.
+- **Tor's side read in bursts, and its memory stayed at its limit.**
+  Its receive memory read 95,296 bytes at every sample from the second
+  step on. Tor took what it had not read in reads of 15,936 bytes (32
+  cells' payload) or two or three times that, one to four reads between
+  steps and up to 15.1 s apart, from about 94,000 bytes down to between
+  128 and 46,528; the next step came whether or not it had emptied.
 - **The last step came at 325.5 s, and the cut at 355.2 s**, 29.7 s
   later.
 
 What follows is a reading of those figures, not something measured
-directly. Tor did not stop reading on this circuit: it read the
-loopback socket at about the pace it could send. The window the holder
-saw opened in lumps of about one receive buffer, and the holder learned
-of each at its next zero-window probe. So the holder's writes waited
-about one lump's drain through the circuit plus a probe interval each
-time, about 20 s at 5,000 bytes a second and about half that at 10,000,
-and a circuit's own pauses push some waits past 30 s. That is the
-inference Tor's source gave (§8 item 1: on a slow circuit only a full
-congestion window or cell queue stops the holder's Tor, and each SENDME
-restarts it) holding for Tor and still not reaching the holder: the stop
-is on the loopback socket between the holder and its own Tor. It is one
-fetch, on Linux; the Windows holder's lump and probe are not measured.
+directly. Tor read the loopback socket in bursts, at about the pace
+the circuit took the data. The window the holder saw opened in lumps of
+about one receive buffer, and the holder learned of each at its next
+zero-window probe. So the holder's writes waited about one lump's drain
+through the circuit plus a probe interval each time, about 20 s at
+5,000 bytes a second and about half that at 10,000, and a circuit's own
+pauses push some waits past 30 s. §8 item 1's inference (on a slow
+circuit only a full congestion window or cell queue stops the holder's
+Tor, and each SENDME restarts it) fits Tor's 32-cell reads, but it does
+not reach the holder: between Tor and the holder is the loopback socket,
+whose window opened only in lumps. It is one fetch, on Linux; the
+Windows holder's lump and probe are not measured.
 
 ## What this decides
 
@@ -272,30 +282,30 @@ between them:
 
 - **The rule cut honest requesters.** Every requester in part (b) read
   every byte it was given, and the stall rule ended 19 of 24 fetches at
-  5,000 bytes a second on both holders, 17 of them long before either
-  600 s bound, and 3 of 12 at 10,000 on Windows. No XOFF was sent: the
-  holder's socket went 30 s without room while its reader was waiting.
-  By the
-  registration's own words, a stall cut in any arm of (b) answers
-  `RQP-Q3`: the rule cuts an honest requester on a slow circuit.
+  5,000 bytes a second on both holders, the holder's side ending 17 of
+  those streams before 600 s, and 3 of 12 at 10,000 on Windows. No XOFF
+  was sent: the holder's socket went 30 s without room while its reader
+  was waiting. By the registration's own words, a stall cut in any arm
+  of (b) answers `RQP-Q3`: the rule cuts an honest requester on a slow
+  circuit. The registration also expected `stall_cuts` not to move at
+  5,000; it moved 19 times.
 - **The cuts fell where the fetch could not succeed, or on failing
   circuits.** At 5,000 no fetch could be whole inside the client's own
   600 s; the stall rule ended them sooner than the bound would have. At
   10,000 the Linux holder cut nothing on links that ran full, and of
-  the Windows holder's three cuts, one came on a circuit later
-  destroyed and two on the namespace whose link sat idle most of the
-  arm, where two more circuits were destroyed. At 10,000 bytes a second
-  and above, no circuit that stayed up on a link that ran near full was
-  cut, on either holder.
+  the Windows holder's three cuts, two came on the namespace whose link
+  sat idle most of the arm and the third on a circuit later destroyed.
+  At 10,000 bytes a second and above, no circuit that stayed up on a
+  link that ran near full was cut, on either holder.
 
 What the paced arms add:
 
 - **The cut follows how long Tor holds the stream closed to the holder,
   not the holder's system.** On one reader the two holders' counts
   match within a fetch an arm, and the Linux holder's at 20,000 and
-  10,000 are BA-T60's Windows counts. Every Linux paced cut came 27 to
-  31 s after the requester's Tor sent an XOFF; every Windows one but one
-  followed an XOFF, less tightly.
+  10,000 are BA-T60's Windows counts. On both holders every paced cut
+  can be given a fetch of its own on which the requester's Tor began an
+  XOFF 27 to 31 s before the cut.
 - **The whole-response bound ended connections only on the slowest
   link**, three in part (b) at 5,000; never on a paced reader.
 
@@ -330,9 +340,11 @@ What the paced arms add:
 - `counters-before-*.txt` and `counters-after-*.txt`: each holder's
   totals around each arm.
 - `cut_join.txt`: the join as above; `cut_join_greedy.txt`: the first
-  join, kept.
-- `holds.txt`: each fetch's XOFF and XON times, from its requester
-  Tor's records, with the hold that spans each paced cut.
+  join, kept; `join_ambiguity.txt`: for each move, every fetch whose
+  span could take it.
+- `holds.txt`: each fetch's XOFF holds, from its requester Tor's
+  records, and the check that every paced cut can be given a fetch of
+  its own with an XOFF 27 to 31 s before it.
 - `links.txt`: each shaped link's bytes sent, packets and drops per arm.
 - `sockets_diagnostic.txt`: the diagnostic fetch's socket samples,
   reduced to the step table above.

@@ -636,21 +636,24 @@ Each item is run and recorded before the first production commit
        rest cut by the stall rule but for four at 5,000 that the
        client's own 600 s bound ended. At 20,000 and 10,000 that is
        BA-T60's Windows count exactly, and the Windows holder on the same
-       relay was whole 12, 12, 10, 6 and 0. The Linux cuts came 27 to
-       31 s after the requester's Tor sent an XOFF; the Windows cuts
-       followed an XOFF too, less tightly.
+       relay was whole 12, 12, 10, 6 and 0. On both holders every cut
+       can be given a fetch of its own on which the requester's Tor
+       began an XOFF 27 to 31 s before it.
      - **The slow circuit.** The reader took every byte, and no
        requester Tor sent an XOFF. At 20,000 bytes a second both holders
        were whole (one Windows fetch ended by the client's bound on a
        circuit that stopped). At 10,000 the Linux holder was whole 12 of
        12 and the Windows holder 7, with 3 cut by the stall rule and 2
-       circuits destroyed, the cuts on circuits that delivered least. At
+       circuits destroyed; two cuts fell on the link that carried least
+       and the third on a circuit later destroyed. At
        5,000, where no fetch can be whole inside the client's 600 s, the
-       stall rule cut 19 of 24 on the two holders, most 54 to 220 s in,
-       and the whole-response bound 3.
+       stall rule cut 19 of 24 on the two holders and the
+       whole-response bound 3; the holder's side ended 17 of those
+       streams before 600 s.
      - **What held the holder there** (one Linux fetch, sampled; not
-       counted). Tor kept reading, but the holder's loopback socket to it
-       was acknowledged in steps of 94,336 bytes, about 20 s apart at
+       counted). Tor read its side in bursts of 32 cells' payload, up to
+       15 s apart, and the holder's loopback socket to it was
+       acknowledged in steps of 94,336 bytes, about 20 s apart at
        5,000 bytes a second, each found at the holder's next probe of a
        closed window; the cut came 29.7 s after the last step.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
