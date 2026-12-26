@@ -39,6 +39,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
+- **Check that the wallet can claim rewards before they expire.** [A3](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) fits one credited epoch per claim at 4,096 shards with the maximum proof reservation, below the 15-epoch cap. Test the modelled wallet sending one claim per wake every 12 epochs across several 26-epoch windows and count paid, pending and expired rewards separately.
+  - Owner: staking service and wallet lanes, [staking service](design/STAKING_SERVICE.md) STS-F6 and STS-Q14 and [claim capacity](design/ARCHIVAL_BOND_SIZING.md#claim-capacity-at-4096-holdings)
+  - Target: pre-genesis
+
 - **Reconcile the 15-epoch wire ceiling with the 26-epoch claim window (2026-12-19).** Record why the structural limit was chosen, distinguish it from the byte limit on an encoded claim and check the drain invariant before selecting a wallet schedule. In the reward emission leg, decide whether to budget the backing at its actual proof depth or its 65,536-byte maximum. At 4,096 holdings the sim fits three fully credited epochs at the snapshot depths and one at the maximum. Check that the selected spends, proof depth at assembly and oldest-first claim still fit, then verify the attainable cadence with 4,096 credited holdings.
   - Owner: settlement lane, [reward emission leg](design/REWARD_EMISSION_LEG.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §§11 and 13
   - Target: pre-genesis (market claims)
@@ -266,9 +270,9 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `HF-` — [`HASHRATE_FLOOR_EMISSION.md`](design/HASHRATE_FLOOR_EMISSION.md)
   - Target: pre-genesis (trigger: EUP-4 and the J, G, F and I rulings are done)
 
-- **Archival bond sizing is unruled, and the alpha.14 cut waits for it (reopened 2026-12-16, Rick).** The per-shard bond is a flat 0.75 SKL, mapped from the staking sim's dimensionless `bond_rate*` and never set against what the chain pays stakers: early a seat repays it in weeks, late the purse supports a few holders a shard (Rick, 2026-11-22). ABS-D1 fixes the complete-tree guard at 100 SKL. Its build is tracked in the alpha.14 staking plan. The market bond remains open. The sampling correction and model inputs in §9 precede the sweep. Challenge cost is computed, and market personas check the serving prediction after the cut. Falsify by: Rick's ruling on the bond's shape, recorded in the note, and its build merged.
+- **Archival bond sizing is unruled; it comes after alpha.14 (reopened 2026-12-16; after alpha.14, Rick 2026-12-26).** Alpha.14 ships the 0.75 SKL market bond and the 100 SKL tree bond as they are on `dev`. The per-shard bond is a flat 0.75 SKL, mapped from the staking sim's dimensionless `bond_rate*` and never set against what the chain pays stakers: early a seat repays it in weeks, late the purse supports a few holders a shard (Rick, 2026-11-22). ABS-D1 fixes the complete-tree guard at 100 SKL. Its build is tracked in the alpha.14 staking plan. The market bond remains open. The sampling correction and model inputs in §9 precede the sweep. Challenge cost is computed, and market personas check the serving prediction after the cut. Falsify by: Rick's ruling on the bond's shape, recorded in the note, and its build merged.
   - Owner: `ABS-` — [`ARCHIVAL_BOND_SIZING.md`](design/ARCHIVAL_BOND_SIZING.md)
-  - Target: pre-genesis (due: before the alpha.14 cut)
+  - Target: pre-genesis (a release after alpha.14)
 
 - **`--secret-draw-production` runs the shipped count rule only.** The mode is EUP-5 H's instrument (the challenge doctrine), and it reads `archival_params()`. A `--set` is accepted in `--stage2` alone, and there the count-rule fields (the catch-up share, the horizon floor, the cap multiple and the section multiple) are refused as having no reader. Before H runs, the mode takes the run's `ArchivalParams`, so H's cells are overrides on the baseline like every other sweep. Falsifier: `--secret-draw-production --set archival.count_cap_multiple=4` prints a count table that differs from the default run's.
   - Owner: EUP-5 ([`ECONOMY_UMBRELLA_PLAN.md`](design/ECONOMY_UMBRELLA_PLAN.md)); the mode is `rust/shekyl-economics-sim/src/secret_draw_production.rs`
