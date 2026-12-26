@@ -48,7 +48,7 @@ const FEE_MOVES: u32 = 8;
 const ROUND_PAUSE: Duration = Duration::from_millis(1_500);
 /// How long the stake may take to fund once the chain is deep enough.
 const FUNDING_BUDGET: Duration = Duration::from_secs(10 * 60);
-/// The server's line for the step (`stake_engine/open_stake.rs` `fund`).
+/// The server's line for the step (`stake_engine/stake_funding.rs` `run_funding`).
 const STEP_LINE: &str = "the stake's funding step is done";
 
 /// The blocks the persona scan trails the tip by.

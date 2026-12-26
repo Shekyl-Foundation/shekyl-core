@@ -29,7 +29,8 @@ use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
 use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
-use super::open_stake::{FundingInFlight, OpenStake, StakeProgress};
+use super::open_stake::{OpenStake, StakeProgress};
+use super::stake_funding::FundingInFlight;
 use super::types::*;
 
 /// The `kameo` actor owning the held archival personas (the derive-forward

@@ -481,7 +481,8 @@ Bandwidth is added to the disclosure once it has been measured.
   only during a handover.
 
 **As built (2026-12-19), SL-D11 and SL-D19.** `StakeEngine` owns the
-stake from the request to the funding (`stake_engine/open_stake.rs`).
+stake from the request to the funding (`stake_engine/open_stake.rs`; the
+funding itself, `stake_engine/stake_funding.rs`).
 
 - **Saved.** The pending block holds one `UnfundedStake`: its persona, its
   shards, the amount the owner approved, and the first admissible count.

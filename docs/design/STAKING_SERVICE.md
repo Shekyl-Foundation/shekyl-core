@@ -181,7 +181,7 @@ finding was read at the ground. Paths under `engine/` are in
   process.** The persona's bodies are one redb file beside the wallet
   (`rust/shekyl-engine-file/src/paths.rs:110`), owned by one actor and
   locked while it lives (`engine/stake_engine/body_store_actor.rs:8`). The
-  gather is a task of the stake engine (`engine/stake_engine/open_stake.rs:536`),
+  gather is a task of the stake engine (`engine/stake_engine/open_stake.rs:406`),
   and the serving host starts from the same process
   (`start_serving_if_staker`, `engine/stake_engine/serving/start.rs:128`).
 
