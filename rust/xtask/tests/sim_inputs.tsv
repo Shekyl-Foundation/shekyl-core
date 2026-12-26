@@ -233,6 +233,7 @@ assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
 assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
 assessment	E/goal6.rs::Probe<'p>::trace	+:1
 assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+selection	E/goal6/observations.rs::Summary::read	+=:1 pairs:0 +=:1
 assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
@@ -716,12 +717,13 @@ selection	S/coupled/fees/free_entry/annual/placement.rs::Band::new	shards:0 pair
 selection	S/coupled/fees/free_entry/annual/placement.rs::cohorts	start:0 2 band:0 span.+:1
 selection	S/coupled/fees/free_entry/annual/placement.rs::mask	total:0 short:0 0 n:0 probability.>:0 next_pick_probability:0 before_close:1
 selection	S/coupled/fees/free_entry/annual/placement.rs::measure	witness:0 ==:0 band:0 band:0 0 0 +=:1 +=:1 +=:1
-assessment	S/coupled/fees/free_entry/annual/placement.rs::place_year	shards:2 add.milestone.matches!:1 add.milestone.matches!:10 add.milestone.matches!:30 0
+assessment	S/coupled/fees/free_entry/annual/placement.rs::place_year	shards:2 add.milestone.matches!:1 add.milestone.matches!:10 add.milestone.matches!:30 add.wallet.==:0. 0
 selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::new	weight:0 visible:0 minimum:0 zero_weight:0 oldest:0
 selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::publish	-=:1 positive.>:0 ==:0 0 +=:1 ==:0 +=:1
 selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Pool::request	t.-:1
 selection	S/coupled/fees/free_entry/annual/placement/draw.rs::Shard::publish	+=:1
 selection	S/coupled/fees/free_entry/annual/placement/draw.rs::place	==:0 held.vec!:0 pending.vec!:1 next:0 picks.vec!:0 0 +=:1 +=:1
+selection	S/coupled/fees/free_entry/annual/placement/observation.rs::MarketObservation::new	recount.vec!:0u64 +=:1 !=:0 pooled_micro:0 pairs:0 +:1 persona_micro:0 micro:0 rounding_bound_milli.-:1
 pins	S/coupled/fees/free_entry/annual/placement/tests.rs::direct	held.vec!:0 0 counts.vec!:0 +=:1 0 ticket.-:1 weights[id]:0 +=:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1

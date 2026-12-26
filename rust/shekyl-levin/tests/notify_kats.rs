@@ -9,14 +9,13 @@
 //! unpruned `txs`, and the bundle-references transport cap.
 
 use shekyl_levin::{
-    hash_list_request_len, missing_tx_request_len, notify, stem_transaction_len,
-    BlockCompleteEntry, BucketReader, Command, GetTxpoolComplement, NewCompactBlock,
-    NewTransactions, PayloadCap, PayloadError, PortableMap, Received, RequestBodies,
-    RequestBundleBodies, RequestCompactMissingTx, RequestHeaders, ResponseTxpoolComplement,
-    ResponseTxpoolComplementSize, StemTransaction, TxBlobEntry, CAP_REQUEST_COMPACT_MISSING_TX,
-    CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION, HASH_SIZE, MAX_BLOCK_TXS,
-    MAX_BODIES_REQUESTED, MAX_BUNDLE_BODY_REQUEST_COUNT, MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS,
-    MAX_POOL_TXS, NOTIFY_NEW_TRANSACTIONS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
+    hash_list_request_len, missing_tx_request_len, stem_transaction_len, BlockCompleteEntry,
+    Command, GetTxpoolComplement, NewCompactBlock, NewTransactions, PayloadCap, PayloadError,
+    PortableMap, RequestBodies, RequestBundleBodies, RequestCompactMissingTx, RequestHeaders,
+    ResponseTxpoolComplement, ResponseTxpoolComplementSize, StemTransaction, TxBlobEntry,
+    CAP_REQUEST_COMPACT_MISSING_TX, CAP_RESPONSE_TXPOOL_COMPLEMENT, CAP_STEM_TRANSACTION,
+    HASH_SIZE, MAX_BLOCK_TXS, MAX_BODIES_REQUESTED, MAX_BUNDLE_BODY_REQUEST_COUNT,
+    MAX_BUNDLE_REFERENCES, MAX_LOCATOR_IDS, MAX_POOL_TXS, NOTIFY_REQUEST_COMPACT_MISSING_TX,
     NOTIFY_RESPONSE_TXPOOL_COMPLEMENT, NOTIFY_STEM_TRANSACTION,
 };
 use shekyl_portable_storage::{store_to_binary, Array, Section, Value};
@@ -127,25 +126,6 @@ fn new_transactions_with_only_padding_loads_empty() {
     let bytes = store_to_binary(&section).expect("encode");
     let loaded = NewTransactions::load(&bytes).expect("load");
     assert!(loaded.txs.is_empty());
-}
-
-#[test]
-fn new_transactions_notify_survives_bucket_reader() {
-    let msg = NewTransactions {
-        txs: vec![b"tx".to_vec()],
-        padding: Vec::new(),
-    };
-    let body = msg.store().expect("store");
-    let bucket = notify(NOTIFY_NEW_TRANSACTIONS, &body);
-    let mut reader = BucketReader::new();
-    reader.feed(&bucket).expect("feed");
-    match reader.next_message().expect("parse") {
-        Some(Received::Notification { command, payload }) => {
-            assert_eq!(command, NOTIFY_NEW_TRANSACTIONS);
-            assert_eq!(NewTransactions::load(&payload).expect("load"), msg);
-        }
-        other => panic!("unexpected {other:?}"),
-    }
 }
 
 #[test]

@@ -18,10 +18,9 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use shekyl_levin::{
-    ingress_payload_cap, BasicNodeData, CoreSyncData, Flags, HandshakeRequest, HandshakeResponse,
-    NetworkAddress, PeerlistEntry, PortableMap, TimedSyncRequest, TimedSyncResponse,
-    COMMAND_HANDSHAKE, COMMAND_TIMED_SYNC, HANDSHAKE_FIXED_MAX_BYTES,
-    PEERLIST_ENTRY_MAX_ENCODED_BYTES,
+    BasicNodeData, Command, CoreSyncData, HandshakeRequest, HandshakeResponse, NetworkAddress,
+    PayloadCap, PeerlistEntry, PortableMap, TimedSyncRequest, TimedSyncResponse,
+    HANDSHAKE_FIXED_MAX_BYTES, PEERLIST_ENTRY_MAX_ENCODED_BYTES,
 };
 
 #[path = "support/caps.rs"]
@@ -139,21 +138,10 @@ fn the_largest_fixed_part_encodes_to_the_pinned_size() {
 /// tight to the count, not an envelope with room for a 13th.
 #[test]
 fn a_full_disclosure_fits_the_cap_and_one_more_entry_does_not() {
-    let cap = ingress_payload_cap(
-        COMMAND_HANDSHAKE,
-        Flags::RESPONSE,
-        &caps::session().in_force(),
-    )
-    .expect("defined");
-    assert_eq!(
-        cap,
-        ingress_payload_cap(
-            COMMAND_TIMED_SYNC,
-            Flags::RESPONSE,
-            &caps::session().in_force()
-        )
-        .expect("defined")
-    );
+    let PayloadCap::Fixed(cap) = Command::Handshake.payload_cap() else {
+        panic!("the handshake's cap is fixed");
+    };
+    assert_eq!(Command::TimedSync.payload_cap(), PayloadCap::Fixed(cap));
     for (full, one_more) in [
         (
             encoded_len(&response_with(DISCLOSE_COUNT)),

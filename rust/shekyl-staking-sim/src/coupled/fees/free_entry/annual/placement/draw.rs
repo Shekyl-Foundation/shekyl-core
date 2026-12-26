@@ -137,6 +137,7 @@ pub(super) fn place(
     price: &Price,
     policy: EntryPolicy,
     timing: Timing,
+    mut portfolios: Option<&mut Vec<u32>>,
 ) -> Result<Vec<u64>, String> {
     let count = price.book.personas;
     let n = usize::try_from(count).map_err(|_| "population exceeds address space")?;
@@ -168,6 +169,9 @@ pub(super) fn place(
             return Err("not enough positive wallet weights to fill a portfolio".into());
         }
         pool.request(&mut picks, &mut rng);
+        if let Some(all) = &mut portfolios {
+            all.extend_from_slice(&picks);
+        }
         for &id in &picks {
             held[id as usize] += 1;
             if timing == Timing::Sequential {

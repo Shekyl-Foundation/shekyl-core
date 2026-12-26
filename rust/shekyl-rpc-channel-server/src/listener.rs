@@ -51,7 +51,7 @@ use crate::sessions::{Counted, Registration};
 use crate::{Admitted, Grants, Host, Opened, Server, Stop};
 
 /// What the handshake hands the session.
-struct Handshaken<G> {
+struct Handshaken<G: Grants> {
     session: AuthenticatedSession,
     first: shekyl_noise::Opened,
     admitted: Admitted<G>,
@@ -60,14 +60,18 @@ struct Handshaken<G> {
 
 /// Which of the channel's legs a listener is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Leg {
+pub enum Leg<C> {
     /// The server's listener: every enrolled key and the console key.
     Network,
     /// A console leg (RT-O37): the console key alone, at a socket or pipe
     /// only the serving account and an administrator can open. Any other
-    /// claim is closed at message 3.
-    Console,
+    /// claim is closed at message 3. A program with no console key cannot
+    /// name this leg ([`crate::Grants::Console`]).
+    Console(C),
 }
+
+/// The legs of the host `H`.
+pub type LegOf<H> = Leg<<<H as Host>::Grants as Grants>::Console>;
 
 /// Where a host's connections come from: its bound listener, behind
 /// whatever admits a connection to the program at all (a daemon's
@@ -110,25 +114,11 @@ struct Peer {
     source: String,
 }
 
-#[cfg(unix)]
-impl PeerLabel for tokio::net::unix::SocketAddr {
-    fn label(&self) -> String {
-        "the console's socket".to_owned()
-    }
-}
-
-#[cfg(windows)]
-impl PeerLabel for () {
-    fn label(&self) -> String {
-        "the console's pipe".to_owned()
-    }
-}
-
 /// Serve the channel's `leg` on `listener` for `host` until `signal`
 /// completes, then wait for every connection to end.
 pub async fn serve<L, H>(
     listener: L,
-    leg: Leg,
+    leg: LegOf<H>,
     host: Arc<H>,
     signal: impl Future<Output = ()> + Send + 'static,
 ) where
@@ -143,7 +133,7 @@ pub async fn serve<L, H>(
 /// handshake inside that limit, however slow the machine.
 pub async fn serve_within<L, H>(
     mut listener: L,
-    leg: Leg,
+    leg: LegOf<H>,
     host: Arc<H>,
     signal: impl Future<Output = ()> + Send + 'static,
     handshake_deadline: std::time::Duration,
@@ -197,7 +187,7 @@ async fn connection<S, H>(
     mut stop: watch::Receiver<bool>,
     mut io: S,
     peer: Peer,
-    leg: Leg,
+    leg: LegOf<H>,
     accepted: Accepted,
     host: Arc<H>,
 ) where
@@ -349,7 +339,7 @@ async fn handshake<S, H>(
     server: &Server<H::Grants>,
     accepted_at: Instant,
     peer: &Peer,
-    leg: Leg,
+    leg: LegOf<H>,
     awaited: &mut Awaited,
 ) -> Option<Handshaken<H::Grants>>
 where
@@ -426,7 +416,7 @@ where
             return None;
         }
     };
-    if leg == Leg::Console && admitted != Admitted::Console {
+    if matches!(leg, Leg::Console(_)) && !matches!(admitted, Admitted::Console(_)) {
         // The console's leg serves the console key alone (RT-O37): another
         // claim there gets no message 4, as an unenrolled one does not.
         tracing::info!(
@@ -438,7 +428,7 @@ where
         return None;
     }
     let (pending, message4) = daemon
-        .write_message4(&admitted.ceiling().to_payload())
+        .write_message4(&crate::write_payload(admitted.ceiling()))
         .ok()?;
     io.write_all(&message4).await.ok()?;
     *awaited = Awaited::FirstRecord;
@@ -467,7 +457,7 @@ where
         );
         return None;
     };
-    let Some(request) = H::Grants::from_payload(&session.request) else {
+    let Some(request) = crate::read_payload::<H::Grants>(&session.request) else {
         note_unreadable::<H>(server, peer, &hex::encode(claim));
         return None;
     };

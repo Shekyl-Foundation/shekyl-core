@@ -10,8 +10,10 @@ dual-stack (§12 step 4) landed as the `#[ignore]` harness
 `rust/shekyl-levin/tests/dual_stack.rs` (`SHEKYLD_BIN`; default crate
 tests still spawn no daemon). **Not authoritative for:** the binary layout itself
 ([`docs/PORTABLE_STORAGE.md`](../PORTABLE_STORAGE.md), completed by
-LV-2a) or Levin framing ([`docs/LEVIN_PROTOCOL.md`](../LEVIN_PROTOCOL.md),
-[`rust/shekyl-levin`](../../rust/shekyl-levin)).
+LV-2a) or framing: a payload travels in the link layer's cells
+([`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md)), and the Levin frame codec
+this round's KATs ran through is deleted (2026-12-25; its layout is in
+[`LEVIN_PROTOCOL.md`](../completed/LEVIN_PROTOCOL.md)).
 
 **Tracked in.** Identifier family `LV-1…LV-N`
 ([`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2). Work items
@@ -41,7 +43,7 @@ usual Rust gates.
   `shekyl-portable-storage`.
 - **Mining-era end.** The format is cryptography-agnostic. Blob *contents*
   grow with PQC (`TransactionV3` + ~5.4 KiB `pqc_auth` per user tx; see
-  `LEVIN_PROTOCOL.md`), but the KV envelope does not.
+  `POST_QUANTUM_CRYPTOGRAPHY.md`), but the KV envelope does not.
 - **V4 lattice-only.** Same envelope. Replacing KV with a different
   payload format is a named protocol cutover, not a silent LV-2 side
   effect (§11).
@@ -168,7 +170,7 @@ a third named slice. **PWD-B6 later deleted 2001**; the live set is
 
 ## 5. Command inventory
 
-`LEVIN_PROTOCOL.md` listed 1004–1006 (Stat Info / Network State / Peer
+`LEVIN_PROTOCOL.md` (archived, [`../completed/LEVIN_PROTOCOL.md`](../completed/LEVIN_PROTOCOL.md)) listed 1004–1006 (Stat Info / Network State / Peer
 ID). Those commands **do not exist** in Shekyl
 (`P2P_COMMANDS_POOL_BASE + 7` is support-flags; there is no `+ 4`/`+ 5`/
 `+ 6`). 2010 `NOTIFY_GET_TXPOOL_COMPLEMENT` is live in

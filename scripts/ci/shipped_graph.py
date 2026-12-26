@@ -131,7 +131,7 @@ NOT_SHIPPED: dict[str, str] = {
     "circuit-isolation measurement still uses it",
     "shekyl-p-loopback": "dev-only loopback between the P serve endpoint and fetch client; "
     "SF-D4 keeps it out of both shipped graphs",
-    "shekyl-p2p-harness": "the P2P conformance harness: scripted peer, seam host, comparator",
+    "shekyl-p2p-harness": "the chain-sync loopback harness: scripted sync peers over cells",
     "shekyl-randomx-differential": "the Rust/C RandomX differential test harness",
     "xtask": "the release build (`cargo xtask`): builds the shipped binaries from "
     "rust/xtask/matrix.toml and is never one of them",
