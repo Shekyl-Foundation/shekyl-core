@@ -571,7 +571,12 @@ Each item is run and recorded before the first production commit
      the requester saw: whole or cut, at what byte and time. The onion
      is removed at the end. The two programs are
      `shekyl-p-loopback`'s ignored tests `serve_pace_holder` and
-     `serve_pace_requester`.
+     `serve_pace_requester`. **Run 2026-12-26
+     ([`serve_pace_windows_20261226.md`](../benchmarks/serve_pace_windows_20261226.md)):**
+     whole 12, 12, 10, 5 and 2 of 12, unthrottled down to 5,000 bytes a
+     second; every other fetch cut by the stall rule at the holder 37 to
+     62 s in, after Tor had taken about 2.9 MB of the response, and the
+     whole-response bound never fired.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
      persona, both totals read through `staking_info`'s `serving_cuts`
      (§3.6). It follows the gate and does not hold it. Alpha.13's
