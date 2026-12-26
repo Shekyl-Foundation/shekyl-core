@@ -1167,8 +1167,8 @@ captured) is retired 2026-12-25 with the bucket reader it timed, and the
 row `levin_bodies_iai`, which held both functions, is retired from the
 set with it. The decode is the row `bodies_decode_iai`; its baseline is
 seeded at that row's first merge.
-`replaced_by`: the CPU test of many small cells that `WSZ-1` owes
-(`WIRE_SIZE_SYSTEM.md`; run at `WSZ-8` step 5), which has no `BA-` row yet.
+`replaced_by`: `BA-T59`, the CPU test of many small cells that `WSZ-1`
+owes (`WIRE_SIZE_SYSTEM.md`; run at `WSZ-8` step 5).
 
 **A block template (`BA-T46`).** `crypto_bench_block_template_build`, in
 `shekyl-chain-ingest` `benches/block_template_iai.rs`:

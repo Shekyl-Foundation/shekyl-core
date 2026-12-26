@@ -20,7 +20,7 @@ use shekyl_p2p_transport::{
     MESSAGE2_LEN, PREFIX_LEN,
 };
 use shekyl_timing_engine::{Clock, Handle, OwnerClass, Tick, WakeWait};
-use shekyl_transport_layer::{LinkDirection, MessageClass};
+use shekyl_transport_layer::{LinkDirection, MessageClass, SocketName};
 use tokio::io::AsyncWriteExt;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
@@ -53,7 +53,7 @@ pub(crate) async fn noise_handshake<C>(
     handshake_within: Tick,
     tally: &Arc<HandshakeTally>,
     setup: &mut Option<tokio::sync::oneshot::Sender<Setup>>,
-    conn: u64,
+    socket: SocketName,
 ) -> Result<SeamRecv, Observed>
 where
     C: Clock + Clone + Send + 'static,
@@ -67,7 +67,7 @@ where
         .arm(deadline)
         .map_err(|_| Observed::HandshakeOwnFailure)?;
     tracing::debug!(
-        conn,
+        conn = socket.id().get(),
         owner = ?owner.id(),
         armed_at = now.get(),
         deadline = deadline.get(),
@@ -76,7 +76,7 @@ where
     let fired = Arc::new(AtomicBool::new(false));
     let mut wake = std::pin::pin!(owner.wait_wake_async());
     let mut prefix = [0u8; PREFIX_LEN];
-    if let Err(kind) = read_or_wake(read, &mut prefix, &mut wake, &fired, conn).await {
+    if let Err(kind) = read_or_wake(read, &mut prefix, &mut wake, &fired, socket).await {
         note_skip(tally, kind);
         ignore(owner.deregister());
         return Err(kind);
@@ -86,7 +86,7 @@ where
         return Err(Observed::PrefixMismatch);
     }
     let mut message1 = vec![0u8; MESSAGE1_LEN];
-    if let Err(kind) = read_or_wake(read, &mut message1, &mut wake, &fired, conn).await {
+    if let Err(kind) = read_or_wake(read, &mut message1, &mut wake, &fired, socket).await {
         note_skip(tally, kind);
         ignore(owner.deregister());
         return Err(kind);
@@ -125,7 +125,7 @@ where
         Ok(Err(SkipOrFail::Own)) | Err(_) => return Err(Observed::HandshakeOwnFailure),
     };
     tracing::info!(
-        conn,
+        conn = socket.id().get(),
         queue_ns = spans.queue_ns,
         compute_ns = spans.compute_ns,
         "clearnet responder handshake computed"
@@ -146,7 +146,7 @@ pub(crate) async fn initiator_handshake<C>(
     network_id: &shekyl_p2p_transport::NetworkId,
     handshake_within: Tick,
     tally: &Arc<HandshakeTally>,
-    conn: u64,
+    socket: SocketName,
 ) -> Result<(OwnedWriteHalf, SendHalf, SeamRecv), Observed>
 where
     C: Clock + Clone + Send + 'static,
@@ -160,7 +160,7 @@ where
         .arm(deadline)
         .map_err(|_| Observed::HandshakeOwnFailure)?;
     tracing::debug!(
-        conn,
+        conn = socket.id().get(),
         owner = ?owner.id(),
         armed_at = now.get(),
         deadline = deadline.get(),
@@ -204,10 +204,10 @@ where
             match result {
                 Ok(_) | Err(_) => {}
             }
-            node_gate().leave(LinkDirection::Up, conn);
+            node_gate().leave(LinkDirection::Up, socket.id());
             false
         }
-        result = write_budgeted(&mut write, conn, flight.as_bytes()) => result,
+        result = write_budgeted(&mut write, socket, flight.as_bytes()) => result,
     };
     if !wrote {
         ignore(owner.deregister());
@@ -219,14 +219,14 @@ where
         });
     }
     tracing::info!(
-        conn,
+        conn = socket.id().get(),
         queue_ns = spans.queue_ns,
         compute_ns = spans.compute_ns,
         write_ns = span_ns(writing.elapsed()),
         "clearnet initiator message1 sent"
     );
     let mut prefix = [0u8; PREFIX_LEN];
-    if let Err(kind) = read_or_wake(read, &mut prefix, &mut wake, &fired, conn).await {
+    if let Err(kind) = read_or_wake(read, &mut prefix, &mut wake, &fired, socket).await {
         note_skip(tally, kind);
         ignore(owner.deregister());
         drop(write.shutdown().await);
@@ -238,7 +238,7 @@ where
         return Err(Observed::PrefixMismatch);
     }
     let mut message2 = vec![0u8; MESSAGE2_LEN];
-    if let Err(kind) = read_or_wake(read, &mut message2, &mut wake, &fired, conn).await {
+    if let Err(kind) = read_or_wake(read, &mut message2, &mut wake, &fired, socket).await {
         note_skip(tally, kind);
         ignore(owner.deregister());
         drop(write.shutdown().await);
@@ -280,8 +280,19 @@ where
 ///
 /// The grant is held across the socket write. Drop, including when the
 /// deadline select drops this call, returns what the socket did not take.
-pub(crate) async fn write_budgeted(write: &mut OwnedWriteHalf, conn: u64, bytes: &[u8]) -> bool {
-    write_granted(write, bytes, &node_gate(), conn, MessageClass::Session).await
+pub(crate) async fn write_budgeted(
+    write: &mut OwnedWriteHalf,
+    socket: SocketName,
+    bytes: &[u8],
+) -> bool {
+    write_granted(
+        write,
+        bytes,
+        &node_gate(),
+        socket.id(),
+        MessageClass::Session,
+    )
+    .await
 }
 
 fn ignore<E>(result: Result<(), E>) {
@@ -438,7 +449,7 @@ async fn read_or_wake<C: Clock>(
     buf: &mut [u8],
     wake: &mut Pin<&mut WakeWait<'_, C>>,
     fired: &AtomicBool,
-    conn: u64,
+    socket: SocketName,
 ) -> Result<(), Observed> {
     let gate = node_gate();
     let mut filled = 0usize;
@@ -447,7 +458,7 @@ async fn read_or_wake<C: Clock>(
             read,
             &mut buf[filled..],
             &gate,
-            conn,
+            socket.id(),
             MessageClass::Session,
             wake,
         )
@@ -456,12 +467,12 @@ async fn read_or_wake<C: Clock>(
             Ok(n) => filled += n,
             Err(ReadStop::Cancel(_)) => {
                 fired.store(true, Ordering::Release);
-                gate.leave(LinkDirection::Down, conn);
+                gate.leave(LinkDirection::Down, socket.id());
                 return Err(Observed::HandshakeDeadline);
             }
             Err(ReadStop::Eof | ReadStop::Failed) => return Err(Observed::HandshakeBroken),
         }
     }
-    gate.record_message(LinkDirection::Down, conn);
+    gate.record_message(LinkDirection::Down, socket.id());
     Ok(())
 }

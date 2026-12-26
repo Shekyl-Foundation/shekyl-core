@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::Network;
+use shekyl_crypto_pq::claim_key::{refuse_repeated_anchor, MemberClaimSeed};
 use shekyl_crypto_pq::derivation::derive_output_secrets;
 use shekyl_crypto_pq::kem::{
     HybridKemPublicKey, HybridX25519MlKem, KeyEncapsulation, MlKemDecapsKey, X25519_KEM_CT_LEN,
@@ -41,7 +42,7 @@ use shekyl_fcmp::tree::{
     build_layers, construct_leaf, ed25519_point_to_selene_scalar, key_image_generator,
     selene_point_to_helios_scalar,
 };
-use shekyl_multisig::{MemberFile, MemberSecrets};
+use shekyl_multisig::{MemberFile, MemberHandover, MemberSecrets};
 use shekyl_types::CurveTreeRoot;
 
 pub mod wallet;
@@ -84,15 +85,28 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
         .collect();
     let envelope_publics: Vec<_> = envelope_keys.iter().map(|(pk, _)| pk.clone()).collect();
+    // Each member draws its own claim seed. Only the anchor is collected.
+    // The seeds stay in this process because the ceremony has no transport
+    // yet; they are not an argument of the dealer's handover
+    // (`OKC-Q3` (i), PQ_OUTPUT_KEY_CUSTODY.md section 12.3).
+    let claim_seeds: Vec<_> = (0..n)
+        .map(|_| MemberClaimSeed::generate(&mut OsRng))
+        .collect();
+    let claim_anchors: Vec<_> = claim_seeds
+        .iter()
+        .map(|seed| seed.claim_public_keys(Network::Testnet).unwrap().anchor())
+        .collect();
+    refuse_repeated_anchor(&claim_anchors).unwrap();
 
-    let files = (0u8..)
+    let handovers: Vec<_> = (0u8..)
         .zip(envelope_keys)
         .map(|(i, (_, envelope_secret))| {
-            let file = MemberFile::new(
+            MemberHandover::new(
                 address.clone(),
                 i,
                 split.verification_shares.clone(),
                 envelope_publics.clone(),
+                claim_anchors.clone(),
                 MemberSecrets {
                     b: Zeroizing::new(b.to_bytes()),
                     y_share: split.shares[usize::from(i)].clone(),
@@ -102,7 +116,14 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
                     envelope_secret,
                 },
             )
-            .unwrap();
+            .unwrap()
+        })
+        .collect();
+    let files = handovers
+        .into_iter()
+        .zip(claim_seeds)
+        .map(|(handover, claim_seed)| {
+            let file = handover.bind_claim_seed(claim_seed).unwrap();
             MemberFile::from_bytes(&file.to_bytes()).unwrap()
         })
         .collect();

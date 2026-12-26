@@ -6,9 +6,13 @@ posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
-Of (a), the build's first slice is in code: the claim keys and the
-anchor (`rust/shekyl-crypto-pq/src/claim_key.rs`, §12.2); nothing reads
-them yet. Both land before genesis: neither reaches an
+Of (a), two of the build's slices are in code: the claim keys and the
+anchor (`rust/shekyl-crypto-pq/src/claim_key.rs`, §12.2), and a multisig
+member's claim seed, the group anchor and the member file and descriptor
+that carry them (§12.3, §12.8). No output's record reads an anchor yet.
+The build runs in the order 1, 5, 6, 2, 3, 4 (ruled 2026-12-26): the
+slices that create anchors and their formats come before the one that
+moves chain bytes, so genesis and the forged chains are made again once. Both land before genesis: neither reaches an
 output that already exists (`OKC-F7`).
 
 **Ground:** every code anchor below was read at `dev` `27eca1d13c`.
@@ -842,7 +846,8 @@ circular dependence on the fingerprint, which commits to the anchor.
 
 **`OKC-Q3`: who generates a member's claim keys.** The ship default is
 dealer mode: the dealer generates `b`, the `y_group` shares and every
-member's KEM secrets, and writes each member's file
+member's KEM secrets, and writes each member's file except the claim
+seed, which the member binds (`OKC-Q3` (i), ruled below)
 ([`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.2, §6.6). A member's file is
 not derived from a seed.
 
@@ -1193,6 +1198,6 @@ the amount.
 | Where | What it owes | In this change |
 | --- | --- | --- |
 | `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7); the switch moves outputs whose record is wrong before it takes effect (§12.5) | Yes |
-| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | With the build, which adds the member file's field |
+| [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | Done with the build's slice 5, which added the member file's fields |
 | [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
 | [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The handoff carries the persona destination's anchor beside the exit keys' (§12.4) | With the build, which adds the handoff's field |

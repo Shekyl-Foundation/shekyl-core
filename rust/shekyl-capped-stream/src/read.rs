@@ -12,7 +12,7 @@
 use std::future::Future;
 use std::io::{ErrorKind, Result as IoResult};
 
-use shekyl_transport_layer::{LinkDirection, MessageClass};
+use shekyl_transport_layer::{LinkDirection, MessageClass, SocketId};
 use tokio::net::tcp::OwnedReadHalf;
 
 use crate::gate::{HeldGrant, LinkGate};
@@ -75,7 +75,7 @@ pub async fn read_socket<R>(
     read: &mut R,
     buf: &mut [u8],
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     class: MessageClass,
 ) -> Result<usize, SocketStop>
 where
@@ -106,7 +106,7 @@ pub async fn read_granted<R, F, C>(
     read: &mut R,
     buf: &mut [u8],
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     class: MessageClass,
     cancel: &mut F,
 ) -> Result<usize, ReadStop<C>>
@@ -158,7 +158,7 @@ async fn after_ready<R: ReadyRead>(
     read: &mut R,
     buf: &mut [u8],
     gate: &LinkGate,
-    conn: u64,
+    conn: SocketId,
     class: MessageClass,
 ) -> Turn {
     let want = u64::try_from(buf.len()).unwrap_or(u64::MAX);
@@ -215,6 +215,7 @@ mod tests {
 
     use super::{read_granted, read_socket, ReadStop, ReadyRead};
     use crate::gate::LinkGate;
+    use crate::test_sockets::id;
 
     struct Pipe {
         incoming: VecDeque<u8>,
@@ -288,14 +289,14 @@ mod tests {
         gate.set_down(Some(RATE));
         let mut pipe = Pipe::with_bytes(&[1, 2, 3, 4]);
         let mut buf = [0u8; 8];
-        let n = read_socket(&mut pipe, &mut buf, &gate, 1, MessageClass::Session)
+        let n = read_socket(&mut pipe, &mut buf, &gate, id(1), MessageClass::Session)
             .await
             .expect("read");
         assert_eq!(n, 4);
         assert_eq!(&buf[..n], &[1, 2, 3, 4]);
-        assert_eq!(gate.connection(1).bytes_down, 4);
+        assert_eq!(gate.connection(id(1)).bytes_down, 4);
         let rest = gate
-            .acquire(LinkDirection::Down, 2, MessageClass::Session, RATE)
+            .acquire(LinkDirection::Down, id(2), MessageClass::Session, RATE)
             .await;
         assert_eq!(rest, RATE - 4);
     }
@@ -319,17 +320,24 @@ mod tests {
         let mut buf = [0u8; 32];
         let gate_read = gate.clone();
         let task = tokio::spawn(async move {
-            read_socket(&mut pipe, &mut buf, &gate_read, 1, MessageClass::Session).await
+            read_socket(
+                &mut pipe,
+                &mut buf,
+                &gate_read,
+                id(1),
+                MessageClass::Session,
+            )
+            .await
         });
         until(&tried).await;
         let other = tokio::time::timeout(
             std::time::Duration::from_millis(200),
-            gate.acquire(LinkDirection::Down, 2, MessageClass::Session, RATE),
+            gate.acquire(LinkDirection::Down, id(2), MessageClass::Session, RATE),
         )
         .await
         .expect("the stale read still holds the bucket");
         assert_eq!(other, RATE);
-        assert_eq!(gate.connection(1).bytes_down, 0);
+        assert_eq!(gate.connection(id(1)).bytes_down, 0);
         task.abort();
     }
 
@@ -346,7 +354,14 @@ mod tests {
         let mut buf = [0u8; 4];
         let gate_read = gate.clone();
         let task = tokio::spawn(async move {
-            read_socket(&mut pipe, &mut buf, &gate_read, 1, MessageClass::Session).await
+            read_socket(
+                &mut pipe,
+                &mut buf,
+                &gate_read,
+                id(1),
+                MessageClass::Session,
+            )
+            .await
         });
         // The socket is readable. At rate zero the grant waits before
         // `try_read`, so the socket still holds every byte.
@@ -355,7 +370,7 @@ mod tests {
             !tried.load(Ordering::Acquire),
             "a zero rate read the socket"
         );
-        assert_eq!(gate.connection(1).bytes_down, 0);
+        assert_eq!(gate.connection(id(1)).bytes_down, 0);
         gate.set_down(Some(4));
         let n = tokio::time::timeout(std::time::Duration::from_secs(2), task)
             .await
@@ -363,7 +378,7 @@ mod tests {
             .expect("joined")
             .expect("bytes");
         assert_eq!(n, 4);
-        assert_eq!(gate.connection(1).bytes_down, 4);
+        assert_eq!(gate.connection(id(1)).bytes_down, 4);
     }
 
     #[tokio::test]
@@ -382,7 +397,7 @@ mod tests {
                 &mut pipe,
                 &mut buf,
                 &gate_read,
-                1,
+                id(1),
                 MessageClass::Session,
                 &mut cancel,
             )
@@ -395,9 +410,9 @@ mod tests {
             .expect("the read finished")
             .expect("joined");
         assert!(matches!(stopped, Err(ReadStop::Cancel(Some(())))));
-        assert_eq!(gate.connection(1).bytes_down, 0);
+        assert_eq!(gate.connection(id(1)).bytes_down, 0);
         let granted = gate
-            .acquire(LinkDirection::Down, 2, MessageClass::Session, RATE)
+            .acquire(LinkDirection::Down, id(2), MessageClass::Session, RATE)
             .await;
         assert_eq!(granted, RATE);
     }
