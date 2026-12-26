@@ -28,7 +28,7 @@ use shekyl_socks::{connect as socks_connect, Destination, Proxy, ProxyWarn, Sock
 use shekyl_timing_engine::{Clock, Handle, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::{
     check_dial, CloseCause, CloseKind, CloseResult, ConnectorId, DialEnd, OpenError, OpenSocket,
-    Sockets,
+    SocketName, Sockets,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -38,7 +38,6 @@ use tokio::sync::{mpsc, oneshot};
 use crate::handshake::{self, Setup};
 use crate::linger::Linger;
 use crate::seam::{SeamRecv, SeamSend};
-use crate::sizes::{SizeTap, Way};
 use crate::stamping::{read_side_end, write_side_end, Observed};
 use crate::{ChannelChoice, HandshakeTally, Session};
 
@@ -577,7 +576,7 @@ async fn serve<C>(
 where
     C: Clock + Clone + Send + 'static,
 {
-    let conn = open.id().get();
+    let socket = open.name();
     let (mut read, write) = stream.into_split();
     let StreamEnds {
         session,
@@ -585,7 +584,7 @@ where
         hold,
         inbound,
     } = StreamEnds::open(job.send_queue);
-    let opened = open_channel(&job, &mut read, write, &engine, writer_queue, conn).await;
+    let opened = open_channel(&job, &mut read, write, &engine, writer_queue, socket).await;
     let (mut writer, recv) = match opened {
         Ok(opened) => opened,
         Err(observed) => {
@@ -634,7 +633,7 @@ where
         read,
         recv,
         inbound,
-        conn,
+        socket,
         HandshakeMessage::new(handshake),
         Arc::clone(&frame),
     );
@@ -661,7 +660,7 @@ where
                 gap_open = false;
                 match end {
                     GapEnd::HandshakeMessage => {
-                        tracing::debug!(conn, "clearnet handshake frame received; the gap ends");
+                        tracing::debug!(conn = socket.id().get(), "clearnet handshake frame received; the gap ends");
                     }
                     GapEnd::Dropped | GapEnd::Closed => {
                         return end_connection(
@@ -725,7 +724,7 @@ async fn open_channel<C>(
     write: OwnedWriteHalf,
     engine: &Handle<C>,
     outbound: ByteQueue,
-    conn: u64,
+    socket: SocketName,
 ) -> Result<(tokio::task::JoinHandle<Option<CloseCause>>, SeamRecv), Observed>
 where
     C: Clock + Clone + Send + 'static,
@@ -742,13 +741,13 @@ where
     let opened = match (job.kind, job.role) {
         (ChannelChoice::Native, _) => {
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, socket));
             drop(setup_tx.send(Setup::Native));
             Ok((writer, SeamRecv::Native))
         }
         (ChannelChoice::Noise, Role::Responder) => {
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, socket));
             let mut setup_tx = Some(setup_tx);
             match handshake::noise_handshake(
                 read,
@@ -757,7 +756,7 @@ where
                 job.handshake_within,
                 &job.tally,
                 &mut setup_tx,
-                conn,
+                socket,
             )
             .await
             {
@@ -777,11 +776,11 @@ where
                 &job.network_id,
                 job.handshake_within,
                 &job.tally,
-                conn,
+                socket,
             )
             .await?;
             let (setup_tx, setup_rx) = tokio::sync::oneshot::channel();
-            let writer = tokio::spawn(write_half(write, setup_rx, outbound, conn));
+            let writer = tokio::spawn(write_half(write, setup_rx, outbound, socket));
             if setup_tx
                 .send(Setup::Noise {
                     flight: Vec::new(),
@@ -796,7 +795,7 @@ where
     };
     if opened.is_ok() {
         tracing::info!(
-            conn,
+            conn = socket.id().get(),
             role = role_name,
             kind = kind_name,
             handshake_ns = handshake::span_ns(started.elapsed()),
@@ -810,7 +809,7 @@ async fn write_half(
     mut write: OwnedWriteHalf,
     setup: tokio::sync::oneshot::Receiver<Setup>,
     outbound: ByteQueue,
-    conn: u64,
+    socket: SocketName,
 ) -> Option<CloseCause> {
     let setup = setup.await.ok()?;
     let mut seam = match setup {
@@ -818,11 +817,11 @@ async fn write_half(
         Setup::Noise { flight, send } => {
             if !flight.is_empty() {
                 let started = Instant::now();
-                if !handshake::write_budgeted(&mut write, conn, &flight).await {
+                if !handshake::write_budgeted(&mut write, socket, &flight).await {
                     return Some(CloseCause::new(CloseKind::IoError));
                 }
                 tracing::info!(
-                    conn,
+                    conn = socket.id().get(),
                     write_ns = handshake::span_ns(started.elapsed()),
                     "clearnet responder message2"
                 );
@@ -830,16 +829,14 @@ async fn write_half(
             SeamSend::Noise(send)
         }
     };
-    let mut stall = shekyl_capped_stream::WriteStall::new(conn);
-    let mut sizes = SizeTap::new(Way::Sent, conn);
+    let mut stall = shekyl_capped_stream::WriteStall::new(socket);
     let cause = write_capped(&mut write, &outbound, &node_gate(), &mut stall, |plain| {
-        sizes.feed(plain);
         seam.encode(plain)
             .map(Cow::Owned)
             .map_err(|_| CloseKind::RecordRejected)
     })
     .await;
-    tracing::info!(conn, stall = %stall, "write stall");
+    tracing::info!(conn = socket.id().get(), stall = %stall, "write stall");
     Some(cause)
 }
 
@@ -847,24 +844,20 @@ async fn read_half(
     mut read: OwnedReadHalf,
     mut seam: SeamRecv,
     inbound: shekyl_capped_stream::InboundEnd,
-    conn: u64,
+    socket: SocketName,
     mut handshake: HandshakeMessage,
     frame: Arc<AtomicBool>,
 ) -> CloseCause {
     // The responder's timestamps (Rick, 2026-10-14): first byte read.
     let mut first_read = true;
-    let mut sizes = SizeTap::new(Way::Received, conn);
     // The peer's handshake message, over the plaintext the seam hands up:
     // it ends the handshake gap.
-    read_capped(&mut read, inbound, &node_gate(), conn, |chunk| {
+    read_capped(&mut read, inbound, &node_gate(), socket, |chunk| {
         if first_read {
             first_read = false;
-            tracing::debug!(conn, "clearnet first bytes read");
+            tracing::debug!(conn = socket.id().get(), "clearnet first bytes read");
         }
         let plain = seam.push(chunk).map_err(|_| CloseKind::RecordRejected)?;
-        for piece in &plain {
-            sizes.feed(piece);
-        }
         if !handshake.complete() && plain.iter().any(|piece| handshake.feed(piece)) {
             frame.store(true, Ordering::Release);
         }

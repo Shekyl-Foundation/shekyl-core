@@ -16,6 +16,28 @@ publish = false
 [dependencies]
 shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+# The size tap (`src/sizes.rs`), in a measurement build only: the cell
+# decoder it walks with, the command set its classes come from, and the
+# log it writes to.
+shekyl-levin = { path = "../shekyl-levin", optional = true }
+shekyl-link = { path = "../shekyl-link", optional = true }
+tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+# The tests mint socket names from a table, which takes an inbound ceiling.
+shekyl-peer-policy = { path = "../shekyl-peer-policy" }
+# The crate's own tests build the size tap.
+shekyl-levin = { path = "../shekyl-levin" }
+shekyl-link = { path = "../shekyl-link" }
+tracing = "0.1"
+
+[features]
+# The step 7 size tap. It turns on the tap's own dependencies and no other
+# crate's feature: it must not enable
+# `shekyl-transport-layer/measurement-spans`. The xtask turns both features
+# on together, under `--measurement-spans` (rust/xtask/matrix.toml). A Cargo
+# edge would fail `check_measurement_spans.py`.
+measurement-spans = ["dep:shekyl-levin", "dep:shekyl-link", "dep:tracing"]
 
 [lints]
 workspace = true

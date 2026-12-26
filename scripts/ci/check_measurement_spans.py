@@ -13,8 +13,8 @@ uncensored by the deadlines it is meant to derive. That is a compile-time
 feature on `shekyl-transport-layer` (`measurement-spans`), built only for
 the measurement binary, never a runtime option. A node built with it keeps
 a silent Tor peer for two minutes instead of seconds. Two more crates own a
-feature of the same name for the same build: `shekyl-clearnet` (the step 7
-message-size tap) and `shekyl-relay` (transaction ids on the relay's debug
+feature of the same name for the same build: `shekyl-capped-stream` (the
+step 7 size tap, under both connectors) and `shekyl-relay` (transaction ids on the relay's debug
 lines, which a shipped node's log must not carry: beside a batch's session
 they name the transactions it originated and their first stem hop).
 Nothing in the compiler notices if a release path turns one on; this gate
@@ -55,11 +55,11 @@ import release_matrix  # noqa: E402
 
 FEATURE = "measurement-spans"
 # Every crate that owns the feature, with the source file that switches on
-# it: the Tor gap, the clearnet message-size tap, the relay's transaction
+# it: the Tor gap, the size tap in the copy under both connectors, the relay's transaction
 # ids on its debug lines. Each is the gate's subject (rule 47).
 OWNERS = {
     "shekyl-transport-layer": "src/spans.rs",
-    "shekyl-clearnet": "src/sizes.rs",
+    "shekyl-capped-stream": "src/sizes.rs",
     "shekyl-relay": "src/stem_watch.rs",
 }
 FLAG = "--measurement-spans"
