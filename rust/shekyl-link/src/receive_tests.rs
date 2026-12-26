@@ -13,6 +13,7 @@ use crate::cell::{
 };
 use crate::clock::{DEADLINE_ALLOWANCE, LINK_FLOOR_RATE};
 use crate::message::MESSAGE_HEADER_LEN;
+use crate::sender::Class;
 use crate::table::{CapRule, CommandRow, CommandTable, Kind};
 
 const HELLO: Command = Command::new(1);
@@ -113,7 +114,7 @@ fn cell_bytes(flags: Flags, id: u32, body: &[u8]) -> Vec<u8> {
 
 /// A session at [`START`], driven by whole cells.
 struct Peer {
-    receiver: Receiver,
+    receiver: Receiver<u32>,
     now: Duration,
 }
 
@@ -133,10 +134,10 @@ impl Peer {
         peer
     }
 
-    fn raw(&mut self, bytes: &[u8]) -> Result<Event, Close> {
+    fn raw(&mut self, bytes: &[u8]) -> Result<Event<u32>, Close> {
         match self.receiver.receive(self.now, bytes)? {
-            Received::Cell { event, consumed } => {
-                assert_eq!(consumed, bytes.len(), "one cell at a time");
+            Received::Cell { event, rest } => {
+                assert!(rest.is_empty(), "one cell at a time");
                 Ok(event)
             }
             Received::Incomplete => panic!("a whole cell"),
@@ -151,7 +152,7 @@ impl Peer {
         command: Command,
         declared: u32,
         payload: usize,
-    ) -> Result<Event, Close> {
+    ) -> Result<Event<u32>, Close> {
         let header = MessageHeader {
             command,
             declared: Declared::new(declared),
@@ -162,24 +163,35 @@ impl Peer {
     }
 
     /// A later cell.
-    fn more(&mut self, flags: Flags, id: u32, payload: usize) -> Result<Event, Close> {
+    fn more(&mut self, flags: Flags, id: u32, payload: usize) -> Result<Event<u32>, Close> {
         self.raw(&cell_bytes(flags, id, &vec![0x5A; payload]))
     }
 
-    /// This node sent `request` under `id`, entitling `entitled` bytes.
+    /// This node sent `request` under `id`, entitling `entitled` bytes,
+    /// and its last cell is cut: its reply may open.
     fn asked(&mut self, id: u32, request: Command, entitled: u32) {
-        self.ask(id, request, entitled).expect("a new id, and room");
+        self.leaving(id, request, entitled);
+        self.left(id);
     }
 
-    fn ask(&mut self, id: u32, request: Command, entitled: u32) -> Result<(), RequestRefused> {
-        self.receiver.request_sent(
-            MessageId::new(id),
-            Entitlement {
-                request,
-                entitled: cap(entitled),
-            },
-            self.now,
-        )
+    /// This node handed `request` to its sender under `id`, for the key
+    /// `id`: its last cell is not cut yet.
+    fn leaving(&mut self, id: u32, request: Command, entitled: u32) {
+        let entitlement = Entitlement {
+            request: TABLE.request(request).expect("a request"),
+            entitled: cap(entitled),
+        };
+        let fresh = Fresh::named(MessageId::new(id));
+        assert_eq!(
+            self.receiver.register(fresh, entitlement, id),
+            MessageId::new(id)
+        );
+    }
+
+    /// Request `id`'s last cell is cut now.
+    fn left(&mut self, id: u32) {
+        self.receiver
+            .left(MessageId::new(id), Place::of(Class::new(0)), self.now);
     }
 
     fn started(&self) -> u64 {
@@ -195,23 +207,33 @@ impl Peer {
     }
 }
 
-fn admitted(event: &Result<Event, Close>) {
+fn admitted(event: &Result<Event<u32>, Close>) {
     assert!(matches!(event, Ok(Event::Admitted)), "{event:?}");
 }
 
-fn appended(event: &Result<Event, Close>) {
+fn appended(event: &Result<Event<u32>, Close>) {
     assert!(matches!(event, Ok(Event::Appended)), "{event:?}");
 }
 
-fn delivered(event: Result<Event, Close>) -> (Message, Charge) {
+fn delivered(event: Result<Event<u32>, Close>) -> (Message, Charge) {
     match event {
         Ok(Event::Delivered(message, charge)) => (message, charge),
+        Ok(Event::Answered {
+            message,
+            charge,
+            key,
+            place,
+        }) => {
+            assert_eq!(key, message.id.get(), "the reply brings its key back");
+            assert_eq!(place, Place::of(Class::new(0)), "and its place");
+            (message, charge)
+        }
         other => panic!("a whole message: {other:?}"),
     }
 }
 
 /// The session closed under `transition`, and holds nothing.
-fn closed(peer: &mut Peer, event: Result<Event, Close>, transition: u8) -> Close {
+fn closed(peer: &mut Peer, event: Result<Event<u32>, Close>, transition: u8) -> Close {
     let cause = event.expect_err("the session closes");
     assert_eq!(cause.transition(), transition, "{cause}");
     assert_eq!(peer.started(), 0, "{cause}");
@@ -1006,73 +1028,60 @@ fn a_smaller_share_closes_nothing() {
     closed(&mut peer, event, 5);
 }
 
-/// A request's id is one reply's: it is not asked again while that reply
-/// is awaited or unfinished, and is free once it is delivered.
+/// A reply may open only once its request's last cell is cut: until then
+/// the peer cannot have read what it answers, and the session closes with
+/// a cause of its own (Rick, 2026-12-26, `LO-Q1`). Once it has left, the
+/// same reply is taken, and brings back the request's key and place.
 ///
-/// Red edit: look only in the request table.
+/// Red edit: in `RequestTable::open`, answer a leaving entry as one not
+/// in the table (`Close::Unrequested`).
 #[test]
-fn a_request_id_is_in_use_until_its_reply_is_delivered() {
-    let mut peer = Peer::established();
+fn a_reply_before_its_request_has_left_closes() {
     let id = MessageId::new(7);
-    let again = |peer: &mut Peer| peer.ask(7, ASK, 1_000);
-    assert_eq!(again(&mut peer), Ok(()));
-    assert_eq!(again(&mut peer), Err(RequestRefused::IdInUse { id }));
-    admitted(&peer.open(REPLY, 7, ANSWER, 600, FLOOR));
-    assert_eq!(again(&mut peer), Err(RequestRefused::IdInUse { id }));
-    assert_eq!(peer.requested(), 600, "a refused request charges nothing");
-    drop(delivered(peer.more(REPLY | LAST, 7, 600 - FLOOR)));
-    assert_eq!(again(&mut peer), Ok(()));
+    let mut peer = Peer::established();
+    peer.leaving(7, ASK, 1_000);
+    let event = peer.open(REPLY | LAST, 7, ANSWER, 10, 10);
+    let cause = closed(&mut peer, event, 10);
+    assert_eq!(cause, Close::ReplyBeforeAsked { id });
+
+    let mut peer = Peer::established();
+    peer.leaving(7, ASK, 1_000);
+    peer.left(7);
+    let (message, _) = delivered(peer.open(REPLY | LAST, 7, ANSWER, 10, 10));
+    assert_eq!(message.id, id);
 }
 
-/// Each request command has its own room in the table (Rick, 2026-12-22).
-/// Past it a request is refused, naming its command, and charges nothing;
-/// a reply that has opened still holds its place, and a delivered one
-/// gives it back. A command at its capacity takes nothing from another:
-/// that one's requests still go.
+/// A request's reply deadline starts when its last cell is cut, not when
+/// it was handed over: while it leaves, its send deadline holds it and the
+/// receive side runs none for it (Rick, 2026-12-26, `LO-Q1`).
 ///
-/// Red edit: drop the capacity check from `Receiver::request_sent`; count
-/// only the requests whose replies have not opened; or count every command
-/// against one pooled figure.
+/// Red edit: in `Receiver::left`, arm the deadline from the clock's start
+/// (`session.clock.at(START)`) for `session.clock.at(now)`.
 #[test]
-fn a_command_at_its_capacity_is_refused_and_another_still_asks() {
+fn a_replys_deadline_starts_when_its_request_has_left() {
+    let tick = Duration::from_nanos(1);
+    let by = whole_by(5_000);
     let mut peer = Peer::established();
-    let asks = u32::try_from(ASKS).expect("fits");
-    let full = RequestRefused::Full {
-        command: ASK,
-        in_flight: ASKS,
-    };
-    assert!(peer.receiver.has_room(ASK));
-    for id in 1..=asks {
-        assert_eq!(peer.ask(id, ASK, 1_000), Ok(()));
-    }
-    let charged = peer.requested();
-    assert_eq!(charged, u64::from(asks) * 1_000);
-    assert!(!peer.receiver.has_room(ASK));
-    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Err(full));
+    peer.leaving(7, FETCH, 5_000);
+    assert_eq!(peer.receiver.next_deadline(), None, "leaving: none runs");
+    assert_eq!(peer.requested(), 5_000, "charged from the hand-over");
+    let held = by + Duration::from_secs(5);
+    peer.wait(held);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    peer.left(7);
     assert_eq!(
-        peer.requested(),
-        charged,
-        "a refused request charges nothing"
+        peer.receiver.next_deadline(),
+        Some(START + held + by + tick)
     );
-
-    // The other request command is untouched by it, up to its own room.
-    assert!(peer.receiver.has_room(FETCH));
-    for id in 100..100 + u32::try_from(FETCHES).expect("fits") {
-        assert_eq!(peer.ask(id, FETCH, 10), Ok(()));
-    }
+    peer.wait(by);
+    assert_eq!(peer.receiver.expire(peer.now), Ok(()));
+    peer.wait(tick);
     assert_eq!(
-        peer.ask(200, FETCH, 10),
-        Err(RequestRefused::Full {
-            command: FETCH,
-            in_flight: FETCHES
+        peer.receiver.expire(peer.now),
+        Err(Close::ReplyLate {
+            id: MessageId::new(7)
         })
     );
-
-    admitted(&peer.open(REPLY, 1, ANSWER, 600, FLOOR));
-    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Err(full));
-    drop(delivered(peer.more(REPLY | LAST, 1, 600 - FLOOR)));
-    assert!(peer.receiver.has_room(ASK));
-    assert_eq!(peer.ask(asks + 1, ASK, 1_000), Ok(()));
 }
 
 /// R is the sum of every request command's room, the handshake's left out,
@@ -1091,49 +1100,20 @@ fn r_is_the_sum_of_each_request_commands_room() {
     assert_eq!(TABLE.in_flight(BULK), None);
 }
 
-/// A command that asks for nothing is not sent as a request.
+/// A command that asks for nothing is not a request: the table makes no
+/// [`Request`] of it, so it cannot be registered as one.
+///
+/// Red edit: in `CommandTable::request`, make one of every command of the
+/// table, answered by itself.
 #[test]
 fn a_notice_or_a_reply_is_not_a_request() {
-    let mut peer = Peer::established();
     for command in [BULK, ANSWER, UNKNOWN] {
-        assert_eq!(
-            peer.ask(1, command, 10),
-            Err(RequestRefused::NotARequest { command })
-        );
-        assert!(!peer.receiver.has_room(command));
+        assert_eq!(TABLE.request(command), None, "{}", command.get());
     }
-    assert_eq!(peer.requested(), 0);
-}
-
-/// A request whose bytes the queue refused is withdrawn: its place and its
-/// charge come back, and a reply under its id is then unrequested. A reply
-/// that has opened is no longer withdrawn.
-///
-/// Red edit: leave the entry in the table in `Receiver::withdraw`.
-#[test]
-fn a_withdrawn_request_gives_back_its_place_and_its_charge() {
-    let mut peer = Peer::established();
-    let id = MessageId::new(7);
-    peer.asked(7, FETCH, 5_000);
-    peer.asked(8, FETCH, 5_000);
-    assert!(!peer.receiver.has_room(FETCH));
-    assert!(peer.receiver.withdraw(id));
-    assert_eq!(peer.requested(), 5_000);
-    assert!(peer.receiver.has_room(FETCH));
-    assert!(!peer.receiver.withdraw(id), "withdrawn once");
-    assert_eq!(
-        peer.receiver.next_deadline(),
-        Some(START + whole_by(5_000) + Duration::from_nanos(1))
-    );
-
-    admitted(&peer.open(REPLY, 8, TIP, 5_000, FLOOR));
-    assert!(
-        !peer.receiver.withdraw(MessageId::new(8)),
-        "its reply opened"
-    );
-    let event = peer.open(REPLY | LAST, 7, TIP, 1, 1);
-    let cause = closed(&mut peer, event, 10);
-    assert_eq!(cause, Close::Unrequested { id });
+    let ask = TABLE.request(ASK).expect("a request");
+    assert_eq!((ask.command(), ask.answer()), (ASK, ANSWER));
+    let fetch = TABLE.request(FETCH).expect("a request");
+    assert_eq!(fetch.answer(), TIP);
 }
 
 /// A reply's deadline is the link layer's, from what its request entitles:
@@ -1165,7 +1145,7 @@ fn a_stream_is_read_cell_by_cell_however_it_is_cut() {
     let body = [&header.encode()[..], &[1, 2, 3]].concat();
     let one = cell_bytes(OPEN | LAST, 1, &body);
     let two = [one.clone(), one.clone()].concat();
-    let mut receiver = Receiver::new(caps(), START);
+    let mut receiver = Receiver::<u32>::new(caps(), START);
     receiver.establish();
     for cut in 0..one.len() {
         assert!(matches!(
@@ -1175,12 +1155,12 @@ fn a_stream_is_read_cell_by_cell_however_it_is_cut() {
     }
     let mut rest = &two[..];
     for _ in 0..2 {
-        let Ok(Received::Cell { event, consumed }) = receiver.receive(START, rest) else {
+        let Ok(Received::Cell { event, rest: after }) = receiver.receive(START, rest) else {
             panic!("a cell");
         };
         let (message, _) = delivered(Ok(event));
         assert_eq!(message.payload, [1, 2, 3]);
-        rest = &rest[consumed..];
+        rest = after;
     }
     assert!(rest.is_empty());
 }

@@ -78,11 +78,10 @@ pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
 pub use pace::{
     cell_interval, A_MAX, DOUBLING, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM, START_RATE,
 };
-pub use receive::{
-    Charged, Close, Entitlement, Event, Message, Received, Receiver, RequestRefused,
-};
+pub use receive::{Charged, Close, Entitlement, Event, Message, Received, Receiver};
 pub use sender::{
-    cells_for, windows_for, CellRoom, Class, Cut, CutError, Full, Late, Name, Outgoing, Place,
-    Placed, Poll, Sender, Window, WindowRoom, WINDOW_CELLS, WINDOW_LEN,
+    cells_for, windows_for, CellLane, Class, Cut, CutError, Finished, Fresh, Ids, Late, Name,
+    Opened, Outgoing, Place, Placed, Poll, QueueKey, Sender, Spent, Took, Window, WindowCut,
+    WindowLane, WINDOW_CELLS, WINDOW_LEN,
 };
-pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, PLACES_A_COMMAND};
+pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, Request, PLACES_A_NOTICE};

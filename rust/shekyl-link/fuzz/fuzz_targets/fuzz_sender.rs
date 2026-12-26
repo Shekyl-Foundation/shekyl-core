@@ -9,10 +9,12 @@
 //! The input is a script. Each step does what a session does to its
 //! [`Sender`]: hand it a message to send in turn, answer a request the far
 //! side registered, give a carrier a message to send by windows, or let
-//! time pass. The rig is the session's rule that a command has one
-//! message open and one waiting behind it, and a transport that takes
-//! every cell at the instant it is due. Whatever the sender gives goes
-//! straight to a [`Receiver`] under the same command table.
+//! time pass. The rig is the session: it holds the places the sender
+//! made, spends one for each message and takes it back with the message's
+//! last cell. It is also a transport that takes every cell at the instant
+//! it is due and hands its lane's report straight back. Whatever the
+//! sender gives goes straight to a [`Receiver`] under the same command
+//! table, whose requests the far side registers with places of its own.
 //!
 //! What must hold for every script:
 //!
@@ -23,8 +25,8 @@
 //!   message, reply or second cell is late by the receiver's own
 //!   deadlines, however many messages are open;
 //! - nor is any message late by the sender's;
-//! - the sender is never full under the session's rule, so it refuses
-//!   nothing;
+//! - a command's places are its started room: two for a notice, the
+//!   in-flight figure for a request; a reply always finds its place;
 //! - each message arrives once, as the command, id and bytes it was
 //!   handed over as, and when time has passed every one has arrived.
 
@@ -37,8 +39,8 @@ use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Command, CommandRow, CommandTable, Declared, Entitlement, Event,
-    Kind, MessageId, Name, Outgoing, Poll, Received, Receiver, Sender, PLACES_A_COMMAND,
-    SEND_CELL_LEN, WINDOW_LEN,
+    Finished, Ids, Kind, MessageId, Name, Opened, Outgoing, Place, Poll, QueueKey, Received,
+    Receiver, Sender, Spent, WindowCut, SEND_CELL_LEN, WINDOW_LEN,
 };
 
 const fn cap(bytes: u32) -> Cap {
@@ -138,12 +140,16 @@ impl Script<'_> {
 
 struct Rig {
     sender: Sender,
-    receiver: Receiver,
+    key: QueueKey,
+    /// The sender's places not handed over, by class.
+    pools: Vec<Vec<Place>>,
+    /// The far side's request places, by class, and its ids.
+    far: Vec<Vec<Place>>,
+    far_ids: Ids,
+    receiver: Receiver<u32>,
     now: Duration,
     /// The next id this side starts a message under.
     next_started: u32,
-    /// The next id the far side asks under.
-    next_asked: u32,
     /// Each paced command's messages the sender may still hold, oldest
     /// first.
     places: BTreeMap<u16, Vec<MessageId>>,
@@ -162,8 +168,22 @@ impl Rig {
     fn feed(&mut self, mut stream: &[u8]) {
         while !stream.is_empty() {
             match self.receiver.receive(self.now, stream) {
-                Ok(Received::Cell { event, consumed }) => {
-                    if let Event::Delivered(message, charge) = event {
+                Ok(Received::Cell { event, rest }) => {
+                    let message = match event {
+                        Event::Delivered(message, _charge) => Some(message),
+                        Event::Answered {
+                            message,
+                            key,
+                            place,
+                            ..
+                        } => {
+                            assert_eq!(key, message.id.get());
+                            self.far[place.class().index()].push(place);
+                            Some(message)
+                        }
+                        Event::Dropped | Event::Admitted | Event::Appended => None,
+                    };
+                    if let Some(message) = message {
                         let name = Name {
                             id: message.id,
                             reply: message.reply,
@@ -172,9 +192,8 @@ impl Rig {
                             self.owed.remove(&name).expect("it was handed over, once");
                         assert_eq!(message.command, command);
                         assert_eq!(message.payload[..], payload[..]);
-                        drop(charge);
                     }
-                    stream = &stream[consumed..];
+                    stream = rest;
                 }
                 Ok(Received::Incomplete) => panic!("the sender gave part of a cell"),
                 Err(cause) => panic!("the receiver closed on the sender's bytes: {cause:?}"),
@@ -191,8 +210,15 @@ impl Rig {
         }
     }
 
-    /// The paced place of `name` ends: its last cell was cut.
-    fn place_finished(&mut self, name: Name) {
+    /// A message's last cell was cut: its places come back.
+    fn place_finished(&mut self, finished: Option<Finished>) {
+        let Some(Finished { name, places }) = finished else {
+            return;
+        };
+        self.back(places);
+        if self.carried == Some(name.id) && !name.reply {
+            self.carried = None;
+        }
         if name.reply {
             return;
         }
@@ -203,22 +229,25 @@ impl Rig {
         self.places.retain(|_, places| !places.is_empty());
     }
 
+    fn back(&mut self, places: Spent) {
+        let (first, second) = places.places();
+        for place in std::iter::once(first).chain(second) {
+            self.pools[place.class().index()].push(place);
+        }
+    }
+
     /// One window at the carrier's tick. The transport takes it at this
-    /// instant.
+    /// instant, and its report goes straight back.
     fn window(&mut self) {
-        let cut = self.sender.window_taken().window(self.now, self.carried);
-        assert_eq!(cut.bytes().len(), WINDOW_LEN);
-        self.feed(cut.bytes());
-        if let Some(name) = cut.finished() {
-            self.place_finished(name);
-        }
-        let _taken = self.sender.window_taken();
-        if self
-            .carried
-            .is_some_and(|id| self.sender.windows_left(id) == 0)
-        {
-            self.carried = None;
-        }
+        let WindowCut { cut, finished } = self
+            .sender
+            .window(self.now, self.carried)
+            .expect("the window lane's report came back");
+        let (bytes, took) = cut.open(&self.key);
+        assert_eq!(bytes.len(), WINDOW_LEN);
+        self.feed(&bytes);
+        self.place_finished(finished);
+        self.sender.window_taken(took);
     }
 
     /// Time passes to `target`, the transport taking each cell at the
@@ -226,19 +255,19 @@ impl Rig {
     /// while it has a message.
     fn run_to(&mut self, target: Duration) {
         loop {
-            let due = match self.sender.cell_taken().poll(self.now) {
-                Poll::Cell(cut) => {
-                    assert_eq!(cut.bytes().len(), SEND_CELL_LEN);
-                    self.feed(cut.bytes());
-                    if let Some(name) = cut.finished() {
-                        self.place_finished(name);
-                    }
+            let due = match self.sender.poll(self.now) {
+                Poll::Cell { cut, finished } => {
+                    let (bytes, took) = cut.open(&self.key);
+                    assert_eq!(bytes.len(), SEND_CELL_LEN);
+                    self.feed(&bytes);
+                    self.place_finished(finished);
                     // Taken at the instant it was due.
-                    let _taken = self.sender.cell_taken();
+                    self.sender.cell_taken(took);
                     continue;
                 }
                 Poll::Due(at) => Some(at),
                 Poll::Idle => None,
+                Poll::Untaken => panic!("every report went straight back"),
             };
             let tick = self.carried.map(|_| self.tick);
             let Some(next) = [due, tick].into_iter().flatten().min() else {
@@ -267,10 +296,13 @@ impl Rig {
         let class = TABLE
             .class(Command::new(command), false)
             .expect("in the table");
+        let room = TABLE
+            .started_room(Command::new(command))
+            .expect("in the table");
         let places = self.places.entry(command).or_default();
-        let place = self.sender.place(class);
-        assert_eq!(place.is_ok(), places.len() < PLACES_A_COMMAND);
-        let Ok(place) = place else {
+        let place = self.pools[class.index()].pop();
+        assert_eq!(place.is_some(), places.len() < room);
+        let Some(place) = place else {
             return Some(());
         };
         let id = MessageId::new(self.next_started);
@@ -290,27 +322,27 @@ impl Rig {
     fn answer(&mut self, script: &mut Script<'_>) -> Option<()> {
         let (request, answer, most) = ASKED[usize::from(script.byte()?) % ASKED.len()];
         let payload = script.payload(most)?;
-        let id = MessageId::new(self.next_asked);
+        let request = Command::new(request);
+        let far_class = TABLE.class(request, false).expect("in the table");
+        let Some(far_place) = self.far[far_class.index()].pop() else {
+            return Some(());
+        };
+        let fresh = self.far_ids.mint().expect("few requests");
         let entitlement = Entitlement {
-            request: Command::new(request),
+            request: TABLE.request(request).expect("a request"),
             entitled: cap(most),
         };
-        if self
-            .receiver
-            .request_sent(id, entitlement, self.now)
-            .is_err()
-        {
-            return Some(());
-        }
-        self.next_asked += 1;
+        let raw = fresh.id().get();
+        let id = self.receiver.register(fresh, entitlement, raw);
+        // The far side's request has left: it is this side's to answer.
+        self.receiver.left(id, far_place, self.now);
         let command = Command::new(answer);
         // A request the far side's table admits always finds its reply's
         // place: a reply's place is free from its last cut, which is
         // before the far side has the reply and frees its own entry.
         let class = TABLE.class(command, true).expect("in the table");
-        let place = self
-            .sender
-            .place(class)
+        let place = self.pools[class.index()]
+            .pop()
             .expect("a request within the table has its reply's place");
         let message = Outgoing::new(id, true, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
@@ -328,16 +360,18 @@ impl Rig {
         }
         let command = Command::new(2);
         let class = TABLE.class(command, false).expect("in the table");
-        let place = self
-            .sender
-            .place(class)
-            .expect("the carrier's command is its own");
+        let places = [
+            self.pools[class.index()]
+                .pop()
+                .expect("the carrier's command is its own"),
+            self.pools[class.index()].pop().expect("both of its places"),
+        ];
         let id = MessageId::new(self.next_started);
         self.next_started += 1;
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
         let message = message.under(cap(CARRIED_CAP)).expect("within its cap");
-        self.sender.carry(self.now, place, message);
+        self.sender.carry(self.now, places, message);
         self.carried = Some(id);
         self.tick = self.now + TICK;
         Some(())
@@ -388,13 +422,22 @@ fuzz_target!(|data: &[u8]| {
     let caps = caps();
     let mut receiver = Receiver::new(caps.clone(), now);
     receiver.establish();
+    let Opened {
+        sender,
+        places: pools,
+        key,
+    } = Sender::open(caps.turns(), &TABLE.rooms(), now);
+    let far = Sender::open(caps.turns(), &TABLE.rooms(), now).places;
     let mut rig = Rig {
-        sender: Sender::new(caps.turns(), &TABLE.rooms(), now),
+        sender,
+        key,
+        pools,
+        far,
+        far_ids: Ids::default(),
         caps,
         receiver,
         now,
         next_started: 0,
-        next_asked: 0,
         places: BTreeMap::new(),
         carried: None,
         tick: now,
