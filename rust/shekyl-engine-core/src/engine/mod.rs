@@ -256,6 +256,8 @@ mod daemon_observability;
 #[cfg(test)]
 mod economics_differential;
 pub(crate) mod economics_snapshot;
+#[cfg(test)]
+pub(crate) mod test_log;
 // Emission claim assembly (`EMISSION_CLAIM_BUILDER.md` §2, PR 2): the pure,
 // KAT-able derivation/assembly core the PR-3 `StakeEngine` handler drives.
 // The claims-leg weight envelope. The assembler reads it; it does not own it.

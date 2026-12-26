@@ -2236,8 +2236,8 @@ mod drain_assembly_shape {
 
     /// The stake engine's stop does not wait for a spend being proved: it
     /// ends the proof, the ask is answered as the engine gone, and the stop
-    /// returns with the prover still held. Red edit: drop `stop_proofs`
-    /// from `on_stop`, and the ask waits on the hold.
+    /// returns with the prover still held. Red edit: drop the abort from
+    /// `stop_proofs`, and the stop waits on the hold.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stopped_stake_engine_answers_the_drain_being_proved() {
         use crate::engine::stake_engine::test_fixtures::spawn_over_on;

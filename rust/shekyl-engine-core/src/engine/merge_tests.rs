@@ -1603,21 +1603,6 @@ fn the_exit_rows_of_a_batch_join_the_ledger_with_it() {
 /// Red edit: drop the `warn!` from `ingest_exit_transfers`.
 #[test]
 fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
-
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-    impl Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("log").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
     let mut differing = exit_row(0xE1, 1);
     differing.record_differs = true;
     let differing_tx = hex::encode(differing.details.tx_hash);
@@ -1625,29 +1610,17 @@ fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
     let plain_tx = hex::encode(plain.details.tx_hash);
     assert_ne!(differing_tx, plain_tx);
 
-    let log = Log::default();
-    let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::WARN)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
     let (mut ledger, mut indexes) = genesis_scanned_state();
-    tracing::subscriber::with_default(subscriber, || {
-        // A sibling test may have cached the callsite as disabled before
-        // this thread's subscriber existed.
-        tracing::callsite::rebuild_interest_cache();
-        apply_scan_result_to_state(
-            &mut ledger,
-            &mut indexes,
-            two_blocks_after_genesis(),
-            vec![differing, plain],
-        )
-        .expect("the batch merges");
-    });
-    tracing::callsite::rebuild_interest_cache();
-
-    let said = String::from_utf8(log.0.lock().expect("log").clone()).expect("text");
+    let log = crate::engine::test_log::capture(tracing::Level::WARN);
+    apply_scan_result_to_state(
+        &mut ledger,
+        &mut indexes,
+        two_blocks_after_genesis(),
+        vec![differing, plain],
+    )
+    .expect("the batch merges");
+    let said = log.text();
+    drop(log);
     assert!(said.contains("WARN"), "{said}");
     assert!(said.contains("slot=3"), "{said}");
     assert!(said.contains(&differing_tx), "{said}");
