@@ -560,7 +560,11 @@ Each item is run and recorded before the first production commit
 1. **A slow fetch from a Windows holder.** Fetches throttled to known
    paces, through real Tor, against a Windows holder: is each cut, and
    when. It is two runs (Rick, 2026-12-26). **The gate for `RQP-Q3` is
-   the first.**
+   read after the first run, the Linux holder's run, the slow-circuit
+   run, and the pinned Tor's stop and resume thresholds** (Rick,
+   2026-12-26). The question it answers: does the stall rule cut an
+   honest requester on a slow circuit, or only a reader that will not
+   read?
    - **The pre-flight's record (BA-T60), now.** On the estate's Windows
      host, beside its node, which keeps running and is not touched: the
      holder is `shekyl-p-host` and `shekyl-p-serve` launching the pinned
@@ -576,7 +580,12 @@ Each item is run and recorded before the first production commit
      whole 12, 12, 10, 5 and 2 of 12, unthrottled down to 5,000 bytes a
      second; every other fetch cut by the stall rule at the holder 37 to
      62 s in, after Tor had taken about 2.9 MB of the response, and the
-     whole-response bound never fired.
+     whole-response bound never fired. The cut follows how long Tor holds
+     the stream closed to the holder, not the requester's pace: the
+     holder's next write waits for room Tor gives back only as its queue
+     drains. The Linux holder's run with the same probe and paces, and a
+     slow-circuit run on both holders (the reader unthrottled, the
+     requester's link shaped to about 5, 10 and 20 KB/s), follow.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
      persona, both totals read through `staking_info`'s `serving_cuts`
      (§3.6). It follows the gate and does not hold it. Alpha.13's

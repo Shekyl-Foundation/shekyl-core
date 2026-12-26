@@ -129,15 +129,18 @@ holder, as it counts the others.
 
 ## What this decides
 
-This is the record the gate for `RQP-Q3` reads. What it shows on this
+This is the first of the records the gate for `RQP-Q3` reads. The Linux
+holder's run with the same probe and paces and a slow-circuit run on both
+holders follow, with the pinned Tor's stop and resume thresholds; the
+gate is read after them, not on this record alone. What it shows on this
 path:
 
-- **What the stall rule measures here.** On a Windows holder behind the
-  pinned Tor, today's rule (30 s without room) measures how much Tor
-  accepts ahead of the requester, not how fast the requester reads. Tor
-  took about 2.9 MB before it pushed back. A requester that drains that
-  queue too slowly for the holder's last writes to find room within
-  30 s loses its pass.
+- **What the cut follows.** On a Windows holder behind the pinned Tor,
+  today's rule (30 s without room) cuts on how long Tor holds the stream
+  closed to the holder, not on the requester's pace. Tor took about
+  2.9 MB before it closed the stream; the holder's next write waited for
+  room Tor gives back only as that queue drains. A requester that drains
+  it too slowly for that write to find room within 30 s loses its pass.
 - **How often.** That happened to none of 12 fetches at 70,000 bytes a
   second, 1 of 11 paced fetches at 20,000 (2 of 12 with the stalled
   circuit), 7 of 12 at 10,000 and 10 of 12 at 5,000.
@@ -153,6 +156,12 @@ path:
 - **A Linux holder over the same path.** Nothing here says the cut is
   Windows' own. The early cut and the 2.9 MB Tor accepted come from
   Tor's flow control, which this run did not read on another system.
+  It follows, with the same probe and paces.
+- **A slow circuit with a reader that reads.** Here the pace was the
+  reader's own. An honest requester whose link is slow reads as fast as
+  its circuit delivers; that run, the reader unthrottled and the
+  requester's link shaped to about 5, 10 and 20 KB/s on both holders,
+  follows.
 - **The staked persona on alpha.14's testnet**, read through
   `staking_info`. It is the item's second run (§8 item 1), and it
   follows this one.
