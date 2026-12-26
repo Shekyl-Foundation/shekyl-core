@@ -3,74 +3,108 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Test support: capture what a test's own thread logs, while sibling tests
-//! in the same binary reach the same log lines on threads of their own.
+//! A test's capture of what its own thread logs.
 //!
-//! # The race this removes
+//! `tracing` caches each callsite's interest for the process. With one
+//! dispatcher registered, that interest comes from whichever thread reaches
+//! the line first (`Rebuilder::JustOne` calls `dispatcher::get_default`,
+//! tracing-core 0.1.36). A sibling test with no subscriber caches the line
+//! as never. The capture then sees nothing: the test fails, or a test that
+//! asserts a line is absent passes for the wrong reason.
 //!
-//! `tracing` caches each callsite's interest for the whole process. While a
-//! single dispatcher is registered, a callsite's interest is computed from
-//! the default of whichever thread reaches it first (tracing-core 0.1.36:
-//! `Dispatchers::rebuilder` returns `Rebuilder::JustOne`, which calls
-//! `dispatcher::get_default`). A test's scoped subscriber is then the only
-//! one registered. A sibling test that reaches the line first, with no
-//! subscriber of its own, caches it as never, and the capture stays empty:
-//! the test fails, or worse, a test that asserts a line is absent passes
-//! for the wrong reason.
+//! [`scoped`], [`with`], [`with_subscriber`], [`capture`] and [`logged`]
+//! each keep a second dispatcher registered for the life of the capture.
+//! Interest is then taken over every live dispatcher, this capture's
+//! included, and the registration rebuilds interest that was already
+//! cached. The second dispatcher enables nothing and reports
+//! [`LevelFilter::OFF`], so it does not lift the process-wide level
+//! ceiling. Dropping the capture does not rebuild; the next registration
+//! does.
 //!
-//! # The fix
+//! The capture is the thread's. A current-thread runtime's tasks run on
+//! that thread and are captured. A multi-thread runtime's workers are not.
+//! A future that must keep its subscriber on whichever thread polls it
+//! uses [`with_subscriber`].
 //!
-//! While a capture lives, a second dispatcher stays registered beside it
-//! ([`Beside`]). With two live dispatchers, every interest is computed over
-//! all of them, the capture's included, whichever thread computes it; and
-//! the registration itself rebuilds every interest already cached. When
-//! both drop, the next registration rebuilds again.
+//! A binary that installs one process-wide subscriber, with
+//! `set_global_default` or `try_init`, does not use this crate. That
+//! installation is one dispatcher. `get_default` on a thread with no
+//! thread-local subscriber returns it, so a sibling thread does not cache
+//! the line as never. Those binaries are the ones whose lines are emitted
+//! on another thread, which a thread-local capture does not see.
 //!
-//! Every test that scopes a subscriber goes through this crate:
-//! [`capture`] for the text a thread logs, [`scoped`] or [`with`] for a
-//! subscriber of the test's own, and [`beside`] alone where the subscriber
-//! rides a future (`WithSubscriber::with_subscriber`). A test binary that
-//! sets one global subscriber has two dispatchers from then on and needs
-//! none of this.
-//!
-//! The capture is the thread's. A test whose runtime has one thread
-//! captures its tasks' lines too; a multi-thread runtime's workers are not
-//! captured.
+//! `scripts/ci/check_test_log_scope.py` refuses `subscriber::set_default`,
+//! `subscriber::with_default` and `tracing::callsite::rebuild_interest_cache`
+//! outside this crate. The first two are this crate's calls. The rebuild
+//! was the workaround of running the logged work twice.
 
 #![deny(unsafe_code)]
 
+use std::future::Future;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use tracing::subscriber::{DefaultGuard, NoSubscriber};
-use tracing::{Dispatch, Level, Subscriber};
+use tracing::instrument::WithSubscriber;
+use tracing::level_filters::LevelFilter;
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::{DefaultGuard, Interest};
+use tracing::{Dispatch, Event, Level, Metadata, Subscriber};
 
-/// A second dispatcher, registered for as long as this value lives.
-///
-/// It enables nothing. Its only effect is that two dispatchers are
-/// registered, so no callsite's interest is computed from one thread's
-/// default alone.
-#[must_use = "the second dispatcher is registered only while this value lives"]
-pub struct Beside {
+/// Registered for the life of a capture so a callsite's interest is taken
+/// from every live dispatcher, not from the thread that reaches it first.
+struct Second {
     _dispatch: Dispatch,
 }
 
-/// Register a second dispatcher until the returned value drops. Hold it
-/// across every line a scoped subscriber must see.
-pub fn beside() -> Beside {
-    Beside {
-        _dispatch: Dispatch::new(NoSubscriber::default()),
+impl Second {
+    fn arm() -> Self {
+        Self {
+            _dispatch: Dispatch::new(EnablesNothing),
+        }
     }
 }
 
-/// `subscriber` is this thread's default until the value drops, and
-/// [`Beside`] holds every callsite's interest open to it.
+/// The second dispatcher. It enables nothing, and its level hint is off,
+/// so the process ceiling stays the capturing subscriber's.
+struct EnablesNothing;
+
+impl Subscriber for EnablesNothing {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        false
+    }
+
+    fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+        Interest::never()
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(LevelFilter::OFF)
+    }
+
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        // Nothing enters a span here. The id is never read back.
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn event(&self, _: &Event<'_>) {}
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+/// `subscriber` is this thread's default until the value drops, and a
+/// second dispatcher holds every callsite's interest open to it.
 #[must_use = "the subscriber is this thread's default only while this value lives"]
 pub struct Scoped {
     /// Dropped first: the thread's default goes back before the second
     /// dispatcher goes.
     _default: DefaultGuard,
-    _beside: Beside,
+    _second: Second,
 }
 
 /// Make `subscriber` this thread's default until the returned value drops.
@@ -78,10 +112,10 @@ pub fn scoped<S>(subscriber: S) -> Scoped
 where
     S: Subscriber + Send + Sync + 'static,
 {
-    let beside = beside();
+    let second = Second::arm();
     Scoped {
         _default: tracing::subscriber::set_default(subscriber),
-        _beside: beside,
+        _second: second,
     }
 }
 
@@ -92,6 +126,21 @@ where
 {
     let _scoped = scoped(subscriber);
     f()
+}
+
+/// Poll `future` with `subscriber` as the default of whichever thread polls
+/// it, for the whole poll.
+///
+/// The second dispatcher is held across the wait, so a sibling thread that
+/// reaches a line first cannot cache it as never.
+#[must_use = "the subscriber is installed only while the returned future is polled"]
+pub async fn with_subscriber<S, F>(subscriber: S, future: F) -> F::Output
+where
+    S: Subscriber + Send + Sync + 'static,
+    F: Future,
+{
+    let _second = Second::arm();
+    WithSubscriber::with_subscriber(future, subscriber).await
 }
 
 /// What a test's thread logged, from [`capture`] until the value drops.

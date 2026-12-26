@@ -1151,7 +1151,6 @@ mod tests {
     }
 
     use shekyl_rpc_transport::channel::{Leg, RemoteNode};
-    use tracing::instrument::WithSubscriber as _;
 
     /// The credential-redaction pin: no `Debug` of server configuration —
     /// the shapes that reach logs and panic output — renders the
@@ -1344,13 +1343,11 @@ mod tests {
     /// disclosure — no timer to
     /// wait out, and "said before bound" is pinned with it.
     ///
-    /// The subscriber rides the future (`with_subscriber`) rather than the
-    /// thread (`subscriber::set_default`): it is the default on whatever
-    /// polls it. Both work here — an awaited future is polled by `block_on`
-    /// on this thread, under either runtime flavor — but that is an ambient
-    /// fact about the runtime, and no assertion in this test checks it. A
-    /// capture that cannot be broken by where the future runs needs one
-    /// fewer thing held true elsewhere.
+    /// The subscriber rides the future rather than this thread: it is the
+    /// default on whatever polls the future. An awaited future is polled
+    /// by `block_on` on this thread under either runtime flavor, and no
+    /// assertion in this test checks that. A capture that cannot be broken
+    /// by where the future runs needs one fewer thing held true elsewhere.
     #[tokio::test]
     async fn the_start_logs_the_operator_statement_before_binding() {
         #[derive(Clone)]
@@ -1379,14 +1376,11 @@ mod tests {
             dir.path(),
             Leg::ip("203.0.113.7:11029".parse().expect("an address"), None),
         );
-        // A second dispatcher for as long as the future runs: with the
-        // subscriber the only one registered, a sibling test that reaches the
-        // statement's line first, with no subscriber, caches it as never.
-        let _beside = shekyl_test_log::beside();
-        let err = async { arm_server(config)?.serve(None).await }
-            .with_subscriber(subscriber)
-            .await
-            .expect_err("the held port refuses the bind");
+        let err = shekyl_test_log::with_subscriber(subscriber, async {
+            arm_server(config)?.serve(None).await
+        })
+        .await
+        .expect_err("the held port refuses the bind");
         drop(held);
 
         let logged = String::from_utf8(sink.0.lock().expect("sink").clone()).expect("utf-8");

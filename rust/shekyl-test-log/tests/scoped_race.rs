@@ -36,7 +36,7 @@ fn line() {
 }
 
 /// **A test's own subscriber sees a line another thread reached first.**
-/// Red edit: drop `Beside` from `scoped`, and it sees nothing.
+/// Red edit: drop the second dispatcher from `scoped`, and it sees nothing.
 #[test]
 fn a_scoped_subscriber_sees_a_line_another_thread_reached_first() {
     let seen = Arc::new(AtomicUsize::new(0));

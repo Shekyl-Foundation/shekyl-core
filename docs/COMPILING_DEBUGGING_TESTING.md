@@ -78,14 +78,15 @@ mempool and RPC consumers.
 A test that asserts what its code logs takes its capture from
 `shekyl-test-log`, a `[dev-dependencies]` entry:
 
-- `capture(level)` returns the text the test's thread logs;
+- `capture(level)` and `logged(level, f)` are the text the test's thread logs;
 - `scoped(subscriber)` or `with(subscriber, f)` scope a subscriber of the
   test's own;
-- `beside()` alone holds the interest open for a subscriber that rides a
-  future (`with_subscriber`).
+- `with_subscriber(subscriber, future)` scopes one that must ride the
+  future, so whichever thread polls it has the subscriber.
 
 The test does not call `tracing::subscriber::set_default` or `with_default`
-itself.
+itself, and it does not rebuild the callsite cache.
+`scripts/ci/check_test_log_scope.py` holds that.
 
 The reason is the cache. `tracing` caches each log line's interest for the
 whole process. While one dispatcher is registered, the interest is worked
@@ -94,14 +95,20 @@ test in the same binary, with no subscriber of its own, can reach the line
 first and cache it as never, and the capture then sees nothing: the test
 fails, or a test asserting that a line is absent passes for the wrong
 reason. `shekyl-test-log` keeps a second dispatcher registered while the
-capture lives, so the interest is worked out over both.
+capture lives. That dispatcher enables nothing and reports its level as
+off, so the interest is worked out over both and the process-wide level
+ceiling stays the capture's own.
 
-The crate's own two tests each force the race: another thread reaches the
-line first, and the capture must still see it. Each is the only test in its
+The crate's own tests each force the race: another thread reaches the line
+first, and the capture must still see it. Each is the only test in its
 binary, so no other test's dispatcher can stand in for the second one.
 
-A test binary that sets one global subscriber already has two dispatchers
-from then on, and does not need the crate. The capture is the thread's: a
+A test binary that installs one process-wide subscriber
+(`set_global_default` or `try_init`) does not use the crate. That is one
+dispatcher, and a thread with no subscriber of its own falls through to
+it, so the line is not cached as never. Those binaries are the ones whose
+lines are emitted on another thread: a worker, or an actor runtime. A
+thread-local capture does not see them. The capture is the thread's: a
 current-thread runtime's tasks are captured, and a multi-thread runtime's
 workers are not.
 
