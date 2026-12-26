@@ -392,23 +392,45 @@ fn claim_public_keys_from_ikm(
     network: Network,
 ) -> Result<ClaimPublicKeys, CryptoError> {
     let hk = Hkdf::<Sha512>::new(Some(&salt_for(network)), ikm);
-    claim_public_keys_from_expands(
+    claim_public_keys_from_expand_results(
         network,
         || expand(&hk, CLAIM_KEY_ML_DSA_65_INFO),
         || expand(&hk, CLAIM_KEY_SLH_DSA_INFO),
     )
 }
 
-/// The claim keys' one key generation: FIPS 204's from `ξ` and the
-/// SLH-DSA-SHA2-192s split of a 72-byte seed, over whichever expands the
-/// caller names. The account's two infos ([`claim_public_keys_from_ikm`])
-/// and a persona slot's two label pairs (`archival_p_slot`, §12.4) are its
-/// callers.
+/// The claim keys' one key generation over expands that cannot fail: FIPS
+/// 204's from `ξ` and the SLH-DSA-SHA2-192s split of a 72-byte seed. A
+/// persona slot's two label pairs (`archival_p_slot`, §12.4) are the
+/// caller. The account's infos go through
+/// [`claim_public_keys_from_expand_results`], the same sequence with the
+/// HKDF length error surfaced.
 ///
 /// Each expand runs only when its key is generated, and the seed and the
 /// secret half it produces are dropped before the other key's expand, so
 /// one claim secret at a time is in memory.
-pub(crate) fn claim_public_keys_from_expands<E>(
+pub(crate) fn claim_public_keys_from_expands(
+    network: Network,
+    xi: impl FnOnce() -> Zeroizing<[u8; ML_DSA_65_XI_LEN]>,
+    slh_seed: impl FnOnce() -> Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>,
+) -> ClaimPublicKeys {
+    match claim_public_keys_from_expand_results::<core::convert::Infallible>(
+        network,
+        || Ok(xi()),
+        || Ok(slh_seed()),
+    ) {
+        Ok(keys) => keys,
+        // Both closures return `Ok`. The error cannot be constructed.
+        Err(err) => match err {},
+    }
+}
+
+/// [`claim_public_keys_from_expands`], over expands that may refuse.
+/// `E` is that refusal: [`CryptoError`] for an account HKDF length, and
+/// uninhabited when the expand cannot fail. The uninhabited case is
+/// eliminated in [`claim_public_keys_from_expands`], so a caller whose
+/// expands cannot fail does not name an error.
+fn claim_public_keys_from_expand_results<E>(
     network: Network,
     xi: impl FnOnce() -> Result<Zeroizing<[u8; ML_DSA_65_XI_LEN]>, E>,
     slh_seed: impl FnOnce() -> Result<Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>, E>,

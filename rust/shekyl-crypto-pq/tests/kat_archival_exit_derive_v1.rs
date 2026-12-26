@@ -40,10 +40,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_control_key, derive_exit_keys, derive_release_tx_key_seed,
-    derive_slot_intermediate_for_tests, ArchivalPLabelRef, ARCHIVAL_P_CONTROL_ED_INFO,
-    ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
-    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO,
+    derive_control_key, derive_exit_keys, derive_release_tx_key_seed, ArchivalPLabelRef,
+    ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO,
+    ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO,
 };
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::TxKey;
@@ -111,18 +110,7 @@ fn intermediate(
     label: ArchivalPLabelRef,
     slot: u32,
 ) -> String {
-    let bytes = match label {
-        ArchivalPLabelRef::Wide(label) => {
-            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
-        }
-        ArchivalPLabelRef::Seed(label) => {
-            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
-        }
-        ArchivalPLabelRef::Slh(label) => {
-            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
-        }
-    };
-    hex::encode(bytes)
+    hex::encode(label.expand_for_tests(master, net, slot))
 }
 
 fn build_tier1() -> Vec<Value> {

@@ -106,8 +106,26 @@ def slot_info(label: bytes, slot: int) -> bytes:
     return label + ARCHIVAL_INFO_SEPARATOR + slot.to_bytes(4, "little")
 
 
-def check(v: dict, n: int, slot_role: str | None = None) -> list[str]:
-    """One vector. An account's when slot_role is None, else a slot's."""
+def slot_expand_infos(v: dict, n: int) -> tuple[list[str], tuple[bytes, bytes] | None]:
+    """The spec's two infos for one slot vector, and any label failures.
+
+    An unknown role has no infos. A vector whose labels disagree with
+    section 12.2 is still expanded under the spec's labels, so the pinned
+    seeds are judged against the table and not against the typo.
+    """
+    role = v["role"]
+    labels = SLOT_LABELS.get(role)
+    if labels is None:
+        return [f"vector {n}: unknown role {role!r}"], None
+    ml_label, slh_label = labels
+    bad = []
+    if (v["ml_dsa_label"].encode(), v["slh_dsa_label"].encode()) != (ml_label, slh_label):
+        bad.append(f"vector {n}: the labels are not section 12.2's for {role}")
+    return bad, (slot_info(ml_label, v["p_slot"]), slot_info(slh_label, v["p_slot"]))
+
+
+def check(v: dict, n: int, ml_info: bytes, slh_info: bytes) -> list[str]:
+    """One vector against the two HKDF infos it expands under."""
     bad = []
     seed = bytes.fromhex(v["master_seed_hex"])
     ml_pk = bytes.fromhex(v["ml_dsa_65_pk_hex"])
@@ -115,14 +133,6 @@ def check(v: dict, n: int, slot_role: str | None = None) -> list[str]:
     if (len(seed), len(ml_pk), len(slh_pk)) != (MASTER_SEED_LEN, ML_DSA_65_PK_LEN, SLH_DSA_PK_LEN):
         return [f"vector {n}: a field has the wrong length"]
     salt = ad.salt_for(v["network"])
-    if slot_role is None:
-        ml_info, slh_info = CLAIM_KEY_ML_DSA_65_INFO, CLAIM_KEY_SLH_DSA_INFO
-    else:
-        ml_label, slh_label = SLOT_LABELS[slot_role]
-        if (v["ml_dsa_label"].encode(), v["slh_dsa_label"].encode()) != (ml_label, slh_label):
-            bad.append(f"vector {n}: the labels are not section 12.2's for {slot_role}")
-        ml_info = slot_info(ml_label, v["p_slot"])
-        slh_info = slot_info(slh_label, v["p_slot"])
     xi = ad.hkdf512(salt, seed, ml_info, XI_LEN)
     slh_seed = ad.hkdf512(salt, seed, slh_info, SLH_SEED_LEN)
     expected = {
@@ -169,16 +179,17 @@ def main() -> int:
     if covered != wanted:
         print(f"FAIL: the slot vectors lack {sorted(wanted - covered)}", file=sys.stderr)
         return 1
-    bad = [line for n, v in enumerate(pinned) for line in check(v, n)]
-    bad += [
-        f"slot {line}"
-        for n, v in enumerate(slots)
-        for line in (
-            check(v, n, v["role"])
-            if v["role"] in SLOT_LABELS
-            else [f"vector {n}: unknown role {v['role']!r}"]
-        )
+    bad = [
+        line
+        for n, v in enumerate(pinned)
+        for line in check(v, n, CLAIM_KEY_ML_DSA_65_INFO, CLAIM_KEY_SLH_DSA_INFO)
     ]
+    for n, v in enumerate(slots):
+        label_bad, infos = slot_expand_infos(v, n)
+        bad += [f"slot {line}" for line in label_bad]
+        if infos is not None:
+            ml_info, slh_info = infos
+            bad += [f"slot {line}" for line in check(v, n, ml_info, slh_info)]
     for line in bad:
         print(f"FAIL: {line}", file=sys.stderr)
     if bad:

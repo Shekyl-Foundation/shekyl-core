@@ -340,8 +340,8 @@ pub fn derive_exit_claim_public_keys(
 
 /// A slot's claim keys under one label pair, through the claim keys' one
 /// key generation ([`claim_public_keys_from_expands`]): FIPS 204's from
-/// `ξ` and the SLH-DSA split, not [`build_hybrid`]'s keygen. A slot expand
-/// cannot fail, so neither can this.
+/// `ξ` and the SLH-DSA split, not [`build_hybrid`]'s keygen. The expands
+/// are the slot's own, so the result is the keys.
 fn slot_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
@@ -349,10 +349,9 @@ fn slot_claim_public_keys(
     ml_dsa: ArchivalPLabel<SEED_LABEL_BYTES>,
     slh_dsa: ArchivalPLabel<SLH_LABEL_BYTES>,
 ) -> ClaimPublicKeys {
-    let Ok(keys) = claim_public_keys_from_expands::<std::convert::Infallible>(
+    claim_public_keys_from_expands(
         net,
-        || Ok(p_expand_32(master_seed, net, ml_dsa, p_slot)),
-        || Ok(p_expand_72(master_seed, net, slh_dsa, p_slot)),
-    );
-    keys
+        || p_expand_32(master_seed, net, ml_dsa, p_slot),
+        || p_expand_72(master_seed, net, slh_dsa, p_slot),
+    )
 }

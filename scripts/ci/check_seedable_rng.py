@@ -167,11 +167,11 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "G1", 1, "the persona's onion seed, derived from the master seed"),
     ("shekyl-crypto-pq/src/claim_key.rs", "ml_dsa_claim_public"): (
         "G1", 1, "ML-DSA-65 keygen from xi (FIPS 204 Algorithm 6, deterministic by design), "
-        "xi an HKDF-SHA512 expand that claim_public_keys_from_expands takes from its caller: "
-        "under shekyl/claim-key-ml-dsa-65-v1 from the account master seed or a multisig "
-        "member's 32-byte claim seed, or under a persona slot's claim label from the master "
-        "seed (PQ_OUTPUT_KEY_CUSTODY.md sections 12.2, 12.4 and 12.8); only the public key "
-        "leaves"),
+        "xi an HKDF-SHA512 expand the one claim-key sequence takes: under "
+        "shekyl/claim-key-ml-dsa-65-v1 from the account master seed or a multisig member's "
+        "32-byte claim seed (claim_public_keys_from_ikm), or under a persona slot's claim "
+        "label from the master seed (claim_public_keys_from_expands; PQ_OUTPUT_KEY_CUSTODY.md "
+        "sections 12.2, 12.4 and 12.8); only the public key leaves"),
     ("shekyl-crypto-pq/src/derivation.rs", "derive_pqc_public_key"): (
         "G1", 1, "the output's ML-DSA seed, derived from its combined shared secret"),
     ("shekyl-crypto-pq/src/derivation.rs", "hybrid_keypair_from_seed"): (

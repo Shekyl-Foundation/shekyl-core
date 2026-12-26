@@ -101,6 +101,29 @@ impl ArchivalPLabelRef {
     }
 }
 
+/// A row expanded to its own width, for the known-answer tests. Production
+/// expands a typed [`ArchivalPLabel`] through [`p_expand`]. A new width is
+/// an arm of this match, which is the one place a width is erased.
+#[cfg(any(test, feature = "test-utils"))]
+impl ArchivalPLabelRef {
+    /// `LABEL ‖ 0x00 ‖ p_slot` under `salt_for(net)`, at this row's width.
+    /// The bytes wipe on drop: an expand is key material.
+    #[must_use]
+    pub fn expand_for_tests(
+        self,
+        master_seed: &[u8; MASTER_SEED_BYTES],
+        net: Network,
+        p_slot: u32,
+    ) -> Zeroizing<Vec<u8>> {
+        let bytes = match self {
+            Self::Wide(label) => p_expand(master_seed, net, label, p_slot).to_vec(),
+            Self::Seed(label) => p_expand(master_seed, net, label, p_slot).to_vec(),
+            Self::Slh(label) => p_expand(master_seed, net, label, p_slot).to_vec(),
+        };
+        Zeroizing::new(bytes)
+    }
+}
+
 const fn starts_with(bytes: &[u8], prefix: &[u8]) -> bool {
     if prefix.len() > bytes.len() {
         return false;
