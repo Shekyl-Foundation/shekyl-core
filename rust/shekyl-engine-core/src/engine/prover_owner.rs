@@ -21,17 +21,24 @@
 //! **The inbox (`OW-R4`).** Bounded at [`PROVER_INBOX`]. A sender that finds
 //! it full waits for room; the prover waits on no owner.
 //!
+//! **A request whose asker has gone is not started.** An owner ends a
+//! proof round by aborting the task that asked, so its proof would go to no
+//! one. Each request carries a token the asking future holds ([`Asker`]);
+//! the prover checks it before it starts and drops the request unproved
+//! when the asker has gone. A proof already started runs to its end.
+//!
 //! **Secrets.** The requests carry the outputs' openings and the inputs'
 //! rerandomizations and leaf blinds, which are privacy secrets. They wipe
-//! when a request drops, which is when its proof is made, or when the
-//! prover stops with requests still queued. No long-term key reaches the
+//! when a request drops, which is when its proof is made, when it is
+//! skipped, or when the prover stops with requests still queued. No long-term key reaches the
 //! prover.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use kameo::actor::ActorRef;
 use kameo::error::SendError;
 use kameo::message::{Context, Message};
+use kameo::reply::{DelegatedReply, ReplySender};
 use kameo::Actor;
 use shekyl_tx_builder::{
     prove_backing, prove_spend, BackingProofRequest, MembershipOnlyProof, SignedProofs,
@@ -62,44 +69,111 @@ impl<M, E> From<SendError<M, E>> for ProverStopped {
     }
 }
 
-/// The prover. It holds nothing between requests.
-#[derive(Actor)]
-pub(crate) struct ProverActor;
+/// The prover. It holds nothing between requests; a test build counts the
+/// proofs it started.
+#[derive(Actor, Default)]
+pub(crate) struct ProverActor {
+    #[cfg(test)]
+    begun: usize,
+}
+
+impl ProverActor {
+    /// Make the proof for `reply` with `prove`, unless the asker has gone:
+    /// then the request drops unproved, and nothing is answered, since no
+    /// one waits. A told request has no asker either.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "only a test build counts started proofs"
+        )
+    )]
+    fn prove_for<T: Send + 'static>(
+        &mut self,
+        asker: &Asker,
+        reply: Option<ReplySender<Result<T, TxBuilderError>>>,
+        prove: impl FnOnce() -> Result<T, TxBuilderError>,
+    ) {
+        let Some(reply) = reply.filter(|_| asker.waits()) else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            self.begun += 1;
+        }
+        reply.send(prove());
+    }
+}
+
+/// Whether the owner that asked for a proof still waits for it. The asking
+/// future holds the strong half ([`ask_proof`]), so the token goes when
+/// that future does: an owner that aborts the task that asked leaves only
+/// this weak half.
+pub(crate) struct Asker(Weak<()>);
+
+impl Asker {
+    /// Whether the asking future still runs.
+    fn waits(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
 
 /// Make a spend's range proof and membership proof, and check both
 /// ([`prove_spend`]).
 pub(crate) struct ProveSpend {
     pub(crate) request: SpendProofRequest,
+    pub(crate) asker: Asker,
 }
 
 impl Message<ProveSpend> for ProverActor {
-    type Reply = Result<SignedProofs, TxBuilderError>;
+    type Reply = DelegatedReply<Result<SignedProofs, TxBuilderError>>;
 
     async fn handle(
         &mut self,
         msg: ProveSpend,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        prove_spend(msg.request)
+        let (delegated, reply) = ctx.reply_sender();
+        self.prove_for(&msg.asker, reply, || prove_spend(msg.request));
+        delegated
     }
 }
 
-/// A handle to the prover. Cloned to every owner that needs a proof; the
-/// prover's runtime lives while any handle does.
 /// Make a backing's membership-only proof ([`prove_backing`]).
 pub(crate) struct ProveBacking {
     pub(crate) request: BackingProofRequest,
+    pub(crate) asker: Asker,
 }
 
 impl Message<ProveBacking> for ProverActor {
-    type Reply = Result<MembershipOnlyProof, TxBuilderError>;
+    type Reply = DelegatedReply<Result<MembershipOnlyProof, TxBuilderError>>;
 
     async fn handle(
         &mut self,
         msg: ProveBacking,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let (delegated, reply) = ctx.reply_sender();
+        self.prove_for(&msg.asker, reply, || prove_backing(msg.request));
+        delegated
+    }
+}
+
+/// How many proofs the prover has started. Tests only: they show a request
+/// whose asker has gone is never started.
+#[cfg(test)]
+pub(crate) struct ProofsBegun;
+
+#[cfg(test)]
+impl Message<ProofsBegun> for ProverActor {
+    type Reply = usize;
+
+    async fn handle(
+        &mut self,
+        _: ProofsBegun,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        prove_backing(msg.request)
+        self.begun
     }
 }
 
@@ -123,6 +197,8 @@ impl Message<HoldForTest> for ProverActor {
     }
 }
 
+/// A handle to the prover. Cloned to every owner that needs a proof; the
+/// prover's runtime lives while any handle does.
 #[derive(Clone)]
 pub(crate) struct ProverHandle {
     actor: ActorRef<ProverActor>,
@@ -140,7 +216,7 @@ impl ProverHandle {
         home.runtime().spawn(async move {
             started
                 .send(<ProverActor as kameo::actor::Spawn>::spawn_with_mailbox(
-                    ProverActor,
+                    ProverActor::default(),
                     kameo::mailbox::bounded(PROVER_INBOX),
                 ))
                 .expect("the spawning task is still waiting for its owner");
@@ -163,7 +239,7 @@ impl ProverHandle {
         &self,
         request: SpendProofRequest,
     ) -> Result<Result<SignedProofs, TxBuilderError>, ProverStopped> {
-        ask_proof(&self.actor, ProveSpend { request }).await
+        ask_proof(&self.actor, |asker| ProveSpend { request, asker }).await
     }
 
     /// A backing's membership-only proof from the key owner's half.
@@ -175,7 +251,7 @@ impl ProverHandle {
         &self,
         request: BackingProofRequest,
     ) -> Result<Result<MembershipOnlyProof, TxBuilderError>, ProverStopped> {
-        ask_proof(&self.actor, ProveBacking { request }).await
+        ask_proof(&self.actor, |asker| ProveBacking { request, asker }).await
     }
 
     /// Hold the prover until the returned sender is used or dropped
@@ -188,6 +264,25 @@ impl ProverHandle {
             .await
             .expect("the prover is running");
         release
+    }
+
+    /// How many proofs the prover has started ([`ProofsBegun`]).
+    #[cfg(test)]
+    pub(crate) async fn proofs_begun(&self) -> usize {
+        self.actor
+            .ask(ProofsBegun)
+            .await
+            .expect("the prover is running")
+    }
+
+    /// The prover's free inbox places. Read when the inbox is empty, this
+    /// is [`PROVER_INBOX`].
+    #[cfg(test)]
+    pub(crate) fn free_places(&self) -> usize {
+        self.actor
+            .mailbox_sender()
+            .capacity()
+            .expect("the prover's inbox is bounded")
     }
 
     /// Stop the prover after the requests already in its inbox, and wait
@@ -203,17 +298,22 @@ impl ProverHandle {
 /// Ask the prover, keeping the builder's refusal apart from a stopped
 /// prover. kameo hands a handler's `Err` to the asker as
 /// [`SendError::HandlerError`]; every other send error means the prover is
-/// gone.
+/// gone. The request made by `msg` carries the [`Asker`] token this future
+/// holds, so a caller that drops the future (an aborted round) leaves a
+/// request the prover will not start.
 async fn ask_proof<M, T>(
     actor: &ActorRef<ProverActor>,
-    msg: M,
+    msg: impl FnOnce(Asker) -> M,
 ) -> Result<Result<T, TxBuilderError>, ProverStopped>
 where
-    ProverActor: Message<M, Reply = Result<T, TxBuilderError>>,
+    ProverActor: Message<M, Reply = DelegatedReply<Result<T, TxBuilderError>>>,
     M: Send + 'static,
     T: Send + 'static,
 {
-    match actor.ask(msg).await {
+    let waiting = Arc::new(());
+    let asked = actor.ask(msg(Asker(Arc::downgrade(&waiting)))).await;
+    drop(waiting);
+    match asked {
         Ok(proved) => Ok(Ok(proved)),
         Err(SendError::HandlerError(refused)) => Ok(Err(refused)),
         Err(stopped) => Err(ProverStopped::from(stopped)),

@@ -2133,7 +2133,7 @@ mod drain_assembly_shape {
             "the wipe forgot the round"
         );
 
-        // The proof the prover already holds is made, and goes to no one.
+        // The prover skips the request: its asker has gone.
         release.send(()).expect("the prover waits on its hold");
         prover.shutdown().await;
         assert_eq!(
@@ -2142,6 +2142,71 @@ mod drain_assembly_shape {
             "nothing came back to finish"
         );
         assert!(handle.actor.is_alive(), "an ended round stops nothing");
+    }
+
+    /// A round ended while its request waits in the prover's inbox, behind
+    /// a proof in progress (the hold), is never started: the wipe aborted
+    /// the task that asked, and the prover finds its asker gone before it
+    /// starts. Red edit: drop the asker check in `ProverActor::prove_for`,
+    /// and the prover starts the proof no one waits for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_round_ended_behind_another_proof_is_never_started() {
+        use crate::engine::prover_owner::PROVER_INBOX;
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let release = prover.hold_for_test().await;
+        let queued = |waiting: usize| {
+            let prover = prover.clone();
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                    while prover.free_places() != PROVER_INBOX - waiting {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the prover's inbox reaches the count");
+            }
+        };
+        // The hold has left the inbox: the prover is in it.
+        queued(0).await;
+        let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
+        let drain = tokio::spawn({
+            let handle = handle.clone();
+            async move { handle.assemble_drain(drain_of(0)).await }
+        });
+        // The drain's request waits behind the proof in progress.
+        queued(1).await;
+
+        let witness = RetirementWitness::from_confirmed_release(
+            canonical_id(0),
+            SettlementEpoch::from_raw(0),
+            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+        )
+        .expect("eligible");
+        handle
+            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
+            .await
+            .expect("retire");
+        assert!(
+            matches!(
+                drain.await.expect("joined").err(),
+                Some(StakeEngineError::RoundEnded {
+                    why: RoundEnd::Retired,
+                    ..
+                })
+            ),
+            "the wipe answered the drain"
+        );
+
+        release.send(()).expect("the prover waits on its hold");
+        // Asked after the drain's request, so answered after the prover
+        // handled it.
+        assert_eq!(
+            prover.proofs_begun().await,
+            0,
+            "the prover never started the ended round's proof"
+        );
     }
 
     /// Test-only: keep the stake engine in its handler until the sender side
