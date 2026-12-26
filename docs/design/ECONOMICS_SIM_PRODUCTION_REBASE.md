@@ -7215,6 +7215,38 @@ compilation. The median increase of 0.003 s is inside run-to-run
 variation. The two new tests exercise the observer and the placement
 filters. The census and integer-only work checks introduce no new job.
 
+### 5.51 A3 stranding on market observations
+
+**Predictions, 2026-12-25, before the run.** Start at `46c30ac316`.
+Repeat §5.50 on standard baseline traffic. Every estimate assumes
+fresh yearly placement, one holding size at a time, zero operating
+cost, staggered wallet arrivals and service by every bonded market
+holder. Each bound below applies to each of the three seeds separately.
+
+| Year | Ten shards | Scheduled claim capacity | 4,096 shards |
+| --- | --- | --- | --- |
+| 1 | <0.001% | <0.001% | <0.001% |
+| 10 | <0.001% | <0.001% | <0.001% |
+| 30 | <1% | <0.01% | <0.01% |
+
+These are fractions of budget stranded at the window opportunity.
+I expect every persona to submit at least one claim there, with some
+small final batches falling short in year 30. The 26-epoch window
+exceeds the 15-epoch emission limit even before the weight check.
+Use the free-entry wallet's oldest fitting prefixes at that opportunity
+and test fee cover separately on each transaction. Also test a single
+epoch. I expect more unclaimed reward at one epoch in every ten-shard
+market.
+
+I expect no zero credits at ten shards in year 1. The 2.1–2.3% lost
+to work rounding in §5.50 changes the weights on both sides of the
+reward division. I expect less than 0.001% of budget lost to reward
+flooring in every market. Against the historical post-D1 linear
+window control for the same year I expect slightly more stranding
+at all three sizes in years 1 and 10 (under 0.001 percentage point
+more), and less than one point more in year 30. The old populations
+are smaller and the proxy send is cheap to amortise.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
