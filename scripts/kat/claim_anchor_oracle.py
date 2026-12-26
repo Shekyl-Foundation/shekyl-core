@@ -2,7 +2,7 @@
 #
 # All rights reserved.
 # BSD-3-Clause
-"""Independent oracle for an account's claim keys and their anchor.
+"""Independent oracle for the claim keys and their anchors: an account's, and a persona slot's two pairs.
 
 `docs/test_vectors/CLAIM_ANCHOR_V1.json` pins what `shekyl-crypto-pq`'s
 `claim_key.rs` derives from an account's 64-byte master seed, as
@@ -15,6 +15,17 @@ instance salted by salt_for(network), the master seed as IKM:
 
 the signing envelope's frame, 32 bytes, under the network's name
 (ruled 2026-12-25).
+
+`docs/test_vectors/SLOT_CLAIM_ANCHOR_V1.json` pins a persona slot's two
+pairs, the persona destination's and the exit keys' (section 12.4): the
+same two key generations and the same anchor, the seeds expanded from
+the master seed under the slot's labels as every archival-persona key is,
+info = LABEL || 0x00 || p_slot (u32 little-endian):
+
+    persona  shekyl-archival-p-claim-ml-dsa-65-v1       32 (xi)
+             shekyl-archival-p-claim-slh-dsa-v1         72
+    exit     shekyl-archival-p-exit-claim-ml-dsa-65-v1  32 (xi)
+             shekyl-archival-p-exit-claim-slh-dsa-v1    72
 
 This oracle has no ML-DSA or SLH-DSA. The two public keys are pinned from
 the Rust, whose fips204 and fips205 key generations are each held to NIST's
@@ -58,6 +69,7 @@ ad = _load("address_derivation_v3_oracle")
 cs = _load("stdlib_cshake")
 
 VECTORS = ad.ROOT / "docs/test_vectors/CLAIM_ANCHOR_V1.json"
+SLOT_VECTORS = ad.ROOT / "docs/test_vectors/SLOT_CLAIM_ANCHOR_V1.json"
 
 CLAIM_KEY_ML_DSA_65_INFO = b"shekyl/claim-key-ml-dsa-65-v1"
 CLAIM_KEY_SLH_DSA_INFO = b"shekyl/claim-key-slh-dsa-v1"
@@ -69,6 +81,18 @@ SLH_N = 24
 ML_DSA_65_PK_LEN = 1952
 SLH_DSA_PK_LEN = 48
 ANCHOR_LEN = 32
+# A slot's labels per role, ML-DSA-65 then SLH-DSA (section 12.2's table).
+SLOT_LABELS = {
+    "persona": (
+        b"shekyl-archival-p-claim-ml-dsa-65-v1",
+        b"shekyl-archival-p-claim-slh-dsa-v1",
+    ),
+    "exit": (
+        b"shekyl-archival-p-exit-claim-ml-dsa-65-v1",
+        b"shekyl-archival-p-exit-claim-slh-dsa-v1",
+    ),
+}
+ARCHIVAL_INFO_SEPARATOR = b"\x00"
 # FIPS 204 Table 1: ML-DSA-65's (k, l).
 ML_DSA_65_K, ML_DSA_65_L = 6, 5
 
@@ -78,7 +102,12 @@ def ml_dsa_rho(xi: bytes) -> bytes:
     return hashlib.shake_256(xi + bytes([ML_DSA_65_K, ML_DSA_65_L])).digest(128)[:32]
 
 
-def check(v: dict, n: int) -> list[str]:
+def slot_info(label: bytes, slot: int) -> bytes:
+    return label + ARCHIVAL_INFO_SEPARATOR + slot.to_bytes(4, "little")
+
+
+def check(v: dict, n: int, slot_role: str | None = None) -> list[str]:
+    """One vector. An account's when slot_role is None, else a slot's."""
     bad = []
     seed = bytes.fromhex(v["master_seed_hex"])
     ml_pk = bytes.fromhex(v["ml_dsa_65_pk_hex"])
@@ -86,8 +115,16 @@ def check(v: dict, n: int) -> list[str]:
     if (len(seed), len(ml_pk), len(slh_pk)) != (MASTER_SEED_LEN, ML_DSA_65_PK_LEN, SLH_DSA_PK_LEN):
         return [f"vector {n}: a field has the wrong length"]
     salt = ad.salt_for(v["network"])
-    xi = ad.hkdf512(salt, seed, CLAIM_KEY_ML_DSA_65_INFO, XI_LEN)
-    slh_seed = ad.hkdf512(salt, seed, CLAIM_KEY_SLH_DSA_INFO, SLH_SEED_LEN)
+    if slot_role is None:
+        ml_info, slh_info = CLAIM_KEY_ML_DSA_65_INFO, CLAIM_KEY_SLH_DSA_INFO
+    else:
+        ml_label, slh_label = SLOT_LABELS[slot_role]
+        if (v["ml_dsa_label"].encode(), v["slh_dsa_label"].encode()) != (ml_label, slh_label):
+            bad.append(f"vector {n}: the labels are not section 12.2's for {slot_role}")
+        ml_info = slot_info(ml_label, v["p_slot"])
+        slh_info = slot_info(slh_label, v["p_slot"])
+    xi = ad.hkdf512(salt, seed, ml_info, XI_LEN)
+    slh_seed = ad.hkdf512(salt, seed, slh_info, SLH_SEED_LEN)
     expected = {
         "salt_hex": salt.hex(),
         "xi_hex": xi.hex(),
@@ -104,26 +141,52 @@ def check(v: dict, n: int) -> list[str]:
     return bad
 
 
+def load(path: pathlib.Path) -> list[dict] | None:
+    """The file's vectors, or None (reported) when it is missing or pins none."""
+    if not path.exists():
+        print(f"FAIL: {path.relative_to(ad.ROOT)} is missing", file=sys.stderr)
+        return None
+    pinned = json.loads(path.read_text(encoding="utf-8")).get("vectors")
+    if not pinned:
+        print(f"FAIL: {path.relative_to(ad.ROOT)} pins no vector", file=sys.stderr)
+        return None
+    return pinned
+
+
 def main() -> int:
     ad.self_test()
     cs.anchor()
-    if not VECTORS.exists():
-        print(f"FAIL: {VECTORS.relative_to(ad.ROOT)} is missing", file=sys.stderr)
-        return 2
-    pinned = json.loads(VECTORS.read_text(encoding="utf-8")).get("vectors")
-    if not pinned:
-        print("FAIL: the vectors file pins no vector", file=sys.stderr)
+    pinned = load(VECTORS)
+    slots = load(SLOT_VECTORS)
+    if pinned is None or slots is None:
         return 2
     networks = {v["network"] for v in pinned}
     if networks != set(ad.NETWORKS):
         print(f"FAIL: the vectors cover {sorted(networks)}, not every network", file=sys.stderr)
         return 1
+    covered = {(v["network"], v["role"]) for v in slots}
+    wanted = {(net, role) for net in ad.NETWORKS for role in SLOT_LABELS}
+    if covered != wanted:
+        print(f"FAIL: the slot vectors lack {sorted(wanted - covered)}", file=sys.stderr)
+        return 1
     bad = [line for n, v in enumerate(pinned) for line in check(v, n)]
+    bad += [
+        f"slot {line}"
+        for n, v in enumerate(slots)
+        for line in (
+            check(v, n, v["role"])
+            if v["role"] in SLOT_LABELS
+            else [f"vector {n}: unknown role {v['role']!r}"]
+        )
+    ]
     for line in bad:
         print(f"FAIL: {line}", file=sys.stderr)
     if bad:
         return 1
-    print(f"OK: {len(pinned)} claim anchor vectors across {len(networks)} networks")
+    print(
+        f"OK: {len(pinned)} account and {len(slots)} slot claim anchor vectors "
+        f"across {len(networks)} networks"
+    )
     return 0
 
 

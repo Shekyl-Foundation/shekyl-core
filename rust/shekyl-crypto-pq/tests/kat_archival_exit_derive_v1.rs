@@ -118,6 +118,9 @@ fn intermediate(
         ArchivalPLabelRef::Seed(label) => {
             derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
         }
+        ArchivalPLabelRef::Slh(label) => {
+            derive_slot_intermediate_for_tests(master, net, label, slot).to_vec()
+        }
     };
     hex::encode(bytes)
 }

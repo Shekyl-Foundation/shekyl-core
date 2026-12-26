@@ -4,7 +4,9 @@
 // BSD-3-Clause
 
 //! A slot's exit keys, control key and release transaction key
-//! (`STAKING_SERVICE.md` STS-Q12, STS-Q16, STS-F19).
+//! (`STAKING_SERVICE.md` STS-Q12, STS-Q16, STS-F19), and the claim keys of
+//! its persona destination and of its exit keys
+//! (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
 //!
 //! None of these is part of the persona bundle [`super::ArchivalPKeys`]. The
 //! persona's holder is the staking service, and these are what the service
@@ -15,12 +17,14 @@
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{
-    build_hybrid, p_expand_32, p_expand_64, payment_keys_from, PaymentKeys,
-    ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO,
-    ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO,
-    SEED_LABEL_BYTES,
+    build_hybrid, p_expand_32, p_expand_64, p_expand_72, payment_keys_from, ArchivalPLabel,
+    PaymentKeys, ARCHIVAL_P_CLAIM_ML_DSA_INFO, ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
+    ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
+    ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
+    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, SEED_LABEL_BYTES, SLH_LABEL_BYTES,
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
+use crate::claim_key::{claim_public_keys_from_expands, ClaimPublicKeys};
 
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
@@ -276,4 +280,79 @@ pub fn derive_release_tx_key_seed(
         ARCHIVAL_P_RELEASE_TX_SEED_INFO,
         p_slot,
     ))
+}
+
+/// The public claim keys of slot `p_slot`'s **persona destination**
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4): their anchor goes into the record of
+/// an output paid to the persona, an emission claim's or a bond post's.
+///
+/// Not part of [`super::ArchivalPKeys`]. The staking service holds that
+/// bundle, and the anchor's work is to keep the service, which holds the
+/// persona's spend keys, off a claim: it is handed the anchor, never these
+/// keys or the seed they come from (`STAKING_SERVICE.md` §7).
+///
+/// Runs a full SLH-DSA-SHA2-192s key generation (about 415 ms on the floor
+/// device), so the wallet computes a slot's anchors once and keeps them
+/// (§12.8), never on a per-request path.
+///
+/// **Staged** (rule 23): the consumers are the wallet's open-time
+/// derivation and its cache of each slot's anchors (`OKC-Q1` slice 6b),
+/// and the record that binds the anchor (slice 2).
+#[must_use]
+pub fn derive_persona_claim_public_keys(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> ClaimPublicKeys {
+    slot_claim_public_keys(
+        master_seed,
+        net,
+        p_slot,
+        ARCHIVAL_P_CLAIM_ML_DSA_INFO,
+        ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
+    )
+}
+
+/// The public claim keys of slot `p_slot`'s **exit keys**
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4): their anchor goes into the record of
+/// an output paid to [`ExitDestination`], a release's. The staking service
+/// builds the release and is handed this anchor, never the keys.
+///
+/// A pair of its own, not the persona destination's: a claim reveals its
+/// claim keys, and one shared pair would link the persona to its exit
+/// outputs at a claim.
+///
+/// Same cost as [`derive_persona_claim_public_keys`]; same staging.
+#[must_use]
+pub fn derive_exit_claim_public_keys(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> ClaimPublicKeys {
+    slot_claim_public_keys(
+        master_seed,
+        net,
+        p_slot,
+        ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
+        ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO,
+    )
+}
+
+/// A slot's claim keys under one label pair, through the claim keys' one
+/// key generation ([`claim_public_keys_from_expands`]): FIPS 204's from
+/// `ξ` and the SLH-DSA split, not [`build_hybrid`]'s keygen. A slot expand
+/// cannot fail, so neither can this.
+fn slot_claim_public_keys(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+    ml_dsa: ArchivalPLabel<SEED_LABEL_BYTES>,
+    slh_dsa: ArchivalPLabel<SLH_LABEL_BYTES>,
+) -> ClaimPublicKeys {
+    let Ok(keys) = claim_public_keys_from_expands::<std::convert::Infallible>(
+        net,
+        || Ok(p_expand_32(master_seed, net, ml_dsa, p_slot)),
+        || Ok(p_expand_72(master_seed, net, slh_dsa, p_slot)),
+    );
+    keys
 }

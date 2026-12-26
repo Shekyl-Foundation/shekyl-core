@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::account::{salt_for, Network, KEM_INFO, MASTER_SEED_BYTES, SPEND_INFO, VIEW_INFO};
 use crate::derivation::{HKDF_SALT_OUTPUT_DERIVE, LABEL_OUTPUT_PQC};
+use crate::message_signing::MSG_SIGN_IDENTITY_SEED_LEN;
 
 // --- the slot-label family ---------------------------------------------------
 //
@@ -24,16 +25,22 @@ use crate::derivation::{HKDF_SALT_OUTPUT_DERIVE, LABEL_OUTPUT_PQC};
 // (`ARCHIVAL_FIREWALL_GATE6.md` §9.3); [`PRINCIPAL_LABELS`] is those consts,
 // and the family check refuses a prefix either way.
 //
-// The slot's exit keys, control key and release transaction key are rows of
-// this same family. They are not part of [`ArchivalPKeys`]: the persona's
-// holder is the staking service, and those derivations are what the service
-// must not hold or must not make. Their types live in `archival_p_slot`.
+// The slot's exit keys, control key, release transaction key and the claim
+// keys of its persona destination and its exit keys are rows of this same
+// family. They are not part of [`ArchivalPKeys`]: the persona's holder is the
+// staking service, and those derivations are what the service must not hold
+// or must not make. Their types live in `archival_p_slot`.
 
 /// HKDF output length of a wide label: the bytes a scalar consumer wide-reduces.
 pub const WIDE_LABEL_BYTES: usize = 64;
 
 /// HKDF output length of a seed label: the bytes an RFC 8032 or keygen seed takes.
 pub const SEED_LABEL_BYTES: usize = 32;
+
+/// HKDF output length of an SLH label: one SLH-DSA-SHA2-192s seed expand,
+/// `SK.seed ‖ SK.prf ‖ PK.seed`, the message-signing key's layout
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.2).
+pub const SLH_LABEL_BYTES: usize = MSG_SIGN_IDENTITY_SEED_LEN;
 
 const LABEL_PREFIX: &[u8] = b"shekyl-archival-p-";
 const LABEL_VERSION: &[u8] = b"-v1";
@@ -78,6 +85,8 @@ pub enum ArchivalPLabelRef {
     Wide(ArchivalPLabel<WIDE_LABEL_BYTES>),
     /// Expands to [`SEED_LABEL_BYTES`].
     Seed(ArchivalPLabel<SEED_LABEL_BYTES>),
+    /// Expands to [`SLH_LABEL_BYTES`].
+    Slh(ArchivalPLabel<SLH_LABEL_BYTES>),
 }
 
 impl ArchivalPLabelRef {
@@ -87,6 +96,7 @@ impl ArchivalPLabelRef {
         match self {
             Self::Wide(label) => label.info(),
             Self::Seed(label) => label.info(),
+            Self::Slh(label) => label.info(),
         }
     }
 }
@@ -152,11 +162,19 @@ macro_rules! archival_p_label {
         pub const $name: ArchivalPLabel<SEED_LABEL_BYTES> =
             ArchivalPLabel::<SEED_LABEL_BYTES>::new($info);
     };
+    (slh $(#[$meta:meta])* $name:ident = $info:literal;) => {
+        $(#[$meta])*
+        pub const $name: ArchivalPLabel<SLH_LABEL_BYTES> =
+            ArchivalPLabel::<SLH_LABEL_BYTES>::new($info);
+    };
     (ref wide $name:ident) => {
         ArchivalPLabelRef::Wide($name)
     };
     (ref seed $name:ident) => {
         ArchivalPLabelRef::Seed($name)
+    };
+    (ref slh $name:ident) => {
+        ArchivalPLabelRef::Slh($name)
     };
 }
 
@@ -253,6 +271,26 @@ archival_p_labels! {
     /// (`L=32`, a transaction seed that [`crate::TxKey::from_release_seed`]
     /// splits as every transaction's is): `STAKING_SERVICE.md` STS-F19.
     seed ARCHIVAL_P_RELEASE_TX_SEED_INFO = b"shekyl-archival-p-release-tx-seed-v1";
+
+    /// HKDF info-label for the ML-DSA-65 claim key of a slot's **persona
+    /// destination** (`L=32`, FIPS 204's `ξ`): `PQ_OUTPUT_KEY_CUSTODY.md`
+    /// §12.4. The anchor over this key and its SLH-DSA sibling goes into the
+    /// record of an output paid to the persona.
+    seed ARCHIVAL_P_CLAIM_ML_DSA_INFO = b"shekyl-archival-p-claim-ml-dsa-65-v1";
+
+    /// HKDF info-label for the SLH-DSA-SHA2-192s claim key of a slot's
+    /// **persona destination** (`L=72`, `SK.seed ‖ SK.prf ‖ PK.seed`).
+    slh ARCHIVAL_P_CLAIM_SLH_DSA_INFO = b"shekyl-archival-p-claim-slh-dsa-v1";
+
+    /// HKDF info-label for the ML-DSA-65 claim key of a slot's **exit keys**
+    /// (`L=32`, FIPS 204's `ξ`): `PQ_OUTPUT_KEY_CUSTODY.md` §12.4. The anchor
+    /// over this key and its SLH-DSA sibling goes into the record of an
+    /// output paid to the exit keys.
+    seed ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO = b"shekyl-archival-p-exit-claim-ml-dsa-65-v1";
+
+    /// HKDF info-label for the SLH-DSA-SHA2-192s claim key of a slot's **exit
+    /// keys** (`L=72`, `SK.seed ‖ SK.prf ‖ PK.seed`).
+    slh ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO = b"shekyl-archival-p-exit-claim-slh-dsa-v1";
 }
 
 /// Labels the persona path must not reuse: the principal spend, view and KEM

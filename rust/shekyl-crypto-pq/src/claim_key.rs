@@ -34,7 +34,10 @@
 //!
 //! The input keying material is the account's master seed. A multisig
 //! member expands its own 32-byte [`MemberClaimSeed`], drawn at setup and
-//! kept in its member file, through the same derivation (§12.8). The
+//! kept in its member file, through the same derivation (§12.8). A persona
+//! slot's two pairs, its persona destination's and its exit keys', run the
+//! same two key generations over seeds expanded under the slot's own labels
+//! (`archival_p_slot`, §12.4). The
 //! group's anchor frames the group's two points, its threshold and size,
 //! and its members' anchors (§12.3, [`group_anchor`]):
 //!
@@ -103,8 +106,11 @@ impl ClaimAnchor {
 }
 
 /// A claim's two public keys, and the network they were derived for.
-/// Public data: the secret halves are wiped before
-/// [`account_claim_public_keys`] returns.
+/// Public data: the secret halves are wiped before the derivation that
+/// returns them does ([`account_claim_public_keys`],
+/// [`MemberClaimSeed::claim_public_keys`], and a persona slot's two pairs,
+/// [`crate::archival_p::derive_persona_claim_public_keys`] and
+/// [`crate::archival_p::derive_exit_claim_public_keys`]).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClaimPublicKeys {
     network: Network,
@@ -376,25 +382,44 @@ fn slh_claim_public(seed: &Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>) -> [u8; 
     bytes
 }
 
-/// The one derivation, over any input keying material: the account's
-/// master seed, or a multisig member's claim seed (§12.8).
+/// The account's derivation, over any input keying material: the
+/// account's master seed, or a multisig member's claim seed (§12.8).
 ///
-/// Each seed and the secret half it produces are dropped before the other
-/// key is generated. The member slice passes its own 32-byte seed here;
-/// its public door takes that length, and this function stays private.
+/// The member slice passes its own 32-byte seed here; its public door
+/// takes that length, and this function stays private.
 fn claim_public_keys_from_ikm(
     ikm: &[u8],
     network: Network,
 ) -> Result<ClaimPublicKeys, CryptoError> {
     let hk = Hkdf::<Sha512>::new(Some(&salt_for(network)), ikm);
-    // The block is the seed's lifetime: `ξ` is wiped before the SLH expand.
+    claim_public_keys_from_expands(
+        network,
+        || expand(&hk, CLAIM_KEY_ML_DSA_65_INFO),
+        || expand(&hk, CLAIM_KEY_SLH_DSA_INFO),
+    )
+}
+
+/// The claim keys' one key generation: FIPS 204's from `ξ` and the
+/// SLH-DSA-SHA2-192s split of a 72-byte seed, over whichever expands the
+/// caller names. The account's two infos ([`claim_public_keys_from_ikm`])
+/// and a persona slot's two label pairs (`archival_p_slot`, §12.4) are its
+/// callers.
+///
+/// Each expand runs only when its key is generated, and the seed and the
+/// secret half it produces are dropped before the other key's expand, so
+/// one claim secret at a time is in memory.
+pub(crate) fn claim_public_keys_from_expands<E>(
+    network: Network,
+    xi: impl FnOnce() -> Result<Zeroizing<[u8; ML_DSA_65_XI_LEN]>, E>,
+    slh_seed: impl FnOnce() -> Result<Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]>, E>,
+) -> Result<ClaimPublicKeys, E> {
+    // Each block is its seed's lifetime: `ξ` is wiped before the SLH expand.
     let ml_dsa_65 = {
-        let xi: Zeroizing<[u8; ML_DSA_65_XI_LEN]> = expand(&hk, CLAIM_KEY_ML_DSA_65_INFO)?;
+        let xi = xi()?;
         ml_dsa_claim_public(&xi)
     };
     let slh_dsa = {
-        let seed: Zeroizing<[u8; MSG_SIGN_IDENTITY_SEED_LEN]> =
-            expand(&hk, CLAIM_KEY_SLH_DSA_INFO)?;
+        let seed = slh_seed()?;
         slh_claim_public(&seed)
     };
     Ok(ClaimPublicKeys {

@@ -179,6 +179,17 @@ fn p_expand_32(
     p_expand(master_seed, net, label, p_slot)
 }
 
+/// HKDF-Expand to the SLH-DSA-SHA2-192s seed form,
+/// `SK.seed ‖ SK.prf ‖ PK.seed`.
+fn p_expand_72(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: ArchivalPLabel<SLH_LABEL_BYTES>,
+    p_slot: u32,
+) -> Zeroizing<[u8; SLH_LABEL_BYTES]> {
+    p_expand(master_seed, net, label, p_slot)
+}
+
 // --- per-row intermediate derivations (KAT Tier-1 pins) ----------------------
 
 /// `P` payment spend 64-byte intermediate; wide-reduce via [`wide_reduce_to_scalar`].
@@ -773,7 +784,8 @@ pub fn derive_slot_intermediate_for_tests<const N: usize>(
 mod slot;
 
 pub use slot::{
-    derive_control_key, derive_exit_keys, derive_release_tx_key_seed, ControlPublicKey,
+    derive_control_key, derive_exit_claim_public_keys, derive_exit_keys,
+    derive_persona_claim_public_keys, derive_release_tx_key_seed, ControlPublicKey,
     ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
 };
 
