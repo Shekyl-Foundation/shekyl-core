@@ -295,7 +295,8 @@ pub struct PFundingOutputRecord {
 impl PFundingOutputRecord {
     /// Whether a persona's spend at `horizon` can spend this output: its
     /// leaf is in the tree at the spend's reference and its block is the
-    /// session's reorg depth deep ([`SpendHorizon::ready`]). Every persona
+    /// session's reorg depth deep
+    /// ([`SpendHorizon::ready`](crate::SpendHorizon::ready)). Every persona
     /// spend asks this, so none spends an output a reorg the session
     /// follows could still take back.
     #[must_use]
