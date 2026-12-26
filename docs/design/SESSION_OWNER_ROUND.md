@@ -119,8 +119,7 @@ starts while it is out. That keeps today's rule that `carry` refuses while a
 
 **SEND_ROOM, restated.** Today it is 34: two places for each of the 11
 commands this node starts, and one for each of the 12 replies it may owe.
-The figure in my report of 2026-12-26 ("adds two places") was wrong: the
-ruling's room lowers it.
+The ruled room lowers it to 32.
 
 | Command | Kind | Places today | Places ruled |
 | --- | --- | --- | --- |
