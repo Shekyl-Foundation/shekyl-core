@@ -1,0 +1,11 @@
+{
+ "description": "NIST ACVP vectors for ML-DSA-65 key generation from the 32-byte seed xi: the conformance the claim keys' derivation rests on (PQ_OUTPUT_KEY_CUSTODY.md section 12.2, OKC-D2).",
+ "source_repository": "https://github.com/usnistgov/ACVP-Server",
+ "source_commit": "a7f283cdc87d2d6dd93c1bac59e5622c5f9f8324",
+ "source_files": {
+  "ML-DSA-keyGen-FIPS204/internalProjection.json": "e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf"
+ },
+ "retrieved": "2026-12-25",
+ "selection": "parameterSet=ML-DSA-65 only; keygen: the first 10 of its 25 AFT cases.",
+ "consumed_by": "rust/shekyl-crypto-pq/tests/acvp_ml_dsa_65.rs"
+}
