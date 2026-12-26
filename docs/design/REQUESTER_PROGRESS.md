@@ -672,7 +672,15 @@ Each item is run and recorded before the first production commit
      second, the reader unthrottled, on both holders, 12 fetches each.
      It records whether fetches that could finish inside 600 s are cut,
      and the stall rule's working floor through Tor is stated from it.
-     Registered in `BENCHMARK_ALIGNMENT.md` before the run.
+     Registered in `BENCHMARK_ALIGNMENT.md` before the run. **Run
+     2026-12-26
+     ([`serve_pace_slow_circuit_7000_20261226.md`](../benchmarks/serve_pace_slow_circuit_7000_20261226.md)):**
+     whole 10 of 12 on each holder, the other two cut by the stall rule,
+     with no XOFF sent and no circuit destroyed. Three of the four cut
+     could have finished inside 600 s at the rate they were moving, two
+     on the Linux holder and one on the Windows holder. So the stall
+     rule's working floor through Tor lies above 7,000 bytes a second of
+     link on both systems and at or below 10,000.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
      persona, both totals read through `staking_info`'s `serving_cuts`
      (§3.6). It follows the pre-flight's first item and does not hold it. Alpha.13's

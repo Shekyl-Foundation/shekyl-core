@@ -675,8 +675,12 @@ Windows holder, the twelfth ended by the client's bound on a circuit
 that stopped. At 10,000 it was whole 12 of 12 on Linux; on Windows 7
 were whole, the stall rule cut 3 and 2 circuits were destroyed, two of
 the cuts on the link that carried least and the third on a circuit
-later destroyed. The stall rule's working floor through Tor is BA-T62's
-to state (Rick, 2026-12-26).
+later destroyed. With the link at 7,000 bytes a second the stall rule
+cut 2 of 12 on each holder, three of the four fetches able to finish
+inside 600 s (BA-T62,
+[`serve_pace_slow_circuit_7000_20261226.md`](../benchmarks/serve_pace_slow_circuit_7000_20261226.md)).
+So the stall rule's working floor through Tor is above 7,000 bytes a
+second of link and at or below 10,000, on Linux and on Windows.
 
 ### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`)
 
