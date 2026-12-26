@@ -1,6 +1,0 @@
-shekyl-p2p-transcript 1
-seed 30
-role host
-sent 
-recv 0121010101010101ef00
-end closed

@@ -13,7 +13,6 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_levin::{invoke, COMMAND_HANDSHAKE};
 use shekyl_net_address::NetworkAddress;
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_runtime::runtime;
@@ -29,8 +28,17 @@ use crate::QueueRoom;
 
 /// How long a second end is watched for after the first.
 const NO_SECOND_END: Duration = Duration::from_millis(300);
-/// The plaintext Levin handshake's body, as a test shape.
-const PLAINTEXT_BODY: usize = 40;
+/// What a peer that speaks no channel sends first, as a fixed literal: a
+/// handshake frame of the framing before the cell layer, its 29-byte
+/// header (signature, a payload length of 40, the expect-response byte,
+/// command 1001, the request flag, version 1) and 40 zero bytes. Nothing
+/// in the tree builds or reads that framing; any bytes that are not the
+/// channel's prefix would do.
+const PLAINTEXT_HANDSHAKE: [u8; 69] = [
+    0x01, 0x21, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 40, 0, 0, 0, 0, 0, 0, 0, 1, 0xe9, 0x03, 0, 0,
+    1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
 
 /// A plaintext handshake to a flipped node is answered with nothing and
 /// closed with one `PrefixMismatch`. The host is not banned: the same host
@@ -41,7 +49,7 @@ fn a_plaintext_dial_ends_once_and_the_host_can_come_back() {
     let (engine, mut listener, seen) = start(Tick::new(5_000_000_000), InboundCeiling::Bounded(4));
     let mut plain = connect(listener.local_addr());
     plain
-        .write_all(&invoke(COMMAND_HANDSHAKE, &[0u8; PLAINTEXT_BODY]))
+        .write_all(&PLAINTEXT_HANDSHAKE)
         .expect("the plaintext handshake");
     let mut answer = [0u8; 8];
     // The node stopped reading at the prefix, so the unread rest of the

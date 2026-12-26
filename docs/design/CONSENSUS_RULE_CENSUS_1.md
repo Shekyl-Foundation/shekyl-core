@@ -298,6 +298,10 @@ these are the known-weak points:
 
 ### L-1 — The signature is a fixed constant, and it fingerprints the protocol
 
+> **UPDATE 2026-12-25:** `LEVIN_SIGNATURE` is deleted with the frame codec.
+> A connection starts with a link-layer cell and carries no fixed signature
+> (`LINK_LAYER_LAYOUT.md`).
+
 `header.rs:14`: `LEVIN_SIGNATURE = 0x0101_0101_0101_2101`. Eight fixed bytes
 at the head of every connection is a **perfect DPI signature**. Any censor or
 ISP can identify Shekyl P2P traffic with an 8-byte match on the first packet.

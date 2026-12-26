@@ -542,7 +542,7 @@ async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
 /// posture for a host that has stopped — the same false-healthy reading
 /// the alarm board refuses on every other condition.
 #[tokio::test]
-async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
+async fn the_posture_and_cut_totals_track_the_host_and_clear_on_shutdown() {
     let dir = tempfile::tempdir().expect("tmp");
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
@@ -571,6 +571,15 @@ async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
         "an empty ShardSetCompact obligation is the market arm — not \
          the corpus, and not absent"
     );
+    // The cut totals (STS-Q8's detailed level) are the host's, published
+    // with the posture; zero is a reading. Red edit: drop the send at the pin.
+    assert_eq!(
+        handle.status().cuts,
+        Some(ServingCuts {
+            stall: 0,
+            whole_response: 0,
+        })
+    );
 
     // `shutdown` consumes the handle, so the receiver is cloned first —
     // otherwise the clearing half of this test's name could only be
@@ -578,6 +587,7 @@ async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
     // than it claims. The channel outlives the sender, so a clone still
     // reads the task's final write.
     let after_shutdown = handle.posture.clone();
+    let cuts_after_shutdown = handle.cuts.clone();
     handle.shutdown().await;
     assert_eq!(
         *after_shutdown.borrow(),
@@ -585,6 +595,11 @@ async fn the_posture_snapshot_tracks_the_host_and_clears_on_shutdown() {
         "teardown must clear the posture: a snapshot left at its last \
          value would have `staking_info` report a posture for a host \
          that has stopped"
+    );
+    // Red edit: drop the clear at teardown.
+    assert!(
+        cuts_after_shutdown.borrow().is_none(),
+        "teardown must clear the cut totals: a stopped host has none"
     );
 }
 

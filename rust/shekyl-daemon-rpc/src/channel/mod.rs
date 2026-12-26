@@ -37,8 +37,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use shekyl_rpc_channel::handshake::StaticKeypair;
-use shekyl_rpc_channel_server::store::{Enroller, StoreError};
-use shekyl_rpc_channel_server::{bundle, files, Server};
+use shekyl_rpc_channel_server::store::StoreError;
+use shekyl_rpc_channel_server::{bundle, files, Keyed, Server};
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, RpcError};
 use shekyl_rpc_types::hash::HashHex;
@@ -52,6 +52,9 @@ use crate::run::StartFault;
 type Store = shekyl_rpc_channel_server::store::Store<GrantSet>;
 /// One enrollment, its ceiling in the daemon's grants.
 type Enrollment = shekyl_rpc_channel_server::store::Enrollment<GrantSet>;
+/// Who enrolled a client. The daemon has a console key, so the console is
+/// one of them.
+pub type Enroller = shekyl_rpc_channel_server::store::Enroller<Keyed>;
 
 /// The enrollment methods' diagnostic codes: the wire contract's, so a
 /// client branches on the same constants the daemon sends.
@@ -123,7 +126,7 @@ impl ChannelCall {
     #[must_use]
     pub fn enroller(&self) -> Enroller {
         if self.console {
-            Enroller::Console
+            Enroller::Console(Keyed)
         } else {
             Enroller::Client(self.client)
         }

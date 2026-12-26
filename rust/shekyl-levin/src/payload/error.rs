@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Schema-layer failures. Distinct from framing [`crate::Error`]: a bad
-//! command body does not latch [`crate::BucketReader`].
+//! Schema-layer failures: a command body that does not decode, or is over
+//! a bound.
 
 /// Typed-map encode / decode failure (LV-2b).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

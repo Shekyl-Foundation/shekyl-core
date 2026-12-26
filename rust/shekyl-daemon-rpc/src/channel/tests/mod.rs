@@ -971,7 +971,9 @@ fn the_console_key_reset_replaces_the_console_and_nothing_else() {
             .server
             .admitted(new.public().fingerprint().as_bytes())
             .unwrap(),
-        Some(shekyl_rpc_channel_server::Admitted::Console)
+        Some(shekyl_rpc_channel_server::Admitted::Console(
+            shekyl_rpc_channel_server::Keyed
+        ))
     );
     assert_eq!(
         channel.server.admitted(&client_fp).unwrap(),
@@ -1026,7 +1028,9 @@ fn following_a_damaged_stores_refusal_starts_a_service_again() {
             .server
             .admitted(key.public().fingerprint().as_bytes())
             .unwrap(),
-        Some(shekyl_rpc_channel_server::Admitted::Console)
+        Some(shekyl_rpc_channel_server::Admitted::Console(
+            shekyl_rpc_channel_server::Keyed
+        ))
     );
 }
 

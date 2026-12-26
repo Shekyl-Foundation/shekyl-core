@@ -543,7 +543,9 @@ does not start epee for that zone. Tor bind failure still drops the
 zone. Publish failure still leaves it outbound-only. UPDATE
 2026-09-30: the epee server is deleted (D13). The harness reference
 is the parity goldens, checked by `check-goldens`. It is not a
-branch inside a zone that already started on the seam. The I2P
+branch inside a zone that already started on the seam. UPDATE
+2026-12-25: the goldens and `check-goldens` are deleted with the frame
+codec they compared (`WIRE_SIZE_SYSTEM.md` `WSZ-8` step 3). The I2P
 address type is deleted. An I2P connector reopens it.
 
 **The FFI is the posts, the completions, and the synchronous connect.**
@@ -775,10 +777,12 @@ a floor-sized pool both complete. `above_floor` with one worker
 below the floor returns `BelowFloor` and records no row.
 `inbound_held` counts inbound rows and leaves outbound out. The
 differential harness is
-[`P2P_DIFFERENTIAL_HARNESS.md`](P2P_DIFFERENTIAL_HARNESS.md), crate
+[`P2P_DIFFERENTIAL_HARNESS.md`](../completed/P2P_DIFFERENTIAL_HARNESS.md), crate
 `shekyl-p2p-harness`. Seed 1 is the handshake invoke. UPDATE
 2026-09-30: the epee recorder is deleted. `check-goldens` runs every
-seed against the seam and compares the parity goldens. The
+seed against the seam and compares the parity goldens. UPDATE
+2026-12-25: the differential harness is deleted with the frame codec it
+compared; `shekyl-p2p-harness` is the chain-sync loopback harness. The
 per-connector deadlines are written. The budget is at least the floor.
 
 ---
@@ -961,7 +965,9 @@ this round. Item 7 is the knot this round untangles.
    layer keeps the count (D8) and enforces the ceiling at accept.
 
 Three names, kept apart. **Levin framing** is bytes to messages: the
-bucket header, invoke, and notify. The **p2p protocol** is the
+bucket header, invoke, and notify (UPDATE 2026-12-25: bytes to messages
+is the link layer's cells, [`LINK_LAYER_LAYOUT.md`](LINK_LAYER_LAYOUT.md);
+the bucket codec is deleted). The **p2p protocol** is the
 node-control commands over that framing (1001, timed sync, peer
 exchange). The **cryptonote protocol** is chain data over that framing
 (blocks, transactions). Framing is the analogue of HTTP's message
@@ -1907,7 +1913,7 @@ round can reject them.
   behaviour.* Deadlines per connector, typed first-wins causes, FIN
   after zero bytes, Rust admission, no local/remote timer split, and
   no TOS knob are listed in
-  [`P2P_DIFFERENTIAL_HARNESS.md`](P2P_DIFFERENTIAL_HARNESS.md) as
+  [`P2P_DIFFERENTIAL_HARNESS.md`](../completed/P2P_DIFFERENTIAL_HARNESS.md) as
   expected. The scripted peer and the seam host are
   `shekyl-p2p-harness`. Seed 1 is a handshake invoke, the response,
   and the session established when that response is back. `run-seeds`
@@ -1919,7 +1925,8 @@ round can reject them.
   commit, not on this harness. The listed divergences are post-cutover
   CI invariants, not a comparator swallow list. UPDATE 2026-09-30: the server is deleted. ctest
   `p2p-harness-seeds` is `check-goldens` on the parity goldens. It
-  is not a test host for the option.
+  is not a test host for the option. UPDATE 2026-12-25: the harness
+  and its goldens are deleted with the frame codec they compared.
 - **Cross-build interop.** A connector node and an epee node, option
   off, peering on testnet through sync, relay, and both dial
   directions. The loopback harness is one build. The claim that
@@ -2053,7 +2060,8 @@ on the pipe. A failure an operator can act on is one of these values
 
 UPDATE 2026-09-30: this set is deleted. `rg boosted_tcp_server` in
 code returns nothing. The harness gate after the deletion is
-`check-goldens` against the parity goldens.
+`check-goldens` against the parity goldens. UPDATE 2026-12-25: that
+gate is deleted with the frame codec it compared.
 
 Each of these goes at step 6, after the differential harness passes.
 The check is an `rg` that returns nothing, and that `rg` is written

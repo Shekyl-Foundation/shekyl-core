@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use shekyl_capped_stream::{Lane, PushError, QueueRoom, SendHalf};
 use shekyl_levin::{
-    Command, TipCaps, TipCommand, LEVIN_SIGNATURE, LINK_COMMANDS, MAX_UNFINISHED_MESSAGES,
+    Command, TipCaps, TipCommand, LINK_COMMANDS, MAX_UNFINISHED_MESSAGES,
     REQUESTS_IN_FLIGHT_TIMED_SYNC, REQUEST_TABLE_CAPACITY,
 };
 use shekyl_link::{
@@ -658,24 +658,16 @@ pub(crate) enum Read {
 /// Why reading closes the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
-    /// The session's first bytes are not a cell: the frame signature of
-    /// the framing before the cell layer, or bytes the cell codec refuses
-    /// before any cell was read. The peer is on another wire, and is not
-    /// judged for it.
+    /// The session's first bytes are not a cell: the cell codec refuses
+    /// them before any cell was read. The peer is on another wire, and is
+    /// not judged for it. First bytes the codec can read as the start of a
+    /// cell that never completes are not refused here: that session ends
+    /// at the handshake's deadline, as a silent one does.
     NotThisWire,
     /// The link layer's close.
     Link(Close),
     /// A request past the command table (`WSZ-5`).
     PastTable(PastTable),
-}
-
-/// Whether `bytes`, a session's first, open with the frame signature of
-/// the framing before the cell layer. Such a frame's first seven bytes
-/// read as the header of an 8,449-byte opening cell, so without this the
-/// session would wait for a cell that never completes and close on a
-/// timer, with a cause that names the wrong thing.
-fn is_old_framing(bytes: &[u8]) -> bool {
-    bytes.starts_with(&LEVIN_SIGNATURE.to_le_bytes())
 }
 
 /// Read cells from `unread` until a message is whole or the bytes run out.
@@ -691,9 +683,6 @@ pub(crate) fn read(
     unread: &mut Unread,
 ) -> Result<Read, Refused> {
     loop {
-        if !unread.heard && is_old_framing(unread.rest()) {
-            return Err(Refused::NotThisWire);
-        }
         let received = state
             .receiver
             .receive(now, unread.rest())

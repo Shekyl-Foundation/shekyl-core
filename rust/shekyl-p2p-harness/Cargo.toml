@@ -5,7 +5,7 @@
 
 [package]
 name = "shekyl-p2p-harness"
-description = "P2P conformance harness. A scripted peer, a seam host, a comparator, and check-goldens. The epee recording binary is deleted."
+description = "The chain-sync loopback harness: scripted sync peers over the link layer's cells against real nodes."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,15 +18,12 @@ publish = false
 # (NETWORK_IDENTITY.md NI-R6).
 shekyl-network = { path = "../shekyl-network" }
 shekyl-clearnet = { path = "../shekyl-clearnet" }
-# The scripted peer's half of the clearnet channel.
-shekyl-p2p-transport = { path = "../shekyl-p2p-transport" }
 # The Tor connector's stream-end table: the scripted dialer stamps as each connector does.
 shekyl-tor = { path = "../shekyl-tor" }
 shekyl-levin = { path = "../shekyl-levin" }
 # The scripted sync peers read and write the link layer's cells.
 shekyl-link = { path = "../shekyl-link" }
 shekyl-peer-policy = { path = "../shekyl-peer-policy" }
-shekyl-runtime = { path = "../shekyl-runtime" }
 shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 shekyl-transport-layer = { path = "../shekyl-transport-layer" }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }

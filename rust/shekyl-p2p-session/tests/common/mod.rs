@@ -547,3 +547,12 @@ pub fn reply_deadline(command: Command) -> Duration {
     let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
     shekyl_link::total_deadline(shekyl_link::Cap::of_bytes(cap).largest(), turns)
 }
+
+/// The handshake's payload cap: the cap on the one message admitted
+/// before the session, and on an answer nothing awaits.
+pub fn handshake_cap() -> u64 {
+    match shekyl_levin::Command::Handshake.payload_cap() {
+        shekyl_levin::PayloadCap::Fixed(cap) => cap,
+        other => panic!("the handshake's cap is fixed, not {other:?}"),
+    }
+}
