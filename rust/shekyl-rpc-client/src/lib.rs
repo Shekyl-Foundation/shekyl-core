@@ -139,6 +139,13 @@ pub enum RpcError {
     /// The node is invalid per the expected protocol.
     #[error("invalid node ({0})")]
     InvalidNode(String),
+    /// The daemon's reply passed the bound its call was asked under
+    /// ([`ReplyBound`]): no honest reply to the call is this long, so the
+    /// rest was not read. Its own variant, not an [`Self::InvalidNode`]
+    /// message, because a caller whose bound counts the chain it has synced
+    /// reads it as a daemon ahead of the wallet (sync first).
+    #[error("the daemon's reply is longer than the {} bytes any reply to this call can be", .0.get())]
+    ReplyPastBound(ReplyBound),
     /// Requested transactions are not in the daemon's chain, and its pool
     /// cannot be read until it restarts (a `null` slot in `tx_list`, IG-Q73):
     /// whether they exist has no answer from this daemon. Not "not found".
@@ -343,12 +350,13 @@ impl RpcError {
             // retry once it has restarted, or ask another daemon.
             Self::ConnectionError(_) | Self::TransactionsUnavailable(_) => DaemonFault::Unreachable,
             Self::IdentityMismatch(mismatch) => DaemonFault::Identity(*mismatch),
-            Self::InvalidNode(_) | Self::PrunedTransaction | Self::InvalidTransaction(_) => {
-                DaemonFault::Protocol
-            }
+            Self::InvalidNode(_)
+            | Self::ReplyPastBound(_)
+            | Self::PrunedTransaction
+            | Self::InvalidTransaction(_)
+            | Self::NoSuchMethod(_) => DaemonFault::Protocol,
             Self::InvalidFee => DaemonFault::FeeResponse,
             Self::InternalError(_) | Self::InvalidPriority => DaemonFault::Internal,
-            Self::NoSuchMethod(_) => DaemonFault::Protocol,
             Self::Channel(fault, _) => DaemonFault::Channel(*fault),
             Self::PeerCheck(_) => DaemonFault::PeerCheck,
             Self::Service(view) => DaemonFault::Service(*view),

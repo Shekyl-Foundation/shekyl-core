@@ -140,6 +140,11 @@ pub enum ProtocolErrorKind {
     /// layer).
     InvalidNode,
 
+    /// The daemon's reply passed the bound its call was asked under
+    /// (`RpcError::ReplyPastBound`): no honest reply is that long, and the
+    /// rest of it was not read.
+    ReplyPastBound,
+
     /// Daemon rejected a transaction submission. (Future use:
     /// surfaces at the send-tx path once `PendingTxEngine`
     /// extraction lands; included in C2 for forward-template

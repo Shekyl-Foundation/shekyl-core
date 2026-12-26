@@ -235,6 +235,7 @@ pub(super) const fn classify_rpc_error(err: &RpcError) -> ProtocolErrorKind {
         RpcError::ConnectionError(_) => ProtocolErrorKind::ConnectionError,
         RpcError::InternalError(_) => ProtocolErrorKind::InternalError,
         RpcError::InvalidNode(_) => ProtocolErrorKind::InvalidNode,
+        RpcError::ReplyPastBound(_) => ProtocolErrorKind::ReplyPastBound,
         RpcError::InvalidTransaction(_) => ProtocolErrorKind::InvalidTransaction,
         RpcError::PrunedTransaction => ProtocolErrorKind::PrunedTransaction,
         // Non-refresh-reachable defensive fallbacks. See rustdoc.

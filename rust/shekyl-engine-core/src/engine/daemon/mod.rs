@@ -443,9 +443,12 @@ impl DaemonEngine for DaemonClient {
         }
     }
 
-    fn get_shard_coverage(&self) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
+    fn get_shard_coverage(
+        &self,
+        shards: u64,
+    ) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
         async move {
-            let reply = self.call::<wire::ShardCoverage>(NoParams).await?;
+            let reply = reply_bounds::shard_coverage(self, shards).await?;
             ShardCoverage::from_reply(&reply)
         }
     }

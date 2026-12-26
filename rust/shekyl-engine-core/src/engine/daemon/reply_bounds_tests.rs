@@ -113,10 +113,7 @@ async fn a_reply_past_the_bound_is_refused_before_the_rest_is_read() {
         .list(&client)
         .await
         .expect_err("a reply past the bound is refused");
-    assert!(
-        matches!(&refused, RpcError::InvalidNode(why) if why.contains("longer than")),
-        "{refused:?}"
-    );
+    assert!(is_past_its_bound(&refused), "{refused:?}");
 }
 
 /// The wallet's client on a node that answers every call with `raw`.
@@ -137,7 +134,7 @@ fn past(bound: ReplyBound) -> Vec<u8> {
 
 /// Whether `refused` is a reply past its bound.
 fn is_past_its_bound(refused: &RpcError) -> bool {
-    matches!(refused, RpcError::InvalidNode(why) if why.contains("longer than"))
+    matches!(refused, RpcError::ReplyPastBound(_))
 }
 
 /// A full page of key images, each answered with the longest keyword, is
@@ -191,6 +188,139 @@ async fn a_shard_show_reply_is_read_under_its_frame_s_bound() {
     let (_node, client) = node_answering(past(bound));
     let refused = client
         .call_or_refusal_bounded::<wire::ShardShow>(asked(), bound)
+        .await
+        .expect_err("past its bound");
+    assert!(is_past_its_bound(&refused), "{refused:?}");
+}
+
+/// The bound Rick ruled (2026-12-26): the shards the scan's checked bytes
+/// passed, the one they are in, and three for each block the ledger holds
+/// past the scan, and one more. Past `u64` is `None`, never a wrap.
+#[test]
+fn the_shard_ceiling_counts_the_scan_and_the_blocks_past_it() {
+    let at =
+        |shards: u64, extra: u64| ArchivalLength::from_raw(shards * SHARD_LENGTH.to_raw() + extra);
+    // Nothing scanned, nothing ingested: shard 0 and one block's closings.
+    assert_eq!(coverage_shards(at(0, 0), BlockHeight::ZERO, None), Some(4));
+    // Scanned through height 99, ledger at 99: shard 3, and one block.
+    let scanned = BlockHeight::from_raw(100);
+    assert_eq!(
+        coverage_shards(at(3, 5), scanned, Some(BlockHeight::from_raw(99))),
+        Some(7)
+    );
+    // Ledger ten blocks past the scan: eleven blocks' closings.
+    assert_eq!(
+        coverage_shards(at(3, 5), scanned, Some(BlockHeight::from_raw(109))),
+        Some(4 + 11 * 3)
+    );
+    // A ledger behind the scan still allows the one block.
+    assert_eq!(
+        coverage_shards(at(3, 5), scanned, Some(BlockHeight::from_raw(50))),
+        Some(7)
+    );
+    assert_eq!(
+        coverage_shards(
+            ArchivalLength::from_raw(u64::MAX),
+            BlockHeight::ZERO,
+            Some(BlockHeight::from_raw(u64::MAX))
+        ),
+        None
+    );
+}
+
+/// The largest final shard's row an honest daemon writes.
+fn largest_coverage_shard() -> shekyl_rpc_types::wire::archival::CoverageShard {
+    use shekyl_rpc_types::kinds::Micro;
+    shekyl_rpc_types::wire::archival::CoverageShard {
+        id: Integer(u64::MAX),
+        bonded_count: Count(u64::MAX),
+        served_count: Nullable(Some(Count(u64::MAX))),
+        freeze_height: Height(u64::MAX),
+        scarcity: Micro(u64::MAX),
+        profit: Nullable(Some(shekyl_units::AtomicUnits::from_raw(u64::MAX).into())),
+    }
+}
+
+/// The largest closed shard not yet final an honest daemon writes.
+fn largest_unfinal_shard() -> shekyl_rpc_types::wire::archival::UnfinalShard {
+    shekyl_rpc_types::wire::archival::UnfinalShard {
+        id: Integer(u64::MAX),
+        closing_height: Height(u64::MAX),
+        final_height: Height(u64::MAX),
+    }
+}
+
+/// A coverage reply with `finals` and `unfinals` entries, every field at
+/// its widest.
+fn largest_coverage(finals: usize, unfinals: usize) -> wire::archival::Coverage {
+    use shekyl_rpc_types::kinds::Milli;
+    wire::archival::Coverage {
+        height: Height(u64::MAX),
+        leaf_count: Count(u64::MAX),
+        frozen_count: Count(u64::MAX),
+        settled_epoch: Integer(u64::MAX),
+        budget: Nullable(Some(shekyl_units::AtomicUnits::from_raw(u64::MAX).into())),
+        work: Nullable(Some(Milli(u64::MAX))),
+        shard: vec![largest_coverage_shard(); finals],
+        unfinal: vec![largest_unfinal_shard(); unfinals],
+    }
+}
+
+/// Each entry, with its separator, fits its room, and the reply's own
+/// fields fit theirs.
+#[test]
+fn a_coverage_entry_and_its_fields_fit_their_room() {
+    let shard = serde_json::to_vec(&largest_coverage_shard()).expect("serializes");
+    let unfinal = serde_json::to_vec(&largest_unfinal_shard()).expect("serializes");
+    for (what, entry) in [("a final shard", shard), ("an unfinal shard", unfinal)] {
+        assert!(
+            entry.len() < COVERAGE_ENTRY,
+            "{what} takes {} bytes, past its room of {COVERAGE_ENTRY}",
+            entry.len()
+        );
+    }
+    let fields = serde_json::to_vec(&largest_coverage(0, 0)).expect("serializes");
+    assert!(
+        fields.len() < COVERAGE_FIELDS,
+        "the reply's fields take {} bytes, past their room of {COVERAGE_FIELDS}",
+        fields.len()
+    );
+}
+
+/// A reply naming as many shards as the ceiling, each at its largest, is
+/// read; one naming a shard more is refused, though it fits the bytes; one
+/// past the bytes is refused before the rest is read. Red edits: drop the
+/// count check, and the reply naming a shard more is read; ask with
+/// `call`, and the long reply is not refused at the read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shard_coverage_reply_is_read_under_its_ceiling() {
+    const CEILING: u64 = 8;
+    let body = reply_body(&largest_coverage(4, 4));
+    let bound = shard_coverage_reply(CEILING).expect("a ceiling this platform reads");
+    assert!(
+        body.len() <= bound.get(),
+        "{} past {}",
+        body.len(),
+        bound.get()
+    );
+    let (_node, client) = node_answering(fake_owner::ok_json(&body));
+    let read = shard_coverage(&client, CEILING)
+        .await
+        .expect("the reply is read");
+    assert_eq!(read.shard.len() + read.unfinal.len(), 8);
+
+    let fewer = shard_coverage_reply(CEILING - 1).expect("a ceiling this platform reads");
+    assert!(
+        body.len() <= fewer.get(),
+        "the reply fits the smaller bound's bytes"
+    );
+    let refused = shard_coverage(&client, CEILING - 1)
+        .await
+        .expect_err("a shard more than the ceiling");
+    assert!(is_past_its_bound(&refused), "{refused:?}");
+
+    let (_node, client) = node_answering(past(bound));
+    let refused = shard_coverage(&client, CEILING)
         .await
         .expect_err("past its bound");
     assert!(is_past_its_bound(&refused), "{refused:?}");

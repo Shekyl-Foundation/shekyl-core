@@ -18,8 +18,11 @@
 
 use shekyl_rpc_client::{wire, ReplyBound, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
+use shekyl_rpc_types::kinds::NoParams;
 use shekyl_rpc_types::wire::chain::SpentQuery;
 use shekyl_rpc_types::wire::tx::TxListQuery;
+use shekyl_types::archival::{shard_of, ArchivalLength, SHARD_LENGTH};
+use shekyl_types::BlockHeight;
 use shekyl_wire::transaction::MAX_TX_SIZE;
 
 /// The most bytes a valid block holds:
@@ -156,6 +159,92 @@ pub(crate) fn shard_show_reply(frame_ceiling: u64) -> Result<ReplyBound, RpcErro
                 "a shard frame of {frame_ceiling} bytes is past what this platform can read"
             ))
         })
+}
+
+/// The most shards one block can close: its archival bytes are at most a
+/// maximum block's, which pass at most `⌈MAX_BLOCK_BYTES / SHARD_LENGTH⌉`
+/// shard ends, and one more for the end the block starts just short of.
+const SHARDS_PER_BLOCK: u64 = {
+    let block = MAX_BLOCK_BYTES as u64;
+    block.div_ceil(SHARD_LENGTH.to_raw()) + 1
+};
+
+/// The figure at the provisional maximum block weight and shard length:
+/// ⌈4,000,000 / 3,000,000⌉ + 1.
+const _: () = assert!(SHARDS_PER_BLOCK == 3);
+
+/// Room for one `shard_coverage` entry, its separator included: the larger
+/// of a final shard's row (its id, its bonded and served counts, its
+/// freeze height, its scarcity and its expected profit) and a closed shard
+/// not yet final (its id, its closing and final heights). A test holds the
+/// largest of each to it.
+const COVERAGE_ENTRY: usize = 256;
+
+/// Room for a `shard_coverage` reply's own fields besides its two lists:
+/// the height, the leaf and frozen counts, the settled epoch, the budget
+/// and the work. A test holds the largest to it.
+const COVERAGE_FIELDS: usize = 512;
+
+/// The most shards a `shard_coverage` reply can name to a wallet whose
+/// persona scan has checked `checked` archival bytes through its first
+/// `scanned` blocks (an exclusive end), and whose ledger reaches
+/// `ledger_tip` (Rick, 2026-12-26): the shards the checked bytes have
+/// passed, the one they are in, and for each block the ledger holds past
+/// the scan, and one more, the most a block can close. A node that names
+/// more is ahead of the wallet: sync first. `None` past `u64`.
+pub(crate) fn coverage_shards(
+    checked: ArchivalLength,
+    scanned: BlockHeight,
+    ledger_tip: Option<BlockHeight>,
+) -> Option<u64> {
+    let ledger_count = match ledger_tip {
+        Some(tip) => tip.to_raw().checked_add(1)?,
+        None => 0,
+    };
+    let past_the_scan = ledger_count
+        .saturating_sub(scanned.to_raw())
+        .checked_add(1)?;
+    shard_of(checked)
+        .to_raw()
+        .checked_add(1)?
+        .checked_add(past_the_scan.checked_mul(SHARDS_PER_BLOCK)?)
+}
+
+/// The longest honest `shard_coverage` reply naming at most `shards`
+/// shards, final or not.
+fn shard_coverage_reply(shards: u64) -> Result<ReplyBound, RpcError> {
+    usize::try_from(shards)
+        .ok()
+        .and_then(|shards| shards.checked_mul(COVERAGE_ENTRY))
+        .and_then(|entries| entries.checked_add(ENVELOPE + COVERAGE_FIELDS))
+        .map(ReplyBound::bytes)
+        .ok_or_else(|| {
+            RpcError::InternalError(format!(
+                "a coverage of {shards} shards is past what this platform can read"
+            ))
+        })
+}
+
+/// Every closed shard and how it is held, read under the reply `shards`
+/// shards allow ([`coverage_shards`]). A reply that is longer, or that
+/// names more shards, is [`RpcError::ReplyPastBound`].
+///
+/// # Errors
+///
+/// As [`Rpc::call`], and a reply past the bound.
+pub(crate) async fn shard_coverage<R: Rpc>(
+    rpc: &R,
+    shards: u64,
+) -> Result<wire::archival::Coverage, RpcError> {
+    let bound = shard_coverage_reply(shards)?;
+    let coverage = rpc
+        .call_bounded::<wire::ShardCoverage>(NoParams, bound)
+        .await?;
+    let named = u64::try_from(coverage.shard.len() + coverage.unfinal.len()).unwrap_or(u64::MAX);
+    if named > shards {
+        return Err(bound.exceeded());
+    }
+    Ok(coverage)
 }
 
 #[cfg(test)]

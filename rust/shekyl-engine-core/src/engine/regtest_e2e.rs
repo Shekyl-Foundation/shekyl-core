@@ -5643,14 +5643,24 @@ async fn plan_persona_stake(
             refresh(&arc).await;
             // The entry's own choice, over the node's live coverage: the
             // same set, posture and wait it would seal.
-            let (client, curve_tree) = {
+            let (client, curve_tree, files, ledger) = {
                 let g = arc.read().await;
-                (g.daemon().clone(), g.curve_tree.clone())
+                (
+                    g.daemon().clone(),
+                    g.curve_tree.clone(),
+                    g.sealed_files(),
+                    g.ledger.clone(),
+                )
+            };
+            let shards = match crate::engine::market_stake::coverage_ceiling(files, &ledger).await {
+                Ok(shards) => shards,
+                Err(e) => daemon.panic_with_log("bound the node's shard list", e),
             };
             let offered = AtomicUnits::from_raw(floor + bond_fee);
             let prepared = match super::Engine::<super::SoloSigner>::prepare_stake(
                 &client,
                 &curve_tree,
+                shards,
                 stake_entry.request(offered),
             )
             .await

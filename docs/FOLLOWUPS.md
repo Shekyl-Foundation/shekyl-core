@@ -15,7 +15,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: crypto lane, [ownership round](design/OWNERSHIP_ROUND.md) package 3 (Rick, 2026-12-25 and 2026-12-26)
   - Target: pre-genesis
 
-- **Page `shard_coverage` and `archival_claim_show` (Rick, 2026-12-26).** Their lists (coverage's `shard` and `unfinal`, a claim's `shard`, `claimed` and `epoch`) grow with chain state, not with anything the request names, so a reader cannot bound the reply before it reads it. The block reads' half is [IG-Q136](design/INPUT_GRAMMAR.md), the `section` switch. Page both reads in their own PR.
+- **Page `shard_coverage` and `archival_claim_show` (Rick, 2026-12-26).** Their lists (coverage's `shard` and `unfinal`, a claim's `shard`, `claimed` and `epoch`) grow with chain state, not with anything the request names, so a reader bounds the reply only by what it already knows of the chain. Until they are paged, `shard_coverage` is read under the shards the wallet's own scans allow ([OWNERSHIP_ROUND](design/OWNERSHIP_ROUND.md) package 3). The block reads' half is [IG-Q136](design/INPUT_GRAMMAR.md), the `section` switch. Page both reads in their own PR; paging is needed before mainnet.
   - Owner: DRS chain lane, next after the `section` switch; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis
 

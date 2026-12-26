@@ -531,7 +531,7 @@ async fn a_reply_past_its_bound_drops_its_session() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&refused, RpcError::InvalidNode(why) if why.contains("longer than")),
+        matches!(&refused, RpcError::ReplyPastBound(_)),
         "the subject: the reply passed its bound: {refused:?}"
     );
     let deadline = Instant::now() + Duration::from_secs(5);

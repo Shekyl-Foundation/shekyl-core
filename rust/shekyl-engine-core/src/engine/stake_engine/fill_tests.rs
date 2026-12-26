@@ -231,7 +231,7 @@ async fn a_body_past_the_members_ceiling_is_refused() {
             &result,
             Err(ShardFillError::Daemon {
                 shard,
-                source: shekyl_rpc_client::RpcError::InvalidNode(_),
+                source: shekyl_rpc_client::RpcError::ReplyPastBound(_),
             }) if *shard == SHARD
         ),
         "{result:?}"

@@ -323,6 +323,13 @@ pub enum StakeError {
     /// wallet sync, then stake again. Nothing was built.
     #[error("the wallet has not synced a block yet")]
     NotSynced,
+    /// The node names more closed shards than this wallet's scans allow
+    /// it: the node is ahead of the wallet (Rick, 2026-12-26). Its shard
+    /// list is not read past the bound the wallet's own scan sets, so the
+    /// remedy is the not-synced one: let the wallet sync, then stake again.
+    /// Nothing was built.
+    #[error("the node is ahead of this wallet: let the wallet sync, then stake again")]
+    BehindTheNode,
     /// A wallet-state read failed before anything was built (the pending
     /// seal, persona id, tree depth): funding cannot fix it, so this arm
     /// keeps its own diagnosis (rule 82's misdiagnosis guard).
@@ -678,7 +685,14 @@ where
             needed,
             funding_fee,
             admissible_from,
-        } = Self::prepare_stake(&services.daemon, &services.curve_tree, request).await?;
+        } = Self::prepare_stake(
+            &services.daemon,
+            &services.curve_tree,
+            crate::engine::market_stake::coverage_ceiling(services.files.clone(), &services.ledger)
+                .await?,
+            request,
+        )
+        .await?;
 
         // The whole balance, spendable yet or not: what cannot be spent yet
         // will be by the time the shards are here. The same authorization

@@ -3489,9 +3489,11 @@ impl From<StakeError> for WalletRpcError {
                 rate: v.rate(),
                 bound: v.bound(),
             },
-            // The wallet has not synced a block: the same readiness state,
-            // and the same remedy, as a send's (rule 82), never -32603.
-            E::NotSynced => WalletRpcError::WalletNotSynced,
+            // The wallet has not synced a block, or the node is ahead of
+            // its scans (its shard list is not read past the wallet's
+            // bound): the same readiness state, and the same remedy, as a
+            // send's (rule 82), never -32603.
+            E::NotSynced | E::BehindTheNode => WalletRpcError::WalletNotSynced,
             // W1-clean internal failures: state file / persona-id reads.
             E::State(d) => WalletRpcError::InternalError(format!(
                 "stake preflight failed ({d}); nothing durable was written"
@@ -5634,10 +5636,12 @@ mod tests {
     /// internal error, and the stake answers `-32603`.
     #[test]
     fn an_unsynced_stake_answers_the_send_paths_not_synced_code() {
-        let stake: WalletRpcError = StakeError::NotSynced.into();
         let send: WalletRpcError = SendError::NotSynced.into();
-        assert_eq!(stake.code(), WalletRpcErrorCode::WalletNotSynced);
-        assert_eq!(stake.code(), send.code());
+        for stake in [StakeError::NotSynced, StakeError::BehindTheNode] {
+            let stake: WalletRpcError = stake.into();
+            assert_eq!(stake.code(), WalletRpcErrorCode::WalletNotSynced);
+            assert_eq!(stake.code(), send.code());
+        }
     }
 
     /// A signer fault answers the same on every path that signs: an internal

@@ -11,8 +11,8 @@
 //! honest reply to its call asks the call under that bound
 //! ([`crate::Rpc::call_bounded`]); a transport that reads the reply stops
 //! once it passes the bound ([`crate::Rpc::post_bounded`]), and the call
-//! fails as a daemon breaking the protocol ([`ReplyBound::exceeded`]), the
-//! class of a malformed reply.
+//! fails as [`RpcError::ReplyPastBound`] ([`ReplyBound::exceeded`]), whose
+//! remedy is a malformed reply's.
 
 use crate::RpcError;
 
@@ -33,13 +33,10 @@ impl ReplyBound {
         self.0
     }
 
-    /// A reply past this bound, as the wallet's error: the daemon broke the
-    /// protocol, since no honest reply to the call is this long.
+    /// A reply past this bound, as the wallet's error: no honest reply to
+    /// the call is this long.
     #[must_use]
-    pub fn exceeded(self) -> RpcError {
-        RpcError::InvalidNode(format!(
-            "the daemon's reply is longer than the {} bytes any reply to this call can be",
-            self.0
-        ))
+    pub const fn exceeded(self) -> RpcError {
+        RpcError::ReplyPastBound(self)
     }
 }

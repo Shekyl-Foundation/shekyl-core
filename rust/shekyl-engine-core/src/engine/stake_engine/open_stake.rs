@@ -390,9 +390,9 @@ fn wait_for(error: &StakeError) -> GatherWait {
             | SendError::OutputNotYetSpendable { .. }
             | SendError::WalletTooYoungToSpend { .. },
         ) => return GatherWait::BalanceNotReady,
-        StakeError::NotSynced | StakeError::FundingBuild(SendError::NotSynced) => {
-            PlanWait::WalletBehind
-        }
+        StakeError::NotSynced
+        | StakeError::BehindTheNode
+        | StakeError::FundingBuild(SendError::NotSynced) => PlanWait::WalletBehind,
         StakeError::Daemon(_)
         | StakeError::FeeEstimate(_)
         | StakeError::FundingBuild(SendError::Fee(_) | SendError::Io(_)) => {

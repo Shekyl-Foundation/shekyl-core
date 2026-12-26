@@ -1111,7 +1111,7 @@ impl DaemonEngine for TestDaemon {
 
     /// A chain with no closed shard. What a stake chooses from a fuller one is
     /// `market_stake`'s own tests, over a table each writes.
-    async fn get_shard_coverage(&self) -> Result<ShardCoverage, RpcError> {
+    async fn get_shard_coverage(&self, _shards: u64) -> Result<ShardCoverage, RpcError> {
         Ok(ShardCoverage::default())
     }
 }
