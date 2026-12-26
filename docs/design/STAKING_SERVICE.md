@@ -854,8 +854,16 @@ its own status.
   whole-response bound has ended (`shekyl-p-serve`,
   `REQUESTER_PROGRESS.md` §3.6), are shown at the detailed level of the
   status read, under the status grant, and nowhere else. They are never
-  logged when they move (invariant 5). The endpoint counts them now; the
-  status read that shows them is built with the service.
+  logged when they move (invariant 5).
+
+  **RULED (Rick, 2026-12-25), later:** the two totals are added to the
+  detailed level of the status read before the throttled Windows fetch
+  (`REQUESTER_PROGRESS.md` §8 item 1), which records them. Until slice 8
+  the status read is the wallet RPC's `staking_info`: its detailed level
+  is the field `serving_cuts`, which `get_wallet_info`'s staking block
+  does not carry. The wallet RPC has one credential, and its holder holds
+  every level. Slice 8 moves the read to the channel, where the status
+  grant decides who sees them.
 - **STS-Q9 — RULED 2026-12-23 — the shard store, the gather and the
   plan.**
 
