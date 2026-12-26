@@ -6,6 +6,7 @@
 //! Goal 6, one named history at a time. This manual instrument fixes
 //! every annual purse before it starts the free-entry search.
 
+mod observations;
 mod selection;
 use crate::chain_cursor::Traffic;
 use crate::economy::TemplateRule;
@@ -81,6 +82,8 @@ pub(crate) struct Report {
     #[serde(skip_serializing_if = "PlacementScope::full")]
     placement_scope: PlacementScope,
     placement: Option<shekyl_staking_sim::placement::Placement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    market_observations: Vec<observations::Summary>,
     years: Vec<Year>,
 }
 
@@ -287,7 +290,11 @@ pub(crate) fn run(
     let pricing_time = pricing.elapsed();
     let placement = Instant::now();
     if report.market_unavailable.is_none() {
-        report.placement = scope.place(report.years.iter().filter_map(|y| y.market.as_ref()))?;
+        report.placement = scope.place(
+            report.years.iter().filter_map(|y| y.market.as_ref()),
+            params,
+            &mut report.market_observations,
+        )?;
     }
     report.placement_scope = scope;
     let timing = format!(
@@ -370,6 +377,7 @@ fn fold(params: &SimParams, scenario: &ScenarioConfig, targets: BudgetTargets) -
         market_unavailable: flat.then_some("flat ordinary fee supplies no Standard persona quote"),
         placement_scope: PlacementScope::default(),
         placement: None,
+        market_observations: Vec::new(),
         years,
     }
 }
