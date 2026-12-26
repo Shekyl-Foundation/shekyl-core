@@ -123,12 +123,13 @@ fi
 # Where a registered name is declared. Two forms bind a name to its literal:
 # `const NAME:`, and a row of a label table, `<kind> NAME = b"...";`, which a
 # macro turns into the const (the archival-p family in archival_p_label.rs:
-# `wide NAME = ...;`, `seed NAME = ...;`). The row form is anchored to the
-# start of a line and to one lowercase word before the name, so an assignment
-# or a `let` cannot stand in for it. The trailing `:` or `=` anchors the exact
-# name either way. POSIX classes only: rg and awk both read this.
+# `wide NAME = ...;`, `seed NAME = ...;`, `slh NAME = ...;`). The row form is
+# anchored to the start of a line and to one lowercase word before the name,
+# so an assignment or a `let` cannot stand in for it. The trailing `:` or `=`
+# anchors the exact name either way. POSIX classes only: rg and awk both read
+# this.
 decl_pattern() {
-  printf '(const[[:space:]]+%s[[:space:]]*:)|(^[[:space:]]*(wide|seed)[[:space:]]+%s[[:space:]]*=)' "$1" "$1"
+  printf '(const[[:space:]]+%s[[:space:]]*:)|(^[[:space:]]*(wide|seed|slh)[[:space:]]+%s[[:space:]]*=)' "$1" "$1"
 }
 
 # ── Tripwire 1: row-presence + const binding + frozen-doc cross-check ───────

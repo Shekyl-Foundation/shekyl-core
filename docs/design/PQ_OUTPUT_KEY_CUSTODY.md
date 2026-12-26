@@ -6,10 +6,12 @@ posed 2026-12-25 (§12) and **RULED by Rick the same day**: `OKC-Q3`
 and the anchor committing to two dedicated claim keys. `OKC-Q2`: yes,
 and built: a transaction draws a seed, and the encapsulation no longer
 takes the transaction key's scalar (§8.4), which closes `OKC-F5`.
-Of (a), two of the build's slices are in code: the claim keys and the
-anchor (`rust/shekyl-crypto-pq/src/claim_key.rs`, §12.2), and a multisig
+Of (a), three of the build's slices are in code: the claim keys and the
+anchor (`rust/shekyl-crypto-pq/src/claim_key.rs`, §12.2); a multisig
 member's claim seed, the group anchor and the member file and descriptor
-that carry them (§12.3, §12.8). No output's record reads an anchor yet.
+that carry them (§12.3, §12.8); and a persona slot's two pairs of claim
+keys, its persona destination's and its exit keys' (§12.4). No output's
+record reads an anchor yet.
 The build runs in the order 1, 5, 6, 2, 3, 4 (ruled 2026-12-26): the
 slices that create anchors and their formats come before the one that
 moves chain bytes, so genesis and the forged chains are made again once. Both land before genesis: neither reaches an
@@ -728,7 +730,7 @@ findings.
 What other work has already settled, and this round does not reopen:
 
 - **The staking service holds no claim key.** The handoff carries the
-  exit keys' anchor, never the keys
+  exit keys' anchor and the persona destination's (§12.4), never the keys
   ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, the `OKC-Q1` item).
 - **The release's registered hash covers the leaf point, not the
   record** (`REO-Q3`, ruled 2026-12-24;
@@ -807,9 +809,10 @@ Pinned here; registered with the code that uses them (rule 30).
   length varies by kind (a hybrid key; a multisig committed form,
   `3 + 32·n` bytes), and every field after it is fixed width, so the
   split is read from the end.
-- **The archival slot labels need a 72-byte class** beside the 32- and
-  64-byte ones (`rust/shekyl-crypto-pq/src/archival_p_label.rs:33-36`).
-  It is the message-signing key's one-expand layout, per slot.
+- **The archival slot labels have a 72-byte class** beside the 32- and
+  64-byte ones, `SLH_LABEL_BYTES`
+  (`rust/shekyl-crypto-pq/src/archival_p_label.rs`): the message-signing
+  key's one-expand layout, per slot.
 
 ### 12.3 `OKC-D3` — the multisig group anchor, and `OKC-Q3` (RULED 2026-12-25: the member generates its claim keys)
 
@@ -882,9 +885,11 @@ keys, derived from the master seed under the slot labels of §12.2:
   persona (an emission claim's outputs). The staking service builds
   those claims from the slot's bundle, without the master seed
   ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-F2, STS-F4), so it cannot
-  derive this anchor: the handoff carries it beside the exit keys'
-  anchor, both public. The anchor's work here is to hold the service,
-  which holds the persona's spend keys, off a claim.
+  derive this anchor: the staking service's handoff carries it beside the
+  exit keys' anchor, both public. The handoff is the service's to build
+  (its slice 7); the wallet derives and keeps both anchors per slot
+  (§12.8). The anchor's work here is to hold the service, which holds the
+  persona's spend keys, off a claim.
 - **The exit keys' anchor**, for the release's outputs. The service
   builds the release and holds the exit keys' public keys and this
   anchor, never the claim keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
@@ -899,9 +904,22 @@ prevent. Per slot, as every other persona key is, so a slot's anchors
 link to nothing but that slot.
 
 Both pairs are two keys, ML-DSA-65 and SLH-DSA, as `OKC-Q1` rules for
-every anchor. That gives a persona its first SLH-DSA key; the comment at
-`rust/shekyl-crypto-pq/src/message_signing.rs:293` ("a persona has none")
-speaks of message signing and is corrected with the build.
+every anchor, from the account's two key generations over seeds expanded
+under the slot's labels: `derive_persona_claim_public_keys` and
+`derive_exit_claim_public_keys`
+(`rust/shekyl-crypto-pq/src/archival_p_slot.rs`), outside the bundle the
+service holds (`ArchivalPKeys`). Their vectors are
+`docs/test_vectors/SLOT_CLAIM_ANCHOR_V1.json`, held independently by
+`scripts/kat/claim_anchor_oracle.py`.
+
+**Until a release pays the exit keys, its outputs bind the persona
+destination's anchor** (ruled 2026-12-26). A release pays the persona's
+own base today: it is assembled as every bond post is, and every
+bond-post output goes to `P` (`construct_vouts_to_base`,
+`rust/shekyl-engine-core/src/engine/stake_engine/helpers.rs`). Slice 2
+binds the anchor of what the output pays. Whichever of the registered
+exit outputs build and slice 2 lands second binds the exit anchor
+([`REGISTERED_EXIT_OUTPUTS.md`](REGISTERED_EXIT_OUTPUTS.md) §3).
 
 ### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
 
@@ -1158,10 +1176,20 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
   ([`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md), Pass 2
   addendum), and an ML-DSA-65 one of a few milliseconds, on a path the
   Argon2 KDF already dominates.
-- **A slot's anchors are computed once,** when the slot is first bound
-  or rebuilt by the restore's bond watch, and kept as public data with
-  the slot's other persisted state. Re-deriving them at every open would
-  cost 830 ms per watched slot on the floor device (rule 176).
+- **A slot's anchors are computed at open and cached** (ruled
+  2026-12-26). At open the wallet derives both anchors of every slot it
+  watches that the cache lacks: the bonded slots and the lookahead, the
+  cursor's slot and the two after it (`ARCHIVAL_PERSONA_LOOKAHEAD`, the
+  slots the open already derives a bundle for). It keeps them in the
+  staking block as a cache, rule 48's cache kind: recomputed when empty,
+  never the only copy, since each anchor is a function of the seed. A
+  slot costs two SLH-DSA-192s key generations, about 830 ms on the floor
+  device (rule 176). A first open with an empty cache therefore costs
+  about 2.5 s for the three lookahead slots and 830 ms more for each
+  bonded slot; later opens cost nothing until the cursor moves, and then
+  one slot. The first-open cost is accepted (Rick, 2026-12-26). The
+  derivations are slice 6a's; the open-time pass and the cache are slice
+  6b's.
 - **The claim keys sign nothing in v3.** When V4 designs the claim, the
   wallet derives a claim key from the seed for that signature and drops
   it, as message signing does today
@@ -1189,7 +1217,7 @@ the amount.
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
-| Persona keys and the handoff | Two anchors per slot, both in the handoff (§12.4) |
+| Persona keys | Two anchors per slot, derived at open and cached by the wallet; the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
 | Genesis and every forged chain | Move again, with the recipients file's anchors (§5.4) |
 
@@ -1199,5 +1227,6 @@ the amount.
 | --- | --- | --- |
 | `docs/FOLLOWUPS.md`, V4 | A claim reveals the shared secret and `x`, and the verifier computes the key image (§12.7); the switch moves outputs whose record is wrong before it takes effect (§12.5) | Yes |
 | [`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.4, §6.6 | The member's claim seed, its anchor sent to the dealer, and the group anchor (`OKC-Q3` ruled 2026-12-25) | Done with the build's slice 5, which added the member file's fields |
-| [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | With the build, when the claim keys exist |
-| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The handoff carries the persona destination's anchor beside the exit keys' (§12.4) | With the build, which adds the handoff's field |
+| [`WALLET_MESSAGE_SIGNING.md`](WALLET_MESSAGE_SIGNING.md) | "The wallet holds no wallet-level ML-DSA identity" | Done with slice 6a: the claim keys are not an identity and sign nothing in v3 |
+| [`REGISTERED_EXIT_OUTPUTS.md`](REGISTERED_EXIT_OUTPUTS.md) §3, §6; [`FOLLOWUPS.md`](../FOLLOWUPS.md) | Once a release pays the exit keys, its records bind the exit keys' anchor; until then they bind the persona destination's (§12.4) | Yes, with slice 6a |
+| [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7 | The handoff carries the persona destination's anchor beside the exit keys' (§12.4) | No: the staking service's slice 7 builds the handoff and its fields; this build adds none (ruled 2026-12-26) |

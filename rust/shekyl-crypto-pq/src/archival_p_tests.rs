@@ -274,3 +274,69 @@ fn info_string_layout_is_frozen() {
     expected.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]);
     assert_eq!(info, expected);
 }
+
+/// A slot's claim keys are FIPS 204's key generation from the slot label's
+/// `ξ` and the SLH-DSA split of the slot label's 72 bytes, the account's
+/// claim-key derivation with the slot's labels (`PQ_OUTPUT_KEY_CUSTODY.md`
+/// §12.4). Not the ChaCha-stream keygen the persona's other ML-DSA keys use.
+#[test]
+fn slot_claim_keys_are_the_claim_keygen_over_the_slot_labels() {
+    use fips204::traits::{KeyGen as _, SerDes as _};
+    use fips205::traits::SerDes as _;
+
+    let master = [0x5c; MASTER_SEED_BYTES];
+    let (net, slot) = (Network::Testnet, 9);
+    let cases = [
+        (
+            derive_persona_claim_public_keys(&master, net, slot),
+            ARCHIVAL_P_CLAIM_ML_DSA_INFO,
+            ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
+        ),
+        (
+            derive_exit_claim_public_keys(&master, net, slot),
+            ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
+            ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO,
+        ),
+    ];
+    for (keys, ml_dsa, slh_dsa) in cases {
+        let xi = p_expand(&master, net, ml_dsa, slot);
+        let (pk, sk) = fips204::ml_dsa_65::KG::keygen_from_seed(&xi);
+        drop(sk);
+        assert_eq!(keys.ml_dsa_65(), &pk.into_bytes(), "{ml_dsa:?}");
+
+        let seed = p_expand(&master, net, slh_dsa, slot);
+        let (pk, sk) = crate::message_signing::slh_identity_from_okm(&seed);
+        drop(sk);
+        assert_eq!(keys.slh_dsa(), &pk.into_bytes(), "{slh_dsa:?}");
+        // PK.seed is the expand's last third.
+        let n = crate::message_signing::SLH_192S_N;
+        assert_eq!(keys.slh_dsa()[..n], seed[2 * n..], "{slh_dsa:?}");
+    }
+}
+
+/// A slot's two anchors are not each other's, not the account's, and not
+/// another slot's or another network's: a claim reveals its keys, and a
+/// shared pair would link what §12.4 keeps apart.
+#[test]
+fn slot_claim_anchors_are_distinct_by_role_slot_and_network() {
+    let master = [0x5c; MASTER_SEED_BYTES];
+    let anchors = [
+        derive_persona_claim_public_keys(&master, Network::Mainnet, 0).anchor(),
+        derive_exit_claim_public_keys(&master, Network::Mainnet, 0).anchor(),
+        crate::claim_key::account_claim_public_keys(&master, Network::Mainnet)
+            .expect("the account's claim keys derive")
+            .anchor(),
+        derive_persona_claim_public_keys(&master, Network::Mainnet, 1).anchor(),
+        derive_exit_claim_public_keys(&master, Network::Stagenet, 0).anchor(),
+    ];
+    for (i, a) in anchors.iter().enumerate() {
+        for b in &anchors[i + 1..] {
+            assert_ne!(a, b, "anchor {i} repeats");
+        }
+    }
+    // Deterministic: the wallet rederives a slot's anchors at open.
+    assert_eq!(
+        anchors[0],
+        derive_persona_claim_public_keys(&master, Network::Mainnet, 0).anchor()
+    );
+}

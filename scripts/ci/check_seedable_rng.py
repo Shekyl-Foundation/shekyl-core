@@ -167,10 +167,11 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "G1", 1, "the persona's onion seed, derived from the master seed"),
     ("shekyl-crypto-pq/src/claim_key.rs", "ml_dsa_claim_public"): (
         "G1", 1, "ML-DSA-65 keygen from xi (FIPS 204 Algorithm 6, deterministic by design), "
-        "xi the HKDF-SHA512 expand under shekyl/claim-key-ml-dsa-65-v1 that "
-        "claim_public_keys_from_ikm passes from its input keying material (the account master "
-        "seed, or a multisig member's 32-byte claim seed; PQ_OUTPUT_KEY_CUSTODY.md sections "
-        "12.2 and 12.8); only the public key leaves"),
+        "xi an HKDF-SHA512 expand the one claim-key sequence takes: under "
+        "shekyl/claim-key-ml-dsa-65-v1 from the account master seed or a multisig member's "
+        "32-byte claim seed (claim_public_keys_from_ikm), or under a persona slot's claim "
+        "label from the master seed (claim_public_keys_from_expands; PQ_OUTPUT_KEY_CUSTODY.md "
+        "sections 12.2, 12.4 and 12.8); only the public key leaves"),
     ("shekyl-crypto-pq/src/derivation.rs", "derive_pqc_public_key"): (
         "G1", 1, "the output's ML-DSA seed, derived from its combined shared secret"),
     ("shekyl-crypto-pq/src/derivation.rs", "hybrid_keypair_from_seed"): (
@@ -186,8 +187,9 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "G1", 1, "SLH-DSA-SHA2-192s keygen (FIPS 205 Algorithm 18, deterministic by design) "
         "from SK.seed, SK.prf and PK.seed split out of an HKDF-SHA512 over the wallet's master "
         "seed (or, for a claim key, a multisig member's claim seed), by its two callers: "
-        "derive_message_signing_identity and claim_key.rs's slh_claim_public, each under its "
-        "own label"),
+        "derive_message_signing_identity and claim_key.rs's slh_claim_public, the one SLH-DSA "
+        "key generation of every claim key (an account's, a member's, a persona slot's two "
+        "pairs), each under its own label"),
     ("shekyl-crypto-pq/src/multisig_intent.rs", "rng"): (
         "G1", 1, "a multisig input's rerandomization seed (RerandomizationSeed): the blinds "
         "r_o, r_i, r_r_i that shekyl-fcmp's SalSigningParams::new draws from this stream, "

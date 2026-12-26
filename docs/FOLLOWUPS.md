@@ -515,6 +515,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `STS-Q` — [`STAKING_SERVICE.md`](design/STAKING_SERVICE.md) §8, slice 7
   - Target: pre-genesis
 
+- **A release output's record binds the exit keys' anchor once the release pays the exit keys.** A release pays the persona's own base today (`construct_vouts_to_base`), so OKC-Q1 slice 2 binds the persona destination's anchor in its records (ruled 2026-12-26). Whichever of the registered exit outputs build (REO-D4) and OKC-Q1 slice 2 lands second makes each release output's record bind the exit keys' anchor (`derive_exit_claim_public_keys`, `PQ_OUTPUT_KEY_CUSTODY.md` §12.4). Falsify by a release on `dev` whose outputs pay the exit keys and whose records bind their anchor.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) §3
+  - Target: pre-genesis
+
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
   - Target: pre-genesis
 
