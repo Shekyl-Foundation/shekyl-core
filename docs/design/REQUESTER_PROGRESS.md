@@ -557,21 +557,41 @@ All five ruled by Rick on 2026-12-25, in session.
 Each item is run and recorded before the first production commit
 (rule 126). Whether the round makes alpha.14 is gated on it (`RQP-Q3`).
 
-1. **A slow fetch from a Windows holder.** A fetch throttled to about
-   5,000 bytes a second, through real Tor, against a Windows holder: is
-   it cut, and when. This replaces the alpha.13 record, which has
-   nothing to give (Rick, 2026-12-25): no host logged a fetch or a
-   challenge, and the Windows host's persona's stake expired on
-   2026-12-22. The cut stands on the 213.8 s measured over Windows TCP
-   loopback (`SERVE_TARGET_SOCKET.md` §2) until this item runs. So that
-   a later testnet does have a record, the endpoint gains an aggregate
-   count of the connections its stall rule ends, and one of those its
+1. **A slow fetch from a Windows holder.** Fetches throttled to known
+   paces, through real Tor, against a Windows holder: is each cut, and
+   when. It is two runs (Rick, 2026-12-26). **The gate for `RQP-Q3` is
+   the first.**
+   - **The pre-flight's record (BA-T60), now.** On the estate's Windows
+     host, beside its node, which keeps running and is not touched: the
+     holder is `shekyl-p-host` and `shekyl-p-serve` launching the pinned
+     Tor; the requester is the real fetch client, throttled, from a
+     build VM through real Tor. Paces of 5,000, 10,000, 20,000 and
+     70,000 bytes a second and an unthrottled control, at least ten
+     fetches each. For each pace, both totals before and after, and what
+     the requester saw: whole or cut, at what byte and time. The onion
+     is removed at the end. The two programs are
+     `shekyl-p-loopback`'s ignored tests `serve_pace_holder` and
+     `serve_pace_requester`.
+   - **The staked persona, on alpha.14's testnet.** A staked Windows
+     persona, both totals read through `staking_info`'s `serving_cuts`
+     (§3.6). It follows the gate and does not hold it. Alpha.13's
+     testnet cannot carry it: the code that has the totals is on another
+     genesis since 2026-12-23, so its wallet does not find an alpha.13
+     node at all, and consensus has moved since the tag (the
+     complete-tree bond, `ABS-D1`; the post shapes, `SL-D13`), so its
+     stake would be refused there.
+
+   The item replaces the alpha.13 record, which has nothing to give
+   (Rick, 2026-12-25): no host logged a fetch or a challenge, and the
+   Windows host's persona's stake expired on 2026-12-22. The cut stands
+   on the 213.8 s measured over Windows TCP loopback
+   (`SERVE_TARGET_SOCKET.md` §2) until the first run is in. The endpoint
+   counts the connections its stall rule ends, and those its
    whole-response bound ends, with no per-request structure (invariant
-   5, §3.6); they are built ahead of this round, and read where §3.6
-   says. The run records both totals before and after the fetch, beside
-   what the requester saw (Rick, 2026-12-25). They are one host's: a
-   serving restart between the two reads starts them again at zero, so
-   the run checks that the host did not restart.
+   5, §3.6), and each run records both totals before and after each
+   pace, beside what the requester saw (Rick, 2026-12-25). They are one
+   host's: a serving restart between two reads starts them again at
+   zero, so each run checks that the host did not restart.
 2. **The acknowledgement's journey.** Through a real Tor onion circuit,
    on Linux, macOS and Windows: the time from a client's one-byte write
    to the holder's read of it, while the circuit carries a response the

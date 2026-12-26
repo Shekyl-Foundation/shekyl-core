@@ -34,5 +34,32 @@ shekyl-types = { path = "../shekyl-types" }
 shekyl-wire = { path = "../shekyl-wire" }
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt"] }
 
+[dev-dependencies]
+# The two serve-pace probes (`tests/serve_pace_*.rs`, `REQUESTER_PROGRESS.md`
+# §8 item 1). Hand-run measurements, ignored by default. The holder is the
+# production serving host, `PersonaServingHost`, launching the pinned Tor;
+# `test-signer` arms its ephemeral receipt key and the in-process
+# predecessor a test may mint. Dev edges only: nothing shipped builds this
+# crate.
+shekyl-p-host = { path = "../shekyl-p-host", features = ["test-signer"] }
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
+# The holder pins its one shard in a real leaf store, as the host requires.
+shekyl-curve-tree = { path = "../shekyl-curve-tree" }
+# The holder's held body lives in a real body store.
+shekyl-p-store = { path = "../shekyl-p-store" }
+# The holder's onion identity, minted for the run.
+shekyl-onion-key = { path = "../shekyl-onion-key" }
+# The requester names the holder by its onion's key.
+shekyl-onion-v3 = { path = "../shekyl-onion-v3" }
+# The holder's Tor owns its waits on one engine, as the wallet's does.
+shekyl-timing-engine = { path = "../shekyl-timing-engine" }
+tokio = { version = "1", default-features = false, features = [
+    "macros",
+    "rt-multi-thread",
+    "net",
+    "io-util",
+    "time",
+] }
+
 [lints]
 workspace = true
