@@ -18,7 +18,7 @@ use super::*;
 async fn the_funding_step_logs_its_time_and_inputs() {
     // This test's runtime has one thread, so the funding task logs on the
     // thread that captures.
-    let log = crate::engine::test_log::capture(tracing::Level::INFO);
+    let log = shekyl_test_log::capture(tracing::Level::INFO);
 
     let wallet = Wallet::new();
     let stake = spawn_over(&[0, 1], &[], None);
