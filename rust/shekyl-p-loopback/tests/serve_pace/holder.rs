@@ -14,7 +14,7 @@
 //! ```text
 //! SERVE_PACE_TOR=<the pinned tor binary> SERVE_PACE_DIR=<an empty directory> \
 //!   cargo test --release --locked -p shekyl-p-loopback \
-//!   --test serve_pace_holder -- --ignored --nocapture
+//!   --test serve_pace serve_pace_holder -- --ignored --nocapture
 //! ```
 //!
 //! `SERVE_PACE_DIR` must be a directory no other account can write (on
@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::{
     leaves_per_segment, BlockHeight, Gindex, LeafEntry, LeafStore, OutputIdentity, TargetKind,
 };
@@ -54,7 +55,6 @@ use shekyl_p_host::{
     PriorityFailures, ReportedSet, ServeCounters, ServeSetPinner, StoreFacts, StoreIdentity,
     TorPosture,
 };
-use shekyl_p_loopback::{full_shard_body, FULL_SHARD_ID};
 use shekyl_p_serve::{HeldShardSource, TestReceiptKeySigner};
 use shekyl_p_store::{BodyStore, StoreKey};
 use shekyl_timing_engine::{EngineService, MonotonicClock};

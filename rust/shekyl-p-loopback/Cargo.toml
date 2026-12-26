@@ -35,7 +35,7 @@ shekyl-wire = { path = "../shekyl-wire" }
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt"] }
 
 [dev-dependencies]
-# The two serve-pace probes (`tests/serve_pace_*.rs`, `REQUESTER_PROGRESS.md`
+# The serve-pace probe (`tests/serve_pace/`, `REQUESTER_PROGRESS.md`
 # §8 item 1). Hand-run measurements, ignored by default. The holder is the
 # production serving host, `PersonaServingHost`, launching the pinned Tor;
 # `test-signer` arms its ephemeral receipt key and the in-process
