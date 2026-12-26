@@ -2144,6 +2144,123 @@ mod drain_assembly_shape {
         assert!(handle.actor.is_alive(), "an ended round stops nothing");
     }
 
+    /// Test-only: keep the stake engine in its handler until the sender side
+    /// is sent or dropped, so a test orders what queues behind it.
+    struct HoldOwner(tokio::sync::oneshot::Receiver<()>);
+
+    impl kameo::message::Message<HoldOwner> for StakeEngine {
+        type Reply = ();
+
+        async fn handle(
+            &mut self,
+            msg: HoldOwner,
+            _ctx: &mut kameo::message::Context<Self, Self::Reply>,
+        ) -> Self::Reply {
+            let _released = msg.0.await;
+        }
+    }
+
+    /// The stake engine's free mailbox places. Read when it is empty, this
+    /// is the mailbox's size.
+    fn free_places(handle: &StakeEngineHandle) -> usize {
+        handle
+            .actor
+            .mailbox_sender()
+            .capacity()
+            .expect("the stake engine's mailbox is bounded")
+    }
+
+    /// Wait (a minute at most) until `queued` messages wait in the stake
+    /// engine's mailbox of `size` places.
+    async fn until_queued(handle: &StakeEngineHandle, size: usize, queued: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            while free_places(handle) != size - queued {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the messages queue");
+    }
+
+    /// A proof that came back and queued behind the wipe of its slot finds
+    /// no round: the wipe ended it and answered the drain, and the late
+    /// `Proved` is dropped, finishing nothing. The mailbox's order is the
+    /// whole guard: nothing is compared when the proof arrives.
+    /// Red edit: make a `Proved` whose ticket is gone panic, and the stake
+    /// engine stops.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_proof_queued_behind_the_wipe_of_its_slot_finishes_nothing() {
+        use crate::engine::stake_engine::proving::ProofRoundsInFlight;
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let proving = prover.hold_for_test().await;
+        let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
+        let mut drain = Box::pin(handle.assemble_drain(drain_of(0)));
+        assert!(
+            still_pending(drain.as_mut()).await,
+            "the drain waits for its proofs"
+        );
+
+        // The drain's round is in flight, and the answer to this ask leaves
+        // the mailbox empty.
+        assert_eq!(
+            handle.actor.ask(ProofRoundsInFlight).await.expect("alive"),
+            1
+        );
+        let size = free_places(&handle);
+        // The owner is held; the wipe queues, then the proof behind it.
+        let (owner, held) = tokio::sync::oneshot::channel();
+        handle.actor.tell(HoldOwner(held)).await.expect("alive");
+        until_queued(&handle, size, 0).await;
+        let retiring = tokio::spawn({
+            let handle = handle.clone();
+            async move {
+                let witness = RetirementWitness::from_confirmed_release(
+                    canonical_id(0),
+                    SettlementEpoch::from_raw(0),
+                    SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
+                )
+                .expect("eligible");
+                handle
+                    .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
+                    .await
+            }
+        });
+        until_queued(&handle, size, 1).await;
+        proving.send(()).expect("the prover waits on its hold");
+        until_queued(&handle, size, 2).await;
+        owner.send(()).expect("the owner waits on its hold");
+
+        assert_eq!(
+            retiring.await.expect("joined").expect("retire"),
+            RetireOutcome::Retired {
+                slot: PSlot::from_raw(0)
+            }
+        );
+        let refused = tokio::time::timeout(RECEIPT_DEADLINE, drain)
+            .await
+            .expect("the drain is answered");
+        assert!(
+            matches!(
+                refused.as_ref().err(),
+                Some(StakeEngineError::RoundEnded {
+                    why: RoundEnd::Retired,
+                    ..
+                })
+            ),
+            "{:?}",
+            refused.as_ref().err()
+        );
+        assert_eq!(
+            handle.actor.ask(ProofRoundsInFlight).await.expect("alive"),
+            0,
+            "the late proof finished nothing"
+        );
+        assert!(handle.actor.is_alive(), "a late proof stops nothing");
+        prover.shutdown().await;
+    }
+
     /// An unheld slot is refused by the operation's own handler, as the
     /// message arrives: nothing is proved for it. Red edit: borrow the keys
     /// with `self.held[&slot]` in `start_drain`, and the stake engine

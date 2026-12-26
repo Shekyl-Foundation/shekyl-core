@@ -167,6 +167,8 @@ pub(crate) use actor::StakeEngine;
 )]
 pub(crate) use helpers::derive_p_source_secrets_bundle;
 pub(crate) use release::{AssembleRelease, AssembledReleasePost, ReleaseRecordState};
+#[cfg(test)]
+pub(crate) use types::RoundEnd;
 pub(crate) use types::{
     FundedSlots, PSlot, ReleaseNotReady, RetireOutcome, RetirementWitness, StakeEngineError,
     ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,

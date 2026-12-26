@@ -406,7 +406,7 @@ where
 
         // The stake engine refuses a slot it does not hold, or one with no
         // saved bond record, when the assembly arrives.
-        let assembled = Self::assemble_signed_bond(
+        let assembled = match Self::assemble_signed_bond(
             &curve_tree,
             &stake,
             p_slot,
@@ -416,7 +416,16 @@ where
             post,
         )
         .await
-        .map_err(DueBlock::from_engine)?;
+        {
+            Ok(assembled) => assembled,
+            // The slot changed while its post was proved (retired, ended,
+            // no longer the one serving, or the engine stopping): this
+            // attempt read a state that is gone, and the next tick reads
+            // again. Not an assembly failure, so it does not count toward
+            // the plan's maximum.
+            Err(StakeEngineError::RoundEnded { .. }) => return Ok(PlanAttempt::Raced),
+            Err(e) => return Err(DueBlock::from_engine(e)),
+        };
 
         // Proving takes time too: a tip that moved since the tick would send
         // these bytes at an age above 6, so they are dropped and the next

@@ -148,6 +148,26 @@ async fn a_pause_ends_the_funding_being_built() {
     assert_eq!(wallet.steps(), ["gather", "build", "build dropped"]);
     assert!(release.send(()).is_err(), "the build is gone");
     assert!(stake.stake_progress().is_some(), "the stake stays open");
+    assert!(
+        wallet.read(|b| b.unfunded().is_some() && b.plans().is_empty()),
+        "the stake is still saved unfunded"
+    );
+    // The wallet stays open: the stake is gathered and funded again.
+    stake
+        .resume_stake(wallet.services())
+        .await
+        .expect("resumed");
+    tokio::time::timeout(std::time::Duration::from_secs(600), async {
+        while !wallet.steps().contains(&"send") {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the resumed stake is funded");
+    assert_eq!(
+        wallet.steps(),
+        [&["gather", "build", "build dropped"], &FUNDED[..]].concat()
+    );
     stake.shutdown().await;
 }
 
@@ -168,6 +188,16 @@ async fn a_pause_ends_the_funding_being_sent() {
     assert!(steps.contains(&"send dropped"), "{steps:?}");
     assert!(steps.contains(&"discard"), "{steps:?}");
     assert!(release.send(()).is_err(), "the send is gone");
+    // The stake is funded: its plan is saved, and nothing is open to gather.
+    // Red edit: answer the pause `Again` for a funding being sent, and the
+    // stake reads open with nothing left to fund.
+    assert!(wallet.read(|b| b.unfunded().is_none() && b.plans().len() == 1));
+    assert_eq!(stake.stake_progress(), None);
+    stake
+        .resume_stake(wallet.services())
+        .await
+        .expect("nothing to resume");
+    assert_eq!(stake.stake_progress(), None);
     stake.shutdown().await;
 }
 

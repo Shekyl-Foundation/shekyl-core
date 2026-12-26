@@ -492,13 +492,14 @@ funding itself, `stake_engine/stake_funding.rs`).
   hands `StakeGathered` back; that handler prices the stake and starts its
   funding in a task of its own, which builds it, has the owner record it
   (`FundingBuilt`) and sends it. The gather's answer waits for the
-  funding. `CancelStake` and `ConfirmStake` are messages to the same owner:
-  one that lands while the funding is built leaves it unrecorded, because
-  the owner reads the saved stake again before it records and releases a
-  funding built for a stake that changed. `WithdrawPlan`, `StopPersona`
-  and the close's `PauseGather` wait until the funding is done, so none
-  meets a funding half made. Nothing in the gather or the funding takes
-  the engine's lock.
+  funding. `CancelStake`, `ConfirmStake`, `WithdrawPlan`, `StopPersona`
+  and the close's `PauseGather` are messages to the same owner, and each
+  ends a funding of what it changes in its own handler: the task is
+  aborted and the gather answered at once (Rick, 2026-12-25). Nothing is
+  read again when the build comes back, and a funding no longer there is
+  dropped. A build ended half way holds no inputs, one built and not sent
+  releases them, and one ended in its submit is the send journal's.
+  Nothing in the gather or the funding takes the engine's lock.
 - **The inbox** (`OW-R4`) is the stake engine's one mailbox: 64 messages,
   and a sender waits for a place when it is full. Nothing a handler waits
   on waits on the stake engine.
@@ -510,9 +511,7 @@ funding itself, `stake_engine/stake_funding.rs`).
   reorganizes under the submit. A fetch gives up after 30 s without
   progress, so the step runs in the funding's task and never in a handler:
   a serving persona's receipt signatures are answered while it proves
-  (`OWNERSHIP_ROUND.md` `OW-R5`, package 3; Rick, 2026-12-23). The task is
-  never aborted while the wallet is open, because a build dropped half way
-  holds its inputs for a day.
+  (`OWNERSHIP_ROUND.md` `OW-R5`, package 3; Rick, 2026-12-23).
 - **An approval is the session's and is not saved.** It covers the amount
   the owner saw. A stake that has come to need more, because fees rose, is
   not funded: it reads `ready` until its owner agrees to the new

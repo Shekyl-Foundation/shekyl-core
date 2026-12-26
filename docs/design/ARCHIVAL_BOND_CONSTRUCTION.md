@@ -809,8 +809,8 @@ nothing. The only mid-session wipe is the retire wipe, which takes a bonded
 persona whose bond is terminal, and ends that persona's proof rounds in the
 same step (typed contract #2). The bonded union, the lookahead and
 persist-before-use are unchanged; a stake takes the cursor slot from the held
-lookahead (`LookaheadExhausted` is still a reopen). The text above is kept as
-the 2c-2a design.
+lookahead (`LookaheadExhausted` is still a reopen). Where the text above
+describes a rotation, it is the 2c-2a design, which is not built.
 
 **Store decision — a new sealed `StakingBlock` in `WalletLedger` (Option C).**
 Staker metadata persists as a new `StakingBlock` inside `WalletLedger`

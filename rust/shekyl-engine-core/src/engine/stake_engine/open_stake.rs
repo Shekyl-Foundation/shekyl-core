@@ -16,11 +16,10 @@
 //! funding.
 //! [`CancelStake`], [`ConfirmStake`] and the withdrawal of a funded plan
 //! ([`WithdrawPlan`]) are messages to the same owner. A cancel or a new
-//! agreement that lands while the funding is built leaves it unrecorded: the
-//! owner reads the saved stake again before it records the funding, and
-//! releases a funding built for a stake that changed. Once it is recorded the
-//! stake is no longer unfunded, and a cancel is refused. No step takes the
-//! engine's lock.
+//! agreement that lands while the funding is built ends it in its own
+//! handler, and the funding is released: nothing is read again when the
+//! build comes back. Once it is recorded the stake is no longer unfunded,
+//! and a cancel is refused. No step takes the engine's lock.
 //!
 //! **What is saved and what is not.** The pending block holds the stake
 //! ([`UnfundedStake`]): persona, shards, approved amount. Whether *this
@@ -46,12 +45,14 @@
 //! times. That is longer than a requester waits for a shard, so no handler
 //! here builds or sends a funding: the receipt signatures of a serving
 //! persona are answered while it proves (`OWNERSHIP_ROUND.md` `OW-R5`,
-//! package 3). The funding task is never aborted while the wallet is open:
-//! a build dropped half way would hold its inputs for a day
-//! ([`DEFAULT_RESERVATION_TTL`](crate::engine::pending::DEFAULT_RESERVATION_TTL)).
-//! [`PauseGather`], [`WithdrawPlan`] and [`StopPersona`] wait until it is
-//! done, so a close meets no funding half made and neither a withdrawal nor
-//! a stop lands between its record and its send; the actor's stop aborts it.
+//! package 3). The handler of a message that changes what a funding funds
+//! ends it at once ([`StakeEngine::end_funding`]):
+//! [`CancelStake`], [`ConfirmStake`], [`PauseGather`], [`WithdrawPlan`],
+//! [`StopPersona`], the stake replaced, and the actor's stop. A build ended
+//! half way holds no inputs (the reservation is the build's last step), one
+//! built and not sent releases them, and one ended in its submit is the send
+//! journal's, so a close meets no funding half made and neither a withdrawal
+//! nor a stop lands between its record and its send.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -568,6 +569,10 @@ impl Message<PauseGather> for StakeEngine {
         _msg: PauseGather,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // One being sent is of a stake already funded: its gather is done.
+        // One being built leaves the stake unfunded, to be gathered again.
+        self.end_funding(|funding| funding.recorded, GatherNext::Done)
+            .await;
         self.end_funding(|_| true, GatherNext::Again).await;
         self.stop_gather().await;
     }

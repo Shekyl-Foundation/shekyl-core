@@ -119,7 +119,10 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
             | StakeEngineError::Assembly(
                 BondAssemblyError::ReferenceResyncing { .. }
                 | BondAssemblyError::OutputNotYetRegistered { .. },
-            ),
+            )
+            // The persona changed while its exit was proved (the stake
+            // engine ended the round): the next advance reads it again.
+            | StakeEngineError::RoundEnded { .. },
         )
         | ReleaseRequestError::Pair(
             PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
@@ -147,8 +150,12 @@ fn drain_next_look(err: &DrainRequestError) -> NextLook {
         DrainRequestError::DrainPending
         | DrainRequestError::InputRaced
         | DrainRequestError::DaemonUnreachable { .. }
+        // The persona changed while its drain was proved (the stake engine
+        // ended the round): the next advance reads it again.
+        | DrainRequestError::Stake(StakeEngineError::RoundEnded { .. })
         | DrainRequestError::Drain(
             O::ReferenceUnanchorable { .. }
+            | O::Stake(StakeEngineError::RoundEnded { .. })
             | O::Pair(PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. }),
         ) => NextLook::NextAdvance,
         DrainRequestError::Submit(sent) if not_taken(sent) => NextLook::NextAdvance,
