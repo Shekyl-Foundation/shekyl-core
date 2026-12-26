@@ -233,7 +233,11 @@ assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
 assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
 assessment	E/goal6.rs::Probe<'p>::trace	+:1
 assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+work	E/goal6/observations.rs::Historical::read	by_archivers.every_epoch:1
 selection	E/goal6/observations.rs::Summary::read	+=:1 pairs:0 +=:1
+work	E/goal6/observations/stranding.rs::Market	3
+work	E/goal6/observations/stranding.rs::Market::read	read.allocated:0u128 read.minted:0u128 read.refused:0 read.paid:0 read.==:0 read.==:0 zero_credit_personas:0 every_epoch:1 one_transaction_per_window:1
+work	E/goal6/observations/stranding.rs::measure	assert!:0 minted:0 unclaimed:0 non_claiming:0 personas:0 paid.>:0 ==:0 fraction.!=:0 non_claiming_fraction.!=:0
 assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
@@ -528,8 +532,10 @@ diagnostics	E/step_response.rs::stepped	boom_bust.sim_years:3 stuffing.sim_years
 diagnostics	E/step_response.rs::write_step_response	jobs:0 before.-:1 after.-:1 writeln!:0 writeln!:0 writeln!:100.0 writeln!:1 writeln!:100.0 writeln!:1 t:0 format!:100.0 5 ==:0 burn_before_pct:100.0 burn_after_pct:100.0
 profiles	E/stranding.rs::ARCHIVER_CLASSES	700 16 250 256 50
 work	E/stranding.rs::Scoring::work_milli	per_shard:0
+work	E/stranding.rs::StrandingOutcome	3
 work	E/stranding.rs::mean_replication	==:0 1 held./:1000 1
-work	E/stranding.rs::measure	claim_cost_atomic:1 sigma_milli:0 count./:1000 minted:0 non_claiming:0u64 zero_work:0u64 ==:0 stranded_fraction.==:0 stranded_fraction:0.0 non_claiming_fraction.==:0 non_claiming_fraction:0.0 zero_work_fraction.==:0 zero_work_fraction:0.0
+work	E/stranding.rs::measure	claim_cost_atomic:1 sigma_milli:0 count./:1000 minted:0 non_claiming:0u64 zero_work:0u64 allocated:0u128 ==:0 stranded_fraction.==:0 stranded_fraction:0.0 non_claiming_fraction.==:0 non_claiming_fraction:0.0 zero_work_fraction.==:0 zero_work_fraction:0.0
+work	E/stranding.rs::reward_percentiles_skl	3 ==:0 cumulative:0 ranks:0. ranks:3 pending:1u128 pending:5 pending:9 *:10
 diagnostics	E/swing.rs::A6_SLEW_GATE_PTS_PER_EPOCH	1.0
 diagnostics	E/swing.rs::a6_report	writeln!:100.0 writeln!:100.0 worst_epoch_pts:0.0_f64 worst_reorg_pts:0.0_f64 worst_pen_pts:0.0_f64 pts.*:100.0 worst_reorg_pts.*:100.0 worst_pen_pts.*:100.0 writeln!:100.0 writeln!:100.0 writeln!:1 writeln!:1 writeln!:0 writeln!:0
 diagnostics	E/swing.rs::max_archival_bytes_per_block	depth:1
@@ -713,6 +719,7 @@ pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 
 entry	S/coupled/fees/free_entry/annual.rs::experiment	arm.offline_pct:0 life:1 reservation:0.
 entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2
 work	S/coupled/fees/free_entry/annual.rs::response	assert!:0 retained.+:1 retained.+:2
+claims	S/coupled/fees/free_entry/annual/claim_schedule.rs::MarketYear::claim_schedule	2 ==:0 >:0 spends:0 every_epoch:1 scheduled_reward_atomic:0
 selection	S/coupled/fees/free_entry/annual/placement.rs::Band::new	shards:0 pairs:0
 selection	S/coupled/fees/free_entry/annual/placement.rs::cohorts	start:0 2 band:0 span.+:1
 selection	S/coupled/fees/free_entry/annual/placement.rs::mask	total:0 short:0 0 n:0 probability.>:0 next_pick_probability:0 before_close:1
@@ -728,7 +735,8 @@ pins	S/coupled/fees/free_entry/annual/placement/tests.rs::direct	held.vec!:0 0 c
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace	2
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::break_even	cost.+:1 +:1
 entry	S/coupled/fees/free_entry/lifetime.rs::Trace::margin	-:1
-entry	S/coupled/fees/free_entry/lifetime.rs::simulate	send:1 allowance:0 0 0 0 0 0 0 claimed_epochs:0 expired_amount:0 assert!:0 assert!:2 assert!:0 assert!:1 0 +=:1 /:100. max.+:1 1 +=:1 +:1 +:1 capital.+:1 higher_rates.*:3 higher_rates./:2 higher_rates.*:2
+claims	S/coupled/fees/free_entry/lifetime.rs::longest_prefix	1
+entry	S/coupled/fees/free_entry/lifetime.rs::simulate	send:1 allowance:0 0 0 0 0 0 0 claimed_epochs:0 expired_amount:0 assert!:0 assert!:2 assert!:0 assert!:1 0 +=:1 /:100. +:1 +=:1 +:1 +:1 capital.+:1 higher_rates.*:3 higher_rates./:2 higher_rates.*:2
 entry	S/coupled/fees/free_entry/market.rs::Basket::classes	assert!:0 crowded.+:1 full:1 rem:1 ordinary.!=:0 groups.!=:0 groups:0 sigma.>:0 sigma:0
 entry	S/coupled/fees/free_entry/market.rs::Basket::crowded_at	+:1
 entry	S/coupled/fees/free_entry/market.rs::Basket::new	assert!:0 ids:0 ids:2 ids.+:1 ids:2

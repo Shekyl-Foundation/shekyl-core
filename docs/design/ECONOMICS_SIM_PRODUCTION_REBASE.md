@@ -7247,6 +7247,73 @@ at all three sizes in years 1 and 10 (under 0.001 percentage point
 more), and less than one point more in year 30. The old populations
 are smaller and the proxy send is cheap to amortise.
 
+**How to read the instrument.** Predictions are in `b73fcf0f7b`.
+Repeat the §5.50 command. The `a3` member of each
+`market_observations` row belongs to that year, role, size and seed.
+All readings are pending review. The basis on every observation is
+fresh yearly placement, one holding size at a time, zero operating
+cost, staggered wallet arrivals and service by every bonded market
+holder. These are separate hypothetical markets. Only the wallet's
+draws vary portfolios within one market. This experiment can neither
+confirm nor refute the old claim that a **mixture** of small and
+large portfolios drives stranding.
+
+**Reward and fee.** For each exact work value in H's histogram, call
+`reward_share_floor` with the same epoch purse as free entry
+(`purse_atomic` on the snapshot's emission, fee pool and penalty)
+and H's total credited milli. The 10th, 50th and 90th percentiles
+are nearest ranks by work, weighted by the number of personas.
+A3 needs no additional retained portfolios. The histogram supplies
+the reward distribution. It cannot supply a transaction quote or
+the free-entry lifetime against which to check the result.
+
+For those, use the first occupied class in the balanced free-entry
+book at the observed population. Hold its Standard fee quote fixed
+within a market. This keeps the priced holding size, midpoint shard
+IDs, encoding of work and reward, backing reservation, fee tier,
+tree depth and transaction limit. The wallet's actual picks determine
+each reward. A3 does not re-encode each random portfolio. A different
+encoded length could move a decision near the fee boundary. A3
+measures the decision to claim, excluding post, release and operating
+expenses. The free-entry search already accounted for entry and exit.
+
+**Cadence.** Freeze the per-epoch share through the opportunity.
+`every_epoch` quotes one row. At the window opportunity the wallet
+tries the oldest prefix that fits, up to the consensus cap per
+emission. The literal one-transaction reading
+(`one_transaction_per_window`) stops there. The split reading
+(`window`) tries the next prefix until none remain or one fails the
+fee test. In both, the persona submits a transaction only when the
+accrued positive reward in that transaction covers its fee, including
+equality. Each opportunity covers a disjoint window. Any unsubmitted
+remainder ages out before another attempt. A partial claimant counts
+as claiming. A3 reports gross mint, before subtracting the fee, and
+keeps the entire list of quotes, even for refused transactions.
+
+For a cadence of C epochs, the denominator is C times one epoch's
+budget. Subtract all allocated shares to get the reward-floor
+remainder. Subtract submitted shares from allocated shares to get
+unclaimed rewards. The sum of those two losses divided by the
+denominator is the stranded share. Work rounding has already changed
+the weights and their sum before the reward division. A zero budget
+has no stranded fraction. A vacant market has no fee quote, reward
+percentiles or fraction of non-claimants.
+
+**Control.** Each selected year also carries `historical_a3` for
+2,000, 20,000 and 60,000 archivers. Use Stage 2's own annual
+aggregate, flat-25 budget, age zero, mean replication, mixed classes,
+linear post-D1 credit and ordinary-send proxy. Its amounts are per
+epoch. Its old window test divides the proxy cost by the window in
+whole atomic units before comparing, with no byte or row cap. The
+comparison changes several inputs at once. Stage 2 alone retains
+the pre-D1 and plateau comparisons. No selection changes A4.
+
+**Hand check.** In atomic units, divide a budget of 31 among three
+personas with 9, 10 and 11 milli. The floors give 9, 10 and 11.
+A fee of 10 leaves one non-claimant. Minted 21 plus unclaimed 9
+plus remainder 1 gives 31. Another test counts repeated credits and
+a zero, then refuses a final batch that costs more than its reward.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch

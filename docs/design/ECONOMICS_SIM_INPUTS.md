@@ -115,8 +115,8 @@ priced population. There is no model of continuing incumbents.
 | Order | PR | Ruling | Scope | Status |
 | --- | --- | --- | --- | --- |
 | 1 | M | 10 | Continue fee traces and measure residual movement | Done in #2067 |
-| 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Implemented here, readings pending review |
-| 3 | I | 8 | Rebuild A3 stranding on the observations, retaining the historical size control | Open |
+| 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Done in #2079 |
+| 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Implemented here, readings pending review |
 | 4 | J | 8 | Rebuild A4 archive stuffing on the observations and report both fresh and aged attacker shards | Open |
 | 5 | K | 6 | Bracket the A4 replication delay with immediate replication and no replication | Open |
 | 6 | L | 9 | Sweep attacker holdings from one shard through the production maximum per bond and measure rounding loss | Open |
@@ -128,6 +128,24 @@ priced population. There is no model of continuing incumbents.
 | 12 | A | 1 | Report incident-conditional losses and retire unsupported annual frequencies | Open |
 | 13 | C | 3 | Sweep the cost split from storage only to serving only | Open |
 | 14 | N | 11 | Apply measured retrieval inputs and bracket remaining conditions including uptime | Waiting for the full link capture |
+
+**A3 and the historical inputs.** I reads H's exact work histogram,
+the Goal 6 epoch purse and the Standard claim quotes for the priced
+free-entry basket. Each result assumes fresh yearly placement, one
+holding size at a time, zero operating cost and service by every
+bonded market holder. These markets show variation within a size.
+They cannot confirm or refute a claim about a mixture of sizes.
+
+The old Stage 2 A3 narration stays as the historical control, including
+its pre-D1 comparison. The three readers below keep their existing
+inputs. Ruling 8 names A3 and A4 only. It authorizes no change to the
+OQ probes or A2. Ruling 9 concerns the attacker's size in L.
+
+| Historical reader | What it reads | Scope of the ruling |
+| --- | --- | --- |
+| E `admission` (OQ-2) | Stage 2 passes `A3_ARCHIVER_BAND`. `mean_replication` uses `ARCHIVER_CLASSES` and the shard count. Age-zero scarcity gives the minimum viable holding and splitting loss. | Outside ruling 8. Ruling 7 measures market coverage separately. |
+| E `distribution` (OQ-1) | `ARCHIVER_CLASSES` gives weights and sizes for pool shares under different splitting and plateau rules. Age is zero and the probe supplies its own replication levels. | Outside ruling 8. Ruling 9 does not replace this distribution probe. |
+| E `redistribution` (A2) | Crosses `ARCHIVER_CLASSES` with its own scarcity bands and uses the age-zero D1 scorings for work, rewards and dilution. | Outside ruling 8. No December 22 row replaces A2's historical mix. |
 
 **Attacker age in J.** Hold the honest placement and the number of
 serving holders fixed. Print attacker work and captured share at age
@@ -495,7 +513,7 @@ already classified still requires reviewing the changed row.
 | `tables` | Paired controls and sweeps in the zone, volume and fixed-release decision tables. Includes the capacity handoff and its row counts. No alternative is selected here. |
 | `calibration` | Historical calibration and constructed attack shapes. Only the cited incident measurements are observations. |
 | `burden` | Output shapes, archive samples, horizon and payout levers. The old storage comparison is superseded. |
-| `work` | A3 and A4 accounting, group sizes, observation points and fixed OQ comparisons. Rebase §5.43. |
+| `work` | A3 and A4 accounting, group sizes, observation points and fixed OQ comparisons. Rebase §§5.43 and 5.51 include the historical control and A3 reward ranks. |
 | `profiles` | A3 classes and A4 work profiles. See the decision list above. |
 | `timing` | A1 ramp and A4 response times. See the decision list above. |
 | `attacker` | A4 grouping and historical 2% carry sensitivity. See the decision list above. |
@@ -508,7 +526,7 @@ already classified still requires reviewing the changed row.
 | `grid` | Historical capital, cost, start, organic fetch and seed grids. ABS §§9–13. |
 | `goal` | Ruled accessibility capital and three-holder floor in ABS §§9 and 13. |
 | `entry` | ABS §13 free-entry design and sensitivities, including the balanced placement approximation, bracket search, claim opportunities and exit funding. |
-| `claims` | Persona shapes, quote and policy controls of ABS §§11–13. The keyed period is provisional. |
+| `claims` | Persona shapes, quote and policy controls of ABS §§11–13. The keyed period is provisional. Rebase §5.51 compares A3 at one epoch and the claim window using feasible batches. |
 | `selection` | ABS §§6 and 9 bond and selection designs, including timing and masking controls. H counts the existing zero-cost staggered draws, checks their closure ages and applies production work rounding. |
 | `actors` | Fixed population, activation, costs, payout, sampling and diagnostic filters. Reproduction of the earlier coupled controls only. |
 | `thin` | ABS §11 thin fee cohorts, rotations and offered-traffic controls. |
