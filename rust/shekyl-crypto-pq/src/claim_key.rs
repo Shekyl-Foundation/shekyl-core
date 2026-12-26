@@ -57,6 +57,7 @@ use zeroize::Zeroizing;
 
 use crate::account::{salt_for, Network, MASTER_SEED_BYTES};
 use crate::message_signing::{slh_identity_from_okm, MSG_SIGN_IDENTITY_SEED_LEN, SLH_192S_PK_LEN};
+use crate::multisig::{MAX_MULTISIG_PARTICIPANTS, MIN_MULTISIG_THRESHOLD};
 use crate::signature::ML_DSA_65_PUBLIC_KEY_LENGTH;
 use crate::CryptoError;
 
@@ -98,29 +99,6 @@ impl ClaimAnchor {
     /// recomputes the frame with the network's `name_id` (§12.2).
     pub fn from_wire_unverified(bytes: [u8; CLAIM_ANCHOR_LEN]) -> Self {
         Self(bytes)
-    }
-
-    /// The anchor as 64 lowercase hex digits: its form in a JSON file (the
-    /// group descriptor).
-    pub fn to_hex(&self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// 64 hex digits read as an anchor, unverified as
-    /// [`ClaimAnchor::from_wire_unverified`] is. `None` for any other
-    /// length or a non-hex digit. Either case is accepted.
-    pub fn from_hex_unverified(text: &str) -> Option<Self> {
-        let digits = text.as_bytes();
-        if digits.len() != 2 * CLAIM_ANCHOR_LEN {
-            return None;
-        }
-        let mut out = [0u8; CLAIM_ANCHOR_LEN];
-        for (byte, pair) in out.iter_mut().zip(digits.chunks_exact(2)) {
-            let hi = char::from(pair[0]).to_digit(16)?;
-            let lo = char::from(pair[1]).to_digit(16)?;
-            *byte = u8::try_from(hi * 16 + lo).ok()?;
-        }
-        Some(Self(out))
     }
 }
 
@@ -238,6 +216,16 @@ pub const MULTISIG_CLAIM_ANCHOR: NameDomain<4> =
 /// Why a group anchor was refused (§12.3).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GroupAnchorError {
+    /// `n` is outside the group sizes Shekyl forms.
+    #[error(
+        "group size {n} is outside {min}..={max}",
+        min = MIN_MULTISIG_THRESHOLD,
+        max = MAX_MULTISIG_PARTICIPANTS
+    )]
+    GroupSize {
+        /// The group's size.
+        n: u8,
+    },
     /// The members' anchors are not `n` in number.
     #[error("the group has {n} members but {got} anchors")]
     MemberCount {
@@ -246,8 +234,11 @@ pub enum GroupAnchorError {
         /// The anchors given.
         got: usize,
     },
-    /// The threshold is zero or exceeds the group's size.
-    #[error("threshold {m} of {n}")]
+    /// The threshold is outside [`MIN_MULTISIG_THRESHOLD`]..=`n`.
+    #[error(
+        "threshold {m} of {n} is outside {min}..={n}",
+        min = MIN_MULTISIG_THRESHOLD
+    )]
     Threshold {
         /// The threshold.
         m: u8,
@@ -270,10 +261,14 @@ pub enum GroupAnchorError {
 /// under the network's name (§12.3). `m ‖ n` is one two-byte field and
 /// the members' anchors one field of `32·n` bytes.
 ///
+/// `n` is a group size ([`MIN_MULTISIG_THRESHOLD`]..=[`MAX_MULTISIG_PARTICIPANTS`])
+/// and `m` is a threshold of that group. A 1-of-N is not a group this
+/// function will anchor.
+///
 /// # Errors
 ///
-/// [`GroupAnchorError`]: the anchors are not `n`, `m` is not in `1..=n`,
-/// or two members' anchors are the same.
+/// [`GroupAnchorError`]: `n` is not a group size, the anchors are not `n`,
+/// `m` is outside the threshold range, or two members' anchors are the same.
 pub fn group_anchor(
     network: Network,
     b_group: &[u8; 32],
@@ -282,13 +277,16 @@ pub fn group_anchor(
     n: u8,
     members: &[ClaimAnchor],
 ) -> Result<ClaimAnchor, GroupAnchorError> {
+    if !(MIN_MULTISIG_THRESHOLD..=MAX_MULTISIG_PARTICIPANTS).contains(&n) {
+        return Err(GroupAnchorError::GroupSize { n });
+    }
     if members.len() != usize::from(n) {
         return Err(GroupAnchorError::MemberCount {
             n,
             got: members.len(),
         });
     }
-    if m == 0 || m > n {
+    if !(MIN_MULTISIG_THRESHOLD..=n).contains(&m) {
         return Err(GroupAnchorError::Threshold { m, n });
     }
     refuse_repeated_anchor(members).map_err(|RepeatedAnchor { first, second }| {
@@ -590,25 +588,18 @@ mod tests {
             group_anchor(Network::Mainnet, &b, &y, 3, 2, &two),
             Err(GroupAnchorError::Threshold { m: 3, n: 2 })
         );
-        assert_eq!(refuse_repeated_anchor(&two), Ok(()));
-    }
-
-    #[test]
-    fn an_anchor_s_hex_form_round_trips_and_refuses_bad_text() {
-        let a = ClaimAnchor::from_wire_unverified(core::array::from_fn(|i| {
-            u8::try_from(i * 7).unwrap()
-        }));
-        assert_eq!(ClaimAnchor::from_hex_unverified(&a.to_hex()), Some(a));
         assert_eq!(
-            ClaimAnchor::from_hex_unverified(&a.to_hex().to_uppercase()),
-            Some(a)
+            group_anchor(Network::Mainnet, &b, &y, 1, 2, &two),
+            Err(GroupAnchorError::Threshold { m: 1, n: 2 })
         );
-        assert_eq!(ClaimAnchor::from_hex_unverified(&a.to_hex()[..62]), None);
-        assert_eq!(ClaimAnchor::from_hex_unverified(&(a.to_hex() + "00")), None);
-        let mut bad = a.to_hex();
-        bad.replace_range(10..11, "g");
-        assert_eq!(ClaimAnchor::from_hex_unverified(&bad), None);
-        // A multi-byte character is not two hex digits.
-        assert_eq!(ClaimAnchor::from_hex_unverified(&"é".repeat(32)), None);
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 1, 1, &[anchor_of(10)]),
+            Err(GroupAnchorError::GroupSize { n: 1 })
+        );
+        assert_eq!(
+            group_anchor(Network::Mainnet, &b, &y, 2, 6, &[]),
+            Err(GroupAnchorError::GroupSize { n: 6 })
+        );
+        assert_eq!(refuse_repeated_anchor(&two), Ok(()));
     }
 }

@@ -42,7 +42,7 @@ use shekyl_fcmp::tree::{
     build_layers, construct_leaf, ed25519_point_to_selene_scalar, key_image_generator,
     selene_point_to_helios_scalar,
 };
-use shekyl_multisig::{MemberFile, MemberSecrets};
+use shekyl_multisig::{MemberFile, MemberHandover, MemberSecrets};
 use shekyl_types::CurveTreeRoot;
 
 pub mod wallet;
@@ -85,9 +85,10 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
         .collect();
     let envelope_publics: Vec<_> = envelope_keys.iter().map(|(pk, _)| pk.clone()).collect();
-    // Each member draws its own claim seed and sends the dealer only its
-    // anchor (`OKC-Q3` (i)); the dealer refuses a repeated anchor
-    // (PQ_OUTPUT_KEY_CUSTODY.md section 12.3).
+    // Each member draws its own claim seed. Only the anchor is collected.
+    // The seeds stay in this process because the ceremony has no transport
+    // yet; they are not an argument of the dealer's handover
+    // (`OKC-Q3` (i), PQ_OUTPUT_KEY_CUSTODY.md section 12.3).
     let claim_seeds: Vec<_> = (0..n)
         .map(|_| MemberClaimSeed::generate(&mut OsRng))
         .collect();
@@ -97,10 +98,10 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         .collect();
     refuse_repeated_anchor(&claim_anchors).unwrap();
 
-    let files = (0u8..)
-        .zip(envelope_keys.into_iter().zip(claim_seeds))
-        .map(|(i, ((_, envelope_secret), claim_seed))| {
-            let file = MemberFile::new(
+    let handovers: Vec<_> = (0u8..)
+        .zip(envelope_keys)
+        .map(|(i, (_, envelope_secret))| {
+            MemberHandover::new(
                 address.clone(),
                 i,
                 split.verification_shares.clone(),
@@ -113,10 +114,16 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
                     member_kem_secret: member_sks[usize::from(i)].clone(),
                     transport_secret: transport.clone(),
                     envelope_secret,
-                    claim_seed,
                 },
             )
-            .unwrap();
+            .unwrap()
+        })
+        .collect();
+    let files = handovers
+        .into_iter()
+        .zip(claim_seeds)
+        .map(|(handover, claim_seed)| {
+            let file = handover.bind_claim_seed(claim_seed).unwrap();
             MemberFile::from_bytes(&file.to_bytes()).unwrap()
         })
         .collect();

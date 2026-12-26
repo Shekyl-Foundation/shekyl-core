@@ -103,20 +103,19 @@ use sha2::Sha256;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use shekyl_address::multisig_address::{MultisigAddressPayload, MAX_MULTISIG_PARTICIPANTS};
+use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::{address_fingerprint, FINGERPRINT_LEN};
 
-use crate::kem::{HYBRID_KEM_SECRET_LEN, ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN};
-use crate::multisig_envelope::ENVELOPE_SECRET_LEN;
-use crate::signature::HybridPublicKey;
+use crate::kem::{ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN};
+use crate::member_file_layout::member_file_length_is_admitted;
 
 // ---------------------------------------------------------------------------
 // Format constants. Every byte offset / length in this module refers to these.
 // Any change to any of these values is a format break and must bump
-// `WALLET_FILE_FORMAT_VERSION`. That version covers the envelope only: the
-// member file a group wallet carries as its capability content versions its
-// own layout (`shekyl_multisig::member_file`, its version byte), and its
-// decoder, not this one, judges that layout's version and exact length.
+// `WALLET_FILE_FORMAT_VERSION`. That version covers the envelope only. A
+// group member's content is admitted at the exact length of a layout
+// Shekyl has written (`member_file_layout`); the member file's decoder
+// names the version.
 // ---------------------------------------------------------------------------
 
 /// ASCII magic for `.wallet.keys`. Eight bytes so it aligns cleanly and so
@@ -160,33 +159,7 @@ pub const CAPABILITY_FULL: u8 = 0x01;
 /// is one member's member file.
 pub const CAPABILITY_GROUP_MEMBER: u8 = 0x04;
 
-/// The fixed prefix of a member file: magic (4), version (1) and the address
-/// payload's length (4).
-const MEMBER_FILE_PREFIX_BYTES: usize = 4 + 1 + 4;
-/// Bytes of a scalar, a point, or the transport secret in a member file.
-const MEMBER_FILE_FIELD_BYTES: usize = 32;
-
-/// The exact length of the current member file of an `n_total`-member group
-/// (layout: `shekyl_multisig::member_file`, version 3). The one statement of
-/// that length: the member file reserves it, and the envelope admits a
-/// `0x04` content up to the largest group's, so that a member file of
-/// another version reaches its own decoder and is refused there by name.
-#[must_use]
-pub const fn group_member_content_len(n_total: u8) -> usize {
-    let n = n_total as usize;
-    MEMBER_FILE_PREFIX_BYTES
-        + MultisigAddressPayload::canonical_len_for(n_total)
-        + 1 // member index
-        + MEMBER_FILE_FIELD_BYTES * (3 + n) // b, y share, transport, a share per member
-        + 2 * HYBRID_KEM_SECRET_LEN
-        + ENVELOPE_SECRET_LEN
-        + MEMBER_FILE_FIELD_BYTES // the member's claim seed
-        + HybridPublicKey::CANONICAL_LEN * n
-        + MEMBER_FILE_FIELD_BYTES * n // a claim anchor per member
-}
-
-// `cap_content_len` is a `u16`: the largest group's member file must fit.
-const _: () = assert!(group_member_content_len(MAX_MULTISIG_PARTICIPANTS) <= u16::MAX as usize);
+pub use crate::member_file_layout::group_member_content_len;
 
 /// The 65-byte value a group wallet's keys file holds where a solo wallet
 /// holds its classical address, and binds its region-2 key to (§2.6):
@@ -387,8 +360,9 @@ pub enum CapabilityContent<'a> {
         seed: &'a [u8; FULL_CAP_CONTENT_BYTES],
     },
     /// A group wallet (R-30): one member's member file, opaque here. Its
-    /// length is one of [`group_member_content_len`]'s; the layer above the
-    /// envelope parses it. It is the wallet's backup; there are no words.
+    /// length is a layout Shekyl has written, for a group of 2 to 5
+    /// ([`member_file_length_is_admitted`]). The layer above the envelope
+    /// parses it. It is the wallet's backup; there are no words.
     GroupMember { member_file: &'a [u8] },
 }
 
@@ -732,9 +706,9 @@ fn write_keys_file_header(out: &mut Vec<u8>, kdf: KdfParams, wrap_salt: &[u8; WR
 /// Separate from the Poly1305 check because we want a typed error for "my
 /// seal code wrote a wrong-length cap_content" rather than generic AEAD
 /// failure. A solo wallet's content is exactly its seed. A group member's
-/// is bounded only: at least the member file's fixed prefix, so its decoder
-/// can read the version, and at most the largest group's current member
-/// file. The member file judges its own version and exact length.
+/// is the exact length of a layout Shekyl has written, for its group size,
+/// so an earlier file reaches the member-file decoder and a length no
+/// layout has does not seal. The decoder names the version.
 /// Any mode byte other than [`CAPABILITY_FULL`] and
 /// [`CAPABILITY_GROUP_MEMBER`] refuses with the generic unsupported-capability
 /// error — it names no specific future arm.
@@ -742,9 +716,7 @@ fn validate_cap_content(mode: u8, cap_len: u16) -> Result<(), WalletEnvelopeErro
     let len = usize::from(cap_len);
     let admitted = match mode {
         CAPABILITY_FULL => len == FULL_CAP_CONTENT_BYTES,
-        CAPABILITY_GROUP_MEMBER => (MEMBER_FILE_PREFIX_BYTES
-            ..=group_member_content_len(MAX_MULTISIG_PARTICIPANTS))
-            .contains(&len),
+        CAPABILITY_GROUP_MEMBER => member_file_length_is_admitted(len),
         other => return Err(WalletEnvelopeError::UnknownCapabilityMode(other)),
     };
     if admitted {
@@ -1247,7 +1219,7 @@ mod tests {
     use super::*;
     use fips203::ml_kem_768;
     use fips203::traits::{KeyGen, SerDes};
-    use shekyl_address::multisig_address::MIN_MULTISIG_THRESHOLD;
+    use shekyl_address::multisig_address::{MAX_MULTISIG_PARTICIPANTS, MIN_MULTISIG_THRESHOLD};
 
     // Fixture KDF profile: Argon2id clamped to m_log2=8 (256 KiB), t=1,
     // p=1 so the test suite runs in seconds on a commodity laptop.
@@ -1572,13 +1544,16 @@ mod tests {
                 other => panic!("mode {mode:#x}: expected UnknownCapabilityMode, got {other:?}"),
             }
         }
-        // `0x04` is live: this helper's 32-byte content is within the
-        // envelope's bound, so the envelope opens it and hands it on; the
-        // member file's decoder is what refuses it.
+        // `0x04` is live: this helper's 32-byte content is not a layout's
+        // length, so the envelope refuses it and the member file never sees it.
         let bytes = seal_raw_mode_for_test(CAPABILITY_GROUP_MEMBER);
-        let opened = open_keys_file(FIXTURE_PASSWORD, &bytes).unwrap();
-        assert_eq!(opened.capability_mode, CAPABILITY_GROUP_MEMBER);
-        assert_eq!(opened.cap_content.len(), 32);
+        assert!(matches!(
+            open_keys_file(FIXTURE_PASSWORD, &bytes),
+            Err(WalletEnvelopeError::CapContentLenMismatch {
+                mode: CAPABILITY_GROUP_MEMBER,
+                len: 32
+            })
+        ));
     }
 
     fn fast_group_kdf() -> KdfParams {
@@ -1615,13 +1590,14 @@ mod tests {
         }
     }
 
-    /// The envelope bounds a member file and leaves its exact length to
-    /// the member file: shorter than the prefix its decoder reads the
-    /// version from, or longer than the largest group's, does not seal; one
-    /// byte off a group's length, or an earlier version's shorter file, does.
+    /// Every layout Shekyl has written seals, at every group size. One byte
+    /// off any of those lengths does not: the envelope's closed set is the
+    /// lengths, and the member file names the version of a file that matches.
     #[test]
-    fn a_member_file_is_bounded_by_the_envelope_not_measured() {
-        let max = group_member_content_len(MAX_MULTISIG_PARTICIPANTS);
+    fn a_member_file_seals_only_at_a_written_layout_length() {
+        use crate::member_file_layout::{
+            group_member_content_len_for, member_file_length_is_admitted, MEMBER_FILE_LAYOUTS,
+        };
         let seals = |len: usize| {
             seal_keys_file(
                 b"pw",
@@ -1636,40 +1612,18 @@ mod tests {
             )
             .is_ok()
         };
-        let n = MIN_MULTISIG_THRESHOLD;
-        for len in [
-            MEMBER_FILE_PREFIX_BYTES,
-            FULL_CAP_CONTENT_BYTES,
-            group_member_content_len(n) - 1,
-            group_member_content_len(n) + 1,
-            max,
-        ] {
-            assert!(seals(len), "length {len} is within the bound");
+        for n_total in MIN_MULTISIG_THRESHOLD..=MAX_MULTISIG_PARTICIPANTS {
+            for layout in MEMBER_FILE_LAYOUTS {
+                let len = group_member_content_len_for(layout, n_total);
+                assert!(seals(len), "{layout:?} of {n_total} seals");
+                assert!(!member_file_length_is_admitted(len - 1));
+                assert!(!member_file_length_is_admitted(len + 1));
+                assert!(!seals(len - 1), "{layout:?} of {n_total} minus one");
+                assert!(!seals(len + 1), "{layout:?} of {n_total} plus one");
+            }
         }
-        for len in [0, MEMBER_FILE_PREFIX_BYTES - 1, max + 1] {
-            let content = vec![0u8; len];
-            let refused = seal_keys_file(
-                b"pw",
-                1,
-                &CapabilityContent::GroupMember {
-                    member_file: &content,
-                },
-                0,
-                0,
-                &[0u8; EXPECTED_CLASSICAL_ADDRESS_BYTES],
-                fast_group_kdf(),
-            );
-            assert!(
-                matches!(
-                    refused,
-                    Err(WalletEnvelopeError::CapContentLenMismatch {
-                        mode: CAPABILITY_GROUP_MEMBER,
-                        ..
-                    })
-                ),
-                "length {len}"
-            );
-        }
+        assert!(!seals(0));
+        assert!(!seals(FULL_CAP_CONTENT_BYTES));
     }
 
     fn binding_group(network: shekyl_address::Network, fill: u8) -> MultisigAddressPayload {

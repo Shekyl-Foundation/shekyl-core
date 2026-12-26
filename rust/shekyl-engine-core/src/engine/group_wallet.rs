@@ -193,7 +193,7 @@ mod tests {
     use shekyl_crypto_pq::claim_key::MemberClaimSeed;
     use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
     use shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair;
-    use shekyl_multisig::MemberSecrets;
+    use shekyl_multisig::{MemberHandover, MemberSecrets};
     use zeroize::Zeroizing;
 
     const PASSWORD: &[u8] = b"group-password";
@@ -241,7 +241,7 @@ mod tests {
                     .anchor()
             })
             .collect();
-        MemberFile::new(
+        MemberHandover::new(
             address(network, fill),
             index,
             vec![[0x7A; 32]; usize::from(N)],
@@ -254,10 +254,11 @@ mod tests {
                 member_kem_secret: kem(0x6B),
                 transport_secret: Zeroizing::new([0x5E; 32]),
                 envelope_secret,
-                claim_seed: claim_seed(index),
             },
         )
-        .expect("a valid member file")
+        .expect("a dealer handover")
+        .bind_claim_seed(claim_seed(index))
+        .expect("the member binds its seed")
     }
 
     fn create(base: &Path, member: &MemberFile) -> GroupWallet {
@@ -362,23 +363,22 @@ mod tests {
         ));
     }
 
-    /// A keys file holding a member file of the earlier layout (version 2,
-    /// without the claim seed and anchors) opens past the envelope and is
-    /// refused by the member file's version, by name.
+    /// A keys file whose member file is the exact length of the envelope
+    /// layout, and carries that layout's version, opens past the wallet
+    /// envelope and is refused by the member file's version, by name.
     #[test]
     fn a_keys_file_with_an_earlier_member_file_refuses_by_its_version() {
-        use shekyl_crypto_pq::claim_key::{CLAIM_ANCHOR_LEN, MEMBER_CLAIM_SEED_LEN};
-        use shekyl_crypto_pq::signature::HybridPublicKey;
+        use shekyl_crypto_pq::member_file_layout::{
+            group_member_content_len_for, MemberFileLayout,
+        };
+        use shekyl_multisig::member_file::MEMBER_FILE_MAGIC;
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().join("group.wallet");
         let held = member(Network::Testnet, 0x21, 0);
-        let current = held.to_bytes().to_vec();
-        let n = usize::from(N);
-        let anchors_at = current.len() - n * CLAIM_ANCHOR_LEN;
-        let publics_at = anchors_at - n * HybridPublicKey::CANONICAL_LEN;
-        let mut earlier = current[..publics_at - MEMBER_CLAIM_SEED_LEN].to_vec();
-        earlier.extend_from_slice(&current[publics_at..anchors_at]);
-        earlier[4] = 2;
+        let layout = MemberFileLayout::Envelope;
+        let mut earlier = vec![0u8; group_member_content_len_for(layout, N)];
+        earlier[..MEMBER_FILE_MAGIC.len()].copy_from_slice(&MEMBER_FILE_MAGIC);
+        earlier[MEMBER_FILE_MAGIC.len()] = layout.version();
         let empty = GroupWalletLedger::empty();
         drop(
             GroupWalletFile::create(&GroupCreateParams {
@@ -396,9 +396,8 @@ mod tests {
         let credentials = Credentials::password_only(PASSWORD);
         assert!(matches!(
             GroupWallet::open(&base, &credentials, Network::Testnet),
-            Err(GroupWalletError::MemberFile(
-                MemberFileError::EarlierVersion(2)
-            ))
+            Err(GroupWalletError::MemberFile(MemberFileError::EarlierVersion(version)))
+                if version == layout.version()
         ));
     }
 

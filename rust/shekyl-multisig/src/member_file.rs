@@ -44,12 +44,14 @@
 //! claim_anchor × n (32 each)
 //! ```
 //!
-//! The claim seed is the member's own, drawn by the member at setup; the
-//! claim anchors are every member's, as the dealer collected them
-//! (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3, §12.8). Like the envelope keys, the
-//! file is checked to hold its own anchor at its index and no anchor
-//! twice. A member file is not derived from a seed: losing it loses the
-//! claim as it loses the share.
+//! The dealer prepares a [`MemberHandover`]: every secret the dealer
+//! generated, and every member's claim anchor. The handover has no byte
+//! encoding, so the dealer cannot write the file. The member binds its
+//! claim seed ([`MemberHandover::bind_claim_seed`]) and that finished
+//! [`MemberFile`] is what is written (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3,
+//! §12.8, `OKC-Q3` (i)). Like the envelope keys, the file is checked to
+//! hold its own anchor at its index and no anchor twice. A member file is
+//! not derived from a seed: losing it loses the claim as it loses the share.
 //!
 //! Version 1 had no envelope keys, version 2 no claim seed or anchors.
 //! Pre-genesis, both are refused, not migrated.
@@ -60,17 +62,19 @@ use shekyl_crypto_pq::claim_key::{
     MEMBER_CLAIM_SEED_LEN,
 };
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
+use shekyl_crypto_pq::member_file_layout::{
+    group_member_content_len, layout_for_version, CURRENT_MEMBER_FILE_LAYOUT,
+};
 use shekyl_crypto_pq::multisig_envelope::{MultisigEnvelopeSecret, ENVELOPE_SECRET_LEN};
 use shekyl_crypto_pq::multisig_output::{MultisigGroupKey, MultisigMemberView};
 use shekyl_crypto_pq::signature::HybridPublicKey;
-use shekyl_crypto_pq::wallet_envelope::group_member_content_len;
 use shekyl_network::NetworkId;
 use zeroize::Zeroizing;
 
 /// The file's first four bytes.
 pub const MEMBER_FILE_MAGIC: [u8; 4] = *b"SKMF";
 /// The layout version this module writes and reads.
-pub const MEMBER_FILE_VERSION: u8 = 3;
+pub const MEMBER_FILE_VERSION: u8 = CURRENT_MEMBER_FILE_LAYOUT.version();
 /// Bytes of a scalar, a point, or the transport secret.
 const FIELD_LEN: usize = 32;
 
@@ -128,9 +132,10 @@ impl From<MultisigAddressError> for MemberFileError {
     }
 }
 
-/// One member's key file. Built by the dealer ([`MemberFile::new`]) or read
-/// back ([`MemberFile::from_bytes`]); both check every length and that the
-/// index names a member.
+/// One member's key file. The member finishes it
+/// ([`MemberHandover::bind_claim_seed`]) or reads it back
+/// ([`MemberFile::from_bytes`]). Both check every length and that the index
+/// names a member.
 pub struct MemberFile {
     address: MultisigAddressPayload,
     member_index: u8,
@@ -157,7 +162,8 @@ impl std::fmt::Debug for MemberFile {
     }
 }
 
-/// The secret material a member file carries, as the dealer hands it over.
+/// The secrets the dealer generated. The claim seed is not among them:
+/// the member drew it and binds it onto the handover.
 pub struct MemberSecrets {
     /// `b`, the group-plaintext spend scalar.
     pub b: Zeroizing<[u8; FIELD_LEN]>,
@@ -173,13 +179,38 @@ pub struct MemberSecrets {
     /// This member's long-term envelope secret, minted by the dealer
     /// (`shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair`).
     pub envelope_secret: MultisigEnvelopeSecret,
-    /// This member's claim seed, which the member drew itself
-    /// (`MemberClaimSeed::generate`); the dealer sees only its anchor.
-    pub claim_seed: MemberClaimSeed,
 }
 
-impl MemberFile {
-    /// Assemble a member file.
+/// What the dealer can prepare for one member. It holds no claim seed and
+/// has no byte encoding: [`Self::bind_claim_seed`] is the only way to a
+/// [`MemberFile`], and the member is who calls it.
+pub struct MemberHandover {
+    address: MultisigAddressPayload,
+    member_index: u8,
+    b: Zeroizing<[u8; FIELD_LEN]>,
+    y_share: Zeroizing<[u8; FIELD_LEN]>,
+    verification_shares: Vec<[u8; FIELD_LEN]>,
+    group_kem_secret: HybridKemSecretKey,
+    member_kem_secret: HybridKemSecretKey,
+    transport_secret: Zeroizing<[u8; FIELD_LEN]>,
+    envelope_secret: MultisigEnvelopeSecret,
+    envelope_public_keys: Vec<HybridPublicKey>,
+    claim_anchors: Vec<ClaimAnchor>,
+}
+
+impl std::fmt::Debug for MemberHandover {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemberHandover")
+            .field("n_total", &self.address.n_total())
+            .field("m_required", &self.address.m_required())
+            .field("member_index", &self.member_index)
+            .field("secrets", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MemberHandover {
+    /// Assemble the dealer's package.
     ///
     /// # Errors
     ///
@@ -191,15 +222,10 @@ impl MemberFile {
     /// [`MemberFileError::DuplicateEnvelopeKeys`] if two are equal (a file
     /// could not then say which of them sent it); and
     /// [`MemberFileError::EnvelopeKeyMismatch`] unless this member's
-    /// envelope secret is the one behind its own public key, as the loader
-    /// checks the FROST share against its verification share. The claim
+    /// envelope secret is the one behind its own public key. The claim
     /// anchors are held the same way: [`MemberFileError::ClaimAnchorCount`]
-    /// unless there are `n`, [`MemberFileError::RepeatedClaimAnchor`] if two
-    /// are equal (one member's claim keys would count twice toward `m`), and
-    /// [`MemberFileError::ClaimAnchorMismatch`] unless this member's claim
-    /// seed gives the anchor at its index on the address's network. That
-    /// check runs one SLH-DSA-192s key generation, about 415 ms on the floor
-    /// device, on a path the file's Argon2 already dominates.
+    /// unless there are `n`, and [`MemberFileError::RepeatedClaimAnchor`]
+    /// if two are equal (one member's claim keys would count twice toward `m`).
     pub fn new(
         address: MultisigAddressPayload,
         member_index: u8,
@@ -259,14 +285,6 @@ impl MemberFile {
         refuse_repeated_anchor(&claim_anchors).map_err(|RepeatedAnchor { first, second }| {
             MemberFileError::RepeatedClaimAnchor { first, second }
         })?;
-        let own_anchor = secrets
-            .claim_seed
-            .claim_public_keys(address.network())
-            .map_err(|e| MemberFileError::ClaimKeys(e.to_string()))?
-            .anchor();
-        if own_anchor != claim_anchors[usize::from(member_index)] {
-            return Err(MemberFileError::ClaimAnchorMismatch);
-        }
         Ok(Self {
             address,
             member_index,
@@ -277,12 +295,50 @@ impl MemberFile {
             member_kem_secret: secrets.member_kem_secret,
             transport_secret: secrets.transport_secret,
             envelope_secret: secrets.envelope_secret,
-            claim_seed: secrets.claim_seed,
             envelope_public_keys,
             claim_anchors,
         })
     }
 
+    /// The member binds the claim seed it drew. This is the only constructor
+    /// of a [`MemberFile`] besides reading one back.
+    ///
+    /// # Errors
+    ///
+    /// [`MemberFileError::ClaimKeys`] when the seed does not expand, and
+    /// [`MemberFileError::ClaimAnchorMismatch`] unless the seed's anchor on
+    /// the address's network is the one at this member's index. The check
+    /// runs one SLH-DSA-192s key generation, about 415 ms on the floor
+    /// device, on a path the file's Argon2 already dominates.
+    pub fn bind_claim_seed(
+        self,
+        claim_seed: MemberClaimSeed,
+    ) -> Result<MemberFile, MemberFileError> {
+        let own_anchor = claim_seed
+            .claim_public_keys(self.address.network())
+            .map_err(|e| MemberFileError::ClaimKeys(e.to_string()))?
+            .anchor();
+        if own_anchor != self.claim_anchors[usize::from(self.member_index)] {
+            return Err(MemberFileError::ClaimAnchorMismatch);
+        }
+        Ok(MemberFile {
+            address: self.address,
+            member_index: self.member_index,
+            b: self.b,
+            y_share: self.y_share,
+            verification_shares: self.verification_shares,
+            group_kem_secret: self.group_kem_secret,
+            member_kem_secret: self.member_kem_secret,
+            transport_secret: self.transport_secret,
+            envelope_secret: self.envelope_secret,
+            claim_seed,
+            envelope_public_keys: self.envelope_public_keys,
+            claim_anchors: self.claim_anchors,
+        })
+    }
+}
+
+impl MemberFile {
     /// The group's address payload.
     #[must_use]
     pub fn address(&self) -> &MultisigAddressPayload {
@@ -433,11 +489,10 @@ impl MemberFile {
         // fit the layout is refused as malformed once its address names the
         // group's size: [`MemberFileError::Length`].
         let version = r.byte()?;
-        if (1..MEMBER_FILE_VERSION).contains(&version) {
-            return Err(MemberFileError::EarlierVersion(version));
-        }
-        if version != MEMBER_FILE_VERSION {
-            return Err(MemberFileError::UnsupportedVersion(version));
+        match layout_for_version(version) {
+            Some(layout) if layout == CURRENT_MEMBER_FILE_LAYOUT => {}
+            Some(_) => return Err(MemberFileError::EarlierVersion(version)),
+            None => return Err(MemberFileError::UnsupportedVersion(version)),
         }
         let address_len: [u8; 4] = r.take(4)?.try_into().expect("four bytes");
         let address_len = usize::try_from(u32::from_le_bytes(address_len))
@@ -480,7 +535,7 @@ impl MemberFile {
         let claim_anchors = (0..address.n_total())
             .map(|_| r.field().map(ClaimAnchor::from_wire_unverified))
             .collect::<Result<Vec<_>, _>>()?;
-        Self::new(
+        MemberHandover::new(
             address,
             member_index,
             verification_shares,
@@ -493,9 +548,9 @@ impl MemberFile {
                 member_kem_secret,
                 transport_secret,
                 envelope_secret,
-                claim_seed,
             },
-        )
+        )?
+        .bind_claim_seed(claim_seed)
     }
 }
 
@@ -528,6 +583,9 @@ mod tests {
     use rand::rngs::OsRng;
     use shekyl_address::multisig_address::HYBRID_KEM_PUBKEY_LEN;
     use shekyl_address::Network;
+    use shekyl_crypto_pq::member_file_layout::{
+        group_member_content_len_for, MemberFileLayout, MEMBER_FILE_LAYOUTS,
+    };
     use shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair;
 
     /// Every member's envelope keypair, as the dealer mints them.
@@ -567,7 +625,7 @@ mod tests {
             .collect()
     }
 
-    fn secrets(envelope_secret: MultisigEnvelopeSecret, index: u8) -> MemberSecrets {
+    fn secrets(envelope_secret: MultisigEnvelopeSecret) -> MemberSecrets {
         MemberSecrets {
             b: Zeroizing::new([0x0B; 32]),
             y_share: Zeroizing::new([0x0F; 32]),
@@ -581,24 +639,35 @@ mod tests {
             .unwrap(),
             transport_secret: Zeroizing::new([0x5E; 32]),
             envelope_secret,
-            claim_seed: claim_seed(index),
         }
     }
 
-    /// Member `index`'s file in a new `n`-member group.
-    fn file(n: u8, index: u8) -> MemberFile {
+    /// The dealer's package for member `index`. It holds no claim seed.
+    fn handover(
+        n: u8,
+        index: u8,
+        list: Vec<ClaimAnchor>,
+    ) -> Result<MemberHandover, MemberFileError> {
         let mut keys = envelope_keys(n);
         let publics = keys.iter().map(|(pk, _)| pk.clone()).collect();
         let (_, own) = keys.swap_remove(usize::from(index));
-        MemberFile::new(
+        MemberHandover::new(
             address(n),
             index,
             (0..n).map(|i| [0x50 + i; 32]).collect(),
             publics,
-            anchors(n),
-            secrets(own, index),
+            list,
+            secrets(own),
         )
-        .unwrap()
+    }
+
+    /// Member `index`'s file in a new `n`-member group. The member binds
+    /// its own seed after the dealer has built the handover.
+    fn file(n: u8, index: u8) -> MemberFile {
+        handover(n, index, anchors(n))
+            .unwrap()
+            .bind_claim_seed(claim_seed(index))
+            .unwrap()
     }
 
     fn canonical(keys: &[HybridPublicKey]) -> Vec<Vec<u8>> {
@@ -663,15 +732,17 @@ mod tests {
             MemberFile::from_bytes(&magic).unwrap_err(),
             MemberFileError::Magic
         );
-        // Version 1 had no envelope keys, version 2 no claim seed or
-        // anchors: refused by name as earlier, not migrated. Versions no
-        // Shekyl wrote are unsupported.
-        for v in [1, 2] {
+        // Every layout this build no longer writes is refused by its
+        // version. A version byte Shekyl never wrote is unsupported.
+        for layout in MEMBER_FILE_LAYOUTS {
+            if layout == CURRENT_MEMBER_FILE_LAYOUT {
+                continue;
+            }
             let mut version = bytes.clone();
-            version[4] = v;
+            version[4] = layout.version();
             assert_eq!(
                 MemberFile::from_bytes(&version).unwrap_err(),
-                MemberFileError::EarlierVersion(v)
+                MemberFileError::EarlierVersion(layout.version())
             );
         }
         for v in [0, 4, 0xFF] {
@@ -723,13 +794,13 @@ mod tests {
     #[test]
     fn the_envelope_keys_are_checked_on_assembly() {
         let build = |publics: Vec<HybridPublicKey>, own: MultisigEnvelopeSecret| {
-            MemberFile::new(
+            MemberHandover::new(
                 address(3),
                 1,
                 (0..3).map(|i| [0x50 + i; 32]).collect(),
                 publics,
                 anchors(3),
-                secrets(own, 1),
+                secrets(own),
             )
             .err()
         };
@@ -763,27 +834,18 @@ mod tests {
         );
     }
 
-    /// The list must hold `n` distinct anchors, and the member's own claim
-    /// seed must give the anchor in its own slot, on the file's network.
+    /// The handover refuses a short or repeated anchor list before any seed
+    /// is bound. Binding refuses a seed whose anchor is not this member's.
     #[test]
     fn the_claim_anchors_are_checked_on_assembly() {
         let build = |list: Vec<ClaimAnchor>, seed_of: u8| {
-            let mut keys = envelope_keys(3);
-            let publics = keys.iter().map(|(pk, _)| pk.clone()).collect();
-            let (_, own) = keys.swap_remove(1);
-            let mut secrets = secrets(own, 1);
-            secrets.claim_seed = claim_seed(seed_of);
-            MemberFile::new(
-                address(3),
-                1,
-                (0..3).map(|i| [0x50 + i; 32]).collect(),
-                publics,
-                list,
-                secrets,
-            )
-            .err()
+            handover(3, 1, list)
+                .and_then(|prepared| prepared.bind_claim_seed(claim_seed(seed_of)))
+                .err()
         };
-        assert_eq!(build(anchors(3), 1), None);
+        let prepared = handover(3, 1, anchors(3)).expect("the dealer builds without the seed");
+        assert!(format!("{prepared:?}").contains("REDACTED"));
+        assert_eq!(prepared.bind_claim_seed(claim_seed(1)).err(), None);
         assert_eq!(
             build(anchors(2), 1),
             Some(MemberFileError::ClaimAnchorCount {
@@ -830,14 +892,12 @@ mod tests {
         let seed_at = publics_at - MEMBER_CLAIM_SEED_LEN;
         let mut v2 = current[..seed_at].to_vec();
         v2.extend_from_slice(&current[publics_at..anchors_at]);
-        v2[4] = 2;
-        assert_eq!(
-            v2.len(),
-            group_member_content_len(n) - MEMBER_CLAIM_SEED_LEN - usize::from(n) * CLAIM_ANCHOR_LEN
-        );
+        let envelope = MemberFileLayout::Envelope;
+        v2[4] = envelope.version();
+        assert_eq!(v2.len(), group_member_content_len_for(envelope, n));
         assert_eq!(
             MemberFile::from_bytes(&v2).unwrap_err(),
-            MemberFileError::EarlierVersion(2)
+            MemberFileError::EarlierVersion(envelope.version())
         );
         // The same bytes marked version 3: they do not fit, and say so.
         let mut misfit = v2.clone();

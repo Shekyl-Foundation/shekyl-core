@@ -286,8 +286,10 @@ Concrete steps for participants forming a new group:
 4. Each member draws its own 32-byte claim seed and sends the dealer only
    its claim anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3, §12.8). The dealer
    refuses a setup in which two members send the same anchor.
-5. The owner deals the threshold spend secret and writes each member's
-   file, with every member's anchor (§5.2, §6.6).
+5. The owner deals the threshold spend secret and prepares each member's
+   handover: the dealer secrets and every member's anchor. The handover
+   has no byte encoding. The member binds its claim seed and writes its
+   file (§5.2, §6.6).
 6. Each participant constructs the full multisig address locally; all
    should produce byte-identical addresses.
 7. Address is exported as a file (too large for QR/clipboard at most N
@@ -507,8 +509,9 @@ checks it under the public key at the sender's index (§12.1). The file
 refuses a list of the wrong length, a malformed key, two equal keys (a
 file could not then say which of them sent it), and an envelope secret
 that is not behind the member's own slot. The file versions its own
-layout; the wallet file that carries it bounds its length and leaves the
-rest to the file's decoder, which reads the version first. A version-1
+layout. The wallet file admits a member file only at the exact length of
+a layout Shekyl has written — the current one, and the two earlier ones —
+for a group of 2 to 5. The decoder reads the version first. A version-1
 file, which had no envelope keys, and a version-2 file, which had no
 claim seed or anchors, are refused by name as from an earlier Shekyl
 version (`MemberFileError::EarlierVersion`), not migrated. A version-3
@@ -520,6 +523,9 @@ draws 32 bytes from the system's random source
 (`shekyl_crypto_pq::claim_key::MemberClaimSeed`) and sends the dealer only
 the anchor of the claim keys it expands to, through the account's
 claim-key derivation with the seed as input keying material. The dealer
+prepares a handover of every other secret and every member's anchor.
+That handover has no byte encoding. The member binds the seed, which
+must open the anchor at its own index, and writes the file. The dealer
 never holds a member's claim key, so after V4's switch the dealer, which
 holds `b` and every KEM secret, cannot sign a claim. The **claim anchors**
 are held as the envelope keys are: the file refuses a list of the wrong

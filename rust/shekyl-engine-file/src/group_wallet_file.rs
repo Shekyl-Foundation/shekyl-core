@@ -113,11 +113,10 @@ impl GroupWalletFile {
     ///
     /// # Errors
     ///
-    /// A [`WalletFileError`]; a member file shorter than its fixed prefix or
-    /// longer than the largest group's is the envelope's
-    /// `CapContentLenMismatch`. The envelope does not measure the member
-    /// file further: its version and exact length are its own decoder's to
-    /// refuse, at open (`shekyl_multisig::MemberFile::from_bytes`).
+    /// A [`WalletFileError`]; a member file whose length is not a layout
+    /// Shekyl has written, for a group of 2 to 5, is the envelope's
+    /// `CapContentLenMismatch`. A file of an earlier layout's length reaches
+    /// `shekyl_multisig::MemberFile::from_bytes`, which refuses it by version.
     pub fn create(params: &GroupCreateParams<'_>) -> Result<Self, WalletFileError> {
         prepare_new_wallet_path(params.base_path)?;
         let keys_path = keys_path_from(params.base_path);

@@ -12,15 +12,25 @@
 //! file plus a rescan (`PQC_MULTISIG.md` §6.6, §8.4).
 
 use serde::{Deserialize, Serialize};
-use shekyl_address::multisig_address::MIN_MULTISIG_THRESHOLD;
-use shekyl_crypto_pq::claim_key::{refuse_repeated_anchor, ClaimAnchor, RepeatedAnchor};
+use shekyl_address::multisig_address::{MAX_MULTISIG_PARTICIPANTS, MIN_MULTISIG_THRESHOLD};
+use shekyl_crypto_pq::claim_key::{
+    refuse_repeated_anchor, ClaimAnchor, RepeatedAnchor, CLAIM_ANCHOR_LEN,
+};
 
-/// File format version. `2` adds the group KEM public key; `3` the
-/// members' claim anchors. A file of any
-/// other version is refused with [`GroupDescriptorError::UnsupportedVersion`],
-/// whatever fields it has: [`GroupDescriptor::from_json`] reads the version
-/// before the rest of the schema.
+/// Version 1: threshold, participant keys, and the address fingerprint.
+pub const GROUP_DESCRIPTOR_VERSION_BASE: u8 = 1;
+/// Version 2: adds the group KEM public key.
+pub const GROUP_DESCRIPTOR_VERSION_GROUP_KEM: u8 = 2;
+/// Version 3: adds the members' claim anchors. The version this module writes.
+///
+/// The three are one contiguous family. [`GroupDescriptor::from_json`] reads
+/// the version before the rest of the schema: an earlier one is
+/// [`GroupDescriptorError::EarlierVersion`], and a byte this family never
+/// wrote is [`GroupDescriptorError::UnsupportedVersion`].
 pub const GROUP_DESCRIPTOR_VERSION: u8 = 3;
+
+const _: () = assert!(GROUP_DESCRIPTOR_VERSION_GROUP_KEM == GROUP_DESCRIPTOR_VERSION_BASE + 1);
+const _: () = assert!(GROUP_DESCRIPTOR_VERSION == GROUP_DESCRIPTOR_VERSION_GROUP_KEM + 1);
 
 /// The one field every descriptor version shares. Serde ignores the rest.
 #[derive(Deserialize)]
@@ -72,8 +82,8 @@ impl GroupDescriptor {
         group_kem_pubkey: String,
         address_fingerprint: String,
         claim_anchors: &[ClaimAnchor],
-    ) -> Self {
-        Self {
+    ) -> Result<Self, GroupDescriptorError> {
+        let desc = Self {
             version: GROUP_DESCRIPTOR_VERSION,
             m_required,
             n_total,
@@ -81,10 +91,12 @@ impl GroupDescriptor {
             participant_pubkeys,
             group_kem_pubkey,
             address_fingerprint,
-            claim_anchors: claim_anchors.iter().map(ClaimAnchor::to_hex).collect(),
+            claim_anchors: claim_anchors.iter().map(claim_anchor_hex).collect(),
             created_at: 0,
             notes: None,
-        }
+        };
+        desc.check()?;
+        Ok(desc)
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
@@ -94,39 +106,50 @@ impl GroupDescriptor {
     pub fn from_json(json: &str) -> Result<Self, GroupDescriptorError> {
         let parse_failed = |e: serde_json::Error| GroupDescriptorError::ParseFailed(e.to_string());
         let VersionProbe { version } = serde_json::from_str(json).map_err(parse_failed)?;
+        if (GROUP_DESCRIPTOR_VERSION_BASE..GROUP_DESCRIPTOR_VERSION).contains(&version) {
+            return Err(GroupDescriptorError::EarlierVersion(version));
+        }
         if version != GROUP_DESCRIPTOR_VERSION {
             return Err(GroupDescriptorError::UnsupportedVersion(version));
         }
         let desc: Self = serde_json::from_str(json).map_err(parse_failed)?;
-
-        if !(MIN_MULTISIG_THRESHOLD..=desc.n_total).contains(&desc.m_required) {
-            return Err(GroupDescriptorError::InvalidThreshold {
-                m: desc.m_required,
-                n: desc.n_total,
-            });
-        }
-        if desc.participant_pubkeys.len() != desc.n_total as usize {
-            return Err(GroupDescriptorError::PubkeyCountMismatch {
-                expected: desc.n_total,
-                // Diagnostic-only field on an error we are already returning;
-                // saturate rather than widen the error type (house telemetry
-                // idiom). n_total is u8, so any real mismatch is representable.
-                got: u8::try_from(desc.participant_pubkeys.len()).unwrap_or(u8::MAX),
-            });
-        }
-        if desc.group_kem_pubkey.is_empty() {
-            return Err(GroupDescriptorError::MissingGroupKemPubkey);
-        }
-        if desc.address_fingerprint.is_empty() {
-            return Err(GroupDescriptorError::MissingFingerprint);
-        }
-        desc.claim_anchors()?;
-
+        desc.check()?;
         Ok(desc)
     }
 
+    /// The checks a descriptor must pass to be written or read: a group
+    /// this codebase can form, and `n` distinct claim anchors.
+    fn check(&self) -> Result<(), GroupDescriptorError> {
+        if !(MIN_MULTISIG_THRESHOLD..=MAX_MULTISIG_PARTICIPANTS).contains(&self.n_total) {
+            return Err(GroupDescriptorError::GroupSize { n: self.n_total });
+        }
+        if !(MIN_MULTISIG_THRESHOLD..=self.n_total).contains(&self.m_required) {
+            return Err(GroupDescriptorError::InvalidThreshold {
+                m: self.m_required,
+                n: self.n_total,
+            });
+        }
+        if self.participant_pubkeys.len() != usize::from(self.n_total) {
+            return Err(GroupDescriptorError::PubkeyCountMismatch {
+                expected: self.n_total,
+                // Diagnostic-only field on an error we are already returning;
+                // saturate rather than widen the error type (house telemetry
+                // idiom). n_total is u8, so any real mismatch is representable.
+                got: u8::try_from(self.participant_pubkeys.len()).unwrap_or(u8::MAX),
+            });
+        }
+        if self.group_kem_pubkey.is_empty() {
+            return Err(GroupDescriptorError::MissingGroupKemPubkey);
+        }
+        if self.address_fingerprint.is_empty() {
+            return Err(GroupDescriptorError::MissingFingerprint);
+        }
+        self.claim_anchors()?;
+        Ok(())
+    }
+
     /// The members' claim anchors, in member order: `n_total` of them, each
-    /// 64 hex digits, no two the same (§12.3).
+    /// 64 lowercase hex digits, no two the same (§12.3).
     ///
     /// # Errors
     ///
@@ -145,8 +168,7 @@ impl GroupDescriptor {
             .iter()
             .enumerate()
             .map(|(member, text)| {
-                ClaimAnchor::from_hex_unverified(text)
-                    .ok_or(GroupDescriptorError::BadClaimAnchor { member })
+                claim_anchor_from_hex(text).ok_or(GroupDescriptorError::BadClaimAnchor { member })
             })
             .collect::<Result<Vec<_>, _>>()?;
         refuse_repeated_anchor(&anchors).map_err(|RepeatedAnchor { first, second }| {
@@ -158,8 +180,24 @@ impl GroupDescriptor {
 
 #[derive(Debug, thiserror::Error)]
 pub enum GroupDescriptorError {
+    /// A descriptor of an earlier layout. Version 1 had no group KEM key,
+    /// version 2 no claim anchors. Pre-genesis it is refused, not migrated.
+    #[error(
+        "group descriptor version {0} is from an earlier Shekyl version; this one reads version {current}",
+        current = GROUP_DESCRIPTOR_VERSION
+    )]
+    EarlierVersion(u8),
     #[error("unsupported descriptor version: {0}")]
     UnsupportedVersion(u8),
+    #[error(
+        "group size {n} is outside {min}..={max}",
+        min = MIN_MULTISIG_THRESHOLD,
+        max = MAX_MULTISIG_PARTICIPANTS
+    )]
+    GroupSize {
+        /// The group's size.
+        n: u8,
+    },
     #[error("failed to parse descriptor: {0}")]
     ParseFailed(String),
     #[error("invalid threshold: m={m} must be {min}..=n={n}", min = MIN_MULTISIG_THRESHOLD)]
@@ -172,12 +210,47 @@ pub enum GroupDescriptorError {
     MissingFingerprint,
     #[error("claim anchor count mismatch: expected {expected}, got {got}")]
     ClaimAnchorCountMismatch { expected: u8, got: usize },
-    #[error("member {member}'s claim anchor is not 64 hex digits")]
+    #[error("member {member}'s claim anchor is not 64 lowercase hex digits")]
     BadClaimAnchor { member: usize },
     /// Two members' anchors are the same, which would let one member's
     /// claim keys count twice toward the threshold.
     #[error("members {first} and {second} have the same claim anchor")]
     RepeatedClaimAnchor { first: usize, second: usize },
+}
+
+/// The anchor's one spelling in a descriptor: 64 lowercase hex digits.
+fn claim_anchor_hex(anchor: &ClaimAnchor) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(CLAIM_ANCHOR_LEN * 2);
+    for byte in anchor.as_bytes() {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    out
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// Lowercase hex of [`CLAIM_ANCHOR_LEN`] bytes. Uppercase is a second
+/// spelling and is refused.
+fn claim_anchor_from_hex(text: &str) -> Option<ClaimAnchor> {
+    let digits = text.as_bytes();
+    if digits.len() != 2 * CLAIM_ANCHOR_LEN {
+        return None;
+    }
+    let mut out = [0u8; CLAIM_ANCHOR_LEN];
+    for (byte, pair) in out.iter_mut().zip(digits.chunks_exact(2)) {
+        let hi = hex_digit(pair[0])?;
+        let lo = hex_digit(pair[1])?;
+        *byte = (hi << 4) | lo;
+    }
+    Some(ClaimAnchor::from_wire_unverified(out))
 }
 
 #[cfg(test)]
@@ -197,7 +270,7 @@ mod tests {
             participant_pubkeys: vec!["pk1".into(), "pk2".into(), "pk3".into()],
             group_kem_pubkey: "gk".into(),
             address_fingerprint: "deadbeef".into(),
-            claim_anchors: (0..3).map(|i| anchor(i).to_hex()).collect(),
+            claim_anchors: (0..3).map(|i| claim_anchor_hex(&anchor(i))).collect(),
             created_at: 1713000000,
             notes: Some("Test group".into()),
         }
@@ -261,21 +334,31 @@ mod tests {
 
     #[test]
     fn a_version_1_file_is_refused_by_its_version() {
-        // A version-1 descriptor has no group KEM key at all.
         assert!(matches!(
-            GroupDescriptor::from_json(&json_without("group_kem_pubkey", 1)),
-            Err(GroupDescriptorError::UnsupportedVersion(1))
+            GroupDescriptor::from_json(&json_without(
+                "group_kem_pubkey",
+                GROUP_DESCRIPTOR_VERSION_BASE
+            )),
+            Err(GroupDescriptorError::EarlierVersion(
+                GROUP_DESCRIPTOR_VERSION_BASE
+            ))
         ));
-        // A version-2 descriptor has no claim anchors.
         assert!(matches!(
-            GroupDescriptor::from_json(&json_without("claim_anchors", 2)),
-            Err(GroupDescriptorError::UnsupportedVersion(2))
+            GroupDescriptor::from_json(&json_without(
+                "claim_anchors",
+                GROUP_DESCRIPTOR_VERSION_GROUP_KEM
+            )),
+            Err(GroupDescriptorError::EarlierVersion(
+                GROUP_DESCRIPTOR_VERSION_GROUP_KEM
+            ))
         ));
-        // Another version is refused by version whatever its fields are.
-        assert!(matches!(
-            GroupDescriptor::from_json(r#"{"version": 4}"#),
-            Err(GroupDescriptorError::UnsupportedVersion(4))
-        ));
+        for version in [0u8, GROUP_DESCRIPTOR_VERSION + 1] {
+            let json = format!(r#"{{"version": {version}}}"#);
+            assert!(matches!(
+                GroupDescriptor::from_json(&json),
+                Err(GroupDescriptorError::UnsupportedVersion(v)) if v == version
+            ));
+        }
     }
 
     #[test]
@@ -336,7 +419,8 @@ mod tests {
             "gk".into(),
             "deadbeef".into(),
             &anchors,
-        );
+        )
+        .unwrap();
         let parsed = GroupDescriptor::from_json(&desc.to_json().unwrap()).unwrap();
         assert_eq!(parsed.claim_anchors().unwrap(), anchors);
     }
@@ -362,12 +446,52 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_claim_anchor_that_is_not_64_hex_digits() {
+    fn rejects_a_claim_anchor_that_is_not_64_lowercase_hex_digits() {
         let mut desc = make_test_descriptor();
         desc.claim_anchors[1] = "zz".repeat(32);
         assert!(matches!(
             GroupDescriptor::from_json(&desc.to_json().unwrap()),
             Err(GroupDescriptorError::BadClaimAnchor { member: 1 })
+        ));
+        desc.claim_anchors[1] = claim_anchor_hex(&anchor(1)).to_uppercase();
+        assert!(
+            matches!(
+                GroupDescriptor::from_json(&desc.to_json().unwrap()),
+                Err(GroupDescriptorError::BadClaimAnchor { member: 1 })
+            ),
+            "uppercase is a second spelling"
+        );
+    }
+
+    #[test]
+    fn new_refuses_a_repeated_anchor_and_a_group_this_codebase_does_not_form() {
+        let repeated = [anchor(0), anchor(1), anchor(0)];
+        assert!(matches!(
+            GroupDescriptor::new(
+                2,
+                3,
+                2,
+                vec!["pk1".into(), "pk2".into(), "pk3".into()],
+                "gk".into(),
+                "deadbeef".into(),
+                &repeated,
+            ),
+            Err(GroupDescriptorError::RepeatedClaimAnchor {
+                first: 0,
+                second: 2
+            })
+        ));
+        assert!(matches!(
+            GroupDescriptor::new(
+                1,
+                1,
+                2,
+                vec!["pk".into()],
+                "gk".into(),
+                "ab".into(),
+                &[anchor(0)]
+            ),
+            Err(GroupDescriptorError::GroupSize { n: 1 })
         ));
     }
 

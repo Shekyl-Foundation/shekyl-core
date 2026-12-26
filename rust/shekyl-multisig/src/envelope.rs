@@ -347,7 +347,7 @@ pub fn open_envelope(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::member_file::MemberSecrets;
+    use crate::member_file::{MemberHandover, MemberSecrets};
     use rand::rngs::OsRng;
     use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
     use shekyl_address::Network;
@@ -391,7 +391,7 @@ mod tests {
         (0u8..)
             .zip(keys)
             .map(|(i, (_, envelope_secret))| {
-                MemberFile::new(
+                MemberHandover::new(
                     address.clone(),
                     i,
                     (0..n).map(|j| [0x50 + j; 32]).collect(),
@@ -410,9 +410,10 @@ mod tests {
                         .unwrap(),
                         transport_secret: Zeroizing::new([tag; 32]),
                         envelope_secret,
-                        claim_seed: claim_seed(i),
                     },
                 )
+                .unwrap()
+                .bind_claim_seed(claim_seed(i))
                 .unwrap()
             })
             .collect()

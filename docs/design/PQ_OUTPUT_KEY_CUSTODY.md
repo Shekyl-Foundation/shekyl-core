@@ -846,7 +846,8 @@ circular dependence on the fingerprint, which commits to the anchor.
 
 **`OKC-Q3`: who generates a member's claim keys.** The ship default is
 dealer mode: the dealer generates `b`, the `y_group` shares and every
-member's KEM secrets, and writes each member's file
+member's KEM secrets, and writes each member's file except the claim
+seed, which the member binds (`OKC-Q3` (i), ruled below)
 ([`PQC_MULTISIG.md`](../PQC_MULTISIG.md) §5.2, §6.6). A member's file is
 not derived from a seed.
 

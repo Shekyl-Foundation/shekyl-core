@@ -144,7 +144,7 @@ were AAD-bound to region 1, rotation would require re-encrypting region
 | `0x01`      | `FULL` — a solo wallet    | `seed[32]`                                  | 32                |
 | `0x02`      | RETIRED — never reuse     | parser refuses with `UnknownCapabilityMode` | —                 |
 | `0x03`      | RETIRED — never reuse     | parser refuses with `UnknownCapabilityMode` | —                 |
-| `0x04`      | `GROUP_MEMBER` — a group wallet (R-30) | the member file (`PQC_MULTISIG.md` §6.6) | bounded: the member file's 9-byte prefix to the largest group's file |
+| `0x04`      | `GROUP_MEMBER` — a group wallet (R-30) | the member file (`PQC_MULTISIG.md` §6.6) | the exact length of a layout Shekyl has written, for a group of 2 to 5 |
 | other       | unknown                   | parser refuses with `UnknownCapabilityMode` | —                 |
 
 **FULL** is a solo wallet: its 32-byte
@@ -154,12 +154,13 @@ network's name (`rust/shekyl-crypto-pq/src/account.rs`;
 [FCMP_PLUS_PLUS.md](FCMP_PLUS_PLUS.md) "Wallet Restore from Seed"). Every
 wallet open re-runs the derivation; no derived key is stored.
 
-**GROUP_MEMBER** is a group wallet: one member's member file, whose exact
-length for each group size is `group_member_content_len(n)`. The envelope
-only bounds it, from the member file's fixed prefix to the largest group's
-length: the member file versions its own layout, and its decoder refuses
-an earlier version by name and a current-version file of the wrong length
-as malformed. This document's format version covers the envelope only. The file is
+**GROUP_MEMBER** is a group wallet: one member's member file. The envelope
+admits it only at `group_member_content_len_for(layout, n)` for a layout
+Shekyl has written and a group size `n` from 2 to 5. The current layout's
+length is `group_member_content_len(n)`. An earlier layout's length is
+admitted so the member-file decoder can refuse that version by name. Any
+other length is `CapContentLenMismatch`, at seal and at open. This
+document's format version covers the envelope only. The file is
 the wallet's backup, and a group wallet has no recovery words. It is its
 own wallet and its own handle (`GroupWalletFile`): a solo open refuses this
 byte by name (`GroupWalletKeysFile`), the group open refuses any other
@@ -215,8 +216,9 @@ than falling back:
    arm, and no other decoder runs on a byte it was not handed.
 3. **`cap_content_len` is validated against the declared mode.**
    `validate_cap_content` enforces FULL: `cap_len == 32` exactly, and
-   GROUP_MEMBER: `cap_len` is `group_member_content_len(n)` for a group
-   size `n` from 2 to 5 (no trailing bytes, no truncation). The seal runs
+   GROUP_MEMBER: `cap_len` is the exact length of a layout Shekyl has
+   written, for a group size `n` from 2 to 5 (no trailing bytes, no
+   truncation, no length that is merely between two layouts). The seal runs
    the same check, so no file is written that open would refuse. Any
    mismatch fails with
    `CapContentLenMismatch { mode, len }`, the typed equivalent of the
