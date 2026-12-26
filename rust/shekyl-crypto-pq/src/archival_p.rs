@@ -179,6 +179,17 @@ fn p_expand_32(
     p_expand(master_seed, net, label, p_slot)
 }
 
+/// HKDF-Expand to the SLH-DSA-SHA2-192s seed form,
+/// `SK.seed ‖ SK.prf ‖ PK.seed`.
+fn p_expand_72(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: ArchivalPLabel<SLH_LABEL_BYTES>,
+    p_slot: u32,
+) -> Zeroizing<[u8; SLH_LABEL_BYTES]> {
+    p_expand(master_seed, net, label, p_slot)
+}
+
 // --- per-row intermediate derivations (KAT Tier-1 pins) ----------------------
 
 /// `P` payment spend 64-byte intermediate; wide-reduce via [`wide_reduce_to_scalar`].
@@ -506,11 +517,10 @@ pub struct ArchivalPKeys {
     /// The receipt key's secret half. The bond record carries the public
     /// half (`ReceiptSignPk`, the JoinMarket post's receipt-key field, beside
     /// the identity and bond-spend keys; `FN_DSA_HYBRID.md` §8, increment
-    /// 3), and the serving route's receipt
-    /// signer signs with this one (`ResidentReceiptKey` in
-    /// `shekyl-engine-core`, increment 4) — **staged**: no production path
-    /// selects that signer until a verifier accepts a scheme-3 receipt, so
-    /// nothing on a live route signs with it today.
+    /// 3). The serving route signs every pass with this key: the serving
+    /// task's signer is `ResidentReceiptKey` (`shekyl-engine-core`,
+    /// `stake_engine/serving`), and the chain checks a pass under the bond
+    /// record's receipt key (`shekyl-chain-ingest`, `shard_facts.rs`).
     pub receipt_sign_sk: FnDsaHybridSecretKey,
 
     /// GF-9 serving-side v3 onion keypair, from [`derive_p_onion_keypair`].
@@ -773,7 +783,8 @@ pub fn derive_slot_intermediate_for_tests<const N: usize>(
 mod slot;
 
 pub use slot::{
-    derive_control_key, derive_exit_keys, derive_release_tx_key_seed, ControlPublicKey,
+    derive_control_key, derive_exit_claim_public_keys, derive_exit_keys,
+    derive_persona_claim_public_keys, derive_release_tx_key_seed, ControlPublicKey,
     ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
 };
 
