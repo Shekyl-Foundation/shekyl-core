@@ -1108,7 +1108,7 @@ One line each, with the reason the ruling gave.
 - **The GUI wallet** passes its picker's selection to `stake`, shows the
   disclosure of SL-D10, and loses its drain control (SL-D13). Those
   changes are made in the GUI's repository.
-- **Bond sizing** is its own round, planned for alpha.14 separately.
+- **Bond sizing** is its own round, after alpha.14 (Rick, 2026-12-26).
 
 ## 7. Documents swept with the rest of the build
 
