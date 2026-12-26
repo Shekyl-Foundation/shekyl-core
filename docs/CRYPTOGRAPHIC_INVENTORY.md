@@ -44,8 +44,8 @@ retired Shekyl fork of 0.5.0 did (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r); fip
 | Primitive | Crate / pin | Role | Audit status |
 |---|---|---|---|
 | ML-KEM-768 | `fips203 =0.5.0` (**exact**) | Output encryption / address `ek` (hybrid KEM with X25519) | No external audit. Exact-pinned: the crate's internal `DummyRng { fill_bytes = unimplemented!() }` pattern makes silent minor-version drift a panic hazard (rationale at the pin) |
-| ML-DSA-65 | `fips204 =0.5.2` (**exact**), the crates.io release, no `[patch]` | PQ half of `HybridEd25519MlDsa` (all four §2 surfaces); per-persona archival signing key; an account's or a multisig member's ML-DSA-65 claim key (`PQ_OUTPUT_KEY_CUSTODY.md` §12.2, §12.8), generated from `ξ` itself | No external audit. Same exact-pin rationale. **ACVP keyGen KATs vendored** for the claim key's path (`test_vectors/ML_DSA_65_ACVP/`, NIST ACVP-Server `a7f283cdc`) |
-| SLH-DSA-192s | `fips205 =0.5.0` (**exact**) | Wallet message signing (SM round; the last Module-LWE/SIS-**uncorrelated** signature surface) and the ratified address-v2 48-byte pk field; an account's or a multisig member's SLH-DSA claim key (`PQ_OUTPUT_KEY_CUSTODY.md` §12.2, §12.8) | No external audit; **ACVP cross-check KATs vendored in our own `test_vectors/`** (NIST ACVP-Server `a7f283cdc`), which forecloses the unfixable nonconforming-keygen branch |
+| ML-DSA-65 | `fips204 =0.5.2` (**exact**), the crates.io release, no `[patch]` | PQ half of `HybridEd25519MlDsa` (all four §2 surfaces); per-persona archival signing key; an account's, a multisig member's or a persona slot's ML-DSA-65 claim key (`PQ_OUTPUT_KEY_CUSTODY.md` §12.2, §12.4, §12.8), generated from `ξ` itself | No external audit. Same exact-pin rationale. **ACVP keyGen KATs vendored** for the claim key's path (`test_vectors/ML_DSA_65_ACVP/`, NIST ACVP-Server `a7f283cdc`) |
+| SLH-DSA-192s | `fips205 =0.5.0` (**exact**) | Wallet message signing (SM round; the last Module-LWE/SIS-**uncorrelated** signature surface) and the ratified address-v2 48-byte pk field; an account's, a multisig member's or a persona slot's SLH-DSA claim key (`PQ_OUTPUT_KEY_CUSTODY.md` §12.2, §12.4, §12.8) | No external audit; **ACVP cross-check KATs vendored in our own `test_vectors/`** (NIST ACVP-Server `a7f283cdc`), which forecloses the unfixable nonconforming-keygen branch |
 | FN-DSA-1024 | `fn-dsa =0.4.0` with `fn-dsa-comm`, `-kgen`, `-sign`, `-vrfy` (**exact**, all five) | PQ half of `HybridEd25519FnDsa` (hybrid scheme 3). Each archival persona derives a receipt key under it (`ArchivalPKeys::receipt_sign_pk`), which signs the serve receipt (`SCHEME_DOMAIN_RECEIPT`). A block's witness signs its bundle commitment with a fresh scheme-3 key per block (`SCHEME_DOMAIN_WITNESS_BUNDLE`) | No external audit. **Pre-standard**: FIPS 206 is not final, and a genesis-tagged build on a pre-1.0 crate is refused (`check_fn_dsa_genesis_gate.py`). Dependency record: [`design/FN_DSA_HYBRID.md`](design/FN_DSA_HYBRID.md) §2 |
 | Ed25519 | `ed25519-dalek 2.2.0` / `curve25519-dalek` | Classical half of every hybrid signature; the **house Schnorr** (`crate::schnorr`, raw spend scalar — dalek `SigningKey` structurally cannot sign for it) for reserve proofs and the message-signing outer half | RustCrypto/dalek lineage (community-audited upstream); house Schnorr is ours, hedged-nonce |
 | cSHAKE256 | `sha3 0.10` | Every domain-separated derivation/preimage (mechanism 1 of §3; 60 domains) | RustCrypto audited lineage |
@@ -405,10 +405,25 @@ never read by consensus. Its known answer is computed by
 `scripts/kat/stdlib_cshake.py`, not regenerated from the crate's output.
 The counts do not move.
 
+The output key custody build (`OKC-Q1`, `PQ_OUTPUT_KEY_CUSTODY.md`
+§12.2–§12.4; slices 1, 5 and 6a) adds two mechanism-1 customizations and
+six mechanism-2 infos. The customizations are the anchors' frames,
+`shekyl/claim-anchor-v1` (an account's, and each persona slot's two) and
+`shekyl/multisig-claim-anchor-v1` (a group's), each framed under the
+network's name. The infos are an account's two claim keys,
+`shekyl/claim-key-ml-dsa-65-v1` and `shekyl/claim-key-slh-dsa-v1`, and a
+persona slot's four, `shekyl-archival-p-claim-ml-dsa-65-v1`,
+`-claim-slh-dsa-v1`, `-exit-claim-ml-dsa-65-v1` and
+`-exit-claim-slh-dsa-v1`, the SLH-DSA ones expanding to 72 bytes. A
+multisig member's claim keys take the account's two infos over its own
+32-byte seed, so they add no string. Mechanism 1 is 63, mechanism 2 is 7
+salts and 53 infos, and the five mechanisms total 153 (158 with the two
+micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
-| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 61 | 0 |
-| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 47 infos | 0 |
+| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 63 | 0 |
+| 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 53 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
 | 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
@@ -420,7 +435,7 @@ three info labels (`shekyl-ed25519-spend/-view/-ml-kem-768`) are reused by the w
 derivation and the harness fixture wallet's test-only derivation, which differ only by
 salt — legitimately distinct, not a collision.
 
-**Frozen vs. live.** 15 of the 139 are **frozen-inherited** (mech-3: the FROST
+**Frozen vs. live.** 15 of the 153 are **frozen-inherited** (mech-3: the FROST
 ciphersuite id/context, the SAL-multisig transcript root and four of `shekyl-frost`'s own labels; mech-5: the FCMP++
 generator and Bulletproof(+) DSTs). Frozen strings are byte-identical to the
 un-vendored upstream, are pinned by derived-output KATs, and are **rule-93
