@@ -103,6 +103,23 @@ macro_rules! persona_seed_set {
             }
         }
 
+        impl $name {
+            /// Append the fixed-width form: each row's bytes in list order.
+            /// The caller sizes `out` so that this does not reallocate.
+            fn write_to(&self, out: &mut Vec<u8>) {
+                $( out.extend_from_slice(self.$field.as_array()); )+
+            }
+
+            /// Read the fixed-width form from the front of `cursor`. Every
+            /// value of a row's width is a seed, so only the length can be
+            /// wrong; `None` when the bytes run out.
+            fn read_from(cursor: &mut &[u8]) -> Option<Self> {
+                Some(Self {
+                    $( $field: take_heap(cursor)?, )+
+                })
+            }
+        }
+
         impl std::fmt::Debug for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(concat!(stringify!($name), "([REDACTED])"))
@@ -149,6 +166,13 @@ persona_seed_set! {
         /// [`TxKey::from_release_seed`] makes a key.
         release_tx: seed ARCHIVAL_P_RELEASE_TX_SEED_INFO,
     }
+}
+
+/// Take `N` bytes from the front of `cursor` into one heap address.
+fn take_heap<const N: usize>(cursor: &mut &[u8]) -> Option<HeapSecret<N>> {
+    let (head, rest) = cursor.split_first_chunk::<N>()?;
+    *cursor = rest;
+    Some(HeapSecret::copied_from(head))
 }
 
 // STS-Q18 states the two lengths; the lists are what make them.
@@ -625,6 +649,15 @@ pub fn derive_persona_handoff(
         },
     ))
 }
+
+#[path = "archival_p_seal.rs"]
+mod seal;
+
+pub use seal::{
+    PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey, PersonaHandoff, PersonaWrappingKey,
+    PERSONA_BODY_STORE_BLOCK_VERSION, PERSONA_CUSTODY_BLOCK_VERSION, PERSONA_KEYSTORE_AEAD_INFO,
+    PERSONA_KEYSTORE_MAGIC, PERSONA_SERVING_BLOCK_VERSION,
+};
 
 #[cfg(test)]
 #[path = "archival_p_halves_tests.rs"]

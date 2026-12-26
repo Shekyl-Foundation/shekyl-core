@@ -300,9 +300,12 @@ pub fn derive_p_bond_spend_ml_dsa_seed(
 ///
 /// # Callers
 ///
-/// **One production caller: [`derive_p_onion_keypair`]**, which bundle
-/// assembly ([`derive_archival_p_keys`]) calls. Outside this crate the seed
-/// does not exist: a caller gets the keypair. The known-answer tests reach
+/// **One production caller: [`derive_p_onion_keypair`].** The persona's
+/// serving seed set (`archival_p_halves.rs`) expands the same label for the
+/// staking service's serving half, which keeps the seed in its sealed block
+/// (`STAKING_SERVICE.md` STS-Q18). Outside this crate the seed exists only in
+/// that block's two forms, the sealed one and the handoff one, which this
+/// crate alone writes and reads: a caller gets the keypair. The known-answer tests reach
 /// the seed through `derive_p_hs_id_seed`, compiled only under `test-utils`,
 /// so the frozen seed vectors stay pinned.
 ///
@@ -336,8 +339,9 @@ pub fn derive_p_hs_id_seed(
 
 /// A persona's v3 onion keypair — GF-9: the `hs_id_seed` for
 /// `(master_seed, net, p_slot)`, expanded. The seed is wiped before this
-/// returns and never leaves this crate; the keypair is what the serving path
-/// holds and hands Tor.
+/// returns; the keypair is what the serving path holds and hands Tor. The
+/// staking service's serving half keeps the seed itself, sealed
+/// (`STAKING_SERVICE.md` STS-Q18), and rebuilds this keypair from it.
 #[must_use]
 pub fn derive_p_onion_keypair(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -684,6 +688,11 @@ pub use halves::{
     PersonaCustodySeeds, PersonaHalfError, PersonaKey, PersonaServingBlock, PersonaServingKeys,
     PersonaServingPublic, PersonaServingSeeds, PERSONA_CUSTODY_SEED_BYTES,
     PERSONA_CUSTODY_SEED_LABELS, PERSONA_SERVING_SEED_BYTES, PERSONA_SERVING_SEED_LABELS,
+};
+pub use halves::{
+    PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey, PersonaHandoff, PersonaWrappingKey,
+    PERSONA_BODY_STORE_BLOCK_VERSION, PERSONA_CUSTODY_BLOCK_VERSION, PERSONA_KEYSTORE_AEAD_INFO,
+    PERSONA_KEYSTORE_MAGIC, PERSONA_SERVING_BLOCK_VERSION,
 };
 
 pub use slot::{

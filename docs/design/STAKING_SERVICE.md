@@ -1648,7 +1648,14 @@ first:
   that only the recipient holds. The exit keys gain such an anchor, and
   so does the persona destination, and the handoff carries both anchors,
   never the claim keys
-  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). The `0x07`
+  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). In
+  `shekyl-crypto-pq` the wallet makes them with
+  `derive_persona_claim_public_keys` and `derive_exit_claim_public_keys`,
+  each a `ClaimPublicKeys` whose `anchor()` is the `ClaimAnchor` handed
+  over. The custody half reads one with
+  `ClaimAnchor::from_wire_unverified`: an anchor is not a key and proves
+  nothing by itself, and the anchors arrive under the handoff key's
+  signature, which is what the half checks. The `0x07`
   entry stays 64 bytes, and the hash covers its leaf point alone
   (above). The anchor closes
   the gap where it matters: a claim on an exit output must also sign
