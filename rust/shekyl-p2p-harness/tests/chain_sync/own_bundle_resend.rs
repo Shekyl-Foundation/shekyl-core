@@ -15,7 +15,7 @@ use shekyl_transport_layer::SocketId;
 use shekyl_types::BlockHeight;
 
 use super::{
-    connect_local, committed_block, heights, holds_claim, link, logs, note_bundle, queued, rng,
+    committed_block, connect_local, heights, holds_claim, link, logs, note_bundle, queued, rng,
     session_rng, spend, Bundles, Link, Witness, LIMIT,
 };
 
