@@ -406,9 +406,11 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
 }
 
 /// A build counts an output ready only once its block is finality-deep
-/// under the default reorg depth: [`SPENDABLE_AGE`] blocks to enter the tree
-/// and [`shekyl_curve_tree::REF_ANCHOR_AGE`] more to reach the reference
-/// block, together deeper than
+/// under the default reorg depth: [`SPENDABLE_AGE`] blocks to mature, one
+/// more for the next block to drain it into the tree
+/// ([`shekyl_curve_tree::drained_through`]), and
+/// [`shekyl_curve_tree::REF_ANCHOR_AGE`] more for that tree to be the
+/// reference block's, together deeper than
 /// [`MIN_REORG_DEPTH`](shekyl_engine_state::MIN_REORG_DEPTH). A stake's
 /// funding is built on this selection (`StakeServices::build_funding`
 /// through the pending-tx engine), so every input it spends sits below the
@@ -445,7 +447,9 @@ fn a_build_counts_only_finality_deep_outputs() {
         .expect("the deep outputs are ready");
     assert_eq!(
         shallowest,
-        SPENDABLE_AGE.to_raw() + shekyl_curve_tree::REF_ANCHOR_AGE.to_raw(),
+        SPENDABLE_AGE.to_raw()
+            + shekyl_types::BlockCount::ONE.to_raw()
+            + shekyl_curve_tree::REF_ANCHOR_AGE.to_raw(),
         "the shallowest ready output has just entered the reference block's tree"
     );
     assert!(
