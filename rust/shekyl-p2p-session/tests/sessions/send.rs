@@ -403,6 +403,111 @@ session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
     }
 });
 
+/// Load `session` as [`hop`]'s busy link is loaded: a 900 kB fluff notice
+/// and a 2 MB header reply handed over, still leaving.
+async fn load(
+    rig: &mut Rig,
+    wire: &mut crate::common::Wire,
+    session: &shekyl_p2p_session::Established,
+) {
+    session.send(&notice(900_000, 1)).expect("taken");
+    let (asked, _) = asked_for_headers(rig, wire).await;
+    asked.reply(&headers_reply(2_000_000)).expect("taken");
+}
+
+/// The median, the 99th percentile and the largest of `took`, in
+/// microseconds.
+fn spread(mut took: Vec<Duration>) -> (u128, u128, u128) {
+    took.sort();
+    let at = |q: usize| took[(took.len() * q / 100).min(took.len() - 1)].as_micros();
+    (at(50), at(99), took.last().expect("a reading").as_micros())
+}
+
+/// How long until `seen` holds on what the far side has read, polling.
+async fn until(
+    wire: &mut crate::common::Wire,
+    from: std::time::Instant,
+    mut seen: impl FnMut(&mut crate::common::Wire, &[shekyl_p2p_session::harness::Heard]) -> bool,
+) -> Duration {
+    let mut heard = Vec::new();
+    loop {
+        heard.extend(wire.read_now());
+        if seen(wire, &heard) {
+            return from.elapsed();
+        }
+        assert!(from.elapsed() < Duration::from_secs(5), "never arrived");
+        tokio::task::yield_now().await;
+    }
+}
+
+// The session's own delay, read in the in-memory harness before and after
+// the session became an owner (`SESSION_OWNER_ROUND.md` §5): from a
+// block announcement's hand-over to its first cell on the wire, and from a
+// carrier's tick to its window on the wire, on an idle link and on a busy
+// one (`hop`'s load). The spread is printed and is a reading, not a pass
+// mark; what is asserted is only that each arrives within a second.
+//
+// Red edit: in `LinkState::window`, cut the window and do not push it (the
+// window never arrives), or in `SessionHandle::send`, encode the notice and
+// drop it (its first cell never arrives).
+session_test!(
+    a_hand_over_and_a_window_reach_the_wire_in_these_times,
+    async {
+        const READINGS: usize = 20;
+        let window = shekyl_link::Window::new(shekyl_link::WINDOW_LEN).expect("the window");
+        let mut port = 80;
+        for busy in [false, true] {
+            port += 1;
+            let mut rig = Rig::new(no_sync());
+            let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
+            let session = rig.establish_inbound(&mut wire).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if busy {
+                load(&mut rig, &mut wire, &session).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let mut first = Vec::with_capacity(READINGS);
+            let mut windows = Vec::with_capacity(READINGS);
+            for _ in 0..READINGS {
+                let from = std::time::Instant::now();
+                session.send(&block(4_000)).expect("taken");
+                first.push(
+                    until(&mut wire, from, |wire, heard| {
+                        heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                            || wire.unfinished().contains(&Command::NewCompactBlock)
+                    })
+                    .await,
+                );
+                until(&mut wire, from, |_, heard| {
+                    heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                })
+                .await;
+                let pushed = wire.pushes().len();
+                let from = std::time::Instant::now();
+                session.send_dummy(window).expect("taken");
+                windows.push(
+                    until(&mut wire, from, |wire, _| {
+                        wire.pushes()[pushed..].contains(&shekyl_link::WINDOW_LEN)
+                    })
+                    .await,
+                );
+            }
+            let link = if busy { "busy" } else { "idle" };
+            for (what, took) in [
+                ("hand-over to first cell", first),
+                ("tick to window", windows),
+            ] {
+                assert!(
+                    took.iter().all(|t| *t < Duration::from_secs(1)),
+                    "{what}: {took:?}"
+                );
+                let (median, p99, most) = spread(took);
+                println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
+            }
+        }
+    }
+);
+
 /// A header reply of `bytes` bytes of blob.
 fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {
     Reply::Headers(shekyl_levin::ResponseHeaders {
