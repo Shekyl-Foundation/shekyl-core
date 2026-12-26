@@ -88,6 +88,9 @@ fn the_lists_are_the_ruled_lists() {
 fn every_label_is_in_one_block_or_named_in_neither() {
     let serving = infos(PERSONA_SERVING_SEED_LABELS);
     let custody = infos(PERSONA_CUSTODY_SEED_LABELS);
+    // Every misplaced label is reported, not only the first: a label moved
+    // into a block shows both where it went and the one it displaced.
+    let mut faults = Vec::new();
     for row in ARCHIVAL_P_LABELS {
         let info = row.info();
         let places = (
@@ -95,18 +98,29 @@ fn every_label_is_in_one_block_or_named_in_neither() {
             count(&custody, info),
             count(IN_NEITHER_BLOCK, info),
         );
-        assert!(
-            matches!(places, (1, 0, 0) | (0, 1, 0) | (0, 0, 1)),
-            "{} must be in exactly one of serving, custody or neither; it is in {places:?}",
-            String::from_utf8_lossy(info),
-        );
+        if !matches!(places, (1, 0, 0) | (0, 1, 0) | (0, 0, 1)) {
+            faults.push(format!(
+                "{} is in (serving, custody, neither) = {places:?}",
+                String::from_utf8_lossy(info)
+            ));
+        }
     }
     // Every entry of the three lists is a family row, so none can name a
     // label the family does not hold.
     let family = infos(ARCHIVAL_P_LABELS);
     for info in serving.iter().chain(&custody).chain(IN_NEITHER_BLOCK) {
-        assert_eq!(count(&family, info), 1, "{}", String::from_utf8_lossy(info));
+        if count(&family, info) != 1 {
+            faults.push(format!(
+                "{} is not one row of the family",
+                String::from_utf8_lossy(info)
+            ));
+        }
     }
+    assert!(
+        faults.is_empty(),
+        "each label must be in exactly one of serving, custody or neither:\n{}",
+        faults.join("\n")
+    );
 }
 
 fn vectors(json: &str) -> serde_json::Value {
