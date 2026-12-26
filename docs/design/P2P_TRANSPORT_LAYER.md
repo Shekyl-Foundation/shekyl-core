@@ -2049,6 +2049,19 @@ session's form with a kind of its own, in the class `SessionRefused` is
 (`CloseKind::refuses_session`), and its dial failure is the form
 failure's: local, with the stream opened.
 
+**Amended 2026-12-26 (the session as an owner, `SESSION_OWNER_ROUND.md`
+`LO-3` and `LO-Q1`).** Two kinds are added in the third row.
+`InboxOverrun` (28): a message to the session's inbox found it full. Every
+message an owner sends the session spends or returns a token the session
+gave it, and the inbox holds one for each token there can be, so the close
+is a fault of this node's count and judges the peer for nothing. It is
+outside the session-refusal class: its dial failure is an ordinary drop.
+`ReplyBeforeAsked` (29): a reply opened before the last cell of its request
+was cut for the transport (`LINK_LAYER_LAYOUT.md` §5, transition 10), so
+the peer answered what it cannot have read. It is a refusal of the
+session's form with a kind of its own, in the class `SessionRefused` and
+`RequestPastTable` are, and its dial failure is the form failure's.
+
 This table is a requirement of the transport layer. It is not implemented
 on the pipe. A failure an operator can act on is one of these values
 (rule 82), not a generic drop. On the overlays that is

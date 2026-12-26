@@ -137,18 +137,33 @@ close_kinds! {
     // that keeps to the table never reaches it. A refusal of the
     // session's form with its own kind ([`CloseKind::refuses_session`]).
     (27, RequestPastTable, ChannelExists),
+    // A message to the session's inbox found it full (Rick, 2026-12-26,
+    // `LO-3`). Every message an owner sends spends or returns a token the
+    // session gave it, and the inbox holds one for each token there is
+    // (`SESSION_INBOX`), so this is a fault of this node's own count, and
+    // judges the peer for nothing.
+    (28, InboxOverrun, ChannelExists),
+    // A reply opened before the last cell of its request was cut: the
+    // peer answered what it cannot have read (Rick, 2026-12-26, `LO-Q1`;
+    // `LINK_LAYER_LAYOUT.md` §5, transition 10). A refusal of the
+    // session's form with its own kind ([`CloseKind::refuses_session`]).
+    (29, ReplyBeforeAsked, ChannelExists),
 }
 
 impl CloseKind {
     /// Whether this node closed the session because the peer broke the
     /// session's form: [`Self::SessionRefused`], and any refusal of that
     /// class that carries a kind of its own, which
-    /// [`Self::RequestPastTable`] does. A reader that treats
+    /// [`Self::RequestPastTable`] and [`Self::ReplyBeforeAsked`] do. A
+    /// reader that treats
     /// `SessionRefused` as a class (the dialer's lists) asks this, so a
     /// refusal given its own kind stays in the class it came from.
     #[must_use]
     pub const fn refuses_session(self) -> bool {
-        matches!(self, Self::SessionRefused | Self::RequestPastTable)
+        matches!(
+            self,
+            Self::SessionRefused | Self::RequestPastTable | Self::ReplyBeforeAsked
+        )
     }
 }
 
@@ -231,6 +246,8 @@ mod tests {
             CloseKind::FramingMismatch,
             CloseKind::SendStalled,
             CloseKind::RequestPastTable,
+            CloseKind::InboxOverrun,
+            CloseKind::ReplyBeforeAsked,
         ];
         let after = [
             CloseKind::PeerClosed,
@@ -242,6 +259,8 @@ mod tests {
             CloseKind::FramingMismatch,
             CloseKind::SendStalled,
             CloseKind::RequestPastTable,
+            CloseKind::InboxOverrun,
+            CloseKind::ReplyBeforeAsked,
         ];
         assert_eq!(kinds_in(Phase::BeforeChannel), before);
         assert_eq!(kinds_in(Phase::Gap), gap);
@@ -256,16 +275,18 @@ mod tests {
             .collect()
     }
 
-    /// The session-refusal class is `SessionRefused` and the one refusal
-    /// of that class with a kind of its own, a request past the command
-    /// table: a kind added to the table is outside the class until someone
-    /// puts it in. A framing mismatch is outside it: it is not a delivery
-    /// an owner declined.
+    /// The session-refusal class is `SessionRefused` and the two refusals
+    /// of that class with a kind of their own, a request past the command
+    /// table and a reply before its request was sent: a kind added to the
+    /// table is outside the class until someone puts it in. A framing
+    /// mismatch is outside it: it is not a delivery an owner declined. Nor
+    /// is an inbox overrun, which is this node's own count.
     ///
-    /// Red edit: answer `false` for either in `refuses_session`; the
+    /// Red edit: answer `false` for any of the three in
+    /// `refuses_session`; the
     /// dialer then reads that close as an ordinary drop.
     #[test]
-    fn the_session_refusal_class_is_two_kinds() {
+    fn the_session_refusal_class_is_three_kinds() {
         let class: Vec<CloseKind> = CloseKind::ALL
             .iter()
             .copied()
@@ -273,7 +294,11 @@ mod tests {
             .collect();
         assert_eq!(
             class,
-            [CloseKind::SessionRefused, CloseKind::RequestPastTable]
+            [
+                CloseKind::SessionRefused,
+                CloseKind::RequestPastTable,
+                CloseKind::ReplyBeforeAsked
+            ]
         );
         for kind in class {
             assert!(kind.applies_in(Phase::Gap) && kind.applies_in(Phase::AfterChannel));
@@ -309,6 +334,8 @@ mod tests {
             (25, CloseKind::FramingMismatch),
             (26, CloseKind::SendStalled),
             (27, CloseKind::RequestPastTable),
+            (28, CloseKind::InboxOverrun),
+            (29, CloseKind::ReplyBeforeAsked),
         ];
         assert_eq!(CloseKind::ALL.len(), numbers.len());
         for (code, kind) in numbers {
