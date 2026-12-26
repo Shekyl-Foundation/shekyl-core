@@ -104,6 +104,8 @@ struct Year {
     staker_share_of_payout: Option<f64>,
     service: Service,
     market: Option<AnnualMarket>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    historical_a3: Option<observations::Historical>,
     release_recovery: Vec<Recovery>,
     incentives: Adversaries,
 }
@@ -275,7 +277,7 @@ pub(crate) fn run(
     scope: PlacementScope,
 ) -> Result<(Report, String), String> {
     let started = Instant::now();
-    let mut report = fold(params, scenario, targets);
+    let mut report = fold(params, scenario, targets, &scope);
     let fold_time = started.elapsed();
     let pricing = Instant::now();
     if report.market_unavailable.is_none() {
@@ -307,7 +309,12 @@ pub(crate) fn run(
     Ok((report, timing))
 }
 
-fn fold(params: &SimParams, scenario: &ScenarioConfig, targets: BudgetTargets) -> Report {
+fn fold(
+    params: &SimParams,
+    scenario: &ScenarioConfig,
+    targets: BudgetTargets,
+    scope: &PlacementScope,
+) -> Report {
     let mut probe = Probe::new(params, scenario);
     let aggs = a1_year_aggs_probed(params, scenario, &mut probe);
     let flat = params.fee.flat_per_tx_atomic().is_some();
@@ -346,6 +353,8 @@ fn fold(params: &SimParams, scenario: &ScenarioConfig, targets: BudgetTargets) -
             miner_share_of_payout: share(totals.miner),
             staker_share_of_payout: share(totals.staker),
             service,
+            historical_a3: (market.is_some() && !flat && scope.includes_year(a.year))
+                .then(|| observations::Historical::read(a, params)),
             market,
             release_recovery: totals.recovery,
             incentives,
@@ -446,7 +455,12 @@ mod tests {
             .unwrap();
         let mut scenario = step_scenario(&params);
         scenario.sim_years = 3;
-        let report = fold(&params, &scenario, BudgetTargets::default());
+        let report = fold(
+            &params,
+            &scenario,
+            BudgetTargets::default(),
+            &PlacementScope::default(),
+        );
         let mut reader = crate::eup4::YearReader::new(&params, &scenario);
         let plain = a1_year_aggs_probed(&params, &scenario, &mut reader);
         assert_eq!(report.years.len(), 3);
@@ -505,7 +519,12 @@ mod tests {
         scenario.sim_years = 2;
         let end = scenario.sim_years * params.blocks_per_year() - 1;
         scenario.volume.get_volume = Box::new(move |block, _| u64::from(block >= end - 1));
-        let report = fold(&params, &scenario, BudgetTargets::default());
+        let report = fold(
+            &params,
+            &scenario,
+            BudgetTargets::default(),
+            &PlacementScope::default(),
+        );
         assert!(report.incomplete_horizon);
         assert_eq!(report.last_valid_year, 1);
         assert_eq!(report.years.len(), 1);
@@ -527,7 +546,12 @@ mod tests {
         params.fee = SimParams::section_12_14_control().fee;
         let mut scenario = crate::scenarios::scenario_1_baseline(&params);
         scenario.sim_years = 1;
-        let report = fold(&params, &scenario, BudgetTargets::default());
+        let report = fold(
+            &params,
+            &scenario,
+            BudgetTargets::default(),
+            &PlacementScope::default(),
+        );
         assert!(report.market_unavailable.is_some());
         let y = &report.years[0];
         assert!(y.market.is_none());

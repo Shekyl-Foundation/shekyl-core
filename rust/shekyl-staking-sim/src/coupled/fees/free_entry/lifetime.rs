@@ -95,6 +95,17 @@ fn quote(
         })
 }
 
+/// Both the lifetime and the A3 cadence probe take the longest legal
+/// prefix before checking whether its gross covers the transaction.
+pub(super) fn longest_prefix(
+    available: usize,
+    mut candidate: impl FnMut(usize) -> Option<Tx>,
+) -> Option<(usize, Tx)> {
+    (1..=available.min(CAP))
+        .rev()
+        .find_map(|len| candidate(len).map(|tx| (len, tx)))
+}
+
 pub(super) fn simulate(
     p: &Persona,
     y: &Snapshot,
@@ -150,8 +161,7 @@ pub(super) fn simulate(
                     last_refusal = Some(reason);
                     break;
                 }
-                let max = (i + 1 - start).min(CAP);
-                let Some((len, tx)) = (1..=max).rev().find_map(|len| {
+                let Some((len, tx)) = longest_prefix(i + 1 - start, |len| {
                     quote(
                         p,
                         shape,
@@ -160,7 +170,6 @@ pub(super) fn simulate(
                         start..start + len,
                         &mut cache,
                     )
-                    .map(|tx| (len, tx))
                 }) else {
                     last_refusal = Some(Refusal::Weight);
                     break;

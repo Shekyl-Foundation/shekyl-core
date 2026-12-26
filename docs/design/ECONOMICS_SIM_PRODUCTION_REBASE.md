@@ -7215,6 +7215,239 @@ compilation. The median increase of 0.003 s is inside run-to-run
 variation. The two new tests exercise the observer and the placement
 filters. The census and integer-only work checks introduce no new job.
 
+### 5.51 A3 stranding on market observations
+
+**Predictions, 2026-12-25, before the run.** Start at `46c30ac316`.
+Repeat §5.50 on standard baseline traffic. Every estimate assumes
+fresh yearly placement, one holding size at a time, zero operating
+cost, staggered wallet arrivals and service by every bonded market
+holder. Each bound below applies to each of the three seeds separately.
+
+| Year | Ten shards | Scheduled claim capacity | 4,096 shards |
+| --- | --- | --- | --- |
+| 1 | <0.001% | <0.001% | <0.001% |
+| 10 | <0.001% | <0.001% | <0.001% |
+| 30 | <1% | <0.01% | <0.01% |
+
+These are fractions of budget stranded at the window opportunity.
+I expect every persona to submit at least one claim there, with some
+small final batches falling short in year 30. The 26-epoch window
+exceeds the 15-epoch emission limit even before the weight check.
+Use the free-entry wallet's oldest fitting prefixes at that opportunity
+and test fee cover separately on each transaction. Also test a single
+epoch. I expect more unclaimed reward at one epoch in every ten-shard
+market.
+
+I expect no zero credits at ten shards in year 1. The 2.1–2.3% lost
+to work rounding in §5.50 changes the weights on both sides of the
+reward division. I expect less than 0.001% of budget lost to reward
+flooring in every market. Against the historical post-D1 linear
+window control for the same year I expect slightly more stranding
+at all three sizes in years 1 and 10 (under 0.001 percentage point
+more), and less than one point more in year 30. The old populations
+are smaller and the proxy send is cheap to amortise.
+
+**How to read the instrument.** Predictions are in `b73fcf0f7b`.
+Repeat the §5.50 command. The `a3` member of each
+`market_observations` row belongs to that year, role, size and seed.
+All readings are pending review. The basis on every observation is
+fresh yearly placement, one holding size at a time, zero operating
+cost, staggered wallet arrivals and service by every bonded market
+holder. These are separate hypothetical markets. Only the wallet's
+draws vary portfolios within one market. This experiment can neither
+confirm nor refute the old claim that a **mixture** of small and
+large portfolios drives stranding.
+
+**Reward and fee.** For each exact work value in H's histogram, call
+`reward_share_floor` with the same epoch purse as free entry
+(`purse_atomic` on the snapshot's emission, fee pool and penalty)
+and H's total credited milli. The 10th, 50th and 90th percentiles
+are nearest ranks by work, weighted by the number of personas.
+A3 needs no additional retained portfolios. The histogram supplies
+the reward distribution. It cannot supply a transaction quote or
+the free-entry lifetime against which to check the result.
+
+For those, use the first occupied class in the balanced free-entry
+book at the observed population. Hold its Standard fee quote fixed
+within a market. This keeps the priced holding size, midpoint shard
+IDs, encoding of work and reward, backing reservation, fee tier,
+tree depth and transaction limit. The wallet's actual picks determine
+each reward. A3 does not re-encode each random portfolio. A different
+encoded length could move a decision near the fee boundary. A3
+measures the decision to claim, excluding post, release and operating
+expenses. The free-entry search already accounted for entry and exit.
+
+**Cadence.** Freeze the per-epoch share through the opportunity.
+`every_epoch` quotes one row. At the window opportunity the wallet
+tries the oldest prefix that fits, up to the consensus cap per
+emission. The literal one-transaction reading
+(`one_transaction_per_window`) stops there. The split reading
+(`window`) tries the next prefix until none remain or one fails the
+fee test. In both, the persona submits a transaction only when the
+accrued positive reward in that transaction covers its fee, including
+equality. Each opportunity covers a disjoint window. Any unsubmitted
+remainder ages out before another attempt. A partial claimant counts
+as claiming. A3 reports gross mint, before subtracting the fee, and
+keeps the entire list of quotes, even for refused transactions.
+
+For a cadence of C epochs, the denominator is C times one epoch's
+budget. Subtract all allocated shares to get the reward-floor
+remainder. Subtract submitted shares from allocated shares to get
+unclaimed rewards. The sum of those two losses divided by the
+denominator is the stranded share. Work rounding has already changed
+the weights and their sum before the reward division. A zero budget
+has no stranded fraction. A vacant market has no fee quote, reward
+percentiles or fraction of non-claimants.
+
+**Control.** Each selected year also carries `historical_a3` for
+2,000, 20,000 and 60,000 archivers. Use Stage 2's own annual
+aggregate, flat-25 budget, age zero, mean replication, mixed classes,
+linear post-D1 credit and ordinary-send proxy. Its amounts are per
+epoch. Its old window test divides the proxy cost by the window in
+whole atomic units before comparing, with no byte or row cap. The
+comparison changes several inputs at once. Stage 2 alone retains
+the pre-D1 and plateau comparisons. No selection changes A4.
+
+**Hand check.** In atomic units, divide a budget of 31 among three
+personas with 9, 10 and 11 milli. The floors give 9, 10 and 11.
+A fee of 10 leaves one non-claimant. Minted 21 plus unclaimed 9
+plus remainder 1 gives 31. Another test counts repeated credits and
+a zero, then refuses a final batch that costs more than its reward.
+
+**Pending review, 2026-12-26.** All market results below use fresh
+yearly placement, **one size at a time**, zero operating cost and
+service by every bonded market holder. Standard baseline traffic,
+staggered wallet, years 1, 10 and 30. Ranges show the minimum and
+maximum of three separate seeds. The JSON preserves each seed.
+The capacity role holds 555, 496 and 492 shards respectively.
+
+**One epoch, pending review.** Same fresh yearly placement, single
+size, zero operating cost and all holders serving. Rewards and fees
+are SKL. No persona had zero credit. The last column is both the
+percentage of personas making no claim and the percentage of budget
+stranded, rounded to whole percent. The exact unclaimed component
+is 100% less the floor remainder below when everyone declines, and
+zero when everyone claims.
+
+| Year | Size | Reward p10 | p50 | p90 | One claim | No claim and stranded |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 0.5393–0.5922 | 0.5663–0.6191 | 0.5932–0.6460 | 3.576885 | 100% |
+| 1 | 555 | 2.23237–2.23241 | 2.25894–2.25899 | 2.28552–2.28556 | 3.898496 | 100% |
+| 1 | 4,096 | 16.6316–16.6320 | 16.6845–16.6849 | 16.7110–16.7113 | 5.988220 | 0% |
+| 10 | 10 | 0.4047–0.4350 | 0.4482–0.4829 | 0.4962–0.5358 | 2.735731 | 100% |
+| 10 | 496 | 0.6179–0.6544 | 0.6235–0.6607 | 0.6298–0.6670 | 3.002118 | 100% |
+| 10 | 4,096 | 7.1092–8.1827 | 7.1376–8.2186 | 7.1703–8.2596 | 4.979181 | 0% |
+| 30 | 10 | 0.02156–0.02551 | 0.02543–0.03038 | 0.03121–0.03801 | 0.159550 | 100% |
+| 30 | 492 | 0.03590–0.03789 | 0.03635–0.03838 | 0.03695–0.03905 | 0.174994 | 100% |
+| 30 | 4,096 | 0.4154–0.4778 | 0.4199–0.4835 | 0.4280–0.4944 | 0.293142–0.294742 | 0% |
+
+**Window, pending review.** Same fresh yearly placement, single size,
+zero operating cost and all holders serving. The epochs and SKL quotes
+are in transaction order. Every persona submitted at least one claim
+at both window settings. With **one transaction** the omitted epochs
+account for 11/26, 12/26 or 25/26 of allocated rewards respectively.
+The single column gives total stranded budget in percent, rounded.
+The split column allows all fitting prefixes at that opportunity.
+The floor share is identical at all cadences. Floor and split values
+are **parts per billion of budget** (one part is 0.0000001%).
+
+| Year | Size | Epochs per transaction | Fee per transaction, SKL | Single | Floor, ppb | Split unclaimed, ppb | Split stranded, ppb |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10 | 15 + 11 | 3.645695 + 3.626153 | 42.3077% | 0.654–0.758 | 0 | 0.654–0.758 |
+| 1 | 555 | 15 + 11 | 7.062436 + 6.158548 | 42.3077% | 0.192–0.347 | 0 | 0.192–0.347 |
+| 1 | 4,096 | 26 × 1 | 5.988220 each | 96.1538% | 0.0131–0.0385 | 0 | 0.0131–0.0385 |
+| 10 | 10 | 15 + 11 | 2.802824 + 2.783726 | 42.3077% | 1.034–1.085 | 0 | 1.034–1.085 |
+| 10 | 496 | 14 + 12 | 5.379567 + 5.013843 | 46.1538% | 0.674–0.771 | 0 | 0.674–0.771 |
+| 10 | 4,096 | 26 × 1 | 4.979181 each | 96.1538% | 0.0603–0.0700 | 0 | 0.0603–0.0700 |
+| 30 | 10 | 15 + 11 | 0.163420–0.163424 + 0.162318 | 42.3077% | 16.01–19.25 | 0–376.64 | 16.01–395.89 |
+| 30 | 492 | 14 + 12 | 0.312395 + 0.291259 | 46.1538% | 13.01–13.53 | 0 | 13.01–13.53 |
+| 30 | 4,096 | 26 × 1 | 0.293142–0.294742 each | 96.1538% | 1.029–1.196 | 0 | 1.029–1.196 |
+
+Only one persona left a partial split window. In the year-30
+ten-shard draw at seed 572662306, one of 632,277 personas had 1,675
+milli. Its 0.014644721 SKL per epoch covered 0.163420 SKL on 15
+epochs. The remaining 11 earned 0.161091931 SKL against a fee of
+0.162318 SKL. Forgoing those epochs left 0.000037664% of that
+window's budget unclaimed.
+
+**Cross-check with free entry, pending review.** For each fresh
+yearly placement at one size, zero cost and all holders serving,
+the median persona covered the first window transaction. The lowest
+coverage ratio across draws was 1.43. Each priced basket also made
+claims under its keyed 12-epoch schedule. In its one-year trace the
+ten-shard and capacity baskets collected 24–26 epochs and left 0–2
+pending. At 4,096 shards the reserved claim fit only one epoch.
+The scheduled arm permits one transaction each time it wakes, so it
+collected only 2–3 epochs and left 23–24 pending. **No rewards had
+expired** in those traces. An unexpired balance at the end of a year
+cannot establish lifetime loss. Likewise the split column assumes
+that every affordable transaction can be sent. It does not measure
+the keyed schedule or establish inclusion capacity.
+
+**Historical control, pending review.** Same dates, old mixed
+population and ordinary-send proxy. The proxy costs were 0.295176,
+0.226981 and 0.013678 SKL respectively. At both cadences all classes
+claimed and none had zero credit. All loss was reward flooring.
+Ranks are SKL per epoch. The first two ranks coincide because 70%
+of the control holds 16 shards.
+
+| Year | Archivers | p10 and p50 | p90 | Stranded, ppb |
+| --- | --- | --- | --- | --- |
+| 1 | 2,000 | 32.56057 | 520.96915 | 0.00123 |
+| 1 | 20,000 | 3.25606 | 52.09691 | 0.01123 |
+| 1 | 60,000 | 1.07150 | 17.34814 | 0.02088 |
+| 10 | 2,000 | 8.21224 | 131.39582 | 0.00446 |
+| 10 | 20,000 | 0.82046 | 13.13968 | 0.05108 |
+| 10 | 60,000 | 0.27355 | 4.37933 | 0.13806 |
+| 30 | 2,000 | 0.47001 | 7.52014 | 0.04973 |
+| 30 | 20,000 | 0.04700 | 0.75201 | 0.81567 |
+| 30 | 60,000 | 0.01566 | 0.25067 | 1.48435 |
+
+**Prediction record.** On fresh yearly placements, one size at a
+time, zero cost and all holders serving, the split-window bounds
+held at all nine year-size combinations. Every persona claimed at
+least once, one final batch fell short in year 30 and ten shards
+stranded more at one epoch throughout. Ten shards in year 1 lost
+2.14–2.32% of pooled work to rounding but no persona fell to zero.
+Reward flooring cost under one part per billion there and under 20
+throughout. The predicted direction against the historical control
+**missed** for 4,096 shards. Against 60,000 archivers the difference
+ranged from −0.0078 to +0.0176 ppb in year 1, −0.0777 to −0.0681
+in year 10 and −0.455 to −0.288 in year 30. The smaller sizes
+stranded more than all three historical populations. The predicted
+absolute differences held. The one-transaction column shows why
+the split-window bounds do not apply to a single submission.
+
+**Checks and time.** Run the §5.50 command and repeat it with
+`--placement=off` in place of the year switches. The release build
+matching `2e855fcfce` took **5,515.641 s** (1 h 31 min 55.641 s)
+including output and excluding compilation. The fold took 256.745 s,
+pricing 98.279 s and placement including observation 5,160.199 s.
+The off run took 345.454 s. These are elapsed times on 16 logical
+CPUs with other checks running concurrently. The first run, before
+sharing the reward rank calculation with the historical control,
+took 5,331.275 s. The two selected reports matched byte for byte.
+
+- In every fresh yearly single-size draw at zero cost with all holders
+  serving, the histogram and individual walk agreed on minted amounts,
+  unclaimed rewards, remainders and non-claimants. All 81 accounting
+  rows balanced across the 27 draws. All 18 historical rows balanced.
+- Removing just `a3` and `historical_a3` reproduced the parsed §5.50
+  report, including all 297 selected placement cells. The off report
+  matched §5.48 byte for byte through year 135. All four Stage 2
+  narration fixtures matched byte for byte, including historical A3.
+- SHA-256 of selected JSON is
+  `eb60193bd59b8044a051aa19c63328bc8eaf89fa04d227d8ae4b2bf6cbcce851`.
+  Off JSON is
+  `c65770187a09637577bb69c2c3ec081e5971527d63eee43068752188a9f3cf2b`.
+- Neither manual run enters PR CI. On the same runner, nextest under
+  the CI profile, excluding compilation, took 0.709, 0.747 and 0.675 s
+  before (24 tests) and 0.647, 0.594 and 0.549 s after (27 tests).
+  The filter in both simulators was
+  `test(/goal6::|market_year::|stranding::|free_entry::annual::/)`.
+  Treat the difference as run variation. The three added small tests
+  use the existing jobs.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch

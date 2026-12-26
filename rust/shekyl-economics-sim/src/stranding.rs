@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! A3 **budget stranding** (§12.2), with the pre-/post-**D1** comparison that is
+//! Historical A3 **budget stranding** (§12.2), with the pre-/post-**D1** comparison that is
 //! the executable evidence for the Stage-0 coupling claim (§1).
 //!
 //! **What strands, and why it is real money.** `budget(E)` is a **minting
@@ -43,7 +43,7 @@ use crate::population::{Credit, AGE_MILLI};
 
 /// DQ-2H archiver size classes: `(share of archivers per-mille, shards held)` —
 /// binary + heavy-tailed (many small, few at the `MAX_HOLDINGS_SHARDS` cap). The
-/// **size spread is the stranding driver**: a small holder's reward can fall below
+/// size spread can drive stranding in this mixed control: a small holder's reward can fall below
 /// the cost of the claim transaction, so it is rationally never claimed.
 pub const ARCHIVER_CLASSES: &[(u32, u64)] = &[
     (700, 16),                        // 70% hobbyist
@@ -122,9 +122,42 @@ struct ClassWork {
     credited_milli: u64,
 }
 
+/// Nearest ranks in ascending work order, counting each persona once.
+/// The production reward is monotone in work, including ties after flooring.
+pub(crate) fn reward_percentiles_skl(
+    ordered_work: impl Iterator<Item = (u64, u64)>,
+    count: u64,
+    budget: u64,
+    sigma: u64,
+) -> Option<[f64; 3]> {
+    if count == 0 {
+        return None;
+    }
+    let mut cumulative = 0;
+    let mut ranks = [0.; 3];
+    let mut pending = [1u128, 5, 9].into_iter().zip(&mut ranks).peekable();
+    for (work, n) in ordered_work {
+        cumulative += n;
+        while let Some((tenth, _)) = pending.peek() {
+            if u128::from(cumulative) * 10 < u128::from(count) * tenth {
+                break;
+            }
+            let (_, value) = pending.next().expect("peeked percentile");
+            *value = reward_share_floor(budget, work, sigma) as f64 / crate::burden::COIN as f64;
+        }
+    }
+    assert_eq!(cumulative, count);
+    Some(ranks)
+}
+
 /// A3 result for one `(scenario-year, scoring)` point.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct StrandingOutcome {
+    pub minted_atomic: u64,
+    pub unclaimed_atomic: u64,
+    pub floor_remainder_atomic: u64,
+    pub epoch_reward_p10_p50_p90_skl: Option<[f64; 3]>,
+    pub zero_credit_personas: u64,
     /// Denominator for the epoch's reward shares.
     pub sigma_milli: u64,
     /// Fraction of `budget(E)` that never mints (unclaimed + floor remainder).
@@ -208,13 +241,22 @@ pub fn measure(
     let mut non_claiming = 0u64;
     let mut zero_work = 0u64;
     let total_archivers: u64 = classes.iter().map(|c| c.archivers).sum();
+    let mut allocated = 0u128;
+    classes.sort_unstable_by_key(|c| c.credited_milli);
+    let epoch_reward_p10_p50_p90_skl = reward_percentiles_skl(
+        classes.iter().map(|c| (c.credited_milli, c.archivers)),
+        total_archivers,
+        budget_atomic,
+        sigma,
+    );
     for c in classes {
+        let reward = reward_share_floor(budget_atomic, c.credited_milli, sigma);
+        allocated += u128::from(reward) * u128::from(c.archivers);
         if c.credited_milli == 0 {
             zero_work += c.archivers;
             non_claiming += c.archivers; // nothing claimable at all
             continue;
         }
-        let reward = reward_share_floor(budget_atomic, c.credited_milli, sigma);
         if reward >= claim_cost_atomic {
             minted += u128::from(reward) * u128::from(c.archivers);
         } else {
@@ -224,6 +266,12 @@ pub fn measure(
 
     let stranded = u128::from(budget_atomic).saturating_sub(minted);
     StrandingOutcome {
+        minted_atomic: u64::try_from(minted).expect("minted fits budget"),
+        unclaimed_atomic: u64::try_from(allocated - minted).expect("unclaimed fits budget"),
+        floor_remainder_atomic: budget_atomic
+            - u64::try_from(allocated).expect("rewards fit budget"),
+        epoch_reward_p10_p50_p90_skl,
+        zero_credit_personas: zero_work,
         sigma_milli: sigma,
         stranded_fraction: if budget_atomic == 0 {
             0.0
