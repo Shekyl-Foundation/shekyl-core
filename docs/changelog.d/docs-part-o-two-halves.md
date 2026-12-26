@@ -1,0 +1,5 @@
+- **The staking service's input grammar now covers its two halves** (`INPUT_GRAMMAR.md` Part O, IG-Q137 to IG-Q139; `STAKING_SERVICE.md` STS-Q17). These are proposals except where marked ruled.
+  - The serving half, `shekyl-shardd`, gets its own option table. It reaches its node with the `view` preset, listens on loopback alone, and takes the Tor binary's row from the custody half.
+  - The custody half dials the serving half, finds it by its machine-wide record and is admitted with three grants: `handoff`, `stop` and `status`.
+  - The install and remove words act on both halves.
+  - A new switch, `status-only`, lets a half whose keystore credential was refused on systemd 250 to 255 stay up to say so. Ruled (2026-12-26): a half started that way answers status and does nothing else: no handoff, no serving, no post.

@@ -1085,8 +1085,8 @@ its own status.
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
   words, the three grants' names and the words the wallet uses for the
   handoff and the stop. A new binary is a new Part there, carried by this
-  lane: Part O (§36), proposed and not ruled, and amended for the two
-  binaries in a docs change of its own.
+  lane: Part O (§36), proposed and not ruled, with the two binaries'
+  tables and the link between the halves in IG-Q137 to IG-Q139.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
@@ -1185,8 +1185,8 @@ its own status.
   **RULED (Rick, 2026-12-26): C.** The service splits by key into a
   serving half and a custody half under two accounts, as below. §3,
   STS-Q5, STS-F9, §3's runtime directory and §8 carry it.
-  `INPUT_GRAMMAR.md` Part O's amendment, the halves' tables and words, is
-  a docs change of its own.
+  `INPUT_GRAMMAR.md` Part O carries the halves' tables and words
+  (IG-Q132, IG-Q137 to IG-Q139).
 
   **RULED (Rick, 2026-12-26): two binaries.** The custody half is
   `shekyl-stakerd` and the serving half is `shekyl-shardd` (STS-Q11). One
