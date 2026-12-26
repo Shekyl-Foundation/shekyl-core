@@ -1489,6 +1489,48 @@ wire_names!(["stake"] struct StakingInfoResult {
     in_flight, outcomes, posture, serving_priority_not_lowered,
 });
 
+/// `staking_info` result: the staking block `get_wallet_info` also carries,
+/// and the detailed level only this read shows (`STAKING_SERVICE.md`
+/// STS-Q8).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StakingInfoDetailResult {
+    /// The staking block, the same one `get_wallet_info.staking` carries.
+    #[serde(flatten)]
+    pub staking: StakingInfoResult,
+    /// What only the detailed level shows.
+    #[serde(flatten)]
+    pub detail: StakingDetail,
+}
+wire_names!(struct StakingInfoDetailResult flat { staking, detail });
+
+/// The detailed level of the staking status read (STS-Q8). Not on
+/// `get_wallet_info`: the serving endpoint's cut totals are shown here and
+/// nowhere else, and nothing logs them when they move
+/// (`REQUESTER_PROGRESS.md` §3.6, invariant 5).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StakingDetail {
+    /// The serving endpoint's two cut totals for the host that is up, or
+    /// `null` when no host is up. Required: "no host" is an answer (rule
+    /// 43). Zero is a reading.
+    pub serving_cuts: Nullable<ServingCutsView>,
+}
+wire_names!(["stake"] struct StakingDetail { serving_cuts });
+
+/// The serving endpoint's two cut totals since its host started. Aggregate
+/// and monotone; a connection is counted in one of them only. They name no
+/// peer, shard or time, and they raise no alarm: a requester that stops
+/// reading moves them as surely as a slow circuit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServingCutsView {
+    /// Connections ended because the requester made no progress for 30
+    /// seconds.
+    pub stall: u64,
+    /// Connections ended because the response was not finished within 600
+    /// seconds.
+    pub overrun: u64,
+}
+wire_names!(["stake serving cuts"] struct ServingCutsView { stall, overrun });
+
 /// One `staking_info.in_flight` entry (WR-Q1). `kind` and `state` are open
 /// strings: a reader renders an unknown value as-is (the `posture`
 /// precedent). Nothing that identifies the staking identity behind the

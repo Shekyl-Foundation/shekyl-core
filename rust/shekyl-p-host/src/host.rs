@@ -144,8 +144,9 @@ impl fmt::Debug for PersonaServing {
 /// tick whose only movement is those two clears. An operator reads them at
 /// the detailed level of the staking service's status read, under the
 /// status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and nowhere
-/// else; neither is logged when it moves (invariant 5). That read is the
-/// staking service's, and it is not built yet.
+/// else; neither is logged when it moves (invariant 5). Until the service's
+/// channel carries that read, it is the wallet RPC's `staking_info`, field
+/// `serving_cuts`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServeCounters {
     /// Shards served (200 with a countersigned frame).

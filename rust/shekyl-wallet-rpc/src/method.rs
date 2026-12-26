@@ -140,7 +140,7 @@ methods! {
     GetStakedBalance = "get_staked_balance"(()) -> GetStakedBalanceResult => AtTip,
     GetStakedOutputs = "get_staked_outputs"(staking::GetStakedOutputsParams)
         -> GetStakedOutputsResult => AtTip,
-    StakingInfo = "staking_info"(()) -> StakingInfoResult => AtTip,
+    StakingInfo = "staking_info"(()) -> StakingInfoDetailResult => AtTip,
     ShardAlarm = "shard_alarm"(()) -> ShardAlarmResult => None,
     OperatorAlarm = "operator_alarm"(()) -> OperatorAlarmResult => None,
     OperatorAlarmAcknowledge = "operator_alarm_acknowledge"(OperatorAlarmAcknowledgeParams)

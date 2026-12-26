@@ -281,8 +281,8 @@ impl CadenceHandle {
         *self.serving.lock().expect("serving slot lock") = Some(handle);
     }
 
-    /// The parked lifecycle's posture and unlowered-thread count, under
-    /// one lock (`SH-3`).
+    /// The parked lifecycle's posture, unlowered-thread count and cut
+    /// totals, under one lock (`SH-3`).
     ///
     /// `None` when nothing is parked. A parked lifecycle that has not
     /// published a posture still returns `Some`, with `posture: None` and
