@@ -72,8 +72,8 @@ pub use engine::cadence::CadenceHandle;
 /// on close. Re-exported here rather than through `engine`'s own list because
 /// that module sits at its decomposition ceiling.
 pub use engine::stake_engine::serving::{
-    ServingHandle, ServingPosture, ServingStartError, ServingStatus, TorConfigError, TorFile,
-    TorFileRefused,
+    ServingCuts, ServingHandle, ServingPosture, ServingStartError, ServingStatus, TorConfigError,
+    TorFile, TorFileRefused,
 };
 pub use engine::stake_facade::StakeFacade;
 pub use scan::{DetectedTransfer, KeyImageObserved, ReorgRewind, ScanResult};
