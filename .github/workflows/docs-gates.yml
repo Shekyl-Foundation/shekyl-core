@@ -946,6 +946,17 @@ jobs:
         if: '!cancelled()'
         run: python3 -I scripts/kat/claim_anchor_oracle.py
 
+      - name: Run the multisig claim anchor oracle
+        # A multisig member's claim keys from its 32-byte claim seed and the
+        # group anchor over the members' anchors (PQ_OUTPUT_KEY_CUSTODY.md
+        # sections 12.3, 12.8): the salt, each key's seed-fixed prefix,
+        # every member anchor, no repeat, and the group frame under the
+        # network's name; checks
+        # docs/test_vectors/MULTISIG_CLAIM_ANCHOR_V1.json; exit 1 on a
+        # mismatch, 2 when the file pins nothing.
+        if: '!cancelled()'
+        run: python3 -I scripts/kat/multisig_claim_anchor_oracle.py
+
       - name: Run clatter production-graph gate
         # clatter is an independent implementation of the RPC channel's
         # handshake pattern, in the workspace as a test-only cross-check
