@@ -137,11 +137,9 @@ nothing: they are functions over the shared engine.
 - **OW-F6. The claim reroute through the key owner has no production caller.** **Closed** (2026-12-24, `OW-R5` package 1).
   - The finding: `try_claim_output` was reached only by tests and a bench, and the merge derived its handles itself, from a construction-time copy of the view secret the engine held, because it could not wait on a key-owner message under the ledger's std write guard.
   - How it closed: the ledger has an owner, so the engine asks `KeyActor` for a scan batch's handles before it sends the merge (`Engine::detection_residue`, `merge.rs`). `try_claim_output`, its actor message and the engine's copy of the view secret are deleted.
-- **OW-F7. The account's spend secret lives outside `KeyActor`.**
-  - `ViewMaterial` carries it (`view_material.rs:170`), beside the X25519 secret and the ML-KEM decapsulation key.
-  - `LocalRefresh` holds the `ViewMaterial` (`local_refresh.rs:278`). The engine holds that as `Arc<R>` (`mod.rs:871`), and every refresh task clones the `Arc` (`refresh/task.rs:251`).
-  - The ruled end state has `KeyEngine` "never reveal raw keys outside its own task". This is the first commitment of `00-mission`, security: a secret with three holders has three places its lifetime must be right.
-  - The field's doc gives the reason it is there: key images are computed in the scanner's per-output match.
+- **OW-F7. The account's spend secret lives outside `KeyActor`.** **Closed** (`OW-R5` package 3).
+  - The finding: `ViewMaterial` carried the spend secret beside the X25519 secret and the ML-KEM decapsulation key, because the scanner computed key images in its per-output match. The refresh held it, and every refresh task cloned it: a secret with three holders.
+  - How it closed: `KeyActor` holds the wallet's scanner and scans each block it is sent (`ScanBlock`, `key_actor.rs`). The refresh is a worker that holds no secret: it fetches blocks and asks (`LocalRefresh`, `local_refresh.rs`). `ViewMaterial` is deleted. A recovered output keeps no derived secret, and a ledger row keeps no key offset.
 - **OW-F8. The engine's read guard is held across daemon round-trips.**
   - The sites: build, submit and resend (`shekyl-wallet-rpc/src/send.rs:111`, `:136`), and the cadence submit tick (`cadence/submit.rs:74`, then `mod.rs:1315`).
   - Tokio's `RwLock` is write-preferring. So a writer that queues meanwhile blocks every new reader, the refresh merge included, until the round-trip ends. The writers are a rescan, a password change and a payment request (`rescan.rs:215-246`, `shekyl-wallet-rpc/src/lifecycle.rs:531`, `receiving.rs:71`).
@@ -155,7 +153,7 @@ nothing: they are functions over the shared engine.
   - The ledger reaches the file at the next unrelated save, or at close and shutdown (`lifecycle/session.rs:84`, `:117`).
   - Nothing in the design records says a refresh saves. The send record's crash argument rests on each save being atomic, not on a save per merge (`WALLET_SEND_RECORD.md`, *Crash ordering*).
   - So a crash costs a re-scan from the last save. Whether a merge records anything a re-scan cannot rebuild is not read (§6).
-- **OW-F11. `KeyActor` signs, FCMP++ proving included, inline on the ambient runtime.** The sites are `key_actor.rs:238` and `sign_bridge.rs:338`. `CurveTreeActor` runs its redb work there too. Only `BodyStoreActor` has a runtime of its own.
+- **OW-F11. `KeyActor` signs, FCMP++ proving included, inline on the ambient runtime.** `KeyActor`'s half is **closed** (`OW-R5` package 3): it runs on a one-worker runtime of its own (`OwnerHome`, thread `sk-keys`), and makes only a spend's secret step; the membership proof is the prover's (`prover_owner.rs`). `CurveTreeActor` still runs its redb work on the shared runtime (package 4). Only `BodyStoreActor` had a runtime of its own when this was found.
 
 ## 4. Defects that need no ruling
 
@@ -193,7 +191,7 @@ ruled. He added `OW-Q7` the same day and ruled it as `OW-R7`.
 
 ### OW-R3. A heavy owner runs on a thread of its own — **ruled, 2026-12-12; final with `OW-R7`**
 
-- **The rule.** An owner that does CPU-bound or blocking work runs on a thread or runtime of its own, as the pool owner (`RV-3`) and `BodyStoreActor` already do. Today `KeyActor` proves and `CurveTreeActor` writes redb on the shared runtime (`OW-F11`), and the connector commits on the node runtime (`OW-F2`).
+- **The rule.** An owner that does CPU-bound or blocking work runs on a thread or runtime of its own, as the pool owner (`RV-3`) and `BodyStoreActor` already do. Today `CurveTreeActor` writes redb on the shared runtime (`OW-F11`), and the connector commits on the node runtime (`OW-F2`).
 - **What the thread costs.** Its work that keeps a core busy takes a permit from the one processor budget (`OW-R7`), so the owner's own thread is coordination, and it adds no load to the processor.
 
 ### OW-R4. Every inbox states its bound, what a full inbox does, and no wait cycle — **ruled, 2026-12-12**
@@ -226,6 +224,7 @@ own tests. The wallet's packages follow Stage 4's ruled list.
    - Why: the stake funding at the input cap took 81 s on the floor device, almost all of it the proof (`BENCHMARK_ALIGNMENT.md` BA-G13), on the stake engine's mailbox, while a requester's shard fetch gives up after 30 s. On `KeyActor`'s thread the same proof would stop scanning and every send instead. A cap on the funding's inputs only shortens the stall.
    - Tests: a persona answers a receipt within its deadline while another stake's funding at the input cap proves (red edit: prove in the stake engine's handler); the floor device's time for that proof.
    - Scan cost and signing time are measured on the floor device before and after.
+   - **Built** (#2078). `KeyActor` runs on a runtime of its own and scans each block (`OW-F7` closed). Of a spend it makes the SAL proof per input and the request; the prover (`ProverActor`, `prover_owner.rs`, thread `sk-prover`, inbox `PROVER_INBOX`, 8) makes the membership proof from the request, which carries no long-term key. `prove_with_sal` is the one membership path: the tx-builder splits a spend's proofs into the key owner's half and the prover's half, and the seeded split makes the same bytes as the seeded whole. Every send is proved on the prover; no production send proves on the caller's thread. The stake engine proves nothing in a handler. A stake's funding runs in a task of its own, and the drain, the bond post, the release and the emission claim hand their requests to a task that asks the prover and brings the proofs back as a message (`stake_engine/proving.rs`). A panic in either task stops the stake engine; its stop ends them. Tests: a persona signs a receipt within the requester's 30 s while a drain waits on a held prover, and while another stake's funding is built. Still to build in the package: the transaction key's `KeyActor` operation, and the floor device's figures.
 4. **The curve tree on its own thread.** `CurveTreeActor`'s redb work leaves the shared runtime (`OW-R3`). Spend readiness becomes a question to it, not a published copy (`OW-R2`).
 5. **The pending-tx owner and the submit driver.** `PendingTxState` and the driver move into one actor, and its resend and tick are messages (`OW-F8`, the driver's second holder).
 6. **The engine lock goes.**
