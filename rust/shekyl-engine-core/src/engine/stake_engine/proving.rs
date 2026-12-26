@@ -23,8 +23,19 @@
 //! round, so nothing is compared when the proofs come back: a [`Proved`] for
 //! a round that is no longer there is dropped, and the mailbox's order
 //! covers one already queued behind the change. An aborted task stops asking
-//! the prover; a request the prover already holds is still proved, and its
-//! answer goes to no one.
+//! the prover, and the prover does not start a request whose asker has gone
+//! (`prover_owner.rs`); a proof it has already started runs to its end, and
+//! its answer goes to no one.
+//!
+//! **A bond post's input.** Nothing else selects it while the post is
+//! proved. The post spends the one output its plan's funding send paid, and
+//! the plan reserves it (`PendingPostBlock::reserved_gindexes`) until the
+//! signed post takes the plan's place in one mutation
+//! (`PendingPostBlock::sign_plan`); a post signed again keeps its own
+//! reservation. Every other spend of a persona's outputs, a drain, a claim
+//! and a release, selects only unreserved ones. The owner's withdrawal of
+//! the plan frees the output while the post is proved, and the post then
+//! finds its plan gone and is dropped unsent.
 
 use std::collections::BTreeMap;
 use std::future::Future;
