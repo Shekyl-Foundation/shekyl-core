@@ -199,7 +199,10 @@ impl Progress {
 }
 
 /// The record stream hyper reads, one HTTP message at a time.
-pub struct OneMessage<T> {
+///
+/// Built by [`crate::serve`] and by nothing else. A host that wrapped the
+/// stream itself would serve HTTP without the session's removal check.
+pub(crate) struct OneMessage<T> {
     inner: RecordStream<T>,
     shape: InboundShape,
     /// The call the handler is running.
@@ -229,7 +232,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> OneMessage<T> {
     /// `inner`, read one HTTP message at a time, for the connection whose
     /// running call `watch` tells of.
     #[must_use]
-    pub fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
+    pub(crate) fn new(inner: RecordStream<T>, watch: CallWatch) -> Self {
         Self {
             shape: inner.inbound_shape(),
             inner,

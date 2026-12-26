@@ -3225,8 +3225,9 @@ of scope stands.
    record until it seals the first record of the answer. It sends none
    inside an answer and none on a session with no call running. The
    sender is the layer that already watches the connection while a call
-   runs (the channel's one-message wrapper, `rust/shekyl-daemon-rpc`
-   `channel`), below HTTP, so every method is covered and none can forget.
+   runs (the channel's one-message wrapper,
+   `rust/shekyl-rpc-channel-http/src/message.rs`), below HTTP, so every
+   method is covered and none can forget.
    Sealing a record tells the stream's inbound cursor that the caller's
    message has ended (`Frame::sent`), which is already so while a call
    runs.

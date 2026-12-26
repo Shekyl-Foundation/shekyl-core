@@ -116,7 +116,8 @@ shekyl-rpc-channel = { path = "../shekyl-rpc-channel" }
 # files (RT-O34).
 shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
 # HTTP over a channel session: one message at a time, the running call
-# and its progress records, and the session's serving loop.
+# and its progress records, the session's serving loop, and the plaintext
+# listener's hang-up hold.
 shekyl-rpc-channel-http = { path = "../shekyl-rpc-channel-http" }
 shekyl-rpc-grants = { path = "../shekyl-rpc-grants" }
 shekyl-rpc-stream = { path = "../shekyl-rpc-stream" }

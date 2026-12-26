@@ -3,47 +3,50 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What a connection does when its caller hangs up before the answer
-//! (`RPC_CHANNEL.md` §6.3).
+//! What a plaintext connection does when its caller hangs up before the
+//! answer (`RPC_CHANNEL.md` §6.3).
 //!
-//! The method table says it for each method ([`OnHangUp`](shekyl_rpc_types::method::OnHangUp)). The handler
-//! tells its connection which kind of call is running ([`CallWatch::begin`])
-//! and the connection's reader acts on it, because hyper drops a handler as
-//! soon as a read during the call reports the end of the stream:
+//! The method table says it for each method
+//! ([`OnHangUp`](shekyl_rpc_types::method::OnHangUp)). The handler tells
+//! its connection which kind of call is running
+//! ([`CallWatch::begin`](crate::call::CallWatch::begin)), and this reader
+//! acts on it, because hyper drops a handler as soon as a read during the
+//! call reports the end of the stream:
 //!
 //! - a call that **ends** lets that report through, so hyper drops it, and
 //!   the connection with it;
 //! - a call that **finishes** has the report kept from hyper until it is
 //!   done. Its connection lives as long as it does, so whatever counts the
-//!   connection (a listener's ceiling, a key's sessions, a submit's turn)
-//!   still counts the call. That holds from the call's start: a hang-up
-//!   that arrives with the request, before any handler has run, still
-//!   means the call is not made.
+//!   connection still counts the call. That holds from the call's start: a
+//!   hang-up that arrives with the request, before any handler has run,
+//!   still means the call is not made.
 //!
 //! A call that is done is being answered. A plaintext connection carries
 //! one call, so its end is kept from hyper then too: hyper would cut a long
 //! answer short, and the connection closes once the answer is written or
 //! its writing has stalled.
 //!
+//! A channel session does not use this reader. It serves many requests on
+//! one session, and the one-message wrapper [`serve`](crate::serve) puts on
+//! that stream asks which call is running instead of holding every hang-up
+//! after the first answer.
+//!
 //! **The node's stop waits for every running call**, whether or not its
 //! caller is there, so a call that finishes has to end by itself. The one
 //! that waits for something a stopping node may never reach is told of the
-//! stop ([`CallWatch::stopping`]).
-//!
-//! The watch itself and the channel's reader, the one-message wrapper, are
-//! `shekyl-rpc-channel-http`'s. The plaintext listeners' reader is
-//! [`HoldHangUp`], here.
+//! stop ([`CallWatch::stopping`](crate::call::CallWatch::stopping)).
 
 use std::io::{self, IoSlice};
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
 
-use shekyl_rpc_channel_http::call::CallWatch;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use crate::call::CallWatch;
 
 /// A plaintext connection whose end of stream is kept from hyper while a
 /// call that finishes is running, and while its one call is answered.
-pub(crate) struct HoldHangUp<T> {
+pub struct HoldHangUp<T> {
     inner: T,
     watch: CallWatch,
     /// How the stream ended, until hyper is told.
@@ -51,7 +54,12 @@ pub(crate) struct HoldHangUp<T> {
 }
 
 impl<T> HoldHangUp<T> {
-    pub(crate) fn new(inner: T, watch: CallWatch) -> Self {
+    /// `inner`, with `watch` deciding when its end reaches hyper.
+    ///
+    /// `watch` is the same value the connection's handlers receive. This
+    /// reader and those handlers are the two sides of one call.
+    #[must_use]
+    pub fn new(inner: T, watch: CallWatch) -> Self {
         Self {
             inner,
             watch,

@@ -13,13 +13,16 @@
 //! [`shekyl_rpc_channel_server`]'s, which holds no HTTP. A host's
 //! `Host::serve` is handed an opened session and calls [`serve`] with it.
 //!
-//! - **One message at a time** ([`message`]): hyper reads only the bytes
-//!   of the request it is serving, and the next request is not read until
-//!   this one is answered.
-//! - **The running call** ([`call`]): what a hang-up does to it and how
-//!   long it may run, told by the handler and acted on by the reader,
-//!   which also sends the call's progress records.
-//! - **The loop** ([`serve`]): the session's removal is read before
+//! - **One message at a time.** [`serve`] reads only the bytes of the
+//!   request it is serving, and the next request is not read until this
+//!   one is answered. The wrapper that does this is not a host's to build:
+//!   a host that served the stream itself would skip the removal check.
+//! - **The running call** ([`call`]). What a hang-up does to it and how
+//!   long it may run, told by the handler. The channel's reader and the
+//!   plaintext reader ([`hangup`]) act on it. A host does not: the
+//!   plaintext hold is the wrong question on a session that serves many
+//!   requests.
+//! - **The loop** ([`serve`]). The session's removal is read before
 //!   anything else, the listener's stop shuts the session down gracefully,
 //!   and no timer of hyper's is set.
 //!
@@ -27,12 +30,14 @@
 //! request: its router, with whatever it stamps on each request already
 //! layered on. Its methods, its authority, the answer to a session past
 //! its key's cap, and every reader of a message's submission claim stay
-//! the host's.
+//! the host's. A plaintext listener brings [`hangup::HoldHangUp`] around
+//! its socket and the same [`call::CallWatch`] its handlers begin.
 
 #![deny(unsafe_code)]
 
 pub mod call;
-pub mod message;
+pub mod hangup;
+mod message;
 
 use std::error::Error as StdError;
 
@@ -50,7 +55,12 @@ use message::OneMessage;
 
 /// Serve HTTP on one session until it ends: `service` answers each
 /// request, one message at a time, and `watch` is the connection's running
-/// call, which the host also gives its handlers.
+/// call.
+///
+/// `watch` is the value the host gives its handlers. The loop's reader and
+/// those handlers are the two sides of one call; a second watch would send
+/// no progress and would never see a hang-up. The one-message wrapper is
+/// built here. A host does not wrap the stream itself.
 ///
 /// - `closing` is read first. A session whose key was removed or lowered
 ///   serves no request that reaches it afterwards (§5), and returns here.

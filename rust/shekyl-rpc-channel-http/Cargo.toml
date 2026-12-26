@@ -5,7 +5,7 @@
 
 [package]
 name = "shekyl-rpc-channel-http"
-description = "HTTP over an RPC channel session, for any program that serves the channel: one message at a time on the record stream, the progress records of a running call, and the session's serving loop. No router and no method"
+description = "HTTP over an RPC channel session, for any program that serves the channel: one message at a time on the record stream, the progress records of a running call, the session's serving loop, and the plaintext listener's hang-up hold. No router and no method"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

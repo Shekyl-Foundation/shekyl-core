@@ -7,11 +7,18 @@
 //! (`RPC_CHANNEL.md` §6.3).
 //!
 //! The method table says what a hang-up does to each method
-//! ([`OnHangUp`]) and how long it may run. The handler tells its
-//! connection which kind of call is running ([`CallWatch::begin`]), and
-//! the connection's reader acts on it: the channel's reader is
-//! [`crate::message::OneMessage`], and a host's plaintext reader is its
-//! own.
+//! ([`OnHangUp`]) and how long it may run. The handler tells the
+//! connection which kind of call is running ([`CallWatch::begin`]) and
+//! holds the guard until the call is done. A host does not read the watch
+//! back. The two readers that do are this crate's:
+//!
+//! - [`serve`](crate::serve) wraps the channel stream so one HTTP message
+//!   is in flight, and that wrapper sends the running call's progress
+//!   records. A channel session serves many requests, so a finished call
+//!   is not a reason to hold the next one.
+//! - [`HoldHangUp`](crate::hangup::HoldHangUp) is the plaintext listener's
+//!   reader. That connection carries one call, and the hang-up stays
+//!   hidden from hyper until the answer is written.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Waker};
@@ -30,8 +37,11 @@ pub struct CallWatch {
 
 /// What a connection's reader knows of the call its handler is running:
 /// the two columns of the method's row that are the connection's to act on.
+///
+/// Crate-private. A host tells the watch a call has begun; the readers in
+/// this crate are what ask what is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Running {
+pub(crate) struct Running {
     /// What a hang-up does to the call.
     pub on_hang_up: OnHangUp,
     /// The call's own limit (`RpcMethod::WITHIN`). The channel's reader
@@ -59,14 +69,23 @@ impl CallWatch {
     }
 
     /// The running call. The reader is woken when it changes.
-    pub fn running(&self, cx: &Context<'_>) -> Option<Running> {
+    ///
+    /// The channel's one-message wrapper asks this. A host does not: the
+    /// question is what the wrapper does with a hang-up and with progress
+    /// records, and a second reader of it would be a second policy.
+    pub(crate) fn running(&self, cx: &Context<'_>) -> Option<Running> {
         self.read(cx).running
     }
 
-    /// Whether a hang-up is kept from hyper on a connection that carries
-    /// one call: while the call runs, if it finishes, and while any call is
-    /// answered. The reader is woken when this may have changed.
-    pub fn holds(&self, cx: &Context<'_>) -> bool {
+    /// Whether the plaintext reader's hang-up is kept from hyper.
+    ///
+    /// A plaintext connection carries one call, so the end is held while a
+    /// call that finishes runs and while any call's answer is being written.
+    /// A channel session must not ask this. `done` stays set after the first
+    /// answer, and the next request on that session would be held too. The
+    /// channel's reader asks [`Self::running`] instead. The reader is woken
+    /// when this may have changed.
+    pub(crate) fn holds(&self, cx: &Context<'_>) -> bool {
         let watched = self.read(cx);
         match watched.running {
             Some(running) => running.on_hang_up == OnHangUp::Finishes,
@@ -126,11 +145,14 @@ mod tests {
 
     use super::*;
 
-    /// **A reader that carries one call holds its hang-up** while a call
-    /// that finishes runs and while any call is answered, and lets it
-    /// through for a call that ends with its caller and before any call.
-    /// Red edit: answer `false` in `holds` once no call runs, and the
-    /// answered call's hang-up is let through.
+    /// **The plaintext reader holds its hang-up** while a call that finishes
+    /// runs and while any call is answered, and lets it through for a call
+    /// that ends with its caller and before any call. This is
+    /// [`CallWatch::holds`], which only [`crate::hangup::HoldHangUp`] asks.
+    /// The channel's reader does not: a session serves many requests, and a
+    /// sticky hold would keep the next one. Red edit: answer `false` in
+    /// `holds` once no call runs, and the answered call's hang-up is let
+    /// through.
     #[test]
     fn a_hang_up_is_held_for_a_call_that_finishes_and_for_an_answer() {
         let cx = Context::from_waker(Waker::noop());

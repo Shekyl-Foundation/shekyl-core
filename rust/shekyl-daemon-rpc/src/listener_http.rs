@@ -34,6 +34,7 @@ use tokio::sync::watch;
 use tokio::time::{sleep, Sleep};
 
 use shekyl_rpc_channel::deadline::MESSAGE1_DEADLINE;
+use shekyl_rpc_channel_http::hangup::HoldHangUp;
 use shekyl_rpc_stream::WRITE_STALL;
 
 use crate::conn_limit::LimitedListener;
@@ -86,7 +87,7 @@ fn handle_connection<S>(
     // A hang-up reaches hyper, which drops the call, only when the call is
     // one that ends with its caller.
     let watch = shekyl_rpc_channel_http::call::CallWatch::default();
-    let io = TokioIo::new(crate::hangup::HoldHangUp::new(io, watch.clone()));
+    let io = TokioIo::new(HoldHangUp::new(io, watch.clone()));
     let make_service = make_service.layer(axum::Extension(watch.clone()));
     // `Router<()>` serves `http::Request<Incoming>` directly: its body
     // bound accepts hyper's incoming body.
