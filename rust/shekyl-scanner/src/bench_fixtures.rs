@@ -878,9 +878,10 @@ mod tests {
     /// A block scanned one transaction at a time (the key owner's step,
     /// `ScannableBlock::into_transactions`) recovers what its whole scan
     /// recovers: the same outputs at the same places on the chain, with
-    /// the same key images, in the same order. Red edit: in
-    /// `into_transactions`, give each transaction the block's first output
-    /// index, and the later transactions' outputs move.
+    /// the same key images, in the same order, and each output's place is
+    /// the block's first index plus the outputs before it. Red edit: in
+    /// `into_transactions`, leave the index where it is after each
+    /// transaction, and the later transactions' outputs move.
     #[test]
     fn a_block_scanned_a_transaction_at_a_time_recovers_its_whole_scan() {
         use crate::scan::{ScanOutcome, Scanner};
@@ -912,6 +913,9 @@ mod tests {
             transaction_for_recipient(1, &kem_pk, &spend, &fresh_tx_key()),
         ];
         let block = scannable_block_carrying_all(&txs);
+        let block_first = block.first_output_index;
+        let coinbase_outputs = u64::try_from(block.block.miner_transaction.prefix.outputs.len())
+            .expect("a count fits u64");
         let mut scanner = Scanner::new(view_pair, Zeroizing::new(spend_scalar.to_bytes()));
         let places = |outputs: &[crate::RecoveredWalletOutput]| -> Vec<(u64, [u8; 32])> {
             outputs
@@ -939,7 +943,21 @@ mod tests {
                 ScanOutcome::Cancelled => panic!("nothing cancelled the step"),
             }
         }
-        assert_eq!(places(&whole).len(), 8, "every output paying the wallet");
         assert_eq!(places(&stepped), places(&whole));
+        // Each place, counted here: the coinbase's outputs come first, then
+        // each transaction's in block order; the second pays another wallet.
+        let first = block_first.expect("the fixture block is indexed");
+        let mut expected = Vec::new();
+        let mut base = first + coinbase_outputs;
+        for (tx, ours) in txs.iter().zip([true, false, true, true]) {
+            let count = u64::try_from(tx.prefix.outputs.len()).expect("a count fits u64");
+            if ours {
+                expected.extend((0..count).map(|vout| base + vout));
+            }
+            base += count;
+        }
+        let stepped_places: Vec<u64> = places(&stepped).iter().map(|(at, _)| *at).collect();
+        assert_eq!(expected.len(), 8, "every output paying the wallet");
+        assert_eq!(stepped_places, expected);
     }
 }
