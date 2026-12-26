@@ -3335,6 +3335,7 @@ dependencies = [
  "shekyl-service-install",
  "shekyl-socks",
  "shekyl-spawn",
+ "shekyl-test-log",
  "shekyl-timing-engine",
  "shekyl-tor-control-client",
  "shekyl-tor-status",
@@ -3423,6 +3424,7 @@ dependencies = [
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-runtime",
+ "shekyl-test-log",
  "shekyl-thread-ledger",
  "shekyl-tor-status",
  "shekyl-tx-builder",
@@ -4567,6 +4569,7 @@ dependencies = [
  "shekyl-p2p-session",
  "shekyl-peer-policy",
  "shekyl-relay-privacy",
+ "shekyl-test-log",
  "shekyl-timing-engine",
  "shekyl-transport-layer",
  "shekyl-types",
@@ -4638,6 +4641,7 @@ dependencies = [
  "shekyl-rpc-rendezvous",
  "shekyl-rpc-stream",
  "shekyl-store-image",
+ "shekyl-test-log",
  "shekyl-win-sec",
  "tempfile",
  "tokio",
@@ -4825,6 +4829,7 @@ dependencies = [
  "shekyl-engine-state",
  "shekyl-rpc-client",
  "shekyl-scanner",
+ "shekyl-test-log",
  "shekyl-tx-weight",
  "shekyl-types",
  "shekyl-units",
@@ -4971,6 +4976,14 @@ version = "3.1.0"
 dependencies = [
  "redb",
  "tempfile",
+]
+
+[[package]]
+name = "shekyl-test-log"
+version = "3.1.0"
+dependencies = [
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -5265,6 +5278,7 @@ dependencies = [
  "shekyl-rpc-transport",
  "shekyl-rpc-types",
  "shekyl-scanner",
+ "shekyl-test-log",
  "shekyl-tor-status",
  "shekyl-types",
  "shekyl-units",

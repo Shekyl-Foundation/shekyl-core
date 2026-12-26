@@ -87,6 +87,8 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 shekyl-rpc-rendezvous = { path = "../shekyl-rpc-rendezvous" }
 
 [dev-dependencies]
+# A test's log capture, whichever thread reaches a line first.
+shekyl-test-log = { path = "../shekyl-test-log" }
 # The finality window a created wallet starts below (http_catch_up_gate.rs).
 shekyl-curve-tree = { path = "../shekyl-curve-tree" }
 # The audit that holds `log-category`'s keys to what `shekyl-wallet-rpc` logs under.

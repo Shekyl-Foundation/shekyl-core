@@ -141,6 +141,8 @@ NOT_SHIPPED: dict[str, str] = {
     "through the wallet contract's get_shard_view, and nothing shipped links it",
     "shekyl-sp-t3-spike": "a disposable measurement spike (SP-T3)",
     "shekyl-staking-sim": "the staker-archival coverage simulation",
+    "shekyl-test-log": "test support: a test's log capture, whichever thread reaches a line "
+    "first; only a dev dependency",
     "shekyl-stats": "goodness-of-fit instruments for tests and the conformance features; "
     "only a dev or optional conformance dependency",
     "shekyl-tor-transit-spike": "a disposable measurement spike (§94 Tor transit)",
