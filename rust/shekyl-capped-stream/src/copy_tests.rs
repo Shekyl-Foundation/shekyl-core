@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use shekyl_transport_layer::{CloseKind, LinkDirection, MessageClass};
+use shekyl_transport_layer::{CloseKind, ConnectorId, LinkDirection, MessageClass, SocketId};
 use tokio::io::AsyncWrite;
 
 use super::{read_capped, write_capped, write_granted};
@@ -18,6 +18,7 @@ use crate::gate::LinkGate;
 use crate::queue::{ByteQueue, Lane, PushError, QueueRoom};
 use crate::read::ReadyRead;
 use crate::stall::{process_write_stall, WriteStall};
+use crate::test_sockets::name;
 
 struct StuckWrite {
     entered: Arc<AtomicBool>,
@@ -87,7 +88,7 @@ struct PrefixThenFail {
     taken: usize,
     limit: usize,
     gate: LinkGate,
-    conn: u64,
+    conn: SocketId,
     stamped_before_error: bool,
 }
 
@@ -221,7 +222,7 @@ async fn a_discarded_queue_cancels_a_blocked_write() {
     let task = tokio::spawn(async move {
         let mut write = StuckWrite { entered: flag };
         let gate = LinkGate::new();
-        let mut stall = WriteStall::new(1);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         let cause = write_capped(&mut write, &queue, &gate, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -267,7 +268,7 @@ async fn a_writer_waiting_on_the_up_budget_says_so() {
     let gate_task = gate.clone();
     let task = tokio::spawn(async move {
         let mut sink = tokio::io::sink();
-        let mut stall = WriteStall::new(1);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         write_capped(&mut sink, &queue, &gate_task, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -304,7 +305,7 @@ async fn a_writer_waiting_on_a_closed_queue_reports_a_local_close() {
     let task = tokio::spawn(async move {
         let mut sink = tokio::io::sink();
         let gate = LinkGate::new();
-        let mut stall = WriteStall::new(1);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         write_capped(&mut sink, &queue, &gate, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -342,7 +343,7 @@ async fn a_delayed_write_is_a_bucket_and_the_max() {
             waker: parked,
         };
         let gate = LinkGate::new();
-        let mut stall = WriteStall::new(41);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         let cause = write_capped(&mut write, &queue, &gate, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -376,6 +377,7 @@ async fn a_reader_waiting_for_its_peer_holds_no_tokens_and_counts_only_what_land
     freeze(&gate);
     gate.set_down(Some(RATE));
     let ends = crate::StreamEnds::open(room(64));
+    let socket = name(ConnectorId::Clearnet);
     let pipe = Pipe::new();
     let peer = pipe.clone();
     let waiting = Arc::clone(&pipe.waiting);
@@ -383,7 +385,7 @@ async fn a_reader_waiting_for_its_peer_holds_no_tokens_and_counts_only_what_land
     let inbound = ends.inbound;
     let task = tokio::spawn(async move {
         let mut local = pipe;
-        read_capped(&mut local, inbound, &reader_gate, 1, |chunk| {
+        read_capped(&mut local, inbound, &reader_gate, socket, |chunk| {
             Ok(vec![chunk.to_vec()])
         })
         .await
@@ -391,11 +393,11 @@ async fn a_reader_waiting_for_its_peer_holds_no_tokens_and_counts_only_what_land
     until_entered(&waiting).await;
     peer.push(&[7u8; SENT]);
     until_entered(&waiting).await;
-    assert_eq!(gate.connection(1).bytes_down, SENT as u64);
+    assert_eq!(gate.connection(socket.id()).bytes_down, SENT as u64);
     let other = gate
         .acquire(
             LinkDirection::Down,
-            2,
+            name(ConnectorId::Clearnet).id(),
             MessageClass::Session,
             RATE - SENT as u64,
         )
@@ -423,26 +425,27 @@ async fn two_ready_readers_share_one_bucket() {
     let watch_b = pipe_b.clone();
     let gate_a = gate.clone();
     let gate_b = gate.clone();
+    let (socket_a, socket_b) = (name(ConnectorId::Clearnet), name(ConnectorId::Clearnet));
     let inbound_a = ends_a.inbound;
     let inbound_b = ends_b.inbound;
     let task_a = tokio::spawn(async move {
         let mut local = pipe_a;
-        read_capped(&mut local, inbound_a, &gate_a, 1, |chunk| {
+        read_capped(&mut local, inbound_a, &gate_a, socket_a, |chunk| {
             Ok(vec![chunk.to_vec()])
         })
         .await
     });
     let task_b = tokio::spawn(async move {
         let mut local = pipe_b;
-        read_capped(&mut local, inbound_b, &gate_b, 2, |chunk| {
+        read_capped(&mut local, inbound_b, &gate_b, socket_b, |chunk| {
             Ok(vec![chunk.to_vec()])
         })
         .await
     });
     let start = std::time::Instant::now();
     loop {
-        let down_a = gate.connection(1).bytes_down;
-        let down_b = gate.connection(2).bytes_down;
+        let down_a = gate.connection(socket_a.id()).bytes_down;
+        let down_b = gate.connection(socket_b.id()).bytes_down;
         let a_holds = watch_a.len() == super::READ_CHUNK_BYTES && down_a == 0 && down_b == rate;
         let b_holds = watch_b.len() == super::READ_CHUNK_BYTES && down_b == 0 && down_a == rate;
         if a_holds || b_holds {
@@ -473,7 +476,7 @@ async fn aborting_a_stuck_write_releases_the_stamp() {
         .expect("queue");
     let task = tokio::spawn(async move {
         let mut write = StuckWrite { entered: flag };
-        let mut stall = WriteStall::new(1);
+        let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
         write_capped(&mut write, &queue, &gate_task, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -495,9 +498,13 @@ async fn aborting_a_stuck_read_releases_the_stamp() {
     let inbound = crate::StreamEnds::open(room(64)).inbound;
     let task = tokio::spawn(async move {
         let mut read = StuckRead { entered: flag };
-        read_capped(&mut read, inbound, &gate_task, 1, |chunk| {
-            Ok(vec![chunk.to_vec()])
-        })
+        read_capped(
+            &mut read,
+            inbound,
+            &gate_task,
+            name(ConnectorId::Clearnet),
+            |chunk| Ok(vec![chunk.to_vec()]),
+        )
         .await
     });
     until_entered(&entered).await;
@@ -514,12 +521,12 @@ async fn a_prefix_before_an_error_stamps_the_send() {
         .try_push(Lane::Paced, b"abcdef".to_vec())
         .expect("queue");
     let gate = LinkGate::new();
-    let mut stall = WriteStall::new(7);
+    let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
     let mut write = PrefixThenFail {
         taken: 0,
         limit: 2,
         gate: gate.clone(),
-        conn: 7,
+        conn: stall.socket().id(),
         stamped_before_error: false,
     };
     let cause = write_capped(&mut write, &queue, &gate, &mut stall, |plain| {
@@ -537,12 +544,12 @@ async fn a_write_that_accepts_nothing_does_not_stamp() {
         .try_push(Lane::Paced, b"abcdef".to_vec())
         .expect("queue");
     let gate = LinkGate::new();
-    let mut stall = WriteStall::new(7);
+    let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
     let mut write = PrefixThenFail {
         taken: 0,
         limit: 0,
         gate: gate.clone(),
-        conn: 7,
+        conn: stall.socket().id(),
         stamped_before_error: false,
     };
     let cause = write_capped(&mut write, &queue, &gate, &mut stall, |plain| {
@@ -602,6 +609,7 @@ async fn aborting_a_partial_write_returns_the_untaken_grant() {
     freeze(&gate);
     gate.set_up(Some(MESSAGE as u64));
     let gate_task = gate.clone();
+    let socket = name(ConnectorId::Clearnet);
     let task = tokio::spawn(async move {
         let mut write = AcceptThenPend {
             taken: 0,
@@ -612,7 +620,7 @@ async fn aborting_a_partial_write_returns_the_untaken_grant() {
             &mut write,
             &[b'a'; MESSAGE],
             &gate_task,
-            4,
+            socket.id(),
             MessageClass::Session,
         )
         .await
@@ -620,9 +628,14 @@ async fn aborting_a_partial_write_returns_the_untaken_grant() {
     until_entered(&entered).await;
     task.abort();
     task.await.expect_err("aborted");
-    assert_eq!(gate.connection(4).bytes_up, TOOK as u64);
+    assert_eq!(gate.connection(socket.id()).bytes_up, TOOK as u64);
     let rest = gate
-        .acquire(LinkDirection::Up, 5, MessageClass::Session, MESSAGE as u64)
+        .acquire(
+            LinkDirection::Up,
+            name(ConnectorId::Clearnet).id(),
+            MessageClass::Session,
+            MESSAGE as u64,
+        )
         .await;
     assert_eq!(rest, (MESSAGE - TOOK) as u64);
 }
@@ -644,13 +657,14 @@ async fn a_cancelled_prefix_returns_the_untaken_grant() {
         .expect("queue");
     let closer = queue.clone();
     let gate_task = gate.clone();
+    let socket = name(ConnectorId::Clearnet);
     let task = tokio::spawn(async move {
         let mut write = AcceptThenPend {
             taken: 0,
             limit: TOOK,
             entered: flag,
         };
-        let mut stall = WriteStall::new(7);
+        let mut stall = WriteStall::new(socket);
         write_capped(&mut write, &queue, &gate_task, &mut stall, |plain| {
             Ok(std::borrow::Cow::Borrowed(plain))
         })
@@ -663,9 +677,130 @@ async fn a_cancelled_prefix_returns_the_untaken_grant() {
         .expect("writer finished")
         .expect("joined");
     assert_eq!(cause.kind(), CloseKind::LocalClose);
-    assert_eq!(gate.connection(7).bytes_up, TOOK as u64);
+    assert_eq!(gate.connection(socket.id()).bytes_up, TOOK as u64);
     let rest = gate
-        .acquire(LinkDirection::Up, 8, MessageClass::Session, MESSAGE as u64)
+        .acquire(
+            LinkDirection::Up,
+            name(ConnectorId::Clearnet).id(),
+            MessageClass::Session,
+            MESSAGE as u64,
+        )
         .await;
     assert_eq!(rest, (MESSAGE - TOOK) as u64);
+}
+
+/// Wait until `socket` has logged `want` lines.
+async fn until_recorded(
+    socket: shekyl_transport_layer::SocketName,
+    want: usize,
+) -> Vec<crate::sizes::Line> {
+    let start = std::time::Instant::now();
+    loop {
+        let lines = crate::sizes::recorded(socket);
+        if lines.len() >= want {
+            return lines;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "no line for {socket:?}"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The one line a whole timed sync of ten bytes is, as the record keeps it.
+fn timed_sync_line(
+    socket: shekyl_transport_layer::SocketName,
+    way: crate::sizes::Way,
+) -> crate::sizes::Line {
+    crate::sizes::Line {
+        socket,
+        way,
+        bytes: u64::try_from(shekyl_link::SEND_CELL_LEN).expect("small"),
+        kind: crate::sizes::Kind::Opening {
+            id: shekyl_link::MessageId::new(5),
+            opening: crate::sizes::Opening {
+                declared: 10,
+                reply: false,
+                whole: true,
+                class: crate::sizes::Class::Control,
+            },
+        },
+    }
+}
+
+/// Every connector's writer logs each cell it takes from the queue, under
+/// the name the socket table gave it, before the connector encodes it.
+///
+/// Red edits: in `write_queued`, drop `sizes.feed(&taken.bytes)`; no line
+/// is logged. In `write_capped`, build the tap with a name of its own
+/// rather than the stall's; the line then names another socket.
+#[tokio::test]
+async fn each_connectors_writer_logs_a_sent_line_under_its_name() {
+    let cells = crate::sizes::message(5, false, shekyl_levin::Command::TimedSync, 10);
+    for &connector in ConnectorId::ALL {
+        let socket = name(connector);
+        let queue = ByteQueue::new(room(cells.len()));
+        let sender = queue.clone();
+        queue.try_push(Lane::Paced, cells.clone()).expect("queue");
+        let task = tokio::spawn(async move {
+            let mut sink = tokio::io::sink();
+            let gate = LinkGate::new();
+            let mut stall = WriteStall::new(socket);
+            // The connector's encoding: the tap has the plaintext already.
+            write_capped(&mut sink, &queue, &gate, &mut stall, |plain| {
+                Ok(std::borrow::Cow::Owned(plain.iter().map(|b| !b).collect()))
+            })
+            .await
+        });
+        let lines = until_recorded(socket, 1).await;
+        assert_eq!(
+            lines,
+            [timed_sync_line(socket, crate::sizes::Way::Sent)],
+            "{connector:?}"
+        );
+        sender.discard();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("the writer ends")
+            .expect("task");
+    }
+}
+
+/// Every connector's reader logs each cell its decode hands up, under the
+/// name the socket table gave it, before the session gets it.
+///
+/// Red edits: in `read_queued`, drop `sizes.feed(&piece)`; no line is
+/// logged. In `read_capped`, build the tap with a name of its own rather
+/// than `socket`; the line then names another socket.
+#[tokio::test]
+async fn each_connectors_reader_logs_a_received_line_under_its_name() {
+    let cells = crate::sizes::message(5, false, shekyl_levin::Command::TimedSync, 10);
+    for &connector in ConnectorId::ALL {
+        let socket = name(connector);
+        let mut ends = crate::StreamEnds::open(room(64));
+        let pipe = Pipe::new();
+        let peer = pipe.clone();
+        let inbound = ends.inbound;
+        // The connector's decoding: what the peer wrote is the bytes
+        // inverted, and the tap reads what decode hands up.
+        let task = tokio::spawn(async move {
+            let mut local = pipe;
+            let gate = LinkGate::new();
+            read_capped(&mut local, inbound, &gate, socket, |chunk| {
+                Ok(vec![chunk.iter().map(|b| !b).collect()])
+            })
+            .await
+        });
+        let wire: Vec<u8> = cells.iter().map(|b| !b).collect();
+        peer.push(&wire);
+        let lines = until_recorded(socket, 1).await;
+        assert_eq!(
+            lines,
+            [timed_sync_line(socket, crate::sizes::Way::Received)],
+            "{connector:?}"
+        );
+        assert_eq!(ends.session.recv().await, Some(cells.clone()));
+        task.abort();
+    }
 }

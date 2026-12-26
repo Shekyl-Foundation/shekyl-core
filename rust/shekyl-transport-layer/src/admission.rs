@@ -99,6 +99,31 @@ impl SocketId {
     }
 }
 
+/// A socket as the table names it: its id and the connector it runs on.
+///
+/// There is no public constructor. The table mints it with the
+/// reservation ([`OpenSocket::name`]), so a connector passes what the
+/// table gave it and cannot pair an id with another connector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SocketName {
+    id: SocketId,
+    connector: ConnectorId,
+}
+
+impl SocketName {
+    /// The socket's id.
+    #[must_use]
+    pub const fn id(self) -> SocketId {
+        self.id
+    }
+
+    /// The connector the socket runs on.
+    #[must_use]
+    pub const fn connector(self) -> ConnectorId {
+        self.connector
+    }
+}
+
 /// Why a socket was not reserved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
@@ -693,7 +718,7 @@ impl Sockets {
         Ok(OpenSocket {
             inner: Arc::new(Reservation {
                 sockets: self.clone(),
-                id,
+                name: SocketName { id, connector },
                 open: AtomicBool::new(true),
             }),
         })
@@ -739,7 +764,7 @@ fn release(inner: &mut Inner, id: SocketId, cause: CloseCause) -> CloseResult {
 /// the seam each hold one, and either of them may close first.
 struct Reservation {
     sockets: Sockets,
-    id: SocketId,
+    name: SocketName,
     open: AtomicBool,
 }
 
@@ -748,7 +773,7 @@ impl Drop for Reservation {
         if self.open.swap(false, Ordering::AcqRel) {
             match self
                 .sockets
-                .close(self.id, CloseCause::new(CloseKind::LocalClose))
+                .close(self.name.id, CloseCause::new(CloseKind::LocalClose))
             {
                 CloseResult::Recorded(_) | CloseResult::AlreadyClosed => {}
             }
@@ -771,7 +796,7 @@ impl std::fmt::Debug for Reservation {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Reservation")
-            .field("id", &self.id)
+            .field("name", &self.name)
             .field("open", &self.open.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
@@ -781,13 +806,20 @@ impl OpenSocket {
     /// The id.
     #[must_use]
     pub fn id(&self) -> SocketId {
-        self.inner.id
+        self.inner.name.id
+    }
+
+    /// The id and the connector, as the table named them at the
+    /// reservation.
+    #[must_use]
+    pub fn name(&self) -> SocketName {
+        self.inner.name
     }
 
     /// Close with `cause`. A clone that is still held does not close again.
     pub fn close(self, cause: CloseCause) -> CloseResult {
         if self.inner.open.swap(false, Ordering::AcqRel) {
-            self.inner.sockets.close(self.inner.id, cause)
+            self.inner.sockets.close(self.inner.name.id, cause)
         } else {
             CloseResult::AlreadyClosed
         }

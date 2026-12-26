@@ -157,6 +157,40 @@ fn the_timer_is_told_each_new_earliest_deadline() {
     assert!(!sockets.is_banned(ip([10, 0, 0, 1])));
 }
 
+/// The table names each socket with its id and the connector it was
+/// reserved on, so a connector passes the name it was given and never
+/// pairs an id with another connector.
+///
+/// Red edit: in `mint`, name every socket `ConnectorId::Clearnet`. The Tor
+/// sockets are then named clearnet.
+#[test]
+fn the_table_names_a_socket_with_its_id_and_connector() {
+    let sockets = Sockets::new();
+    let ceiling = InboundCeiling::Bounded(4);
+    let tor_in = sockets.accept_tor(ceiling).expect("tor inbound");
+    let clearnet_out = sockets
+        .open_clearnet(ip([10, 0, 0, 2]))
+        .expect("clearnet outbound");
+    let host = v3_onion_hostname(&[0x22; 32]);
+    let tor_out = sockets
+        .open_tor(&NetworkAddress::Tor { host, port: 18080 })
+        .expect("tor outbound");
+    for (open, connector) in [
+        (&tor_in, ConnectorId::Tor),
+        (&clearnet_out, ConnectorId::Clearnet),
+        (&tor_out, ConnectorId::Tor),
+    ] {
+        assert_eq!(open.name().connector(), connector);
+        assert_eq!(open.name().id(), open.id());
+        assert_eq!(
+            open.clone().name(),
+            open.name(),
+            "a clone names the same row"
+        );
+    }
+    assert_ne!(tor_in.name(), tor_out.name());
+}
+
 #[test]
 fn inbound_held_sums_inbound_rows_and_leaves_outbound_out() {
     let sockets = Sockets::new();
