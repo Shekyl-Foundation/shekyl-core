@@ -201,3 +201,10 @@ impl DaemonStatus {
 /// A typed refusal (IG-11): a JSON-RPC error's `data` (RW-Q3), and a
 /// reply's `cause` where a state is explained. One type: the registry's.
 pub use crate::errors::Diagnostic;
+
+/// The widest `daemon_status`'s `revision` is on the wire, in UTF-8 bytes.
+/// The revision is the build's version string (`3.1.0-alpha.14-release`);
+/// the daemon refuses to build with a longer one, and cuts a longer one
+/// it is handed with [`crate::errors::bounded_text`]. As JSON it is at
+/// most [`crate::errors::json_text_max`]`(REVISION_MAX)` bytes.
+pub const REVISION_MAX: usize = 64;

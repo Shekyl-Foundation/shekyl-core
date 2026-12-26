@@ -94,9 +94,86 @@ impl ErrorClass {
 /// alias, a path). Not an [`ErrorClass`]: the call never reached a method.
 pub use crate::endpoint::METHOD_NOT_FOUND;
 
+/// The widest a [`Diagnostic`]'s `code` is on the wire, in UTF-8 bytes.
+/// A code is a dotted constant; the longest this tree writes is far
+/// inside it.
+pub const DIAGNOSTIC_CODE_MAX: usize = 64;
+/// The widest a [`Diagnostic`]'s `message` is on the wire, in UTF-8
+/// bytes, here and as the error object's own `message`. The longest fixed
+/// text a diagnostic writes is about 430 bytes; the rest is room for the
+/// values it names, a path among them.
+pub const DIAGNOSTIC_MESSAGE_MAX: usize = 2048;
+/// The most entries a [`Diagnostic`]'s `parameter` map has on the wire.
+/// The most any diagnostic in this tree names is nine.
+pub const DIAGNOSTIC_PARAMETER_COUNT_MAX: usize = 16;
+/// The widest a parameter's name is on the wire, in UTF-8 bytes.
+pub const DIAGNOSTIC_PARAMETER_NAME_MAX: usize = 64;
+/// The widest a parameter's value is on the wire, in UTF-8 bytes: room
+/// for a path.
+pub const DIAGNOSTIC_PARAMETER_VALUE_MAX: usize = 1024;
+
+/// The most bytes a string of `bytes` UTF-8 bytes takes as a JSON string,
+/// its quotes included. The worst byte is a control character, which JSON
+/// writes as the six bytes `\u00XX`.
+#[must_use]
+pub const fn json_text_max(bytes: usize) -> usize {
+    6 * bytes + 2
+}
+
+/// The most bytes a [`Diagnostic`] takes as JSON, as `serde_json` writes
+/// it with no whitespace. A reader that bounds a reply holding a
+/// diagnostic bounds it by this.
+pub const DIAGNOSTIC_JSON_MAX: usize = {
+    let entry = json_text_max(DIAGNOSTIC_PARAMETER_NAME_MAX)
+        + 1
+        + json_text_max(DIAGNOSTIC_PARAMETER_VALUE_MAX);
+    r#"{"code":,"parameter":{},"message":}"#.len()
+        + json_text_max(DIAGNOSTIC_CODE_MAX)
+        + DIAGNOSTIC_PARAMETER_COUNT_MAX * entry
+        + (DIAGNOSTIC_PARAMETER_COUNT_MAX - 1)
+        + json_text_max(DIAGNOSTIC_MESSAGE_MAX)
+};
+
+/// The most bytes a JSON-RPC error object this daemon writes takes:
+/// `{"code":c,"message":m,"data":d}` with `d` a [`Diagnostic`]. The
+/// envelope around it (`jsonrpc`, and the caller's own `id`) is not
+/// counted.
+pub const ERROR_OBJECT_JSON_MAX: usize = r#"{"code":,"message":,"data":}"#.len()
+    + I64_JSON_MAX
+    + json_text_max(DIAGNOSTIC_MESSAGE_MAX)
+    + DIAGNOSTIC_JSON_MAX;
+
+/// The widest an `i64` is in JSON: `-9223372036854775808`.
+const I64_JSON_MAX: usize = 20;
+
+/// What a cut text ends with, inside its maximum.
+const CUT_MARK: &str = "\u{2026}";
+
+/// `text`, or, when it is wider than `max` bytes, its head cut on a
+/// character boundary and ending in `…`, `max` bytes at most.
+#[must_use]
+pub fn bounded_text(text: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if text.len() <= max {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut cut = max.saturating_sub(CUT_MARK.len());
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = text.get(..cut).unwrap_or_default();
+    std::borrow::Cow::Owned(format!("{head}{CUT_MARK}"))
+}
+
 /// The typed diagnostic an error's `data` carries (IG-11), and a reply's
 /// `cause` where a state is explained (`mine_status`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Never wider on the wire than its maximums ([`DIAGNOSTIC_JSON_MAX`]):
+/// the constructors cut what they are given, and serializing cuts again,
+/// so a diagnostic whose public fields were written directly is held to
+/// them too. A text is cut with [`bounded_text`]; a map past
+/// [`DIAGNOSTIC_PARAMETER_COUNT_MAX`] keeps its first entries in name
+/// order.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Diagnostic {
     /// The stable dotted code, such as `mine.address.unset`.
@@ -136,21 +213,75 @@ impl crate::schema::Schema for Diagnostic {
 }
 
 impl Diagnostic {
-    /// A diagnostic with no parameters yet.
+    /// A diagnostic with no parameters yet, its code and message cut to
+    /// their maximums.
     #[must_use]
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code: code.into(),
+            code: owned_within(code.into(), DIAGNOSTIC_CODE_MAX),
             parameter: std::collections::BTreeMap::new(),
-            message: message.into(),
+            message: owned_within(message.into(), DIAGNOSTIC_MESSAGE_MAX),
         }
     }
 
-    /// Adds a named parameter. A name given twice keeps the last value.
+    /// Adds a named parameter, its name and value cut to their maximums.
+    /// A name given twice keeps the last value. A new name past
+    /// [`DIAGNOSTIC_PARAMETER_COUNT_MAX`] entries is not added.
     #[must_use]
     pub fn param(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.parameter.insert(key.into(), value.into());
+        let key = owned_within(key.into(), DIAGNOSTIC_PARAMETER_NAME_MAX);
+        if self.parameter.len() < DIAGNOSTIC_PARAMETER_COUNT_MAX
+            || self.parameter.contains_key(&key)
+        {
+            let value = owned_within(value.into(), DIAGNOSTIC_PARAMETER_VALUE_MAX);
+            self.parameter.insert(key, value);
+        }
         self
+    }
+
+    /// The message as the wire carries it, here and as an error object's
+    /// own `message`: never wider than [`DIAGNOSTIC_MESSAGE_MAX`].
+    #[must_use]
+    pub fn wire_message(&self) -> String {
+        bounded_text(&self.message, DIAGNOSTIC_MESSAGE_MAX).into_owned()
+    }
+}
+
+/// `text` cut to `max` bytes, reusing it when it fits.
+fn owned_within(text: String, max: usize) -> String {
+    match bounded_text(&text, max) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(cut) => cut,
+    }
+}
+
+impl Serialize for Diagnostic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        use serde::ser::SerializeStruct;
+        /// The map, cut to its maximums.
+        struct Parameters<'a>(&'a std::collections::BTreeMap<String, String>);
+        impl Serialize for Parameters<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let kept = self.0.iter().take(DIAGNOSTIC_PARAMETER_COUNT_MAX);
+                let mut map = serializer.serialize_map(Some(kept.len()))?;
+                for (name, value) in kept {
+                    map.serialize_entry(
+                        &bounded_text(name, DIAGNOSTIC_PARAMETER_NAME_MAX),
+                        &bounded_text(value, DIAGNOSTIC_PARAMETER_VALUE_MAX),
+                    )?;
+                }
+                map.end()
+            }
+        }
+        let mut out = serializer.serialize_struct("Diagnostic", 3)?;
+        out.serialize_field("code", &bounded_text(&self.code, DIAGNOSTIC_CODE_MAX))?;
+        out.serialize_field("parameter", &Parameters(&self.parameter))?;
+        out.serialize_field(
+            "message",
+            &bounded_text(&self.message, DIAGNOSTIC_MESSAGE_MAX),
+        )?;
+        out.end()
     }
 }
 
@@ -308,5 +439,107 @@ mod tests {
         ] {
             assert!((-32_099..=-32_000).contains(&class.code()), "{class:?}");
         }
+    }
+
+    /// A diagnostic at every maximum, each byte a control character (the
+    /// widest byte in JSON), serializes to exactly [`DIAGNOSTIC_JSON_MAX`]:
+    /// the stated maximum is reached, so it is the bound and not a guess.
+    ///
+    /// Red edit: drop the count's commas from [`DIAGNOSTIC_JSON_MAX`].
+    #[test]
+    fn a_diagnostic_at_every_maximum_is_exactly_the_stated_json_maximum() {
+        // Each name a distinct control character, then control characters
+        // to the maximum: every byte the widest JSON byte. JSON writes
+        // `\b`, `\t`, `\n`, `\f` and `\r` in two bytes, so not those.
+        let six_wide: Vec<char> = (1u8..0x20)
+            .filter(|b| ![8, 9, 10, 12, 13].contains(b))
+            .map(char::from)
+            .collect();
+        let wide = |bytes: usize, tag: usize| {
+            let mut text = String::from(six_wide[tag]);
+            text.push_str(&"\u{1}".repeat(bytes - 1));
+            text
+        };
+        let full = Diagnostic {
+            code: "\u{1}".repeat(DIAGNOSTIC_CODE_MAX),
+            parameter: (0..DIAGNOSTIC_PARAMETER_COUNT_MAX)
+                .map(|n| {
+                    (
+                        wide(DIAGNOSTIC_PARAMETER_NAME_MAX, n),
+                        "\u{1}".repeat(DIAGNOSTIC_PARAMETER_VALUE_MAX),
+                    )
+                })
+                .collect(),
+            message: "\u{1}".repeat(DIAGNOSTIC_MESSAGE_MAX),
+        };
+        let json = serde_json::to_string(&full).expect("serializes");
+        assert_eq!(json.len(), DIAGNOSTIC_JSON_MAX);
+        let back: Diagnostic = serde_json::from_str(&json).expect("reads back");
+        assert_eq!(back, full, "a diagnostic inside its maximums is sent whole");
+    }
+
+    /// Past every maximum, written straight to the public fields so no
+    /// constructor cut it, the wire still carries no more than the maximums:
+    /// each text cut on a character boundary and ending in the mark, and
+    /// the map's first entries by name.
+    ///
+    /// Red edit: serialize `message` uncut.
+    #[test]
+    fn past_every_maximum_the_wire_is_cut_to_them() {
+        // Two-byte characters, so a byte cut could land inside one.
+        let over = |bytes: usize| "\u{e9}".repeat(bytes);
+        let past = Diagnostic {
+            code: over(DIAGNOSTIC_CODE_MAX),
+            parameter: (0..DIAGNOSTIC_PARAMETER_COUNT_MAX + 5)
+                .map(|n| {
+                    (
+                        format!("{n:03}{}", over(DIAGNOSTIC_PARAMETER_NAME_MAX)),
+                        over(DIAGNOSTIC_PARAMETER_VALUE_MAX),
+                    )
+                })
+                .collect(),
+            message: over(DIAGNOSTIC_MESSAGE_MAX),
+        };
+        let json = serde_json::to_string(&past).expect("serializes");
+        assert!(json.len() <= DIAGNOSTIC_JSON_MAX, "{} bytes", json.len());
+        let sent: Diagnostic = serde_json::from_str(&json).expect("reads back");
+        let cut = |text: &str, max: usize| {
+            assert!(text.len() <= max, "{} > {max}", text.len());
+            assert!(text.ends_with(CUT_MARK), "{text}");
+        };
+        cut(&sent.code, DIAGNOSTIC_CODE_MAX);
+        cut(&sent.message, DIAGNOSTIC_MESSAGE_MAX);
+        assert_eq!(sent.parameter.len(), DIAGNOSTIC_PARAMETER_COUNT_MAX);
+        for (n, (name, value)) in sent.parameter.iter().enumerate() {
+            assert!(name.starts_with(&format!("{n:03}")), "{name}");
+            cut(name, DIAGNOSTIC_PARAMETER_NAME_MAX);
+            cut(value, DIAGNOSTIC_PARAMETER_VALUE_MAX);
+        }
+        assert_eq!(past.wire_message(), sent.message);
+    }
+
+    /// The constructors cut what they are given, so the message a caller
+    /// copies into the error object's own `message` is inside the maximum
+    /// too; a name past the count is not added, and an existing name still
+    /// takes its new value.
+    #[test]
+    fn the_constructors_hold_the_maximums() {
+        let mut built = Diagnostic::new("c".repeat(100), "m".repeat(5000));
+        assert!(built.code.len() <= DIAGNOSTIC_CODE_MAX);
+        assert!(built.message.len() <= DIAGNOSTIC_MESSAGE_MAX);
+        assert!(built.message.ends_with(CUT_MARK));
+        for n in 0..DIAGNOSTIC_PARAMETER_COUNT_MAX + 3 {
+            built = built.param(format!("{n:02}"), "v".repeat(2000));
+        }
+        assert_eq!(built.parameter.len(), DIAGNOSTIC_PARAMETER_COUNT_MAX);
+        assert!(built
+            .parameter
+            .values()
+            .all(|v| v.len() <= DIAGNOSTIC_PARAMETER_VALUE_MAX));
+        built = built.param("00", "again");
+        assert_eq!(built.parameter["00"], "again");
+        let short = Diagnostic::new("a.b", "short").param("k", "v");
+        assert_eq!(short.message, "short");
+        assert_eq!(short.parameter["k"], "v");
     }
 }

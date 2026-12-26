@@ -36,11 +36,12 @@
 //! what it returns.
 
 use shekyl_economics::{project_at_tip, TipOperands};
+use shekyl_rpc_types::errors::bounded_text;
 use shekyl_rpc_types::hex128::HexU128;
 use shekyl_rpc_types::kinds::{
     Count, Duration, Height, Integer, Micro, Size, Text, Time, Withheld,
 };
-use shekyl_rpc_types::wire::daemon::{ConnectorMap, DaemonStatus, GrantName};
+use shekyl_rpc_types::wire::daemon::{ConnectorMap, DaemonStatus, GrantName, REVISION_MAX};
 use shekyl_rpc_types::HashHex;
 use shekyl_units::wire::AtomicUnitsString;
 
@@ -340,11 +341,9 @@ pub fn daemon_status(
         ),
         revision: shown(
             on,
-            Text(
-                status
-                    .as_ref()
-                    .map_or_else(String::new, |(s, _)| s.version.clone()),
-            ),
+            Text(status.as_ref().map_or_else(String::new, |(s, _)| {
+                bounded_text(&s.version, REVISION_MAX).into_owned()
+            })),
         ),
         peer_outbound_count: shown(on, status_count(|s| s.outbound)),
         peer_inbound_count: shown(on, status_count(|s| s.inbound)),

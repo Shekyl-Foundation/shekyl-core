@@ -246,7 +246,17 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// a block read's reply by the block's weight leaves the switch off. A 4.25
 /// reader requires both keys on every block, so it refuses a 4.26 block
 /// after the version read reports the daemon newer.
-pub const CORE_RPC_VERSION_MINOR: u32 = 26;
+///
+/// 4.27: a diagnostic and `daemon_status`'s `revision` have stated
+/// maximums (`RPC_WIRE.md` RW-Q3; Rick, 2026-12-26): `errors.rs`'s
+/// `DIAGNOSTIC_*_MAX`, `DIAGNOSTIC_JSON_MAX` and `ERROR_OBJECT_JSON_MAX`,
+/// and `wire::daemon::REVISION_MAX`. The daemon cuts a wider text on a
+/// character boundary, ending it in `…`, and keeps a parameter map's
+/// first entries by name; it refuses to build with a wider version
+/// string. No encoding changes: a 4.26 reader reads every 4.27 reply. A
+/// reader that bounds a reply by these maximums trusts them from a 4.27
+/// daemon on.
+pub const CORE_RPC_VERSION_MINOR: u32 = 27;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
