@@ -1222,7 +1222,15 @@ fn a4_print_decomposition(out: &mut impl fmt::Write, rows: &[(String, A4Decomp)]
 /// co-holder cliff) through deep (past it). Replication is *derived* from these
 /// (`mean_replication`), so the D1 cliff is reached only where a real network
 /// would reach it.
-const A3_ARCHIVER_BAND: [u64; 3] = [2_000, 20_000, 60_000];
+pub(crate) const A3_ARCHIVER_BAND: [u64; 3] = [2_000, 20_000, 60_000];
+
+/// Historical A3 uses the flat-25 budget and an ordinary send as a proxy.
+pub(crate) fn historical_a3_terms(a: &A1YearAgg, params: &SimParams) -> (u64, u64) {
+    (
+        per_epoch_atomic(a1_shipped_budget_atomic(a, &flat_25(params)), params),
+        required_price(ordinary_tx_fee(a.cumulative_outputs, a.admission_rate)),
+    )
+}
 
 /// A3 (W-stranding) — the fraction of `budget(E)` that never mints, under **both**
 /// work scorings. This is the executable evidence for the §1 Stage-0 coupling
@@ -1289,9 +1297,7 @@ fn a3_stranding_report(
     let (mut max_mean_r, mut max_pre_stranded, mut max_post_noclaim) = (0u64, 0.0_f64, 0.0_f64);
     for (label, &yi) in ["early", "mid", "late"].iter().zip(picks.iter()) {
         let a = years[yi];
-        let budget_per_epoch =
-            per_epoch_atomic(a1_shipped_budget_atomic(a, &flat_25(params)), params);
-        let claim_cost = required_price(ordinary_tx_fee(a.cumulative_outputs, a.admission_rate));
+        let (budget_per_epoch, claim_cost) = historical_a3_terms(a, params);
         for &archivers in &A3_ARCHIVER_BAND {
             let measure = |rounding, credit| {
                 crate::stranding::measure(
@@ -1338,11 +1344,7 @@ fn a3_stranding_report(
         .map_while(|k| k.checked_mul(top))
         .find(|&a| crate::stranding::mean_replication(a, early.n) > g)
         .expect("replication grows without bound in the archiver count");
-    let early_budget = per_epoch_atomic(a1_shipped_budget_atomic(early, &flat_25(params)), params);
-    let early_claim = required_price(ordinary_tx_fee(
-        early.cumulative_outputs,
-        early.admission_rate,
-    ));
+    let (early_budget, early_claim) = historical_a3_terms(early, params);
     let cliff_pre = crate::stranding::measure(
         early_budget,
         early.n,
