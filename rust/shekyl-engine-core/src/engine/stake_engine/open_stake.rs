@@ -67,7 +67,8 @@ use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 use super::actor::{persona_canonical_id, StakeEngine};
-use super::stake_funding::{answer, FundingOrder, Parked};
+use super::proving::answer;
+use super::stake_funding::{FundingOrder, Parked};
 use super::types::{ScanSetupError, StakeEngineError};
 use crate::engine::bond_due::DueBlock;
 use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};

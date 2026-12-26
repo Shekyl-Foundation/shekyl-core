@@ -27,6 +27,7 @@
 //! function makes it not happen.
 
 use kameo::message::{Context, Message};
+use kameo::reply::DelegatedReply;
 
 use shekyl_archival_bond_builder::{build_release_vin, verify_debit_funding};
 use shekyl_archival_retention::bond_connect::MAX_BOND_BAD_INTERVALS;
@@ -34,18 +35,19 @@ use shekyl_archival_retention::bond_connect::MAX_BOND_BAD_INTERVALS;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::release_cooldown::{last_passes_recorded, release_cooldown_elapsed};
-use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
-use shekyl_tx_builder::TreeContext;
+use shekyl_tx_builder::{SpendProofRequest, TreeContext};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_units::AtomicUnits;
 
-use shekyl_types::{BlockHeight, PCanonicalId, SigningPayloadHash};
+use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
 
 use super::actor::{persona_canonical_id, StakeEngine};
-use super::bond_post_assemble::{assemble_signed_bond_post, BondPostAssembleArgs};
+use super::bond_post_assemble::{
+    prepare_bond_post, BondPostAssembleArgs, BondPostReply, BondPostRest, BondSlotKey,
+};
 use super::helpers::split_across_minimum_outputs;
 use super::types::*;
 
@@ -307,13 +309,37 @@ pub(crate) struct AssembledReleasePost {
 }
 
 impl Message<AssembleRelease> for StakeEngine {
-    type Reply = Result<AssembledReleasePost, StakeEngineError>;
+    type Reply = DelegatedReply<Result<AssembledReleasePost, StakeEngineError>>;
 
     async fn handle(
         &mut self,
         msg: AssembleRelease,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // The key owner's half here; the proofs on the prover, while the
+        // mailbox answers ([`super::proving`]).
+        let (delegated, reply) = ctx.reply_sender();
+        match self.release_half(msg) {
+            Ok((handle, request, rest)) => self.prove_bond_post(
+                handle,
+                request,
+                rest,
+                BondPostReply::Release(reply),
+                ctx.actor_ref(),
+            ),
+            Err(refused) => BondPostReply::Release(reply).answer(Err(refused)),
+        }
+        delegated
+    }
+}
+
+impl StakeEngine {
+    /// The key owner's half of an exit: the record checks, the debit
+    /// arithmetic and [`prepare_bond_post`].
+    fn release_half(
+        &self,
+        msg: AssembleRelease,
+    ) -> Result<(PersonaHandle, SpendProofRequest, BondPostRest), StakeEngineError> {
         // ── Step 1: handle validation. No ticket, no entry-gap draw. ──────
         self.validate_handle(&msg.handle)?;
 
@@ -435,51 +461,31 @@ impl Message<AssembleRelease> for StakeEngine {
         // `bond_spend_pk` and rejects the identity key by name. Signing a
         // value-out with `hybrid_sign_sk` is exactly what a compromised serving
         // host could do, which is why consensus refuses it. The shared tail
-        // does not choose the key; this closure does.
+        // does not choose the key; this call site names it (`BondSlotKey::BondSpend`).
         let bond_auth_pk = keys
             .bond_spend_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;
 
-        let assembled = assemble_signed_bond_post(
-            BondPostAssembleArgs {
-                network: self.network,
-                keys,
-                persona,
-                funding: msg.funding.into(),
-                tree_ctx: msg.tree_ctx,
-                fee,
-                amounts,
-                extra_input_terms: vec![debit_term],
-                extra_output_terms: vec![],
-                vin: built.vin(),
-                bond_auth_pk,
-                output_site: "exit-output construction",
-            },
-            |payload_hash: &SigningPayloadHash| {
-                let sig = HybridEd25519MlDsa
-                    .sign(
-                        &keys.bond_spend_sk,
-                        shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-                        payload_hash.as_bytes(),
-                    )
-                    .map_err(|e| BondAssemblyError::build("debit pqc auth signing", e))?;
-                sig.to_canonical_bytes()
-                    .map_err(|e| BondAssemblyError::build("debit pqc auth encoding", e))
-            },
-        )
-        .await?;
-
-        // The fee was priced on this shape. A built weight that is
-        // not that prediction is a defect; the exit is not rebuilt.
-        msg.exit
-            .confirm(assembled.bound_tx.bytes())
-            .map_err(BondAssemblyError::from)?;
-
-        Ok(AssembledReleasePost {
-            bound_tx: assembled.bound_tx,
-            funding_gindexes: assembled.funding_gindexes,
-        })
+        let (request, rest) = prepare_bond_post(BondPostAssembleArgs {
+            network: self.network,
+            keys,
+            persona,
+            funding: msg.funding.into(),
+            tree_ctx: msg.tree_ctx,
+            fee,
+            amounts,
+            extra_input_terms: vec![debit_term],
+            extra_output_terms: vec![],
+            vin: built.vin(),
+            bond_auth_pk,
+            output_site: "exit-output construction",
+            slot_key: BondSlotKey::BondSpend,
+            // The fee was priced on this shape. A built weight that is not
+            // that prediction is a defect; the exit is not rebuilt.
+            priced: msg.exit,
+        })?;
+        Ok((msg.handle, request, rest))
     }
 }
 

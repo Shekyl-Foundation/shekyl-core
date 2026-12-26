@@ -681,6 +681,7 @@ fn spawn_without_ambient_runtime_panics() {
         None,
         ephemeral_body_store(),
         shekyl_network::HARNESS_NETWORK_ID,
+        crate::engine::prover_owner::ProverHandle::spawn(),
     );
 }
 
@@ -1027,6 +1028,7 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             active: None,
             network: shekyl_network::HARNESS_NETWORK_ID,
             progress,
+            prover: crate::engine::prover_owner::ProverHandle::spawn(),
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
@@ -2053,6 +2055,64 @@ mod drain_assembly_shape {
             pqc_auths.iter().all(|a| a.hybrid_public_key != p_identity),
             "no auth slot carries P's identity key — a drain does not sign as a persona"
         );
+    }
+
+    /// How long the requester waits for a receipt's response head:
+    /// `shekyl-p-fetch`'s `Timeouts::DEFAULT.head` (30 s). The fetch crate
+    /// is not a dependency of this one, so the figure is named here, with
+    /// its source.
+    const RECEIPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// The stake engine signs a persona's receipt while a drain's proofs
+    /// are made: the proof runs on the prover, and the stake engine's
+    /// mailbox keeps answering (`OWNERSHIP_ROUND.md` package 3). The prover
+    /// is held, so the drain is mid-proof for as long as the test needs.
+    /// Bites against proving in the drain's handler: the receipt then waits
+    /// behind the proof, which waits on the hold, and misses its deadline.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_receipt_is_signed_while_a_drain_proves() {
+        use crate::engine::stake_engine::receipt_test_fixtures::{sign, slot, transcript, SLOT};
+        use crate::engine::stake_engine::serving::receipt_key::ResidentReceiptKey;
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let release = prover.hold_for_test().await;
+        let handle = spawn_over_on(prover, &[0, SLOT], &[], Some(SLOT));
+        let h = handle
+            .mint_handle(PSlot::from_raw(0))
+            .await
+            .expect("slot 0 held");
+        let (funding, tree_ctx, dest, _available) = drain_fixture();
+        let drain = {
+            let handle = handle.clone();
+            tokio::spawn(async move {
+                handle
+                    .assemble_drain(AssembleDrain {
+                        handle: h,
+                        funding,
+                        tree_ctx,
+                        dest,
+                        priced: drain_at_fee(10_000),
+                    })
+                    .await
+            })
+        };
+
+        let receipt = tokio::time::timeout(
+            RECEIPT_DEADLINE,
+            sign(ResidentReceiptKey::new(&handle, slot(SLOT)), transcript()),
+        )
+        .await
+        .expect("the receipt is answered within the requester's deadline");
+        assert!(receipt.is_ok(), "the persona signs its receipt");
+        assert!(!drain.is_finished(), "the drain still waits for its proofs");
+
+        release.send(()).expect("the prover waits on its hold");
+        let built = drain
+            .await
+            .expect("the drain's task ends")
+            .expect("the drain completes once its proofs are made");
+        assert_eq!(built.funding_gindexes.len(), 2, "both funding inputs spent");
     }
 
     /// A drain priced over fewer funding inputs than it spends is refused

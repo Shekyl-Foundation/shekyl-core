@@ -33,7 +33,10 @@ use kameo::actor::ActorRef;
 use kameo::error::SendError;
 use kameo::message::{Context, Message};
 use kameo::Actor;
-use shekyl_tx_builder::{prove_spend, SignedProofs, SpendProofRequest, TxBuilderError};
+use shekyl_tx_builder::{
+    prove_backing, prove_spend, BackingProofRequest, MembershipOnlyProof, SignedProofs,
+    SpendProofRequest, TxBuilderError,
+};
 
 use super::owner_home::OwnerHome;
 
@@ -83,6 +86,43 @@ impl Message<ProveSpend> for ProverActor {
 
 /// A handle to the prover. Cloned to every owner that needs a proof; the
 /// prover's runtime lives while any handle does.
+/// Make a backing's membership-only proof ([`prove_backing`]).
+pub(crate) struct ProveBacking {
+    pub(crate) request: BackingProofRequest,
+}
+
+impl Message<ProveBacking> for ProverActor {
+    type Reply = Result<MembershipOnlyProof, TxBuilderError>;
+
+    async fn handle(
+        &mut self,
+        msg: ProveBacking,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        prove_backing(msg.request)
+    }
+}
+
+/// Hold the prover until the sender is used or dropped, so the proofs asked
+/// after it wait as they would behind a long proof. Tests only: they show an
+/// owner answering while its proof waits.
+#[cfg(test)]
+pub(crate) struct HoldForTest(tokio::sync::oneshot::Receiver<()>);
+
+#[cfg(test)]
+impl Message<HoldForTest> for ProverActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        msg: HoldForTest,
+        _ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        // Released, or the test dropped its sender: either lets it go.
+        let _released = msg.0.await;
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ProverHandle {
     actor: ActorRef<ProverActor>,
@@ -124,6 +164,30 @@ impl ProverHandle {
         request: SpendProofRequest,
     ) -> Result<Result<SignedProofs, TxBuilderError>, ProverStopped> {
         ask_proof(&self.actor, ProveSpend { request }).await
+    }
+
+    /// A backing's membership-only proof from the key owner's half.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::prove_spend`].
+    pub(crate) async fn prove_backing(
+        &self,
+        request: BackingProofRequest,
+    ) -> Result<Result<MembershipOnlyProof, TxBuilderError>, ProverStopped> {
+        ask_proof(&self.actor, ProveBacking { request }).await
+    }
+
+    /// Hold the prover until the returned sender is used or dropped
+    /// ([`HoldForTest`]). The proofs asked after this wait behind it.
+    #[cfg(test)]
+    pub(crate) async fn hold_for_test(&self) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.actor
+            .tell(HoldForTest(held))
+            .await
+            .expect("the prover is running");
+        release
     }
 
     /// Stop the prover after the requests already in its inbox, and wait

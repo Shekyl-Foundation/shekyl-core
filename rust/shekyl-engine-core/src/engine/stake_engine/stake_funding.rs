@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 
 use super::actor::StakeEngine;
 use super::open_stake::{GatherNext, GatherWait, StopPersona, WithdrawPlan};
+use super::proving::{answer, CatchPanic, TaskPanicked};
 use super::types::StakeEngineError;
 use crate::engine::bond_orchestrator::StakeError;
 use crate::engine::error::{PersistenceError, SendError};
@@ -187,28 +188,6 @@ async fn run_funding(
     }
 }
 
-/// A future that ends with `Err` where the one it runs panics, so the
-/// funding's end is told to its owner however it ends. Nothing that waits
-/// behind the funding waits for ever.
-struct CatchPanic<F>(std::pin::Pin<Box<F>>);
-
-impl<F: std::future::Future> std::future::Future for CatchPanic<F> {
-    type Output = Result<F::Output, ()>;
-
-    fn poll(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Self::Output> {
-        let polled =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.0.as_mut().poll(cx)));
-        match polled {
-            Ok(std::task::Poll::Ready(ended)) => std::task::Poll::Ready(Ok(ended)),
-            Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
-            Err(_panic) => std::task::Poll::Ready(Err(())),
-        }
-    }
-}
-
 /// The funding task built a funding, or failed to: record it, or release it
 /// and settle the gather.
 pub(super) struct FundingBuilt {
@@ -255,15 +234,9 @@ pub(super) struct FundingSettled {
     panicked: bool,
 }
 
-/// The funding task panicked ([`CatchPanic`]). It is told, so the error stops
-/// the stake engine (`on_panic`): the fail-stop a panic in its handler would
-/// have had.
-#[derive(Debug, thiserror::Error)]
-#[error("the stake's funding task panicked; the stake engine stops")]
-pub(super) struct FundingPanicked;
-
 impl Message<FundingSettled> for StakeEngine {
-    type Reply = Result<(), FundingPanicked>;
+    /// A panicked funding stops the stake engine ([`TaskPanicked`]).
+    type Reply = Result<(), TaskPanicked>;
 
     async fn handle(
         &mut self,
@@ -274,17 +247,10 @@ impl Message<FundingSettled> for StakeEngine {
             return Ok(());
         }
         if msg.panicked {
-            return Err(FundingPanicked);
+            return Err(TaskPanicked("funding"));
         }
         self.settle_funding(GatherNext::Done).await;
         Ok(())
-    }
-}
-
-/// Answer an ask; a told message has no one to answer.
-pub(super) fn answer<R: kameo::Reply>(reply: Option<ReplySender<R>>, value: R) {
-    if let Some(reply) = reply {
-        reply.send(value);
     }
 }
 

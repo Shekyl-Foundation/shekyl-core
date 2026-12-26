@@ -138,6 +138,7 @@ impl StakeEngineHandle {
         active: Option<PSlot>,
         bodies: shekyl_p_store::BodyStore,
         network: shekyl_network::NetworkId,
+        prover: crate::engine::prover_owner::ProverHandle,
     ) -> Self {
         assert!(
             tokio::runtime::Handle::try_current().is_ok(),
@@ -155,6 +156,7 @@ impl StakeEngineHandle {
             active,
             network,
             progress,
+            prover,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
             // (sim/tests), never through this spawn path.

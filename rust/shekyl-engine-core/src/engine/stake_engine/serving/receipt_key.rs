@@ -473,6 +473,7 @@ mod tests {
             Some(slot(SLOT)),
             ephemeral_body_store(),
             [0; 16],
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         // Not decoded yet, so the pre-flight has nothing to refuse on.

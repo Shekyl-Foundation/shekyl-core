@@ -204,6 +204,7 @@ pub mod __test_helpers {
             // The holder signs receipts, never a spend: no signature is
             // made under this id.
             [0; 16],
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let key = ResidentReceiptKey::new(&stake, p_slot);
         (ReceiptKeyHolder(stake), key)

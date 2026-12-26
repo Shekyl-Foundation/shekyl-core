@@ -96,6 +96,36 @@ async fn the_stake_engine_answers_while_a_funding_is_built() {
     stake.shutdown().await;
 }
 
+/// A serving persona signs its receipt while another stake's funding is
+/// built, within the requester's wait for a response head
+/// (`shekyl-p-fetch`'s `Timeouts::DEFAULT.head`, 30 s; that crate is not a
+/// dependency of this one). Real time and the blocking pool, where the
+/// serve loop asks for receipts.
+/// Red edit: await `run_funding` in `start_funding` instead of spawning it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_receipt_is_signed_while_a_funding_is_built() {
+    use crate::engine::stake_engine::receipt_test_fixtures::{sign, slot, transcript};
+    use crate::engine::stake_engine::serving::receipt_key::ResidentReceiptKey;
+
+    const RECEIPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+    const SERVING: u32 = 1;
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, SERVING], &[], Some(SERVING));
+    let release = hold_the_build(&wallet, &stake).await;
+    let receipt = tokio::time::timeout(
+        RECEIPT_DEADLINE,
+        sign(ResidentReceiptKey::new(&stake, slot(SERVING)), transcript()),
+    )
+    .await
+    .expect("the receipt is answered within the requester's deadline");
+    assert!(receipt.is_ok(), "the serving persona signs its receipt");
+
+    release.send(()).expect("the build waits");
+    until_closed(&stake).await;
+    assert_eq!(wallet.steps(), FUNDED);
+    stake.shutdown().await;
+}
+
 /// A pause that comes while a funding is built answers once the funding is
 /// sent, so the close that follows meets no funding half made.
 /// Red edit: answer the pause at once in `PauseGather`'s handler.

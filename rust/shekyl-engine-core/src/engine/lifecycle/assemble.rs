@@ -348,7 +348,11 @@ impl Engine<SoloSigner> {
                         reading.observation(),
                     );
                 }
-                Some(Self::spawn_prepared_stake_engine(ready, serving))
+                Some(Self::spawn_prepared_stake_engine(
+                    ready,
+                    serving,
+                    prover.clone(),
+                ))
             }
         };
 
@@ -598,6 +602,7 @@ impl Engine<SoloSigner> {
     fn spawn_prepared_stake_engine(
         ready: PreparedStakeEngine,
         serving: Option<PSlot>,
+        prover: crate::engine::prover_owner::ProverHandle,
     ) -> StakeEngineHandle {
         StakeEngineHandle::spawn(
             ready.bundles,
@@ -605,6 +610,7 @@ impl Engine<SoloSigner> {
             serving,
             ready.bodies,
             ready.network,
+            prover,
         )
     }
 }

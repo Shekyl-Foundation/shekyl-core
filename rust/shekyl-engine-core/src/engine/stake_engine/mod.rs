@@ -86,6 +86,7 @@ mod handle;
 mod helpers;
 mod open_stake;
 mod persona;
+mod proving;
 mod retire;
 mod scan;
 pub(crate) mod serve_set_source;

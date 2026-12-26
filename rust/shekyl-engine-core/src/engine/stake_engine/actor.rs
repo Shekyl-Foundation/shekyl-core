@@ -96,6 +96,10 @@ pub(crate) struct StakeEngine {
     /// engine assembles (bond post, emission claim, drain) signs under it
     /// (`NETWORK_IDENTITY.md` NI-Q4).
     pub(crate) network: shekyl_network::NetworkId,
+    /// The wallet's prover ([`StakeEngineArgs::prover`]).
+    pub(super) prover: crate::engine::prover_owner::ProverHandle,
+    /// The spends being proved ([`super::proving`]).
+    pub(super) proofs: super::proving::ProofsInFlight,
     /// The stake being gathered or waiting to be funded, if one is open
     /// ([`super::open_stake`]).
     pub(super) open: Option<OpenStake>,
@@ -656,6 +660,8 @@ impl Actor for StakeEngine {
             #[cfg(feature = "gf7-hooks")]
             observer: args.observer,
             network: args.network,
+            prover: args.prover,
+            proofs: super::proving::ProofsInFlight::default(),
             open: None,
             funding: None,
             next_funding: 1,
@@ -691,6 +697,7 @@ impl Actor for StakeEngine {
         // for the funding (`PauseGather`), so a funding is aborted here only
         // when the actor stops without a close.
         self.stop_funding().await;
+        self.stop_proofs().await;
         self.forget_open_stake().await;
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
         self.set_active(None);

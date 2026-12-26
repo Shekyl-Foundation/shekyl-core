@@ -18,7 +18,9 @@ use shekyl_types::{BlockHash, ChainCount};
 
 use crate::engine::emission_source::{BondContext, ClaimSourceFor, EmissionClaimSource};
 
-use shekyl_crypto_pq::signature::{HybridPublicKey, HybridSignature};
+use shekyl_crypto_pq::signature::{
+    HybridEd25519MlDsa, HybridPublicKey, HybridSignature, SignatureScheme as _,
+};
 use shekyl_engine_state::pscan_state::MintLineageOutput;
 use shekyl_wire::{Ct, Input, Transaction};
 

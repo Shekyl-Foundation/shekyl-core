@@ -86,7 +86,7 @@ pub(super) fn sign_spend_auths(
 
 /// Assemble the transfer-shaped [`WireEncodeInput`] shared by the ordinary
 /// transfer path ([`SendLayout::wire`]) and the F-D2 drain
-/// ([`assemble_drain_tx`](super::drain_assembly::assemble_drain_tx)).
+/// ([`finish_drain_tx`](super::drain_assembly::finish_drain_tx)).
 ///
 /// This is the **single definition** of a confidential FCMP++ spend's wire
 /// shape: empty `extra_inputs` (no bond/emission prefix input), all-zero

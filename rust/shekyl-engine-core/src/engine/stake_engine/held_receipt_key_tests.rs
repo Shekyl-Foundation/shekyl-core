@@ -192,6 +192,7 @@ fn on_an_actor_with_stack<W, F>(
                     Some(slot(SLOT)),
                     ephemeral_body_store(),
                     [0; 16],
+                    crate::engine::prover_owner::ProverHandle::spawn(),
                 );
                 work(stake).await;
             }));

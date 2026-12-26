@@ -677,6 +677,11 @@ pub(crate) enum StakeEngineError {
     )]
     StakeActorUnavailable,
 
+    /// The wallet's prover has stopped, so the spend was not proved. Like
+    /// [`Self::StakeActorUnavailable`], terminal for the session.
+    #[error("the wallet's prover has stopped; close and reopen the wallet to recover")]
+    ProverStopped,
+
     /// The requested slot is **not in the held derive-forward set** — the
     /// lookahead budget `{p_slot ..= p_slot+k}` is consumed (moved past the
     /// pre-derived window). A *real* domain state, not a can't-happen: under
@@ -940,6 +945,9 @@ pub(crate) struct StakeEngineArgs {
     /// Where the actor publishes how far an open stake is. The handle holds
     /// the reading end.
     pub progress: tokio::sync::watch::Sender<Option<super::open_stake::StakeProgress>>,
+    /// The wallet's prover: the spends the engine assembles are proved on it,
+    /// never in a handler (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
+    pub prover: crate::engine::prover_owner::ProverHandle,
     /// GF-7 measurement-hook observer (`ARCHIVAL_BOND_2C_GF7_HOOKS.md` §3) —
     /// **injected**, `ScanSchedule`-discipline: no hardwired sink. Every
     /// production construction path injects [`shekyl_standoff::gf7::NoOpObserver`]; only the sim

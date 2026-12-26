@@ -6,20 +6,20 @@
 //! AssembleBond message handler.
 
 use kameo::message::{Context, Message};
+use kameo::reply::DelegatedReply;
 
 use crate::engine::holdings_fill::FilledHoldings;
 use shekyl_archival_bond_builder::build_join_market_vin;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
-use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
-use shekyl_tx_builder::TreeContext;
+use shekyl_tx_builder::{SpendProofRequest, TreeContext};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
-use shekyl_types::SigningPayloadHash;
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 
 use super::actor::StakeEngine;
 use super::bond_post_assemble::{
-    assemble_signed_bond_post, require_funding_inputs, BondPostAssembleArgs,
+    prepare_bond_post, require_funding_inputs, BondPostAssembleArgs, BondPostReply, BondPostRest,
+    BondSlotKey,
 };
 use super::helpers::split_across_minimum_outputs;
 use super::types::*;
@@ -81,13 +81,37 @@ pub(crate) struct AssembledBondPost {
 }
 
 impl Message<AssembleBond> for StakeEngine {
-    type Reply = Result<AssembledBondPost, StakeEngineError>;
+    type Reply = DelegatedReply<Result<AssembledBondPost, StakeEngineError>>;
 
     async fn handle(
         &mut self,
         msg: AssembleBond,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
+        // The key owner's half here; the proofs on the prover, while the
+        // mailbox answers ([`super::proving`]).
+        let (delegated, reply) = ctx.reply_sender();
+        match self.bond_half(msg) {
+            Ok((handle, request, rest)) => self.prove_bond_post(
+                handle,
+                request,
+                rest,
+                BondPostReply::Bond(reply),
+                ctx.actor_ref(),
+            ),
+            Err(refused) => BondPostReply::Bond(reply).answer(Err(refused)),
+        }
+        delegated
+    }
+}
+
+impl StakeEngine {
+    /// The key owner's half of a JoinMarket post: the vin, the funding
+    /// arithmetic and [`prepare_bond_post`].
+    fn bond_half(
+        &self,
+        msg: AssembleBond,
+    ) -> Result<(PersonaHandle, SpendProofRequest, BondPostRest), StakeEngineError> {
         // ── Steps 1–2: the shared typed contracts (handle + ticket). No
         // draw: the plan drew its delay once, at the request, and assembly
         // at the due block never re-draws (BD-Q2). ─────────────────────────
@@ -156,47 +180,24 @@ impl Message<AssembleBond> for StakeEngine {
 
         // Credit policy stays here: identity-key slot, credit term on the
         // output side. The prove/sign/encode tail is shared with Release so
-        // the two cannot drift on wire shape. GF-1 is this closure — a debit
-        // would close over `bond_spend_sk` instead.
-        let assembled = assemble_signed_bond_post(
-            BondPostAssembleArgs {
-                network: self.network,
-                keys,
-                persona,
-                funding: msg.funding,
-                tree_ctx: msg.tree_ctx,
-                fee,
-                amounts,
-                extra_input_terms: vec![],
-                extra_output_terms: vec![credit_term],
-                vin: built.vin(),
-                bond_auth_pk: hybrid_pk_bytes,
-                output_site: "change-output construction",
-            },
-            |payload_hash: &SigningPayloadHash| {
-                let sig = HybridEd25519MlDsa
-                    .sign(
-                        &keys.hybrid_sign_sk,
-                        shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-                        payload_hash.as_bytes(),
-                    )
-                    .map_err(|e| BondAssemblyError::build("bond pqc auth signing", e))?;
-                sig.to_canonical_bytes()
-                    .map_err(|e| BondAssemblyError::build("bond pqc auth encoding", e))
-            },
-        )
-        .await?;
-
-        // The post was priced on the JoinMarket input its holdings give before
-        // any key was at hand. The built post weighs what that fee paid for,
-        // or it is refused: the post is not rebuilt.
-        msg.post
-            .confirm(assembled.bound_tx.bytes())
-            .map_err(BondAssemblyError::from)?;
-
-        Ok(AssembledBondPost {
-            bound_tx: assembled.bound_tx,
-            funding_gindexes: assembled.funding_gindexes,
-        })
+        // the two cannot drift on wire shape. GF-1 is the slot key named
+        // here: a debit names `BondSpend` instead.
+        let (request, rest) = prepare_bond_post(BondPostAssembleArgs {
+            network: self.network,
+            keys,
+            persona,
+            funding: msg.funding,
+            tree_ctx: msg.tree_ctx,
+            fee,
+            amounts,
+            extra_input_terms: vec![],
+            extra_output_terms: vec![credit_term],
+            vin: built.vin(),
+            bond_auth_pk: hybrid_pk_bytes,
+            output_site: "change-output construction",
+            slot_key: BondSlotKey::Identity,
+            priced: msg.post,
+        })?;
+        Ok((msg.handle, request, rest))
     }
 }
