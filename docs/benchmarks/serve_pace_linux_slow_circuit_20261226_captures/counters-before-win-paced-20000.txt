@@ -1,0 +1,12 @@
+label before-win-paced-20000
+utc_ms 1798316653171
+served 54
+refused 0
+not_held 0
+lookup_failures 0
+sign_failures 0
+late_sign_failures 0
+accept_errors 0
+stall_cuts 12
+whole_response_cuts 2
+end

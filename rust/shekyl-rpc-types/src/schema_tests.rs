@@ -532,3 +532,32 @@ fn a_subject_keyed_map_walks_under_each_key_and_a_tag_selects_fields() {
     assert!(conforms(&json!({"verdict": "already-in-chain"}), &verdict).is_err());
     assert!(conforms(&json!({"verdict": "lost"}), &verdict).is_err());
 }
+
+/// **Every text, list and map in a reply the wallet reads states its
+/// maximum on the shape** (Rick, 2026-12-26), and so does the diagnostic
+/// every refusal carries: the wallet bounds each read by the largest reply
+/// its shape allows, so a leaf with no maximum is a read it cannot bound.
+/// Each listed method is in the table (rule 47).
+///
+/// Red edit: give `daemon_status`'s `revision` the plain `Text` kind.
+#[test]
+fn every_leaf_the_wallet_reads_states_its_maximum() {
+    let mut missing = Vec::new();
+    for read in super::WALLET_READS {
+        let row = crate::wire::TABLE
+            .iter()
+            .find(|row| row.name == read.method)
+            .unwrap_or_else(|| panic!("{} is not in the method table", read.method));
+        for leaf in super::unbounded_leaves(&(row.reply)(), read.switches) {
+            missing.push(format!("{}: {leaf}", read.method));
+        }
+    }
+    for leaf in super::unbounded_leaves(&<crate::errors::Diagnostic as Schema>::shape(), &[]) {
+        missing.push(format!("diagnostic: {leaf}"));
+    }
+    assert!(
+        missing.is_empty(),
+        "no stated maximum:\n{}",
+        missing.join("\n")
+    );
+}

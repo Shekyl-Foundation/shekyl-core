@@ -67,9 +67,12 @@ It is user-facing surface (rules 80/81 apply to its errors and its size).
    address.
 2. **The wallet holds no wallet-level ML-DSA identity.** The secret
    inventory is `spend_sk`, `view_sk`, `ml_kem_dk`
-   (`shekyl-engine-file/src/secrets_transitional.rs`). ML-DSA keys exist
-   only per-output, derived from `combined_ss` at spend time
-   (`shekyl-crypto-pq/src/derivation.rs`).
+   (`shekyl-engine-file/src/secrets_transitional.rs`). ML-DSA signing
+   keys exist only per-output, derived from `combined_ss` at spend time
+   (`shekyl-crypto-pq/src/derivation.rs`). The claim keys of
+   [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12 are not an
+   identity: they sign nothing in v3, and the wallet derives only their
+   public keys, for the anchors (§12.8).
 3. **The machinery to mint one deterministically exists.**
    `derivation.rs::keygen_from_seed` derives a domain-separated
    ML-DSA-65 keypair from a seed and index; a wallet-level identity

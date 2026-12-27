@@ -8,30 +8,44 @@
 //! caller's key.
 //!
 //! [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond) and [`AssembleRelease`](crate::engine::stake_engine::release::AssembleRelease) are debit/credit twins of one
-//! wire shape. The prove / phase-1 / spend-slot / encode sequence is
+//! wire shape. The phase-1 / spend-slot / encode sequence is
 //! [`shekyl_tx_builder::open_spend`]. What stays here is the bond-post
 //! policy: the funding floor, which term is a debit and which a credit,
 //! and which key signs the bond slot.
 //!
-//! **GF-1 is not a parameter of this function.** The caller builds
-//! [`BondPostAssembleArgs::bond_auth_pk`] and the `sign_bond_slot` closure
-//! from the named key. A "which key" bag would hide the one fact the exit
-//! exists to keep visible: a debit signs with `bond_spend_sk`, a credit with
-//! `hybrid_sign_sk`.
+//! A post is made in two halves around its proofs, which the prover makes
+//! (`OWNERSHIP_ROUND.md` `OW-R5`, package 3): [`prepare_bond_post`] is the
+//! keyed half (outputs, spends, SAL proofs), and [`finish_bond_post_tx`]
+//! completes it once the proofs are back ([`super::proving`]).
+//!
+//! **GF-1 is named at the call site.** The caller builds
+//! [`BondPostAssembleArgs::bond_auth_pk`] and picks the [`BondSlotKey`] from
+//! the named key. A debit signs with `bond_spend_sk`, a credit with
+//! `hybrid_sign_sk`, and the two are distinct variants, never a key passed in
+//! a bag.
 
 use shekyl_archival_retention::bond_post::bond_post_funding_floor_met;
 use shekyl_archival_retention::bond_wire::ArchivalBondPostVin;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
+use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_tx_builder::{
-    open_spend, sign_transaction_with_terms, tx_prefix_hash_from_parts_with_extra, AuthSlots,
-    InputTerm, OutputTerm, SpendLayout, TreeContext,
+    open_spend, prepare_spend_proof, tx_prefix_hash_from_parts_with_extra, AuthSlots, InputTerm,
+    OutputTerm, SignedProofs, SpendInput, SpendLayout, SpendProofRequest, TreeContext,
 };
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Input;
 
+use kameo::actor::ActorRef;
+use kameo::reply::ReplySender;
+
+use super::actor::StakeEngine;
+use super::bond::AssembledBondPost;
 use super::helpers::{construct_vouts_to_base, prepare_funding_inputs, ConstructedVouts};
+use super::proving::{answer, prove_spend, Proving, SpendFinish};
+use super::release::AssembledReleasePost;
+use super::types::StakeEngineError;
 use crate::engine::bond_assembly::{
     finalize_bond_tx, wire_bond_post_input, BondAssemblyError, FundingInputContext, PBoundBytes,
 };
@@ -69,6 +83,64 @@ pub(crate) struct BondPostAssembleArgs<'a> {
     /// The id of the network the bond post is for; every input's signature
     /// hash binds it (`NETWORK_IDENTITY.md` NI-Q4).
     pub network: shekyl_network::NetworkId,
+    /// The key that signs the bond slot (GF-1).
+    pub slot_key: BondSlotKey,
+    /// The post priced on its shape: the built post must weigh what its fee
+    /// paid for, or it is refused, not rebuilt.
+    pub priced: crate::engine::p_lane_fee::PricedShape,
+}
+
+/// The key that signs a bond post's bond slot (GF-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BondSlotKey {
+    /// A credit (JoinMarket): the persona's identity key, `hybrid_sign_sk`.
+    Identity,
+    /// A debit (Release): the bond's cold key, `bond_spend_sk`, which
+    /// consensus requires (`archival_cold_authority_pin`) and which a
+    /// serving host does not hold.
+    BondSpend,
+}
+
+impl BondSlotKey {
+    /// Sign the bond slot's phase-1 payload with this key of `keys`.
+    fn sign(
+        self,
+        keys: &ArchivalPKeys,
+        payload_hash: &SigningPayloadHash,
+    ) -> Result<Vec<u8>, BondAssemblyError> {
+        let (secret, site) = match self {
+            Self::Identity => (&keys.hybrid_sign_sk, "bond pqc auth"),
+            Self::BondSpend => (&keys.bond_spend_sk, "debit pqc auth"),
+        };
+        let sig = HybridEd25519MlDsa
+            .sign(
+                secret,
+                shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
+                payload_hash.as_bytes(),
+            )
+            .map_err(|e| BondAssemblyError::build(site, e))?;
+        sig.to_canonical_bytes()
+            .map_err(|e| BondAssemblyError::build(site, e))
+    }
+}
+
+/// What a bond post keeps in the actor while it is proved.
+pub(crate) struct BondPostRest {
+    persona: PCanonicalId,
+    key_images: Vec<[u8; 32]>,
+    extra_inputs: Vec<Input>,
+    output_keys: Vec<[u8; 32]>,
+    view_tags: Vec<Option<u8>>,
+    tx_extra: Vec<u8>,
+    fee: u64,
+    pqc_pubkeys: Vec<Vec<u8>>,
+    bond_auth_pk: Vec<u8>,
+    slot_key: BondSlotKey,
+    /// The spends' secrets, for their PQC authorizations.
+    spend_inputs: Vec<SpendInput>,
+    funding_gindexes: Vec<GlobalOutputIndex>,
+    priced: crate::engine::p_lane_fee::PricedShape,
+    network: shekyl_network::NetworkId,
 }
 
 /// Persona-bound wire bytes plus the spent funding gindexes.
@@ -81,7 +153,7 @@ pub(crate) struct AssembledBondPostTx {
 ///
 /// Handlers call this **before** amount arithmetic so empty funding is
 /// `FundingInputsRequired` on both credit and debit, matching the chain.
-/// [`assemble_signed_bond_post`] calls it again so a future caller cannot skip it.
+/// [`prepare_bond_post`] calls it again so a future caller cannot skip it.
 pub(crate) fn require_funding_inputs(count: usize) -> Result<(), BondAssemblyError> {
     if bond_post_funding_floor_met(count) {
         Ok(())
@@ -90,15 +162,11 @@ pub(crate) fn require_funding_inputs(count: usize) -> Result<(), BondAssemblyErr
     }
 }
 
-/// Prove, sign, encode, and mint a bond-post transaction.
-///
-/// `sign_bond_slot` is invoked with the phase-1 payload hash of the bond
-/// slot and must return that slot's canonical signature bytes. The caller
-/// closes over the named secret.
-pub(crate) async fn assemble_signed_bond_post(
+/// The stake engine's half of a bond post: its outputs, its spends and their
+/// SAL proofs, and the request the prover proves.
+pub(crate) fn prepare_bond_post(
     args: BondPostAssembleArgs<'_>,
-    sign_bond_slot: impl FnOnce(&SigningPayloadHash) -> Result<Vec<u8>, BondAssemblyError>,
-) -> Result<AssembledBondPostTx, BondAssemblyError> {
+) -> Result<(SpendProofRequest, BondPostRest), BondAssemblyError> {
     require_funding_inputs(args.funding.len())?;
     let tx_key = shekyl_crypto_pq::TxKey::random()
         .map_err(|e| BondAssemblyError::build("bond-post transaction key", e))?;
@@ -142,29 +210,63 @@ pub(crate) async fn assemble_signed_bond_post(
         spend_inputs.push(p.spend);
         pqc_pubkeys.push(p.pqc_pubkey);
     }
-    let outputs_for_prove = output_infos.clone();
-    let tree = args.tree_ctx.clone();
-    let fee = args.fee;
-    let extra_input_terms = args.extra_input_terms;
-    let extra_output_terms = args.extra_output_terms;
-    let network_id = args.network;
-    let (signed, spend_inputs) = tokio::task::spawn_blocking(move || {
-        sign_transaction_with_terms(
-            &network_id,
-            prefix_hash,
-            &spend_inputs,
-            &outputs_for_prove,
-            AtomicUnits::from_raw(fee),
-            &extra_input_terms,
-            &extra_output_terms,
-            &tree,
-        )
-        .map(|signed| (signed, spend_inputs))
-    })
-    .await
-    .map_err(|e| BondAssemblyError::build("proving offload join", e))?
+    let request = prepare_spend_proof(
+        &args.network,
+        prefix_hash,
+        &spend_inputs,
+        &output_infos,
+        AtomicUnits::from_raw(args.fee),
+        &args.extra_input_terms,
+        &args.extra_output_terms,
+        &args.tree_ctx,
+    )
     .map_err(|e| BondAssemblyError::build("proving", e))?;
+    Ok((
+        request,
+        BondPostRest {
+            persona: args.persona,
+            key_images,
+            extra_inputs,
+            output_keys,
+            view_tags,
+            tx_extra,
+            fee: args.fee,
+            pqc_pubkeys,
+            bond_auth_pk: args.bond_auth_pk,
+            slot_key: args.slot_key,
+            spend_inputs,
+            funding_gindexes,
+            priced: args.priced,
+            network: args.network,
+        },
+    ))
+}
 
+/// Complete a bond post from its proofs: open the spend, sign the bond slot
+/// with the [`BondSlotKey`] of `keys`, seal, mint at the P-1 site, and check
+/// the weight its fee was priced on. `keys` is the persona's bundle,
+/// borrowed again once the proofs came back.
+pub(crate) fn finish_bond_post_tx(
+    keys: &ArchivalPKeys,
+    rest: BondPostRest,
+    signed: SignedProofs,
+) -> Result<AssembledBondPostTx, BondAssemblyError> {
+    let BondPostRest {
+        persona,
+        key_images,
+        extra_inputs,
+        output_keys,
+        view_tags,
+        tx_extra,
+        fee,
+        pqc_pubkeys,
+        bond_auth_pk,
+        slot_key,
+        spend_inputs,
+        funding_gindexes,
+        priced,
+        network,
+    } = rest;
     let output_amounts = vec![0; output_keys.len()];
     let open = open_spend(
         signed,
@@ -179,26 +281,117 @@ pub(crate) async fn assemble_signed_bond_post(
             fee,
             slots: AuthSlots {
                 spend: pqc_pubkeys,
-                extra: vec![args.bond_auth_pk],
+                extra: vec![bond_auth_pk],
             },
         },
-        &args.network,
+        &network,
     )
     .map_err(|e| BondAssemblyError::build("open spend", e))?;
     let bond_sig = {
         let bond_payload = open
             .sole_extra_payload()
             .map_err(|e| BondAssemblyError::build("bond slot payload", e))?;
-        sign_bond_slot(bond_payload)?
+        slot_key.sign(keys, bond_payload)?
     };
     let wire = open
         .seal(vec![bond_sig])
         .map_err(|e| BondAssemblyError::build("seal spend", e))?;
     drop(spend_inputs);
 
-    let bound_tx = finalize_bond_tx(args.persona, &wire)?;
+    let bound_tx = finalize_bond_tx(persona, &wire)?;
+    // The post was priced on its shape before any key was at hand. The built
+    // post weighs what that fee paid for, or it is refused: it is not rebuilt.
+    priced
+        .confirm(bound_tx.bytes())
+        .map_err(BondAssemblyError::from)?;
     Ok(AssembledBondPostTx {
         bound_tx,
         funding_gindexes,
     })
+}
+
+/// What a bond post or a release keeps in the actor while it is proved.
+pub(crate) struct BondPostFinish {
+    rest: BondPostRest,
+    reply: BondPostReply,
+}
+
+/// The ask a bond post answers: a JoinMarket post's or a release's.
+pub(crate) enum BondPostReply {
+    Bond(Option<ReplySender<Result<AssembledBondPost, StakeEngineError>>>),
+    Release(Option<ReplySender<Result<AssembledReleasePost, StakeEngineError>>>),
+}
+
+impl StakeEngine {
+    /// Prove the bond post `request` and `rest` make for the persona at
+    /// `slot` on the prover, and answer `reply` when it is done.
+    pub(super) fn prove_bond_post(
+        &mut self,
+        slot: super::types::PSlot,
+        request: SpendProofRequest,
+        rest: BondPostRest,
+        reply: BondPostReply,
+        actor: &ActorRef<Self>,
+    ) {
+        let (prover, asking) = self.prover.for_round();
+        let proving: Proving<_> = Box::pin(async move {
+            prove_spend(&prover, request, |e| {
+                BondAssemblyError::build("proving", e).into()
+            })
+            .await
+        });
+        let finish = BondPostFinish { rest, reply };
+        self.prove_then(
+            slot,
+            (proving, asking),
+            SpendFinish::BondPost(finish),
+            actor,
+        );
+    }
+
+    /// The post's proofs are back: complete it under the persona's bundle
+    /// and answer the ask. A change to the slot ended the round before this
+    /// (`super::proving`), so the slot is still the one the post began with.
+    pub(super) fn finish_bond_post(
+        &mut self,
+        slot: super::types::PSlot,
+        finish: BondPostFinish,
+        proofs: Result<SignedProofs, StakeEngineError>,
+    ) {
+        let BondPostFinish { rest, reply } = finish;
+        let finished = proofs.and_then(|signed| {
+            let keys = self.held_keys(slot)?;
+            Ok(finish_bond_post_tx(keys, rest, signed)?)
+        });
+        reply.answer(finished);
+    }
+}
+
+impl BondPostFinish {
+    /// Answer the ask with why the round ended.
+    pub(super) fn refuse(self, ended: StakeEngineError) {
+        self.reply.answer(Err(ended));
+    }
+}
+
+impl BondPostReply {
+    /// Answer the ask with the post, or why it was refused.
+    pub(super) fn answer(self, finished: Result<AssembledBondPostTx, StakeEngineError>) {
+        match self {
+            Self::Bond(reply) => answer(
+                reply,
+                finished.map(|tx| AssembledBondPost {
+                    bound_tx: tx.bound_tx,
+                    funding_gindexes: tx.funding_gindexes,
+                }),
+            ),
+            Self::Release(reply) => answer(
+                reply,
+                finished.map(|tx| AssembledReleasePost {
+                    bound_tx: tx.bound_tx,
+                    funding_gindexes: tx.funding_gindexes,
+                }),
+            ),
+        }
+    }
 }

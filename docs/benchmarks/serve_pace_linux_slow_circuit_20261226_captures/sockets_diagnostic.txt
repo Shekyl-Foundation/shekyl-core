@@ -1,0 +1,21 @@
+# The diagnostic fetch (not counted): the holder's loopback socket to its Tor, sampled twice a second.
+# One line per change of the holder's bytes acknowledged; 'tor unread' is Tor's side's receive queue.
+    2.5s sendq       0 acked         0 backoff 0 | tor unread      0 mem      0
+    3.5s sendq   98304 acked    131156 backoff 0 | tor unread  67328 mem  99264  acked flat   1.1 s
+    4.1s sendq  131072 acked    160852 backoff 1 | tor unread  97024 mem 128960  acked flat   0.5 s
+   24.6s sendq  166912 acked    255188 backoff 0 | tor unread  32000 mem  95296  acked flat  20.5 s
+   36.5s sendq  141504 acked    349524 backoff 1 | tor unread  62592 mem  95296  acked flat  11.9 s
+   58.6s sendq  174848 acked    443860 backoff 0 | tor unread  77248 mem  95296  acked flat  22.1 s
+   75.9s sendq  141504 acked    538196 backoff 1 | tor unread  94336 mem  95296  acked flat  17.3 s
+  104.0s sendq  135616 acked    632532 backoff 1 | tor unread  94336 mem  95296  acked flat  28.1 s
+  126.8s sendq  153984 acked    726868 backoff 1 | tor unread  77120 mem  95296  acked flat  22.8 s
+  147.8s sendq  141504 acked    821204 backoff 0 | tor unread  94336 mem  95296  acked flat  21.0 s
+  168.8s sendq  161920 acked    915540 backoff 1 | tor unread  94336 mem  95296  acked flat  21.0 s
+  191.4s sendq  141504 acked   1009876 backoff 1 | tor unread  78400 mem  95296  acked flat  22.6 s
+  215.6s sendq  169856 acked   1104212 backoff 1 | tor unread  94336 mem  95296  acked flat  24.2 s
+  243.7s sendq  141504 acked   1198548 backoff 1 | tor unread  61184 mem  95296  acked flat  28.0 s
+  261.9s sendq  130624 acked   1292884 backoff 1 | tor unread  94336 mem  95296  acked flat  18.3 s
+  280.1s sendq  148992 acked   1387220 backoff 1 | tor unread  94336 mem  95296  acked flat  18.2 s
+  305.1s sendq  138560 acked   1481556 backoff 1 | tor unread  77120 mem  95296  acked flat  24.9 s
+  325.5s sendq  156928 acked   1575892 backoff 1 | tor unread  75840 mem  95296  acked flat  20.4 s
+last 354.6s sendq 156928 acked 1575892 backoff 7 tor (12096, 95296)

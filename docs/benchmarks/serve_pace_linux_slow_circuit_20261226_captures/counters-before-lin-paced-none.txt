@@ -1,0 +1,12 @@
+label before-lin-paced-none
+utc_ms 1798309115554
+served 60
+refused 0
+not_held 0
+lookup_failures 0
+sign_failures 0
+late_sign_failures 0
+accept_errors 0
+stall_cuts 0
+whole_response_cuts 0
+end

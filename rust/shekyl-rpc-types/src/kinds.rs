@@ -82,6 +82,311 @@ impl Schema for bool {
     }
 }
 
+/// Free text with a stated maximum of `MAX` UTF-8 bytes (`RPC_WIRE.md`
+/// RW-Q3; Rick, 2026-12-26). The writer never sends past it: building one
+/// cuts a longer text on a character boundary, ending it in `…`
+/// ([`bounded_text`](crate::errors::bounded_text)), and serializing cuts
+/// again. A reader refuses one past it. Its shape states the maximum.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BoundedText<const MAX: usize>(String);
+
+impl<const MAX: usize> BoundedText<MAX> {
+    /// `text`, cut to `MAX` bytes when it is longer.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match crate::errors::bounded_text(&text, MAX) {
+            std::borrow::Cow::Borrowed(_) => Self(text),
+            std::borrow::Cow::Owned(cut) => Self(cut),
+        }
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The text, owned.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl<const MAX: usize> std::ops::Deref for BoundedText<MAX> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<const MAX: usize> std::fmt::Display for BoundedText<MAX> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<const MAX: usize> Serialize for BoundedText<MAX> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&crate::errors::bounded_text(&self.0, MAX))
+    }
+}
+
+impl<'de, const MAX: usize> Deserialize<'de> for BoundedText<MAX> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Within<const MAX: usize>;
+        impl<const MAX: usize> serde::de::Visitor<'_> for Within<MAX> {
+            type Value = BoundedText<MAX>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "a text of at most {MAX} bytes")
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                if text.len() > MAX {
+                    return Err(E::custom(format!(
+                        "a text of {} bytes, past its maximum of {MAX}",
+                        text.len()
+                    )));
+                }
+                Ok(BoundedText(text.to_owned()))
+            }
+        }
+        deserializer.deserialize_str(Within::<MAX>)
+    }
+}
+
+impl<const MAX: usize> Schema for BoundedText<MAX> {
+    fn shape() -> Shape {
+        Shape::bounded(crate::schema::Bound::Bytes(MAX), Shape::Scalar("text"))
+    }
+}
+
+/// A list with a stated maximum of `MAX` entries (`RPC_WIRE.md` RW-Q3;
+/// Rick, 2026-12-26): a list of keywords takes its keyword set's size. The
+/// writer never sends past it: building one keeps its first `MAX`
+/// entries, and so does serializing. A reader refuses one past it. Its
+/// shape states the maximum.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BoundedList<T, const MAX: usize>(Vec<T>);
+
+impl<T, const MAX: usize> BoundedList<T, MAX> {
+    /// The entries, owned.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<T> {
+        self.0
+    }
+}
+
+impl<T, const MAX: usize> Default for BoundedList<T, MAX> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T, const MAX: usize> From<Vec<T>> for BoundedList<T, MAX> {
+    /// `items`, its first `MAX` entries when it has more.
+    fn from(mut items: Vec<T>) -> Self {
+        items.truncate(MAX);
+        Self(items)
+    }
+}
+
+impl<T, const MAX: usize> FromIterator<T> for BoundedList<T, MAX> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        Self(items.into_iter().take(MAX).collect())
+    }
+}
+
+impl<T, const MAX: usize> std::ops::Deref for BoundedList<T, MAX> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T, const MAX: usize> IntoIterator for BoundedList<T, MAX> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, T, const MAX: usize> IntoIterator for &'a BoundedList<T, MAX> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<T: Serialize, const MAX: usize> Serialize for BoundedList<T, MAX> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let kept = self.0.iter().take(MAX);
+        let mut seq = serializer.serialize_seq(Some(kept.len()))?;
+        for item in kept {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
+    }
+}
+
+impl<'de, T: Deserialize<'de>, const MAX: usize> Deserialize<'de> for BoundedList<T, MAX> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Within<T, const MAX: usize>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>, const MAX: usize> serde::de::Visitor<'de> for Within<T, MAX> {
+            type Value = BoundedList<T, MAX>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "a list of at most {MAX} entries")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    if items.len() == MAX {
+                        return Err(serde::de::Error::custom(format!(
+                            "a list past its maximum of {MAX} entries"
+                        )));
+                    }
+                    items.push(item);
+                }
+                Ok(BoundedList(items))
+            }
+        }
+        deserializer.deserialize_seq(Within::<T, MAX>(std::marker::PhantomData))
+    }
+}
+
+impl<T: Schema, const MAX: usize> Schema for BoundedList<T, MAX> {
+    fn shape() -> Shape {
+        Shape::bounded(
+            crate::schema::Bound::Entries(MAX),
+            Shape::List(Box::new(T::shape())),
+        )
+    }
+}
+
+/// The request parameter an [`Each`] list follows.
+pub trait EachOf {
+    /// The parameter's name.
+    const PARAMETER: &'static str;
+}
+
+/// `tx_list`'s ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EachId {}
+
+impl EachOf for EachId {
+    const PARAMETER: &'static str = "id";
+}
+
+/// `chain_spent`'s key images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EachKeyImage {}
+
+impl EachOf for EachKeyImage {
+    const PARAMETER: &'static str = "key_image";
+}
+
+/// A reply list with one entry for each item of the request's parameter
+/// `P::PARAMETER`, in its order (IG-Q73): its maximum is the request's
+/// own count, which its shape states ([`Bound::Each`](crate::schema::Bound::Each)).
+/// A list on the wire, and a `Vec` to its reader.
+pub struct Each<T, P: EachOf>(pub Vec<T>, std::marker::PhantomData<P>);
+
+impl<T, P: EachOf> Each<T, P> {
+    /// The entries.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<T> {
+        self.0
+    }
+}
+
+impl<T: std::fmt::Debug, P: EachOf> std::fmt::Debug for Each<T, P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T: Clone, P: EachOf> Clone for Each<T, P> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), std::marker::PhantomData)
+    }
+}
+
+impl<T: PartialEq, P: EachOf> PartialEq for Each<T, P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T: Eq, P: EachOf> Eq for Each<T, P> {}
+
+impl<T, P: EachOf> From<Vec<T>> for Each<T, P> {
+    fn from(items: Vec<T>) -> Self {
+        Self(items, std::marker::PhantomData)
+    }
+}
+
+impl<T, P: EachOf> FromIterator<T> for Each<T, P> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        Self(items.into_iter().collect(), std::marker::PhantomData)
+    }
+}
+
+impl<T, P: EachOf> std::ops::Deref for Each<T, P> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T, P: EachOf> std::ops::DerefMut for Each<T, P> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.0
+    }
+}
+
+impl<T, P: EachOf> IntoIterator for Each<T, P> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, T, P: EachOf> IntoIterator for &'a Each<T, P> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<T: Serialize, P: EachOf> Serialize for Each<T, P> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de, T: Deserialize<'de>, P: EachOf> Deserialize<'de> for Each<T, P> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<T>::deserialize(deserializer).map(Self::from)
+    }
+}
+
+impl<T: Schema, P: EachOf> Schema for Each<T, P> {
+    fn shape() -> Shape {
+        Shape::bounded(
+            crate::schema::Bound::Each(P::PARAMETER),
+            Shape::List(Box::new(T::shape())),
+        )
+    }
+}
+
 macro_rules! text_kind {
     ($(#[$meta:meta])* $name:ident = $kind:literal) => {
         $(#[$meta])*
@@ -423,5 +728,74 @@ impl<T: Schema> OptionalShape for Option<T> {
 impl OptionalShape for bool {
     fn inner_shape() -> Shape {
         Shape::Scalar("switch")
+    }
+}
+
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
+    use crate::schema::conforms;
+
+    /// **A writer cuts a text past its maximum and still sends the reply;
+    /// a reader refuses it.** The cut is on a character boundary, ends in
+    /// the mark, and reads back; a text at the maximum is sent whole.
+    ///
+    /// Red edit: make `BoundedText`'s reader accept any length.
+    #[test]
+    fn a_bounded_text_is_cut_by_its_writer_and_refused_past_its_maximum() {
+        let long = "\u{e9}".repeat(40);
+        let cut = BoundedText::<8>::new(long.clone());
+        assert!(cut.len() <= 8 && cut.ends_with('\u{2026}'), "{cut}");
+        let sent = serde_json::to_value(&cut).expect("the reply is sent");
+        let read: BoundedText<8> = serde_json::from_value(sent.clone()).expect("reads back");
+        assert_eq!(read, cut);
+        conforms(&sent, &BoundedText::<8>::shape()).expect("the shape admits the cut");
+
+        assert!(serde_json::from_value::<BoundedText<8>>(serde_json::json!(long)).is_err());
+        assert!(conforms(&serde_json::json!(long), &BoundedText::<8>::shape()).is_err());
+        let exact = BoundedText::<8>::new("CEN-F14b");
+        assert_eq!(exact.as_str(), "CEN-F14b");
+    }
+
+    /// **A writer keeps a list's first `MAX` entries; a reader refuses one
+    /// past it.**
+    ///
+    /// Red edit: make `BoundedList`'s reader accept any count.
+    #[test]
+    fn a_bounded_list_is_cut_by_its_writer_and_refused_past_its_maximum() {
+        let list = BoundedList::<u8, 2>::from(vec![1, 2, 3]);
+        assert_eq!(&*list, &[1, 2]);
+        let sent = serde_json::to_value(&list).expect("the reply is sent");
+        assert_eq!(sent, serde_json::json!([1, 2]));
+        assert!(
+            serde_json::from_value::<BoundedList<u8, 2>>(serde_json::json!([1, 2, 3])).is_err()
+        );
+        let read: BoundedList<u8, 2> = serde_json::from_value(sent).expect("reads back");
+        assert_eq!(read, list);
+    }
+
+    /// A list that follows its request states that, and reads as the list.
+    #[test]
+    fn an_each_list_states_its_parameter() {
+        assert_eq!(
+            Each::<Count, EachId>::shape(),
+            Shape::bounded(
+                crate::schema::Bound::Each("id"),
+                Shape::List(Box::new(Count::shape()))
+            )
+        );
+        let read: Each<Count, EachKeyImage> =
+            serde_json::from_value(serde_json::json!([1, 2])).expect("a list");
+        assert_eq!(read.len(), 2);
+    }
+
+    /// A `bytes` value's maximum is its decoded length, not its base64's.
+    #[test]
+    fn a_bytes_maximum_counts_decoded_bytes() {
+        let shape = Shape::bounded(crate::schema::Bound::Bytes(3), Bytes::shape());
+        let three = serde_json::to_value(Bytes(vec![1, 2, 3])).expect("base64");
+        conforms(&three, &shape).expect("three bytes are inside three");
+        let four = serde_json::to_value(Bytes(vec![1, 2, 3, 4])).expect("base64");
+        assert!(conforms(&four, &shape).is_err());
     }
 }

@@ -48,7 +48,7 @@ keys. It can no longer pay anyone else.
 | What the judge may assume | `tx_form` runs before `tx_against`, `validate.rs:691-741`: H21 holds a release to two spends and two outputs, `rules/tx.rs:801-809`; I19 holds `extra` to one `0x06` field of `1120·n` bytes and one `0x07` field of `64·n`, every leaf point canonical, `rules/tx_extra.rs:52-89` | REO-D3 |
 | The outputs' fields | Output `key`, `view_tag`, `transaction.rs:875-890`; `CtBase{enc_amounts, enc_labels, commitments}`, `:933-947`; `pqc_kem_per_output`, `pqc_leaf_entries_per_output`, `rust/shekyl-wire/src/tx_extra/mod.rs:443-467` | REO-D3 |
 | The hash | `exit_outputs_hash(&NetworkId, &[AmountFreeOutput; 2])` over each output's key, view tag, amount tag byte, encrypted label, KEM ciphertext and leaf point (REO-Q3), `rust/shekyl-crypto-pq/src/exit_outputs.rs:181-184`; the label `RELEASE_EXIT_OUTPUTS`, `exit_outputs.rs:88`; `AmountFreeOutput::from_output` for a chain-side check, `exit_outputs.rs:162` | REO-D3, REO-D7 |
-| Producers | Wallet join `rust/shekyl-engine-core/src/engine/stake_engine/bond.rs:83-201`; wallet release `stake_engine/release.rs:253-420`, today with a random `TxKey`, `stake_engine/bond_post_assemble.rs:103-104`; harness `rust/shekyl-harness-spender/src/persona.rs:181-311`; rules fixture `rust/shekyl-chain-rules/src/harness/fixture/archival.rs:263-293`; the forge, `rust/shekyl-chain-forge/executor/mod.rs:1231-1269`, `executor/posts.rs:241-310` | REO-D4 |
+| Producers | Wallet join `rust/shekyl-engine-core/src/engine/stake_engine/bond.rs:80-195`; wallet release `stake_engine/release.rs:253-420`, today with a random `TxKey`, `stake_engine/bond_post_assemble.rs:103-104`; harness `rust/shekyl-harness-spender/src/persona.rs:181-311`; rules fixture `rust/shekyl-chain-rules/src/harness/fixture/archival.rs:263-293`; the forge, `rust/shekyl-chain-forge/executor/mod.rs:1231-1269`, `executor/posts.rs:241-310` | REO-D4 |
 | Chains and vectors that carry a join | Chain L and Chain M (hosted, `rust/shekyl-chain-forge/chains/hosted.toml:82-128`, fetched by CI, `.github/workflows/build.yml:603`, read by `shekyl-chain-ingest`'s `chain_l` tests); the small chain and the producer plan (`plans/small.toml:60-61`, `plans/producer.toml:46-47`); the bond-post vector `rust/shekyl-chain-ingest/tests/vectors/bond-post/`; the bench corpora `block_path_bond_post_{unit,full}.corpus` | REO-D5 |
 
 ## 3. The design
@@ -123,14 +123,15 @@ build. The transaction seed (`OKC-Q2`, #2031) moved every network's
 genesis, so this PR's chains are forged on that genesis, and are forged
 once.
 
-The `-v2` leaf record and the claim-key anchor (OKC-Q1) are not started
-(Crypto Audit on #2031, 2026-12-24): OKC Round 1 comes next, then the
-build, with no date. This PR's chains do not wait for
-it. When it lands every chain is forged again, since each `0x07` record
-changes, but the registered bytes do not move: the hash covers the leaf
-point, which neither the amount nor the anchor enters, and no other
-field of `AmountFreeOutput` reads either (the amount tag byte comes from
-the shared secret, `rust/shekyl-crypto-pq/src/exit_outputs.rs:99-101`).
+The `-v2` leaf record and the claim-key anchor (OKC-Q1) are built in
+slices ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.10):
+the anchors exist, and slice 2 moves the record. This PR's chains do not
+wait for it. Whichever of this build and slice 2 lands second forges the
+chains again, since each `0x07` record changes; the registered bytes do
+not move: the hash covers the leaf point, which neither the amount nor
+the anchor enters, and no other field of `AmountFreeOutput` reads either
+(the amount tag byte comes from the shared secret,
+`rust/shekyl-crypto-pq/src/exit_outputs.rs:99-101`).
 If the exit destination carries the anchor, `release_outputs_ahead` may
 take it as an input and still return the same bytes. Round 1 keeps the
 anchor out of the leaf point's key and blind, and a draft that does
@@ -176,6 +177,16 @@ amount bytes or the entry's 32-byte record. Those take the amount, which
 the fee sets (STS-F17): Rick's OKC-Q1 ruling (2026-12-23, #2027) makes
 the record bind it. `exit_outputs_hash` on `dev` has this coverage:
 `AmountFreeOutput` carries `pqc_leaf_point` and no record.
+
+**A release output's record binds the exit keys' anchor.** The record of
+each output a release pays to the exit keys binds the anchor of the exit
+keys' own claim keys (`OKC-D4`, [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md)
+§12.4; `derive_exit_claim_public_keys`), never the persona destination's,
+so a claim on a returned bond needs keys only the wallet holds. The
+staking service builds the release from the anchor the handoff gives it,
+never the claim keys. The record is not covered by the registered hash
+(REO-D7), so binding the anchor moves no registered byte. Whichever of
+this build and OKC-Q1 slice 2 lands second binds the exit anchor (§6).
 
 ## 4. Attacker objectives (rule 126 A3)
 
@@ -238,3 +249,10 @@ the record bind it. `exit_outputs_hash` on `dev` has this coverage:
   (REO-D7; §7 as merged in #2032 says the same).
 - §7: Chain L "after the DRS lane's PR". CI replays it, so it is forged
   from the PR's branch (REO-D5).
+- §3: a release output's record binds the exit keys' anchor. A release
+  pays the persona's own base today (`construct_vouts_to_base`, the
+  bond-post assembly every post shares), so OKC-Q1 slice 2 binds the
+  persona destination's anchor in a release's records: the anchor of what
+  the output pays (ruled 2026-12-26). Whichever of this build and slice 2
+  lands second binds the exit anchor
+  ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the registered exit outputs row).

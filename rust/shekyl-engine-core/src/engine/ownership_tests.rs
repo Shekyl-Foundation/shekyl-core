@@ -251,8 +251,7 @@ fn detection(fork: u8, index: u64) -> DetectedTransfer {
         index,
         PER_BLOCK + index,
         key,
-        Scalar::ZERO,
-        shekyl_curve_primitives::Commitment {
+        &shekyl_curve_primitives::Commitment {
             mask: Scalar::ONE,
             amount: 1_000,
         },

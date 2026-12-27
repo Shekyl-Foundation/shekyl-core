@@ -52,7 +52,7 @@ default the session override of §3 overlays at open.
 | Field                              | Value   | Kind      | Rationale |
 |------------------------------------|---------|-----------|-----------|
 | `key_reuse_mitigation2`            | `true`  | invariant | Defense against view-key-reuse linkability; always on. |
-| `max_reorg_depth`                  | `10`    | base      | Minimum confirmations before a transfer is final: `shekyl_consensus::DEFAULT_LOCK_WINDOW`, referenced, not restated. An output cannot be spent until that many blocks have passed, so a wallet treating a transfer as final sooner would report finality the chain does not grant. Override (raise only): §3. |
+| `max_reorg_depth`                  | `10`    | base      | Minimum confirmations before a transfer is final: `shekyl_consensus::DEFAULT_LOCK_WINDOW`, referenced, not restated. An output is spendable once its leaf is in the reference block's tree, 17 blocks after its block, and its block is this many deep, whichever is later (`SpendHorizon`), so a wallet never spends or counts as spendable what a reorg it follows could undo. A raised depth holds back only the wallet's own outputs; the reference block a send anchors to does not move. Override (raise only): §3. |
 | `default_skip_to_height`           | `0`     | base      | One-shot import hint (starting height for the first scan). Override: §3. Once a `SyncStateBlock` exists its stored `restore_from_height` supersedes this default. |
 | `default_refresh_from_block_height`| `0`     | base      | Refresh cursor used when the wallet opens without a `SyncStateBlock` (lost-`.wallet` recovery path). Override: §3. |
 

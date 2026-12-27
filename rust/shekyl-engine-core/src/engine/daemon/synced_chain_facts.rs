@@ -680,7 +680,7 @@ pub(crate) async fn fetch_synced_chain_facts<R: Rpc>(
     rpc: &R,
 ) -> Result<Option<SyncedChainFacts>, RpcError> {
     let status = rpc
-        .call::<shekyl_rpc_client::wire::DaemonStatus>(shekyl_rpc_types::kinds::NoParams)
+        .call_fixed::<shekyl_rpc_client::wire::DaemonStatus>(shekyl_rpc_types::kinds::NoParams)
         .await?;
     Ok(SyncedChainFacts::from_health(health_from_daemon_status(
         &status,

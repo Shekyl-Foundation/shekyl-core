@@ -1,4 +1,4 @@
-use super::{client, code, CeilingWord, Duration, Served, StaticKeypair, Value, HOST};
+use super::{client, code, CeilingWord, Duration, Instant, Served, StaticKeypair, Value, HOST};
 
 /// Drive the actual wallet connection against a responding daemon. The key
 /// and bundle come from disk, as they do at the wallet's first remote use.
@@ -494,6 +494,195 @@ async fn a_wallet_channel_closes_its_idle_extras_and_keeps_one() {
         Some(shekyl_rpc_grants::Preset::Admin.grants())
     );
     open_comes_to(1, Duration::from_secs(1)).await;
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// The wallet's channel to a node whose every reply states `stated`
+/// bytes and sends `{}`.
+async fn stating_node(stated: usize) -> (Served, shekyl_rpc_transport::DaemonTransport) {
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        super::stating(stated),
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    (
+        served,
+        shekyl_rpc_transport::DaemonTransport::Channel(wallet),
+    )
+}
+
+/// A node whose answer to `version`, the session's own first record, is
+/// `len` spaces, its true length; every other call is answered as usual.
+fn padding_version(len: usize) -> impl FnOnce(axum::Router) -> axum::Router {
+    move |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let (parts, body) = request.into_parts();
+                let body = axum::body::to_bytes(body, 1 << 16)
+                    .await
+                    .expect("a request");
+                let method = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|call| call["method"].as_str().map(str::to_owned));
+                if method.as_deref() != Some("version") {
+                    let request = axum::extract::Request::from_parts(parts, body.into());
+                    return next.run(request).await;
+                }
+                axum::response::Response::builder()
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(" ".repeat(len)))
+                    .expect("a response")
+            },
+        ))
+    }
+}
+
+/// **The session's own `version` is read under the bound any answer to it
+/// has**, its largest refusal included (Rick, 2026-12-26: no read without
+/// a bound). A node whose answer runs one byte past it fails the caller's
+/// call as a reply past that bound, before the call is sent; the session
+/// is dropped. Red edit: in `Session::confirm`, read the answer with
+/// `self.post(body, within)`, and the padding is read whole, the session
+/// confirmed, and the call answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_session_s_own_version_is_read_under_its_bound() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let bound = ReplyBound::of::<shekyl_rpc_types::wire::Version>().expect("version's bound");
+    let served = Served::start_with(
+        false,
+        shekyl_rpc_channel::deadline::HANDSHAKE_DEADLINE,
+        padding_version(bound.get() + 1),
+    )
+    .await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let transport = shekyl_rpc_transport::DaemonTransport::Channel(wallet);
+    let refused = transport.post(super::cut_call()).await;
+    assert!(
+        matches!(&refused, Err(RpcError::ReplyPastBound(past)) if *past == bound),
+        "{refused:?}"
+    );
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// The control for the cut reply: the same node, stating the two bytes it
+/// sends, is answered with them, so the cut reply's bytes do reach the
+/// client and its refusal is the length's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_node_stating_its_true_length_is_answered() {
+    use shekyl_rpc_client::{ReplyBound, Rpc};
+    let (served, transport) = stating_node(2).await;
+    assert_eq!(transport.post(super::cut_call()).await.unwrap(), b"{}");
+    let bounded = transport
+        .post_bounded(super::cut_call(), ReplyBound::bytes(1024))
+        .await;
+    assert_eq!(bounded.unwrap(), b"{}");
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// **A reply cut short of its `Content-Length` is refused on the
+/// channel**, read whole or under a bound, and not as a reply past its
+/// bound: the node stated 100 bytes, sent two and ended
+/// (`the_same_node_stating_its_true_length_is_answered` is the control).
+/// Red edit: in `Session::exchange`, read a body that fails to collect as
+/// empty (`unwrap_or_default`) in both arms, and the cut reply is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_cut_short_is_refused_on_the_channel() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let (served, transport) = stating_node(100).await;
+
+    let whole = transport.post(super::cut_call()).await;
+    assert!(whole.is_err(), "{whole:?}");
+    let bounded = transport
+        .post_bounded(super::cut_call(), ReplyBound::bytes(1024))
+        .await;
+    assert!(
+        matches!(&bounded, Err(e) if !matches!(e, RpcError::ReplyPastBound(_))),
+        "{bounded:?}"
+    );
+
+    served.stop.send_replace(true);
+    served.serving.await.unwrap().unwrap();
+}
+
+/// **A reply past its bound drops the session that carried it** (rule 44).
+/// A call read under a bound shorter than the node's reply is refused as a
+/// daemon breaking the protocol. That session may still owe the rest of
+/// the body, so the pool drops it rather than park it: every place comes
+/// free, and the next call is answered on a session of its own. Red edit:
+/// in `Pool::post_within`, give an over-bound session back
+/// (`self.give_back(lent)`), and its place stays held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_past_its_bound_drops_its_session() {
+    use shekyl_rpc_client::{ReplyBound, Rpc, RpcError};
+    let served = Served::start(false).await;
+    let key = StaticKeypair::generate().unwrap();
+    served.enroll(&key, &[CeilingWord::Wallet]);
+    let target = client::ChannelTarget::new(
+        super::network(),
+        served.bundle(),
+        key,
+        client::Leg::ip(served.addr, None),
+    );
+    let version = br#"{"jsonrpc":"2.0","id":1,"method":"version","params":{}}"#;
+    let wallet = client::WalletChannel::new(
+        tokio::runtime::Handle::current(),
+        target,
+        Duration::from_secs(5),
+    );
+    let transport = shekyl_rpc_transport::DaemonTransport::Channel(wallet.clone());
+
+    let refused = transport
+        .post_bounded(version.to_vec(), ReplyBound::bytes(8))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&refused, RpcError::ReplyPastBound(_)),
+        "the subject: the reply passed its bound: {refused:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wallet.pool().free_places() < shekyl_rpc_channel::SESSIONS_PER_CLIENT {
+        assert!(
+            Instant::now() < deadline,
+            "the over-bound session still holds its place"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let reply = transport.post(version.to_vec()).await.unwrap();
+    assert_eq!(
+        code(&serde_json::from_slice(&reply).unwrap()),
+        Some("daemon.unready"),
+        "the next call is answered"
+    );
 
     served.stop.send_replace(true);
     served.serving.await.unwrap().unwrap();

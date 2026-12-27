@@ -1,0 +1,25 @@
+# link carried (interface bytes toward the namespace) from each fetch's first body byte to its last
+lin-slow-7000-ns1	0	whole	link 6901 B/s	payload 6032 B/s	87 %
+lin-slow-7000-ns1	1	whole	link 6951 B/s	payload 5958 B/s	86 %
+lin-slow-7000-ns1	2	Stall(Truncated { decl	link 6982 B/s	payload 5469 B/s	78 %
+lin-slow-7000-ns1	3	whole	link 6986 B/s	payload 6009 B/s	86 %
+lin-slow-7000-ns2	0	whole	link 6796 B/s	payload 6111 B/s	90 %
+lin-slow-7000-ns2	1	whole	link 6809 B/s	payload 6131 B/s	90 %
+lin-slow-7000-ns2	2	whole	link 6801 B/s	payload 6111 B/s	90 %
+lin-slow-7000-ns2	3	whole	link 6973 B/s	payload 6136 B/s	88 %
+lin-slow-7000-ns3	0	Stall(BodyTimeout)	link 6971 B/s	payload 5688 B/s	82 %
+lin-slow-7000-ns3	1	whole	link 6665 B/s	payload 5669 B/s	85 %
+lin-slow-7000-ns3	2	whole	link 6980 B/s	payload 5568 B/s	80 %
+lin-slow-7000-ns3	3	whole	link 6796 B/s	payload 6022 B/s	89 %
+win-slow-7000-ns4	0	whole	link 6611 B/s	payload 5929 B/s	90 %
+win-slow-7000-ns4	1	whole	link 6980 B/s	payload 6015 B/s	86 %
+win-slow-7000-ns4	2	Stall(Truncated { decl	link 6459 B/s	payload 5841 B/s	90 %
+win-slow-7000-ns4	3	whole	link 6850 B/s	payload 6103 B/s	89 %
+win-slow-7000-ns5	0	whole	link 6883 B/s	payload 6025 B/s	88 %
+win-slow-7000-ns5	1	Stall(Truncated { decl	link 5558 B/s	payload 4961 B/s	89 %
+win-slow-7000-ns5	2	whole	link 6853 B/s	payload 6070 B/s	89 %
+win-slow-7000-ns5	3	whole	link 6896 B/s	payload 6123 B/s	89 %
+win-slow-7000-ns6	0	whole	link 6983 B/s	payload 6266 B/s	90 %
+win-slow-7000-ns6	1	whole	link 6937 B/s	payload 6053 B/s	87 %
+win-slow-7000-ns6	2	whole	link 7000 B/s	payload 6054 B/s	86 %
+win-slow-7000-ns6	3	whole	link 7000 B/s	payload 5943 B/s	85 %

@@ -1,12 +1,12 @@
 # Requester progress: the fetch client acknowledges what it reads
 
 **Status:** OPEN, Round 0 (rule 126). Rick opened the round and gave
-its frame on 2026-12-24 (§0.2), ruled its five questions on 2026-12-25
-(§6), and ruled `RQP-10` the same day on the pull request: `RQP-1`,
+its frame on 2026-12-24 (§0.2), ruled its five questions on 2026-12-25,
+`RQP-Q3` on 2026-12-26 (§6), and ruled `RQP-10` the same day on the pull request: `RQP-1`,
 `RQP-7`, `RQP-8` and `RQP-10` are RULED, the 64 KiB step of `RQP-2` is an
 Assumption the pre-flight confirms, and the other proposals stay
-PROPOSED. The round aims for alpha.14, gated on the
-pre-flight, which is authorized (§8). Nothing is built. One part is
+PROPOSED. The round does not gate alpha.14 and stays PROPOSED for after
+the cut (`RQP-Q3`, Rick, 2026-12-26); its pre-flight is authorized (§8). Nothing is built. One part is
 measured, the end of a response (§2, §3.10).
 
 **Decision authority:** this document proposes; Rick rules.
@@ -56,11 +56,12 @@ Rick, 2026-12-24. These are the round's inputs, not its proposals:
 4. The stall rule becomes 30 s with no new acknowledgement.
 5. Views and challenges acknowledge identically.
 6. Windows serving is not held (Rick, 2026-12-24, on this round's
-   review; it amends the frame's "held until this is built"). Over TCP
-   a Windows host cuts readers below about 70,000 bytes a second,
-   challenges included, and this round is the fix for that.
+   review; it amends the frame's "held until this is built"). The
+   limit the frame named, readers below about 70,000 bytes a second cut
+   over TCP on Windows, was measured against a lab peer, not Tor
+   (§3.9). What that reader does through Tor is §8 item 1.
 7. Whether this makes alpha.14 comes to Rick with the round (`RQP-Q3`,
-   RULED 2026-12-25: aim for alpha.14, gated on the pre-flight).
+   RULED 2026-12-26: it does not gate alpha.14).
 
 Item 5 was given with "(invariant 7)". Two rules meet there, and the
 round holds both. Invariant 7
@@ -83,7 +84,7 @@ mechanism, so a holder cannot tell which it is answering.
 | `RQP-6` — PROPOSED | No caller and no persona can acknowledge differently: the step, the window and the clock are constants, and the client's callers cannot reach them | §3.6 |
 | `RQP-7` — RULED (`RQP-Q1`) | No negotiation. The route's contract changes on one release for every node | §3.7 |
 | `RQP-8` — RULED (`RQP-Q5`) | The endpoint's send-buffer rule stops carrying the stall rule; the 64 KiB send buffer stays | §3.8 |
-| `RQP-9` — PROPOSED | On Windows, this is what stops slow requesters being cut; Windows serves meanwhile | §3.9 |
+| `RQP-9` — PROPOSED | On Windows, the stall rule stops reading what the loopback reports; Windows serves meanwhile | §3.9 |
 | `RQP-10` — RULED (Rick, 2026-12-25) | The holder ends the stream only after it has read every acknowledgement the response owes, and the client sends nothing after the last | §3.10 |
 
 ---
@@ -405,9 +406,13 @@ wait for it.
 ### 3.9 `RQP-9` — PROPOSED: Windows
 
 Windows serving is not held (§0.2 item 6). It serves over TCP
-loopback with the 30 s stall rule unchanged, so a requester slower than
-about 70,000 bytes a second can be cut there; that is a known limit
-until this round is built. When it is built, the stall rule no longer
+loopback with the 30 s stall rule unchanged. A requester slower than
+about 70,000 bytes a second was expected to be cut there. That figure was
+measured against a lab peer, not Tor: one refill over TCP loopback took
+2,097,152 bytes, which a peer reading the socket directly must take
+inside the 30 s stall bound (`SERVE_TARGET_SOCKET.md` §4.2). Through Tor
+it does not hold (§8 item 1). No Windows limit goes in alpha.14's release notes
+(`RQP-Q3`). When this round is built, the stall rule no longer
 depends on what the Windows loopback reports, and the slowest-pace test
 can be written for Windows as it is for the Unix socket. `SH-14`, who
 may connect to the Windows serve port, is separate
@@ -502,7 +507,7 @@ measurements: it would cut honest slow holders. That stands.
 
 ## 6. Questions, and their rulings
 
-All five ruled by Rick on 2026-12-25, in session.
+Ruled by Rick in session: four on 2026-12-25, `RQP-Q3` on 2026-12-26.
 
 - **`RQP-Q1` — RULED: one release.** How the contract changes. One release that
   every node takes, with the route's path unchanged (proposed), or a
@@ -513,18 +518,19 @@ All five ruled by Rick on 2026-12-25, in session.
 - **`RQP-Q2` — RULED: one fixed byte per step.** The acknowledgement's
   form: one fixed byte for each step (proposed), or a cumulative count
   in a fixed-width field.
-- **`RQP-Q3` — RULED: aim for alpha.14, gated on the pre-flight.** The
-  pre-flight is authorized, and its first item is a slow fetch from a
-  Windows holder through real Tor (§8 item 1), which replaced the
-  alpha.13 record of the Windows host's persona when that record held
-  nothing (Rick, 2026-12-25). If this misses alpha.14, the
-  release notes carry the limit: a Windows serving host cuts a requester
-  slower than about 70,000 bytes a second (§3.9). The change is small in code: the
+- **`RQP-Q3` — RULED (Rick, 2026-12-26): requester progress does not
+  gate alpha.14.** The round stays PROPOSED for after the cut. The
+  reading, on the pre-flight's first item (§8 item 1, BA-T60 and
+  BA-T61): a reader that will not read is cut on every system by Tor's
+  own stop signal, and no circuit at 10,000 bytes a second or above that
+  stayed up on a full link was cut. No Windows limit goes in alpha.14's
+  release notes; the 70,000 bytes a second such a limit would have named
+  was measured against a lab peer, not Tor (§3.9). The pre-flight is
+  authorized (Rick, 2026-12-25). The change is small in code: the
   client's body reader, the endpoint's write loop, and their tests. It
   is not small in what it needs first: measurements through real Tor
   circuits on three systems (§8), and a release every node takes. The
-  Unix socket build does not depend on it. Whether alpha.14 waits for it
-  decides whether alpha.14's Windows holders cut slow requesters.
+  Unix socket build does not depend on it.
 - **`RQP-Q4` — RULED: 64 KiB, as an Assumption the pre-flight
   confirms (§3.2).** The step: 64 KiB is proposed because it is the
   size both ends already read and write in, and it leaves 16.9 s of the
@@ -555,23 +561,146 @@ All five ruled by Rick on 2026-12-25, in session.
 ## 8. The pre-flight — AUTHORIZED (Rick, 2026-12-25)
 
 Each item is run and recorded before the first production commit
-(rule 126). Whether the round makes alpha.14 is gated on it (`RQP-Q3`).
+(rule 126). It does not gate alpha.14 (`RQP-Q3`, Rick, 2026-12-26).
 
-1. **A slow fetch from a Windows holder.** A fetch throttled to about
-   5,000 bytes a second, through real Tor, against a Windows holder: is
-   it cut, and when. This replaces the alpha.13 record, which has
-   nothing to give (Rick, 2026-12-25): no host logged a fetch or a
-   challenge, and the Windows host's persona's stake expired on
-   2026-12-22. The cut stands on the 213.8 s measured over Windows TCP
-   loopback (`SERVE_TARGET_SOCKET.md` §2) until this item runs. So that
-   a later testnet does have a record, the endpoint gains an aggregate
-   count of the connections its stall rule ends, and one of those its
+1. **A slow fetch from a Windows holder.** Fetches throttled to known
+   paces, through real Tor, against a Windows holder: is each cut, and
+   when. It is two runs (Rick, 2026-12-26). **`RQP-Q3` was read on the
+   first run, the Linux holder's run, the slow-circuit run, and the
+   pinned Tor's stop and resume thresholds, and ruled (§6).** The
+   question they answer: does the stall rule cut an
+   honest requester on a slow circuit, or only a reader that will not
+   read?
+   - **The pre-flight's record (BA-T60), now.** On the estate's Windows
+     host, beside its node, which keeps running and is not touched: the
+     holder is `shekyl-p-host` and `shekyl-p-serve` launching the pinned
+     Tor; the requester is the real fetch client, throttled, from a
+     build VM through real Tor. Paces of 5,000, 10,000, 20,000 and
+     70,000 bytes a second and an unthrottled control, at least ten
+     fetches each. For each pace, both totals before and after, and what
+     the requester saw: whole or cut, at what byte and time. The onion
+     is removed at the end. The two programs are
+     `shekyl-p-loopback`'s ignored tests `serve_pace_holder` and
+     `serve_pace_requester`. **Run 2026-12-26
+     ([`serve_pace_windows_20261226.md`](../benchmarks/serve_pace_windows_20261226.md)):**
+     whole 12, 12, 10, 5 and 2 of 12, unthrottled down to 5,000 bytes a
+     second; every other fetch cut by the stall rule at the holder 37 to
+     62 s in, after Tor had taken about 2.9 MB of the response, and the
+     whole-response bound never fired. The cut follows how long Tor holds
+     the stream closed to the holder, not the requester's pace: the
+     holder's next write waits for room Tor gives back only as its queue
+     drains. The Linux holder's run with the same probe and paces, and a
+     slow-circuit run on both holders (the reader unthrottled, the
+     requester's link shaped to about 5, 10 and 20 KB/s), are BA-T61's,
+     below.
+   - **What stops and restarts the holder's Tor** (the Tor lane, from
+     the pinned Tor's source, tor 0.4.9.18, 2026-12-26; line numbers are
+     that release's). Onion-service circuits run congestion control
+     when it is negotiated, and with it a stream's flow control is the
+     XOFF and XON cells, not the old stream window (`hs_circuit.c`
+     lines 933 to 960; `sendme.c` lines 669 to 673 and 722 to 731).
+     The receiving side sends both. In a fetch, that is the requester's
+     Tor:
+     - **XOFF.** The requester's Tor sends XOFF once it holds more than
+       244,000 bytes of the stream that its reader has not taken, for
+       5 ms. That figure is 500 cells of 488 bytes, the default; the
+       consensus of 2026-12-26 sets no other value
+       (`congestion_control_flow.c` lines 101 and 484 to 520).
+     - **The hold.** On XOFF, the holder's Tor stops reading the
+       holder's socket until XON (lines 329 to 330). While the XOFF is
+       outstanding, the only XON is the one sent when that buffer is
+       empty (line 682). The advisory-rate XONs are held back meanwhile
+       (lines 666 to 667).
+     - **What a hold costs a steady reader.** Each hold lasts at least
+       244,000 bytes divided by the reader's pace: 48.8 s at 5,000 bytes
+       a second, 24.4 s at 10,000 and 12.2 s at 20,000, plus whatever
+       was in flight when the XOFF went. So a reader steadily slower
+       than about 8,100 bytes a second holds the holder's socket shut
+       for 30 s or more in every cycle once its Tor's buffer fills, and
+       the stall rule cuts it every time.
+     - **The other stops.** Two more stop the holder's Tor reading
+       without an XOFF: the circuit's congestion window is full
+       (resumed by the next circuit SENDME), or its cell queue reaches
+       256 cells (resumed at 10) (`relay.c` lines 2360, 2453 and 3543;
+       `congestion_control_common.c` lines 84 to 85 and 513 to 541).
+     - **The inference, not from the source.** A reader that takes
+       every byte at once never fills its Tor's buffer, so on a slow
+       circuit only those two stop the holder, and each SENDME restarts
+       it. This is what BA-T61's slow-circuit arms test. They sent no
+       XOFF, as it says; but the holder still went 30 s without room on
+       the slowest links, held on the loopback socket between the holder
+       and its own Tor (BA-T61's run, below).
+   - **The Linux holder and the slow circuit (BA-T61).** The same probe
+     on a Linux holder, at the same paces. Then, on both holders, the
+     reader unthrottled and the requester's link shaped to 5,000,
+     10,000 and 20,000 bytes a second, with each requester Tor's XOFF
+     and XON recorded. Registered in `BENCHMARK_ALIGNMENT.md` before the
+     run. **Run 2026-12-26
+     ([`serve_pace_linux_slow_circuit_20261226.md`](../benchmarks/serve_pace_linux_slow_circuit_20261226.md)):**
+     - **The paced reader.** The Linux holder was whole 12, 12, 10, 5
+       and 0 of 12 from unthrottled down to 5,000 bytes a second, the
+       rest cut by the stall rule but for four at 5,000 that the
+       client's own 600 s bound ended. At 20,000 and 10,000 that is
+       BA-T60's Windows count exactly, and the Windows holder on the same
+       relay was whole 12, 12, 10, 6 and 0. On both holders every cut
+       can be given a fetch of its own on which the requester's Tor
+       began an XOFF 27 to 31 s before it.
+     - **The slow circuit.** The reader took every byte, and no
+       requester Tor sent an XOFF. At 20,000 bytes a second both holders
+       were whole (one Windows fetch ended by the client's bound on a
+       circuit that stopped). At 10,000 the Linux holder was whole 12 of
+       12 and the Windows holder 7, with 3 cut by the stall rule and 2
+       circuits destroyed; two cuts fell on the link that carried least
+       and the third on a circuit later destroyed. At
+       5,000, where no fetch can be whole inside the client's 600 s, the
+       stall rule cut 19 of 24 on the two holders and the
+       whole-response bound 3; the holder's side ended 17 of those
+       streams before 600 s.
+     - **What held the holder there** (one Linux fetch, sampled; not
+       counted). Tor read its side in bursts of 32 cells' payload, up to
+       15 s apart, and the holder's loopback socket to it was
+       acknowledged in steps of 94,336 bytes, about 20 s apart at
+       5,000 bytes a second, each found at the holder's next probe of a
+       closed window; the cut came 29.7 s after the last step.
+   - **The stall rule's working floor through Tor (BA-T62).** Rick,
+     2026-12-26: one more arm, the requester's link at 7,000 bytes a
+     second, the reader unthrottled, on both holders, 12 fetches each.
+     It records whether fetches that could finish inside 600 s are cut,
+     and the stall rule's working floor through Tor is stated from it.
+     Registered in `BENCHMARK_ALIGNMENT.md` before the run. **Run
+     2026-12-26
+     ([`serve_pace_slow_circuit_7000_20261226.md`](../benchmarks/serve_pace_slow_circuit_7000_20261226.md)):**
+     whole 10 of 12 on each holder, with no XOFF sent and no circuit
+     destroyed. The floor stands on one stall cut on each holder of a
+     fetch that stayed up and could have finished inside 600 s. A
+     second Linux cut is a stall cut by the join: the circuit stopped
+     delivering before the holder's cut and the client's own 30 s bound
+     closed it, and the floor does not rest on it. The fourth cut could
+     not finish inside 600 s. So the stall rule's working floor through
+     Tor lies above 7,000 bytes a second of link on both systems. At
+     10,000, as `RQP-Q3` read BA-T61, no circuit that stayed up on a
+     full link was cut, so on that reading the floor is at or below
+     10,000.
+   - **The staked persona, on alpha.14's testnet.** A staked Windows
+     persona, both totals read through `staking_info`'s `serving_cuts`
+     (§3.6). It follows the pre-flight's first item and does not hold it. Alpha.13's
+     testnet cannot carry it: the code that has the totals is on another
+     genesis since 2026-12-23, so its wallet does not find an alpha.13
+     node at all, and consensus has moved since the tag (the
+     complete-tree bond, `ABS-D1`; the post shapes, `SL-D13`), so its
+     stake would be refused there.
+
+   The item replaces the alpha.13 record, which has nothing to give
+   (Rick, 2026-12-25): no host logged a fetch or a challenge, and the
+   Windows host's persona's stake expired on 2026-12-22. The cut stands
+   on the 213.8 s measured over Windows TCP loopback
+   (`SERVE_TARGET_SOCKET.md` §2) until the first run is in. The endpoint
+   counts the connections its stall rule ends, and those its
    whole-response bound ends, with no per-request structure (invariant
-   5, §3.6); they are built ahead of this round, and read where §3.6
-   says. The run records both totals before and after the fetch, beside
-   what the requester saw (Rick, 2026-12-25). They are one host's: a
-   serving restart between the two reads starts them again at zero, so
-   the run checks that the host did not restart.
+   5, §3.6), and each run records both totals before and after each
+   pace, beside what the requester saw (Rick, 2026-12-25). They are one
+   host's: a serving restart between two reads starts them again at
+   zero, so each run checks that the host did not restart.
 2. **The acknowledgement's journey.** Through a real Tor onion circuit,
    on Linux, macOS and Windows: the time from a client's one-byte write
    to the holder's read of it, while the circuit carries a response the

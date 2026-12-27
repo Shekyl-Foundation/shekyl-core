@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 
 use shekyl_engine_state::SpendHorizon;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockCount, BlockHeight};
 
 use super::super::error::SendError;
 use super::super::ledger_spend::{SpendClass, SpendFact};
@@ -38,8 +38,10 @@ pub(super) struct CandidatePartition {
     /// reference block, or cannot serve the output's path yet: the
     /// rebuild's money, which the balance shows as still syncing.
     pub pending_rebuild: u64,
-    /// Received and not yet spendable, `(eligible_height, amount)` each.
-    pub incoming: Vec<(BlockHeight, u64)>,
+    /// Received and not yet spendable, `(wait, eligible_height, amount)`
+    /// each: the blocks until it is spendable ([`SpendHorizon::wait`]),
+    /// and its eligible height.
+    pub incoming: Vec<(BlockCount, BlockHeight, u64)>,
     /// Σ of [`Self::incoming`].
     pub incoming_total: u64,
 }
@@ -69,9 +71,9 @@ impl CandidatePartition {
                 SpendClass::Rebuilding => {
                     partition.pending_rebuild = partition.pending_rebuild.saturating_add(raw);
                 }
-                SpendClass::Incoming { eligible } => {
+                SpendClass::Incoming { eligible, wait } => {
                     partition.incoming_total = partition.incoming_total.saturating_add(raw);
-                    partition.incoming.push((eligible, raw));
+                    partition.incoming.push((wait, eligible, raw));
                 }
             }
         }
@@ -95,8 +97,9 @@ impl CandidatePartition {
     ///    yet.
     ///
     /// Arm 2 is reached only when `horizon` anchors a reference, since
-    /// incoming outputs exist only relative to one. The wait is
-    /// [`SpendHorizon::wait`] at the eligible height that closes the gap.
+    /// incoming outputs exist only relative to one. The wait is the
+    /// [`SpendHorizon::wait`] of the output that closes the gap, the
+    /// incoming outputs counted soonest first.
     pub fn refusal(&self, needed: u64, horizon: SpendHorizon) -> SendError {
         let with_rebuild = self.spendable_now.saturating_add(self.pending_rebuild);
         let available = with_rebuild.saturating_add(self.incoming_total);
@@ -109,16 +112,17 @@ impl CandidatePartition {
         }
         if let Some(reference_block_height) = horizon.reference() {
             if self.incoming_total > 0 && with_rebuild < needed && available >= needed {
-                // Report the height by which *enough* incoming outputs are
+                // Report the wait until *enough* incoming outputs are
                 // spendable — accumulate soonest first until the shortfall is
                 // covered, not just the soonest (which alone may not suffice).
                 let shortfall = needed.saturating_sub(with_rebuild);
-                let mut by_eligible = self.incoming.clone();
-                by_eligible.sort_unstable_by_key(|&(eligible, _)| eligible);
+                let mut by_wait = self.incoming.clone();
+                by_wait.sort_unstable_by_key(|&(wait, eligible, _)| (wait, eligible));
                 let mut covered: u64 = 0;
-                let mut eligible_height = reference_block_height;
-                for (eligible, amount) in by_eligible {
-                    eligible_height = eligible;
+                let (mut wait_blocks, mut eligible_height) =
+                    (BlockCount::ZERO, reference_block_height);
+                for (wait, eligible, amount) in by_wait {
+                    (wait_blocks, eligible_height) = (wait, eligible);
                     covered = covered.saturating_add(amount);
                     if covered >= shortfall {
                         break;
@@ -127,7 +131,7 @@ impl CandidatePartition {
                 return SendError::OutputNotYetSpendable {
                     eligible_height,
                     reference_block_height,
-                    wait_blocks: horizon.wait(eligible_height),
+                    wait_blocks,
                 };
             }
         }
