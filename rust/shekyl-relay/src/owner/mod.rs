@@ -41,7 +41,7 @@ mod snapshot;
 
 pub use actor::{
     connection_id, start, RefillKey, RelayConfig, RelayHandle, RelayParts, RelayStartError,
-    RelayStopped, Started, VerdictSink,
+    RelayStopped, Started, VerdictSink, QUESTIONS,
 };
 pub use pool::{
     Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, MakeComplement, MakeShown,

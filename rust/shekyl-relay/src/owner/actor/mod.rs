@@ -238,7 +238,9 @@ impl RelayHandle {
     /// This node's judgment of `tx`, judged on the task's clock when it
     /// takes the question: `None` when the zone holds no origin row for it,
     /// once it has fluffed, and for a relay position. The read waits behind
-    /// the task's queue, on the caller's own task: no thread blocks.
+    /// the task's queue, on the caller's own task: no thread blocks. "No
+    /// row" counts every command posted before the question was asked, so
+    /// a local origin the pool admitted before it is read as held.
     ///
     /// # Errors
     ///
@@ -393,6 +395,16 @@ pub(super) enum Cmd {
         session: ConnectionId,
         request: Result<Asking<Complement>, PayloadError>,
     },
+    /// An origin question the zone held no row for when the task took
+    /// it, asked again behind every command posted before it was asked:
+    /// the local origin of a transaction the pool has just admitted may
+    /// still wait in the inbox, and a row not yet made is not "untracked".
+    /// At most [`QUESTIONS`]: the task takes no question while that many
+    /// wait here.
+    Origin {
+        tx: TxId,
+        answer: oneshot::Sender<Option<OriginPublication>>,
+    },
     /// End the task. Once.
     Stop,
 }
@@ -494,6 +506,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         owner,
         inbox,
         questions,
+        origins_behind: 0,
         verdict,
         last_verdict,
     };
@@ -542,6 +555,8 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     owner: OwnerHandle<C>,
     inbox: mpsc::UnboundedReceiver<Cmd>,
     questions: mpsc::Receiver<Question>,
+    /// Origin questions asked again behind the inbox ([`Cmd::Origin`]).
+    origins_behind: usize,
     /// Who hears the hop-0 verdict, and the value it last heard.
     verdict: Option<VerdictSink>,
     last_verdict: OriginVerdict,
@@ -570,7 +585,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         // moment the node falls behind, however much waits in the inbox. A
         // question next: there are at most `QUESTIONS`, so they cannot keep
         // the inbox waiting, and a busy inbox cannot keep a reader waiting
-        // past the task's queue. Then a command, then the wake: a tick
+        // past the task's queue; an origin question that finds no row waits
+        // its turn in the inbox (`Cmd::Origin`), and while `QUESTIONS` wait
+        // there no question is taken. Then a command, then the wake: a tick
         // finds every window token and stem verdict that came back before
         // it, so what waits in the inbox does not move the carrier's
         // cadence (CV-4).
@@ -583,7 +600,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     }
                     self.on_sync_changed();
                 }
-                Some(question) = self.questions.recv() => self.on_question(question),
+                Some(question) = self.questions.recv(), if self.origins_behind < QUESTIONS => {
+                    self.on_question(question);
+                }
                 cmd = self.inbox.recv() => match cmd {
                     None | Some(Cmd::Stop) => break,
                     Some(cmd) => self.on_cmd(cmd),
@@ -638,14 +657,30 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// A question, answered from the task's state as it arrives. An asker
     /// that has gone has nothing to be told.
-    fn on_question(&self, question: Question) {
+    ///
+    /// An origin question the zone holds no row for is asked again behind
+    /// the inbox ([`Cmd::Origin`]): the question came ahead of the commands
+    /// waiting there, and one of them may be the local origin that makes
+    /// the row. Its answer then counts every command posted before it was
+    /// asked.
+    fn on_question(&mut self, question: Question) {
         match question {
             Question::Snapshot(answer) => {
                 let _gone = answer.send(self.snapshot());
             }
             Question::Origin { tx, answer } => {
                 let now = self.now();
-                let _gone = answer.send(self.driver.zone().origin_publication(&tx, now));
+                match self.driver.zone().origin_publication(&tx, now) {
+                    Some(held) => {
+                        let _gone = answer.send(Some(held));
+                    }
+                    None => {
+                        self.origins_behind = self.origins_behind.saturating_add(1);
+                        // A task that is ending drops it, and the asker reads
+                        // the stop.
+                        let _ending = self.inbox_tx.send(Cmd::Origin { tx, answer });
+                    }
+                }
             }
         }
     }
@@ -727,6 +762,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             Cmd::Local { tx, blob } => {
                 let now = self.now();
                 self.dispatch(&[(tx, blob)], None, true, now);
+            }
+            Cmd::Origin { tx, answer } => {
+                self.origins_behind = self.origins_behind.saturating_sub(1);
+                let now = self.now();
+                let _gone = answer.send(self.driver.zone().origin_publication(&tx, now));
             }
             Cmd::Departed(txs) => {
                 for tx in &txs {

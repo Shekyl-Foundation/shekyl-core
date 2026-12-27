@@ -238,6 +238,23 @@ fn held_until_released(
     }
 }
 
+/// Wait for `read` on a thread of its own and send its answer on the
+/// returned receiver. Not on the rig's runtime: a held offer blocks the
+/// worker the relay task runs on, and a reader woken there would wait with
+/// it, so the answer would seem not given while the task is held.
+fn asked_on_a_thread<T: Send + 'static>(
+    read: impl std::future::Future<Output = T> + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (send, answer) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a reader's runtime");
+        let _gone = send.send(runtime.block_on(read));
+    });
+    answer
+}
+
 /// One session's intake: it takes every blob, after the gate.
 struct FakeIntake {
     pool: Arc<FakePool>,
@@ -682,6 +699,27 @@ impl Rig {
         self.runtime
             .block_on(self.relay.snapshot())
             .expect("the relay task answers")
+    }
+
+    /// Ask the relay task for the zone's reads. The answer comes on the
+    /// returned receiver, as [`Self::ask_origin`]'s.
+    pub fn ask_snapshot(
+        &self,
+    ) -> std::sync::mpsc::Receiver<Result<RelaySnapshot, shekyl_relay::owner::RelayStopped>> {
+        let relay = self.relay.clone();
+        asked_on_a_thread(async move { relay.snapshot().await })
+    }
+
+    /// Ask the relay task what it holds of `tx`. The answer comes on the
+    /// returned receiver, so the test thread may hold the task meanwhile.
+    pub fn ask_origin(
+        &self,
+        tx: TxId,
+    ) -> std::sync::mpsc::Receiver<
+        Result<Option<shekyl_relay::OriginPublication>, shekyl_relay::owner::RelayStopped>,
+    > {
+        let relay = self.relay.clone();
+        asked_on_a_thread(async move { relay.origin(tx).await })
     }
 
     pub fn build(build: Build) -> Self {

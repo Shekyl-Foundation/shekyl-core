@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::{CloseKind, Command};
-use shekyl_relay::owner::Admit;
+use shekyl_relay::owner::{Admit, QUESTIONS};
 use shekyl_relay::{transit_ms, ConnectorId, NodeSync, TxId};
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
@@ -994,6 +994,98 @@ fn a_busy_inbox_does_not_delay_the_permits_when_the_node_falls_behind() {
     );
     rig.pool.release_offers();
     rig.pool.answer_deferred();
+}
+
+/// An origin question that finds no row waits for the commands posted
+/// before it was asked. The pool posts a local origin to the task's inbox
+/// as it admits the transaction, and only then answers the submit, so a
+/// resubmit's question can reach a busy task while that origin still waits
+/// in the inbox; it is read as held, not as untracked. The task is held in
+/// an offer while the origin and then the question arrive. (Not
+/// synchronised, the origin waits unsent, which is a held row.)
+/// Red edit: in `on_question`, answer a missed origin question at once.
+#[test]
+fn an_origin_read_counts_a_local_origin_still_in_the_inbox() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let peer = rig.inbound(1);
+    rig.pool.hold_offer(&blob(2));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the task is held offering the batch", || {
+        rig.pool.offering().contains(&blob(2))
+    });
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    let answer = rig.ask_origin(tx);
+    // The question reaches its channel while the task is still held.
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blob(2));
+    let read = answer.recv_timeout(WAIT).expect("the task answers");
+    assert_eq!(
+        read,
+        Ok(Some(shekyl_relay::OriginPublication::Held)),
+        "the local origin queued before the question is read as held"
+    );
+}
+
+/// The origin questions asked again behind the inbox are bounded: while
+/// `QUESTIONS` of them wait there, the task takes no question. The task is
+/// held in an offer, with two more queued, while that many questions for
+/// transactions it holds no row of are asked. Let go, it asks them again
+/// behind the queued offers and is held in the next. A snapshot asked then
+/// waits through the offer after that, which the task takes first.
+/// Red edit: drop the guard on the question arm in `Actor::run`; the
+/// snapshot is then taken ahead of the third offer and answered while
+/// that offer is held.
+#[test]
+fn the_origin_questions_behind_the_inbox_are_bounded() {
+    let rig = Rig::build(Build::default());
+    let sessions = [rig.inbound(1), rig.inbound(2), rig.inbound(3)];
+    let blobs = [blob(2), blob(3), blob(5)];
+    for held in &blobs {
+        rig.pool.hold_offer(held);
+    }
+    sessions[0].inject_blocking(new_transactions(vec![blobs[0].clone()], true));
+    support::wait_until("the task is held offering the first batch", || {
+        rig.pool.offering().contains(&blobs[0])
+    });
+    for (session, queued) in sessions.iter().zip(&blobs).skip(1) {
+        session.inject_blocking(new_transactions(vec![queued.clone()], true));
+        support::wait_until("the batch is taken", || rig.pool.taken().contains(queued));
+    }
+    let misses: Vec<_> = (0..QUESTIONS)
+        .map(|n| {
+            let tag = u8::try_from(100 + n).expect("a tag");
+            rig.ask_origin(id_of(&blob(tag)))
+        })
+        .collect();
+    // The queued batches are in the inbox and every miss in the question
+    // channel before the task is let go.
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blobs[0]);
+    support::wait_until("the task is held offering the second batch", || {
+        rig.pool.offering().contains(&blobs[1])
+    });
+    let snapshot = rig.ask_snapshot();
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blobs[1]);
+    support::wait_until("the task is held offering the third batch", || {
+        rig.pool.offering().contains(&blobs[2])
+    });
+    assert!(
+        snapshot.recv_timeout(SETTLE).is_err(),
+        "no question is taken while the misses wait behind the inbox"
+    );
+    rig.pool.release_offer(&blobs[2]);
+    snapshot
+        .recv_timeout(WAIT)
+        .expect("the snapshot is answered once the misses are")
+        .expect("the task runs");
+    for miss in misses {
+        assert_eq!(miss.recv_timeout(WAIT).expect("answered"), Ok(None));
+    }
 }
 
 /// The next 2002 `wire` reads within `steps` minutes of the test's clock,
