@@ -1,0 +1,90 @@
+# first check (minutes after bootstrap)
+rate 7000 ns1 bytes 3000000 seconds 469.9 rate 6385 longest_gap 2.21
+rate 7000 ns2 bytes 3000000 seconds 468.0 rate 6410 longest_gap 1.85
+rate 7000 ns3 bytes 3000000 seconds 477.1 rate 6289 longest_gap 2.30
+rate 7000 ns4 bytes 3000000 seconds 468.6 rate 6402 longest_gap 1.67
+rate 7000 ns5 bytes 3000000 seconds 469.5 rate 6390 longest_gap 1.84
+rate 7000 ns6 bytes 3000000 seconds 469.4 rate 6392 longest_gap 1.52
+PROOF DONE
+# first check, queue statistics
+qdisc tbf 8059: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3302533 bytes 2434 pkt (dropped 0, overlimits 5542 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805a: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 336954 bytes 2431 pkt (dropped 0, overlimits 33 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805b: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3294393 bytes 2413 pkt (dropped 0, overlimits 5450 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805c: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 330908 bytes 2416 pkt (dropped 0, overlimits 61 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805d: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3342305 bytes 2610 pkt (dropped 0, overlimits 6138 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805e: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 360254 bytes 2581 pkt (dropped 0, overlimits 46 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 805f: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3295613 bytes 2389 pkt (dropped 0, overlimits 5414 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8060: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 320382 bytes 2389 pkt (dropped 0, overlimits 31 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8061: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3297435 bytes 2417 pkt (dropped 0, overlimits 5499 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8062: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 321544 bytes 2405 pkt (dropped 0, overlimits 45 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8063: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3297719 bytes 2412 pkt (dropped 0, overlimits 5503 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8064: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 322240 bytes 2409 pkt (dropped 0, overlimits 44 requeues 0) 
+ backlog 0b 0p requeues 0
+# re-check
+rate 7000 ns1 bytes 3000000 seconds 469.1 rate 6395 longest_gap 1.75
+rate 7000 ns2 bytes 3000000 seconds 468.2 rate 6408 longest_gap 1.88
+rate 7000 ns3 bytes 3000000 seconds 476.2 rate 6300 longest_gap 2.11
+rate 7000 ns4 bytes 3000000 seconds 468.5 rate 6403 longest_gap 1.88
+rate 7000 ns5 bytes 3000000 seconds 471.0 rate 6369 longest_gap 1.68
+rate 7000 ns6 bytes 3000000 seconds 469.0 rate 6396 longest_gap 1.54
+PROOF DONE
+# re-check, queue statistics
+qdisc tbf 8065: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3300053 bytes 2381 pkt (dropped 0, overlimits 5397 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8066: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 333292 bytes 2379 pkt (dropped 0, overlimits 55 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8067: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3290161 bytes 2374 pkt (dropped 0, overlimits 5368 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8068: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 320184 bytes 2376 pkt (dropped 0, overlimits 36 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8069: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3336375 bytes 2576 pkt (dropped 0, overlimits 6022 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806a: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 375232 bytes 2556 pkt (dropped 0, overlimits 28 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806b: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3292383 bytes 2365 pkt (dropped 0, overlimits 5360 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806c: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 324222 bytes 2363 pkt (dropped 0, overlimits 45 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806d: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3308574 bytes 2422 pkt (dropped 0, overlimits 5543 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806e: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 336318 bytes 2421 pkt (dropped 0, overlimits 46 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 806f: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3294607 bytes 2372 pkt (dropped 0, overlimits 5365 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8070: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 320924 bytes 2375 pkt (dropped 0, overlimits 20 requeues 0) 
+ backlog 0b 0p requeues 0
