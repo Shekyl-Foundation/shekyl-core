@@ -145,6 +145,7 @@ fn spawn_walk_actor() -> (StakeEngineHandle, PCanonicalId) {
         Some(PSlot::from_raw(ACTIVE_SLOT)),
         ephemeral_body_store(),
         [0; 16],
+        crate::engine::prover_owner::ProverHandle::spawn(),
     );
     (handle, id)
 }

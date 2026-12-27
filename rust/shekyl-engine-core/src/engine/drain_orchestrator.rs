@@ -24,9 +24,9 @@ use std::collections::BTreeSet;
 
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
-use shekyl_engine_state::PendingPostBlock;
+use shekyl_engine_state::{PendingPostBlock, SpendHorizon};
 use shekyl_tx_builder::TreeContext;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId};
+use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
 
 use super::backing_set::{BackingSet, PersonaPairError};
@@ -38,7 +38,7 @@ use super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::pending_post_gate::NoClaimOwed;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::{
-    split_across_minimum_outputs, PersonaHandle, StakeEngineError, StakeEngineHandle,
+    split_across_minimum_outputs, PSlot, StakeEngineError, StakeEngineHandle,
 };
 use super::tx_fee_model::InputCount;
 use shekyl_tx_weight::{ProofLayers, SpendLayers};
@@ -201,19 +201,18 @@ impl NoExitOwed {
         records: &[PFundingOutputRecord],
         slot: super::stake_engine::PSlot,
         reserved: &BTreeSet<GlobalOutputIndex>,
-        tip: BlockHeight,
-        reference_height: BlockHeight,
+        horizon: SpendHorizon,
     ) -> Result<Vec<PFundingOutputRecord>, DrainOrchestrationError> {
         match &self.owed {
-            OwedCoins::PersonasOwn { .. } => Ok(BackingSet::of_persona(records, slot, tip)
-                .designate_pair(pruning_landed, reserved, reference_height)?
+            OwedCoins::PersonasOwn { .. } => Ok(BackingSet::of_persona(records, slot, horizon)
+                .designate_pair(pruning_landed, reserved)?
                 .into_records()
                 .into()),
             OwedCoins::PlanFunding(_) => {
                 let funding: Vec<PFundingOutputRecord> =
                     scoped_records(pruning_landed, records, slot, reserved)
                         .into_iter()
-                        .filter(|r| self.covers(r) && is_mature(r, reference_height))
+                        .filter(|r| self.covers(r) && r.ready(horizon))
                         .collect();
                 // A funding coin with no record left was spent elsewhere, and
                 // the rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md`
@@ -261,15 +260,6 @@ impl std::fmt::Debug for NoExitOwed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("NoExitOwed(<redacted persona>)")
     }
-}
-
-/// Whether a record can be spent at `reference_height`: a
-/// record is provable (spendable) once its leaf is in the curve tree at the
-/// reference height — [`in_tree_at_reference`](shekyl_curve_tree::in_tree_at_reference),
-/// the rule the backing/claim paths apply (a record whose leaf is not yet in the tree has no
-/// membership path and cannot be spent).
-fn is_mature(record: &PFundingOutputRecord, reference_height: BlockHeight) -> bool {
-    shekyl_curve_tree::in_tree_at_reference(record.spendable_height, reference_height)
 }
 
 /// Why the drain orchestration pipeline refused before (or at) the actor
@@ -357,7 +347,7 @@ pub(crate) struct DrainCtx<'a> {
     /// go-live is compile-blocked on the same production mint.
     pub pruning_landed: &'a SpentRecordsDurablyPruned,
     /// The persona's persisted funding records
-    /// (`PScanState::funding_outputs`). Scoped to the handle's slot and
+    /// (`PScanState::funding_outputs`). Scoped to the drained slot and
     /// filtered against [`reserved`](Self::reserved) inside the pipeline
     /// before anything is spent.
     pub funding_records: &'a [PFundingOutputRecord],
@@ -386,6 +376,10 @@ pub(crate) struct DrainCtx<'a> {
     /// before the first block is scanned; the anchor refuses it as
     /// resyncing.
     pub chain_tip: Option<shekyl_types::BlockHeight>,
+    /// The session's reorg depth (`WalletFile::effective_max_reorg_depth`):
+    /// a coin is drained only once its block is that deep, and in the
+    /// reference's tree.
+    pub reorg_depth: shekyl_types::BlockCount,
 }
 
 /// One orchestrated drain: the actor's assembled reply plus what the
@@ -484,13 +478,13 @@ pub(super) fn sweep_payment(
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (this pipeline has no ledger access of its own; the engine owns the
-/// header window). `handle` is the operation-scoped slot capability; its slot
-/// names the record filter.
+/// header window). `p_slot` names the persona drained and the record filter;
+/// the stake engine checks it is held when the assembly arrives.
 ///
 /// Called by the dispatch seam ([`crate::engine::drain_dispatch`], the
 /// `claim_dispatch` sibling).
 pub(crate) async fn orchestrate_drain(
-    handle: PersonaHandle,
+    p_slot: PSlot,
     ctx: DrainCtx<'_>,
     block_hash_at: impl FnOnce(shekyl_types::BlockHeight) -> Option<shekyl_types::BlockHash>,
 ) -> Result<OrchestratedDrain, DrainOrchestrationError> {
@@ -519,10 +513,9 @@ pub(crate) async fn orchestrate_drain(
     let coins = ctx.witness.coins(
         ctx.pruning_landed,
         ctx.funding_records,
-        handle.p_slot(),
+        p_slot,
         ctx.reserved,
-        tip,
-        reference_height,
+        SpendHorizon::anchored(tip, reference_height, ctx.reorg_depth),
     )?;
     let total = AtomicUnits::checked_sum(coins.iter().map(|r| r.amount))
         .ok_or(DrainError::AmountOverflow)?;
@@ -570,7 +563,7 @@ pub(crate) async fn orchestrate_drain(
     let assembled = ctx
         .stake
         .assemble_drain(AssembleDrain {
-            handle,
+            p_slot,
             funding,
             tree_ctx,
             dest: ctx.dest,

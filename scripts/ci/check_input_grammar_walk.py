@@ -48,8 +48,23 @@
 # an endpoint, a `_height` holding a count) is the types' own test,
 # `shekyl-rpc-types` `wire::tests::every_name_holds_its_kind`.
 #
+# The status table at the document's head is held to the document too. It has
+# one row for each Part (Part A is §0 to §9, the sections before Part B's
+# heading), and the gate refuses a row that is missing or names no Part, a
+# row whose sections are not its Part's, a row whose questions are not
+# exactly those its Part defines, and a row whose `Open:` list is not
+# exactly its Part's questions whose own line is not ruled: neither RULED
+# nor DERIVED in it, or PROPOSED or RECOMMENDED beside it. A question is
+# defined by its `**IG-Qn — ` line, once in the document; a later
+# `**IG-Qn amended …**` line is not a second definition.
+#
+# §2 restates no rule (rule 83's IG-15): rule 83 holds the rules, and §2
+# points there and lists the amendments. The gate refuses a line in §2
+# that begins a rule, `**IG-<n>`.
+#
 # Instance of 47-gate-subject-assertion.mdc: an empty glossary or schema is a
-# missing subject and fails rather than passing vacuously.
+# missing subject and fails rather than passing vacuously, and so is a
+# document with no status table or no questions.
 #
 # Usage: check_input_grammar_walk.py [--selftest] [INPUT_GRAMMAR.md [schema.tsv]]
 
@@ -63,6 +78,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "design", "INPUT_GRAMMAR.md")
 SCHEMA = os.path.join(ROOT, "docs", "generated", "rpc_wire_schema.tsv")
+# The rules IG-1…IG-15 are rule 83's alone (§2); IG-4's terms are read there.
+RULE_83 = os.path.join(ROOT, ".cursor", "rules", "83-input-grammar.mdc")
 
 # The wallet's two surfaces (§16.11), each rendered from its own types.
 SURFACES = {
@@ -366,16 +383,17 @@ def old_names(text: str, errors: list[str]) -> set[tuple[str, str, str]]:
     return old
 
 
-def negations(doc: str, errors: list[str]) -> set[str]:
-    """IG-4's refused terms, read from its own sentence (§1), never a copy."""
-    m = re.search(r"\*\*IG-4 No negation\.\*\* No term is (.+?)\.\s", doc)
+def negations(rule: str, errors: list[str]) -> set[str]:
+    """IG-4's refused terms, read from its own sentence in rule 83, never a copy."""
+    m = re.search(r"\*\*IG-4 No negation\.\*\*\s+No term is (.+?)\.\s", rule, re.S)
     terms = set(re.findall(r"`([a-z]+)`", m.group(1))) if m else set()
     if not terms:
         errors.append("IG-4's sentence lists no term: no negation to refuse (rule 47)")
     return terms
 
 
-def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: int = OLD_NAMES_COUNT) -> list[str]:
+def check_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str,
+                 old_count: int = OLD_NAMES_COUNT) -> list[str]:
     """The wallet RPC's and the console's names (§16.11).
 
     A name is a glossary path, or it is on the list of names that predate the
@@ -385,7 +403,7 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, [])  # its own faults are check()'s
     old = old_names(old_text, errors)
-    negated = negations(doc, errors)
+    negated = negations(rule, errors)
     if len(old) != old_count:
         errors.append(f"{OLD_NAMES_REL} holds {len(old)} names and OLD_NAMES_COUNT is {old_count}: "
                       "the list only shrinks, and the count goes down with it")
@@ -424,6 +442,141 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
     return errors
 
 
+STATUS_HEADER = "| Part | Sections | Questions | Status |"
+PART_HEADING = re.compile(r"^## (\d+)\. Part ([A-Z]) — ")
+SECTION_HEADING = re.compile(r"^## (\d+)\.")
+QUESTION_LINE = re.compile(r"^\s*(?:- )?\*\*IG-Q(\d+) — ")
+QUESTION_REF = re.compile(r"IG-Q(\d+)(?:…IG-Q(\d+))?")
+RULES_HEADING = "## 2. The rules"
+RULE_LINE = re.compile(r"^\*\*IG-\d+\b")
+
+
+def rules_pointer(doc: str) -> list[str]:
+    """§2 points to rule 83 and lists the amendments: no line in it begins a rule."""
+    lines = doc.splitlines()
+    try:
+        head = lines.index(RULES_HEADING)
+    except ValueError:
+        return [f"rules: the document has no `{RULES_HEADING}` section: no subject to check (rule 47)"]
+    errors = []
+    for n, line in enumerate(lines[head + 1:], head + 2):
+        if line.startswith("## "):
+            break
+        if RULE_LINE.match(line):
+            errors.append(f"rules: line {n} of §2 restates a rule; the rules are rule 83's: {line[:60]}")
+    return errors
+
+
+def question_head(lines: list[str], i: int) -> str:
+    """A question's own line, from its opening `**` to the closing one, which
+    may fall on a later line."""
+    text = lines[i]
+    j = i
+    while text.count("**") < 2 and j + 1 < len(lines):
+        j += 1
+        text += " " + lines[j]
+    start = text.index("**") + 2
+    end = text.find("**", start)
+    return text[start:end] if end >= 0 else text[start:]
+
+
+def is_open(head: str) -> bool:
+    settled = "RULED" in head or "DERIVED" in head
+    return not settled or "PROPOSED" in head or "RECOMMENDED" in head
+
+
+def doc_parts(doc: str):
+    """Each Part as (letter, first section, last section, questions, open
+    questions), and the faults of the questions' definitions."""
+    lines = doc.splitlines()
+    faults: list[str] = []
+    bounds = [(next((i for i, l in enumerate(lines) if l.startswith("## 0.")), 0), "A")]
+    bounds += [(i, m.group(2)) for i, l in enumerate(lines) if (m := PART_HEADING.match(l))]
+    seen: dict[int, str] = {}
+    parts = []
+    for k, (start, letter) in enumerate(bounds):
+        end = bounds[k + 1][0] if k + 1 < len(bounds) else len(lines)
+        secs = [int(m.group(1)) for l in lines[start:end] if (m := SECTION_HEADING.match(l))]
+        qs: set[int] = set()
+        open_qs: set[int] = set()
+        for i in range(start, end):
+            m = QUESTION_LINE.match(lines[i])
+            if not m:
+                continue
+            n = int(m.group(1))
+            if n in seen:
+                faults.append(f"status: IG-Q{n} is defined twice, in Part {seen[n]} and Part {letter}")
+            seen[n] = letter
+            qs.add(n)
+            if is_open(question_head(lines, i)):
+                open_qs.add(n)
+        parts.append((letter, secs[0] if secs else None, secs[-1] if secs else None, qs, open_qs))
+    return parts, faults
+
+
+def question_set(cell: str) -> set[int]:
+    out: set[int] = set()
+    for m in QUESTION_REF.finditer(cell):
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        out.update(range(lo, hi + 1))
+    return out
+
+
+def status_table(doc: str) -> list[str]:
+    """The status table against the Parts, their sections and questions."""
+    lines = doc.splitlines()
+    try:
+        head = lines.index(STATUS_HEADER)
+    except ValueError:
+        return ["status: the document has no status table: no subject to check (rule 47)"]
+    rows = {}
+    errors_rows: list[str] = []
+    for line in lines[head + 2:]:
+        if not line.startswith("|"):
+            break
+        row = cells(line)
+        if len(row) != 4:
+            errors_rows.append(f"status: a row has {len(row)} cells, not 4: {line.strip()}")
+            continue
+        part, secs, qs, status = row
+        letter = part.split(" — ")[0].strip()
+        if letter in rows:
+            errors_rows.append(f"status: Part {letter} has a second row in the status table")
+            continue
+        rows[letter] = (secs, qs, status)
+    parts, errors = doc_parts(doc)
+    errors = errors_rows + errors
+    if not any(p[3] for p in parts):
+        return errors + ["status: the document defines no questions: no subject to check (rule 47)"]
+    letters = [p[0] for p in parts]
+    for letter in rows:
+        if letter not in letters:
+            errors.append(f"status: the row for Part {letter} names no Part of the document")
+    for letter, first, last, qs, open_qs in parts:
+        if letter not in rows:
+            errors.append(f"status: Part {letter} has no row in the status table")
+            continue
+        secs, qcell, status = rows[letter]
+        want = f"§{first}" if first == last else f"§{first}–§{last}"
+        if secs != want:
+            errors.append(f"status: Part {letter}'s row gives sections {secs}; the Part is {want}")
+        listed = question_set(qcell)
+        if listed != qs:
+            errors.append(
+                f"status: Part {letter}'s row lists questions {sorted(listed - qs)} it does not define"
+                f" and omits {sorted(qs - listed)} it does"
+            )
+        _, _, tail = status.partition("Open:")
+        named = question_set(tail)
+        if named != open_qs:
+            errors.append(
+                f"status: Part {letter}'s Open list names {sorted(named - open_qs)} whose line is ruled"
+                f" and omits {sorted(open_qs - named)} whose line is not"
+            )
+    return errors
+
+
 def check(doc: str, schema: str) -> list[str]:
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, errors)
@@ -441,10 +594,12 @@ def check(doc: str, schema: str) -> list[str]:
             if why:
                 errors.append(why)
     drift(doc, rows, errors, state_keys(schema))
+    errors.extend(status_table(doc))
+    errors.extend(rules_pointer(doc))
     return errors
 
 
-def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
+def selftest_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str) -> int:
     """Red edits of the wallet's tables; returns the failing cases."""
     def field(name: str, holder: str = "stake") -> dict[str, str]:
         return {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + f"stake\tfield\t{holder}\t{name}\n"}
@@ -487,14 +642,14 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
          old_text, OLD_NAMES_COUNT, "names no keyword"),
     ]
     failed = 0
-    unlisted = doc.replace("**IG-4 No negation.**", "**IG-4 Negation.**", 1)
-    errs = check_wallet(unlisted, surfaces, old_text) if unlisted != doc else []
+    unlisted = rule.replace("**IG-4 No negation.**", "**IG-4 Negation.**", 1)
+    errs = check_wallet(doc, unlisted, surfaces, old_text) if unlisted != rule else []
     if any("IG-4's sentence lists no term" in e for e in errs):
         print("ok    rule 47: IG-4's sentence not found: refused")
     else:
         print(f"FAIL  rule 47: IG-4's sentence not found: expected a refusal, got {errs or 'none'}")
         failed += 1
-    base = check_wallet(doc, surfaces, old_text)
+    base = check_wallet(doc, rule, surfaces, old_text)
     if base:
         print("FAIL  the wallet's tables as they stand must pass:\n  " + "\n  ".join(base))
         failed += 1
@@ -505,7 +660,7 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
             print(f"FAIL  {title}: the edit did not apply")
             failed += 1
             continue
-        errs = check_wallet(doc, edited, old, count)
+        errs = check_wallet(doc, rule, edited, old, count)
         if any(expect in e for e in errs):
             print(f"ok    {title}: refused ({next(e for e in errs if expect in e)})")
         else:
@@ -514,7 +669,7 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
     return failed
 
 
-def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> int:
+def selftest(doc: str, rule: str, schema: str, surfaces: dict[str, str], old_text: str) -> int:
     def add_name(holder: str, name: str, kind: str = "field") -> str:
         return schema + f"selftest\t{kind}\t{holder}\t{name}\tstatus\ttext\n"
 
@@ -559,6 +714,35 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         ("drift: the types carry a method §17 does not list",
          doc, add_name("", "chain_alt_list", "method"), "drift"),
         ("rule 47: an empty schema", doc, "# method\tkind\tholder\tname\tshown-to\tshape\n", "no subject"),
+        ("status: Part L's row deleted",
+         "\n".join(l for l in doc.splitlines() if not l.startswith("| L — ")), schema, "Part L has no row"),
+        ("status: a row for a Part the document lacks",
+         doc.replace("| A — ", "| Z — nothing | §99 | IG-Q999 | RULED. |\n| A — ", 1), schema, "names no Part"),
+        ("status: Part C's sections end at §19",
+         doc.replace("| C — the RPC wire's names | §16–§20 |", "| C — the RPC wire's names | §16–§19 |", 1),
+         schema, "the Part is §16–§20"),
+        ("status: Part C's row drops IG-Q126…IG-Q128",
+         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128 |", "| IG-Q42…IG-Q57 |", 1), schema, "omits [126, 127, 128]"),
+        ("status: Part C's Open list drops IG-Q128",
+         doc.replace("Open: IG-Q127, IG-Q128.", "Open: IG-Q127.", 1), schema, "omits [128]"),
+        ("status: IG-Q127's line ruled while the Open list still names it",
+         doc.replace("**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.**",
+                     "**IG-Q127 — the state's name — RULED 2026-12-27 (Rick).**", 1), schema, "names [127] whose line is ruled"),
+        ("status: a partly ruled line stays open (IG-Q139 dropped from Part O's Open list)",
+         doc.replace(", IG-Q138, IG-Q139. |", ", IG-Q138. |", 1), schema, "omits [139]"),
+        ("status: IG-Q12 defined a second time in Part B",
+         doc.replace("## 15. Questions for Part B", "## 15. Questions for Part B\n\n**IG-Q12 — again — RULED.**", 1),
+         schema, "IG-Q12 is defined twice"),
+        ("status: Part L's row loses its Status cell",
+         doc.replace("| L — ", "| L — x | §33 |\n| L0 — ", 1), schema, "cells, not 4"),
+        ("status: a second row for Part L",
+         doc.replace("| L — ", "| L — again | §33 | IG-Q112…IG-Q114 | RULED. |\n| L — ", 1), schema,
+         "Part L has a second row"),
+        ("rules: §2 restates IG-13",
+         doc.replace("## 3. Glossary", "**IG-13 Inputs come from the table, and nowhere else.**\n\n## 3. Glossary", 1),
+         schema, "restates a rule"),
+        ("rule 47: no §2", doc.replace(RULES_HEADING + "\n", "## 2. Rules\n", 1), schema, "no `## 2. The rules`"),
+        ("rule 47: no status table", doc.replace(STATUS_HEADER, "| Part | Status |", 1), schema, "no status table"),
     ]
     base = check(doc, schema)
     failed = 0
@@ -578,7 +762,7 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         else:
             print(f"FAIL  {title}: expected a `{expect}` refusal, got {errs or 'none'}")
             failed += 1
-    failed += selftest_wallet(doc, surfaces, old_text)
+    failed += selftest_wallet(doc, rule, surfaces, old_text)
     print(f"{failed} failing case(s)")
     return 1 if failed else 0
 
@@ -588,7 +772,7 @@ def main(argv: list[str]) -> int:
     path = args[0] if args else DOC
     schema_path = args[1] if len(args) > 1 else SCHEMA
     wallet_files = [os.path.join(ROOT, rel) for rel in (*SURFACES.values(), OLD_NAMES_REL)]
-    for p in (path, schema_path, *wallet_files):
+    for p in (path, schema_path, RULE_83, *wallet_files):
         if not os.path.exists(p):
             print(f"input grammar walk: {p} is missing: no subject to check (rule 47)")
             return 1
@@ -596,13 +780,14 @@ def main(argv: list[str]) -> int:
         doc = source.read()
     with open(schema_path, encoding="utf-8") as source:
         schema = source.read()
+    rule = pathlib.Path(RULE_83).read_text(encoding="utf-8")
     *tables, old_text = (pathlib.Path(p).read_text(encoding="utf-8") for p in wallet_files)
     surfaces = dict(zip(SURFACES, tables))
     if "--selftest" in argv:
-        return selftest(doc, schema, surfaces, old_text)
+        return selftest(doc, rule, schema, surfaces, old_text)
     errors = check(doc, schema)
     errors.extend(python_client(schema))
-    errors.extend(check_wallet(doc, surfaces, old_text))
+    errors.extend(check_wallet(doc, rule, surfaces, old_text))
     for e in errors:
         print(e)
     if errors:

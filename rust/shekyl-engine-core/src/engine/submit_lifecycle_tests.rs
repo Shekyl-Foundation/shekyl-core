@@ -432,7 +432,10 @@ impl DaemonEngine for StubDaemon {
         }
     }
 
-    fn get_shard_coverage(&self) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
+    fn get_shard_coverage(
+        &self,
+        _shards: u64,
+    ) -> impl Send + Future<Output = Result<ShardCoverage, RpcError>> {
         async move { unimplemented!("StubDaemon: the driver never reads shard coverage") }
     }
 }

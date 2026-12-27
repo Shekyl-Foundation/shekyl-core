@@ -30,8 +30,11 @@ pub mod local;
 pub mod network_posture;
 #[cfg(windows)]
 pub mod pipe_rendezvous;
+mod reply_bound;
 mod target;
 pub mod wallet_http;
+
+pub use shekyl_rpc_client::ReplyBound;
 
 use http_client::{error_chain, HttpClient, HttpError};
 pub use target::{
@@ -133,6 +136,17 @@ impl DaemonTransport {
             Self::OwnerUntilService(rpc) => Self::OwnerUntilService(rpc.bounded(within)),
         }
     }
+
+    /// This connection with each later call reading no more than `bound`
+    /// of the daemon's reply: what [`Rpc::post_bounded`] posts on. A clone
+    /// shares what the connection holds, as [`Self::bounded`].
+    fn reply_bounded(&self, bound: ReplyBound) -> Self {
+        match self {
+            Self::ThisComputer(rpc) => Self::ThisComputer(rpc.reply_bounded(bound)),
+            Self::Channel(rpc) => Self::Channel(rpc.reply_bounded(bound)),
+            Self::OwnerUntilService(rpc) => Self::OwnerUntilService(rpc.reply_bounded(bound)),
+        }
+    }
 }
 
 impl Rpc for DaemonTransport {
@@ -140,10 +154,22 @@ impl Rpc for DaemonTransport {
         async move {
             match self {
                 Self::ThisComputer(rpc) => rpc.post(body).await,
-                Self::Channel(rpc) => rpc.post(body).await.map_err(RpcError::from),
+                Self::Channel(rpc) => rpc.answer(body).await,
                 Self::OwnerUntilService(rpc) => rpc.post(body).await,
             }
         }
+    }
+
+    /// The reply is read no further than `bound`, on the owner's leg and
+    /// on the channel alike: a daemon that sends more is refused before the
+    /// rest is read ([`ReplyBound::exceeded`]).
+    fn post_bounded(
+        &self,
+        body: Vec<u8>,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        let bounded = self.reply_bounded(bound);
+        async move { bounded.post(body).await }
     }
 }
 

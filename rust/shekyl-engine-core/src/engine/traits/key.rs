@@ -627,7 +627,7 @@ pub(crate) trait KeyEngine: Send + Sync + 'static {
     /// (`Vec<TxOutputContext>`), and FCMP++ transaction-level
     /// context ([`FcmpPlusPlusContext`]). Each
     /// [`TxInputSigningContext`] names its output by the handle the
-    /// merge wrote on the row. [`sign_tx`](crate::engine::sign_bridge::sign_tx)
+    /// merge wrote on the row. [`prepare_tx`](crate::engine::sign_bridge::prepare_tx)
     /// recomputes that handle from the view secret and the output's
     /// position and refuses [`KeyEngineError::HandleMismatch`] when the
     /// caller's handle differs. The spend material comes from the

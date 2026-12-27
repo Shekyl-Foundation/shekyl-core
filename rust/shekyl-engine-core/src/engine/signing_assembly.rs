@@ -178,7 +178,7 @@ pub(crate) fn assemble_input(td: &TransferDetails) -> AssembleInput {
     AssembleInput {
         gindex: td.global_output_index,
         output_key: OneTimePubkey::from_bytes(td.key.compress().to_bytes()),
-        commitment: CommitmentBytes::from_bytes(td.commitment.calculate().compress().to_bytes()),
+        commitment: CommitmentBytes::from_bytes(td.commitment.point()),
     }
 }
 

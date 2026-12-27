@@ -8,17 +8,15 @@
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use curve25519_dalek::{EdwardsPoint, Scalar};
+use curve25519_dalek::EdwardsPoint;
 
 use shekyl_crypto_pq::{handle::OutputHandle, kem::HybridCiphertext, key_image::KeyImage};
-use shekyl_curve_primitives::Commitment;
 use shekyl_types::{BlockHash, BlockHeight, GlobalOutputIndex, OutputIndexInTx, Timelock, TxHash};
 use shekyl_units::AtomicUnits;
 
 use crate::{
-    payment_id::PaymentId,
-    payment_request::ReceiveAttribution,
-    serde_helpers::{commitment_bytes, edwards_point_bytes, scalar_bytes},
+    payment_id::PaymentId, payment_request::ReceiveAttribution, serde_helpers::edwards_point_bytes,
+    OutputCommitment,
 };
 
 /// Outputs must mature this many blocks before the daemon inserts them into
@@ -276,10 +274,9 @@ pub struct TransferDetails {
     pub block_height: BlockHeight,
     #[serde(with = "edwards_point_bytes")]
     pub key: EdwardsPoint,
-    #[serde(with = "scalar_bytes")]
-    pub key_offset: Scalar,
-    #[serde(with = "commitment_bytes")]
-    pub commitment: Commitment,
+    /// The commitment's point and amount; the mask that opens it stays
+    /// with the output's other secrets in the key owner.
+    pub commitment: OutputCommitment,
     pub payment_id: Option<PaymentId>,
 
     // ── Spend tracking ──
@@ -412,11 +409,8 @@ impl TransferDetails {
 
     /// The amount held in this output.
     ///
-    /// The stored `commitment.amount` is the vendored fork's raw `u64`
-    /// (`110-shekyl-first.mdc`); this accessor is the edge that lifts it into
-    /// the typed [`AtomicUnits`] domain (`ATOMIC_UNITS_NEWTYPE.md` §4.1).
     pub fn amount(&self) -> AtomicUnits {
-        AtomicUnits::from_raw(self.commitment.amount)
+        self.commitment.amount()
     }
 
     /// This row's public facts ([`ReceivedOutput`]).
@@ -497,10 +491,8 @@ struct TransferDetailsSchema {
     block_height: u64,
     // EdwardsPoint via `edwards_point_bytes` — compressed-Y 32 bytes.
     key: Vec<u8>,
-    // Scalar via `scalar_bytes` — canonical LE 32 bytes.
-    key_offset: Vec<u8>,
-    // Commitment via `commitment_bytes` — 32-byte mask || 8-byte LE amount.
-    commitment: Vec<u8>,
+    // The commitment's point and amount; no mask.
+    commitment: OutputCommitment,
     payment_id: Option<crate::payment_id::PaymentId>,
     spent: bool,
     spent_height: Option<u64>,
@@ -536,7 +528,6 @@ impl Zeroize for TransferDetails {
         self.global_output_index.zeroize();
         self.block_height.zeroize();
         self.key.zeroize();
-        self.key_offset.zeroize();
         self.commitment.zeroize();
         self.spent.zeroize();
         self.spent_height.zeroize();
@@ -629,6 +620,7 @@ mod eligible_height_tests {
 mod tests {
     use super::*;
     use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+    use curve25519_dalek::Scalar;
 
     fn sample() -> TransferDetails {
         TransferDetails {
@@ -637,8 +629,10 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(1234),
             block_height: shekyl_types::BlockHeight::from_raw(100),
             key: ED25519_BASEPOINT_POINT,
-            key_offset: Scalar::ONE,
-            commitment: Commitment::new(Scalar::ONE, 1_000_000),
+            commitment: crate::OutputCommitment::of(&shekyl_curve_primitives::Commitment::new(
+                Scalar::ONE,
+                1_000_000,
+            )),
             payment_id: None,
             spent: false,
             spent_height: None,
@@ -660,9 +654,7 @@ mod tests {
         let back: TransferDetails = serde_json::from_str(&s).unwrap();
         assert_eq!(td.tx_hash, back.tx_hash);
         assert_eq!(td.key.compress(), back.key.compress());
-        assert_eq!(td.key_offset, back.key_offset);
-        assert_eq!(td.commitment.amount, back.commitment.amount);
-        assert_eq!(td.commitment.mask, back.commitment.mask);
+        assert_eq!(td.commitment, back.commitment);
     }
 
     #[test]

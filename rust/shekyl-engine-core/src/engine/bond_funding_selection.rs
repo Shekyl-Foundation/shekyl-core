@@ -11,7 +11,8 @@
 //! ([`BackingSet`](crate::engine::backing_set::BackingSet)).
 
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
+use shekyl_engine_state::SpendHorizon;
+use shekyl_types::{GlobalOutputIndex, PSlot};
 
 use super::{BondAssemblyError, SpentRecordsDurablyPruned};
 
@@ -33,13 +34,15 @@ use super::{BondAssemblyError, SpentRecordsDurablyPruned};
 ///
 /// [`BondAssemblyError::PlanFundingGone`] when the output is not among the
 /// unspent records, and [`BondAssemblyError::OutputNotYetDrained`] when it
-/// matures after `reference_height`, whose tree then has no leaf for it.
+/// is not ready at `horizon` ([`PFundingOutputRecord::ready`]): it matures
+/// after the reference, whose tree then has no leaf for it, or its block is
+/// not yet the session's reorg depth deep.
 pub(crate) fn plan_funding<'a, I>(
     _pruning_landed: &SpentRecordsDurablyPruned,
     records: I,
     p_slot: PSlot,
     own: &[GlobalOutputIndex],
-    reference_height: BlockHeight,
+    horizon: SpendHorizon,
 ) -> Result<PFundingOutputRecord, BondAssemblyError>
 where
     I: IntoIterator<Item = &'a PFundingOutputRecord>,
@@ -51,9 +54,19 @@ where
         .into_iter()
         .find(|r| r.p_slot == p_slot && r.gindex == gindex)
         .ok_or(BondAssemblyError::PlanFundingGone)?;
-    if !shekyl_curve_tree::in_tree_at_reference(record.spendable_height, reference_height) {
-        return Err(BondAssemblyError::OutputNotYetDrained {
-            gindex: gindex.to_raw(),
+    if !record.ready(horizon) {
+        let in_tree = horizon
+            .reference()
+            .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(record.spendable_height, r));
+        return Err(if in_tree {
+            BondAssemblyError::FundingNotYetDeep {
+                gindex: gindex.to_raw(),
+                wait: horizon.wait(record.height, record.spendable_height),
+            }
+        } else {
+            BondAssemblyError::OutputNotYetDrained {
+                gindex: gindex.to_raw(),
+            }
         });
     }
     Ok(record.clone())
@@ -63,7 +76,10 @@ where
 mod tests {
     use super::*;
     use crate::engine::test_support::funding_record;
+    use shekyl_curve_tree::REF_ANCHOR_AGE;
     use shekyl_engine_state::pscan_state::MintLineageOutput;
+    use shekyl_engine_state::MIN_REORG_DEPTH;
+    use shekyl_types::{BlockCount, BlockHeight};
 
     fn record(gindex: u64, height: u64, amount: u64) -> PFundingOutputRecord {
         funding_record(
@@ -96,7 +112,18 @@ mod tests {
             records,
             PSlot::from_raw(0),
             &own,
-            BlockHeight::from_raw(reference_height),
+            horizon_at(reference_height, MIN_REORG_DEPTH),
+        )
+    }
+
+    /// The horizon of a spend that anchors at `reference_height`, built at
+    /// the tip that reference is the canonical one for.
+    fn horizon_at(reference_height: u64, reorg_depth: BlockCount) -> SpendHorizon {
+        let reference = BlockHeight::from_raw(reference_height);
+        SpendHorizon::anchored(
+            reference.saturating_add(REF_ANCHOR_AGE),
+            reference,
+            reorg_depth,
         )
     }
 
@@ -139,5 +166,32 @@ mod tests {
             Err(BondAssemblyError::OutputNotYetDrained { gindex: 2 })
         ));
         assert!(funding(&[immature], &[2], 26).is_ok());
+    }
+
+    /// A session that follows reorgs 25 deep posts no bond from funding 24
+    /// blocks deep, though its leaf is long in the reference's tree; at 25
+    /// deep it does (`spend readiness = max(17, depth)`). Red edit: check
+    /// only the tree in [`plan_funding`].
+    #[test]
+    fn the_post_waits_for_the_sessions_reorg_depth() {
+        let depth = BlockCount::from_raw(25);
+        let block = 100;
+        let at = |deep: u64| {
+            let tip = BlockHeight::from_raw(block + deep);
+            let horizon = SpendHorizon::anchored(tip, tip - REF_ANCHOR_AGE, depth);
+            plan_funding(
+                &SpentRecordsDurablyPruned::for_test(),
+                &[record(2, block, 600)],
+                PSlot::from_raw(0),
+                &[GlobalOutputIndex::from_raw(2)],
+                horizon,
+            )
+        };
+        assert!(matches!(
+            at(24),
+            Err(BondAssemblyError::FundingNotYetDeep { gindex: 2, wait })
+                if wait == BlockCount::ONE
+        ));
+        assert!(at(25).is_ok());
     }
 }

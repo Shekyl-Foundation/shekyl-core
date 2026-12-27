@@ -100,10 +100,7 @@ impl FilledHoldings {
     /// that consumes them.
     ///
     /// **Must not be used in production paths.** The name is intentionally
-    /// awkward, as [`PersistedBondTicket::__test_only_forge`]'s is: a
-    /// legitimate caller always goes through a fill.
-    ///
-    /// [`PersistedBondTicket::__test_only_forge`]: super::stake_persist::PersistedBondTicket::__test_only_forge
+    /// awkward: a legitimate caller always goes through a fill.
     #[cfg(test)]
     pub(crate) fn __test_only_forge(holdings: HoldingsDescriptor) -> Self {
         Self(holdings)

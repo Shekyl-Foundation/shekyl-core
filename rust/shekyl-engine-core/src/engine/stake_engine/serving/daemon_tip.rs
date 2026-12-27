@@ -287,7 +287,7 @@ where
     // Dated at its start: a reply that crosses a sleep is not fresh after
     // the wake (`DaemonTipCache`'s module doc).
     let began = tip.begin_read();
-    let reading = match rpc.call::<wire::DaemonStatus>(NoParams).await {
+    let reading = match rpc.call_fixed::<wire::DaemonStatus>(NoParams).await {
         Ok(status) => tip_reading_from_status(&status),
         // An unreachable daemon is absence of a fact, not a fact — and so is
         // a reply that is not the contract: stamp nothing and let the held

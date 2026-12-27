@@ -44,10 +44,10 @@ use crate::scan::ScanResult;
 /// Producer-side surface for the wallet refresh / snapshot-merge
 /// loop (§2.3, Phase 0a binding form per §4).
 ///
-/// Implementors carry the per-instance view-and-spend material
-/// (today: [`LocalRefresh`] holds an owned
-/// [`ViewMaterial`](super::super::ViewMaterial); Stage 4: an
-/// `ActorRef<RefreshActor>` wraps actor-owned state). Callers
+/// Implementors hold no secret: [`LocalRefresh`] holds a handle to
+/// the key owner, which scans each block (`OWNERSHIP_ROUND.md`
+/// `OW-F7`); Stage 4: an `ActorRef<RefreshActor>` wraps actor-owned
+/// state. Callers
 /// ([`Engine<S>`](super::super::Engine) orchestration only) bind
 /// against the trait, not the concrete type, so the Stage 4
 /// swap-in does not require call-site changes.
@@ -58,8 +58,8 @@ use crate::scan::ScanResult;
 ///   the producer task spawned by `run_refresh_task`'s
 ///   `tokio::spawn` and may outlive the orchestrator's stack
 ///   frame. `LocalRefresh` satisfies the bound by construction
-///   (no interior mutability beyond `ViewMaterial`'s owned
-///   secret bundle); `ActorRef<RefreshActor>` will at Stage 4.
+///   (no interior mutability; the key owner's handle is
+///   `Send + Sync`); `ActorRef<RefreshActor>` will at Stage 4.
 ///
 /// # Associated error type
 ///

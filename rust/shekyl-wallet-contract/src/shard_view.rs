@@ -131,7 +131,7 @@ pub async fn fetch_shard_view<D: Rpc>(
 ) -> Result<ShardViewResult, WalletRpcError> {
     shard_view_from_daemon(
         daemon
-            .call_or_refusal::<wire::ShardFetch>(ShardId {
+            .call_or_refusal_fixed::<wire::ShardFetch>(ShardId {
                 id: Integer(shard_id),
             })
             .await,
