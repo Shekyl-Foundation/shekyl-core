@@ -23,9 +23,18 @@ fn wrapping_key() -> PersonaWrappingKey {
     PersonaWrappingKey::from_bytes(&[0x11; 32])
 }
 
-/// A directory only this account can enter (`tempfile` makes it `0700`).
+/// A directory only this account can enter. `tempfile` asks for `0777`
+/// and the umask narrows it, so a umask of `002` leaves `0775`: the mode
+/// is set here, as the half's install sets its store's.
 fn store_dir() -> tempfile::TempDir {
-    tempfile::tempdir().expect("a temporary directory")
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("chmod 0700");
+    }
+    dir
 }
 
 fn sealed_custody(p_slot: u32) -> Vec<u8> {
