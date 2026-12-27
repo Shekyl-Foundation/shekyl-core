@@ -83,7 +83,7 @@ fn the_payees_files_are_its_accounts_alone(server: &WalletServer, wallet_dir: &P
             message,
             data,
         }) => {
-            assert_eq!(data, Some(json!({"file": "curvetree"})), "{message}");
+            assert_eq!(data, Some(json!({"file": "curve-tree"})), "{message}");
             let folder = wallet_dir.to_string_lossy();
             assert!(!message.contains(folder.as_ref()), "{message}");
         }

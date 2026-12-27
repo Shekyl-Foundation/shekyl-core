@@ -706,9 +706,9 @@ error	keyword		other-chain
 error	keyword		incomplete
 error	keyword		wallet
 error	keyword		keys
-error	keyword		curvetree
-error	keyword		pstore
-error	keyword		pscan
+error	keyword		curve-tree
+error	keyword		persona-store
+error	keyword		persona-scan
 error	keyword		outcomes
 error	keyword		multisig
 error	keyword		daemon

@@ -121,18 +121,18 @@ impl From<UnspendableReason> for UnspendableReasonWord {
 }
 
 crate::keyword_set! {
-    /// One of the wallet's files (`-29530`'s and `-29132`'s `data.file`).
+    /// One of the wallet's files (`-29023`'s `data.file`).
     pub enum WalletFileWord {
         /// The wallet file.
         Wallet = "wallet",
         /// The keys file.
         Keys = "keys",
         /// The curve-tree store.
-        CurveTree = "curvetree",
+        CurveTree = "curve-tree",
         /// The persona store.
-        PStore = "pstore",
+        PStore = "persona-store",
         /// The persona scan.
-        PScan = "pscan",
+        PScan = "persona-scan",
         /// The pending staking records.
         Pending = "pending",
         /// The staking outcomes.
@@ -342,21 +342,22 @@ mod tests {
     use super::*;
     use crate::keyword::Keyword;
 
-    /// The wire words are the engine's own where the engine still spells
-    /// one, so a file's stem and its keyword do not part.
+    /// Each file's word, pinned: the word names the file's role, and is no
+    /// longer its suffix, which the message alone names. Red edit: map
+    /// `FamilyFile::PStore` to `Pending`, or spell it `pstore`.
     #[test]
-    fn a_wallet_files_word_is_its_name() {
-        for file in [
-            FamilyFile::Wallet,
-            FamilyFile::Keys,
-            FamilyFile::CurveTree,
-            FamilyFile::PStore,
-            FamilyFile::PScan,
-            FamilyFile::Pending,
-            FamilyFile::Outcomes,
-            FamilyFile::Multisig,
+    fn each_wallet_file_has_its_word() {
+        for (file, word) in [
+            (FamilyFile::Wallet, "wallet"),
+            (FamilyFile::Keys, "keys"),
+            (FamilyFile::CurveTree, "curve-tree"),
+            (FamilyFile::PStore, "persona-store"),
+            (FamilyFile::PScan, "persona-scan"),
+            (FamilyFile::Pending, "pending"),
+            (FamilyFile::Outcomes, "outcomes"),
+            (FamilyFile::Multisig, "multisig"),
         ] {
-            assert_eq!(WalletFileWord::from(file).word(), file.name());
+            assert_eq!(WalletFileWord::from(file).word(), word, "{file:?}");
         }
         assert_eq!(WalletFileWord::MEMBERS.len(), 8);
     }

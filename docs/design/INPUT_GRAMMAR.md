@@ -934,13 +934,13 @@ Every open and create makes each of a wallet's files mode `0600` (decision log, 
 | Method | Field or parameter | Change | Notes |
 |---|---|---|---|
 | `open_wallet`, `create_wallet`, `restore_wallet` | — | refusal `-29023 WALLET_FILE_UNUSABLE` | the file is a link, belongs to another account, or would not take the change. Unix only. No message carries a path |
-| the same | `data.file` | value: one of `wallet`, `keys`, `curvetree`, `pstore`, `pscan`, `pending`, `outcomes`, `multisig` | which file: the suffix it has beside the wallet file, and `wallet` for the wallet file itself |
+| the same | `data.file` | value: one of `wallet`, `keys`, `curve-tree`, `persona-store`, `persona-scan`, `pending`, `outcomes`, `multisig` | which file: `wallet` for the wallet file itself, and for the others the file beside it with that role. The message names the file as it is on disk (`its .pstore file`) |
 
 **IG-Q128 — the refusal's name and `data.file`'s values — RECOMMENDED 2026-12-23; the names are Rick's to rule.** `WALLET_FILE_UNUSABLE`.
 
 - **The same key for the same fault (IG-5).** The daemon refuses a data directory that is a symbolic link, not a directory, or another account's as `config.data-dir.unusable`, and one other accounts can enter as `config.data-dir.exposed` (§5). This refusal is the first class. The second never refuses here: a wallet file other accounts can read is tightened. `-29016 CURVE_TREE_STORE_UNUSABLE` and the persona Tor's `unusable` cause (§23) use the word the same way: the thing is there and this program cannot use it as it is.
 - **`exposed` is not the name.** It would say other accounts can read the file, which is the case that is repaired without a word, and it is false for a link to a private file.
-- **`data.file`'s values are the files' own suffixes**, which a person sees in the folder, so no second vocabulary names them. `wallet` is the wallet file, whose default extension it is.
+- **`data.file`'s values are keywords** (§16.14): `curve-tree`, `persona-store` and `persona-scan` name the three files whose suffixes are not words. The message names each file by its suffix, which a person sees in the folder. `wallet` is the wallet file, whose default extension it is.
 
 ### 16.14 The wallet RPC's keywords are lower-case
 
@@ -963,6 +963,7 @@ Every keyword the wallet RPC sends or reads is lower-case and hyphenated, as its
 | the same | `-29119`'s `data.fault` | values: `inputs-empty`, `outputs-empty` | were `no-inputs`, `no-outputs` (IG-4) |
 | `stake_quote`, `stake`, `staking_info`, `get_wallet_info` | `posture` | value: `support-complete-tree`; `market` unchanged | was snake_case |
 | `staking_info` | `outcomes[].outcome`, `outcomes[].funds` | values: `ended-unconfirmed`, `spent-elsewhere`, `waited-out`; `none-held` | were snake_case |
+| `open_wallet`, `create_wallet`, `restore_wallet` | `-29023`'s `data.file` | values: `curve-tree`, `persona-store`, `persona-scan`; the rest unchanged | were the suffixes `curvetree`, `pstore`, `pscan`; the message still names the file as it is on disk |
 | `refresh`, `rescan_blockchain` | `-29211`'s `data.breach` | value: `record-ended`; `measured` unchanged | was snake_case |
 | `get_transfers`, `get_transfer` | `attribution.dispute_reason` | values: `wrong-label`, `wrong-amount`, `other` | were `WrongLabel`, `WrongAmount` and `Other(…)` with the owner's words, which stay in the wallet |
 

@@ -4742,7 +4742,7 @@ mod tests {
             (
                 StoreOpenFault::NotPrivate,
                 WalletRpcErrorCode::WalletFileUnusable,
-                Some(json!({ "file": "curvetree" })),
+                Some(json!({ "file": "curve-tree" })),
             ),
             (
                 StoreOpenFault::Internal,
@@ -4789,7 +4789,7 @@ mod tests {
             (
                 FamilyFile::PStore,
                 KeepError::Io(std::io::Error::other(LOCAL_PATH)),
-                "pstore",
+                "persona-store",
                 "its .pstore file",
             ),
         ] {

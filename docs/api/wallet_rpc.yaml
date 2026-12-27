@@ -1059,7 +1059,9 @@ info:
   # one of IG-4's negations as a word: -29119's data.fault rid-not-encodable
   # is rid-unencodable, exit-keys-not-held is exit-keys-unheld,
   # key-set-not-served is key-set-unserved, no-inputs is inputs-empty and
-  # no-outputs is outputs-empty. No old
+  # no-outputs is outputs-empty. -29023's data.file names a file by a
+  # word, no longer its suffix: curvetree is curve-tree, pstore is
+  # persona-store and pscan is persona-scan. No old
   # spelling is accepted or sent. A client that matches these strings
   # changes with this version; the fields and their meanings are
   # unchanged. The notes above spell each keyword as it was at their
@@ -1701,10 +1703,11 @@ components:
                                           by its account alone and did not
                                           open. data: {"file": "..."}, one
                                           of wallet (the wallet file), keys,
-                                          curvetree, pstore, pscan, pending,
-                                          outcomes, multisig: the file with
-                                          that suffix beside the wallet
-                                          file. Make it a plain file only
+                                          curve-tree, persona-store,
+                                          persona-scan, pending, outcomes,
+                                          multisig: the file beside the
+                                          wallet file with that role (the
+                                          message names it by its suffix). Make it a plain file only
                                           the wallet's account can read and
                                           write, then open again. A file
                                           that other accounts can merely
