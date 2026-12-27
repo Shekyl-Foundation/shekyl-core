@@ -526,10 +526,13 @@ every field and every name (`joined_epoch`, `holding`, `shard`,
   the decode tells a persona with no record;
 - `EmissionSourceError`.
 
-`rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs`
+Two readers fetch the reply for its persona half alone and are
+unaffected: `rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs`
 reads a persona's holdings through `fetch_vouched_claim_source`
 (`rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs:51`
-and `:437-471`) and is unaffected.
+and `:437-471`), and `rust/shekyl-engine-core/src/engine/body_reconcile.rs`
+does the same (`rust/shekyl-engine-core/src/engine/body_reconcile.rs:57`
+and `:314-317`).
 
 What goes from `emission_source.rs` is the epoch half: `EpochSnapshot`,
 `BondRow`, `decode_epoch`, `decode_bond_row`, `decode_failure`,
@@ -540,6 +543,12 @@ each epoch's view takes their place. The wallet's join filter
 (`rust/shekyl-engine-core/src/engine/emission_claim.rs:795-817`) goes
 with the universe it scanned. These are the Wallet lane's files; the
 build PR carries both halves, as #2097 does.
+
+With the reply persona-sized, every list in it has a maximum a consensus
+constant sets (CVP-D7). #2078 lets the wallet read `archival_claim_show`
+as its one read whose lists state no maximum; the build PR states the
+maximums on the reply's schema and removes that exception, so the
+wallet's check of its reads covers this one too.
 
 ## 7. Bounds
 
@@ -703,9 +712,14 @@ it joins the holdings and STS-Q3 round, and the FOLLOWUPS row names it.
    does not open it. It is recorded as a FOLLOWUPS row, which confirms
    that nothing but the equality check decides on the claim's holdings:
    the parse bounds it (`rust/shekyl-archival-retention/src/emission_wire.rs:456-465`),
-   the encoder writes it, the hybrid auth signs its bytes
-   (`rust/shekyl-archival-retention/src/emission_auth.rs:188`), and the
-   claim builders copy it from the record. No other code reads it.
+   the encoder writes it, and the hybrid auth signs its bytes
+   (`rust/shekyl-archival-retention/src/emission_auth.rs:188`). No other
+   code reads it. Four builders write it, and the removal round touches
+   all four: the wallet's claim builder and the stake engine's copy it
+   from the record, chain-ingest's assembly copies it from its terms
+   (`rust/shekyl-chain-ingest/src/emission_assembly.rs:687`), and the
+   chain forge builds it from the persona's held shards
+   (`rust/shekyl-chain-forge/executor/claim.rs:126`).
 2. **The persona half of the reply stays.** `serve_set_source.rs` reads
    it through `emission_source`'s fetch; §6 lists what stays, and the
    reply's persona fields keep their names.
