@@ -579,17 +579,15 @@ fn reserve_candidates(
     horizon: shekyl_engine_state::SpendHorizon,
     locks: &shekyl_engine_state::InFlightSpendLocks,
 ) -> Vec<ReserveCandidate> {
-    use shekyl_engine_state::SpendReadiness;
-    match horizon.readiness() {
-        SpendReadiness::TreeOnly(r) => reserve_candidates_by(transfers, r, locks),
-        SpendReadiness::TreeAndDepth(r) => reserve_candidates_by(transfers, r, locks),
-    }
+    shekyl_engine_state::with_spend_rule!(horizon, |rule| {
+        reserve_candidates_under(transfers, rule, locks)
+    })
 }
 
 /// [`reserve_candidates`]'s walk under one resolved rule.
-fn reserve_candidates_by<R: shekyl_engine_state::Readiness>(
+fn reserve_candidates_under<R: shekyl_engine_state::Rule>(
     transfers: &[shekyl_engine_state::TransferDetails],
-    readiness: R,
+    rule: R,
     locks: &shekyl_engine_state::InFlightSpendLocks,
 ) -> Vec<ReserveCandidate> {
     use shekyl_engine_state::OutputState;
@@ -597,7 +595,7 @@ fn reserve_candidates_by<R: shekyl_engine_state::Readiness>(
         .iter()
         .filter(|td| {
             matches!(
-                td.state(readiness, locks),
+                td.state(rule, locks),
                 OutputState::Spendable | OutputState::Incoming
             )
         })

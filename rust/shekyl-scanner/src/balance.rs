@@ -36,7 +36,7 @@
 use std::collections::BTreeSet;
 
 use shekyl_engine_state::{
-    InFlightSpendLocks, OutputState, Readiness, SendJournalBlock, SpendHorizon, SpendReadiness,
+    with_spend_rule, InFlightSpendLocks, OutputState, Rule, SendJournalBlock, SpendHorizon,
 };
 use shekyl_types::{BlockCount, BlockHeight};
 use shekyl_units::AtomicUnits;
@@ -127,10 +127,8 @@ impl BalanceSummary {
 
         // The rule is resolved once; each arm runs the one walk, built per
         // rule, so no row tests it (`hot_path_bench_balance_compute`).
-        let mut summary = match horizon.readiness() {
-            SpendReadiness::TreeOnly(r) => Self::walk(transfers, r, &locks, &served),
-            SpendReadiness::TreeAndDepth(r) => Self::walk(transfers, r, &locks, &served),
-        };
+        let mut summary =
+            with_spend_rule!(horizon, |rule| Self::walk(transfers, rule, &locks, &served));
         summary.add_in_flight(journal, &scanned);
         summary
     }
@@ -145,13 +143,13 @@ impl BalanceSummary {
     /// 168,532 instructions at 10,000 rows against 151,057
     /// (`hot_path_bench_balance_compute`).
     #[inline(never)]
-    fn walk<R: Readiness>(
+    fn walk<R: Rule>(
         transfers: &[TransferDetails],
-        readiness: R,
+        rule: R,
         locks: &InFlightSpendLocks,
         served: &impl Fn(SpendHorizon, &TransferDetails) -> bool,
     ) -> Self {
-        let horizon = readiness.horizon();
+        let horizon = rule.horizon();
         // The legs are summed in locals and written once, so the loop keeps
         // them in registers (`hot_path_bench_balance_compute`).
         let (mut spendable, mut syncing, mut incoming, mut unspendable) = (
@@ -161,16 +159,16 @@ impl BalanceSummary {
             AtomicUnits::ZERO,
         );
         // The soonest incoming output, as the rule keeps it
-        // ([`Readiness::sooner`]).
+        // ([`Rule::sooner`]).
         let mut soonest: Option<BlockHeight> = None;
         for td in transfers {
             let amount = td.amount();
-            match td.state(readiness, locks) {
+            match td.state(rule, locks) {
                 OutputState::Spent | OutputState::InFlight => {}
                 OutputState::Unspendable => unspendable = accumulate(unspendable, amount),
                 OutputState::Incoming => {
                     incoming = accumulate(incoming, amount);
-                    soonest = Some(readiness.sooner(soonest, td.block_height, td.eligible_height));
+                    soonest = Some(rule.sooner(soonest, td.block_height, td.eligible_height));
                 }
                 OutputState::Spendable if served(horizon, td) => {
                     spendable = accumulate(spendable, amount);
@@ -182,7 +180,7 @@ impl BalanceSummary {
             spendable,
             syncing,
             incoming,
-            incoming_wait: soonest.map(|least| readiness.incoming_wait(least)),
+            incoming_wait: soonest.map(|least| rule.incoming_wait(least)),
             outgoing: AtomicUnits::ZERO,
             unspendable,
         }

@@ -240,10 +240,7 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
     for td in ledger.transfers() {
         let locked = locks.contains(td.global_output_index);
         assert_eq!(
-            td.is_spendable(
-                crate::engine::test_support::default_rule_at_max_tip(),
-                &locks
-            ),
+            crate::engine::test_support::spendable_at_far_tip(td, &locks),
             !locked,
             "gindex {} spendability must mirror the derived lock",
             td.global_output_index

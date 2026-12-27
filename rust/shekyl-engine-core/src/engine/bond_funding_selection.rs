@@ -11,7 +11,7 @@
 //! ([`BackingSet`](crate::engine::backing_set::BackingSet)).
 
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_engine_state::{SpendHorizon, SpendReadiness};
+use shekyl_engine_state::{with_spend_rule, SpendHorizon};
 use shekyl_types::{GlobalOutputIndex, PSlot};
 
 use super::{BondAssemblyError, SpentRecordsDurablyPruned};
@@ -54,10 +54,7 @@ where
         .into_iter()
         .find(|r| r.p_slot == p_slot && r.gindex == gindex)
         .ok_or(BondAssemblyError::PlanFundingGone)?;
-    let ready = match horizon.readiness() {
-        SpendReadiness::TreeOnly(r) => record.ready(r),
-        SpendReadiness::TreeAndDepth(r) => record.ready(r),
-    };
+    let ready = with_spend_rule!(horizon, |rule| record.ready(rule));
     if !ready {
         let in_tree = horizon
             .reference()

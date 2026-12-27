@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
-use shekyl_engine_state::{PendingPostBlock, Readiness, SpendHorizon, SpendReadiness};
+use shekyl_engine_state::{with_spend_rule, PendingPostBlock, Rule, SpendHorizon};
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId};
 use shekyl_units::AtomicUnits;
@@ -210,10 +210,7 @@ impl NoExitOwed {
                 .into()),
             OwedCoins::PlanFunding(_) => {
                 let scoped = scoped_records(pruning_landed, records, slot, reserved);
-                let funding = match horizon.readiness() {
-                    SpendReadiness::TreeOnly(r) => self.owed_ready(scoped, r),
-                    SpendReadiness::TreeAndDepth(r) => self.owed_ready(scoped, r),
-                };
+                let funding = with_spend_rule!(horizon, |rule| self.owed_ready(scoped, rule));
                 // A funding coin with no record left was spent elsewhere, and
                 // the rest is still owed back (`ARCHIVAL_BOND_POST_DELAY.md`
                 // §3.6). It is not one the scan has yet to reach: one
@@ -232,14 +229,14 @@ impl NoExitOwed {
 
     /// The records of `scoped` this drain owes back that are ready under
     /// one resolved rule ([`PFundingOutputRecord::ready`]).
-    fn owed_ready<R: Readiness>(
+    fn owed_ready<R: Rule>(
         &self,
         scoped: Vec<PFundingOutputRecord>,
-        readiness: R,
+        rule: R,
     ) -> Vec<PFundingOutputRecord> {
         scoped
             .into_iter()
-            .filter(|r| self.covers(r) && r.ready(readiness))
+            .filter(|r| self.covers(r) && r.ready(rule))
             .collect()
     }
 

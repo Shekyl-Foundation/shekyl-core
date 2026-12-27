@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use shekyl_curve_primitives::Commitment;
 use shekyl_engine_state::{
     AbandonEdge, InFlightSpendLocks, OutputState, SendDestination, SendInputRef, SendJournalBlock,
-    SendRecipient, SpendHorizon, SpendReadiness, UnspendableReason,
+    SendRecipient, SpendHorizon, UnspendableReason,
 };
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, OutputIndexInTx, TxHash};
 use shekyl_units::AtomicUnits;
@@ -53,10 +53,7 @@ fn state_at(
     horizon: SpendHorizon,
     locks: &InFlightSpendLocks,
 ) -> OutputState {
-    match horizon.readiness() {
-        SpendReadiness::TreeOnly(rule) => row.state(rule, locks),
-        SpendReadiness::TreeAndDepth(rule) => row.state(rule, locks),
-    }
+    shekyl_engine_state::with_spend_rule!(horizon, |rule| row.state(rule, locks))
 }
 
 fn at_tip() -> SpendHorizon {

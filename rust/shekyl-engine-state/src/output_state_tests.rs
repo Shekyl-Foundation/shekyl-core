@@ -10,7 +10,7 @@ use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
 use shekyl_curve_primitives::Commitment;
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, OutputIndexInTx, TxHash};
 
-use super::{OutputState, Readiness, SpendHorizon, SpendReadiness};
+use super::{OutputState, Rule, SpendHorizon, SpendRule};
 use crate::send_journal_block::{InFlightSpendLocks, SendInputRef, SendJournalBlock};
 use crate::transfer::{TransferDetails, UnspendableReason};
 
@@ -66,18 +66,12 @@ fn none() -> InFlightSpendLocks {
 
 /// `td`'s state at `h`, the rule resolved for one row.
 fn state_at(td: &TransferDetails, h: SpendHorizon, locks: &InFlightSpendLocks) -> OutputState {
-    match h.readiness() {
-        SpendReadiness::TreeOnly(r) => td.state(r, locks),
-        SpendReadiness::TreeAndDepth(r) => td.state(r, locks),
-    }
+    crate::with_spend_rule!(h, |rule| td.state(rule, locks))
 }
 
 /// Whether `h`'s rule spends a row of block `b`, eligible at `e`.
 fn ready(h: SpendHorizon, b: BlockHeight, e: BlockHeight) -> bool {
-    match h.readiness() {
-        SpendReadiness::TreeOnly(r) => r.ready(b, e),
-        SpendReadiness::TreeAndDepth(r) => r.ready(b, e),
-    }
+    crate::with_spend_rule!(h, |rule| rule.ready(b, e))
 }
 
 /// `ready_at` is the first tip at which a row is ready, for rows whose
@@ -209,12 +203,9 @@ fn each_state_outranks_the_ones_below_it() {
 
     let mature = row(6, 100);
     assert_eq!(state_at(&mature, at, &none()), OutputState::Spendable);
-    let SpendReadiness::TreeOnly(rule) = at.readiness() else {
-        panic!("the default depth is within the tree's wait");
-    };
-    assert!(mature.is_spendable(rule, &none()));
+    assert!(crate::with_spend_rule!(at, |rule| mature.is_spendable(rule, &none())));
     assert_eq!(state_at(&mature, at, &locked(6)), OutputState::InFlight);
-    assert!(!mature.is_spendable(rule, &locked(6)));
+    assert!(!crate::with_spend_rule!(at, |rule| mature.is_spendable(rule, &locked(6))));
     assert_eq!(state_at(&mature, at, &locked(7)), OutputState::Spendable);
 }
 
@@ -231,7 +222,7 @@ fn plain_ready(h: SpendHorizon, b: BlockHeight, e: BlockHeight) -> bool {
 /// tip's anchor and lagging it, depths at the tree's wait and one either
 /// side, and eligible heights the spendable age and 60 blocks past their
 /// block. At the tip's anchor, the soonest wait a walk keeps
-/// ([`Readiness::sooner`], [`Readiness::incoming_wait`]) is the least
+/// ([`Rule::sooner`], [`Rule::incoming_wait`]) is the least
 /// [`SpendHorizon::wait`] of its incoming rows. Bites if the tree's rule
 /// drops the depth where it binds, or a horizon resolves a binding depth
 /// to the tree's rule.
@@ -255,9 +246,9 @@ fn each_resolved_rule_is_the_plain_rule() {
                 }
             }
             for (i, h) in horizons.into_iter().enumerate() {
-                match h.readiness() {
-                    SpendReadiness::TreeOnly(_) => resolved[0] += 1,
-                    SpendReadiness::TreeAndDepth(_) => resolved[1] += 1,
+                match h.rule() {
+                    SpendRule::TreeOnly(_) => resolved[0] += 1,
+                    SpendRule::TreeAndDepth(_) => resolved[1] += 1,
                 }
                 let mut rows = Vec::new();
                 for block in 0..140u64 {
@@ -280,10 +271,7 @@ fn each_resolved_rule_is_the_plain_rule() {
                 // balance's horizon), over every incoming row.
                 if i == 0 && !rows.is_empty() {
                     let least = rows.iter().map(|&(b, e)| h.wait(b, e)).min();
-                    let kept = match h.readiness() {
-                        SpendReadiness::TreeOnly(r) => soonest_wait(r, &rows),
-                        SpendReadiness::TreeAndDepth(r) => soonest_wait(r, &rows),
-                    };
+                    let kept = crate::with_spend_rule!(h, |rule| soonest_wait(rule, &rows));
                     assert_eq!(kept, least, "tip {tip}, depth {depth:?}");
                 }
             }
@@ -296,7 +284,7 @@ fn each_resolved_rule_is_the_plain_rule() {
 }
 
 /// The wait a balance walk keeps for `rows`, all incoming.
-fn soonest_wait<R: Readiness>(rule: R, rows: &[(BlockHeight, BlockHeight)]) -> Option<BlockCount> {
+fn soonest_wait<R: Rule>(rule: R, rows: &[(BlockHeight, BlockHeight)]) -> Option<BlockCount> {
     rows.iter()
         .fold(None, |least, &(b, e)| Some(rule.sooner(least, b, e)))
         .map(|least| rule.incoming_wait(least))

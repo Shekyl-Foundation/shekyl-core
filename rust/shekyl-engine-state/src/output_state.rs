@@ -41,9 +41,10 @@ use crate::transfer::{ReceivedOutput, TransferDetails, SPENDABLE_AGE};
 
 /// The rule a wallet at one synced tip spends against: the tip, the
 /// reference block it anchors to, and the session's reorg depth. Built once
-/// per read; a walk over rows resolves it once ([`Self::readiness`]) and
-/// hands the resolved rule to [`TransferDetails::state`] for every row, so
-/// a balance and a build at the same tip classify by the same rule.
+/// per read. A walk resolves it once ([`Self::rule`], through
+/// [`with_spend_rule`](crate::with_spend_rule)) and hands that rule to
+/// [`TransferDetails::state`] for every row, so a balance and a build at
+/// the same tip classify by the same rule.
 ///
 /// An output is ready when its leaf is in the reference block's tree and
 /// its block is the session's reorg depth deep. The tree alone makes an
@@ -60,27 +61,13 @@ pub struct SpendHorizon {
     tip: BlockHeight,
     reference: Option<BlockHeight>,
     reorg_depth: BlockCount,
-    /// Which [`Readiness`] this horizon resolves to, decided at
-    /// construction: whether the depth can refuse an output the
-    /// reference tree would already spend.
-    rule: Rule,
-}
-
-/// The two rules a horizon resolves to. Private: a walk reads the rule
-/// once, through [`SpendHorizon::readiness`], never per row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Rule {
-    /// The tree's own wait covers the depth: [`TreeOnly`].
-    TreeOnly,
-    /// A raised depth can outlast the tree's wait: [`TreeAndDepth`].
-    TreeAndDepth,
 }
 
 /// Whether `depth` can hold an output back past the reference that sits
 /// `behind` the tip. The tree admits a leaf only once its block is the
 /// spendable age deep, one block has drained it, and the reference is
 /// `behind` the tip. A depth no larger than that sum is already waited.
-fn tree_covers(depth: BlockCount, behind: BlockCount) -> bool {
+const fn tree_covers(depth: BlockCount, behind: BlockCount) -> bool {
     let covers = SPENDABLE_AGE
         .to_raw()
         .saturating_add(BlockCount::ONE.to_raw())
@@ -116,31 +103,32 @@ impl SpendHorizon {
     /// yet, the first one the chain anchors is [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) behind
     /// the first tip that has one, and that is the gap the tree's wait uses.
     fn new(tip: BlockHeight, reference: Option<BlockHeight>, reorg_depth: BlockCount) -> Self {
-        let behind = match reference {
-            Some(reference) => tip.saturating_sub(reference),
-            None => shekyl_curve_tree::REF_ANCHOR_AGE,
-        };
-        let rule = if tree_covers(reorg_depth, behind) {
-            Rule::TreeOnly
-        } else {
-            Rule::TreeAndDepth
-        };
         Self {
             tip,
             reference,
             reorg_depth,
-            rule,
         }
     }
 
-    /// The rule a walk classifies its rows by, resolved: the walk matches
-    /// this once and runs one body generic over [`Readiness`], which the
-    /// compiler builds once per rule, so no row pays for the choice.
+    /// Which [`SpendRule`] this horizon is. The tree's wait is how far the
+    /// reference sits behind the tip (the first reference the chain anchors,
+    /// when it has none yet). A depth no larger than that wait cannot refuse
+    /// an output the tree would already spend, so the horizon is
+    /// [`SpendRule::TreeOnly`]; a raised depth is [`SpendRule::TreeAndDepth`].
+    ///
+    /// A walk calls this once, through [`with_spend_rule`](crate::with_spend_rule).
+    /// The choice is a pure function of the three fields, so it is not
+    /// stored beside them.
     #[must_use]
-    pub const fn readiness(self) -> SpendReadiness {
-        match self.rule {
-            Rule::TreeOnly => SpendReadiness::TreeOnly(TreeOnly(self)),
-            Rule::TreeAndDepth => SpendReadiness::TreeAndDepth(TreeAndDepth(self)),
+    pub const fn rule(self) -> SpendRule {
+        let behind = match self.reference {
+            Some(reference) => self.tip.saturating_sub(reference),
+            None => shekyl_curve_tree::REF_ANCHOR_AGE,
+        };
+        if tree_covers(self.reorg_depth, behind) {
+            SpendRule::TreeOnly(TreeOnly(self))
+        } else {
+            SpendRule::TreeAndDepth(TreeAndDepth(self))
         }
     }
 
@@ -167,7 +155,7 @@ impl SpendHorizon {
 
     /// Blocks the tip must advance until an output received in block
     /// `block_height`, eligible at `eligible_height`, is
-    /// [`Readiness::ready`]: the later of its leaf entering the reference
+    /// [`Rule::ready`]: the later of its leaf entering the reference
     /// block's tree and its block reaching the reorg depth. Never less for
     /// a later block or eligible height.
     #[inline]
@@ -185,7 +173,7 @@ impl SpendHorizon {
     }
 
     /// The first tip at which an output received in block `block_height`,
-    /// eligible at `eligible_height`, is [`Readiness::ready`]: the later of
+    /// eligible at `eligible_height`, is [`Rule::ready`]: the later of
     /// the first tip whose reference tree holds its leaf
     /// ([`shekyl_curve_tree::first_tip_holding`]) and its block plus the
     /// reorg depth.
@@ -205,25 +193,29 @@ impl SpendHorizon {
     }
 }
 
-/// A [`SpendHorizon`] resolved to its rule ([`SpendHorizon::readiness`]).
-/// A walk matches it once and calls one body generic over [`Readiness`]
-/// with either arm; it has no row methods of its own, so no walk can
-/// carry the choice into its loop.
+/// A [`SpendHorizon`] resolved to its rule ([`SpendHorizon::rule`]).
+///
+/// A walk does not match this. [`with_spend_rule`](crate::with_spend_rule)
+/// is the one match: it runs the walk's body under whichever arm this is,
+/// and the compiler builds that body once per arm. The enum has no row
+/// methods, so a walk cannot carry the choice back into its loop. A new
+/// rule is a variant here, an impl of [`Rule`], and an arm of
+/// [`with_spend_rule`](crate::with_spend_rule).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpendReadiness {
+pub enum SpendRule {
     /// The tree's wait covers the reorg depth.
     TreeOnly(TreeOnly),
     /// A raised reorg depth can outlast the tree's wait.
     TreeAndDepth(TreeAndDepth),
 }
 
-/// The spend rule of one horizon, per row: is an output ready, and when is
-/// the soonest incoming one. Implemented by the two rules a
-/// [`SpendHorizon`] resolves to and by nothing else (sealed), so a walk
-/// generic over it has the rule fixed for its whole loop. Per row on every
-/// balance read, so each method is `#[inline]`, like
+/// What one resolved [`SpendRule`] does to a row: is an output ready, and
+/// when is the soonest incoming one. Implemented by [`TreeOnly`] and
+/// [`TreeAndDepth`] and by nothing else (sealed), so a walk generic over
+/// it has the rule fixed for its whole loop. Per row on every balance
+/// read, so each method is `#[inline]`, like
 /// [`InFlightSpendLocks::contains`].
-pub trait Readiness: Copy + sealed::Sealed {
+pub trait Rule: Copy + sealed::Sealed {
     /// The horizon this rule was resolved from.
     fn horizon(self) -> SpendHorizon;
 
@@ -263,7 +255,7 @@ mod sealed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeOnly(SpendHorizon);
 
-impl Readiness for TreeOnly {
+impl Rule for TreeOnly {
     #[inline]
     fn horizon(self) -> SpendHorizon {
         self.0
@@ -299,7 +291,7 @@ impl Readiness for TreeOnly {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeAndDepth(SpendHorizon);
 
-impl Readiness for TreeAndDepth {
+impl Rule for TreeAndDepth {
     #[inline]
     fn horizon(self) -> SpendHorizon {
         self.0
@@ -391,18 +383,18 @@ impl TransferDetails {
         )
     }
 
-    /// This output's state under `readiness`, a resolved
-    /// [`SpendHorizon`], given the journal's in-flight locks:
-    /// [`Self::standing`] plus [`Readiness::ready`] (see the module docs
-    /// and [`OutputState`] for the precedence).
+    /// This output's state under `rule`, a resolved [`SpendHorizon`], given
+    /// the journal's in-flight locks: [`Self::standing`] plus
+    /// [`Rule::ready`] (see the module docs and [`OutputState`] for the
+    /// precedence).
     #[inline]
     #[must_use]
-    pub fn state<R: Readiness>(&self, readiness: R, locks: &InFlightSpendLocks) -> OutputState {
+    pub fn state<R: Rule>(&self, rule: R, locks: &InFlightSpendLocks) -> OutputState {
         match self.standing(locks) {
             OutputStanding::Spent => OutputState::Spent,
             OutputStanding::Unspendable => OutputState::Unspendable,
             OutputStanding::InFlight => OutputState::InFlight,
-            OutputStanding::OnChain if readiness.ready(self.block_height, self.eligible_height) => {
+            OutputStanding::OnChain if rule.ready(self.block_height, self.eligible_height) => {
                 OutputState::Spendable
             }
             OutputStanding::OnChain => OutputState::Incoming,
@@ -445,6 +437,22 @@ fn standing_of(
     } else {
         OutputStanding::OnChain
     }
+}
+
+/// Run `$body` once, under the [`SpendRule`] `$horizon` resolves to.
+///
+/// `$rule` is that arm ([`TreeOnly`] or [`TreeAndDepth`]). The body is
+/// built once per arm, so a walk written here pays the choice once. Walks
+/// enter here rather than matching [`SpendRule`], which would name the
+/// choice a second time.
+#[macro_export]
+macro_rules! with_spend_rule {
+    ($horizon:expr, |$rule:ident| $body:expr) => {
+        match $crate::SpendHorizon::rule($horizon) {
+            $crate::SpendRule::TreeOnly($rule) => $body,
+            $crate::SpendRule::TreeAndDepth($rule) => $body,
+        }
+    };
 }
 
 #[cfg(test)]

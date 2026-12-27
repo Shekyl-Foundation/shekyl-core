@@ -188,26 +188,26 @@ source-of-truth for the synthetic transfer shape.
   classifier (`TransferDetails::state`, A17): `spent` | `unspendable` |
   `in flight` | `incoming` | `spendable`.
 - The spend rule is resolved once per walk, not per row
-  (`SpendHorizon::readiness`): the bench's default reorg depth is within
-  the tree's wait, so it runs the tree-only walk (`TreeOnly`); a session
-  that raised its depth past that runs the tree-and-depth walk
-  (`TreeAndDepth`). Each is one body generic over `Readiness`, compiled
-  per rule and not inlined into `compute`, so its loop keeps the legs in
-  registers.
+  (`SpendHorizon::rule`, through `with_spend_rule`): the bench's default
+  reorg depth is within the tree's wait, so it runs the tree-only walk
+  (`TreeOnly`); a session that raised its depth past that runs the
+  tree-and-depth walk (`TreeAndDepth`). Each is one body generic over
+  `Rule`, compiled per rule and not inlined into `compute`, so its loop
+  keeps the legs in registers.
 - Predicate evaluation per transfer, in that precedence:
   - `td.spent`, `td.unspendable` and the in-flight lock lookup
     short-circuit.
-  - the readiness rule (`Readiness::ready`): the leaf in the horizon's
+  - the spend rule (`Rule::ready`): the leaf in the horizon's
     one reference block's tree, `td.eligible_height < reference`
     (`in_tree_at_reference`); under the tree-and-depth rule also the
     block the session's reorg depth deep
     (`td.block_height + reorg_depth <= tip`; Rick, 2026-12-26).
 - Accumulate per-class running totals in locals, and keep the soonest
-  incoming output (`Readiness::sooner`): the least eligible height under
+  incoming output (`Rule::sooner`): the least eligible height under
   the tree-only rule, the least first ready tip
   (`SpendHorizon::ready_at`) under the tree-and-depth rule.
 - After the walk: the wait to that soonest output, once
-  (`Readiness::incoming_wait`), and the in-flight sends' outgoing and
+  (`Rule::incoming_wait`), and the in-flight sends' outgoing and
   change. With a send in flight, one more pass first finds
   the in-flight inputs a scan has spent; the empty journal skips it.
 - Return the summary.

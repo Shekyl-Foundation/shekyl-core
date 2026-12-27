@@ -6005,14 +6005,10 @@ async fn mine_until_funding_at_reference(
                 .funding_outputs()
                 .iter()
                 .filter(|r| r.p_slot == p_slot);
-            match shekyl_engine_state::SpendHorizon::anchored(top, reference, depth).readiness() {
-                shekyl_engine_state::SpendReadiness::TreeOnly(rule) => {
-                    funding.any(|r| r.ready(rule))
-                }
-                shekyl_engine_state::SpendReadiness::TreeAndDepth(rule) => {
-                    funding.any(|r| r.ready(rule))
-                }
-            }
+            shekyl_engine_state::with_spend_rule!(
+                shekyl_engine_state::SpendHorizon::anchored(top, reference, depth),
+                |rule| funding.any(|r| r.ready(rule))
+            )
         });
         if at_reference {
             return;

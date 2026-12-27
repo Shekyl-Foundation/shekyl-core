@@ -1905,10 +1905,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
             .expect("submit-accept arms the journal-derived F14 lock");
         assert_eq!(lock.tx_hash, tx_hash);
         assert!(
-            !td.is_spendable(
-                crate::engine::test_support::default_rule_at_max_tip(),
-                &spend_locks
-            ),
+            !crate::engine::test_support::spendable_at_far_tip(td, &spend_locks),
             "journal-locked output must be excluded from selection"
         );
     }
@@ -2272,10 +2269,7 @@ async fn submit_already_in_chain_above_synced_clamps_the_lock_baseline() {
                 "the derived lock carries exactly the journal baseline"
             );
             assert!(
-                !td.is_spendable(
-                    crate::engine::test_support::default_rule_at_max_tip(),
-                    &spend_locks
-                ),
+                !crate::engine::test_support::spendable_at_far_tip(td, &spend_locks),
                 "journal-locked output must be excluded from selection"
             );
         }
@@ -2452,10 +2446,7 @@ async fn submit_already_in_pool_surfaces_verdict_without_changing_disposition() 
                 .expect("the filtered row is locked");
             assert_eq!(lock.tx_hash, expected_hash);
             assert!(
-                !td.is_spendable(
-                    crate::engine::test_support::default_rule_at_max_tip(),
-                    &spend_locks
-                ),
+                !crate::engine::test_support::spendable_at_far_tip(td, &spend_locks),
                 "journal-locked output must be excluded from selection"
             );
         }

@@ -45,7 +45,7 @@ use shekyl_archival_bond_builder::{NotAPair, PersonaPair};
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_tree::WidePath;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_engine_state::{Readiness, SpendHorizon, SpendReadiness};
+use shekyl_engine_state::{with_spend_rule, SpendHorizon};
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PSlot};
 
 use crate::engine::bond_assembly::{FundingInputContext, SpentRecordsDurablyPruned};
@@ -164,10 +164,7 @@ impl BackingSet {
         let pair = PersonaPair::designate(self.records, |r| r.gindex)
             .map_err(|NotAPair { coins }| PersonaPairError::NotAPair { coins })?;
         let coins = [&pair.backing, &pair.other];
-        let ready = match horizon.readiness() {
-            SpendReadiness::TreeOnly(r) => all_ready(&coins, r),
-            SpendReadiness::TreeAndDepth(r) => all_ready(&coins, r),
-        };
+        let ready = with_spend_rule!(horizon, |rule| coins.iter().all(|coin| coin.ready(rule)));
         if !ready {
             let wait = coins
                 .iter()
@@ -405,12 +402,6 @@ pub(crate) enum ClaimFundingError {
     /// mis-indexed.
     #[error("membership paths diverged from the claimed coins: expected {expected}, got {got}")]
     PathCount { expected: usize, got: usize },
-}
-
-/// Whether every one of `coins` is ready under one resolved rule
-/// ([`PFundingOutputRecord::ready`]).
-fn all_ready<R: Readiness>(coins: &[&PFundingOutputRecord], readiness: R) -> bool {
-    coins.iter().all(|coin| coin.ready(readiness))
 }
 
 #[cfg(test)]
