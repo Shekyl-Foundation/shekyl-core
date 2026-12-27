@@ -34,7 +34,7 @@ pub const STAKE_CANCEL: &str = "stake_cancel";
 /// D-3, D-4). Spelled here rather than read from the engine's type, so
 /// neither can redefine the other unseen.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum StakePosture {
     /// Ordinary market staking: the default, and the bounded obligation.
     #[default]

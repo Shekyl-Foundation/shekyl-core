@@ -115,7 +115,9 @@ async fn serve<W: AsyncWrite + Unpin>(
         matches!(resolved, Resolved::Held(_)),
         "a valid request for a held shard"
     );
-    let outcome = write_response(sink, resolved, signer, &writer).await;
+    let outcome = write_response(sink, resolved, signer, &writer)
+        .await
+        .map(|_| ());
     (source, counters, outcome)
 }
 

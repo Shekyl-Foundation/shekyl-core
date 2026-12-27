@@ -183,7 +183,7 @@ pub enum TxBuilderError {
 ///
 /// Four variants are the user's to act on; every other is an internal
 /// invariant the build path should have made unreachable, named by
-/// [`InternalSignFault::keyword`] so a report says which one failed.
+/// [`InternalSignFault`]'s variant so a report says which one failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SignFault {
     /// More inputs than one transaction of this shape may spend: at most
@@ -216,7 +216,7 @@ pub enum SignFault {
         input: usize,
     },
     /// An internal invariant failed; [`InternalSignFault`] names which.
-    #[error("internal signing fault: {}", .0.keyword())]
+    #[error("internal signing fault: {0:?}")]
     Internal(InternalSignFault),
 }
 
@@ -244,60 +244,6 @@ pub enum InternalSignFault {
     WireError,
     BalanceSelfCheck,
     MembershipSelfCheck,
-}
-
-impl InternalSignFault {
-    /// Every internal fault, in declaration order.
-    pub const ALL: [Self; 20] = [
-        Self::NoInputs,
-        Self::NoOutputs,
-        Self::TooFewOutputs,
-        Self::ZeroInputAmount,
-        Self::ZeroOutputAmount,
-        Self::InputAmountOverflow,
-        Self::OutputAmountOverflow,
-        Self::InsufficientFunds,
-        Self::PqcLeafDerivation,
-        Self::ZeroTreeDepth,
-        Self::TreeTooShallow,
-        Self::TreeDepthTooLarge,
-        Self::BranchLayerMismatch,
-        Self::InvalidCombinedSsLength,
-        Self::BulletproofError,
-        Self::FcmpProveError,
-        Self::PqcSignError,
-        Self::WireError,
-        Self::BalanceSelfCheck,
-        Self::MembershipSelfCheck,
-    ];
-
-    /// The variant's name as one keyword, the closed set a report and the
-    /// wire carry (`data.fault` on the wallet RPC's `-29119`).
-    #[must_use]
-    pub const fn keyword(self) -> &'static str {
-        match self {
-            Self::NoInputs => "no-inputs",
-            Self::NoOutputs => "no-outputs",
-            Self::TooFewOutputs => "too-few-outputs",
-            Self::ZeroInputAmount => "zero-input-amount",
-            Self::ZeroOutputAmount => "zero-output-amount",
-            Self::InputAmountOverflow => "input-amount-overflow",
-            Self::OutputAmountOverflow => "output-amount-overflow",
-            Self::InsufficientFunds => "insufficient-funds",
-            Self::PqcLeafDerivation => "pqc-leaf-derivation",
-            Self::ZeroTreeDepth => "zero-tree-depth",
-            Self::TreeTooShallow => "tree-too-shallow",
-            Self::TreeDepthTooLarge => "tree-depth-too-large",
-            Self::BranchLayerMismatch => "branch-layer-mismatch",
-            Self::InvalidCombinedSsLength => "invalid-combined-ss-length",
-            Self::BulletproofError => "bulletproof",
-            Self::FcmpProveError => "fcmp-prove",
-            Self::PqcSignError => "pqc-sign",
-            Self::WireError => "wire",
-            Self::BalanceSelfCheck => "balance-self-check",
-            Self::MembershipSelfCheck => "membership-self-check",
-        }
-    }
 }
 
 impl TxBuilderError {

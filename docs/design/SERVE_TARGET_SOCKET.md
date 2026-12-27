@@ -10,7 +10,11 @@ is not held: until requester progress, a round of its own, is built, a
 slow requester can be cut there (Rick, 2026-12-24).
 The Unix-side build is authorized (Rick, 2026-12-24): the new socket
 crate, then the rest of the pre-flight, as `SH-4` to `SH-13` propose
-it. It does not wait for Windows. Nothing is built yet.
+it. It does not wait for Windows. Nothing is built yet. Rick ruled on
+2026-12-27 how the pre-flight's diagnostic fetch over the Unix socket
+runs and what the cutover's acceptance is, the macOS release line, and
+the send buffer's wording (§10). The diagnostic ran on 2026-12-27
+(§10 item 2, `BA-T63`).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -44,7 +48,8 @@ reopens its receive window, and macOS reopened it after 110,000 to
 the sender went 104.6 seconds without room
 ([`serve_target_room_20261224.md`](../benchmarks/serve_target_room_20261224.md)).
 A Mac serving host therefore serves nobody slower than about 9,300 bytes
-a second.
+a second, against that peer, which read the socket directly; it was not
+measured through Tor (§10, the release line).
 
 **Windows measured worse, after the frame was ruled.** The same probe on
 Windows 11 went 213.8 seconds without room, and once found none after
@@ -97,8 +102,8 @@ its proposals:
     its child under the service account, and this round cites that line
     (§3, "its own Tor").
 13. Until the build lands, the Mac test stays red. The 9,300 bytes a
-    second floor is recorded as a known alpha.14 limit only if the fix
-    misses the cut.
+    second floor, a lab peer's figure (§0.1), is recorded as a known
+    alpha.14 limit only if the fix misses the cut.
 
 ### 0.3 What the round proposes
 
@@ -677,7 +682,13 @@ Linux was measured at 131,072, 26.2 s, before this ruling; the build's
 test is what holds it at the new size. Through Tor the peer is the
 holder's own Tor, and it does not read like that peer (BA-T61's
 diagnostic fetch, `REQUESTER_PROGRESS.md` §8 item 1). The cutover's
-pre-flight repeats that fetch over the Unix socket (§10 item 2).
+pre-flight repeated that fetch over the Unix socket (§10 item 2,
+`BA-T63`). On Linux the holder heard of room only once its Tor had read
+nearly a whole 65,536-byte piece: a stream skb holds at most half the
+send buffer less 64 bytes, room is reported only when a quarter of the
+buffer or less is still charged, and an skb's charge is freed only when
+it is read whole (net/unix/af_unix.c). Through Tor that took up to
+28.9 s at 7,000 bytes a second of link, and reached 30 s at 5,000.
 
 **The comment's limits are restated.** "What it does not bound" in
 `SEND_BUFFER_BYTES`'s comment (the peer's receive buffer) no longer
@@ -874,20 +885,45 @@ All ruled by Rick on 2026-12-23, on the pull request.
      runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
      all three hold only the bytes §4.1 allows and the longest path is
      69 bytes. The constant assertion lands with the constants;
-   - BA-T61's diagnostic fetch repeated over the Unix socket (Rick,
-     2026-12-26): one fetch on a Linux holder through the pinned Tor,
-     the requester's link at 5,000 bytes a second, the holder's socket
-     to its Tor sampled twice a second, to show that the wait for the
-     probe of a closed window is gone.
+   - BA-T61's diagnostic repeated over the Unix socket (Rick,
+     2026-12-26; how, ruled 2026-12-27), run first, before the cutover's
+     first production commit, on a test-only Unix listener in the
+     serve-pace probe. The endpoint cannot bind that socket until the
+     cutover, so the probe accepts it and runs the endpoint's connection
+     handler (`read_head`, `write_response`, `close_gracefully`, generic
+     over the stream), with the send buffer of §5.2 set on each accepted
+     socket, and records every write that handler attempts. The run of
+     2026-12-27 below was produced by an earlier writer in that probe, a
+     copy of the rule, before the handler itself was the writer. A Linux
+     holder serves through the pinned Tor to requesters whose links are
+     shaped to 5,000 and to 7,000 bytes a second; the same handler on a
+     TCP loopback port runs
+     beside it as the control. It records the holder's longest wait for
+     room and whether any wait approaches 30 s. Registered as `BA-T63`
+     (`BENCHMARK_ALIGNMENT.md`). Run 2026-12-27: over the Unix socket
+     waits approach 30 s at both rates. At 7,000 bytes a second every
+     fetch was whole and the longest wait was 28.9 s; at 5,000 waits
+     reached 30 s and six fetches were stall cuts. The TCP control cut
+     5 of 12 at 7,000. Each wait is the holder's Tor reading a whole
+     65,536-byte piece, as Linux's Unix stream socket reports room
+     (§5.2)
+     ([`serve_pace_unix_socket_20261227.md`](../benchmarks/serve_pace_unix_socket_20261227.md)).
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
-   and `send_add`; `read_head` over `AsyncRead`; the host's three start
+   and `send_add`; `read_head` and `close_gracefully` are already generic
+   over the stream (the probe's handler); the host's three start
    variants (§4.6); every caller of the endpoint's address (below); the
    tests of §5.4; invariant 4's comments reworded for the new target.
-   `close_gracefully` over the connection's type, so that the Unix
-   connection drains as the TCP one does (§5.3). `OnionPort::loopback` and
-   `TargetNotLoopback` stay for a TCP onion.
+   The Unix connection drains through the same `close_gracefully` (§5.3).
+   `OnionPort::loopback` and
+   `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES`'s
+   comment and its assertion's message say "the slowest pace this buffer
+   is sized for", and the comment adds that the working floor through Tor
+   was measured between 7,000 and 10,000 bytes a second of link (BA-T62);
+   §1's "the slowest pace served" changes to match (Rick, 2026-12-27). Its
+   acceptance is `BA-T63`'s 7,000 bytes-a-second arm, run again on the
+   cutover's build (Rick, 2026-12-27).
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`
@@ -899,4 +935,8 @@ or the stressnet harness reads it.
 
 **If the build misses alpha.14**, the release notes carry the limit: a
 serving host on macOS does not serve a requester slower than about 9,300
-bytes a second (§0.2 item 13).
+bytes a second. That figure was measured against a lab peer reading the
+socket directly, not through Tor, and no serving pace was measured
+through Tor on macOS (§0.2 item 13; Rick, 2026-12-27). The Mac runs
+through the pinned Tor were the Unix-socket fetch of §2 and the close
+of §5.3.

@@ -66,6 +66,54 @@ const LAUNCH_OWNED_FILES: [&str; 4] = [
     "--GeoIPv6File",
 ];
 
+/// Name every file tor would otherwise discover, each as `blank`.
+///
+/// The managed launch and a probe that speaks its own control socket share
+/// this list. Leaving one out lets tor read a compiled-in default.
+pub fn append_launch_owned_files(cmd: &mut Command, blank: &Path) {
+    for option in LAUNCH_OWNED_FILES {
+        cmd.arg(option).arg(blank);
+    }
+}
+
+/// `--SafeLogging 1`, pinned rather than left to tor's default.
+pub fn append_safe_logging(cmd: &mut Command) {
+    cmd.arg("--SafeLogging").arg(SAFE_LOGGING_SCRUB_ADDRESSES);
+}
+
+/// `--CompiledProofOfWorkHash` on macOS, and nothing elsewhere (`TSR-F18`).
+pub fn append_platform_proof_of_work(cmd: &mut Command) {
+    #[cfg(target_os = "macos")]
+    cmd.arg("--CompiledProofOfWorkHash")
+        .arg(INTERPRETED_PROOF_OF_WORK_HASH);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cmd;
+}
+
+/// Clear the inherited environment and apply the managed launch's closed set.
+///
+/// `blank` is the empty OpenSSL configuration. `library_dir` is the pinned
+/// bundle's directory on Linux, and `None` for a system tor. On Windows the
+/// closed set also names `SystemRoot` from the system call.
+pub fn apply_closed_launch_environment(
+    cmd: &mut Command,
+    blank: &Path,
+    library_dir: Option<&Path>,
+) -> Result<(), ControlError> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = library_dir;
+    let environment = LaunchEnvironment {
+        openssl_conf: blank.to_path_buf(),
+        #[cfg(target_os = "linux")]
+        loader_path: library_dir.map(Path::to_path_buf),
+        #[cfg(windows)]
+        system_root: system_windows_directory().map_err(ControlError::SystemDirectory)?,
+    };
+    cmd.env_clear();
+    environment.apply(cmd);
+    Ok(())
+}
+
 /// The number tor is told its end of the control connection has: a file
 /// descriptor on Unix, a socket on Windows.
 pub(crate) type TorEndNumber = shekyl_spawn::pair::RawEnd;
@@ -237,10 +285,9 @@ pub(crate) fn managed_tor_command(
         .arg(format!(
             "notice file {}",
             managed.data_dir.join(LOG_FILE_NAME).display()
-        ))
-        .arg("--SafeLogging")
-        .arg(SAFE_LOGGING_SCRUB_ADDRESSES)
-        .kill_on_drop(true)
+        ));
+    append_safe_logging(&mut cmd);
+    cmd.kill_on_drop(true)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // Below the caller's dial deadline, so Tor's own reply ends a dial it
@@ -250,9 +297,7 @@ pub(crate) fn managed_tor_command(
     }
     // Interpreted hash on macOS: the hardened runtime kills HashX's compiled
     // page (`TSR-F18`).
-    #[cfg(target_os = "macos")]
-    cmd.arg("--CompiledProofOfWorkHash")
-        .arg(INTERPRETED_PROOF_OF_WORK_HASH);
+    append_platform_proof_of_work(&mut cmd);
     // Every file tor would otherwise find by itself is named, and named as
     // ours: one zero-length file in the data directory. With no `--torrc-file`
     // tor loads its default torrc, and with no `--defaults-torrc` its default
@@ -264,9 +309,7 @@ pub(crate) fn managed_tor_command(
     // GeoIP file maps no address to a country; a future knob that selects
     // nodes by country needs a real file.
     let blank = blank_config_path(&managed.data_dir);
-    for option in LAUNCH_OWNED_FILES {
-        cmd.arg(option).arg(&blank);
-    }
+    append_launch_owned_files(&mut cmd, &blank);
     // ---------------------------------------------------------------------------------
     // NON-ANONYMOUS SERVING IS HELD SHUT HERE, and this is one half of a two-half rule.
     //

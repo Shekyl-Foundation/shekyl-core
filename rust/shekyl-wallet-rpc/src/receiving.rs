@@ -233,13 +233,13 @@ fn parse_filter(
 ) -> Result<shekyl_engine_core::PaymentRequestFilter, WalletRpcError> {
     use shekyl_engine_core::PaymentRequestFilter;
     match s {
-        None | Some("ALL") => Ok(PaymentRequestFilter::All),
-        Some("PENDING") => Ok(PaymentRequestFilter::Pending),
-        Some("MATCHED") => Ok(PaymentRequestFilter::Matched),
+        None | Some("all") => Ok(PaymentRequestFilter::All),
+        Some("pending") => Ok(PaymentRequestFilter::Pending),
+        Some("matched") => Ok(PaymentRequestFilter::Matched),
         // Stable message; never reflect the client-supplied string (same
         // no-echo discipline as `AtomicUnitsString`'s parse).
         Some(_) => Err(WalletRpcError::InvalidParams(
-            "unknown payment-request filter (expected ALL, PENDING, or MATCHED)".into(),
+            "unknown payment-request filter (expected all, pending, or matched)".into(),
         )),
     }
 }

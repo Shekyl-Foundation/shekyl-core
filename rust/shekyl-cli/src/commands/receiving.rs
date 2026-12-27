@@ -180,8 +180,8 @@ mod tests {
     /// outside that set cannot be represented.
     #[test]
     fn filters_map_onto_the_wire_enum() {
-        assert_eq!(RequestFilter::Pending.wire(), "PENDING");
-        assert_eq!(RequestFilter::Matched.wire(), "MATCHED");
-        assert_eq!(RequestFilter::All.wire(), "ALL");
+        assert_eq!(RequestFilter::Pending.wire(), "pending");
+        assert_eq!(RequestFilter::Matched.wire(), "matched");
+        assert_eq!(RequestFilter::All.wire(), "all");
     }
 }

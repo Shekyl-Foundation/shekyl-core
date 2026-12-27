@@ -27,9 +27,10 @@ use crate::params::{parse_optional_object, parse_required_object};
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     AcknowledgeStakingOutcomeParams, AcknowledgeStakingOutcomeResult, CollectUnstakedResult,
-    StakingRecordKind, SweepPassView, UnstakeResult, UnstakeStopped,
+    SweepPassView, UnstakeResult, UnstakeStopped,
 };
 use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_wallet_contract::StakingRecordKind;
 
 /// `acknowledge_staking_outcome` — clear every ending of `kind`, across the
 /// wallet's staking identities, written at or below `through_height`, so

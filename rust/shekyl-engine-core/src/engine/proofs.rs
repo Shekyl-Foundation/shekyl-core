@@ -252,14 +252,6 @@ pub enum TxProofDirection {
 }
 
 impl TxProofDirection {
-    /// The contract's enum string (`OUTBOUND` / `INBOUND`).
-    pub fn as_contract_str(self) -> &'static str {
-        match self {
-            Self::Outbound => "OUTBOUND",
-            Self::Inbound => "INBOUND",
-        }
-    }
-
     fn byte(self) -> u8 {
         match self {
             Self::Outbound => DIRECTION_OUTBOUND,
