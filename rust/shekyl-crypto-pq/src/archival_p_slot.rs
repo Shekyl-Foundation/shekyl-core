@@ -14,6 +14,7 @@
 //! same `LABEL ‖ 0x00 ‖ p_slot` info as the persona, through labels of
 //! [`super::ARCHIVAL_P_LABELS`].
 
+use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{
@@ -24,7 +25,7 @@ use super::{
     ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, SEED_LABEL_BYTES, SLH_LABEL_BYTES,
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
-use crate::claim_key::{claim_public_keys_from_expands, ClaimPublicKeys};
+use crate::claim_key::{claim_public_keys_from_expands, ClaimAnchor, ClaimPublicKeys};
 
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
@@ -43,13 +44,23 @@ use crate::CryptoError;
 /// Every secret wipes on drop through its own type, as in
 /// [`super::ArchivalPKeys`]. The type is not `Clone` and has no `Debug`.
 pub struct ExitKeys {
+    /// The network these keys were derived under.
+    net: Network,
     /// The slot these keys belong to.
     p_slot: u32,
     keys: PaymentKeys,
 }
 
 impl ExitKeys {
-    /// The slot these keys belong to.
+    /// The network these keys were derived under. A persona bundle built
+    /// from them takes this network, so the two cannot be of two networks.
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
+    /// The slot these keys belong to. A persona bundle built from them
+    /// takes this slot, so the two cannot be of two slots.
     #[must_use]
     pub fn p_slot(&self) -> u32 {
         self.p_slot
@@ -99,7 +110,10 @@ impl ExitKeys {
 
     /// The public half: what the staking service is handed, and what an
     /// output to these keys is built to. The only producer of
-    /// [`ExitDestination`], so its three keys are one slot's by construction.
+    /// [`ExitDestination`] outside its stored form, so its three keys are
+    /// one slot's by construction. The other is the custody block, which
+    /// stores this value as the wallet's derivation made it and is read
+    /// back under its seal (`super::PersonaCustodyKeys::exit_destination`).
     #[must_use]
     pub fn destination(&self) -> ExitDestination {
         ExitDestination {
@@ -114,7 +128,9 @@ impl ExitKeys {
 /// and its ML-KEM-768 encapsulation key. A holder can pay the exit keys and
 /// can spend nothing from them.
 ///
-/// Fields are private and the sole producer is [`ExitKeys::destination`].
+/// Fields are private. It is made by [`ExitKeys::destination`], and read
+/// back from the custody block that stored one so made: the wire form
+/// below is crate-private and the block is its only reader and writer.
 /// `Debug` names the kind and prints no key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExitDestination {
@@ -141,7 +157,47 @@ impl ExitDestination {
     pub fn ml_kem_ek(&self) -> &[u8; ML_KEM_768_EK_LEN] {
         &self.ml_kem_ek
     }
+
+    /// Wire width, in the order [`Self::write_to`] lays the keys out: the
+    /// spend key, the X25519 key, then the encapsulation key.
+    pub(super) const WIRE_BYTES: usize =
+        std::mem::size_of::<SpendPublicKey>() + X25519_PUBLIC_BYTES + ML_KEM_768_EK_LEN;
+
+    /// Append the wire bytes. Every field is named, so a new one does not
+    /// compile here until it is written.
+    pub(super) fn write_to(&self, out: &mut Vec<u8>) {
+        let start = out.len();
+        let Self {
+            spend_pk,
+            x25519_pk,
+            ml_kem_ek,
+        } = self;
+        out.extend_from_slice(spend_pk.as_canonical_bytes());
+        out.extend_from_slice(x25519_pk);
+        out.extend_from_slice(ml_kem_ek.as_slice());
+        debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
+    }
+
+    /// Read the wire bytes from the front of `cursor`. `None` when they run
+    /// out. Every value of these widths is accepted here: a key that does
+    /// not parse is refused where an output is built to it
+    /// ([`crate::exit_outputs::release_outputs_ahead`]).
+    pub(super) fn read_from(cursor: &mut &[u8]) -> Option<Self> {
+        let (spend, rest) =
+            cursor.split_first_chunk::<{ std::mem::size_of::<SpendPublicKey>() }>()?;
+        let (x25519_pk, rest) = rest.split_first_chunk::<X25519_PUBLIC_BYTES>()?;
+        let (ml_kem_ek, rest) = rest.split_first_chunk::<ML_KEM_768_EK_LEN>()?;
+        *cursor = rest;
+        Some(Self {
+            spend_pk: SpendPublicKey::from_canonical_bytes(*spend),
+            x25519_pk: *x25519_pk,
+            ml_kem_ek: Box::new(*ml_kem_ek),
+        })
+    }
 }
+
+/// Width of the X25519 public key in [`ExitDestination`].
+const X25519_PUBLIC_BYTES: usize = 32;
 
 impl std::fmt::Debug for ExitDestination {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -165,7 +221,7 @@ pub fn derive_exit_keys(
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_VIEW_INFO, p_slot),
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
     )?;
-    Ok(ExitKeys { p_slot, keys })
+    Ok(ExitKeys { net, p_slot, keys })
 }
 
 /// The public half of a slot's **control key** (`STAKING_SERVICE.md`
@@ -303,9 +359,8 @@ pub fn derive_release_tx_key_seed(
 /// device), so the wallet computes a slot's anchors once and keeps them
 /// (§12.8), never on a per-request path.
 ///
-/// **Staged** (rule 23): the consumers are the wallet's open-time
-/// derivation and its cache of each slot's anchors (`OKC-Q1` slice 6b),
-/// and the record that binds the anchor (slice 2).
+/// The wallet reaches it through [`derive_slot_claim_anchors`], at open,
+/// and caches the anchor (`OKC-Q1` slice 6b).
 #[must_use]
 pub fn derive_persona_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -330,7 +385,8 @@ pub fn derive_persona_claim_public_keys(
 /// claim keys, and one shared pair would link the persona to its exit
 /// outputs at a claim.
 ///
-/// Same cost as [`derive_persona_claim_public_keys`]; same staging.
+/// Same cost as [`derive_persona_claim_public_keys`], and reached the same
+/// way, through [`derive_slot_claim_anchors`].
 #[must_use]
 pub fn derive_exit_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -344,6 +400,58 @@ pub fn derive_exit_claim_public_keys(
         ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
         ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO,
     )
+}
+
+/// A persona slot's two anchors (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4): the
+/// persona destination's and the exit keys'. Two named fields, not a pair,
+/// so the one cannot be read where the other goes: an output whose record
+/// binds the wrong one can never be claimed.
+///
+/// The wallet derives them at open for every slot it holds a bundle for,
+/// and keeps them, since each is a function of the seed (§12.8; the staking
+/// block's `slot_claim_anchors`). Public: the claim keys' secret halves are
+/// wiped inside the derivation.
+///
+/// **Staged** (rule 23): the readers are the `-v2` record that binds the
+/// anchor of what an output pays (`OKC-Q1` slice 2), and the staking
+/// service's handoff, which carries both (its slice 7).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, postcard_schema::Schema)]
+pub struct SlotClaimAnchors {
+    persona: ClaimAnchor,
+    exit: ClaimAnchor,
+}
+
+impl SlotClaimAnchors {
+    /// The persona destination's anchor: an output paid to the persona, an
+    /// emission claim's or a bond post's, and a release's until a release
+    /// pays the exit keys (§12.4).
+    #[must_use]
+    pub fn persona(&self) -> ClaimAnchor {
+        self.persona
+    }
+
+    /// The exit keys' anchor: an output paid to [`ExitDestination`].
+    #[must_use]
+    pub fn exit(&self) -> ClaimAnchor {
+        self.exit
+    }
+}
+
+/// Slot `p_slot`'s two anchors, from [`derive_persona_claim_public_keys`]
+/// and [`derive_exit_claim_public_keys`]. Two SLH-DSA-SHA2-192s key
+/// generations, about 830 ms on the floor device (rule 176): the wallet
+/// runs it once per slot and caches the result, at open, never on a
+/// request's path.
+#[must_use]
+pub fn derive_slot_claim_anchors(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> SlotClaimAnchors {
+    SlotClaimAnchors {
+        persona: derive_persona_claim_public_keys(master_seed, net, p_slot).anchor(),
+        exit: derive_exit_claim_public_keys(master_seed, net, p_slot).anchor(),
+    }
 }
 
 /// A slot's claim keys under one label pair, through the claim keys' one

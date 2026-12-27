@@ -98,7 +98,11 @@ fn another_slot_or_network_changes_every_key() {
 
 #[test]
 fn exit_and_control_keys_are_not_the_personas() {
-    let persona = derive_archival_p_keys(&MASTER, NET, SLOT).expect("a persona derives");
+    let persona = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, NET, SLOT).expect("exit keys derive"),
+    )
+    .expect("a persona derives");
     let exit = exit(NET, SLOT);
     assert_ne!(exit.spend_pk(), &persona.custody.spend_pk);
     assert_ne!(exit.view_pk(), &persona.custody.view_pk);
@@ -188,7 +192,11 @@ fn a_built_release_carries_the_ahead_parts_for_any_amount() {
 #[test]
 fn the_exit_keys_scan_the_built_release() {
     let keys = exit(NET, SLOT);
-    let persona = derive_archival_p_keys(&MASTER, NET, SLOT).expect("a persona derives");
+    let persona = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, NET, SLOT).expect("exit keys derive"),
+    )
+    .expect("a persona derives");
     let amounts = [700, 900];
     // The key places the outputs, so an index says nothing of which amount
     // it holds: the two recovered amounts are the two paid.

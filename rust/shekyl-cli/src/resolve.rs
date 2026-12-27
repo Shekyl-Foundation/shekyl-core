@@ -29,9 +29,9 @@ pub enum RequestFilter {
 impl RequestFilter {
     pub(crate) fn wire(self) -> &'static str {
         match self {
-            Self::Pending => "PENDING",
-            Self::Matched => "MATCHED",
-            Self::All => "ALL",
+            Self::Pending => "pending",
+            Self::Matched => "matched",
+            Self::All => "all",
         }
     }
 }

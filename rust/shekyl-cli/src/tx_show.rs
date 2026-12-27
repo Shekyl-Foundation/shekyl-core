@@ -143,7 +143,7 @@ fn format_record(row: &Value) -> String {
             unspendable_reason_text(reason)
         ));
     }
-    if text("direction") == "OUTGOING" {
+    if text("direction") == "outgoing" {
         if let Some(outcome) = outgoing_outcome_text(&text("state")) {
             lines.push(format!("  Outcome:    {outcome}"));
         }
@@ -288,8 +288,8 @@ mod tests {
             {
                 "id": format!("{id}:0"),
                 "tx_hash": id,
-                "direction": "INCOMING",
-                "state": "MINED",
+                "direction": "incoming",
+                "state": "mined",
                 "amount": "1",
                 "fee": "0",
                 "block_height": 4,
@@ -298,8 +298,8 @@ mod tests {
             {
                 "id": format!("{id}:1"),
                 "tx_hash": id.to_uppercase(),
-                "direction": "INCOMING",
-                "state": "MINED",
+                "direction": "incoming",
+                "state": "mined",
                 "amount": "2",
                 "fee": "0",
                 "block_height": 4
@@ -307,8 +307,8 @@ mod tests {
             {
                 "id": &other,
                 "tx_hash": other,
-                "direction": "OUTGOING",
-                "state": "PENDING",
+                "direction": "outgoing",
+                "state": "pending",
                 "amount": "9",
                 "fee": "1"
             }
@@ -330,13 +330,13 @@ mod tests {
         let rows = serde_json::json!([{
             "id": &id,
             "tx_hash": &id,
-            "direction": "OUTGOING",
-            "state": "DROPPED",
+            "direction": "outgoing",
+            "state": "dropped",
             "amount": "9",
             "fee": "1"
         }]);
         let text = format_records(rows.as_array().expect("rows"), &id);
-        let outcome = outgoing_outcome_text("DROPPED").expect("DROPPED says");
+        let outcome = outgoing_outcome_text("dropped").expect("DROPPED says");
         assert!(text.contains(&format!("  Outcome:    {outcome}")), "{text}");
     }
 
@@ -350,8 +350,8 @@ mod tests {
         let row = serde_json::json!({
             "id": format!("{hash}:0"),
             "tx_hash": hash,
-            "direction": "INCOMING",
-            "state": "MINED",
+            "direction": "incoming",
+            "state": "mined",
             "amount": "1",
             "fee": "0",
             "block_height": 4

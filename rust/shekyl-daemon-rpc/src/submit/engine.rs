@@ -44,7 +44,7 @@ use crate::consensus::{FCMP_REFERENCE_BLOCK_MAX_AGE, FCMP_REFERENCE_BLOCK_MIN_AG
 use crate::submit::facts::{KeyImageConflict, OriginPublication, SubmitFacts};
 use crate::submit::phase_a::{parse_submission, ParsedSubmission, SubmitTxKind};
 use crate::submit::possession::verify_debit_slot_possession;
-use crate::submit::reply::{OriginHold, PendingTxids, SubmitReply};
+use crate::submit::reply::{OriginHold, PendingTxids, PoolAnswer, SubmitReply};
 
 /// Where a submit spent its time: each phase's end, measured from the
 /// request's arrival at the engine. The one `info` line per answer carries
@@ -134,6 +134,11 @@ pub enum EngineFault {
     /// for it: the daemon is shutting down.
     #[error("submit: the pool has stopped")]
     PoolStopped,
+    /// The relay's task has stopped, so what it holds of a transaction in
+    /// the pool and not shown cannot be read: the daemon is shutting down.
+    /// Not an untracked transaction: nothing was read.
+    #[error("submit: the relay has stopped")]
+    RelayStopped,
     /// The pool could not judge the offer (the chain was unreadable, or its
     /// client key was removed while it waited). It released nothing.
     #[error("submit: the pool could not judge the transaction")]
@@ -390,7 +395,6 @@ impl SubmitEngine {
                 probes: parsed.probes(),
                 parsed,
                 caller,
-                origins: self.origins.clone(),
                 baseline: None,
                 nudge: self.nudge.clone(),
                 pending: Arc::clone(&self.pending),
@@ -399,7 +403,11 @@ impl SubmitEngine {
                 done,
             }),
         );
-        Stage::AtPool { wait, told }
+        Stage::AtPool {
+            wait,
+            told,
+            origins: self.origins.clone(),
+        }
     }
 }
 
@@ -419,9 +427,11 @@ enum Stage {
     Closed,
     /// The pool has the offer.
     AtPool {
-        wait: oneshot::Receiver<Result<Verdict, NoVerdict>>,
+        wait: oneshot::Receiver<PoolAnswer>,
         /// Fires when the pool could not judge it at once.
         told: oneshot::Receiver<()>,
+        /// Where the relay is asked what it holds of the transaction.
+        origins: Option<OriginHold>,
     },
 }
 
@@ -456,13 +466,20 @@ impl Offered {
         let answer = match stage {
             Stage::Judged(verdict) => Ok(verdict),
             Stage::Closed => Err(EngineFault::PoolFault.into()),
-            Stage::AtPool { mut wait, mut told } => {
-                // The verdict first: one given as the pool also said the
+            Stage::AtPool {
+                mut wait,
+                mut told,
+                origins,
+            } => {
+                // The answer first: one given as the pool also said the
                 // offer waits is the answer. A `told` whose sender went
                 // without a word (the reply was answered) does not count.
                 let answer = tokio::select! {
                     biased;
-                    verdict = &mut wait => verdict.unwrap_or(Err(EngineFault::PoolStopped.into())),
+                    answered = &mut wait => match answered {
+                        Ok(answered) => answered.verdict(origins.as_ref()).await,
+                        Err(_) => Err(EngineFault::PoolStopped.into()),
+                    },
                     Ok(()) = &mut told => Ok(Verdict::Queued),
                 };
                 clock.answered = Some(clock.elapsed());
@@ -499,6 +516,11 @@ impl Offered {
 
 fn rejected(cause: Rejection) -> Verdict {
     Verdict::Rejected { cause }
+}
+
+/// Whether the pool admitted these bytes: the relay is nudged only then.
+pub(crate) const fn admitted(answer: &Answer) -> bool {
+    matches!(answer, Answer::Settled(Admission::Admitted { .. }))
 }
 
 /// The wire verdict for the pool's `answer`, named from the facts at the

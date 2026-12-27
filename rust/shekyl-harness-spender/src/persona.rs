@@ -39,14 +39,9 @@ use shekyl_archival_retention::{
     ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{
-    derive_archival_p_keys, derive_exit_keys, derive_release_tx_key_seed, ArchivalPKeys,
-    ExitDestination, ReleaseTxKeySeed,
-};
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX;
-use shekyl_crypto_pq::TxKey;
-use shekyl_harness_wallet::Recipient;
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::archival::{BondRecord, Holdings, ReceiptSignPk};
@@ -65,12 +60,10 @@ const MASTER: [u8; MASTER_SEED_BYTES] = [0x51; MASTER_SEED_BYTES];
 
 /// An archival persona: the keys a wallet derives for slot `p_slot`.
 pub struct Persona {
+    /// The persona's keys. The custody half carries the release key and
+    /// the exit destination its release pays (`REGISTERED_EXIT_OUTPUTS.md`
+    /// REO-D4), so this type holds neither.
     keys: ArchivalPKeys,
-    /// The slot's exit keys' public half: where its release pays.
-    exit: ExitDestination,
-    /// The slot's release transaction key seed: what its release is built
-    /// under (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
-    release_seed: ReleaseTxKeySeed,
     /// Where this persona's signatures draw ML-DSA's randomness: the OS, or
     /// a signing seed (`Self::with_signing_seed`, `seeded-rng`).
     draw: MlDsaDraw,
@@ -105,15 +98,13 @@ impl Persona {
     /// If the derivation fails, which a 64-byte master never makes it do.
     #[must_use]
     pub fn from_master(master: &[u8; MASTER_SEED_BYTES], network: Network, p_slot: u32) -> Self {
-        let keys = derive_archival_p_keys(master, network, p_slot)
-            .expect("a master seed derives a persona");
-        let exit = derive_exit_keys(master, network, p_slot)
-            .expect("a master seed derives the slot's exit keys")
-            .destination();
+        let keys = derive_archival_p_keys(
+            master,
+            &derive_exit_keys(master, network, p_slot).expect("exit keys derive"),
+        )
+        .expect("a master seed derives a persona");
         Self {
             keys,
-            exit,
-            release_seed: derive_release_tx_key_seed(master, network, p_slot),
             draw: MlDsaDraw::default(),
         }
     }
@@ -199,11 +190,16 @@ impl Persona {
     /// is `network`: the exit keys paid under the release key, built ahead
     /// as a wallet builds them (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). What
     /// [`Self::join`] registers and [`Self::release`] pays.
+    ///
+    /// The custody half's own [`exit_outputs_hash`](shekyl_crypto_pq::archival_p::PersonaCustodyKeys::exit_outputs_hash)
+    /// hashes under the network its keys were derived for. A harness chain
+    /// is judged under its own id (a forged genesis's, or the harness id),
+    /// so this hashes the same two outputs under `network`.
     #[must_use]
     pub fn exit_outputs(&self, network: &NetworkId) -> ExitOutputsHash {
-        let outputs =
-            release_outputs_ahead(&TxKey::from_release_seed(&self.release_seed), &self.exit)
-                .expect("the slot's release outputs build ahead");
+        let custody = &self.keys.custody;
+        let outputs = release_outputs_ahead(&custody.release_tx_key(), custody.exit_destination())
+            .expect("the slot's release outputs build ahead");
         exit_outputs_hash(network, &outputs)
     }
 
@@ -254,7 +250,7 @@ impl Persona {
             &self.keys.custody.bond_spend_sk,
         )
         .drawing(&self.draw)
-        .paying_exit(&self.release_seed, Recipient::exit(&self.exit))
+        .paying_exit(&self.keys.custody)
     }
 
     /// The Reinstate vin for `record` — the shape

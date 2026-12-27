@@ -1,0 +1,11 @@
+label before-unix-5000
+utc_ms 1798388233630
+conns 26
+served 24
+stall_cuts 0
+whole_response_cuts 0
+peer_gone 1
+no_head 1
+refused 0
+longest_wait_ms 28859
+end

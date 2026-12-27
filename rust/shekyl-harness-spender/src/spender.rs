@@ -1546,7 +1546,7 @@ impl SpendShape<'_> {
             })
             .collect();
         let tx_key = match release {
-            Some(release) => TxKey::from_release_seed(release.seed),
+            Some(release) => release.custody.release_tx_key(),
             #[cfg(feature = "seeded-rng")]
             None => spend_tx_key(seeds.as_ref(), connecting, &key_images[0]),
             #[cfg(not(feature = "seeded-rng"))]

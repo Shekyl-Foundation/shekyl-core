@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_p2p::{
-    Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, ComplementAnswer,
-    CoreSyncData, DialEnd, Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan,
+    Admit, BanSpan, BanTarget, Charged, ClaimCarrier, ClearnetPlan, ComplementAnswer, CoreSyncData,
+    DialEnd, Established, Intake, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan,
     NodeSync, OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
-    SessionFacts, SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner,
-    SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
+    SessionDoor, SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
 };
 use shekyl_p2p_session::harness::{handshake_request, Reassembly};
 use shekyl_p2p_session::Command;
@@ -71,21 +71,21 @@ static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
 struct EmptyPool;
 
 impl PoolDoor for EmptyPool {
-    fn session(&self, _: SocketId) -> Arc<dyn SessionPool> {
-        Arc::new(EmptyPool)
+    fn session(&self, _: SocketId) -> (SessionDoor, Intake) {
+        (SessionDoor::new(()), Arc::new(EmptyPool))
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
         answer(Box::new(Vec::new));
     }
-    fn shown_ids(&self) -> Vec<TxId> {
-        Vec::new()
+    fn shown_then(&self, answer: ShownAnswer) {
+        answer(Box::new(Vec::new));
     }
 }
 
-impl SessionPool for EmptyPool {
-    fn offer(&self, _: &[u8], _: Arrival, answered: Answered) {
-        answered(Admit::RefusedForm);
+impl SessionIntake for EmptyPool {
+    fn take(&self, _: &[u8]) -> Result<Box<dyn Charged>, Admit> {
+        Err(Admit::RefusedForm)
     }
 }
 

@@ -40,7 +40,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_crypto_pq::account::{normalize_seed, MASTER_SEED_BYTES, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
 use shekyl_crypto_pq::kem::HybridKemPublicKey;
 use shekyl_scanner::bench_fixtures::{
     bound, build_typical_case_scannable_block, fixture_prunable, fresh_tx_key,
@@ -94,8 +94,10 @@ fn master_seed() -> zeroize::Zeroizing<[u8; MASTER_SEED_BYTES]> {
 }
 
 fn persona() -> Result<ArchivalPKeys, String> {
-    derive_archival_p_keys(&master_seed(), Network::Regtest, SLOT)
-        .map_err(|e| format!("derive persona: {e}"))
+    let master = master_seed();
+    let exit = derive_exit_keys(&master, Network::Regtest, SLOT)
+        .map_err(|e| format!("derive exit keys: {e}"))?;
+    derive_archival_p_keys(&master, &exit).map_err(|e| format!("derive persona: {e}"))
 }
 
 /// A funding block carrying one output addressed to the harness persona.
@@ -403,7 +405,10 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     // The WALLET's persona (same seed, the wallet's own network) — the
     // derive-equivalence discipline: one primitive, the wallet's
     // parameters.
-    let keys = derive_archival_p_keys(&master_seed(), network, SLOT)
+    let master = master_seed();
+    let exit = derive_exit_keys(&master, network, SLOT)
+        .map_err(|e| format!("derive wallet exit keys: {e}"))?;
+    let keys = derive_archival_p_keys(&master, &exit)
         .map_err(|e| format!("derive wallet persona: {e}"))?;
     let scanner = crate::engine::pscan::persona_scanner::guaranteed_scanner_for_persona(&keys)
         .map_err(|e| format!("scanner: {e}"))?;

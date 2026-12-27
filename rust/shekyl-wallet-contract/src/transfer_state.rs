@@ -12,7 +12,7 @@ use shekyl_types::BlockHeight;
 
 /// Transfer confirmation state (OpenAPI `Transfer.state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[serde(rename_all = "kebab-case")]
 pub enum TransferState {
     /// Network-exposed spend awaiting confirmation (or still unsettled).
     Pending,
@@ -65,20 +65,20 @@ pub enum TransferState {
 }
 
 impl TransferState {
-    /// OpenAPI / JSON-RPC wire string (`SCREAMING_SNAKE_CASE`). Single
+    /// OpenAPI / JSON-RPC wire string (lower case, IG-Q86). Single
     /// owner of that vocabulary so error data and `get_transfers` never
     /// diverge.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Pending => "PENDING",
-            Self::Confirmed => "CONFIRMED",
-            Self::Spent => "SPENT",
-            Self::Unspendable => "UNSPENDABLE",
-            Self::Failed => "FAILED",
-            Self::Dropped => "DROPPED",
-            Self::Abandoned => "ABANDONED",
-            Self::Unwatched => "UNWATCHED",
+            Self::Pending => "pending",
+            Self::Confirmed => "confirmed",
+            Self::Spent => "spent",
+            Self::Unspendable => "unspendable",
+            Self::Failed => "failed",
+            Self::Dropped => "dropped",
+            Self::Abandoned => "abandoned",
+            Self::Unwatched => "unwatched",
         }
     }
 }
@@ -94,20 +94,20 @@ impl std::fmt::Display for TransferState {
 /// Every arm is a distinct user-facing situation; none collapses into
 /// another, because each collapse is a different lie (rule 82):
 ///
-/// - `Dispatched` → `PENDING` (in flight; the wallet is still waiting).
-/// - `Confirmed` → `CONFIRMED` (refresh observed the spend on chain).
-/// - `TerminalRejected` → `FAILED` (daemon refused; never mined — never
-///   collapse into `CONFIRMED`).
-/// - `PresumedDead` → `DROPPED` (evidence that the send cannot confirm
-///   released the input locks — never collapse into `PENDING`, which
+/// - `Dispatched` → `pending` (in flight; the wallet is still waiting).
+/// - `Confirmed` → `confirmed` (refresh observed the spend on chain).
+/// - `TerminalRejected` → `failed` (daemon refused; never mined — never
+///   collapse into `confirmed`).
+/// - `PresumedDead` → `dropped` (evidence that the send cannot confirm
+///   released the input locks — never collapse into `pending`, which
 ///   would say the wallet is still waiting while the same wallet reports
 ///   those funds spendable again).
-/// - `Abandoned` → `ABANDONED` (user-authored give-up, P3-4 — never
-///   collapse into `DROPPED`, whose release claim is evidence-backed;
+/// - `Abandoned` → `abandoned` (user-authored give-up, P3-4 — never
+///   collapse into `dropped`, whose release claim is evidence-backed;
 ///   an abandoned send's input locks may still be held).
-/// - `OutOfView { .. }` → `UNWATCHED`, whichever state the send returns
+/// - `OutOfView { .. }` → `unwatched`, whichever state the send returns
 ///   to (the wallet cannot see the send's coins — never collapse into
-///   `DROPPED`, which says the send did not reach the chain; this one
+///   `dropped`, which says the send did not reach the chain; this one
 ///   may have, and an abandoned origin is the same situation until the
 ///   coins return).
 ///

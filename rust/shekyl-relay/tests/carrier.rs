@@ -86,7 +86,7 @@ fn assert_they_wait_for_a_lane(rig: &Rig, wires: &mut [&mut Wire], stems: usize)
         "a stem that waits is not shown: the pool is told nothing yet"
     );
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         stems,
         "every stem that waits is under one embargo"
     );
@@ -290,11 +290,7 @@ fn a_stem_whose_session_closes_waits_and_moves_to_the_other_stem_at_its_timer() 
         rig.pool.shown().is_empty(),
         "a stem that waits is not shown"
     );
-    assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
-        1,
-        "it is under its embargo"
-    );
+    assert_eq!(rig.snapshot().stem_in_flight, 1, "it is under its embargo");
 
     rig.advance(one_embargo());
     let moved = rig.drive(STEP, 150, || {
@@ -389,7 +385,7 @@ fn with_no_stem_left(own: bool) -> Told {
     });
     thread::sleep(SETTLE);
     let shown_while_it_waits = !rig.pool.shown().is_empty();
-    let embargoes_while_it_waits = rig.relay.snapshot().stem_in_flight;
+    let embargoes_while_it_waits = rig.snapshot().stem_in_flight;
 
     // Its first timer: no stem is left to move to.
     rig.advance(one_embargo());
@@ -471,7 +467,7 @@ fn a_transaction_that_already_waits_is_not_queued_twice() {
          which stems one transaction twice",
         carrying(&carried, &blob(5))
     );
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 1);
+    assert_eq!(rig.snapshot().stem_in_flight, 1);
 }
 
 /// **A transaction the pool drops while it waits is never sent, and the
@@ -510,7 +506,7 @@ fn a_transaction_the_pool_drops_while_it_waits_is_never_sent() {
     carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
     assert_eq!(carrying(&carried, &blob(7)), 0, "the dropped one was sent");
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         1,
         "one embargo: the sent stem's. None is left for the dropped one"
     );
@@ -562,7 +558,7 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
     rig.drive(STEP, 2, || false);
     thread::sleep(SETTLE);
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         0,
         "an observation was armed for a transaction the pool no longer \
          holds: it expires as a silence and charges a successor that did \
@@ -609,7 +605,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     successor.stall(true);
     sender.inject_blocking(new_transactions(vec![blob(2)], false));
     support::wait_until("the stem was cut into the queue", || {
-        rig.relay.snapshot().stem_in_flight == 2
+        rig.snapshot().stem_in_flight == 2
     });
     let held = u8::try_from(PLACES_A_NOTICE).expect("small") + 1;
     for tag in 3..=1 + held {
@@ -620,7 +616,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     });
     thread::sleep(SETTLE);
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         2 + PLACES_A_NOTICE,
         "the two in the session's places are out, not yet sent, each \
          watched from its hand-over"
@@ -634,7 +630,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     thread::sleep(SETTLE);
     assert!(rig.pool.shown().is_empty(), "refused is not fluffed");
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         3 + PLACES_A_NOTICE,
         "it waits under its embargo"
     );
@@ -720,9 +716,7 @@ fn a_stem_on_a_session_closed_as_stalled_returns_to_waiting() {
     let stalled = blob(2);
     let tx = id_of(&stalled);
     sender.inject_blocking(new_transactions(vec![stalled.clone()], false));
-    support::wait_until("the stem was taken", || {
-        rig.relay.snapshot().stem_in_flight == 2
-    });
+    support::wait_until("the stem was taken", || rig.snapshot().stem_in_flight == 2);
     // Second by second to the close, so no embargo is stepped over.
     let closed = rig.drive(Duration::from_secs(1), 120, || {
         rig.layer.board().get(successor.id).is_none()

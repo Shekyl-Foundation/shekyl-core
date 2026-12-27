@@ -12,7 +12,7 @@
 //! holdings — lives with the ingest's archival driver; what the spender
 //! needs is only the input, the term, and the signer, which is this type.
 
-use shekyl_crypto_pq::archival_p::ReleaseTxKeySeed;
+use shekyl_crypto_pq::archival_p::PersonaCustodyKeys;
 use shekyl_crypto_pq::signature::{HybridSecretKey, SCHEME_DOMAIN_PQC_AUTH_TX};
 use shekyl_harness_wallet::Recipient;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
@@ -51,9 +51,9 @@ pub struct PostedBond<'a> {
 /// What a release's two outputs are built under and paid to
 /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
 pub(crate) struct ReleaseOutputs<'a> {
-    /// The slot's release transaction key seed.
-    pub(crate) seed: &'a ReleaseTxKeySeed,
-    /// The slot's exit keys.
+    /// The slot's custody half: the release key and the exit destination.
+    pub(crate) custody: &'a PersonaCustodyKeys,
+    /// The custody half's exit destination, as a recipient.
     pub(crate) exit: Recipient,
 }
 
@@ -83,8 +83,9 @@ impl<'a> PostedBond<'a> {
 
     /// This post is a release whose outputs are built under `seed`'s key and
     /// paid to `exit`, the slot's exit keys.
-    pub(crate) fn paying_exit(mut self, seed: &'a ReleaseTxKeySeed, exit: Recipient) -> Self {
-        self.release_outputs = Some(ReleaseOutputs { seed, exit });
+    pub(crate) fn paying_exit(mut self, custody: &'a PersonaCustodyKeys) -> Self {
+        let exit = Recipient::exit(custody.exit_destination());
+        self.release_outputs = Some(ReleaseOutputs { custody, exit });
         self
     }
 
