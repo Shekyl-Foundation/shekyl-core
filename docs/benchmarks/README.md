@@ -241,13 +241,72 @@ sorted largest delta first. Next steps:
    regression can usually be localized to one operation by
    elimination.
 3. If the regression is intentional (deliberate algorithm change,
-   security-motivated slowdown), state it in the PR description
-   and land a follow-up commit to the bench itself (fixture change
-   or manifest §6.x "known gap" entry) **in the same PR**. Ad-hoc
-   override of the gate is not supported by design.
+   security-motivated slowdown), declare it in the commit that causes
+   it: a `Bench-Move` trailer, or a `Bench-Retire` trailer for a row
+   deleted on purpose (below). The gate checks the declaration; any
+   other override is not supported by design.
 4. For a `crypto_bench_*` speed-up that is real and intentional,
    the merge commit body must spell out why — see "Baseline-update
    policy" below.
+
+### Declared changes (`Bench-Move`, `Bench-Retire`)
+
+A change that moves a gated row on purpose says so in the commit that
+causes it, as a trailer in the message's last paragraph:
+
+```text
+Bench-Move: <full_id> <from> -> <to> (<reason: the ruling or pull request>)
+Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
+```
+
+`full_id` is the row as the comment names it
+(`crate/bench_target/group/function/run_id`). A count is the
+`instructions` figure, with or without thousands commas.
+
+- **Nothing stays in the tree.** The declaration lives in git history
+  with the change, and
+  [`declared_changes.py`](../../scripts/bench/declared_changes.py)
+  reads it from the commits between the two captures being compared:
+  the baseline's `captured_on.git_rev` and the new capture's. On a pull
+  request that is the baseline's commit to the merge commit the capture
+  ran on. On the push to `dev` it is the replaced baseline's commit to
+  the pushed one, which can span several merges when a superseded run
+  was cancelled. A commit the baseline already holds is outside the
+  range: once the baseline holds the new value the declaration is
+  consumed, and a later pull request cannot reuse it.
+- **A declared move is a prediction, and it is checked.** The row reads
+  `declared` only if, without the declaration, it would warn or fail
+  (a declaration of a row that did not move fails); its count moved in
+  the declared direction; and it landed within its class's warn
+  tolerance of `<to>`, on either side (±5 % crypto and hot path, ±10 %
+  engine trait). A move that does not happen, overshoots or
+  undershoots fails, and the comment says why. An undeclared move still
+  fails.
+- **A declaration names one row exactly.** A declaration naming no row,
+  a move of a row that is gone (that is a retirement) or new, and a
+  retirement of a row still in the capture fail. A retired row leaves
+  the missing list for the comment's "Retired rows" table.
+- **A declaration does not lift a frozen ceiling.** A row with a frozen
+  baseline in [`PERFORMANCE_BASELINE.md`](../PERFORMANCE_BASELINE.md)
+  (its `## Bench:` section's `instructions` row) keeps the §3.3.1
+  threshold-of-concern fail line, the frozen figure plus 25 %. Neither
+  the declared `<to>` nor the measured count may pass it. The line is
+  upper only.
+- **Two declarations of one row** in a range make one: the first
+  `from`, the last `to`, in commit order. A later commit corrects an
+  earlier prediction this way, since commits are not amended.
+- **A row a scoped capture did not run** is not judged on that pull
+  request: the comment lists it as declared but not run, and the push
+  to `dev`, which captures every row of the set, judges it.
+- **The trailer text is untrusted.** The grammar is strict; a reason is
+  one line of printable ASCII without `( ) | < > @`, a backslash or a
+  backtick, and never `::`. A `Bench-` line the grammar refuses, or one
+  outside the trailer block (git does not read it as a trailer), fails
+  the gate with the commit named.
+- **Merges keep the trailers.** Squash merges are off on this
+  repository; a merge commit or a rebase merge carries each commit's
+  message into `dev`'s range. Were squash merges turned on, the squash
+  message would have to carry the trailers.
 
 ## DRS-BENCH consensus-store artifacts
 

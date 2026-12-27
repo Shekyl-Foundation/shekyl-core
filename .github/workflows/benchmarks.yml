@@ -249,9 +249,13 @@ jobs:
       has_fail: ${{ steps.compare.outputs.has_fail }}
       fail_full_id: ${{ steps.compare.outputs.fail_full_id }}
     steps:
+      # Every commit, no trees or blobs past the checkout: the declared
+      # changes are read from the messages between the two captures
+      # (about 4 s and 24 MB for this repository's history, 2026-12-27).
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          filter: tree:0
 
       - name: download PR baseline
         uses: actions/download-artifact@v4
@@ -326,6 +330,19 @@ jobs:
           # Deliberately exit 0: bootstrap-pending is a transitional
           # condition, not a regression.
 
+      - name: read declared changes (Bench-Move, Bench-Retire trailers)
+        if: steps.baseline.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          # The commits between the two captures: the baseline's, and the
+          # merge commit this pull request's capture ran on. A commit the
+          # baseline already holds is outside the range, so a declaration
+          # is consumed once the baseline holds its new value.
+          python3 scripts/bench/declared_changes.py \
+            --base "$(jq -r .captured_on.git_rev /tmp/baseline.json)" \
+            --head "$(jq -r .captured_on.git_rev pr-baseline/shekyl_rust_v0.json)" \
+            --out /tmp/declarations.json
+
       - name: run compare.py
         id: compare
         if: steps.baseline.outputs.present == 'true'
@@ -334,6 +351,7 @@ jobs:
           python3 scripts/bench/compare.py \
             --baseline /tmp/baseline.json \
             --pr pr-baseline/shekyl_rust_v0.json \
+            --declarations /tmp/declarations.json \
             --out /tmp/report.json \
             || COMPARE_RC=$?
           COMPARE_RC=${COMPARE_RC:-0}
@@ -622,11 +640,24 @@ jobs:
         # row is red, and the log names it. A warn is not red. The
         # baseline has already moved, so the next push is held to this
         # capture and a warn does not accumulate into a later fail.
+        # A row a commit in the pushed range declared (Bench-Move,
+        # Bench-Retire) is judged against its declaration: a merge whose
+        # moves were declared and landed is green and opens no issue. The
+        # range starts at the replaced baseline's commit, not this push's
+        # parent: a superseded run is cancelled, so one baseline can span
+        # several merges. Squash merges are off on this repository; a merge
+        # commit or a rebase merge keeps each commit's message, and its
+        # trailers, in the range.
         if: steps.previous.outputs.present == 'true'
         run: |
+          set -euo pipefail
+          python3 scripts/bench/declared_changes.py \
+            --base "$(jq -r .captured_on.git_rev /tmp/previous-baseline.json)" \
+            --head "$(jq -r .captured_on.git_rev docs/benchmarks/shekyl_rust_v0.json)" \
+            --out /tmp/declarations.json
           ./scripts/bench/drift_report.sh "dev baseline" \
             /tmp/previous-baseline.json docs/benchmarks/shekyl_rust_v0.json \
-            "the baseline this push replaced"
+            "the baseline this push replaced" /tmp/declarations.json
 
   # Every push run on `dev` reports to `report-dev-red.yml`: a red job
   # opens or threads its own tracking issue, and a job green again closes
