@@ -210,6 +210,12 @@ mod tests {
             out.push_str(&format!("error\tkeyword\t\t{word}\n"));
         }
         faults.extend(data.faults);
+        // Every error code's name, which a client reads beside its number:
+        // the walk gate holds each segment to IG-4 (`INPUT_GRAMMAR.md`
+        // §16.14, IG-Q86).
+        for code in shekyl_wallet_contract::error::WalletRpcErrorCode::ALL {
+            out.push_str(&format!("error\tcode\t\t{}\n", code.name()));
+        }
         (out, faults)
     }
 
