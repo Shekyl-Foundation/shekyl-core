@@ -8,8 +8,8 @@
 //!
 //! Ignored by default. A measurement instrument, not a test: it serves
 //! until told to stop and asserts only that its own subject exists (the
-//! send buffer is the size asked for, and the onion is uploaded before it
-//! says it is ready). Run by hand, in release:
+//! send buffer of an accepted socket is the size asked for, and the onion
+//! is uploaded before it says it is ready). Run by hand, in release:
 //!
 //! ```text
 //! SERVE_PACE_TOR=<the pinned tor binary> SERVE_PACE_DIR=<an empty directory> \
@@ -20,31 +20,34 @@
 //!
 //! `SERVE_PACE_TARGET` is `unix`, the onion's target a Unix stream socket
 //! in `SERVE_PACE_DIR`, or `tcp`, a TCP loopback port: the control, the
-//! same writer on the socket the endpoint binds today. `SERVE_PACE_DIR`
+//! same handler on the socket the endpoint binds today. `SERVE_PACE_DIR`
 //! is the account's alone (mode 0700): the Tor refuses a control socket in
 //! a directory others can reach. Its path is short, because a Unix
 //! socket's path is bounded (`SERVE_TARGET_SOCKET.md` §4.3).
 //!
 //! The endpoint cannot bind a Unix socket until the cutover, so this holder
-//! writes the response itself. The bytes are production's:
-//! [`serve_one_in_memory`] composes the endpoint's own steps (parse, the
-//! anchor gate, the shard open, the head, the body folded into the
-//! delivery digest, the countersignature), held to the live endpoint
-//! byte for byte by `shekyl-p-serve`'s `serve_bench_seam_tests.rs`. The
-//! writer is the endpoint's rule over [`stall_rule`]'s constants, which are
-//! the endpoint's own: the head read bounded by `READ_TIMEOUT`, the head,
-//! the rest in `WRITE_CHUNK_BYTES` pieces, each `write` bounded by
-//! `WRITE_STALL_TIMEOUT` and the whole by `WRITE_TIMEOUT`, and the drain
-//! after a whole response. The send buffer is the size `SH-Q4` rules
-//! (`SERVE_TARGET_SOCKET.md` §5.2): `SEND_BUFFER_BYTES` effective, so half
-//! of it asked on Linux, which doubles what is asked, set on each
-//! accepted socket before its first write and read back.
+//! accepts the socket and runs the endpoint's own connection handler
+//! ([`serve_accepted`]) on it. That handler is [`handle_connection`]: the
+//! head read, the response, the stall rule and the drain. A wrapper records
+//! each `write` the handler attempts, including one the stall bound or the
+//! whole-response bound drops before it finishes. The bytes and the write
+//! boundaries are the endpoint's, not a second composition of them.
 //!
-//! The holder's Tor is the pinned binary run as its own child, because the
-//! production launch renders no `unix:` target. Its options are the
-//! managed launch's that bear on a stream (`--CompiledProofOfWorkHash`, a
-//! blank torrc, no SOCKS port), and its `ADD_ONION` is the serving host's:
-//! `Flags=MaxStreamsCloseCircuit,DiscardPK`, `MaxStreams=8`,
+//! The send buffer is the size `SH-Q4` rules (`SERVE_TARGET_SOCKET.md`
+//! §5.2): [`send_buffer_effective`] read back, so [`send_buffer_to_ask`]
+//! asked, set on each accepted socket before its first write. The subject
+//! of that check is one connection accepted from the listener about to
+//! serve, dropped before the run.
+//!
+//! The holder's Tor is the pinned binary, checked and run as its own child,
+//! because the managed launch's owning control connection cannot name a
+//! `unix:` target yet. The environment, the files tor would otherwise
+//! discover, the safe-logging pin and the platform proof-of-work hash are
+//! the managed launch's. The control socket is this holder's, with cookie
+//! authentication off, because there is no owning file descriptor to hand
+//! over. `ADD_ONION` uses `NEW:ED25519-V3` and a `unix:` or TCP port:
+//! [`OnionPort`] can only name a loopback TCP address. The flags are the
+//! serving host's: `MaxStreamsCloseCircuit`, `DiscardPK`, `MaxStreams=8`,
 //! `PoWDefensesEnabled=1`. `tor-command.txt` records the command.
 //!
 //! What it writes in `SERVE_PACE_DIR`, each file closed by a line `end`
@@ -65,27 +68,34 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::process::{Child, Command};
 
 use crate::holder::{
     env_path, hex, now_ms, publish, say, MAX_STREAMS, POLL, PUBLISH_WAIT, TIP, VIRTUAL_PORT,
 };
 use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
-use shekyl_p_serve::serve::stall_rule::{
-    DRAIN_TIMEOUT, READ_TIMEOUT, SEND_BUFFER_BYTES, WRITE_CHUNK_BYTES, WRITE_STALL_TIMEOUT,
-    WRITE_TIMEOUT,
+use shekyl_p_serve::serve::{
+    send_buffer_effective, send_buffer_to_ask, serve_accepted, CompletedResponse, ConnectionDone,
+    ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
-    serve_one_in_memory, HeldShardSource, InMemoryServe, ShardProvider, StoreShardProvider,
-    TestReceiptKeySigner, MAX_REQUEST_BYTES,
+    HeldShardSource, PassSigner, ServeCounterReader, ShardProvider, StoreShardProvider,
+    TestReceiptKeySigner,
 };
 use shekyl_p_store::{BodyStore, StoreKey};
+use shekyl_tor_control_client::binary::{discover_and_verify_at, TorBinary};
+use shekyl_tor_control_client::control::{
+    append_launch_owned_files, append_platform_proof_of_work, append_safe_logging,
+    apply_closed_launch_environment,
+};
 use shekyl_types::ShardId;
 
 /// The serve socket's name in `SERVE_PACE_DIR`.
@@ -94,27 +104,13 @@ const SOCKET_NAME: &str = "s.sock";
 const CONTROL_NAME: &str = "ctl";
 /// How long the holder waits for its Tor's control socket to appear.
 const CONTROL_WAIT: Duration = Duration::from_secs(60);
-/// The production launch's proof-of-work hash option
-/// (`shekyl-tor-control-client`, `INTERPRETED_PROOF_OF_WORK_HASH`).
-const PROOF_OF_WORK_HASH: &str = "0";
 /// The wait lengths `conns.tsv` counts, in milliseconds.
 const WAIT_MARKS_MS: [u128; 3] = [15_000, 20_000, 25_000];
-
-/// The size asked for so the buffer is [`SEND_BUFFER_BYTES`] once the
-/// kernel has done with it: Linux doubles what is asked (`socket(7)`).
-fn send_buffer_asked() -> usize {
-    let effective = usize::try_from(SEND_BUFFER_BYTES).expect("a u32 fits usize");
-    if cfg!(target_os = "linux") {
-        effective / 2
-    } else {
-        effective
-    }
-}
 
 /// Ask for the send buffer on `socket` and read back what it became.
 fn size_send_buffer(socket: &impl AsFd) -> usize {
     let sock = socket2::SockRef::from(socket);
-    sock.set_send_buffer_size(send_buffer_asked())
+    sock.set_send_buffer_size(send_buffer_to_ask())
         .expect("set SO_SNDBUF");
     sock.send_buffer_size().expect("read SO_SNDBUF back")
 }
@@ -143,23 +139,36 @@ impl Target {
     }
 }
 
-/// How one connection ended.
+/// How one connection ended, in the words `conns.tsv` already uses.
 enum Outcome {
-    /// Every byte written, then the drain.
     Whole,
-    /// One write found no room for [`WRITE_STALL_TIMEOUT`].
     StallCut,
-    /// The response was not written inside [`WRITE_TIMEOUT`].
     WholeResponseCut,
-    /// The request head was not read: timed out, too long, or the peer went.
     NoHead(&'static str),
-    /// A write failed: the peer's end went.
     PeerGone(std::io::ErrorKind),
-    /// Production's answer was not a served shard.
     Refused(&'static str),
 }
 
 impl Outcome {
+    fn of(done: &ConnectionDone) -> Self {
+        match done {
+            ConnectionDone::Completed(CompletedResponse::Served) => Self::Whole,
+            ConnectionDone::StallCut => Self::StallCut,
+            ConnectionDone::WholeResponseCut => Self::WholeResponseCut,
+            ConnectionDone::NoHead(miss) => Self::NoHead(miss.word()),
+            ConnectionDone::WriteFailed(kind) => Self::PeerGone(*kind),
+            ConnectionDone::Completed(CompletedResponse::NotHeld) => Self::Refused("not-held"),
+            ConnectionDone::Completed(CompletedResponse::Unavailable) => {
+                Self::Refused("unavailable")
+            }
+            ConnectionDone::Completed(CompletedResponse::BadRequest) => {
+                Self::Refused("bad-request")
+            }
+            ConnectionDone::Completed(CompletedResponse::LateRefusal) => Self::Refused("unsigned"),
+            ConnectionDone::Probe => Self::Refused("probe"),
+        }
+    }
+
     fn text(&self) -> String {
         match self {
             Self::Whole => "whole".to_owned(),
@@ -220,8 +229,9 @@ impl Totals {
 /// What every connection shares.
 struct Shared {
     dir: PathBuf,
-    provider: StoreShardProvider,
-    signer: TestReceiptKeySigner,
+    provider: Arc<dyn ShardProvider>,
+    signer: Arc<dyn PassSigner>,
+    counters: ServeCounterReader,
     totals: Mutex<Totals>,
     conns: Mutex<std::fs::File>,
 }
@@ -232,12 +242,19 @@ struct Waits {
     written: usize,
     longest_ms: u128,
     at_marks: [u32; WAIT_MARKS_MS.len()],
-    /// When the `write` now waiting began, so a wait the whole-response
-    /// bound ends is still recorded.
-    pending: Option<Instant>,
 }
 
 impl Waits {
+    fn create(dir: &Path, id: u64) -> Self {
+        Self {
+            file: std::fs::File::create(dir.join(format!("waits-{id}.tsv")))
+                .expect("create the waits file"),
+            written: 0,
+            longest_ms: 0,
+            at_marks: [0; WAIT_MARKS_MS.len()],
+        }
+    }
+
     fn record(&mut self, wait: Duration, accepted: usize) {
         self.written += accepted;
         let wait_ms = wait.as_millis();
@@ -260,175 +277,145 @@ impl Waits {
     }
 }
 
-/// Read the request head: up to `\r\n\r\n`, at most [`MAX_REQUEST_BYTES`].
-async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u8>, &'static str> {
-    let mut head = Vec::with_capacity(1024);
-    let mut piece = [0u8; 1024];
-    loop {
-        let n = stream.read(&mut piece).await.map_err(|_| "read")?;
-        if n == 0 {
-            return Err("eof");
+/// The accepted socket, one type for both listeners.
+enum Accepted {
+    Unix(UnixStream),
+    Tcp(TcpStream),
+}
+
+impl AsyncRead for Accepted {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Unix(stream) => Pin::new(stream).poll_read(cx, buf),
+            Self::Tcp(stream) => Pin::new(stream).poll_read(cx, buf),
         }
-        head.extend_from_slice(&piece[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-            return Ok(head);
+    }
+}
+
+impl AsyncWrite for Accepted {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Unix(stream) => Pin::new(stream).poll_write(cx, buf),
+            Self::Tcp(stream) => Pin::new(stream).poll_write(cx, buf),
         }
-        if head.len() > MAX_REQUEST_BYTES {
-            return Err("too-long");
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Unix(stream) => Pin::new(stream).poll_flush(cx),
+            Self::Tcp(stream) => Pin::new(stream).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Unix(stream) => Pin::new(stream).poll_shutdown(cx),
+            Self::Tcp(stream) => Pin::new(stream).poll_shutdown(cx),
         }
     }
 }
 
-/// One `write` call under the stall rule. A wait that ends without bytes
-/// accepted is recorded too, with none.
-enum Wrote {
-    Accepted(usize),
-    Stalled,
-    Failed(std::io::ErrorKind),
+impl AsFd for Accepted {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        match self {
+            Self::Unix(stream) => stream.as_fd(),
+            Self::Tcp(stream) => stream.as_fd(),
+        }
+    }
 }
 
-async fn write_timed<S: AsyncWrite + Unpin>(
-    stream: &mut S,
-    bytes: &[u8],
-    waits: &mut Waits,
-) -> Wrote {
-    let started = Instant::now();
-    waits.pending = Some(started);
-    let wrote = match tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes)).await {
-        Err(_) => Wrote::Stalled,
-        Ok(Err(e)) => Wrote::Failed(e.kind()),
-        Ok(Ok(0)) => Wrote::Failed(std::io::ErrorKind::WriteZero),
-        Ok(Ok(n)) => Wrote::Accepted(n),
-    };
-    waits.pending = None;
-    let accepted = match wrote {
-        Wrote::Accepted(n) => n,
-        Wrote::Stalled | Wrote::Failed(_) => 0,
-    };
-    waits.record(started.elapsed(), accepted);
-    wrote
+/// Records each `write` the endpoint's handler attempts.
+///
+/// A write that returns is recorded then. A write the handler drops — the
+/// stall bound, then the drain's shutdown, or the whole-response bound,
+/// which drops the handler — is recorded with nothing accepted. The clock
+/// starts at the write's first poll, which is when [`write_bounded`] starts
+/// waiting.
+struct Recording<S> {
+    inner: S,
+    waits: Waits,
+    writing_since: Option<Instant>,
 }
 
-/// The response's pieces in the endpoint's order: the head, then the rest
-/// in [`WRITE_CHUNK_BYTES`] pieces.
-fn pieces(response: &[u8]) -> Vec<&[u8]> {
-    let head_end = response
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map_or(response.len(), |at| at + 4);
-    let (head, rest) = response.split_at(head_end);
-    std::iter::once(head)
-        .chain(rest.chunks(WRITE_CHUNK_BYTES))
-        .collect()
+impl<S> Recording<S> {
+    fn finish_abandoned(&mut self) {
+        let Some(started) = self.writing_since.take() else {
+            return;
+        };
+        self.waits.record(started.elapsed(), 0);
+    }
+
+    fn into_waits(mut self) -> Waits {
+        self.finish_abandoned();
+        self.waits
+    }
 }
 
-/// Write every piece, each `write` under the stall rule.
-async fn write_response<S: AsyncWrite + Unpin>(
-    stream: &mut S,
-    response: &[u8],
-    waits: &mut Waits,
-) -> Outcome {
-    for piece in pieces(response) {
-        let mut left = piece;
-        while !left.is_empty() {
-            match write_timed(stream, left, waits).await {
-                Wrote::Accepted(n) => left = &left[n..],
-                Wrote::Stalled => return Outcome::StallCut,
-                Wrote::Failed(kind) => return Outcome::PeerGone(kind),
+impl<S: AsyncRead + Unpin> AsyncRead for Recording<S> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        // The drain reads after it has shut the write half down. A write
+        // still open here was dropped, and the shutdown may not have run
+        // (the whole-response bound returns before the drain).
+        this.finish_abandoned();
+        Pin::new(&mut this.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Recording<S> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        if this.writing_since.is_none() {
+            this.writing_since = Some(Instant::now());
+        }
+        match Pin::new(&mut this.inner).poll_write(cx, buf) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(result) => {
+                let started = this
+                    .writing_since
+                    .take()
+                    .expect("a write was polled before it finished");
+                let accepted = result.as_ref().copied().unwrap_or(0);
+                this.waits.record(started.elapsed(), accepted);
+                Poll::Ready(result)
             }
         }
     }
-    Outcome::Whole
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        // The drain shuts the write half down after a returned write, a
+        // stall included. The unfinished write is that stall.
+        this.finish_abandoned();
+        Pin::new(&mut this.inner).poll_shutdown(cx)
+    }
 }
 
-/// The endpoint's close after a whole response: shut the write half, then
-/// read until the peer's end or [`DRAIN_TIMEOUT`].
-async fn drain<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) {
-    stream.shutdown().await.ok();
-    let mut sink = [0u8; 1024];
-    tokio::time::timeout(DRAIN_TIMEOUT, async {
-        loop {
-            match stream.read(&mut sink).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
-    })
-    .await
-    .ok();
-}
-
-async fn serve_connection<S: AsyncRead + AsyncWrite + AsFd + Unpin>(
-    mut stream: S,
-    id: u64,
-    shared: Arc<Shared>,
-) {
-    let accepted_ms = now_ms();
-    let sndbuf = size_send_buffer(&stream);
-    let mut waits = Waits {
-        file: std::fs::File::create(shared.dir.join(format!("waits-{id}.tsv")))
-            .expect("create the waits file"),
-        written: 0,
-        longest_ms: 0,
-        at_marks: [0; WAIT_MARKS_MS.len()],
-        pending: None,
-    };
-    let outcome = match tokio::time::timeout(READ_TIMEOUT, read_head(&mut stream)).await {
-        Err(_) => Outcome::NoHead("timeout"),
-        Ok(Err(why)) => Outcome::NoHead(why),
-        Ok(Ok(head)) => {
-            let worker = Arc::clone(&shared);
-            let (served, response) = tokio::task::spawn_blocking(move || {
-                let mut out = Vec::new();
-                let served = serve_one_in_memory(&worker.provider, &worker.signer, &head, &mut out);
-                (served, out)
-            })
-            .await
-            .expect("the composition does not panic");
-            let written = tokio::time::timeout(
-                WRITE_TIMEOUT,
-                write_response(&mut stream, &response, &mut waits),
-            )
-            .await;
-            if let (Err(_), Some(started)) = (&written, waits.pending.take()) {
-                waits.record(started.elapsed(), 0);
-            }
-            match (served, written) {
-                (_, Err(_)) => Outcome::WholeResponseCut,
-                (InMemoryServe::Served, Ok(Outcome::Whole)) => {
-                    drain(&mut stream).await;
-                    Outcome::Whole
-                }
-                (InMemoryServe::Served, Ok(cut)) => cut,
-                (InMemoryServe::NotHeld, Ok(_)) => Outcome::Refused("not-held"),
-                (InMemoryServe::Unavailable, Ok(_)) => Outcome::Refused("unavailable"),
-                (InMemoryServe::BadRequest, Ok(_)) => Outcome::Refused("bad-request"),
-                (InMemoryServe::Truncated, Ok(_)) => Outcome::Refused("truncated"),
-                (InMemoryServe::Unsigned, Ok(_)) => Outcome::Refused("unsigned"),
-            }
-        }
-    };
-    drop(stream);
-    let [ge15, ge20, ge25] = waits.at_marks;
-    let line = format!(
-        "CONN\t{id}\t{accepted_ms}\t{}\t{}\t{}\t{}\t{ge15}\t{ge20}\t{ge25}\t{sndbuf}\n",
-        now_ms(),
-        outcome.text(),
-        waits.written,
-        waits.longest_ms,
-    );
-    shared
-        .conns
-        .lock()
-        .expect("conns lock")
-        .write_all(line.as_bytes())
-        .expect("write conns.tsv");
-    shared
-        .totals
-        .lock()
-        .expect("totals lock")
-        .count(&outcome, waits.longest_ms);
-    say(&format!("conn {id}: {}", line.trim_end()));
+/// Where the buffer probe dials. Split from the listener so the dial and
+/// the accept are not two borrows of one socket.
+enum Dial {
+    Unix(PathBuf),
+    Tcp(std::net::SocketAddr),
 }
 
 /// The listener, the socket the onion points at.
@@ -456,6 +443,42 @@ impl Listener {
         }
     }
 
+    /// One accepted connection, the subject's socket: the same listener the
+    /// onion will point at, sized as a served connection is, then dropped.
+    async fn read_back_send_buffer(&self) -> usize {
+        // The dial's address is taken before `accept`, so the two borrows
+        // of this listener do not overlap.
+        let dial = match self {
+            Self::Unix(_, path) => Dial::Unix(path.clone()),
+            Self::Tcp(listener) => Dial::Tcp(listener.local_addr().expect("a bound port")),
+        };
+        let (client_held, accepted) = match dial {
+            Dial::Unix(path) => {
+                let (client, accepted) = tokio::join!(UnixStream::connect(path), self.accept());
+                (
+                    Accepted::Unix(client.expect("connect to the Unix socket the onion will use")),
+                    accepted.expect("accept the buffer probe"),
+                )
+            }
+            Dial::Tcp(addr) => {
+                let (client, accepted) = tokio::join!(TcpStream::connect(addr), self.accept());
+                (
+                    Accepted::Tcp(client.expect("connect to the TCP port the onion will use")),
+                    accepted.expect("accept the buffer probe"),
+                )
+            }
+        };
+        let got = size_send_buffer(&accepted);
+        assert_eq!(
+            got,
+            send_buffer_effective(),
+            "the accepted socket's send buffer is not SEND_BUFFER_BYTES"
+        );
+        drop(client_held);
+        drop(accepted);
+        got
+    }
+
     /// The `ADD_ONION` port argument's target.
     fn onion_target(&self) -> String {
         match self {
@@ -464,58 +487,108 @@ impl Listener {
         }
     }
 
+    async fn accept(&self) -> std::io::Result<Accepted> {
+        match self {
+            Self::Unix(listener, _) => listener
+                .accept()
+                .await
+                .map(|(stream, _)| Accepted::Unix(stream)),
+            Self::Tcp(listener) => listener
+                .accept()
+                .await
+                .map(|(stream, _)| Accepted::Tcp(stream)),
+        }
+    }
+
     async fn serve(self, shared: Arc<Shared>) {
         let mut next_id = 0u64;
         loop {
+            let accepted = match self.accept().await {
+                Ok(stream) => stream,
+                Err(err) => {
+                    say(&format!("accept failed: {err}"));
+                    tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
+                    continue;
+                }
+            };
             next_id += 1;
             let id = next_id;
             let shared = Arc::clone(&shared);
-            match &self {
-                Self::Unix(listener, _) => match listener.accept().await {
-                    Ok((stream, _)) => {
-                        tokio::spawn(serve_connection(stream, id, shared));
-                    }
-                    Err(e) => say(&format!("accept failed: {e}")),
-                },
-                Self::Tcp(listener) => match listener.accept().await {
-                    Ok((stream, _)) => {
-                        tokio::spawn(serve_connection(stream, id, shared));
-                    }
-                    Err(e) => say(&format!("accept failed: {e}")),
-                },
-            }
+            tokio::spawn(serve_connection(accepted, id, shared));
         }
     }
 }
 
+async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
+    let accepted_ms = now_ms();
+    let sndbuf = size_send_buffer(&stream);
+    let mut recording = Recording {
+        inner: &mut stream,
+        waits: Waits::create(&shared.dir, id),
+        writing_since: None,
+    };
+    let done = serve_accepted(
+        &mut recording,
+        Arc::clone(&shared.provider),
+        Arc::clone(&shared.signer),
+        &shared.counters,
+    )
+    .await;
+    let waits = recording.into_waits();
+    drop(stream);
+    let outcome = Outcome::of(&done);
+    let [ge15, ge20, ge25] = waits.at_marks;
+    let line = format!(
+        "CONN\t{id}\t{accepted_ms}\t{}\t{}\t{}\t{}\t{ge15}\t{ge20}\t{ge25}\t{sndbuf}\n",
+        now_ms(),
+        outcome.text(),
+        waits.written,
+        waits.longest_ms,
+    );
+    shared
+        .conns
+        .lock()
+        .expect("conns lock")
+        .write_all(line.as_bytes())
+        .expect("write conns.tsv");
+    shared
+        .totals
+        .lock()
+        .expect("totals lock")
+        .count(&outcome, waits.longest_ms);
+    say(&format!("conn {id}: {}", line.trim_end()));
+}
+
 /// The holder's Tor: the pinned binary, its own child.
-fn launch_tor(tor_binary: &Path, dir: &Path) -> Child {
+fn launch_tor(tor: &TorBinary, dir: &Path) -> Child {
     let blank = dir.join("blank-torrc");
     std::fs::write(&blank, "").expect("write the blank torrc");
     let data = dir.join("tor");
     let control = dir.join(CONTROL_NAME);
     let log = format!("notice file {}", dir.join("tor.log").display());
-    let mut command = Command::new(tor_binary);
+    let mut command = Command::new(tor.as_path());
+    apply_closed_launch_environment(&mut command, &blank, tor.library_dir())
+        .expect("the managed launch environment");
     command
-        .arg("--torrc-file")
-        .arg(&blank)
-        .arg("--defaults-torrc")
-        .arg(&blank)
         .arg("--DataDirectory")
         .arg(&data)
         .arg("--ControlSocket")
         .arg(&control)
+        // No owning file descriptor carries this socket, so the control
+        // connection authenticates with an empty secret. The directory is
+        // the account's alone, which is what keeps that socket private.
         .arg("--CookieAuthentication")
         .arg("0")
         .arg("--SocksPort")
         .arg("0")
         .arg("--Log")
-        .arg(&log)
-        .arg("--CompiledProofOfWorkHash")
-        .arg(PROOF_OF_WORK_HASH)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .arg(&log);
+    append_safe_logging(&mut command);
+    append_platform_proof_of_work(&mut command);
+    append_launch_owned_files(&mut command, &blank);
+    command.stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::null());
     publish(&dir.join("tor-command.txt"), &format!("{command:?}\n"));
     command.spawn().expect("launch the Tor")
 }
@@ -523,7 +596,7 @@ fn launch_tor(tor_binary: &Path, dir: &Path) -> Child {
 /// The control connection, held open for the run: the onion is not
 /// detached, so it goes when this does.
 struct Control {
-    lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
     writer: tokio::net::unix::OwnedWriteHalf,
 }
 
@@ -542,7 +615,7 @@ impl Control {
         };
         let (read, writer) = stream.into_split();
         Self {
-            lines: BufReader::new(read).lines(),
+            lines: tokio::io::BufReader::new(read).lines(),
             writer,
         }
     }
@@ -602,23 +675,25 @@ impl Control {
 #[test]
 #[ignore = "STS §10 item 2 socket holder (BA-T63): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
 fn serve_pace_socket_holder() {
-    let tor_binary = env_path("SERVE_PACE_TOR");
+    let tor_path = env_path("SERVE_PACE_TOR");
     let dir = env_path("SERVE_PACE_DIR");
     let target = Target::from_env();
     assert!(
-        tor_binary.is_file(),
+        tor_path.is_file(),
         "SERVE_PACE_TOR names no file: {}",
-        tor_binary.display()
+        tor_path.display()
     );
     assert!(dir.is_dir(), "SERVE_PACE_DIR is not a directory");
+    let tor = discover_and_verify_at(&tor_path)
+        .unwrap_or_else(|err| panic!("SERVE_PACE_TOR is not this build's tor: {err}"));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("the probe's runtime");
-    runtime.block_on(hold(tor_binary, dir, target));
+    runtime.block_on(hold(tor, dir, target));
 }
 
-async fn hold(tor_binary: PathBuf, dir: PathBuf, target: Target) {
+async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target) {
     let body = full_shard_body();
     let bodies = BodyStore::open_ephemeral(StoreKey::from_bytes([0x22; 32])).expect("body store");
     bodies
@@ -634,18 +709,10 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf, target: Target) {
     );
     let signer = TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(TIP));
     let receipt_key = signer.public_key().to_canonical_bytes();
+    let signer: Arc<dyn PassSigner> = Arc::new(signer);
 
     let listener = Listener::bind(target, &dir).await;
-    // Rule 47: the subject is the ruled buffer. A probe socket sized as a
-    // connection will be shows the kernel gives what is asked for.
-    let (probe, _peer) = UnixStream::pair().expect("a socket pair");
-    let probe_sndbuf = size_send_buffer(&probe);
-    let effective = usize::try_from(SEND_BUFFER_BYTES).expect("a u32 fits usize");
-    assert_eq!(
-        probe_sndbuf, effective,
-        "the send buffer read back is not SEND_BUFFER_BYTES"
-    );
-    drop(probe);
+    let probe_sndbuf = listener.read_back_send_buffer().await;
 
     let mut tor = launch_tor(&tor_binary, &dir);
     let mut control = Control::open(&dir.join(CONTROL_NAME)).await;
@@ -672,8 +739,9 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf, target: Target) {
 
     let shared = Arc::new(Shared {
         dir: dir.clone(),
-        provider,
+        provider: Arc::new(provider) as Arc<dyn ShardProvider>,
         signer,
+        counters: ServeCounterReader::bench(),
         totals: Mutex::new(Totals::default()),
         conns: Mutex::new(
             std::fs::OpenOptions::new()
@@ -704,7 +772,7 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf, target: Target) {
             body.len(),
             now_ms(),
             target.name(),
-            send_buffer_asked(),
+            send_buffer_to_ask(),
         ),
     );
     say("ready: onion uploaded, holder-info.txt written");
@@ -732,8 +800,8 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf, target: Target) {
 
     serving.abort();
     events.abort();
-    tor.kill().expect("stop the Tor");
-    let status = tor.wait().expect("reap the Tor");
+    tor.start_kill().expect("stop the Tor");
+    let status = tor.wait().await.expect("reap the Tor");
     let mut last = shared.totals.lock().expect("totals lock").text("final");
     writeln!(last, "tor_exit {status}").expect("write to a String");
     publish(&dir.join("stopped.txt"), &last);

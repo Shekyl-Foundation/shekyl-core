@@ -889,11 +889,15 @@ All ruled by Rick on 2026-12-23, on the pull request.
      2026-12-26; how, ruled 2026-12-27), run first, before the cutover's
      first production commit, on a test-only Unix listener in the
      serve-pace probe. The endpoint cannot bind that socket until the
-     cutover, so the probe writes production's response itself, under
-     the endpoint's own stall-rule constants, with the send buffer of
-     §5.2, and times every wait for room. A Linux holder serves through
-     the pinned Tor to requesters whose links are shaped to 5,000 and to
-     7,000 bytes a second; the same writer on a TCP loopback port runs
+     cutover, so the probe accepts it and runs the endpoint's connection
+     handler (`read_head`, `write_response`, `close_gracefully`, generic
+     over the stream), with the send buffer of §5.2 set on each accepted
+     socket, and records every write that handler attempts. The run of
+     2026-12-27 below was produced by an earlier writer in that probe, a
+     copy of the rule, before the handler itself was the writer. A Linux
+     holder serves through the pinned Tor to requesters whose links are
+     shaped to 5,000 and to 7,000 bytes a second; the same handler on a
+     TCP loopback port runs
      beside it as the control. It records the holder's longest wait for
      room and whether any wait approaches 30 s. Registered as `BA-T63`
      (`BENCHMARK_ALIGNMENT.md`). Run 2026-12-27: over the Unix socket
@@ -907,11 +911,12 @@ All ruled by Rick on 2026-12-23, on the pull request.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
-   and `send_add`; `read_head` over `AsyncRead`; the host's three start
+   and `send_add`; `read_head` and `close_gracefully` are already generic
+   over the stream (the probe's handler); the host's three start
    variants (§4.6); every caller of the endpoint's address (below); the
    tests of §5.4; invariant 4's comments reworded for the new target.
-   `close_gracefully` over the connection's type, so that the Unix
-   connection drains as the TCP one does (§5.3). `OnionPort::loopback` and
+   The Unix connection drains through the same `close_gracefully` (§5.3).
+   `OnionPort::loopback` and
    `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES`'s
    comment and its assertion's message say "the slowest pace this buffer
    is sized for", and the comment adds that the working floor through Tor

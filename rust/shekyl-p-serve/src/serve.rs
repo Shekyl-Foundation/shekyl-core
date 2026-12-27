@@ -123,8 +123,10 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+#[cfg(test)]
+use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
@@ -234,6 +236,11 @@ const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// 10 KB/s kept the buffer it started with (measured 2026-12-20, #1928).
 const SEND_BUFFER_BYTES: u32 = 64 * 1024;
 
+/// How many times the kernel multiplies the size passed to `SO_SNDBUF`.
+/// Linux doubles it (`socket(7)`). Every other system we ship keeps the
+/// size asked.
+const SEND_BUFFER_KERNEL_SCALE: u32 = if cfg!(target_os = "linux") { 2 } else { 1 };
+
 const _: () = {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
     // `as`: a `u32` widened, in a const.
@@ -241,7 +248,33 @@ const _: () = {
         2 * SEND_BUFFER_BYTES as u64 <= pace * WRITE_STALL_TIMEOUT.as_secs(),
         "the send buffer drains inside the stall bound at the slowest pace served"
     );
+    assert!(
+        SEND_BUFFER_BYTES.is_multiple_of(SEND_BUFFER_KERNEL_SCALE),
+        "the kernel scale divides the send buffer"
+    );
 };
+
+/// The size to pass to `SO_SNDBUF` so the effective buffer is
+/// [`SEND_BUFFER_BYTES`] (`SH-Q4`).
+///
+/// Linux doubles what is asked, so the asked size is the effective size
+/// divided by [`SEND_BUFFER_KERNEL_SCALE`]. Today's TCP listener still asks
+/// for [`SEND_BUFFER_BYTES`] itself; the Unix-socket cutover is what switches
+/// it. The serve-pace probe asks for this, and reads the effective size back.
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[must_use]
+pub fn send_buffer_to_ask() -> usize {
+    send_buffer_effective() / usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits")
+}
+
+/// [`SEND_BUFFER_BYTES`] as a `usize`: the effective buffer `SH-Q4` rules.
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[must_use]
+pub fn send_buffer_effective() -> usize {
+    usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize")
+}
 
 /// Internal read/write granularity for the shard body.
 ///
@@ -259,39 +292,13 @@ const _: () = {
 /// property must never be foreclosed by what was convenient to build.
 const WRITE_CHUNK_BYTES: usize = 64 * 1024;
 
-/// The endpoint's write and read bounds, for a probe that writes a
-/// response to a socket the endpoint cannot bind yet.
-///
-/// The serve-pace probe's socket holder (`shekyl-p-loopback`,
-/// `tests/serve_pace/socket_holder.rs`; `SERVE_TARGET_SOCKET.md` §10
-/// item 2, `BA-T63`) serves [`serve_one_in_memory`]'s bytes over a Unix
-/// socket under these bounds before the cutover gives the endpoint that
-/// socket. They are the endpoint's own constants, not copies, so the
-/// probe's writer cannot drift from the rule it stands in for.
-///
-/// Not part of the shipped surface: `bench-internals` and tests only.
-#[cfg(any(test, feature = "bench-internals"))]
-#[doc(hidden)]
-pub mod stall_rule {
-    use std::time::Duration;
-
-    /// The endpoint's `READ_TIMEOUT`: the bound on reading a request head.
-    pub const READ_TIMEOUT: Duration = super::READ_TIMEOUT;
-    /// The endpoint's `WRITE_TIMEOUT`: the bound on the whole response.
-    pub const WRITE_TIMEOUT: Duration = super::WRITE_TIMEOUT;
-    /// The endpoint's `WRITE_STALL_TIMEOUT`: how long one write may find no room.
-    pub const WRITE_STALL_TIMEOUT: Duration = super::WRITE_STALL_TIMEOUT;
-    /// The endpoint's `SEND_BUFFER_BYTES`: the send buffer asked for.
-    pub const SEND_BUFFER_BYTES: u32 = super::SEND_BUFFER_BYTES;
-    /// The endpoint's `WRITE_CHUNK_BYTES`: the body's write granularity.
-    pub const WRITE_CHUNK_BYTES: usize = super::WRITE_CHUNK_BYTES;
-    /// The endpoint's `DRAIN_TIMEOUT`: the drain after a whole response.
-    pub const DRAIN_TIMEOUT: Duration = super::DRAIN_TIMEOUT;
-}
-
 /// Backoff when `accept` fails (e.g. transient FD pressure). Prevents a
 /// tight spin without logging or changing response shape.
-const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
+///
+/// `doc(hidden)`: the serve-pace probe's accept loop uses the same wait.
+/// It is not an operator setting.
+#[doc(hidden)]
+pub const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
 
 /// Bound on discarding a peer's unread request bytes before close.
 ///
@@ -442,7 +449,7 @@ impl PServeEndpoint {
                     // rather than `let _ =` so the discard is explicit.
                     handle_connection(stream, provider, signer, probes, &connection_writer)
                         .await
-                        .ok();
+                        .discard();
                     // Held for the whole connection, so the slot reopens
                     // only once the shard has finished sending. What bounds
                     // that hold against a hostile peer is
@@ -596,16 +603,21 @@ impl std::fmt::Debug for PServeEndpoint {
 /// Named here so a future change that lets an *ordinary* not-held answer
 /// truncate — for instance a body that resolves its own servability lazily
 /// — is recognised as widening a probe surface rather than as a refactor.
-async fn handle_connection(
-    mut stream: TcpStream,
+async fn handle_connection<S>(
+    mut stream: S,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     probes: Option<Probes>,
     counters: &ServeCounterWriter,
-) -> io::Result<()> {
-    let head = tokio::time::timeout(READ_TIMEOUT, read_head(&mut stream))
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "request head"))??;
+) -> ConnectionDone
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let head = match tokio::time::timeout(READ_TIMEOUT, read_head(&mut stream)).await {
+        Err(_) => return ConnectionDone::NoHead(HeadMiss::Timeout),
+        Ok(Err(err)) => return ConnectionDone::NoHead(HeadMiss::of(&err)),
+        Ok(Ok(head)) => head,
+    };
 
     // The persona's own probe is recognised here, before the head is
     // parsed, the gate, the store, the counters and the signer
@@ -620,7 +632,7 @@ async fn handle_connection(
             }
             // The probe's dial waits for this close and reads no reply.
             close_gracefully(&mut stream).await;
-            return Ok(());
+            return ConnectionDone::Probe;
         }
         Recognised::Request(head) => {
             if let Some(probes) = &probes {
@@ -631,6 +643,7 @@ async fn handle_connection(
     };
 
     let resolved = resolve(&head, provider, Arc::clone(&signer), counters).await;
+    let status = completed_status(&resolved);
 
     // The two arms drain differently. A whole-response cut has already
     // dropped the write, so the connection returns the bound's error and
@@ -638,14 +651,155 @@ async fn handle_connection(
     // drained, then propagated.
     let written = match write_whole_response_bounded(&mut stream, resolved, signer, counters).await
     {
-        ResponseBound::WholeResponseCut(err) => return Err(err),
+        ResponseBound::WholeResponseCut(_) => return ConnectionDone::WholeResponseCut,
         ResponseBound::Returned(written) => written,
     };
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
-    // into an RST.
+    // into an RST. A stall cut is a returned write, so it drains too.
     close_gracefully(&mut stream).await;
-    written
+    ConnectionDone::from_write(status, written)
+}
+
+/// The bare answer a non-held resolution writes. A held resolution does not
+/// use it: [`write_response`] returns [`WroteBody::Status`] only for the
+/// three refusals.
+fn completed_status(resolved: &Resolved) -> CompletedResponse {
+    match resolved {
+        Resolved::NotHeld => CompletedResponse::NotHeld,
+        Resolved::Unavailable => CompletedResponse::Unavailable,
+        Resolved::Invalid | Resolved::Held(_) => CompletedResponse::BadRequest,
+    }
+}
+
+/// How one accepted connection ended.
+///
+/// The accept loop discards this. The serve-pace probe matches it, because
+/// the handler above is the writer on a socket the endpoint cannot bind yet.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum ConnectionDone {
+    /// No complete head. Nothing was written.
+    NoHead(HeadMiss),
+    /// [`WRITE_TIMEOUT`] elapsed. Already counted. Not drained.
+    WholeResponseCut,
+    /// One write found no room for [`WRITE_STALL_TIMEOUT`]. Counted, then drained.
+    StallCut,
+    /// A write failed. Drained.
+    WriteFailed(io::ErrorKind),
+    /// A complete response was written and drained.
+    Completed(CompletedResponse),
+    /// The persona's own reachability probe. Closed with no HTTP bytes.
+    Probe,
+}
+
+/// Why the request head was not read.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadMiss {
+    /// [`READ_TIMEOUT`] elapsed.
+    Timeout,
+    /// The peer closed before the head ended.
+    Closed,
+    /// The head passed [`MAX_REQUEST_BYTES`].
+    TooLong,
+    /// The read failed some other way.
+    Read,
+}
+
+impl HeadMiss {
+    fn of(err: &io::Error) -> Self {
+        match err.kind() {
+            io::ErrorKind::UnexpectedEof => Self::Closed,
+            io::ErrorKind::InvalidData => Self::TooLong,
+            _ => Self::Read,
+        }
+    }
+
+    /// The probe's `no-head:` word.
+    #[cfg(any(test, feature = "bench-internals"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::Closed => "eof",
+            Self::TooLong => "too-long",
+            Self::Read => "read",
+        }
+    }
+}
+
+/// A response [`write_response`] finished and [`close_gracefully`] drained.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletedResponse {
+    /// A 200 closed by the countersignature.
+    Served,
+    /// A 200 closed by the refusal trailer.
+    LateRefusal,
+    /// The bare 404.
+    NotHeld,
+    /// The bare 503.
+    Unavailable,
+    /// The bare 400.
+    BadRequest,
+}
+
+/// Which complete body [`write_response`] produced. Errors stay `io::Error`:
+/// a stall is [`io::ErrorKind::TimedOut`], and that kind is the stall's alone
+/// on this path (`write` is not given `SO_SNDTIMEO`).
+enum WroteBody {
+    /// The bare 400, 404 or 503.
+    Status,
+    /// A 200 closed by the countersignature.
+    Served,
+    /// A 200 closed by the refusal trailer.
+    RefusalTrailer,
+}
+
+impl ConnectionDone {
+    /// The accept loop's end. A connection's outcome is the counters'.
+    /// Every arm is named so a new ending is a compile error here.
+    fn discard(self) {
+        match self {
+            Self::NoHead(_)
+            | Self::WholeResponseCut
+            | Self::StallCut
+            | Self::WriteFailed(_)
+            | Self::Completed(_)
+            | Self::Probe => {}
+        }
+    }
+
+    fn from_write(status: CompletedResponse, written: io::Result<WroteBody>) -> Self {
+        match written {
+            Err(err) if err.kind() == io::ErrorKind::TimedOut => Self::StallCut,
+            Err(err) => Self::WriteFailed(err.kind()),
+            Ok(WroteBody::Served) => Self::Completed(CompletedResponse::Served),
+            Ok(WroteBody::RefusalTrailer) => Self::Completed(CompletedResponse::LateRefusal),
+            Ok(WroteBody::Status) => Self::Completed(status),
+        }
+    }
+}
+
+/// Run [`handle_connection`] on a socket the endpoint cannot bind yet.
+///
+/// The serve-pace probe's socket holder (`SERVE_TARGET_SOCKET.md` §10 item 2).
+/// No reachability probe: the holder is not a persona dialling itself.
+/// Not part of the shipped surface: `bench-internals` and tests only.
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+pub async fn serve_accepted<S>(
+    stream: S,
+    provider: Arc<dyn ShardProvider>,
+    signer: Arc<dyn PassSigner>,
+    counters: &ServeCounterReader,
+) -> ConnectionDone
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    handle_connection(stream, provider, signer, None, &counters.writer()).await
 }
 
 /// How [`write_whole_response_bounded`] left the response.
@@ -657,11 +811,20 @@ async fn handle_connection(
 enum ResponseBound {
     /// [`write_response`] returned. A stall cut is an error here, already
     /// counted by [`write_bounded`]. The caller drains, then propagates this.
-    Returned(io::Result<()>),
+    Returned(io::Result<WroteBody>),
     /// [`WRITE_TIMEOUT`] elapsed. Already counted in
     /// [`ServeCounterReader::whole_response_cut_count`]. The caller does
     /// not drain.
-    WholeResponseCut(io::Error),
+    WholeResponseCut(
+        #[cfg_attr(
+            not(test),
+            allow(
+                dead_code,
+                reason = "serve_stall_tests reads the bound's error; the accept loop does not"
+            )
+        )]
+        io::Error,
+    ),
 }
 
 /// The response, under the whole-response bound ([`WRITE_TIMEOUT`]).
@@ -704,7 +867,10 @@ async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
 /// header, but [`RESPONSE_HEADER_NAMES`] is the cross-persona fingerprint
 /// and is closed; this says it at the socket layer, where it costs no
 /// observable at all.
-async fn close_gracefully(stream: &mut TcpStream) {
+async fn close_gracefully<S>(stream: &mut S)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     stream.shutdown().await.ok();
     let mut sink = [0u8; 1024];
     tokio::time::timeout(DRAIN_TIMEOUT, async {
@@ -919,20 +1085,23 @@ async fn write_response<S: AsyncWrite + Unpin>(
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
-) -> io::Result<()> {
+) -> io::Result<WroteBody> {
     let Held {
         mut body,
         shard_id,
         fields,
     } = match resolved {
         Resolved::Invalid => {
-            return write_bounded(stream, render_bad_request().as_bytes(), counters).await
+            write_bounded(stream, render_bad_request().as_bytes(), counters).await?;
+            return Ok(WroteBody::Status);
         }
         Resolved::NotHeld => {
-            return write_bounded(stream, render_not_found().as_bytes(), counters).await
+            write_bounded(stream, render_not_found().as_bytes(), counters).await?;
+            return Ok(WroteBody::Status);
         }
         Resolved::Unavailable => {
-            return write_bounded(stream, render_unavailable().as_bytes(), counters).await
+            write_bounded(stream, render_unavailable().as_bytes(), counters).await?;
+            return Ok(WroteBody::Status);
         }
         Resolved::Held(held) => held,
     };
@@ -998,11 +1167,11 @@ async fn write_response<S: AsyncWrite + Unpin>(
             counters,
         )
         .await?;
-        return Ok(());
+        return Ok(WroteBody::RefusalTrailer);
     };
     write_bounded(stream, &signature, counters).await?;
     counters.record_served();
-    Ok(())
+    Ok(WroteBody::Served)
 }
 
 /// What one in-memory serve produced. Mirrors the wire, outcome for
@@ -1224,7 +1393,10 @@ async fn write_bounded<S: AsyncWrite + Unpin>(
 ///
 /// The terminator scan only examines the newly arrived region (plus a
 /// three-byte overlap), so cost stays linear in head size.
-async fn read_head(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+async fn read_head<S>(stream: &mut S) -> io::Result<Vec<u8>>
+where
+    S: AsyncRead + Unpin,
+{
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     // Index up to which `buf` has already been scanned for the terminator,

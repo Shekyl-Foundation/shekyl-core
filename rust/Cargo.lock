@@ -4309,6 +4309,7 @@ dependencies = [
  "shekyl-p-store",
  "shekyl-socks",
  "shekyl-timing-engine",
+ "shekyl-tor-control-client",
  "shekyl-types",
  "shekyl-wire",
  "socket2",

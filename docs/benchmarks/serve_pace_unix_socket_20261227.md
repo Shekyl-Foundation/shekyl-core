@@ -18,6 +18,10 @@ pull request then repeats the 7,000 arm on its build as acceptance.
 
 ## Method
 
+This is the writer that produced the run of 2026-12-27. The holder in the
+tree now runs the endpoint's connection handler
+(`SERVE_TARGET_SOCKET.md` §10 item 2).
+
 - **The holder.** `shekyl-p-loopback`'s ignored test
   `socket_holder::serve_pace_socket_holder`. The endpoint cannot bind a
   Unix socket before the cutover, so this holder writes the response
