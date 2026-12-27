@@ -179,8 +179,8 @@ outputs in this transaction to whoever holds the string.";
 /// warning has to reach that mode too.
 pub(crate) fn tx_proof_disclosure(val: &Value) -> Option<&'static str> {
     match val.get("direction").and_then(|v| v.as_str()) {
-        Some("OUTBOUND") => Some(OUTBOUND_TX_PROOF_DISCLOSURE),
-        Some("INBOUND") => Some(INBOUND_TX_PROOF_DISCLOSURE),
+        Some("outbound") => Some(OUTBOUND_TX_PROOF_DISCLOSURE),
+        Some("inbound") => Some(INBOUND_TX_PROOF_DISCLOSURE),
         _ => None,
     }
 }
@@ -529,10 +529,10 @@ mod tests {
 
     #[test]
     fn payment_proof_disclosure_follows_direction() {
-        assert!(tx_proof_disclosure(&json!({"direction": "OUTBOUND"}))
+        assert!(tx_proof_disclosure(&json!({"direction": "outbound"}))
             .expect("outbound")
             .contains("transaction's key"));
-        assert!(tx_proof_disclosure(&json!({"direction": "INBOUND"}))
+        assert!(tx_proof_disclosure(&json!({"direction": "inbound"}))
             .expect("inbound")
             .contains("amounts"));
         assert!(tx_proof_disclosure(&json!({"direction": "OTHER"})).is_none());

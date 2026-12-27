@@ -215,12 +215,12 @@ pub fn cmd_transfers(
     require_open(rpc)?;
     let mut params = json!({});
     if incoming || unmatched {
-        params["direction"] = json!("INCOMING");
+        params["direction"] = json!("incoming");
     } else if outgoing {
-        params["direction"] = json!("OUTGOING");
+        params["direction"] = json!("outgoing");
     }
     if unmatched {
-        params["attribution"] = json!("UNATTRIBUTED");
+        params["attribution"] = json!("unattributed");
     }
     match rpc.call("get_transfers", params) {
         Ok(val) => Ok(val),
@@ -323,7 +323,7 @@ fn print_transfer_row(t: &Value) {
     // An outgoing send whose state word does not say what the user should
     // do prints that beside the row: a send that ended unpaid, and a send
     // the wallet can no longer judge (rule 82).
-    if direction == "OUTGOING" {
+    if direction == "outgoing" {
         if let Some(text) = outgoing_outcome_text(state) {
             crate::out_line!("{:<10} {text}", "");
         }
@@ -336,7 +336,7 @@ fn print_transfer_row(t: &Value) {
 /// a user learns it; a node keeps no record of a send it dropped
 /// (shekyl-dev #46; Rick, 2026-12-23).
 ///
-/// A `DROPPED` send ended one of three ways (the network refused its bytes
+/// A `dropped` send ended one of three ways (the network refused its bytes
 /// when they were offered again, another send spent one of its coins, or
 /// its end date passed). In each, nothing the wallet held for it is held
 /// any more, which is not the same as every coin it named being back: one
@@ -345,7 +345,7 @@ fn print_transfer_row(t: &Value) {
 /// (a coin the other send took is already gone from it). "Holds" alone
 /// could be read as the coins, a reservation or a record.
 ///
-/// An `UNWATCHED` send is not known to have ended. The wallet's ledger
+/// An `unwatched` send is not known to have ended. The wallet's ledger
 /// holds none of the coins it spent, so the wallet cannot see whether it
 /// was mined. The text gives no cause, because there are two (a rescan
 /// from above those coins, a reorg that removed them). It never says the
@@ -353,17 +353,17 @@ fn print_transfer_row(t: &Value) {
 /// twice.
 pub(crate) fn outgoing_outcome_text(state: &str) -> Option<&'static str> {
     match state {
-        "DROPPED" => Some(
+        "dropped" => Some(
             "this send never reached the chain and now never will. The recipient was not \
              paid by it, and none of your balance is held for it any more. Send it again if \
              you still mean to pay",
         ),
-        "FAILED" => Some(
+        "failed" => Some(
             "the network refused this send, so it never reached the chain. The recipient was \
              not paid by it, and none of your balance is held for it. Send it again if you \
              still mean to pay",
         ),
-        "UNWATCHED" => Some(
+        "unwatched" => Some(
             "this wallet can no longer see the coins this send spent, so it cannot tell whether \
              the send reached the chain. It may have paid the recipient. Ask the recipient \
              before you pay again. None of your balance is held for it",
@@ -377,39 +377,39 @@ pub(crate) fn outgoing_outcome_text(state: &str) -> Option<&'static str> {
 /// be spent from this wallet — not the protocol mechanism (rule 81).
 pub(crate) fn unspendable_reason_text(reason: &str) -> String {
     match reason {
-        "PQC_LEAF_MISMATCH" => "the sender's transaction published a leaf entry this wallet \
+        "pqc-leaf-mismatch" => "the sender's transaction published a leaf entry this wallet \
                                 cannot open; this output can never be spent from here — \
                                 contact the sender"
             .to_owned(),
-        "PQC_LEAF_ENTRY_ABSENT" => "the sender's transaction carries no leaf entry for this \
+        "pqc-leaf-entry-absent" => "the sender's transaction carries no leaf entry for this \
                                     output; this output can never be spent from here — \
                                     contact the sender"
             .to_owned(),
-        "MULTISIG_ENTRY_ABSENT" => "the sender's transaction paid this group without the \
+        "multisig-entry-absent" => "the sender's transaction paid this group without the \
                                     group's record; this output can never be spent from \
                                     here — contact the sender"
             .to_owned(),
-        "MULTISIG_GROUP_SIZE" => "the sender's transaction names a different group than \
+        "multisig-group-size" => "the sender's transaction names a different group than \
                                   this wallet; this output can never be spent from here — \
                                   contact the sender"
             .to_owned(),
-        "MULTISIG_HASHES_UNDECRYPTABLE" => "the sender's transaction published a group record \
+        "multisig-hashes-undecryptable" => "the sender's transaction published a group record \
                                             this wallet cannot open; this output can never be \
                                             spent from here — contact the sender"
             .to_owned(),
-        "MULTISIG_MEMBER_DECAP" => "this wallet cannot open its part of the sender's \
+        "multisig-member-decap" => "this wallet cannot open its part of the sender's \
                                     transaction; this output can never be spent from here — \
                                     contact the sender"
             .to_owned(),
-        "MULTISIG_MEMBER_KEY_HASH" => "the sender's transaction records a different key for \
+        "multisig-member-key-hash" => "the sender's transaction records a different key for \
                                        this wallet; this output can never be spent from here — \
                                        contact the sender"
             .to_owned(),
-        "MULTISIG_DUPLICATE_KEY_HASH" => "the sender's transaction repeats a member of this \
+        "multisig-duplicate-key-hash" => "the sender's transaction repeats a member of this \
                                           group; this output can never be spent from here — \
                                           contact the sender"
             .to_owned(),
-        "MULTISIG_LEAF_MISMATCH" => "the sender's transaction published a record that does not \
+        "multisig-leaf-mismatch" => "the sender's transaction published a record that does not \
                                      match this group; this output can never be spent from \
                                      here — contact the sender"
             .to_owned(),
@@ -524,7 +524,7 @@ fn refusal_words(e: &RpcError) -> Option<String> {
 fn refusal_remedy(cause: &str, held: bool) -> &'static str {
     if held {
         match cause {
-            "reference_too_recent" | "reference_not_found" => {
+            "reference-too-recent" | "reference-unknown" => {
                 "The wallet will offer this same transaction again once the node has caught \
                  up. Do not send this payment again yourself"
             }
@@ -535,11 +535,11 @@ fn refusal_remedy(cause: &str, held: bool) -> &'static str {
         }
     } else {
         match cause {
-            "reference_too_recent" | "reference_not_found" => {
+            "reference-too-recent" | "reference-unknown" => {
                 "Nothing was sent. Wait until the node has caught up, then build the payment \
                  again"
             }
-            "double_spend_conflict" => "Refresh and check your history before sending again",
+            "double-spend-conflict" => "Refresh and check your history before sending again",
             _ => "Build the payment again",
         }
     }
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(
             refusal_words(&refused(
                 "the reason",
-                json!({"verdict": "rejected", "cause": "double_spend_conflict"})
+                json!({"verdict": "rejected", "cause": "double-spend-conflict"})
             ))
             .as_deref(),
             Some("the reason. Refresh and check your history before sending again")
@@ -642,7 +642,7 @@ mod tests {
             refusal_words(&RpcError::Rpc {
                 code: i64::from(WalletRpcErrorCode::SubmitLoopBreakerTripped.as_i32()),
                 message: "sends are paused".to_owned(),
-                data: Some(json!({"cause": "stale_root"})),
+                data: Some(json!({"cause": "stale-root"})),
             }),
             None
         );
@@ -658,7 +658,7 @@ mod tests {
     fn a_held_resend_does_not_ask_for_a_second_payment() {
         let submit_stale = refusal_words(&refused(
             "the reason",
-            json!({"verdict": "rejected", "cause": "stale_root"}),
+            json!({"verdict": "rejected", "cause": "stale-root"}),
         ))
         .expect("worded");
         assert!(
@@ -667,7 +667,7 @@ mod tests {
         );
         let held_stale = refusal_words(&refused(
             "the reason",
-            json!({"verdict": "rejected", "cause": "stale_root", "ended": false}),
+            json!({"verdict": "rejected", "cause": "stale-root", "ended": false}),
         ))
         .expect("worded");
         assert!(held_stale.contains("funds stay locked"), "{held_stale}");
@@ -678,7 +678,7 @@ mod tests {
 
         let submit_behind = refusal_words(&refused(
             "the reason",
-            json!({"verdict": "rejected", "cause": "reference_too_recent"}),
+            json!({"verdict": "rejected", "cause": "reference-too-recent"}),
         ))
         .expect("worded");
         assert!(
@@ -687,7 +687,7 @@ mod tests {
         );
         let held_behind = refusal_words(&refused(
             "the reason",
-            json!({"verdict": "rejected", "cause": "reference_too_recent", "ended": false}),
+            json!({"verdict": "rejected", "cause": "reference-too-recent", "ended": false}),
         ))
         .expect("worded");
         assert!(
@@ -700,7 +700,7 @@ mod tests {
         );
         let held_unknown = refusal_words(&refused(
             "the reason",
-            json!({"verdict": "rejected", "cause": "reference_not_found", "ended": false}),
+            json!({"verdict": "rejected", "cause": "reference-unknown", "ended": false}),
         ))
         .expect("worded");
         assert_eq!(held_behind, held_unknown);
@@ -779,15 +779,15 @@ mod tests {
     fn unspendable_reasons_say_the_output_cannot_be_spent() {
         use super::unspendable_reason_text;
         for reason in [
-            "PQC_LEAF_MISMATCH",
-            "PQC_LEAF_ENTRY_ABSENT",
-            "MULTISIG_ENTRY_ABSENT",
-            "MULTISIG_GROUP_SIZE",
-            "MULTISIG_HASHES_UNDECRYPTABLE",
-            "MULTISIG_MEMBER_DECAP",
-            "MULTISIG_MEMBER_KEY_HASH",
-            "MULTISIG_DUPLICATE_KEY_HASH",
-            "MULTISIG_LEAF_MISMATCH",
+            "pqc-leaf-mismatch",
+            "pqc-leaf-entry-absent",
+            "multisig-entry-absent",
+            "multisig-group-size",
+            "multisig-hashes-undecryptable",
+            "multisig-member-decap",
+            "multisig-member-key-hash",
+            "multisig-duplicate-key-hash",
+            "multisig-leaf-mismatch",
         ] {
             let text = unspendable_reason_text(reason);
             assert!(
@@ -808,12 +808,12 @@ mod tests {
     /// A send that ended without reaching the chain says so in the user's
     /// terms: it is over, the recipient was not paid, and sending it again
     /// is the user's to do. Every other state's word says enough on its own.
-    /// Red edit: return `None` for `DROPPED`, the bare word the stressnet's
+    /// Red edit: return `None` for `dropped`, the bare word the stressnet's
     /// four lost sends showed (shekyl-dev #46).
     #[test]
     fn a_send_that_ended_unmined_says_it_is_over_and_unpaid() {
         use super::outgoing_outcome_text;
-        for state in ["DROPPED", "FAILED"] {
+        for state in ["dropped", "failed"] {
             let text =
                 outgoing_outcome_text(state).unwrap_or_else(|| panic!("{state} says nothing"));
             for part in [
@@ -825,18 +825,18 @@ mod tests {
                 assert!(text.contains(part), "{state}: {part}: {text}");
             }
         }
-        for state in ["PENDING", "CONFIRMED", "SPENT", "UNSPENDABLE", "ABANDONED"] {
+        for state in ["pending", "confirmed", "spent", "unspendable", "abandoned"] {
             assert_eq!(outgoing_outcome_text(state), None, "{state}");
         }
     }
 
     /// A send the wallet can no longer judge never tells its user to pay
-    /// again: it may have been mined. Red edit: give `UNWATCHED` the
-    /// `DROPPED` text, and a user who follows it pays twice.
+    /// again: it may have been mined. Red edit: give `unwatched` the
+    /// `dropped` text, and a user who follows it pays twice.
     #[test]
     fn a_send_out_of_view_says_to_ask_the_recipient_first() {
         use super::outgoing_outcome_text;
-        let text = outgoing_outcome_text("UNWATCHED").expect("UNWATCHED says");
+        let text = outgoing_outcome_text("unwatched").expect("UNWATCHED says");
         for part in [
             "cannot tell whether the send reached the chain",
             "may have paid the recipient",

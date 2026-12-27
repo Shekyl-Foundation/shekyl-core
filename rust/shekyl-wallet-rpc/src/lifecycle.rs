@@ -37,7 +37,7 @@ use crate::tenant::{
     require_open_engine, AtTip, DaemonTarget, OpenTasks, SharedEngine, TenantState,
 };
 use crate::types::{
-    capability_mode_str, CreateWalletResult, OpenWalletResult, StakeResult, WalletHandle,
+    CapabilityMode, CreateWalletResult, OpenWalletResult, StakeResult, WalletHandle,
 };
 
 /// Params for `create_wallet`.
@@ -599,8 +599,8 @@ fn wallet_handle(
 ) -> WalletHandle {
     WalletHandle {
         name: name.to_owned(),
-        capability: capability_mode_str(engine.capability()).to_owned(),
-        network: crate::types::network_wire(engine.network()).to_owned(),
+        capability: CapabilityMode::from(engine.capability()),
+        network: engine.network(),
         restore_height_hint,
     }
 }
@@ -951,7 +951,7 @@ pub(crate) async fn stake(
     encode(&StakeResult {
         slot: outcome.p_slot,
         shard: outcome.shard_ids,
-        state: StakingRecordState::Gathering.as_str().to_owned(),
+        state: StakingRecordState::Gathering.into(),
     })
 }
 
@@ -1231,8 +1231,8 @@ fn stand_in_create_wallet() -> CreateWalletResult {
     CreateWalletResult {
         wallet: WalletHandle {
             name: String::new(),
-            capability: String::new(),
-            network: String::new(),
+            capability: CapabilityMode::Full,
+            network: shekyl_engine_core::Network::Mainnet,
             restore_height_hint: None,
         },
         restore_height: 0,
@@ -1779,7 +1779,7 @@ mod tests {
 
         let err = stake(
             &tenants,
-            &json!({ "amount": STAKE, "password": "pw", "posture": "support_complete_tree" }),
+            &json!({ "amount": STAKE, "password": "pw", "posture": "support-complete-tree" }),
             AtTip::NotUnderTest(&tenants),
         )
         .await
@@ -1836,7 +1836,7 @@ mod tests {
             &json!({
                 "amount": STAKE,
                 "password": "pw",
-                "posture": "support_complete_tree",
+                "posture": "support-complete-tree",
                 "acknowledge_non_earning_unbounded": true
             }),
             AtTip::NotUnderTest(&tenants),

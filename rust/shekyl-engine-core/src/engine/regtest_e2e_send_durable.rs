@@ -50,7 +50,7 @@ fn outgoing_state(server: &WalletServer, txid: &str) -> Option<String> {
         .as_array()
         .expect("get_transfers lists rows")
         .iter()
-        .find(|row| row["tx_hash"] == txid && row["direction"] == "OUTGOING")
+        .find(|row| row["tx_hash"] == txid && row["direction"] == "outgoing")
         .map(|row| row["state"].as_str().expect("state").to_owned())
 }
 
@@ -96,7 +96,7 @@ async fn a_send_survives_a_kill_after_its_accept() {
         "the send's record survived the kill"
     );
     let proof = second.ok("get_tx_proof", json!({"txid": txid, "address": recipient}));
-    assert_eq!(proof["direction"], "OUTBOUND", "{proof}");
+    assert_eq!(proof["direction"], "outbound", "{proof}");
     let checked = second.ok(
         "check_tx_proof",
         json!({"txid": txid, "address": recipient, "proof": proof["proof"]}),
@@ -123,7 +123,7 @@ async fn a_send_survives_a_kill_after_its_accept() {
     refresh(&second);
     assert_eq!(
         outgoing_state(&second, &txid).as_deref(),
-        Some("CONFIRMED"),
+        Some("confirmed"),
         "mined and confirmed"
     );
     assert_eq!(

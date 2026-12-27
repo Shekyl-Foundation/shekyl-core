@@ -67,8 +67,8 @@ and `get_stakes` are REJECTED, not pending (emission claims are
 engine-side; `principal_stakes()` is RPC-forbidden as the P↔principal
 edge). See the OpenAPI header registry and `docs/FOLLOWUPS.md`.
 
-Honest `OUTGOING` transfer history landed with PR-SJ-2 (send-journal
-projection), closing the Phase 4b `get_transfers` OUTGOING-filter
+Honest `outgoing` transfer history landed with PR-SJ-2 (send-journal
+projection), closing the Phase 4b `get_transfers` outgoing-filter
 FOLLOWUP. `submit_pending_tx` reports the real daemon verdict
 (`accepted` / `already-in-pool` / `already-in-chain` with verdict-scoped
 `confirmed_height`), closing another.
