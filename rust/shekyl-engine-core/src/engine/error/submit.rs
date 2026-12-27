@@ -626,7 +626,8 @@ pub enum OutputSelectorError {
 
 /// A wallet-side signing fault outside the transaction builder.
 ///
-/// Closed: a new fault is a variant, and the wire carries [`Self::keyword`].
+/// Closed: a new fault is a variant. The wallet RPC writes each as its own
+/// keyword, from the contract's wire copy of this set.
 /// The builder's own faults travel as [`shekyl_tx_builder::SignFault`], not
 /// as one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -657,45 +658,6 @@ pub enum SignerFault {
     KeySetNotServed,
 }
 
-impl SignerFault {
-    /// Every wallet-side fault, in declaration order.
-    pub const ALL: [Self; 10] = [
-        Self::Primitive,
-        Self::HandleMismatch,
-        Self::MissingKeyImage,
-        Self::SourceDecapsulation,
-        Self::RidNotEncodable,
-        Self::Proof,
-        Self::BulletproofParse,
-        Self::Randomness,
-        Self::ExitKeysNotHeld,
-        Self::KeySetNotServed,
-    ];
-
-    /// The fault's wire keyword (`data.fault` on `-29119`).
-    #[must_use]
-    pub const fn keyword(self) -> &'static str {
-        match self {
-            Self::Primitive => "primitive",
-            Self::HandleMismatch => "handle-mismatch",
-            Self::MissingKeyImage => "missing-key-image",
-            Self::SourceDecapsulation => "source-decapsulation",
-            Self::RidNotEncodable => "rid-not-encodable",
-            Self::Proof => "proof",
-            Self::BulletproofParse => "bulletproof-parse",
-            Self::Randomness => "randomness",
-            Self::ExitKeysNotHeld => "exit-keys-not-held",
-            Self::KeySetNotServed => "key-set-not-served",
-        }
-    }
-}
-
-impl core::fmt::Display for SignerFault {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.keyword())
-    }
-}
-
 /// Failures from `Signer::sign_transfer`. Phase 0h binding form
 /// per `STAGE_1_PR_5_PENDING_TX_ENGINE.md` §4 (R11 (b) segment-2b
 /// closure as separate `LocalSigner` / `SigningActor`).
@@ -720,7 +682,7 @@ pub enum SignerError {
 
     /// The wallet's own state did not hold what signing needs: a bug, named
     /// by [`SignerFault`].
-    #[error("signer internal fault ({fault})")]
+    #[error("signer internal fault ({fault:?})")]
     Internal {
         /// The fault.
         fault: SignerFault,

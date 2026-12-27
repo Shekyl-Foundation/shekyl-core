@@ -1099,8 +1099,8 @@ pub enum WalletRpcError {
     /// wallet state signing reads. A bug, never the request's doing.
     #[error("the wallet's signer hit an internal fault ({fault}) — report it; the wallet log has the detail")]
     SignerFailed {
-        /// The fault, one keyword from a closed set.
-        fault: &'static str,
+        /// The fault, a word of the signer's set or of the builder's.
+        fault: crate::wire_words::SignFaultWord,
     },
     /// `-29123`: the amount needs more inputs than one transaction spends.
     #[error(
@@ -2372,7 +2372,7 @@ impl From<SendError> for WalletRpcError {
             // reopen the wallet.
             SendError::SignerUnavailable | SendError::LedgerStopped(_) => Self::WalletSessionEnded,
             SendError::SignerFailed { fault } => Self::SignerFailed {
-                fault: fault.keyword(),
+                fault: fault.into(),
             },
             SendError::BuildInvariant { reason } => internal_detail("build invariant", reason),
             SendError::SpendUnavailableRebuilding { .. } => Self::SpendUnavailableRebuilding,
@@ -2412,7 +2412,7 @@ impl From<SignFault> for WalletRpcError {
             SignFault::SpentOutputNotInLeafChunk { input } => Self::InputNotInTree { input },
             SignFault::PqcLeafMismatch { input } => Self::InputUnspendable { input },
             SignFault::Internal(internal) => Self::SignerFailed {
-                fault: internal.keyword(),
+                fault: internal.into(),
             },
         }
     }
@@ -3588,16 +3588,7 @@ impl WalletRpcError {
         CurveTreeStoreCause::collect(names);
         WalletFileWord::collect(names);
         OlderSide::collect(names);
-        foreign_words(
-            names,
-            &shekyl_engine_core::SignerFault::ALL,
-            shekyl_engine_core::SignerFault::keyword,
-        );
-        foreign_words(
-            names,
-            &shekyl_engine_core::InternalSignFault::ALL,
-            shekyl_engine_core::InternalSignFault::keyword,
-        );
+        crate::wire_words::SignFaultWord::collect(names);
         SaveTarget::collect(names);
         SaveStep::collect(names);
         FinalityBreachWord::collect(names);
@@ -5698,7 +5689,9 @@ mod tests {
                         matches!(
                             err,
                             WalletRpcError::SignerFailed {
-                                fault: "membership-self-check"
+                                fault: crate::wire_words::SignFaultWord::Builder(
+                                    crate::wire_words::InternalSignFaultWord::MembershipSelfCheck
+                                )
                             }
                         ),
                         "{lane}: {err:?}"
@@ -5807,21 +5800,17 @@ mod tests {
     /// docs, or the docs name a keyword nothing emits.
     #[test]
     fn the_signer_fault_keywords_are_the_documented_set() {
+        use crate::wire_words::{InternalSignFaultWord, SignerFaultWord};
         use std::collections::BTreeSet;
-        let emitted: BTreeSet<&str> = shekyl_engine_core::InternalSignFault::ALL
+        let emitted: BTreeSet<&str> = InternalSignFaultWord::WORDS
             .iter()
-            .map(|f| f.keyword())
-            .chain(
-                shekyl_engine_core::SignerFault::ALL
-                    .iter()
-                    .map(|f| f.keyword()),
-            )
+            .chain(SignerFaultWord::WORDS)
+            .copied()
             .collect();
         assert_eq!(
             emitted.len(),
-            shekyl_engine_core::InternalSignFault::ALL.len()
-                + shekyl_engine_core::SignerFault::ALL.len(),
-            "no keyword names two faults"
+            InternalSignFaultWord::WORDS.len() + SignerFaultWord::WORDS.len(),
+            "no keyword names two faults, so `data.fault` needs no tag"
         );
 
         fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
