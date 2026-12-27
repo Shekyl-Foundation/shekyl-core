@@ -297,7 +297,7 @@ impl Draws {
         seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     ) -> Self {
         use shekyl_crypto_pq::account::{normalize_seed, Network};
-        use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+        use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
 
         let stake = arc.read().await.stake_handle().expect("a staker");
         let key: Arc<dyn shekyl_p_host::PassKey> =
@@ -316,10 +316,14 @@ impl Draws {
             .await
             .expect("bind the serving endpoint");
         let client = client_through(endpoint.addr(), proving_timeouts()).await;
-        let receipt_key = derive_archival_p_keys(&normalize_seed(seed), Network::Regtest, SLOT)
-            .expect("derive persona keys")
-            .serving
-            .receipt_sign_pk;
+        let receipt_key = derive_archival_p_keys(
+            &normalize_seed(seed),
+            &derive_exit_keys(&normalize_seed(seed), Network::Regtest, SLOT)
+                .expect("exit keys derive"),
+        )
+        .expect("derive persona keys")
+        .serving
+        .receipt_sign_pk;
         let anchor = top
             .checked_sub_count(depth)
             .expect("the chain was mined past the anchor depth");

@@ -10,7 +10,11 @@ use crate::fn_dsa_hybrid::HybridEd25519FnDsa;
 const MASTER: [u8; MASTER_SEED_BYTES] = [0x33u8; MASTER_SEED_BYTES];
 
 fn keys() -> ArchivalPKeys {
-    derive_archival_p_keys(&MASTER, Network::Mainnet, 0).expect("derive P keys")
+    derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+    )
+    .expect("derive P keys")
 }
 
 /// The identity-only fast path is byte-identical to the full bundle's
@@ -21,7 +25,11 @@ fn keys() -> ArchivalPKeys {
 #[test]
 fn identity_pk_matches_the_full_bundle() {
     for slot in [0u32, 1, 7, 4_000_000] {
-        let full = derive_archival_p_keys(&MASTER, Network::Mainnet, slot).expect("full bundle");
+        let full = derive_archival_p_keys(
+            &MASTER,
+            &derive_exit_keys(&MASTER, Network::Mainnet, slot).expect("exit keys derive"),
+        )
+        .expect("full bundle");
         let fast =
             derive_archival_p_identity_pk(&MASTER, Network::Mainnet, slot).expect("identity-only");
         assert_eq!(
@@ -126,8 +134,16 @@ fn wrong_label_yields_different_key() {
 /// `p_slot` separation: distinct slots derive distinct personas.
 #[test]
 fn distinct_slots_yield_distinct_personas() {
-    let k0 = derive_archival_p_keys(&MASTER, Network::Mainnet, 0).unwrap();
-    let k1 = derive_archival_p_keys(&MASTER, Network::Mainnet, 1).unwrap();
+    let k0 = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+    )
+    .unwrap();
+    let k1 = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, Network::Mainnet, 1).expect("exit keys derive"),
+    )
+    .unwrap();
     assert_ne!(
         k0.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
         k1.custody.hybrid_sign_pk.to_canonical_bytes().unwrap()
@@ -186,10 +202,22 @@ fn receipt_key_recovers_from_the_seed() {
 #[test]
 fn receipt_key_is_scoped_to_slot_and_network() {
     let here = keys();
-    let other_slot = derive_archival_p_keys(&MASTER, Network::Mainnet, 1).expect("slot 1");
-    let other_net = derive_archival_p_keys(&MASTER, Network::Stagenet, 0).expect("stagenet");
-    let other_seed = derive_archival_p_keys(&[0x34u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
-        .expect("another wallet");
+    let other_slot = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, Network::Mainnet, 1).expect("exit keys derive"),
+    )
+    .expect("slot 1");
+    let other_net = derive_archival_p_keys(
+        &MASTER,
+        &derive_exit_keys(&MASTER, Network::Stagenet, 0).expect("exit keys derive"),
+    )
+    .expect("stagenet");
+    let other_seed = derive_archival_p_keys(
+        &[0x34u8; MASTER_SEED_BYTES],
+        &derive_exit_keys(&[0x34u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
+            .expect("exit keys derive"),
+    )
+    .expect("another wallet");
     for (what, other) in [
         ("slot", &other_slot),
         ("network", &other_net),

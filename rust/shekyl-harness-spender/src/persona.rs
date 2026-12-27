@@ -39,7 +39,7 @@ use shekyl_archival_retention::{
     ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
 use shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::archival::{BondRecord, Holdings, ReceiptSignPk};
@@ -93,8 +93,11 @@ impl Persona {
     /// If the derivation fails, which a 64-byte master never makes it do.
     #[must_use]
     pub fn from_master(master: &[u8; MASTER_SEED_BYTES], network: Network, p_slot: u32) -> Self {
-        let keys = derive_archival_p_keys(master, network, p_slot)
-            .expect("a master seed derives a persona");
+        let keys = derive_archival_p_keys(
+            master,
+            &derive_exit_keys(master, network, p_slot).expect("exit keys derive"),
+        )
+        .expect("a master seed derives a persona");
         Self {
             keys,
             draw: MlDsaDraw::default(),

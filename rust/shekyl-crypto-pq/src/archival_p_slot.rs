@@ -44,13 +44,23 @@ use crate::CryptoError;
 /// Every secret wipes on drop through its own type, as in
 /// [`super::ArchivalPKeys`]. The type is not `Clone` and has no `Debug`.
 pub struct ExitKeys {
+    /// The network these keys were derived under.
+    net: Network,
     /// The slot these keys belong to.
     p_slot: u32,
     keys: PaymentKeys,
 }
 
 impl ExitKeys {
-    /// The slot these keys belong to.
+    /// The network these keys were derived under. A persona bundle built
+    /// from them takes this network, so the two cannot be of two networks.
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
+    /// The slot these keys belong to. A persona bundle built from them
+    /// takes this slot, so the two cannot be of two slots.
     #[must_use]
     pub fn p_slot(&self) -> u32 {
         self.p_slot
@@ -100,7 +110,10 @@ impl ExitKeys {
 
     /// The public half: what the staking service is handed, and what an
     /// output to these keys is built to. The only producer of
-    /// [`ExitDestination`], so its three keys are one slot's by construction.
+    /// [`ExitDestination`] outside its stored form, so its three keys are
+    /// one slot's by construction. The other is the custody block, which
+    /// stores this value as the wallet's derivation made it and is read
+    /// back under its seal (`super::PersonaCustodyKeys::exit_destination`).
     #[must_use]
     pub fn destination(&self) -> ExitDestination {
         ExitDestination {
@@ -115,7 +128,9 @@ impl ExitKeys {
 /// and its ML-KEM-768 encapsulation key. A holder can pay the exit keys and
 /// can spend nothing from them.
 ///
-/// Fields are private and the sole producer is [`ExitKeys::destination`].
+/// Fields are private. It is made by [`ExitKeys::destination`], and read
+/// back from the custody block that stored one so made: the wire form
+/// below is crate-private and the block is its only reader and writer.
 /// `Debug` names the kind and prints no key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExitDestination {
@@ -142,7 +157,47 @@ impl ExitDestination {
     pub fn ml_kem_ek(&self) -> &[u8; ML_KEM_768_EK_LEN] {
         &self.ml_kem_ek
     }
+
+    /// Wire width, in the order [`Self::write_to`] lays the keys out: the
+    /// spend key, the X25519 key, then the encapsulation key.
+    pub(super) const WIRE_BYTES: usize =
+        std::mem::size_of::<SpendPublicKey>() + X25519_PUBLIC_BYTES + ML_KEM_768_EK_LEN;
+
+    /// Append the wire bytes. Every field is named, so a new one does not
+    /// compile here until it is written.
+    pub(super) fn write_to(&self, out: &mut Vec<u8>) {
+        let start = out.len();
+        let Self {
+            spend_pk,
+            x25519_pk,
+            ml_kem_ek,
+        } = self;
+        out.extend_from_slice(spend_pk.as_canonical_bytes());
+        out.extend_from_slice(x25519_pk);
+        out.extend_from_slice(ml_kem_ek.as_slice());
+        debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
+    }
+
+    /// Read the wire bytes from the front of `cursor`. `None` when they run
+    /// out. Every value of these widths is accepted here: a key that does
+    /// not parse is refused where an output is built to it
+    /// ([`crate::exit_outputs::release_outputs_ahead`]).
+    pub(super) fn read_from(cursor: &mut &[u8]) -> Option<Self> {
+        let (spend, rest) =
+            cursor.split_first_chunk::<{ std::mem::size_of::<SpendPublicKey>() }>()?;
+        let (x25519_pk, rest) = rest.split_first_chunk::<X25519_PUBLIC_BYTES>()?;
+        let (ml_kem_ek, rest) = rest.split_first_chunk::<ML_KEM_768_EK_LEN>()?;
+        *cursor = rest;
+        Some(Self {
+            spend_pk: SpendPublicKey::from_canonical_bytes(*spend),
+            x25519_pk: *x25519_pk,
+            ml_kem_ek: Box::new(*ml_kem_ek),
+        })
+    }
 }
+
+/// Width of the X25519 public key in [`ExitDestination`].
+const X25519_PUBLIC_BYTES: usize = 32;
 
 impl std::fmt::Debug for ExitDestination {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -166,7 +221,7 @@ pub fn derive_exit_keys(
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_VIEW_INFO, p_slot),
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
     )?;
-    Ok(ExitKeys { p_slot, keys })
+    Ok(ExitKeys { net, p_slot, keys })
 }
 
 /// The public half of a slot's **control key** (`STAKING_SERVICE.md`
