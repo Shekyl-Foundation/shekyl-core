@@ -10,10 +10,11 @@ use super::*;
 use crate::account::MASTER_SEED_BYTES;
 use crate::archival_p::{
     derive_archival_p_keys, derive_exit_keys, derive_persona_handoff, derive_release_tx_key_seed,
-    ExitDestination, PersonaCustodyKeys, PersonaServingKeys,
+    derive_slot_claim_anchors, ExitDestination, PersonaCustodyKeys, PersonaServingKeys,
 };
+use crate::claim_key::CLAIM_ANCHOR_LEN;
 use crate::exit_outputs::{exit_outputs_hash, AmountFreeOutput};
-use crate::kem::X25519_SECRET_LEN;
+use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
 use crate::keys::SpendPublicKey;
 use crate::output::construct_output;
 use crate::TxKey;
@@ -30,6 +31,7 @@ fn blocks(p_slot: u32) -> (PersonaCustodyBlock, PersonaServingBlock) {
     derive_persona_handoff(
         &SEED,
         &derive_exit_keys(&SEED, NET, p_slot).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&SEED, NET, p_slot),
     )
     .expect("handoff")
 }
@@ -247,16 +249,57 @@ fn a_changed_byte_or_another_key_fails_the_tag() {
 
 /// Where the custody plaintext carries the exit destination: its last
 /// [`ExitDestination::WIRE_BYTES`], the three keys in the order spend,
-/// X25519, encapsulation key. Offsets are from the plaintext's start.
-fn destination_offsets() -> [usize; 3] {
+/// X25519, encapsulation key, then the exit anchor. Offsets are from the
+/// plaintext's start.
+fn destination_offsets() -> [usize; 4] {
     let spend = PersonaBlockKind::Custody.plaintext_bytes() - ExitDestination::WIRE_BYTES;
     let x25519 = spend + std::mem::size_of::<SpendPublicKey>();
     let ml_kem_ek = x25519 + X25519_SECRET_LEN;
-    [spend, x25519, ml_kem_ek]
+    let anchor = ml_kem_ek + ML_KEM_768_EK_LEN;
+    [spend, x25519, ml_kem_ek, anchor]
+}
+
+/// Where the custody plaintext carries the persona anchor: the
+/// [`CLAIM_ANCHOR_LEN`] bytes just before the exit destination.
+fn persona_anchor_offset() -> usize {
+    PersonaBlockKind::Custody.plaintext_bytes() - ExitDestination::WIRE_BYTES - CLAIM_ANCHOR_LEN
+}
+
+/// The custody block carries the persona anchor a payment to the persona
+/// binds, and authenticates it: the opened keys' payment destination holds
+/// the slot's persona anchor, a byte changed in it in the sealed form fails
+/// the tag, and in the handoff form it is read back as another anchor.
+#[test]
+fn the_block_carries_and_seals_the_persona_anchor() {
+    let key = wrapping_key(7);
+    let (custody, _) = blocks(SLOT);
+    let anchors = derive_slot_claim_anchors(&SEED, NET, SLOT);
+    let sealed = custody.seal(&key).expect("seal");
+    let opened = PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open");
+    let keys = PersonaCustodyKeys::from_seeds(&opened).expect("custody keys");
+    assert_eq!(keys.payment_destination().anchor(), &anchors.persona());
+    assert_eq!(keys.exit_destination().anchor(), &anchors.exit());
+
+    let header = PersonaBlockKind::Custody.header_bytes();
+    let at = persona_anchor_offset();
+    let mut form = custody.to_handoff().expect("handoff").as_bytes().to_vec();
+    form[header + at] ^= 0x01;
+    let read = PersonaCustodyBlock::from_handoff(&PersonaHandoff::from_bytes(&form), NET, SLOT)
+        .expect("the handoff form reads");
+    let keys = PersonaCustodyKeys::from_seeds(&read).expect("the seeds still check");
+    assert_ne!(keys.payment_destination().anchor(), &anchors.persona());
+
+    let mut bytes = sealed;
+    bytes[header + NONCE_BYTES + at] ^= 0x01;
+    assert_eq!(
+        PersonaCustodyBlock::open(&bytes, &key, NET, SLOT).err(),
+        Some(PersonaBlockError::Tag)
+    );
 }
 
 /// The custody block authenticates the exit destination it carries: a
-/// byte changed in any of its three keys, in the sealed form, fails the
+/// byte changed in any of its three keys or its anchor, in the sealed form,
+/// fails the
 /// tag (the destination sits under the header's associated data, inside the
 /// seal). The handoff form is checked at the same offsets to show they are
 /// the destination's: there the change is read back as another destination,
@@ -268,7 +311,7 @@ fn a_block_whose_stored_destination_is_altered_is_refused() {
     let (custody, _) = blocks(SLOT);
     let stored = derive_exit_keys(&SEED, NET, SLOT)
         .expect("exit keys derive")
-        .destination();
+        .destination(&derive_slot_claim_anchors(&SEED, NET, SLOT));
     let sealed = custody.seal(&key).expect("seal");
     let handoff = custody.to_handoff().expect("handoff");
     let header = PersonaBlockKind::Custody.header_bytes();
@@ -304,7 +347,7 @@ fn built_release_hash(amounts: [u64; 2]) -> shekyl_types::ExitOutputsHash {
     let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(&SEED, NET, SLOT));
     let exit = derive_exit_keys(&SEED, NET, SLOT)
         .expect("exit keys derive")
-        .destination();
+        .destination(&derive_slot_claim_anchors(&SEED, NET, SLOT));
     let outputs: Vec<AmountFreeOutput> = tx_key
         .place(amounts.to_vec())
         .into_iter()
@@ -340,6 +383,7 @@ fn the_custody_hash_is_the_hash_of_a_release_built_from_the_same_keys() {
     let bundle = derive_archival_p_keys(
         &SEED,
         &derive_exit_keys(&SEED, NET, SLOT).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&SEED, NET, SLOT),
     )
     .expect("bundle");
     let from_bundle = bundle.custody.exit_outputs_hash().expect("hash");
@@ -480,6 +524,7 @@ mod snapshot {
         let (custody, serving) = derive_persona_handoff(
             &SNAP_SEED,
             &derive_exit_keys(&SNAP_SEED, SNAP_NET, SNAP_SLOT).expect("exit keys derive"),
+            &derive_slot_claim_anchors(&SNAP_SEED, SNAP_NET, SNAP_SLOT),
         )
         .expect("handoff");
         let body = PersonaBodyStoreKey(HeapSecret::copied_from(&SNAP_BODY_KEY));

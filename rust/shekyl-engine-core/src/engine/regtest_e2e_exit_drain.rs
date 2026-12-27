@@ -27,7 +27,7 @@ use shekyl_archival_bond_builder::build_release_vin;
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::account::{account_from_seed, MASTER_SEED_BYTES, SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_archival_p_keys, derive_exit_keys, derive_release_tx_key_seed,
+    derive_archival_p_keys, derive_exit_keys, derive_release_tx_key_seed, derive_slot_claim_anchors,
 };
 use shekyl_crypto_pq::exit_outputs::{release_outputs_ahead, RELEASE_OUTPUTS};
 use shekyl_crypto_pq::label::sentinel_plaintext;
@@ -171,7 +171,9 @@ async fn release_paying_the_exit_keys(
     // The exit's own balance (`AssembleRelease`): the pair and the bond in,
     // the fee and two outputs out.
     let exit_keys = derive_exit_keys(master_seed, NETWORK, SLOT).expect("the exit keys");
-    let keys = derive_archival_p_keys(master_seed, &exit_keys).expect("the persona's keys");
+    let anchors = derive_slot_claim_anchors(master_seed, NETWORK, SLOT);
+    let keys =
+        derive_archival_p_keys(master_seed, &exit_keys, &anchors).expect("the persona's keys");
     let vin = build_release_vin(keys.bond_post_keys(), bonded).expect("the release input");
     assert_eq!(
         p_canonical_id_from_hybrid_pubkey(&vin.vin().hybrid_public_key),
@@ -185,7 +187,7 @@ async fn release_paying_the_exit_keys(
 
     // The two outputs pay the slot's exit keys under the slot's release
     // transaction key: the outputs a wallet can name before it bonds.
-    let destination = exit_keys.destination();
+    let destination = exit_keys.destination(&anchors);
     let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(master_seed, NETWORK, SLOT));
     let label = sentinel_plaintext();
     let recipients: Vec<Recipient<'_>> = amounts

@@ -157,6 +157,7 @@ mod tests {
         let persona = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 0),
         )
         .expect("derive a test persona");
 
@@ -191,11 +192,13 @@ mod tests {
         let mine = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 0),
         )
         .expect("derive persona 0");
         let other = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 1).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 1),
         )
         .expect("derive persona 1");
 

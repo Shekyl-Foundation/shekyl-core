@@ -34,6 +34,7 @@ fn persona(slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &SEED,
         &derive_exit_keys(&SEED, Network::Regtest, slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&SEED, Network::Regtest, slot),
     )
     .expect("derive a test persona")
 }

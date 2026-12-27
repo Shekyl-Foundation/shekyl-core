@@ -39,7 +39,9 @@ use shekyl_archival_retention::{
     ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors, ArchivalPKeys,
+};
 use shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::archival::{BondRecord, Holdings, ReceiptSignPk};
@@ -96,6 +98,7 @@ impl Persona {
         let keys = derive_archival_p_keys(
             master,
             &derive_exit_keys(master, network, p_slot).expect("exit keys derive"),
+            &derive_slot_claim_anchors(master, network, p_slot),
         )
         .expect("a master seed derives a persona");
         Self {

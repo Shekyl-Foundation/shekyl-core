@@ -57,7 +57,7 @@ use crate::account::Network;
 pub const PERSONA_KEYSTORE_MAGIC: [u8; 8] = *b"SHEKYLPK";
 
 /// The custody block's layout version (rule 142).
-pub const PERSONA_CUSTODY_BLOCK_VERSION: u8 = 2;
+pub const PERSONA_CUSTODY_BLOCK_VERSION: u8 = 3;
 
 /// The serving block's layout version (rule 142).
 pub const PERSONA_SERVING_BLOCK_VERSION: u8 = 1;

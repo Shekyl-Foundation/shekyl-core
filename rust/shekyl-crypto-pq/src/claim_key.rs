@@ -92,7 +92,17 @@ pub const CLAIM_ANCHOR_LEN: usize = 32;
 /// the wallet's cache of each persona slot's anchors (§12.8). A decoded
 /// anchor is as unverified as [`Self::from_wire_unverified`]'s.
 #[derive(
-    Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, postcard_schema::Schema,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    Serialize,
+    Deserialize,
+    postcard_schema::Schema,
 )]
 #[serde(transparent)]
 pub struct ClaimAnchor([u8; CLAIM_ANCHOR_LEN]);

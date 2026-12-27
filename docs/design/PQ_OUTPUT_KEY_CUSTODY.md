@@ -888,15 +888,22 @@ keys, derived from the master seed under the slot labels of §12.2:
   persona (an emission claim's outputs). The staking service builds
   those claims from the slot's bundle, without the master seed
   ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-F2, STS-F4), so it cannot
-  derive this anchor: the staking service's handoff carries it beside the
-  exit keys' anchor, both public. The handoff is the service's to build
-  (its slice 7); the wallet derives and keeps both anchors per slot
-  (§12.8). The anchor's work here is to hold the service, which holds the
-  persona's spend keys, off a claim.
-- **The exit keys' anchor**, for the release's outputs. The service
-  builds the release and holds the exit keys' public keys and this
-  anchor, never the claim keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
-  §7).
+  derive this anchor: the persona's payment destination
+  (`PersonaDestination`) carries it, and the custody block the wallet
+  hands the service holds it beside the exit destination, both public
+  and sealed with the block. The wallet derives and keeps both anchors
+  per slot (§12.8). The anchor's work here is to hold the service, which
+  holds the persona's spend keys, off a claim.
+- **The exit keys' anchor**, for the release's outputs. The exit
+  destination (`ExitDestination`) carries it beside the exit keys'
+  public keys, and the service holds that destination, never the claim
+  keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7).
+
+Neither destination is made without its anchor: the wallet's open reads
+a slot's anchors from its cache, or derives them on a miss, before it
+derives that slot's bundle, and the bundle and the exit keys' public
+half take them from there (`derive_archival_p_keys`,
+`ExitKeys::destination`).
 
 Neither anchor is the account's, and they are not the same as each
 other. A claim reveals the claim keys, so one shared pair would link the

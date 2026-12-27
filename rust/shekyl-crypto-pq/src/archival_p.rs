@@ -136,6 +136,7 @@ use fips204::traits::SerDes as _;
 use zeroize::Zeroizing;
 
 use crate::account::{ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
+use crate::claim_key::ClaimAnchor;
 use crate::derivation::keygen_from_seed;
 use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use crate::kem::ML_KEM_768_EK_LEN;
@@ -528,7 +529,9 @@ impl ArchivalPKeys {
 }
 
 /// A persona's payment destination: the spend, view and ML-KEM-768
-/// encapsulation keys an output to it is built from, public only.
+/// encapsulation keys an output to it is built from, public only, and the
+/// persona destination's claim anchor, which the record of an output paid
+/// here binds (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
 ///
 /// Fields are private and the sole producer is
 /// [`PersonaCustodyKeys::payment_destination`], so holding one witnesses that the
@@ -541,6 +544,7 @@ pub struct PersonaDestination {
     spend_pk: SpendPublicKey,
     view_pk: ViewPublicKey,
     ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
+    anchor: ClaimAnchor,
 }
 
 impl PersonaDestination {
@@ -563,6 +567,13 @@ impl PersonaDestination {
     #[must_use]
     pub fn ml_kem_ek(&self) -> &[u8; ML_KEM_768_EK_LEN] {
         &self.ml_kem_ek
+    }
+
+    /// The persona destination's claim anchor: the record of an output paid
+    /// here binds it.
+    #[must_use]
+    pub fn anchor(&self) -> &ClaimAnchor {
+        &self.anchor
     }
 }
 
@@ -617,8 +628,11 @@ impl BondPostKeys<'_> {
 
 /// Derive the full `ArchivalPKeys` bundle for the network and slot of
 /// `exit`, that slot's exit keys, which the caller derived from the same
-/// `master_seed` ([`derive_exit_keys`]). The custody half carries their
-/// destination; a bundle is not built without them.
+/// `master_seed` ([`derive_exit_keys`]), with `anchors`, that slot's two
+/// claim anchors ([`derive_slot_claim_anchors`]; the wallet reads them from
+/// its per-slot cache and derives them on a miss). The custody half carries
+/// the exit destination, its anchor inside, and the persona anchor its
+/// payment destination binds; a bundle is not built without them.
 ///
 /// `master_seed` is the wallet's normalized 64-byte master seed.
 /// Byte-for-byte deterministic across architectures — pinned by the
@@ -626,8 +640,9 @@ impl BondPostKeys<'_> {
 pub fn derive_archival_p_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
     exit: &ExitKeys,
+    anchors: &SlotClaimAnchors,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    let (custody, serving) = halves::derive_persona_halves(master_seed, exit)?;
+    let (custody, serving) = halves::derive_persona_halves(master_seed, exit, anchors)?;
     Ok(ArchivalPKeys {
         p_slot: exit.p_slot(),
         custody,

@@ -26,7 +26,7 @@ use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
     derive_archival_p_keys, derive_exit_keys, derive_p_receipt_ed_seed,
-    derive_p_receipt_fn_dsa_seed,
+    derive_p_receipt_fn_dsa_seed, derive_slot_claim_anchors,
 };
 use shekyl_crypto_pq::fn_dsa_hybrid::{
     FnDsaHybridPublicKey, FnDsaHybridSecretKey, FnDsaHybridSignature, FnDsaHybridSigner,
@@ -145,6 +145,11 @@ fn bench_persona_slot(c: &mut Criterion) {
                     black_box(PERSONA_SLOT),
                 )
                 .expect("exit keys derive"),
+                &derive_slot_claim_anchors(
+                    black_box(&PERSONA_MASTER),
+                    PERSONA_NETWORK,
+                    black_box(PERSONA_SLOT),
+                ),
             )
             .expect("persona derivation")
         })

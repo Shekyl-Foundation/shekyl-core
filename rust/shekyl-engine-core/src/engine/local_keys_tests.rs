@@ -1031,6 +1031,11 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
         &[0x33u8; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
             .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x33u8; MASTER_SEED_BYTES],
+            Network::Mainnet,
+            0,
+        ),
     )
     .expect("derive archival P keys");
 

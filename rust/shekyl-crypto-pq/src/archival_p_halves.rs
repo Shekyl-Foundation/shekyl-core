@@ -33,7 +33,7 @@
 use shekyl_heap_secret::HeapSecret;
 use shekyl_onion_key::{OnionKeypair, ONION_PUBLIC_KEY_BYTES};
 
-use super::slot::{ExitDestination, ExitKeys, ReleaseTxKeySeed};
+use super::slot::{ExitDestination, ExitKeys, ReleaseTxKeySeed, SlotClaimAnchors};
 use super::{
     build_hybrid, p_expand, payment_keys_from, ArchivalPLabelRef, BondPostKeys, PaymentKeys,
     PersonaDestination, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
@@ -43,6 +43,7 @@ use super::{
     WIDE_LABEL_BYTES,
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
+use crate::claim_key::{ClaimAnchor, CLAIM_ANCHOR_LEN};
 use crate::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
 use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
@@ -314,8 +315,9 @@ impl PersonaServingPublic {
 
 /// The public half of every key the custody seeds rebuild, and beside it
 /// the public values the custody half cannot rebuild: the receipt key and
-/// the onion public key, which the bond post needs (STS-F9), and the exit
-/// destination, which the release pays.
+/// the onion public key, which the bond post needs (STS-F9), the persona
+/// destination's claim anchor, which a payment to the persona binds, and
+/// the exit destination, which the release pays.
 #[derive(Clone, Debug)]
 pub struct PersonaCustodyPublic {
     spend_pk: SpendPublicKey,
@@ -328,6 +330,9 @@ pub struct PersonaCustodyPublic {
     /// The release transaction's `R`. [`TX_KEY_LEN`] is that public key's width.
     release_r: [u8; TX_KEY_LEN],
     serving: PersonaServingPublic,
+    /// The persona destination's claim anchor, carried: the custody half
+    /// has no seed for the claim keys.
+    persona_anchor: ClaimAnchor,
     /// The exit keys' public half, carried: the release pays it, and the
     /// custody half has no seed for the exit keys.
     exit: ExitDestination,
@@ -336,8 +341,8 @@ pub struct PersonaCustodyPublic {
 impl PersonaCustodyPublic {
     /// Wire width, in the order [`Self::write_to`] lays the fields out:
     /// spend, view, the encapsulation key, the X25519 image, the identity
-    /// key, `bond_spend`, the release's `R`, then the carried serving half
-    /// and the carried exit destination.
+    /// key, `bond_spend`, the release's `R`, then the carried serving half,
+    /// the carried persona anchor and the carried exit destination.
     const WIRE_BYTES: usize = EDWARDS_PUBLIC_BYTES
         + EDWARDS_PUBLIC_BYTES
         + ML_KEM_768_EK_LEN
@@ -346,6 +351,7 @@ impl PersonaCustodyPublic {
         + HybridPublicKey::CANONICAL_LEN
         + TX_KEY_LEN
         + PersonaServingPublic::WIRE_BYTES
+        + CLAIM_ANCHOR_LEN
         + ExitDestination::WIRE_BYTES;
 
     /// The serving half's public keys, carried for the bond post and not
@@ -368,6 +374,7 @@ impl PersonaCustodyPublic {
             bond_spend_pk,
             release_r,
             serving,
+            persona_anchor,
             exit,
         } = self;
         out.extend_from_slice(spend_pk.as_canonical_bytes());
@@ -378,6 +385,7 @@ impl PersonaCustodyPublic {
         out.extend_from_slice(&canonical_hybrid(bond_spend_pk, PersonaKey::BondSpend)?);
         out.extend_from_slice(release_r);
         serving.write_to(out);
+        out.extend_from_slice(persona_anchor.as_bytes());
         exit.write_to(out);
         debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
         Ok(())
@@ -403,6 +411,7 @@ impl PersonaCustodyPublic {
             Ok(serving) => serving,
             Err(error) => return Some(Err(error)),
         };
+        let persona_anchor = ClaimAnchor::from_wire_unverified(*take::<CLAIM_ANCHOR_LEN>(cursor)?);
         let exit = ExitDestination::read_from(cursor)?;
         Some(Ok(Self {
             spend_pk,
@@ -413,13 +422,14 @@ impl PersonaCustodyPublic {
             bond_spend_pk,
             release_r,
             serving,
+            persona_anchor,
             exit,
         }))
     }
 
     /// The first rebuilt key whose canonical bytes differ from this stored
-    /// half. The carried serving keys and exit destination are named and
-    /// not compared: this half has no seed to rebuild them. Every field is
+    /// half. The carried serving keys, persona anchor and exit destination
+    /// are named and not compared: this half has no seed to rebuild them. Every field is
     /// named, so a new one is a compile error until someone decides whether
     /// the seeds rebuild it.
     fn first_differing(
@@ -435,6 +445,7 @@ impl PersonaCustodyPublic {
             bond_spend_pk,
             release_r,
             serving: _,
+            persona_anchor: _,
             exit: _,
         } = self;
         if spend_pk.as_canonical_bytes() != rebuilt.spend_pk.as_canonical_bytes() {
@@ -631,6 +642,11 @@ pub struct PersonaCustodyKeys {
     /// The serving half's onion public key, carried for the bond post.
     /// Private, as the receipt key is ([`Self::onion_pk`]).
     onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
+    /// The persona destination's claim anchor, carried: the custody half
+    /// has no seed for the claim keys. Private, so only the wallet's
+    /// derivation or the authenticated block sets it; a payment to the
+    /// persona binds it ([`Self::payment_destination`]).
+    persona_anchor: ClaimAnchor,
     /// The exit keys' public half, carried: the release pays it, and the
     /// custody half has no seed for the exit keys. Private, so only the
     /// wallet's derivation, from exit keys it holds, or the authenticated
@@ -647,14 +663,18 @@ pub struct PersonaCustodyKeys {
 impl PersonaCustodyKeys {
     /// Build the custody keys from a block's seeds and check each against
     /// the block's stored public half (STS-Q18, requirement 1). A mismatch
-    /// refuses the persona and names the key. The carried serving keys and
-    /// exit destination are taken from the block as stored.
+    /// refuses the persona and names the key. The carried serving keys,
+    /// persona anchor and exit destination are taken from the block as
+    /// stored.
     pub fn from_seeds(block: &PersonaCustodyBlock) -> Result<Self, PersonaHalfError> {
         let keys = build_custody(
             &block.seeds,
             block.net,
             &block.public.serving,
-            &block.public.exit,
+            Carried {
+                persona_anchor: block.public.persona_anchor,
+                exit: &block.public.exit,
+            },
         )?;
         match block.public.first_differing(&keys)? {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
@@ -702,16 +722,19 @@ impl PersonaCustodyKeys {
     }
 
     /// Where a payment to this persona is built to: its spend, view and
-    /// ML-KEM-768 encapsulation keys, public only (rule 36). The **only**
-    /// producer of [`PersonaDestination`], so the three keys are one
-    /// persona's by construction. A persona has no address: this value is
-    /// handed to the transfer path directly and is never encoded or parsed.
+    /// ML-KEM-768 encapsulation keys, public only (rule 36), and the
+    /// persona destination's claim anchor. The **only** producer of
+    /// [`PersonaDestination`], so the three keys are one persona's by
+    /// construction and the destination is never made without its anchor.
+    /// A persona has no address: this value is handed to the transfer path
+    /// directly and is never encoded or parsed.
     #[must_use]
     pub fn payment_destination(&self) -> PersonaDestination {
         PersonaDestination {
             spend_pk: self.spend_pk,
             view_pk: self.view_pk,
             ml_kem_ek: Box::new(self.ml_kem_ek),
+            anchor: self.persona_anchor,
         }
     }
 
@@ -760,6 +783,7 @@ impl PersonaCustodyKeys {
                 onion_pk: self.onion_pk,
                 receipt_sign_pk: self.receipt_sign_pk.clone(),
             },
+            persona_anchor: self.persona_anchor,
             exit: self.exit.clone(),
         })
     }
@@ -781,14 +805,27 @@ fn build_serving(seeds: &PersonaServingSeeds) -> Result<PersonaServingKeys, Cryp
     })
 }
 
-/// The custody keys from their seeds, with the serving half's public keys
-/// and the exit destination carried beside them.
+/// What the custody keys carry and cannot rebuild from their seeds, beside
+/// the serving half's public keys: the persona anchor and the exit
+/// destination, both the wallet's derivation's or the block's.
+#[derive(Clone, Copy)]
+struct Carried<'a> {
+    persona_anchor: ClaimAnchor,
+    exit: &'a ExitDestination,
+}
+
+/// The custody keys from their seeds, with the serving half's public keys,
+/// the persona anchor and the exit destination carried beside them.
 fn build_custody(
     seeds: &PersonaCustodySeeds,
     net: Network,
     serving: &PersonaServingPublic,
-    exit: &ExitDestination,
+    carried: Carried<'_>,
 ) -> Result<PersonaCustodyKeys, CryptoError> {
+    let Carried {
+        persona_anchor,
+        exit,
+    } = carried;
     let PaymentKeys {
         spend_pk,
         spend_sk,
@@ -825,6 +862,7 @@ fn build_custody(
         bond_spend_sk,
         receipt_sign_pk: serving.receipt_sign_pk.clone(),
         onion_pk: serving.onion_pk,
+        persona_anchor,
         exit: exit.clone(),
         net,
         release_tx,
@@ -845,19 +883,29 @@ struct PersonaDerivation {
 /// Expand both seed sets and build both key sets, for the network and slot
 /// of `exit`, the slot's exit keys the caller already derived. Serving is
 /// built first: the custody half carries its public keys and has no seed
-/// for them, and carries the exit destination as `exit` gives it. The
-/// network and slot are read from `exit`, so the bundle cannot be of
-/// another; that `exit` came from `master_seed` is the caller's, since
-/// exit keys do not record their seed.
+/// for them, and carries the persona anchor and the exit destination, its
+/// anchor inside, from `anchors`. The network and slot are read from
+/// `exit`, so the bundle cannot be of another; that `exit` and `anchors`
+/// came from `master_seed` for that slot is the caller's, since neither
+/// records its seed.
 fn derive_persona(
     master_seed: &[u8; MASTER_SEED_BYTES],
     exit: &ExitKeys,
+    anchors: &SlotClaimAnchors,
 ) -> Result<PersonaDerivation, CryptoError> {
     let (net, p_slot) = (exit.net(), exit.p_slot());
     let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
     let serving = build_serving(&serving_seeds)?;
     let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
-    let custody = build_custody(&custody_seeds, net, &serving.public(), &exit.destination())?;
+    let custody = build_custody(
+        &custody_seeds,
+        net,
+        &serving.public(),
+        Carried {
+            persona_anchor: anchors.persona(),
+            exit: &exit.destination(anchors),
+        },
+    )?;
     Ok(PersonaDerivation {
         custody_seeds,
         custody,
@@ -870,24 +918,27 @@ fn derive_persona(
 pub(super) fn derive_persona_halves(
     master_seed: &[u8; MASTER_SEED_BYTES],
     exit: &ExitKeys,
+    anchors: &SlotClaimAnchors,
 ) -> Result<(PersonaCustodyKeys, PersonaServingKeys), CryptoError> {
-    let derived = derive_persona(master_seed, exit)?;
+    let derived = derive_persona(master_seed, exit, anchors)?;
     Ok((derived.custody, derived.serving))
 }
 
 /// Both seed sets of `exit`'s slot, each with the public half of the keys
 /// it rebuilds: what the wallet hands the custody half, which passes the
-/// serving block on (STS-Q18). The custody block carries `exit`'s
-/// destination. Built by [`derive_persona`], the same expansion the
+/// serving block on (STS-Q18). The custody block carries the slot's
+/// persona anchor and `exit`'s destination, with the exit anchor, from
+/// `anchors`. Built by [`derive_persona`], the same expansion the
 /// wallet's bundle uses. The secrets are dropped after their public halves
 /// are recorded; each half rebuilds them from the seeds and compares. No
 /// new domain string: the slot's labels.
 pub fn derive_persona_handoff(
     master_seed: &[u8; MASTER_SEED_BYTES],
     exit: &ExitKeys,
+    anchors: &SlotClaimAnchors,
 ) -> Result<(PersonaCustodyBlock, PersonaServingBlock), CryptoError> {
     let (net, p_slot) = (exit.net(), exit.p_slot());
-    let derived = derive_persona(master_seed, exit)?;
+    let derived = derive_persona(master_seed, exit, anchors)?;
     Ok((
         PersonaCustodyBlock {
             net,

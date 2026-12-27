@@ -15,7 +15,9 @@ use crate::engine::key_actor::key_set::ExitKeySets;
 use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors,
+};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::{
     LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
@@ -289,7 +291,7 @@ impl Engine<SoloSigner> {
         let stake_ready = Self::prepare_stake_engine_if_staker(
             master_seed,
             network,
-            &ledger.staking,
+            &mut ledger.staking,
             stake_intent,
             p_store_key,
             file.base_path(),
@@ -297,32 +299,6 @@ impl Engine<SoloSigner> {
             #[cfg(feature = "conformance")]
             SessionRngCheck::for_open(),
         )?;
-
-        // `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: each slot the open derived a
-        // bundle for, the bonded slots, the lookahead and a first stake's
-        // slot, has its two claim anchors cached, from the seed still in
-        // scope. A cached slot costs nothing; a missing one costs two
-        // SLH-DSA-192s key generations. Public bytes: the claim keys' secret
-        // halves are wiped inside the derivation. A wallet that is not a
-        // staker derives no bundle and no anchor.
-        if let Some(ready) = &stake_ready {
-            let derived = ledger.staking.fill_slot_claim_anchors(
-                ready.bundles.keys().map(|slot| slot.to_raw()),
-                |slot| {
-                    shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
-                        master_seed,
-                        network,
-                        slot,
-                    )
-                },
-            );
-            if derived > 0 {
-                tracing::info!(
-                    derived,
-                    "open: persona slots' claim anchors derived and cached"
-                );
-            }
-        }
 
         // Spawn only after the opens have succeeded: nothing after this
         // point fails, so no `?` drops a live actor.
@@ -519,7 +495,7 @@ impl Engine<SoloSigner> {
     fn prepare_stake_engine_if_staker(
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
-        staking: &StakingBlock,
+        staking: &mut StakingBlock,
         stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
@@ -607,6 +583,7 @@ impl Engine<SoloSigner> {
         }
 
         let mut bundles = std::collections::BTreeMap::new();
+        let mut anchors_derived = 0usize;
         let rederivation = |e: shekyl_crypto_pq::CryptoError| {
             OpenError::Key(KeyError::Primitive {
                 detail: rederivation_failure_detail(&e),
@@ -628,8 +605,24 @@ impl Engine<SoloSigner> {
                     &derived_outside_window
                 }
             };
-            let keys = derive_archival_p_keys(master_seed, exit).map_err(rederivation)?;
+            // `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: the slot's two claim
+            // anchors, from the cache, or derived from the seed still in
+            // scope and kept. A cached slot costs nothing; a missing one
+            // costs two SLH-DSA-192s key generations. Public bytes: the
+            // claim keys' secret halves are wiped inside the derivation.
+            // The bundle carries both, inside its destinations.
+            let (anchors, derived) = staking.slot_claim_anchors_or_derive(slot, |slot| {
+                derive_slot_claim_anchors(master_seed, network, slot)
+            });
+            anchors_derived += usize::from(derived);
+            let keys = derive_archival_p_keys(master_seed, exit, &anchors).map_err(rederivation)?;
             bundles.insert(PSlot::from_raw(slot), keys);
+        }
+        if anchors_derived > 0 {
+            tracing::info!(
+                derived = anchors_derived,
+                "open: persona slots' claim anchors derived and cached"
+            );
         }
 
         let mut bonded: std::collections::BTreeSet<PSlot> = staking

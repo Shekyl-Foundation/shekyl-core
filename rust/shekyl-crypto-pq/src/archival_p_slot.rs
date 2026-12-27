@@ -25,7 +25,9 @@ use super::{
     ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, SEED_LABEL_BYTES, SLH_LABEL_BYTES,
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
-use crate::claim_key::{claim_public_keys_from_expands, ClaimAnchor, ClaimPublicKeys};
+use crate::claim_key::{
+    claim_public_keys_from_expands, ClaimAnchor, ClaimPublicKeys, CLAIM_ANCHOR_LEN,
+};
 
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
@@ -109,24 +111,29 @@ impl ExitKeys {
     }
 
     /// The public half: what the staking service is handed, and what an
-    /// output to these keys is built to. The only producer of
-    /// [`ExitDestination`] outside its stored form, so its three keys are
-    /// one slot's by construction. The other is the custody block, which
+    /// output to these keys is built to, with the exit keys' claim anchor
+    /// from `anchors`, this slot's ([`derive_slot_claim_anchors`]; the
+    /// wallet reads them from its per-slot cache and derives them on a
+    /// miss). The only producer of [`ExitDestination`] outside its stored
+    /// form, so its three keys are one slot's by construction and it is
+    /// never made without its anchor. The other is the custody block, which
     /// stores this value as the wallet's derivation made it and is read
     /// back under its seal (`super::PersonaCustodyKeys::exit_destination`).
     #[must_use]
-    pub fn destination(&self) -> ExitDestination {
+    pub fn destination(&self, anchors: &SlotClaimAnchors) -> ExitDestination {
         ExitDestination {
             spend_pk: self.keys.spend_pk,
             x25519_pk: self.keys.x25519_pk,
             ml_kem_ek: Box::new(self.keys.ml_kem_ek),
+            anchor: anchors.exit(),
         }
     }
 }
 
 /// The public half of a slot's [`ExitKeys`]: its spend key, its X25519 key
-/// and its ML-KEM-768 encapsulation key. A holder can pay the exit keys and
-/// can spend nothing from them.
+/// and its ML-KEM-768 encapsulation key, and the exit keys' claim anchor,
+/// which the record of an output paid here binds (`PQ_OUTPUT_KEY_CUSTODY.md`
+/// §12.4). A holder can pay the exit keys and can spend nothing from them.
 ///
 /// Fields are private. It is made by [`ExitKeys::destination`], and read
 /// back from the custody block that stored one so made: the wire form
@@ -137,6 +144,7 @@ pub struct ExitDestination {
     spend_pk: SpendPublicKey,
     x25519_pk: [u8; 32],
     ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
+    anchor: ClaimAnchor,
 }
 
 impl ExitDestination {
@@ -158,10 +166,19 @@ impl ExitDestination {
         &self.ml_kem_ek
     }
 
-    /// Wire width, in the order [`Self::write_to`] lays the keys out: the
-    /// spend key, the X25519 key, then the encapsulation key.
-    pub(super) const WIRE_BYTES: usize =
-        std::mem::size_of::<SpendPublicKey>() + X25519_PUBLIC_BYTES + ML_KEM_768_EK_LEN;
+    /// The exit keys' claim anchor: the record of an output paid to this
+    /// destination binds it.
+    #[must_use]
+    pub fn anchor(&self) -> &ClaimAnchor {
+        &self.anchor
+    }
+
+    /// Wire width, in the order [`Self::write_to`] lays the fields out: the
+    /// spend key, the X25519 key, the encapsulation key, then the anchor.
+    pub(super) const WIRE_BYTES: usize = std::mem::size_of::<SpendPublicKey>()
+        + X25519_PUBLIC_BYTES
+        + ML_KEM_768_EK_LEN
+        + CLAIM_ANCHOR_LEN;
 
     /// Append the wire bytes. Every field is named, so a new one does not
     /// compile here until it is written.
@@ -171,27 +188,33 @@ impl ExitDestination {
             spend_pk,
             x25519_pk,
             ml_kem_ek,
+            anchor,
         } = self;
         out.extend_from_slice(spend_pk.as_canonical_bytes());
         out.extend_from_slice(x25519_pk);
         out.extend_from_slice(ml_kem_ek.as_slice());
+        out.extend_from_slice(anchor.as_bytes());
         debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
     }
 
     /// Read the wire bytes from the front of `cursor`. `None` when they run
     /// out. Every value of these widths is accepted here: a key that does
     /// not parse is refused where an output is built to it
-    /// ([`crate::exit_outputs::release_outputs_ahead`]).
+    /// ([`crate::exit_outputs::release_outputs_ahead`]). The anchor is read
+    /// as the wallet's derivation wrote it under the block's seal; it is not
+    /// checked against claim keys, which this block does not hold.
     pub(super) fn read_from(cursor: &mut &[u8]) -> Option<Self> {
         let (spend, rest) =
             cursor.split_first_chunk::<{ std::mem::size_of::<SpendPublicKey>() }>()?;
         let (x25519_pk, rest) = rest.split_first_chunk::<X25519_PUBLIC_BYTES>()?;
         let (ml_kem_ek, rest) = rest.split_first_chunk::<ML_KEM_768_EK_LEN>()?;
+        let (anchor, rest) = rest.split_first_chunk::<CLAIM_ANCHOR_LEN>()?;
         *cursor = rest;
         Some(Self {
             spend_pk: SpendPublicKey::from_canonical_bytes(*spend),
             x25519_pk: *x25519_pk,
             ml_kem_ek: Box::new(*ml_kem_ek),
+            anchor: ClaimAnchor::from_wire_unverified(*anchor),
         })
     }
 }
@@ -412,9 +435,9 @@ pub fn derive_exit_claim_public_keys(
 /// block's `slot_claim_anchors`). Public: the claim keys' secret halves are
 /// wiped inside the derivation.
 ///
-/// **Staged** (rule 23): the readers are the `-v2` record that binds the
-/// anchor of what an output pays (`OKC-Q1` slice 2), and the staking
-/// service's handoff, which carries both (its slice 7).
+/// [`ExitKeys::destination`] puts the exit anchor inside the destination it
+/// makes, and the persona's bundle carries the persona anchor inside its
+/// payment destination ([`super::derive_archival_p_keys`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, postcard_schema::Schema)]
 pub struct SlotClaimAnchors {
     persona: ClaimAnchor,

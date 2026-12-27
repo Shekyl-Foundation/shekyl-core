@@ -853,6 +853,11 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
             0,
         )
         .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+            Network::Regtest,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     let holdings = HoldingsDescriptor {
@@ -1195,6 +1200,11 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
             0,
         )
         .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+            Network::Regtest,
+            0,
+        ),
     )
     .expect("derive archival P keys");
 

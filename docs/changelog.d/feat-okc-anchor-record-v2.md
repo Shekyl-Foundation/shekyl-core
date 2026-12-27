@@ -21,3 +21,12 @@
   reserve proofs and `verify_message`; `-29100 INVALID_RECIPIENT` stays
   for a request that cannot be paid for another reason. The wallet RPC
   contract is 0.62.0. (`INPUT_GRAMMAR.md` §16.15, IG-Q140.)
+- **A persona's and a slot's exit destinations carry their claim anchors.**
+  The persona's payment destination holds the persona destination's anchor
+  and the exit destination holds the exit keys' anchor, so neither is made
+  without the anchor an output paid to it binds. The wallet's open reads a
+  slot's anchors from its cache, or derives them, before it derives that
+  slot's persona bundle. The staking service's custody block carries both
+  anchors under its seal, at layout version 3; a version-2 block is refused,
+  and the wallet hands the persona over again. (`PQ_OUTPUT_KEY_CUSTODY.md`
+  §12.4.)

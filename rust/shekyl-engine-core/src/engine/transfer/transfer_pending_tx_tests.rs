@@ -3171,6 +3171,11 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         &[0x33u8; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
             .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x33u8; MASTER_SEED_BYTES],
+            Network::Mainnet,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     let holdings = HoldingsDescriptor {

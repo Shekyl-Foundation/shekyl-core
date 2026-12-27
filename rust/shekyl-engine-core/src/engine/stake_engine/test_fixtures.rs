@@ -30,6 +30,11 @@ pub(crate) fn derive_bundle(p_slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &TEST_SEED,
         &derive_exit_keys(&TEST_SEED, Network::Mainnet, p_slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &TEST_SEED,
+            Network::Mainnet,
+            p_slot,
+        ),
     )
     .expect("oracle derivation succeeds on mainnet")
 }

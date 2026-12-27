@@ -349,7 +349,7 @@ impl Message<RecognizeOutputs> for KeyActor {
 mod tests {
     use super::*;
 
-    use shekyl_crypto_pq::archival_p::ExitDestination;
+    use shekyl_crypto_pq::archival_p::{derive_slot_claim_anchors, ExitDestination};
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_curve_generators::{biased_hash_to_point, T};
     use shekyl_scanner::Extra;
@@ -455,7 +455,11 @@ mod tests {
     }
 
     fn candidates(published: Published) -> OutputCandidates {
-        let tx = transaction_paying(&exit_keys(SLOT).destination(), &AMOUNTS, published);
+        let tx = transaction_paying(
+            &exit_keys(SLOT).destination(&derive_slot_claim_anchors(&SEED, NETWORK, SLOT)),
+            &AMOUNTS,
+            published,
+        );
         OutputCandidates::of(
             tx.hash(),
             BlockHeight::from_raw(HEIGHT),
@@ -630,7 +634,7 @@ mod tests {
 
         let amounts = [1_000_000u64; MAX_OUTPUT_CANDIDATES];
         let tx = transaction_paying(
-            &exit_keys(SLOT).destination(),
+            &exit_keys(SLOT).destination(&derive_slot_claim_anchors(&SEED, NETWORK, SLOT)),
             &amounts,
             Published::AsDerived,
         );

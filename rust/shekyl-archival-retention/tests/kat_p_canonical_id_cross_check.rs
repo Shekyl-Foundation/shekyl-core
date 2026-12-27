@@ -67,6 +67,7 @@ fn id_rs_reproduces_the_kat_pinned_p_canonical_id() {
         let keys = derive_archival_p_keys(
             &master,
             &derive_exit_keys(&master, net, p_slot).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&master, net, p_slot),
         )
         .expect("derive_archival_p_keys for cross-check");
 
@@ -122,6 +123,7 @@ fn hs_id_seed_is_domain_separated_from_p_canonical_id() {
     let keys = derive_archival_p_keys(
         &master,
         &derive_exit_keys(&master, Network::Mainnet, 0).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&master, Network::Mainnet, 0),
     )
     .expect("derive_archival_p_keys for domain-separation check");
     let bond_bytes = keys

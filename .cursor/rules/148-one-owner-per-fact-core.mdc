@@ -159,7 +159,7 @@ blocks go when the persona ends.
 
 | Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
 | --- | --- | --- | --- | --- |
-| `crypto-pq/persona_custody_block` | secret | staking custody half | One persona's custody seeds and the public half of each key they rebuild, with the serving half's receipt and onion public keys, which the bond post needs, and the slot's exit destination, which the release pays. Lost: the custody half cannot act for that persona until the wallet hands it over again |  |
+| `crypto-pq/persona_custody_block` | secret | staking custody half | One persona's custody seeds and the public half of each key they rebuild, with the serving half's receipt and onion public keys, which the bond post needs, the persona destination's claim anchor, and the slot's exit destination with its anchor, which the release pays. Lost: the custody half cannot act for that persona until the wallet hands it over again |  |
 | `crypto-pq/persona_serving_block` | secret | staking serving half | One persona's onion and receipt seeds and the public half of each key they rebuild. Lost: the serving half cannot serve for that persona until the custody half passes it on again |  |
 | `crypto-pq/persona_body_store_block` | secret | staking serving half | The key the serving half's body store is encrypted under: 32 random bytes, no slot. Lost: the stored bodies cannot be read and are fetched again |  |
 

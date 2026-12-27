@@ -4836,6 +4836,11 @@ pub(super) fn persona_destination(
     let keys = derive_archival_p_keys(
         &normalize_seed(seed),
         &derive_exit_keys(&normalize_seed(seed), Network::Regtest, slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &normalize_seed(seed),
+            Network::Regtest,
+            slot,
+        ),
     )
     .expect("derive persona keys");
     super::pending::TxDestination::OwnPersona(keys.payment_destination())

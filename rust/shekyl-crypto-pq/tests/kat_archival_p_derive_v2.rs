@@ -48,7 +48,8 @@ use shekyl_crypto_pq::archival_p::{
     derive_archival_p_keys, derive_exit_keys, derive_p_account_sign_seed,
     derive_p_bond_spend_ed_seed, derive_p_bond_spend_ml_dsa_seed, derive_p_hs_id_seed,
     derive_p_kem_d_z, derive_p_ml_dsa_seed, derive_p_onion_keypair, derive_p_receipt_ed_seed,
-    derive_p_receipt_fn_dsa_seed, derive_p_spend_wide, derive_p_view_wide, ArchivalPKeys,
+    derive_p_receipt_fn_dsa_seed, derive_p_spend_wide, derive_p_view_wide,
+    derive_slot_claim_anchors, ArchivalPKeys,
 };
 use shekyl_crypto_pq::archival_p_freeze::archival_p_derive_manifest_self_check;
 
@@ -188,6 +189,7 @@ fn keys_for(v_network: &str, master_hex: &str, p_slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &master,
         &derive_exit_keys(&master, net, p_slot).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&master, net, p_slot),
     )
     .expect("derive_archival_p_keys")
 }
@@ -257,6 +259,7 @@ fn run_tier1(v: &Tier1Vector) {
             let bundle = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, v.p_slot),
             )
             .expect("bundle derives for a pinned vector");
             assert_eq!(
@@ -333,11 +336,13 @@ fn run_tier1(v: &Tier1Vector) {
             let a = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, v.p_slot),
             )
             .unwrap();
             let b = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, p_slot_b).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, p_slot_b),
             )
             .unwrap();
             assert_pinned_pair(
@@ -687,10 +692,18 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
     let hs_id_testnet = derive_p_hs_id_seed(m, Network::Testnet, 0);
     let hs_id_stagenet = derive_p_hs_id_seed(m, Network::Stagenet, 0);
     let hs_id_regtest = derive_p_hs_id_seed(m, Network::Regtest, 0);
-    let slot0 =
-        derive_archival_p_keys(m, &derive_exit_keys(m, net, 0).expect("exit keys derive")).unwrap();
-    let slot7 =
-        derive_archival_p_keys(m, &derive_exit_keys(m, net, 7).expect("exit keys derive")).unwrap();
+    let slot0 = derive_archival_p_keys(
+        m,
+        &derive_exit_keys(m, net, 0).expect("exit keys derive"),
+        &derive_slot_claim_anchors(m, net, 0),
+    )
+    .unwrap();
+    let slot7 = derive_archival_p_keys(
+        m,
+        &derive_exit_keys(m, net, 7).expect("exit keys derive"),
+        &derive_slot_claim_anchors(m, net, 7),
+    )
+    .unwrap();
 
     out.extend([
         pair(
@@ -769,6 +782,7 @@ fn build_tier2_vector(
     let k = derive_archival_p_keys(
         master,
         &derive_exit_keys(master, net, p_slot).expect("exit keys derive"),
+        &derive_slot_claim_anchors(master, net, p_slot),
     )
     .unwrap();
     serde_json::json!({
