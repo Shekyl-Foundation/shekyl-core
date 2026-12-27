@@ -1,0 +1,25 @@
+# label index could_finish realised_payload_B/s projected_s bytes outcome (first body byte at the client's dial + head)
+lin-slow-7000-ns1	0	yes	6032	500.3	3002957	whole
+lin-slow-7000-ns1	1	yes	5958	508.6	3002957	whole
+lin-slow-7000-ns1	2	yes	5469	575.5	1732834	Stall(Truncated { declared: 3002859, received: 1732736 })
+lin-slow-7000-ns1	3	yes	6009	502.8	3002957	whole
+lin-slow-7000-ns2	0	yes	6111	493.7	3002957	whole
+lin-slow-7000-ns2	1	yes	6131	492.5	3002957	whole
+lin-slow-7000-ns2	2	yes	6111	496.1	3002957	whole
+lin-slow-7000-ns2	3	yes	6136	491.9	3002957	whole
+lin-slow-7000-ns3	0	yes	5688	530.2	2338562	Stall(BodyTimeout)
+lin-slow-7000-ns3	1	yes	5669	533.5	3002957	whole
+lin-slow-7000-ns3	2	yes	5568	545.9	3002957	whole
+lin-slow-7000-ns3	3	yes	6022	503.4	3002957	whole
+win-slow-7000-ns4	0	yes	5929	519.6	3002957	whole
+win-slow-7000-ns4	1	yes	6015	502.4	3002957	whole
+win-slow-7000-ns4	2	yes	5841	518.6	852066	Stall(Truncated { declared: 3002859, received: 851968 })
+win-slow-7000-ns4	3	yes	6103	542.2	3002957	whole
+win-slow-7000-ns5	0	yes	6025	500.9	3002957	whole
+win-slow-7000-ns5	1	no	4961	608.9	786530	Stall(Truncated { declared: 3002859, received: 786432 })
+win-slow-7000-ns5	2	yes	6070	499.2	3002957	whole
+win-slow-7000-ns5	3	yes	6123	494.1	3002957	whole
+win-slow-7000-ns6	0	yes	6266	492.3	3002957	whole
+win-slow-7000-ns6	1	yes	6053	500.6	3002957	whole
+win-slow-7000-ns6	2	yes	6054	500.1	3002957	whole
+win-slow-7000-ns6	3	yes	5943	507.8	3002957	whole
