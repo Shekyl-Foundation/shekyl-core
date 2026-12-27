@@ -683,9 +683,9 @@ struct Seat {
     places: SyncPlaces<SyncKey>,
 }
 
-/// The sessions' places, as the model's body planner asks them: a session
-/// has room for a 2013 when this owner holds a place for one on it. A
-/// session this owner does not hold has no room.
+/// The sessions' places, as the model's header and body planners ask
+/// them: a session has room for a 2013, or a 2011, when this owner holds
+/// a place for one on it. A session this owner does not hold has no room.
 struct Tables<'a>(&'a BTreeMap<Session, Seat>);
 
 impl CommandTables<Session> for Tables<'_> {
@@ -694,15 +694,25 @@ impl CommandTables<Session> for Tables<'_> {
             .get(&session)
             .is_some_and(|seat| !seat.places.bodies.is_empty())
     }
+
+    fn header_places(&self, session: Session) -> usize {
+        self.0
+            .get(&session)
+            .map_or(0, |seat| seat.places.headers.len())
+    }
 }
 
 /// Why a request was not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unasked {
-    /// The session is held and had no place for it, or its payload did
-    /// not encode: nothing was sent, and the session keeps its standing.
-    /// The request is held back or dropped.
+    /// The session is held and had no place for it: nothing was sent,
+    /// and the session keeps its standing. Only a request the model does
+    /// not plan against the tables (a 2016, a 2009) meets this: the
+    /// header and body planners ask for a place first ([`Tables`]).
     NoRoom,
+    /// Its payload did not encode: no bytes were built, nothing was sent,
+    /// and the place stays with this owner.
+    DoesNotEncode,
     /// The session is not held: the session layer said it closed.
     Gone,
 }
@@ -1716,7 +1726,7 @@ where
                 tracing::debug!(%session, %block, "no 2016 place on the session: not asked");
                 false
             }
-            Err(Unasked::Gone) => false,
+            Err(Unasked::DoesNotEncode | Unasked::Gone) => false,
         }
     }
 
@@ -1779,7 +1789,8 @@ where
     ///
     /// The place is looked for first: a command with no place is not
     /// built into bytes, and the caller holds its request back or drops
-    /// it. A payload that does not encode leaves the place held.
+    /// it. A payload that does not encode leaves the place held
+    /// ([`Unasked::DoesNotEncode`]).
     fn ask<K: RequestKind>(
         &mut self,
         session: Session,
@@ -1798,7 +1809,7 @@ where
             Ok(asking) => asking,
             Err(err) => {
                 tracing::error!(%session, %err, "a request did not encode: not asked");
-                return Err(Unasked::NoRoom);
+                return Err(Unasked::DoesNotEncode);
             }
         };
         if let Some(place) = places.pop() {
@@ -1809,10 +1820,11 @@ where
 
     /// Send the model's header request `id`. `true` when it went out.
     ///
-    /// The model emits one only when its place is free, which is the
-    /// session's place for that request. A session with no place
-    /// disagrees with that account: the request was not sent, so the model
-    /// forgets it and the next event plans again.
+    /// The model plans one only on a session whose table had a 2011 place
+    /// when it was called ([`Tables`]), and counts what it planned in that
+    /// call against them; the commands run in order after it returns and
+    /// nothing else takes a place between, so a place is there. A payload
+    /// that does not encode was not sent, and the model forgets it.
     fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> bool {
         match self.ask::<Headers>(session, request, Out::Headers(id), |places| {
             &mut places.headers
@@ -1821,9 +1833,12 @@ where
                 self.transit.note_headers(session, Instant::now());
                 true
             }
+            Err(Unasked::DoesNotEncode) => {
+                self.sync.not_encoded(session, id);
+                false
+            }
             Err(Unasked::NoRoom) => {
-                tracing::error!(%session, id, "a header request found no place on the session");
-                self.sync.drop_unsent_header(session, id);
+                tracing::error!(%session, id, "a header request was planned with no place: not sent");
                 false
             }
             Err(Unasked::Gone) => false,
@@ -1833,10 +1848,11 @@ where
     /// Send the model's body request `id`, whose answer may be
     /// `answer_cap` bytes. `true` when it went out.
     ///
-    /// The planner asked whether the session had a place before it emitted
-    /// this request. None now means that account and the places disagree:
-    /// the span leaves, and the session is not excluded for a request it
-    /// was not sent.
+    /// The planner asked whether the session had a place before it planned
+    /// this request, one span a call, and the commands run in order after
+    /// it returns: a place is there. A payload that does not encode was
+    /// not sent: the span leaves, and the session is not excluded for a
+    /// request it was not sent.
     fn ask_bodies(
         &mut self,
         session: Session,
@@ -1856,9 +1872,12 @@ where
                 self.transit.note_bodies(session, Instant::now(), hashes);
                 true
             }
+            Err(Unasked::DoesNotEncode) => {
+                self.sync.not_encoded(session, id);
+                false
+            }
             Err(Unasked::NoRoom) => {
-                tracing::error!(%session, id, "a body request found no place on the session");
-                self.sync.drop_unsent_body(session, id);
+                tracing::error!(%session, id, "a body request was planned with no place: not sent");
                 false
             }
             Err(Unasked::Gone) => false,

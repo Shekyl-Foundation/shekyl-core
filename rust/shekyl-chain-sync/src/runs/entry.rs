@@ -34,7 +34,6 @@ where
         main: &H,
         tag: u64,
         outcome: Outcome,
-        now: Instant,
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         // The tag is the arrival. An unknown tag names nothing we offered,
@@ -77,7 +76,7 @@ where
                 if let Some(state) = self.peers.get_mut(&session) {
                     state.draw.on_relocate();
                 }
-                self.locate(session, at, now, out);
+                self.locate(session, at);
             }
             Outcome::BeyondCap => {
                 if let Some(state) = self.peers.get_mut(&session) {
@@ -189,7 +188,8 @@ where
         // announcement cannot be judged. A header request from our locator
         // is how its ancestors arrive; dropping it waits for timed sync.
         if !self.tree.contains(parent) && self.local.is_none_or(|local| local.hash != parent) {
-            return self.seek_announced_ancestors(main, session, now, out);
+            self.seek_announced_ancestors(session);
+            return Ok(());
         }
         // The parent's height is its place in `T`, or the local tip's own
         // height when the parent is that tip. Neither is a height to

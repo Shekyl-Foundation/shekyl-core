@@ -40,7 +40,8 @@ use support::{
     claim, claim_of, logs, rng, session_rng, source, spend, wait_synced, CLOSES, LIMIT, UNPLACED,
 };
 
-/// Whether a body request on node `tag` found no place on its session.
+/// Whether a header or body request on node `tag` was planned with no
+/// place on its session.
 fn unplaced(tag: &str) -> bool {
     UNPLACED
         .lock()
@@ -328,11 +329,12 @@ async fn the_slow_drip_is_excluded_as_a_body_source_and_not_closed() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(node.closed(drip), None);
     assert!(!model_closes("drip").contains_key(&drip.get()));
-    // The drip holds its 2013 places, and the planner chose each body
-    // span's session by its free places (`LO-1`): no body request found
-    // none. Red edit: the owner reports room for bodies on a session whose
-    // places are all out.
-    assert!(!unplaced("drip"), "a body request found no place");
+    // The drip holds its 2013 places, and the planners chose each
+    // request's session by its free places (`LO-1`; Rick, 2026-12-26,
+    // #2088 review item 3): no request was planned with none. Red edit:
+    // the owner reports room for bodies on a session whose places are all
+    // out.
+    assert!(!unplaced("drip"), "a request was planned with no place");
     node.stop().await;
     held.stop().await;
 }

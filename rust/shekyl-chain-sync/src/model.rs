@@ -21,7 +21,7 @@ use shekyl_levin::{
 use shekyl_types::Timestamp;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount};
 
-use crate::peer::{Dispute, HeaderPlace, HeaderRequest, Peer};
+use crate::peer::{Dispute, FollowFrom, HeaderPlace, HeaderRequest, Peer};
 
 use crate::claim::{self, PayloadRefused, PeerClaim};
 use crate::locator::{locator, locator_heights};
@@ -36,16 +36,30 @@ use crate::tree::{HeaderTree, Star};
 /// floor device can have in flight before the entry's room is the limit.
 pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 
-/// The sessions' command tables, as the body planner asks them.
+/// The sessions' command tables, as the header and body planners ask
+/// them.
 ///
-/// The table is the one bound on the body requests a session holds
-/// (`shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`). The model keeps no count
+/// The table is the one bound on the header and body requests a session
+/// holds (`shekyl_levin::REQUESTS_IN_FLIGHT_HEADERS`,
+/// `shekyl_levin::REQUESTS_IN_FLIGHT_BODIES`). The model keeps no count
 /// of its own beside it: a place is taken when a request is sent and is
 /// free again when the answer arrives or the link's deadline passes,
-/// which only the session knows.
+/// which only the session knows. The model may stop waiting for a header
+/// answer at its own deadline while the link still holds the place; the
+/// table says so, and no request is planned into a place that is not
+/// there.
+///
+/// The table is read as it stood when the model was called. The
+/// commands the model plans in that call are sent after it returns, in
+/// order, and nothing else takes a place between: the header planner
+/// counts the requests it has already planned on a session in the call
+/// against the places the table gave ([`Sync::has_header_place`]). The
+/// body planner plans one span a call.
 pub trait CommandTables<K> {
     /// Whether another body request (2013) can go on `session` now.
     fn has_room_for_bodies(&self, session: K) -> bool;
+    /// How many more header requests (2011) can go on `session` now.
+    fn header_places(&self, session: K) -> usize;
 }
 
 pub use crate::protocol::{
@@ -321,6 +335,7 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), ClaimError<H::Fault>> {
         let claim = claim::admit(claim).map_err(ClaimError::Refused)?;
+        let call = out.len();
         let before = self.state();
         if let Some(open) = self.peers.get_mut(&session) {
             let changed = open.claim != Some(claim);
@@ -331,7 +346,10 @@ where
         } else {
             self.pending.insert(session, claim);
         }
-        self.plan(main, now, rng, out).map_err(ClaimError::View)?;
+        self.plan_follow_ups(main, tables, call, now, out)
+            .map_err(ClaimError::View)?;
+        self.plan(main, tables, call, now, rng, out)
+            .map_err(ClaimError::View)?;
         // The tip a claim names can make the session a body source (CS-F8).
         self.plan_bodies(tables, now, out);
         // A claim that needs no answer can resolve the opening; it never
@@ -645,17 +663,10 @@ where
             })
     }
 
-    /// The link released header request `request` on `session`, or the
-    /// owner could not send it. A place the link held comes free and the
-    /// follow-up point remembered for it is asked now. A request that was
-    /// never sent is simply forgotten: the link does not hold it.
-    pub(crate) fn release_header_place(
-        &mut self,
-        session: K,
-        request: u64,
-        now: Instant,
-        out: &mut Vec<Command<K>>,
-    ) {
+    /// The link released header request `request` on `session`: the
+    /// place it held comes free. A follow-up remembered for it is planned
+    /// at the end of the call ([`Self::plan_follow_ups`]).
+    pub(crate) fn release_header_place(&mut self, session: K, request: u64) {
         if self
             .header_request
             .as_ref()
@@ -663,35 +674,23 @@ where
         {
             self.header_request = None;
         }
-        let next = self.peers.get_mut(&session).and_then(|peer| {
-            let held = peer
+        if let Some(peer) = self.peers.get_mut(&session) {
+            if peer
                 .follow_up
                 .as_ref()
-                .is_some_and(|place| place.id() == request);
-            if !held {
-                return None;
+                .is_some_and(|place| place.id() == request)
+            {
+                peer.follow_up = None;
             }
-            peer.follow_up = None;
-            peer.follow_next.take()
-        });
-        if let Some(point) = next {
-            self.follow_up(session, point, now, out);
         }
     }
 
-    /// The point remembered for `session`'s follow-up, when that place
-    /// is free.
-    pub(crate) fn take_follow_next(&mut self, session: K) -> Option<(BlockHeight, BlockHash)> {
-        let peer = self.peers.get_mut(&session)?;
-        if peer.follow_up.is_some() {
-            return None;
-        }
-        peer.follow_next.take()
-    }
-
-    /// A header request the owner did not send. The link does not hold
-    /// it, so the place does not stay.
-    pub fn drop_unsent_header(&mut self, session: K, request: u64) {
+    /// A header or body request whose payload did not encode: the owner
+    /// built no bytes and sent nothing, so the link holds no place for it
+    /// and no deadline runs. The model forgets it, and a body span leaves
+    /// without excluding its session, which was not asked. The next call
+    /// plans again.
+    pub fn not_encoded(&mut self, session: K, request: u64) {
         if self
             .header_request
             .as_ref()
@@ -707,15 +706,29 @@ where
             {
                 peer.follow_up = None;
             }
+            peer.spans.take(request);
         }
     }
 
-    /// A body request the owner did not send. The span leaves without
-    /// excluding the session: the session was not asked.
-    pub fn drop_unsent_body(&mut self, session: K, request: u64) {
-        if let Some(peer) = self.peers.get_mut(&session) {
-            peer.spans.take(request);
-        }
+    /// Whether another header request can go on `session` in this call:
+    /// the places its table gave, less the header requests this call has
+    /// already planned on it, which are the commands in `out` from `call`
+    /// on ([`CommandTables`]).
+    pub(crate) fn has_header_place(
+        tables: &impl CommandTables<K>,
+        session: K,
+        call: usize,
+        out: &[Command<K>],
+    ) -> bool {
+        let planned = out
+            .get(call..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|command| {
+                matches!(command, Command::RequestHeaders { session: on, .. } if *on == session)
+            })
+            .count();
+        tables.header_places(session) > planned
     }
 
     /// Apply one event. `main` is the chain as of `now`, and `tables` the
@@ -736,6 +749,9 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         let before = self.state();
+        // The commands this call plans start here: the header planner
+        // counts its own requests from this point ([`Self::has_header_place`]).
+        let call = out.len();
         self.expire_waiting(now);
         let header_response = match &event {
             Event::Headers { session, .. } => Some(*session),
@@ -778,14 +794,9 @@ where
             Event::AlarmRefused => self.alarm_refused(now, out),
             Event::AlarmRetry => self.alarm_retry(out),
             Event::Fill { frontier } => self.fill_frontier = frontier,
-            Event::Deadline { session, request } => {
-                self.on_deadline(session, request);
-                if let Some(point) = self.take_follow_next(session) {
-                    self.follow_up(session, point, now, out);
-                }
-            }
+            Event::Deadline { session, request } => self.on_deadline(session, request),
             Event::HeaderPlaceFreed { session, request } => {
-                self.release_header_place(session, request, now, out);
+                self.release_header_place(session, request);
             }
             Event::Unsent {
                 session,
@@ -807,7 +818,7 @@ where
                 bytes,
             } => self.on_bodies(session, request, &bytes, now, out),
             Event::Proven { job, results } => self.on_proven(main, job, &results, now, out)?,
-            Event::Entry { tag, outcome } => self.on_entry(main, tag, outcome, now, out)?,
+            Event::Entry { tag, outcome } => self.on_entry(main, tag, outcome, out)?,
             Event::Room { seats } => self.on_room(seats, out),
             Event::Announce { session, body } => {
                 self.on_announce(main, session, &body, now, out)?
@@ -846,9 +857,10 @@ where
         // draw's bound (`ArmDraw`).
         match header_response {
             Some(session) => self.arm_draw(session, now, out),
-            None => self.start_evidence(rng, now, out),
+            None => self.start_evidence(rng, out),
         }
-        self.plan(main, now, rng, out)?;
+        self.plan_follow_ups(main, tables, call, now, out)?;
+        self.plan(main, tables, call, now, rng, out)?;
         self.plan_bodies(tables, now, out);
         Ok(())
     }
@@ -929,9 +941,16 @@ where
     /// its session closed. A move of `H*` withdraws the request in flight
     /// without freeing its place, and the next locator is built when the
     /// link releases it.
+    ///
+    /// A session is drawn only where its table has a 2011 place now
+    /// ([`Self::has_header_place`]). With none, the request waits for the
+    /// next call: a place comes back with an answer, and its event calls
+    /// the model.
     fn plan<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
+        tables: &impl CommandTables<K>,
+        call: usize,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
@@ -958,6 +977,7 @@ where
                     && peer.claim.is_some_and(|claim| claim.work > self.star.work)
             })
             .map(|(session, _)| *session)
+            .filter(|session| Self::has_header_place(tables, *session, call, out))
             .collect();
         let Some(session) = draw_one(rng, &sources) else {
             return Ok(());
@@ -968,30 +988,68 @@ where
     /// An announcement whose parent is neither in `T` nor the local tip
     /// cannot be judged, so it never becomes an offer and ingest never
     /// answers `Unlinked`. Ask that session for headers from this node's
-    /// locator, once, until the follow-up is answered.
+    /// locator, once, until the follow-up is answered: the follow-up is
+    /// wanted here and planned at the end of the call
+    /// ([`Self::plan_follow_ups`]).
     ///
     /// A claim that already beats `H*` is left to [`Self::plan`]. That
     /// claim owns the one extending request; this follow-up must not take
     /// its place or sit beside it. The claim that still names the local
     /// tip would otherwise wait for timed sync, and a relayed tip whose
     /// ancestors this node lacks would wait with it (CS-Q2 step 7).
-    pub(crate) fn seek_announced_ancestors<'id, H: HeaderView<'id>>(
+    pub(crate) fn seek_announced_ancestors(&mut self, session: K) {
+        if self.local.is_none() || !self.requests() {
+            return;
+        }
+        let star = self.star.work;
+        let Some(peer) = self.peers.get_mut(&session) else {
+            return;
+        };
+        if peer.follow_up.is_some()
+            || peer.follow_next.is_some()
+            || peer.claim.is_some_and(|claim| claim.work > star)
+        {
+            return;
+        }
+        peer.follow_next = Some(FollowFrom::Locator);
+    }
+
+    /// Plan the follow-ups this node wants, each on a session whose table
+    /// has a 2011 place now and whose model place is free
+    /// ([`Self::has_header_place`]). A follow-up with no place waits for
+    /// the next call: a place comes back with an answer, and its event
+    /// calls the model.
+    fn plan_follow_ups<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
-        session: K,
+        tables: &impl CommandTables<K>,
+        call: usize,
         now: Instant,
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
-        let Some(peer) = self.peers.get(&session) else {
-            return Ok(());
-        };
-        if peer.follow_up.is_some() || peer.claim.is_some_and(|claim| claim.work > self.star.work) {
+        if !self.requests() {
             return Ok(());
         }
-        if self.local.is_none() {
-            return Ok(());
+        let wanted: Vec<(K, FollowFrom)> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.follow_up.is_none())
+            .filter_map(|(session, peer)| peer.follow_next.map(|from| (*session, from)))
+            .collect();
+        for (session, from) in wanted {
+            if !Self::has_header_place(tables, session, call, out) {
+                continue;
+            }
+            match from {
+                FollowFrom::Point(height, hash) => {
+                    self.follow_from(session, (height, hash), now, out)
+                }
+                FollowFrom::Locator => {
+                    self.emit_header_request(main, session, now, HeaderSlot::FollowUp, out)?;
+                }
+            }
         }
-        self.emit_header_request(main, session, now, HeaderSlot::FollowUp, out)
+        Ok(())
     }
 
     /// One header request from this node's locator. `Extending` is the

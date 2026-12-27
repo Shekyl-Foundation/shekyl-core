@@ -54,9 +54,9 @@ pub(crate) static RESPONSES: Mutex<Vec<(String, Response)>> = Mutex::new(Vec::ne
 /// the node tag and the line's fields.
 pub(crate) static SEATED: Mutex<Vec<(String, Seated)>> = Mutex::new(Vec::new());
 
-/// Every body request the owner logged as finding no place on its session:
-/// the node tag. The planner asks for a 2013 place when it chooses its
-/// session, so a sync logs none.
+/// Every header or body request the owner logged as planned with no
+/// place on its session: the node tag. The planners ask for a 2011 or a
+/// 2013 place when they choose a session, so a sync logs none.
 pub(crate) static UNPLACED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The fields of one `a sync response` line. Read by
@@ -163,7 +163,7 @@ where
         let profiles = fields.message.contains("the phases so far");
         let responses = fields.message.contains("a sync response");
         let seated = fields.message.contains("a body span seated");
-        let unplaced = fields.message.contains("a body request found no place");
+        let unplaced = fields.message.contains("was planned with no place");
         if !closes && !profiles && !responses && !seated && !unplaced {
             return;
         }
