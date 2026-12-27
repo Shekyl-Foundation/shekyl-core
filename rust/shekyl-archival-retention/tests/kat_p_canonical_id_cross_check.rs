@@ -22,7 +22,7 @@ use shekyl_archival_retention::id::{
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_archival_p_keys, derive_p_hs_id_seed, ARCHIVAL_P_HS_ID_INFO,
+    derive_archival_p_keys, derive_exit_keys, derive_p_hs_id_seed, ARCHIVAL_P_HS_ID_INFO,
 };
 
 /// `(master_byte, network, p_slot, expected_p_canonical_id_hex)`,
@@ -64,8 +64,11 @@ const CASES: &[(u8, Network, u32, &str)] = &[
 fn id_rs_reproduces_the_kat_pinned_p_canonical_id() {
     for &(master_byte, net, p_slot, expected_hex) in CASES {
         let master = [master_byte; MASTER_SEED_BYTES];
-        let keys = derive_archival_p_keys(&master, net, p_slot)
-            .expect("derive_archival_p_keys for cross-check");
+        let keys = derive_archival_p_keys(
+            &master,
+            &derive_exit_keys(&master, net, p_slot).expect("exit keys derive"),
+        )
+        .expect("derive_archival_p_keys for cross-check");
 
         let bond_bytes = keys
             .hybrid_bond_id()
@@ -116,8 +119,11 @@ fn hs_id_seed_is_domain_separated_from_p_canonical_id() {
     // this guards) would have collapsed the two maps.
     let master = [0x33u8; MASTER_SEED_BYTES];
     let hs_id = derive_p_hs_id_seed(&master, Network::Mainnet, 0);
-    let keys = derive_archival_p_keys(&master, Network::Mainnet, 0)
-        .expect("derive_archival_p_keys for domain-separation check");
+    let keys = derive_archival_p_keys(
+        &master,
+        &derive_exit_keys(&master, Network::Mainnet, 0).expect("exit keys derive"),
+    )
+    .expect("derive_archival_p_keys for domain-separation check");
     let bond_bytes = keys
         .hybrid_bond_id()
         .to_canonical_bytes()
