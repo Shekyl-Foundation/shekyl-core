@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Hold the node's keywords to the wallet's check (Rick, 2026-12-27).** The wallet RPC publishes its keyword sets to its names table, and the walk gate refuses one that is not lower-case and hyphenated or has one of IG-4's terms as a word ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14, #2102). The node's keyword sets (a shard fetch's attempt outcomes, `tx_submit`'s causes and the rest) publish nothing to `docs/generated/rpc_wire_schema.tsv`, so the same check does not reach them. Publish them there as `keyword` rows, and run the form and IG-4 checks over both tables. Falsify by: a node keyword with an underscore or a `not` segment planted in the node's table fails the walk gate.
+  - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
+  - Target: pre-genesis
+
 - **Page `shard_coverage` and `archival_claim_show` (Rick, 2026-12-26).** Their lists (coverage's `shard` and `unfinal`, a claim's `shard`, `claimed` and `epoch`) grow with chain state, not with anything the request names, so a reader cannot bound the reply before it reads it. The block reads' half is [IG-Q136](design/INPUT_GRAMMAR.md), the `section` switch. Page both reads in their own PR.
   - Owner: DRS chain lane, next after the `section` switch; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis
