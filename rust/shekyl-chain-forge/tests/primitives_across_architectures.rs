@@ -39,9 +39,21 @@ fn sha256(bytes: &[u8]) -> String {
 fn a_personas_keys_are_the_same_on_every_architecture() {
     let keys = derive_archival_p_keys(&[0x51; 64], Network::Regtest, 3).expect("derives");
     let mut public = Vec::new();
-    public.extend_from_slice(&keys.hybrid_sign_pk.to_canonical_bytes().expect("encodes"));
-    public.extend_from_slice(&keys.bond_spend_pk.to_canonical_bytes().expect("encodes"));
-    public.extend_from_slice(&keys.receipt_sign_pk.to_canonical_bytes());
+    public.extend_from_slice(
+        &keys
+            .custody
+            .hybrid_sign_pk
+            .to_canonical_bytes()
+            .expect("encodes"),
+    );
+    public.extend_from_slice(
+        &keys
+            .custody
+            .bond_spend_pk
+            .to_canonical_bytes()
+            .expect("encodes"),
+    );
+    public.extend_from_slice(&keys.serving.receipt_sign_pk.to_canonical_bytes());
     assert_eq!(sha256(&public), PERSONA_KEYS);
 }
 
@@ -74,7 +86,7 @@ fn a_seeded_ml_dsa_signature_is_the_same_on_every_architecture() {
     let keys = derive_archival_p_keys(&[0x52; 64], Network::Regtest, 1).expect("derives");
     let signature = HybridEd25519MlDsa
         .sign_with_ml_dsa_seed(
-            &keys.hybrid_sign_sk,
+            &keys.custody.hybrid_sign_sk,
             b"shekyl/chain-forge/probe",
             b"message",
             &[9; 32],

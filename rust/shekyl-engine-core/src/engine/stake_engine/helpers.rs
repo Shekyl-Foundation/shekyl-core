@@ -94,9 +94,9 @@ pub(crate) fn construct_vouts_to_base(
         .iter()
         .map(|&amount| Recipient {
             payee: Payee::Single {
-                spend_key: keys.spend_pk.as_canonical_bytes(),
-                view_x25519: &keys.x25519_pk,
-                ml_kem_ek: &keys.ml_kem_ek,
+                spend_key: keys.custody.spend_pk.as_canonical_bytes(),
+                view_x25519: &keys.custody.x25519_pk,
+                ml_kem_ek: &keys.custody.ml_kem_ek,
                 label_plaintext: &label,
             },
             amount,
@@ -284,8 +284,8 @@ pub(crate) fn derive_p_source_secrets_bundle(
     output_index: u64,
 ) -> Result<SourceSecretsBundle, KeyEngineError> {
     let combined_ss = recover_combined_ss(
-        keys.view_sk.as_canonical_bytes(),
-        keys.ml_kem_dk.as_canonical_bytes(),
+        keys.custody.view_sk.as_canonical_bytes(),
+        keys.custody.ml_kem_dk.as_canonical_bytes(),
         &source_ciphertext.x25519,
         &source_ciphertext.ml_kem,
     )?;
@@ -300,7 +300,7 @@ pub(crate) fn derive_p_source_secrets_bundle(
             .expect("ho from wide_reduce is always canonical (per derive_output_secrets)"),
     );
     let b_scalar: Zeroizing<Scalar> = Zeroizing::new(Scalar::from_bytes_mod_order(
-        *keys.spend_sk.as_canonical_bytes(),
+        *keys.custody.spend_sk.as_canonical_bytes(),
     ));
     let x_scalar: Zeroizing<Scalar> = Zeroizing::new(*ho_scalar + *b_scalar);
     let spend_key_x = Zeroizing::new(x_scalar.to_bytes());

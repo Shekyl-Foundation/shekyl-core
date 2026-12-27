@@ -46,13 +46,13 @@ fn canonical_id(p: &ArchivalPKeys) -> PCanonicalId {
 /// A block carrying one output addressed to `recipient`.
 fn funding_block(recipient: &ArchivalPKeys) -> ScannableBlock {
     let kem = HybridKemPublicKey {
-        x25519: recipient.x25519_pk,
-        ml_kem: recipient.ml_kem_ek.to_vec(),
+        x25519: recipient.custody.x25519_pk,
+        ml_kem: recipient.custody.ml_kem_ek.to_vec(),
     };
     scannable_block_for_recipient(
         1,
         &kem,
-        recipient.spend_pk.as_canonical_bytes(),
+        recipient.custody.spend_pk.as_canonical_bytes(),
         &fresh_tx_key(),
     )
 }
@@ -547,11 +547,15 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
 
     let p = persona(0);
     let kem = HybridKemPublicKey {
-        x25519: p.x25519_pk,
-        ml_kem: p.ml_kem_ek.to_vec(),
+        x25519: p.custody.x25519_pk,
+        ml_kem: p.custody.ml_kem_ek.to_vec(),
     };
-    let mut block =
-        scannable_block_for_recipient(2, &kem, p.spend_pk.as_canonical_bytes(), &fresh_tx_key());
+    let mut block = scannable_block_for_recipient(
+        2,
+        &kem,
+        p.custody.spend_pk.as_canonical_bytes(),
+        &fresh_tx_key(),
+    );
     block.transactions[0].modify(|tx| {
         tx.prefix
             .inputs

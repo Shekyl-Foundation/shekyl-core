@@ -410,8 +410,14 @@ mod tests {
         let stem = parts.next()?;
         let src = parts.next()?;
         let version = parts.next()?;
-        (parts.next().is_none() && src.ends_with(".rs") && version.contains("VERSION"))
-            .then(|| stem.to_string())
+        // `PAIRS` also holds other crates' blocks (the staking service's
+        // keystore, under `rust/shekyl-crypto-pq/`); this crate's are the
+        // ones whose source is its own.
+        (parts.next().is_none()
+            && src.starts_with("rust/shekyl-engine-state/")
+            && src.ends_with(".rs")
+            && version.contains("VERSION"))
+        .then(|| stem.to_string())
     }
 
     /// Defense-in-depth: the rendered JSON must actually be

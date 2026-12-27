@@ -88,9 +88,10 @@ const INPUT_TYPES: [(&str, Option<&str>); 10] = [
 ];
 
 /// `local:<why>` (§2.4, closed).
-const LOCAL_WHY: [&str; 9] = [
+const LOCAL_WHY: [&str; 10] = [
     "wallet-file-key",
     "p-store-key",
+    "persona-keystore-key",
     "store-codec",
     "per-output-secret",
     "display-only",

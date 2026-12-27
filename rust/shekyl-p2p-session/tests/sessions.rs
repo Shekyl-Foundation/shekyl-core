@@ -6,7 +6,8 @@
 //! The session layer, driven from the far side of the wire and the near
 //! side of the owners (`P2P_3_REMNANT_CUTOVER_BRIEF.md` §7). Each module
 //! is one of those drives: the handshake both ways, the nonces, timed
-//! sync, the dispatch table, the handle, the section caps, and the board.
+//! sync, the dispatch table, an owner's places, the send side, a stem's
+//! verdict, the section caps, and the board.
 
 mod common;
 
@@ -26,6 +27,8 @@ mod nonces;
 mod outbound;
 #[path = "sessions/send.rs"]
 mod send;
+#[path = "sessions/stem.rs"]
+mod stem;
 #[path = "sessions/timed_sync.rs"]
 mod timed_sync;
 

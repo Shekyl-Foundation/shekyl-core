@@ -8,11 +8,11 @@
 
 use crate::common::{
     inbound_clearnet, kind, new_transactions, notice, request_headers, timed_sync_request,
-    txpool_complement, Event, Rig, Settings,
+    txpool_complement, Event, Inbound, Rig, Settings,
 };
 use crate::session_test;
 use shekyl_levin::{PortableMap, StemTransaction};
-use shekyl_p2p_session::{CloseKind, Command, SyncInbound};
+use shekyl_p2p_session::{CloseKind, Command};
 
 session_test!(
     the_relay_and_sync_owners_receive_their_commands_in_turn,
@@ -31,9 +31,7 @@ session_test!(
         wire.inject(request_headers().1).await;
         assert!(rig.no_event().await, "one message in flight per session");
         drop(taken);
-        let Event::Sync(id, command, taken, SyncInbound::RequestHeaders(asked, _)) =
-            rig.event().await
-        else {
+        let Event::Sync(id, command, taken, Inbound::Asked(asked, _)) = rig.event().await else {
             panic!("2011 to the sync owner once the lease is back");
         };
         assert_eq!((id, command), (wire.id, Command::RequestHeaders));
@@ -92,25 +90,43 @@ session_test!(nothing_is_parsed_while_an_owner_holds_a_message, async {
 });
 
 // The time an owner held each message is reported by command, when the
-// lease drops.
+// session hears the lease end. Only the 2002's hold is read: the
+// handshake's may be heard at any point of the test.
 //
-// Red edit: in `Taken::drop`, report before the owner's hold, or not at
-// all.
+// Red edit: in `Task::serve_inbox`, do not report the hold at a lease's
+// end.
 session_test!(the_time_a_message_is_held_is_reported_by_command, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(35));
     let _session = rig.establish_inbound(&mut wire).await;
-    rig.holds.lock().expect("holds").clear();
+    let fluff = |rig: &Rig<_>| -> Vec<(Command, std::time::Duration)> {
+        rig.holds
+            .lock()
+            .expect("holds")
+            .iter()
+            .filter(|(command, _)| *command == Command::NewTransactions)
+            .copied()
+            .collect()
+    };
     wire.inject(new_transactions(1)).await;
     let Event::Relay(_, _, taken) = rig.event().await else {
         panic!("2002 to the relay owner");
     };
     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    assert!(rig.holds.lock().expect("holds").is_empty(), "still held");
+    assert!(fluff(&rig).is_empty(), "still held");
     drop(taken);
-    let holds = rig.holds.lock().expect("holds").clone();
+    // The session hears the lease end through its inbox.
+    let holds = crate::common::within("the hold reported", async {
+        loop {
+            let holds = fluff(&rig);
+            if !holds.is_empty() {
+                return holds;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     assert_eq!(holds.len(), 1);
-    assert_eq!(holds[0].0, Command::NewTransactions);
     assert!(
         holds[0].1 >= std::time::Duration::from_millis(100),
         "{holds:?}"

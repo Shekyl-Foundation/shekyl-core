@@ -15,16 +15,18 @@
 //! Tor. Each stand-in records its process and its data directory, so a
 //! test can see that neither outlives what ended it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_daemon_rpc::tor_facts::TorHandle;
 use shekyl_p2p::OriginVerdict as RelayVerdict;
 use shekyl_p2p::{
-    Admit, Answered, Arrival, ClaimCarrier, CoreSyncData, Established, LinkLimits, Network,
-    NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionPool, SocketId, Sockets,
-    SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
+    Admit, Answered, Arrival, ClaimCarrier, ComplementAnswer, CoreSyncData, DialEnd, Established,
+    LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionFacts,
+    SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, SyncPlace, SyncPlaces,
+    Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
@@ -38,12 +40,45 @@ use super::host::ForwardNoted;
 use super::node::TorSetting;
 use super::{drive, prepare, Inboxes, Prepared, Supervises, Supervisor, SupervisorEnd};
 
-struct NoSync;
+/// A sync owner that asks nothing and holds its places on each session
+/// until it closes: a place dropped on a live session closes it.
+#[derive(Default)]
+struct NoSync {
+    places: Mutex<HashMap<SocketId, SyncPlaces<()>>>,
+}
 
 impl SyncOwner for NoSync {
+    type Ask = ();
+
     fn claim(&self, _: &Established, _: CoreSyncData, _: ClaimCarrier, _: Taken) {}
-    fn message(&self, _: &Established, _: SyncInbound, _: Taken) {}
+    fn message(&self, _: &Established, _: SyncInbound<()>, _: Taken) {}
+    fn on_established(&self, session: &Established, places: SyncPlaces<()>) {
+        self.places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
+    }
+    fn returned(&self, session: &Established, place: SyncPlace) {
+        let mut held = self.places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            SyncPlace::CompactBlock(place, _) => places.compact_blocks.push(place),
+            SyncPlace::Bundle(place, ..) => places.bundles.push(place),
+        }
+    }
+    fn on_closed(&self, facts: &SessionFacts, _: DialEnd) {
+        let gone = self.places.lock().expect("places").remove(&facts.id);
+        drop(gone);
+    }
 }
+
+/// The node's synchronised watch, held for the process as the node holds
+/// it: the relay actor ends when its sender drops, and with it every
+/// session it held places on.
+static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
+    std::sync::LazyLock::new(|| watch::channel(NodeSync::Unsynchronised).0);
 
 struct EmptyPool;
 
@@ -52,8 +87,8 @@ impl PoolDoor for EmptyPool {
         Arc::new(EmptyPool)
     }
     fn shown(&self, _: &TxId) {}
-    fn complement(&self, _: &[TxId]) -> Vec<Vec<u8>> {
-        Vec::new()
+    fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
+        answer(Box::new(Vec::new));
     }
     fn shown_ids(&self) -> Vec<TxId> {
         Vec::new()
@@ -68,7 +103,7 @@ impl SessionPool for EmptyPool {
 
 /// An offline network whose Tor link the supervisor feeds.
 pub(super) fn network(dir: &std::path::Path, feeds: SupervisorFeeds) -> Network {
-    let (_, node_sync) = watch::channel(NodeSync::Unsynchronised);
+    let node_sync = NODE_SYNC.subscribe();
     let (_, tip) = watch::channel(shekyl_p2p::AdvertisedTip {
         sync: CoreSyncData {
             current_height: 1,
@@ -100,7 +135,7 @@ pub(super) fn network(dir: &std::path::Path, feeds: SupervisorFeeds) -> Network 
             bans: Vec::new(),
         },
         sockets: Sockets::new(),
-        sync: Arc::new(NoSync),
+        sync: Arc::new(NoSync::default()),
         pool: Arc::new(EmptyPool),
         node_sync,
         tip,

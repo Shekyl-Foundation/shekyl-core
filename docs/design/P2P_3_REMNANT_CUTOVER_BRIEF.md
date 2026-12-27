@@ -265,22 +265,29 @@ handshaking session (§2 rule 2, PWD-B1/B2 held by type).
 - `id() -> SocketId`, `connector() -> ConnectorId`,
   `direction() -> Direction` (`Inbound | Outbound`),
   `endpoint() -> &Endpoint`;
-- `send(Message) -> Result<(), SendRefused>`: encodes the typed message in
-  `shekyl-levin` and hands it to the session's send scheduler, which
-  gives the connector's `SendHalf` one cell at a time
-  (`LINK_LAYER_LAYOUT.md` §8). A message its command has no place for is
-  `SendRefused::Full`, naming the command, and the session stays open. A
-  send on a closed session is `SendRefused::Closed`;
+- **Amended 2026-12-26 (Rick, [`SESSION_OWNER_ROUND.md`](SESSION_OWNER_ROUND.md),
+  `LO-1`, `LO-2`):** no send. An owner sends with a place: a value typed by
+  its command that carries its session, which the session hands the owner
+  when the session is established (`SyncOwner::on_established`,
+  `RelayOwner::on_established`). A notice is sent with a `NoticePlace` and
+  an `Encoded` payload, and the place comes back when its last cell is cut,
+  or at once marked "not taken" when the notice is over the cap in force. A
+  request is sent with a `RequestPlace`, an `Asking` payload and the
+  owner's own key, which come back with the answer. A reply is sent through
+  the `Asked` its request was delivered with. Nothing is refused for room,
+  and a send on a session that has ended is dropped: its places and keys
+  end with the session, and the owner hears it once, by `on_closed`. A
+  place dropped unspent on a live session closes it;
 - `close(CloseCause)`: asks for a close. The cause is
   `shekyl-peer-policy`'s typed value; the session layer records it as the
   first end if none is recorded, and only the session layer closes the
   socket.
 
-`Message` is the typed outbound set: `NewTransactions`, `NewCompactBlock`,
-`RequestCompactMissingTx`, `GetTxpoolComplement`, `RequestHeaders`,
-`ResponseHeaders`, `RequestBodies`, `ResponseBodies`, and the two
-session-layer-only forms the handle refuses to send on an owner's behalf
-(a handshake or timed-sync request or response). The 1024-byte padding
+The typed outbound set is the place kinds (`Fluff`, `Stem`,
+`CompactBlock`, `Bundle` for notices; `MissingTxs`, `Complement`,
+`Headers`, `Bodies`, `BundleBodies` for requests) and `Reply` for answers.
+The handshake and the timed sync are the session layer's own: no owner
+holds a place for them. The 1024-byte padding
 the C++ `make_tx_message` could add is **not** carried: `pad_txs` is
 `false` at its only construction (`net_node.inl:277`), so the padding
 code never ran; the field stays empty on the wire (RC-Q5).

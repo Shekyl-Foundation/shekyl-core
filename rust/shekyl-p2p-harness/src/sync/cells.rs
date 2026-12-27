@@ -56,7 +56,8 @@ impl Reassembly {
             let (consumed, done) = match decode(&self.bytes) {
                 Ok(Decoded::Incomplete) => return Ok(None),
                 Err(_) => return Err(NotCells),
-                Ok(Decoded::Cell { cell, consumed }) => {
+                Ok(Decoded::Cell { cell, rest }) => {
+                    let consumed = self.bytes.len() - rest.len();
                     let header = cell.header();
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
                     let last = header.flags().contains(Flags::LAST);

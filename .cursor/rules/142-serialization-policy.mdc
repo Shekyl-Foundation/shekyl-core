@@ -5,6 +5,8 @@ globs:
   - rust/shekyl-engine-file/**
   - rust/shekyl-chain-store/**
   - rust/shekyl-peerlist/**
+  - rust/shekyl-crypto-pq/src/archival_p_seal.rs
+  - rust/shekyl-crypto-pq/schemas/**
 scope: core
 ---
 
@@ -139,6 +141,23 @@ the pairing — a changed `.snap` under `rust/shekyl-peerlist/schemas/`
 requires `ADDRESS_FILE_VERSION` to be numerically greater at the PR head.
 Regenerate with
 `UPDATE_SNAPSHOTS=1 cargo test -p shekyl-peerlist address_file::snapshot`.
+
+The staking service's keystore blocks are the fourth tree
+(`STAKING_SERVICE.md` STS-Q18). Each kind carries its version in its
+header, and the snapshot pins the kind's whole sealed encoding from a
+fixed seed, wrapping key and nonce:
+
+| Block | Version constant | Source file |
+|---|---|---|
+| a persona's custody block (`schemas/persona_custody_block.snap`) | `PERSONA_CUSTODY_BLOCK_VERSION` | `rust/shekyl-crypto-pq/src/archival_p_seal.rs` |
+| a persona's serving block (`schemas/persona_serving_block.snap`) | `PERSONA_SERVING_BLOCK_VERSION` | `rust/shekyl-crypto-pq/src/archival_p_seal.rs` |
+| the serving half's body-store key (`schemas/persona_body_store_block.snap`) | `PERSONA_BODY_STORE_BLOCK_VERSION` | `rust/shekyl-crypto-pq/src/archival_p_seal.rs` |
+
+A block of a version this build does not read is refused by name, never
+migrated: the wallet hands the persona over again. The workflow checks the
+pairing as it does the wallet's, one constant for each snapshot.
+Regenerate with
+`UPDATE_SNAPSHOTS=1 cargo test -p shekyl-crypto-pq --lib seal::tests::snapshot`.
 
 `SCHEMA_VERSION` is sealed into a fresh store's first transaction and any
 other value on reopen is a refusal, not a migration. Its declaration carries

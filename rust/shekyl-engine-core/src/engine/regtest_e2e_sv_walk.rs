@@ -322,6 +322,7 @@ impl Rig {
         let master = normalize_seed(&self.seed);
         let verifying_key = derive_archival_p_keys(&master, Network::Regtest, slot)
             .expect("derive the persona's keys")
+            .serving
             .receipt_sign_pk;
         let endpoint = derive_p_onion_keypair(&master, Network::Regtest, slot).public_key();
         Persona {

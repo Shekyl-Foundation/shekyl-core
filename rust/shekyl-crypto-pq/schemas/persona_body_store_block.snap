@@ -1,0 +1,5 @@
+# shekyl-crypto-pq persona_body_store_block, the sealed encoding of a fixed seed, wrapping key
+# and nonce. A change here is a format change: bump PERSONA_BODY_STORE_BLOCK_VERSION
+# (rust/shekyl-crypto-pq/src/archival_p_seal.rs) in the same commit.
+version = 1
+bytes = 5348454b594c504b0100035e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e7fcbc33de23e375859bbdaf429f68e5c605f33ef91b8a9c584624670d7a220eca843c23fcfe8ee631579be381893be99

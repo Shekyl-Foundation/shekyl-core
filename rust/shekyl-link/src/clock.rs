@@ -74,6 +74,11 @@ impl Clock {
         })
     }
 
+    /// Whether it runs: `false` between a pause and the resume.
+    pub(crate) const fn runs(&self) -> bool {
+        self.since.is_some()
+    }
+
     /// Stop it at `now`. A paused clock stays as it is.
     pub(crate) const fn pause(&mut self, now: Duration) {
         self.ran = self.at(now).0;

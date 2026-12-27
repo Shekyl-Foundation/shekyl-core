@@ -14,6 +14,7 @@
 //! same `LABEL ‖ 0x00 ‖ p_slot` info as the persona, through labels of
 //! [`super::ARCHIVAL_P_LABELS`].
 
+use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{
@@ -24,7 +25,7 @@ use super::{
     ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, SEED_LABEL_BYTES, SLH_LABEL_BYTES,
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
-use crate::claim_key::{claim_public_keys_from_expands, ClaimPublicKeys};
+use crate::claim_key::{claim_public_keys_from_expands, ClaimAnchor, ClaimPublicKeys};
 
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
@@ -254,6 +255,14 @@ pub fn derive_control_key(
 pub struct ReleaseTxKeySeed(Zeroizing<[u8; SEED_LABEL_BYTES]>);
 
 impl ReleaseTxKeySeed {
+    /// A seed the custody half holds (`archival_p_halves.rs`), for
+    /// [`crate::TxKey::from_release_seed`]. Visible only to the
+    /// `archival_p` module and its children (`pub(super)` from here):
+    /// everywhere else a release seed is only derived.
+    pub(super) fn from_held(seed: &[u8; SEED_LABEL_BYTES]) -> Self {
+        Self(Zeroizing::new(*seed))
+    }
+
     /// The transaction's seed. For [`crate::TxKey::from_release_seed`]
     /// alone.
     pub(crate) fn tx_seed(&self) -> &[u8; SEED_LABEL_BYTES] {
@@ -295,9 +304,8 @@ pub fn derive_release_tx_key_seed(
 /// device), so the wallet computes a slot's anchors once and keeps them
 /// (§12.8), never on a per-request path.
 ///
-/// **Staged** (rule 23): the consumers are the wallet's open-time
-/// derivation and its cache of each slot's anchors (`OKC-Q1` slice 6b),
-/// and the record that binds the anchor (slice 2).
+/// The wallet reaches it through [`derive_slot_claim_anchors`], at open,
+/// and caches the anchor (`OKC-Q1` slice 6b).
 #[must_use]
 pub fn derive_persona_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -322,7 +330,8 @@ pub fn derive_persona_claim_public_keys(
 /// claim keys, and one shared pair would link the persona to its exit
 /// outputs at a claim.
 ///
-/// Same cost as [`derive_persona_claim_public_keys`]; same staging.
+/// Same cost as [`derive_persona_claim_public_keys`], and reached the same
+/// way, through [`derive_slot_claim_anchors`].
 #[must_use]
 pub fn derive_exit_claim_public_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -336,6 +345,58 @@ pub fn derive_exit_claim_public_keys(
         ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
         ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO,
     )
+}
+
+/// A persona slot's two anchors (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4): the
+/// persona destination's and the exit keys'. Two named fields, not a pair,
+/// so the one cannot be read where the other goes: an output whose record
+/// binds the wrong one can never be claimed.
+///
+/// The wallet derives them at open for every slot it holds a bundle for,
+/// and keeps them, since each is a function of the seed (§12.8; the staking
+/// block's `slot_claim_anchors`). Public: the claim keys' secret halves are
+/// wiped inside the derivation.
+///
+/// **Staged** (rule 23): the readers are the `-v2` record that binds the
+/// anchor of what an output pays (`OKC-Q1` slice 2), and the staking
+/// service's handoff, which carries both (its slice 7).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, postcard_schema::Schema)]
+pub struct SlotClaimAnchors {
+    persona: ClaimAnchor,
+    exit: ClaimAnchor,
+}
+
+impl SlotClaimAnchors {
+    /// The persona destination's anchor: an output paid to the persona, an
+    /// emission claim's or a bond post's, and a release's until a release
+    /// pays the exit keys (§12.4).
+    #[must_use]
+    pub fn persona(&self) -> ClaimAnchor {
+        self.persona
+    }
+
+    /// The exit keys' anchor: an output paid to [`ExitDestination`].
+    #[must_use]
+    pub fn exit(&self) -> ClaimAnchor {
+        self.exit
+    }
+}
+
+/// Slot `p_slot`'s two anchors, from [`derive_persona_claim_public_keys`]
+/// and [`derive_exit_claim_public_keys`]. Two SLH-DSA-SHA2-192s key
+/// generations, about 830 ms on the floor device (rule 176): the wallet
+/// runs it once per slot and caches the result, at open, never on a
+/// request's path.
+#[must_use]
+pub fn derive_slot_claim_anchors(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> SlotClaimAnchors {
+    SlotClaimAnchors {
+        persona: derive_persona_claim_public_keys(master_seed, net, p_slot).anchor(),
+        exit: derive_exit_claim_public_keys(master_seed, net, p_slot).anchor(),
+    }
 }
 
 /// A slot's claim keys under one label pair, through the claim keys' one

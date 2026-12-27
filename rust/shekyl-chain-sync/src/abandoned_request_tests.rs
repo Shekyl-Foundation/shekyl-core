@@ -265,9 +265,13 @@ fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
             .expect("the view answers");
     }
 
+    // Each follow-up is wanted, then planned at the end of the next call.
     out.clear();
-    sync.follow_up(1, (BlockHeight::from_raw(6), base[6].hash), now, &mut out);
-    sync.follow_up(1, (BlockHeight::from_raw(7), base[7].hash), now, &mut out);
+    for (height, at) in [(6, 6), (7, 7)] {
+        sync.follow_up(1, (BlockHeight::from_raw(height), base[at].hash));
+        sync.step(Event::Room { seats: 4 }, &view, now, &mut NoDraw, &mut out)
+            .expect("the view answers");
+    }
     let asked = requests(&out);
     assert_eq!(
         asked.len(),

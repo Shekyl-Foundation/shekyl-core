@@ -109,6 +109,17 @@ pub(crate) const fn request_past_table() -> DialEnd {
     )
 }
 
+/// The peer opened a reply before the last cell of its request was cut:
+/// it answered what it cannot have read (Rick, 2026-12-26, `LO-Q1`;
+/// `LINK_LAYER_LAYOUT.md` §5, transition 10). The peer broke the session's
+/// form, so it is judged as a form failure is, under its own kind.
+pub(crate) const fn reply_before_asked() -> DialEnd {
+    DialEnd::new(
+        DialFailure::local(Retry::Again, Reached::StreamOpened),
+        CloseCause::new(CloseKind::ReplyBeforeAsked),
+    )
+}
+
 /// What a decoded handshake, either direction, hands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Checked {

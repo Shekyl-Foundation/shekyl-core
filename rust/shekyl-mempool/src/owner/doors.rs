@@ -187,10 +187,39 @@ impl<T> Awaited<T> {
     }
 }
 
-/// Where a read's answer goes: a thread's receiver, or an [`Awaited`].
+/// Where a read's answer goes: a thread's receiver, an [`Awaited`], or a
+/// call made on the owner's thread.
 pub(super) enum ReadReply {
     Thread(Sender<PoolRead>),
     Awaited(futures_channel::oneshot::Sender<PoolRead>),
+    Call(CallOnce),
+}
+
+/// A read's answer as a call, made on the owner's thread when the read is
+/// built ([`NodeDoor::read_shown_then`]). It must be quick and must not
+/// block: the owner reads its next message when it returns. The read is
+/// an `Arc`, so a call that hands it on copies nothing.
+pub type ReadCall = Box<dyn FnOnce(PoolRead) + Send>;
+
+/// A [`ReadCall`] made exactly once: with the read, or with an empty one
+/// when the read is dropped unbuilt (the owner stopped). Nothing waits on
+/// it, so nothing else would ever answer.
+pub(super) struct CallOnce(Option<ReadCall>);
+
+impl CallOnce {
+    fn make(mut self, read: PoolRead) {
+        if let Some(call) = self.0.take() {
+            call(read);
+        }
+    }
+}
+
+impl Drop for CallOnce {
+    fn drop(&mut self) {
+        if let Some(call) = self.0.take() {
+            call(PoolRead::from(Vec::new()));
+        }
+    }
 }
 
 /// A read of the pool, and where its answer goes.
@@ -209,6 +238,7 @@ impl ReadAsk {
             ReadReply::Awaited(reply) => {
                 let _gone = reply.send(read);
             }
+            ReadReply::Call(call) => call.make(read),
         }
     }
 }
@@ -523,6 +553,20 @@ impl NodeDoor {
     #[must_use]
     pub fn read_shown(&self) -> Option<Receiver<PoolRead>> {
         ask_read(&self.inbox, ReadScope::Shown, NodeMsg::Read)
+    }
+
+    /// What the pool shows, handed to `call` on the owner's thread: a read
+    /// that nothing waits on (`LO-4`). The owner answers it when it reads
+    /// it, before the outside inbox, whether or not the node is behind.
+    /// `call` is made once whatever happens: with an empty read, here or
+    /// when the read is dropped, if the owner has stopped.
+    pub fn read_shown_then(&self, call: ReadCall) {
+        // A refused send drops the message, and the call with it, which
+        // makes it with the empty read.
+        let _stopped = self.inbox.send(NodeMsg::Read(ReadAsk {
+            scope: ReadScope::Shown,
+            reply: ReadReply::Call(CallOnce(Some(call))),
+        }));
     }
 
     /// The node is behind the chain it knows of, or is synchronised again

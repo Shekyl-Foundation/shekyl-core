@@ -9,16 +9,18 @@
 //! clearnet handshake reaches the session layer and is answered: each
 //! connector adopts on its own accept task.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_p2p::{
-    Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, CoreSyncData,
-    Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan, NodeSync,
-    OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
-    SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, Taken, TorPlan, TxId,
+    Admit, Answered, Arrival, BanSpan, BanTarget, ClaimCarrier, ClearnetPlan, ComplementAnswer,
+    CoreSyncData, DialEnd, Established, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan,
+    NodeSync, OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
+    SessionFacts, SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner,
+    SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
 };
 use shekyl_p2p_session::harness::{handshake_request, Reassembly};
 use shekyl_p2p_session::Command;
@@ -26,12 +28,45 @@ use shekyl_p2p_transport::Initiator;
 use shekyl_transport_layer::spans::CLEARNET_GAP_WITHIN_NANOS;
 use tokio::sync::watch;
 
-struct NoSync;
+/// A sync owner that asks nothing and holds its places on each session
+/// until it closes: a place dropped on a live session closes it.
+#[derive(Default)]
+struct NoSync {
+    places: Mutex<HashMap<SocketId, SyncPlaces<()>>>,
+}
 
 impl SyncOwner for NoSync {
+    type Ask = ();
+
     fn claim(&self, _: &Established, _: CoreSyncData, _: ClaimCarrier, _: Taken) {}
-    fn message(&self, _: &Established, _: SyncInbound, _: Taken) {}
+    fn message(&self, _: &Established, _: SyncInbound<()>, _: Taken) {}
+    fn on_established(&self, session: &Established, places: SyncPlaces<()>) {
+        self.places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
+    }
+    fn returned(&self, session: &Established, place: SyncPlace) {
+        let mut held = self.places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            SyncPlace::CompactBlock(place, _) => places.compact_blocks.push(place),
+            SyncPlace::Bundle(place, ..) => places.bundles.push(place),
+        }
+    }
+    fn on_closed(&self, facts: &SessionFacts, _: DialEnd) {
+        let gone = self.places.lock().expect("places").remove(&facts.id);
+        drop(gone);
+    }
 }
+
+/// The node's synchronised watch, held for the process as the node holds
+/// it: the relay actor ends when its sender drops, and with it every
+/// session it held places on.
+static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
+    std::sync::LazyLock::new(|| watch::channel(NodeSync::Unsynchronised).0);
 
 struct EmptyPool;
 
@@ -40,8 +75,8 @@ impl PoolDoor for EmptyPool {
         Arc::new(EmptyPool)
     }
     fn shown(&self, _: &TxId) {}
-    fn complement(&self, _: &[TxId]) -> Vec<Vec<u8>> {
-        Vec::new()
+    fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
+        answer(Box::new(Vec::new));
     }
     fn shown_ids(&self) -> Vec<TxId> {
         Vec::new()
@@ -77,8 +112,8 @@ fn plan(dir: &std::path::Path, clearnet: Option<ClearnetPlan>) -> NetworkPlan {
     }
 }
 
-fn parts(plan: NetworkPlan) -> NetworkParts {
-    let (_, node_sync) = watch::channel(NodeSync::Unsynchronised);
+fn parts(plan: NetworkPlan) -> NetworkParts<()> {
+    let node_sync = NODE_SYNC.subscribe();
     let (_, tip) = watch::channel(shekyl_p2p_session::AdvertisedTip {
         sync: CoreSyncData {
             current_height: 1,
@@ -91,7 +126,7 @@ fn parts(plan: NetworkPlan) -> NetworkParts {
     NetworkParts {
         plan,
         sockets: Sockets::new(),
-        sync: Arc::new(NoSync),
+        sync: Arc::new(NoSync::default()),
         pool: Arc::new(EmptyPool),
         node_sync,
         tip,

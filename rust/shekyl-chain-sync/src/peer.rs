@@ -204,6 +204,17 @@ impl<K> HeaderRequest<K> {
     }
 }
 
+/// Where a wanted follow-up asks from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FollowFrom {
+    /// One point: the run's next locator, a relocate, or an evidence
+    /// parent.
+    Point(BlockHeight, BlockHash),
+    /// This node's locator: the ancestors of an announcement whose parent
+    /// this node does not hold.
+    Locator,
+}
+
 /// One header request's place on the link.
 ///
 /// The extending request and a session's follow-up each have one place.
@@ -968,10 +979,12 @@ pub(crate) struct Peer<K> {
     /// this node does not hold. One place is on the link. The
     /// coordinator's one frontier request is not stored here.
     pub follow_up: Option<HeaderPlace<K>>,
-    /// The point to ask once [`Self::follow_up`] is released by the link.
-    /// The request is built then, so a replacement does not take a second
-    /// place on the session.
-    pub follow_next: Option<(BlockHeight, BlockHash)>,
+    /// The follow-up this node wants on the session and has not asked:
+    /// planned at the end of the model's call when [`Self::follow_up`] is
+    /// free and the session's table has a 2011 place. The request is
+    /// built then, so a replacement does not take a second place on the
+    /// session.
+    pub follow_next: Option<FollowFrom>,
     /// The body spans this peer is serving.
     pub spans: Spans,
     /// Announces proving beside the run.

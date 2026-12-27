@@ -137,7 +137,7 @@ use zeroize::Zeroizing;
 
 use crate::account::{ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
 use crate::derivation::keygen_from_seed;
-use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
+use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
 use crate::montgomery;
@@ -300,9 +300,12 @@ pub fn derive_p_bond_spend_ml_dsa_seed(
 ///
 /// # Callers
 ///
-/// **One production caller: [`derive_p_onion_keypair`]**, which bundle
-/// assembly ([`derive_archival_p_keys`]) calls. Outside this crate the seed
-/// does not exist: a caller gets the keypair. The known-answer tests reach
+/// **One production caller: [`derive_p_onion_keypair`].** The persona's
+/// serving seed set (`archival_p_halves.rs`) expands the same label for the
+/// staking service's serving half, which keeps the seed in its sealed block
+/// (`STAKING_SERVICE.md` STS-Q18). Outside this crate the seed exists only in
+/// that block's two forms, the sealed one and the handoff one, which this
+/// crate alone writes and reads: a caller gets the keypair. The known-answer tests reach
 /// the seed through `derive_p_hs_id_seed`, compiled only under `test-utils`,
 /// so the frozen seed vectors stay pinned.
 ///
@@ -336,8 +339,9 @@ pub fn derive_p_hs_id_seed(
 
 /// A persona's v3 onion keypair — GF-9: the `hs_id_seed` for
 /// `(master_seed, net, p_slot)`, expanded. The seed is wiped before this
-/// returns and never leaves this crate; the keypair is what the serving path
-/// holds and hands Tor.
+/// returns; the keypair is what the serving path holds and hands Tor. The
+/// staking service's serving half keeps the seed itself, sealed
+/// (`STAKING_SERVICE.md` STS-Q18), and rebuilds this keypair from it.
 #[must_use]
 pub fn derive_p_onion_keypair(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -421,9 +425,9 @@ struct PaymentKeys {
 /// a persona's payment keys and a slot's exit keys are built here, so the
 /// two cannot come to differ in construction, only in label.
 fn payment_keys_from(
-    spend_wide: &Zeroizing<[u8; 64]>,
-    view_wide: &Zeroizing<[u8; 64]>,
-    kem_d_z: &Zeroizing<[u8; 64]>,
+    spend_wide: &[u8; 64],
+    view_wide: &[u8; 64],
+    kem_d_z: &[u8; 64],
 ) -> Result<PaymentKeys, CryptoError> {
     // --- Ed25519 spend (scalar consumer) ---
     let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));
@@ -454,7 +458,10 @@ fn payment_keys_from(
 
 // --- ArchivalPKeys -----------------------------------------------------------
 
-/// Every key `P` holds, rederived from `(master_seed_64, network, format, p_slot)`.
+/// Every key `P` holds, rederived from `(master_seed_64, network, format, p_slot)`,
+/// as the two halves the staking service runs under two accounts
+/// (`STAKING_SERVICE.md` STS-Q17, STS-Q18): [`Self::custody`] and
+/// [`Self::serving`].
 ///
 /// Mirrors `ARCHIVAL_FIREWALL_GATE6.md` §9.4. `p_canonical_id` is intentionally
 /// **not** a field: it is computed downstream by
@@ -463,124 +470,60 @@ fn payment_keys_from(
 /// `archival-retention`). The `ARCHIVAL_P_DERIVE_V2` KAT pins the id and the
 /// `archival-retention` cross-check proves the two cSHAKE paths agree.
 ///
+/// The bond-post, payment-destination and identity accessors are the custody
+/// half's and the onion keypair the serving half's; each stays here as a
+/// one-line call, so each value still has one producer.
+///
 /// # Wipe-on-drop
 ///
-/// The container is **not** a single `#[derive(ZeroizeOnDrop)]` because
-/// [`HybridPublicKey`] and the typed public-key wrappers do not implement
-/// `Zeroize` (and carry no secret). Instead every secret-bearing field is
-/// individually `ZeroizeOnDrop` — `spend_sk` / `view_sk` ([`SpendSecret`] /
-/// [`ViewSecret`]), `ml_kem_dk` ([`MlKem768DecapKey`]), and `hybrid_sign_sk` /
-/// `bond_spend_sk` ([`HybridSecretKey`]), `receipt_sign_sk`
-/// ([`FnDsaHybridSecretKey`], both halves wiped on the heap) and `onion`
-/// ([`OnionKeypair`], a heap buffer wiped on drop) — so each wipes on drop via its own
-/// destructor. This is the rule-35 per-field discipline applied to a struct
-/// that also holds non-`Zeroize` public material.
+/// Every secret-bearing field of either half is individually `ZeroizeOnDrop`
+/// — `spend_sk` / `view_sk` ([`SpendSecret`] / [`ViewSecret`]), `ml_kem_dk`
+/// ([`MlKem768DecapKey`]), `hybrid_sign_sk` / `bond_spend_sk`
+/// ([`HybridSecretKey`]), the release seed (a heap buffer), `receipt_sign_sk`
+/// ([`crate::fn_dsa_hybrid::FnDsaHybridSecretKey`], both halves wiped on the heap) and the onion
+/// keypair ([`OnionKeypair`], a heap buffer wiped on drop) — so each wipes on
+/// drop via its own destructor. This is the rule-35 per-field discipline
+/// applied to structs that also hold non-`Zeroize` public material.
 ///
-/// **Not persisted at rest.** Persist only `p_slot` (and the public
-/// `p_canonical_id`); rederive every secret on wallet open.
+/// **Not persisted at rest by the wallet.** The wallet persists only `p_slot`
+/// (and the public `p_canonical_id`) and rederives every secret on open. The
+/// staking service keeps each half's seeds sealed ([`derive_persona_handoff`]).
 pub struct ArchivalPKeys {
-    /// Persona slot index; the only value persisted (besides public id material).
+    /// The persona's slot.
     pub p_slot: u32,
-
-    /// Ed25519 spend public key (one of `P`'s payment keys; `P` has no address).
-    pub spend_pk: SpendPublicKey,
-    /// Ed25519 spend secret scalar.
-    pub spend_sk: SpendSecret,
-    /// Ed25519 view public key.
-    pub view_pk: ViewPublicKey,
-    /// Ed25519 view secret scalar.
-    pub view_sk: ViewSecret,
-
-    /// ML-KEM-768 account encapsulation key.
-    pub ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
-    /// ML-KEM-768 account decapsulation key.
-    pub ml_kem_dk: MlKem768DecapKey,
-
-    /// X25519 public key, `montgomery(view_pk)` — same birational map as principal.
-    pub x25519_pk: [u8; 32],
-
-    /// Public identity hybrid key (= `hybrid_bond_id`). Rides the wire as `P_pubkey`.
-    pub hybrid_sign_pk: HybridPublicKey,
-    /// Public identity hybrid secret (Ed25519 RFC 8032 seed + ML-DSA-65 secret).
-    pub hybrid_sign_sk: HybridSecretKey,
-
-    /// GF-1 bond-debit authorizer hybrid public key.
-    pub bond_spend_pk: HybridPublicKey,
-    /// GF-1 bond-debit authorizer hybrid secret.
-    pub bond_spend_sk: HybridSecretKey,
-
-    /// The receipt key's public half (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §6.3):
-    /// Ed25519 + FN-DSA-1024, for serve-credit receipts and nothing else.
-    /// Its type is not the identity key's or the bond-spend key's, so
-    /// neither can be handed where this one is wanted.
-    pub receipt_sign_pk: FnDsaHybridPublicKey,
-    /// The receipt key's secret half. The bond record carries the public
-    /// half (`ReceiptSignPk`, the JoinMarket post's receipt-key field, beside
-    /// the identity and bond-spend keys; `FN_DSA_HYBRID.md` §8, increment
-    /// 3). The serving route signs every pass with this key: the serving
-    /// task's signer is `ResidentReceiptKey` (`shekyl-engine-core`,
-    /// `stake_engine/serving`), and the chain checks a pass under the bond
-    /// record's receipt key (`shekyl-chain-ingest`, `shard_facts.rs`).
-    pub receipt_sign_sk: FnDsaHybridSecretKey,
-
-    /// GF-9 serving-side v3 onion keypair, from [`derive_p_onion_keypair`].
-    ///
-    /// Carried here because a serving persona must be able to publish its
-    /// `.onion` for the life of its bond, and under Model D the master seed is
-    /// gone after derivation. The bundle holds the keypair, not the seed: the
-    /// seed ends with the derivation, and what the bundle keeps is what the
-    /// serving path hands Tor. Borrowed through [`Self::onion_keypair`].
-    onion: OnionKeypair,
+    /// The custody half: the payment keys, the identity key, `bond_spend`
+    /// and the release transaction's key.
+    pub custody: PersonaCustodyKeys,
+    /// The serving half: the onion keypair and the receipt key.
+    pub serving: PersonaServingKeys,
 }
 
 impl ArchivalPKeys {
-    /// The bond-record identity public key. Identical to `hybrid_sign_pk`; the
-    /// accessor enforces the §9.4 invariant `hybrid_bond_id == hybrid_sign_pk`
-    /// structurally rather than carrying a second copy.
+    /// The bond-record identity public key ([`PersonaCustodyKeys::hybrid_bond_id`]).
     #[must_use]
     pub fn hybrid_bond_id(&self) -> &HybridPublicKey {
-        &self.hybrid_sign_pk
+        self.custody.hybrid_bond_id()
     }
 
-    /// The public keys a JoinMarket bond post carries, as one value:
-    /// `P`'s identity key, the GF-1 bond-debit authorizer and the receipt
-    /// key, same-persona by construction. This is the **only** producer of
-    /// [`BondPostKeys`], so the two same-typed roles can be neither
-    /// transposed nor mixed across personas by a caller, and the receipt
-    /// key a post commits is this persona's — the pairing the pre-SA-2b `&ArchivalPKeys`
-    /// builder parameter made structural, kept without handing the secret
-    /// bundle to a public-only constructor (rule 36).
+    /// The public keys a JoinMarket bond post carries
+    /// ([`PersonaCustodyKeys::bond_post_keys`]).
     #[must_use]
     pub fn bond_post_keys(&self) -> BondPostKeys<'_> {
-        BondPostKeys {
-            identity_pk: self.hybrid_bond_id(),
-            bond_spend_pk: &self.bond_spend_pk,
-            receipt_pk: &self.receipt_sign_pk,
-        }
+        self.custody.bond_post_keys()
     }
 
-    /// Where a payment to this persona is built to: its spend, view and
-    /// ML-KEM-768 encapsulation keys, public only (rule 36). The **only**
-    /// producer of [`PersonaDestination`], so the three keys are one
-    /// persona's by construction. A persona has no address: this value is
-    /// handed to the transfer path directly and is never encoded or parsed.
+    /// Where a payment to this persona is built to
+    /// ([`PersonaCustodyKeys::payment_destination`]).
     #[must_use]
     pub fn payment_destination(&self) -> PersonaDestination {
-        PersonaDestination {
-            spend_pk: self.spend_pk,
-            view_pk: self.view_pk,
-            ml_kem_ek: Box::new(self.ml_kem_ek),
-        }
+        self.custody.payment_destination()
     }
 
-    /// The persona's onion keypair, borrowed. Its public key is the bond
-    /// record's serving endpoint. A serving request takes
-    /// [`OnionKeypair::duplicate`], a second owner of the same key. The
-    /// bytes Tor receives are a separate copy: `*keypair.expanded_secret()`
-    /// into one `ED25519-V3` blob (`OnionIdentity::mint_onion_key`).
+    /// The persona's onion keypair, borrowed
+    /// ([`PersonaServingKeys::onion_keypair`]).
     #[must_use]
     pub fn onion_keypair(&self) -> &OnionKeypair {
-        &self.onion
+        self.serving.onion_keypair()
     }
 }
 
@@ -588,7 +531,7 @@ impl ArchivalPKeys {
 /// encapsulation keys an output to it is built from, public only.
 ///
 /// Fields are private and the sole producer is
-/// [`ArchivalPKeys::payment_destination`], so holding one witnesses that the
+/// [`PersonaCustodyKeys::payment_destination`], so holding one witnesses that the
 /// three keys are the *same persona's*: a destination assembled from loose
 /// keys could pair one persona's spend key with another's KEM key and build
 /// an output neither can open. `Debug` names the kind and never prints a key,
@@ -632,7 +575,7 @@ impl std::fmt::Debug for PersonaDestination {
 /// Public-only keys for constructing a JoinMarket bond post.
 ///
 /// Fields are private and the sole producer is
-/// [`ArchivalPKeys::bond_post_keys`]: holding one is a structural witness that
+/// [`PersonaCustodyKeys::bond_post_keys`]: holding one is a structural witness that
 /// `identity_pk`, `bond_spend_pk` and `receipt_pk` are the *same persona's*
 /// keys in the *right roles* — two free `&HybridPublicKey` parameters would let a
 /// transposed or cross-persona call compile and produce a self-consistent vin
@@ -661,7 +604,7 @@ impl BondPostKeys<'_> {
     }
 
     /// The persona's receipt key (Ed25519 + FN-DSA-1024,
-    /// [`ArchivalPKeys::receipt_sign_pk`]): what a JoinMarket commits into
+    /// [`PersonaServingKeys::receipt_sign_pk`]): what a JoinMarket commits into
     /// the bond record so that receipts the persona signs can be verified
     /// under it. Committed once and immutable for the record's life, as
     /// `bond_spend_pk` is. Its type keeps it from being passed where either
@@ -682,56 +625,11 @@ pub fn derive_archival_p_keys(
     net: Network,
     p_slot: u32,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    // --- Payment keys (scalar consumers; ML-KEM-768) ---
-    let PaymentKeys {
-        spend_pk,
-        spend_sk,
-        view_pk,
-        view_sk,
-        ml_kem_ek,
-        ml_kem_dk,
-        x25519_pk,
-    } = payment_keys_from(
-        &derive_p_spend_wide(master_seed, net, p_slot),
-        &derive_p_view_wide(master_seed, net, p_slot),
-        &derive_p_kem_d_z(master_seed, net, p_slot),
-    )?;
-
-    // --- Public identity hybrid (seed consumers) ---
-    let account_sign_seed = derive_p_account_sign_seed(master_seed, net, p_slot);
-    let ml_dsa_seed = derive_p_ml_dsa_seed(master_seed, net, p_slot);
-    let (hybrid_sign_pk, hybrid_sign_sk) = build_hybrid(&account_sign_seed, &ml_dsa_seed)?;
-
-    // --- GF-9 serving-side onion keypair ---
-    let onion = derive_p_onion_keypair(master_seed, net, p_slot);
-
-    // --- GF-1 bond-debit authorizer hybrid (seed consumers) ---
-    let bond_ed_seed = derive_p_bond_spend_ed_seed(master_seed, net, p_slot);
-    let bond_ml_dsa_seed = derive_p_bond_spend_ml_dsa_seed(master_seed, net, p_slot);
-    let (bond_spend_pk, bond_spend_sk) = build_hybrid(&bond_ed_seed, &bond_ml_dsa_seed)?;
-
-    // --- Receipt key: Ed25519 + FN-DSA-1024 (seed consumers) ---
-    let receipt_ed_seed = derive_p_receipt_ed_seed(master_seed, net, p_slot);
-    let receipt_fn_dsa_seed = derive_p_receipt_fn_dsa_seed(master_seed, net, p_slot);
-    let (receipt_sign_pk, receipt_sign_sk) =
-        HybridEd25519FnDsa::keypair_from_seeds(&receipt_ed_seed, &receipt_fn_dsa_seed)?;
-
+    let (custody, serving) = halves::derive_persona_halves(master_seed, net, p_slot)?;
     Ok(ArchivalPKeys {
         p_slot,
-        spend_pk,
-        spend_sk,
-        view_pk,
-        view_sk,
-        ml_kem_ek,
-        ml_kem_dk,
-        x25519_pk,
-        hybrid_sign_pk,
-        hybrid_sign_sk,
-        bond_spend_pk,
-        bond_spend_sk,
-        receipt_sign_pk,
-        receipt_sign_sk,
-        onion,
+        custody,
+        serving,
     })
 }
 
@@ -782,10 +680,26 @@ pub fn derive_slot_intermediate_for_tests<const N: usize>(
 #[path = "archival_p_slot.rs"]
 mod slot;
 
+#[path = "archival_p_halves.rs"]
+mod halves;
+
+pub use halves::{
+    derive_persona_handoff, PersonaCustodyBlock, PersonaCustodyKeys, PersonaCustodyPublic,
+    PersonaCustodySeeds, PersonaHalfError, PersonaKey, PersonaServingBlock, PersonaServingKeys,
+    PersonaServingPublic, PersonaServingSeeds, PERSONA_CUSTODY_SEED_BYTES,
+    PERSONA_CUSTODY_SEED_LABELS, PERSONA_SERVING_SEED_BYTES, PERSONA_SERVING_SEED_LABELS,
+};
+pub use halves::{
+    PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey, PersonaHandoff, PersonaWrappingKey,
+    PERSONA_BODY_STORE_BLOCK_VERSION, PERSONA_CUSTODY_BLOCK_VERSION, PERSONA_KEYSTORE_AEAD_INFO,
+    PERSONA_KEYSTORE_MAGIC, PERSONA_SERVING_BLOCK_VERSION,
+};
+
 pub use slot::{
     derive_control_key, derive_exit_claim_public_keys, derive_exit_keys,
-    derive_persona_claim_public_keys, derive_release_tx_key_seed, ControlPublicKey,
-    ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
+    derive_persona_claim_public_keys, derive_release_tx_key_seed, derive_slot_claim_anchors,
+    ControlPublicKey, ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
+    SlotClaimAnchors,
 };
 
 #[cfg(test)]

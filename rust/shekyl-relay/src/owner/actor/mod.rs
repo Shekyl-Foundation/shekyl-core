@@ -19,7 +19,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::ResponseTxpoolComplement;
-use shekyl_p2p_session::{Direction, Established, Pacing, RequestId, SocketId, Taken};
+use shekyl_p2p_session::{
+    Carried, Complement, Direction, Established, Fluff, Handed, NoticePlace, RelayPlace,
+    RelayPlaces, RequestPlace, SocketId, Stem, StemKey, Taken, WindowOutcome, WindowToken,
+};
 use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
 use shekyl_relay_privacy::stem_map::ConnectionId;
@@ -39,7 +42,7 @@ use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
     ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
 };
-use crate::noise_queue::NoiseQueues;
+use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
 
 /// The zone a node runs.
@@ -224,15 +227,88 @@ impl RelayHandle {
     }
 
     /// End the task. Sessions established after this are not relayed to.
+    /// The places it holds drop with it, which closes every session still
+    /// open that it held places on: the network stops its sessions first.
     pub fn stop(&self) {
         let _gone = self.inbox.send(Cmd::Stop);
     }
 }
 
+/// The relay's key for a 2010 it sends: the refill request's number. It
+/// comes back with the 2018 that answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RefillKey(u64);
+
+/// One established session as the task holds it: the session, and the
+/// places and window token the relay has on it.
+pub(super) struct Seat {
+    pub(super) session: Established,
+    /// 2002's places that are home.
+    pub(super) fluff: Vec<NoticePlace<Fluff>>,
+    /// 2019's places that are home.
+    pub(super) stems: Vec<NoticePlace<Stem>>,
+    /// 2010's places that are home.
+    pub(super) complement: Vec<RequestPlace<Complement, RefillKey>>,
+    /// The window token: home, or spent on a window of a carrier
+    /// channel. Never spent when the zone does not carry, and never
+    /// dropped while the session is open.
+    pub(super) window: SeatWindow,
+}
+
+/// Where a session's window token is.
+pub(super) enum SeatWindow {
+    /// Home: the next tick of its channel spends it.
+    Home(WindowToken),
+    /// Spent on a window of the carrier's `channel`. It comes back with
+    /// what that window did ([`WindowOutcome`]), and the line for the
+    /// window is written then, from the outcome.
+    Spent {
+        /// The channel whose tick spent it.
+        channel: usize,
+    },
+}
+
+/// The line for one carrier window, written when its token comes back:
+/// a window the session cut, at the instant it cut it, or a window it
+/// refused. Channel, instant and size only: the realised cadence is read
+/// from these lines (`DAEMON_RELAY_PRIVACY.md` §97), and no line says
+/// whether a window carried a stem or dummies.
+fn window_line(channel: usize, outcome: WindowOutcome) {
+    match outcome {
+        WindowOutcome::Cut { at } => tracing::debug!(
+            channel,
+            at_ns = at.get(),
+            bytes = WINDOW.bytes(),
+            "a carrier window was written"
+        ),
+        WindowOutcome::NotCut => tracing::debug!(channel, "a carrier window was refused"),
+    }
+}
+
+/// A stem out on a session, until its verdict.
+pub(super) struct Out {
+    pub(super) stem: StemWork,
+    /// The session it was handed to.
+    pub(super) session: ConnectionId,
+}
+
+/// The keys stems are handed over under: one a stem, never reused.
+#[derive(Debug, Default)]
+pub(super) struct StemKeys(u64);
+
+impl StemKeys {
+    pub(super) fn mint(&mut self) -> StemKey {
+        self.0 = self.0.wrapping_add(1);
+        StemKey::new(self.0)
+    }
+}
+
 /// What reaches the task.
 pub(super) enum Cmd {
-    /// A session completed its handshake.
-    Established(Established),
+    /// A session completed its handshake, with the relay's places on it.
+    Established(Established, RelayPlaces<RefillKey>),
+    /// A place, a stem's verdict or the window token came back.
+    Returned(SocketId, RelayPlace),
     /// A session is gone.
     Closed(SocketId),
     /// A fluff notice's batch (2002) or a stem notice's transaction (2019),
@@ -254,10 +330,11 @@ pub(super) enum Cmd {
     /// Transactions that left the pool.
     Departed(Vec<TxId>),
     /// A 2018: the refill answer to the 2010 this node sent on this
-    /// session as `request`.
+    /// session under `key`, with the 2010's place back.
     Refill {
         session: Established,
-        request: RequestId,
+        key: RefillKey,
+        place: RequestPlace<Complement, RefillKey>,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     },
@@ -287,9 +364,9 @@ pub fn connection_id(id: SocketId) -> ConnectionId {
     ConnectionId::from_bytes(bytes)
 }
 
-/// The carrier's lanes as the task holds them: each with the session's
-/// paced send for the stem notice it has in flight.
-type Carrier = NoiseQueues<Pacing>;
+/// The carrier's lanes as the task holds them: each with the stem it has
+/// out on its session.
+type Carrier = NoiseQueues<Carried>;
 
 /// Start the owner on `parts.runtime`.
 ///
@@ -355,6 +432,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         Arc::clone(&doors),
         node_sync.clone(),
         Arc::clone(&held),
+        runtime.clone(),
     ));
     let handle = RelayHandle {
         inbox: inbox_tx,
@@ -367,13 +445,14 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         noise,
         rng,
         sessions: HashMap::new(),
-        flights: HashMap::new(),
-        next_token: 0,
+        out: HashMap::new(),
+        keys: StemKeys::default(),
         floors,
         pool,
         doors,
         held,
         refill: Refill::default(),
+        refill_keys: 0,
         inbox_tx: inbox_tx_for_actor,
         last_sync: NodeSync::Unsynchronised,
         node_sync,
@@ -400,12 +479,13 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     driver: Driver,
     noise: Option<Carrier>,
     rng: Box<dyn RelayRng + Send>,
-    /// The registry: every established session, by the zone's name for it.
-    sessions: HashMap<ConnectionId, Established>,
-    /// The stems the carrier's lanes hold, by the token each lane will
-    /// report its message with.
-    flights: HashMap<u64, StemWork>,
-    next_token: u64,
+    /// The registry: every established session, by the zone's name for it,
+    /// with the relay's places on it.
+    sessions: HashMap<ConnectionId, Seat>,
+    /// Every stem out on a session, plain or carried, by its key, until its
+    /// verdict.
+    out: HashMap<StemKey, Out>,
+    keys: StemKeys,
     floors: Vec<(ConnectorId, FloorWatch)>,
     pool: Arc<dyn PoolDoor>,
     /// Every established session's pool door, shared with the port.
@@ -413,7 +493,9 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     /// The batches holding their session's permit, shared with the port.
     held: Held,
     /// The pool refill's binding.
-    refill: Refill,
+    refill: Refill<RefillKey>,
+    /// The last refill key given.
+    refill_keys: u64,
     /// The task's own inbox, for the pool's answers to a refill batch.
     inbox_tx: mpsc::UnboundedSender<Cmd>,
     /// The sync state at the last change: a turn to synchronised starts a
@@ -509,14 +591,29 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     fn on_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Established(session) => {
+            Cmd::Established(session, places) => {
                 let id = connection_id(session.id());
                 let direction = match session.direction() {
                     Direction::Inbound => PeerDirection::Inbound,
                     Direction::Outbound => PeerDirection::Outbound,
                 };
                 let connector = session.connector();
-                self.sessions.insert(id, session);
+                let RelayPlaces {
+                    fluff,
+                    stems,
+                    complement,
+                    window,
+                } = places;
+                self.sessions.insert(
+                    id,
+                    Seat {
+                        session,
+                        fluff,
+                        stems,
+                        complement,
+                        window: SeatWindow::Home(window),
+                    },
+                );
                 self.driver.zone_mut().on_session_established(
                     id,
                     direction,
@@ -527,11 +624,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     self.start_refill();
                 }
             }
+            Cmd::Returned(socket, place) => self.returned(connection_id(socket), place),
             Cmd::Closed(socket) => {
                 let id = connection_id(socket);
+                // Its places have ended with it.
                 self.sessions.remove(&id);
-                // A message in flight on it is reported not sent: its
-                // session is gone.
+                // A lane bound to it is free at once.
                 if let Some(queue) = self.noise.as_mut() {
                     queue.closed(id);
                 }
@@ -548,6 +646,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 // What the closed session left waiting past the shared
                 // source's bound takes its next step now.
                 self.waits(departed, now);
+                // What it held of stems was not sent, and waits again, after
+                // the zone has heard of the close.
+                self.session_ended(id);
                 if self.refill.closed(id) {
                     self.start_refill();
                 }
@@ -582,13 +683,14 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 for tx in &txs {
                     self.driver.zone_mut().release(tx);
                 }
-                // Taken by a block meanwhile: a carrier verdict for it has
-                // nothing to relay or observe.
-                self.flights.retain(|_, flight| !txs.contains(&flight.tx));
+                // Taken by a block meanwhile: a verdict on a stem of it has
+                // nothing to record. The verdict still frees its lane.
+                self.out.retain(|_, out| !txs.contains(&out.stem.tx));
             }
             Cmd::Refill {
                 session,
-                request,
+                key,
+                place,
                 reply,
                 taken,
             } => {
@@ -596,7 +698,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 // permit held for backpressure, and a permit held while the
                 // pool waits could keep the session from reading a block.
                 drop(taken);
-                self.on_refill(&session, request, reply);
+                if let Some(seat) = self.sessions.get_mut(&connection_id(session.id())) {
+                    seat.complement.push(place);
+                }
+                self.on_refill(&session, key, reply);
             }
             Cmd::RefillTaken {
                 session,
@@ -631,7 +736,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     /// The timing engine's wake: the floor watch, then the zone's poll and
-    /// its effects, then the carrier's verdicts.
+    /// its effects.
     fn on_wake(&mut self) {
         self.note_floors();
         let now = self.now();
@@ -639,16 +744,44 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         for effect in effects {
             self.apply(effect);
         }
-        let outcomes = self
-            .noise
-            .as_mut()
-            .map(Carrier::take_resolved)
-            .unwrap_or_default();
-        for outcome in outcomes {
-            self.apply_verdict(outcome);
-        }
         self.arm();
         self.publish();
+    }
+
+    /// A place, a stem's verdict, or the window token came back from
+    /// `id`'s session.
+    fn returned(&mut self, id: ConnectionId, place: RelayPlace) {
+        let seat = self.sessions.get_mut(&id);
+        match place {
+            RelayPlace::Fluff(place, handed) => {
+                if handed == Handed::NotTaken {
+                    tracing::debug!("a fluff batch was over its cap and not taken");
+                }
+                if let Some(seat) = seat {
+                    seat.fluff.push(place);
+                }
+            }
+            RelayPlace::Stem {
+                key,
+                verdict,
+                places,
+            } => {
+                if let Some(seat) = seat {
+                    seat.stems.extend(places);
+                }
+                self.verdict(key, verdict);
+            }
+            RelayPlace::Window { token, outcome } => {
+                // Cut or not, the token is home: a window the session
+                // refused moved nothing, and the next tick spends it again.
+                if let Some(seat) = seat {
+                    let spent = std::mem::replace(&mut seat.window, SeatWindow::Home(token));
+                    if let SeatWindow::Spent { channel } = spent {
+                        window_line(channel, outcome);
+                    }
+                }
+            }
+        }
     }
 
     /// Per configured connector, the achieved outbound count against the
@@ -658,6 +791,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             let achieved = self
                 .sessions
                 .values()
+                .map(|seat| &seat.session)
                 .filter(|session: &&Established| {
                     session.direction() == Direction::Outbound && session.connector() == *connector
                 })

@@ -161,10 +161,11 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "G1", 1, "ML-KEM's (d, z), derived from the wallet's master seed"),
     ("shekyl-crypto-pq/src/archival_p.rs", "build_hybrid"): (
         "G1", 1, "the persona's ML-DSA seed, derived from the wallet's master seed"),
-    ("shekyl-crypto-pq/src/archival_p.rs", "derive_archival_p_keys"): (
-        "G1", 1, "the receipt key's Ed25519 and FN-DSA seeds, derived from the master seed"),
     ("shekyl-crypto-pq/src/archival_p.rs", "derive_p_onion_keypair"): (
         "G1", 1, "the persona's onion seed, derived from the master seed"),
+    ("shekyl-crypto-pq/src/archival_p_halves.rs", "build_serving"): (
+        "G1", 2, "the serving half's onion seed and the receipt key's Ed25519 and FN-DSA "
+        "seeds, derived from the master seed and held in the serving block (STS-Q18)"),
     ("shekyl-crypto-pq/src/claim_key.rs", "ml_dsa_claim_public"): (
         "G1", 1, "ML-DSA-65 keygen from xi (FIPS 204 Algorithm 6, deterministic by design), "
         "xi an HKDF-SHA512 expand the one claim-key sequence takes: under "

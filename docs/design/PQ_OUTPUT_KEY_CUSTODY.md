@@ -376,7 +376,7 @@ Genesis only has to put the anchor in the record.
   keys under dealer mode (`OKC-Q3`).
 - **A persona's payment destination, and the staking service's exit
   keys.** Neither is an address
-  (`rust/shekyl-crypto-pq/src/archival_p.rs:589-603`). Each gains an
+  (`rust/shekyl-crypto-pq/src/archival_p.rs:526-540`). Each gains an
   anchor from a claim key derived beside the persona's other keys. The
   staking service's handoff bundle carries the anchor, never the key.
 - **Coinbase and genesis.** Paid to an address or a recipients row, so
@@ -1187,9 +1187,16 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
   device (rule 176). A first open with an empty cache therefore costs
   about 2.5 s for the three lookahead slots and 830 ms more for each
   bonded slot; later opens cost nothing until the cursor moves, and then
-  one slot. The first-open cost is accepted (Rick, 2026-12-26). The
-  derivations are slice 6a's; the open-time pass and the cache are slice
-  6b's.
+  one slot. The first-open cost is accepted (Rick, 2026-12-26). The two
+  derivations are slice 6a's. Slice 6b pairs them
+  (`derive_slot_claim_anchors`,
+  `rust/shekyl-crypto-pq/src/archival_p_slot.rs`) and adds the open-time
+  pass and the cache: the staking block's `slot_claim_anchors`, filled
+  after the open has derived the slots' bundles
+  (`rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`). A wallet
+  that is not a staker derives no bundle and caches no anchor. The cache's
+  readers, the slice 2 record and the staking service's handoff, are not
+  built yet.
 - **The claim keys sign nothing in v3.** When V4 designs the claim, the
   wallet derives a claim key from the seed for that signature and drops
   it, as message signing does today
@@ -1217,7 +1224,7 @@ the amount.
 | Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
-| Persona keys | Two anchors per slot, derived at open and cached by the wallet; the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |
+| Persona keys | Two anchors per slot, derived at open and cached by the wallet (built, slices 6a and 6b); the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |
 | Vectors | Leaf commitment, scan, address, message signing, multisig address, the archival derivations |
 | Genesis and every forged chain | Move again, with the recipients file's anchors (§5.4) |
 

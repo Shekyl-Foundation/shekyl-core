@@ -516,7 +516,7 @@ impl Filing<'_> {
                 ),
             };
             let record = first_record + records.len();
-            let secret = &signer.keys().receipt_sign_sk;
+            let secret = &signer.keys().serving.receipt_sign_sk;
             records.push(signed_record_by(
                 stream,
                 &nonce,

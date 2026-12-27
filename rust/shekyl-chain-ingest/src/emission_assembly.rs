@@ -494,7 +494,7 @@ pub fn claim_signed_under(
         sign_emission_backing_for_output(combined64(backing), backing.output_index, &msgs.backing)
             .expect("Auth-B signs")
             .signature;
-    vin.auth_claim = sign_emission_claim(&keys.hybrid_sign_sk, &msgs.claim)
+    vin.auth_claim = sign_emission_claim(&keys.custody.hybrid_sign_sk, &msgs.claim)
         .expect("Auth-P signs")
         .to_canonical_bytes()
         .expect("Auth-P encodes");
@@ -516,7 +516,7 @@ pub fn claim_signed_under(
         .expect("the spend keys sign");
     let emission = HybridEd25519MlDsa
         .sign(
-            &keys.hybrid_sign_sk,
+            &keys.custody.hybrid_sign_sk,
             SCHEME_DOMAIN_PQC_AUTH_TX,
             hashes[spends.len()].as_bytes(),
         )
@@ -591,9 +591,9 @@ fn assemble(
     let label = sentinel_plaintext();
     let recipients = vout_amounts.map(|amount| Recipient {
         payee: Payee::Single {
-            spend_key: keys.spend_pk.as_canonical_bytes(),
-            view_x25519: &keys.x25519_pk,
-            ml_kem_ek: &keys.ml_kem_ek,
+            spend_key: keys.custody.spend_pk.as_canonical_bytes(),
+            view_x25519: &keys.custody.x25519_pk,
+            ml_kem_ek: &keys.custody.ml_kem_ek,
             label_plaintext: &label,
         },
         amount,
@@ -678,6 +678,7 @@ fn assemble(
     // the dual auth — Auth-B by the backing's output-derived key, Auth-P by
     // the persona's identity key — over the Q1 binding messages.
     let hybrid_pk_bytes = keys
+        .custody
         .hybrid_sign_pk
         .to_canonical_bytes()
         .expect("the identity key encodes");
@@ -709,7 +710,7 @@ fn assemble(
     );
     vin.auth_backing = auth_b.signature;
     vin.auth_claim = draws
-        .auth_claim(&keys.hybrid_sign_sk, &auth_msgs.claim)
+        .auth_claim(&keys.custody.hybrid_sign_sk, &auth_msgs.claim)
         .expect("Auth-P signs")
         .to_canonical_bytes()
         .expect("Auth-P encodes");
@@ -769,7 +770,7 @@ fn assemble(
             .sole_extra_payload()
             .expect("the emission slot has a payload");
         draws
-            .emission_slot(&keys.hybrid_sign_sk, payload)
+            .emission_slot(&keys.custody.hybrid_sign_sk, payload)
             .expect("the emission slot signs")
     };
     let pseudo_outs = open.pseudo_outs().to_vec();

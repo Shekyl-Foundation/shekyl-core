@@ -61,15 +61,17 @@ use crate::peers::{self, OwnerLoops, Peers};
 use crate::plan::{LinkLimits, NetworkPlan, TorPlan};
 use crate::tor::{SupervisorFeeds, TorLink, TOR_SOCKS_TIMEOUT};
 
-/// What the node hands the network.
-pub struct NetworkParts {
+/// What the node hands the network. `K` is the key chain sync asks its
+/// requests with (`SESSION_OWNER_ROUND.md`, `LO-2`): the network carries
+/// it to the session layer and never reads it.
+pub struct NetworkParts<K> {
     /// The configuration, resolved.
     pub plan: NetworkPlan,
     /// The node's socket table: the one admission.
     pub sockets: Sockets,
     /// The sync owner's port. Its task is spawned by the node after the
     /// network starts, on the network's engine.
-    pub sync: Arc<dyn shekyl_p2p_session::SyncOwner>,
+    pub sync: Arc<dyn shekyl_p2p_session::SyncOwner<Ask = K>>,
     /// The pool, as the relay owner admits to it and serves from it.
     pub pool: Arc<dyn PoolDoor>,
     /// The node's synchronised/unsynchronised watch.
@@ -171,6 +173,15 @@ static ENGINE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 type Layer = SessionLayer<MonotonicClock>;
 
+/// The keys the node's two asking owners register their requests with:
+/// chain sync's `K`, and the relay's refill round.
+struct NodeAsks<K>(std::marker::PhantomData<fn() -> K>);
+
+impl<K: Send + Sync + 'static> shekyl_p2p_session::Asks for NodeAsks<K> {
+    type Sync = K;
+    type Relay = shekyl_relay::owner::RefillKey;
+}
+
 struct Inner {
     pool: Mutex<Option<Pool>>,
     runtime: tokio::runtime::Handle,
@@ -209,7 +220,7 @@ impl Network {
     ///
     /// # Errors
     /// [`StartError`].
-    pub fn start(parts: NetworkParts) -> Result<Self, StartError> {
+    pub fn start<K: Send + Sync + 'static>(parts: NetworkParts<K>) -> Result<Self, StartError> {
         let NetworkParts {
             plan,
             sockets,
@@ -343,10 +354,13 @@ impl Network {
                 },
                 intervals: Intervals::default(),
             },
-            owners: Owners {
+            owners: Owners::<NodeAsks<K>> {
                 peers: Arc::clone(&dialer) as Arc<dyn shekyl_p2p_session::PeerOwner>,
                 sync,
-                relay: Arc::clone(&relay.port) as Arc<dyn shekyl_p2p_session::RelayOwner>,
+                relay: Arc::clone(&relay.port)
+                    as Arc<
+                        dyn shekyl_p2p_session::RelayOwner<Ask = shekyl_relay::owner::RefillKey>,
+                    >,
                 probes,
                 sessions,
                 established,

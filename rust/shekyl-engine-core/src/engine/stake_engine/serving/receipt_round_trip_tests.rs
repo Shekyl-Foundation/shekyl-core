@@ -79,7 +79,7 @@ async fn the_daemon_client_accepts_a_receipt_the_resident_key_signed() {
     let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(SLOT));
     let (endpoint, client) = receipt_endpoint(&stake, SLOT).await;
 
-    let shard = fetch(&client, derive_bundle(SLOT).receipt_sign_pk.clone())
+    let shard = fetch(&client, derive_bundle(SLOT).serving.receipt_sign_pk.clone())
         .await
         .expect("the receipt verifies under the persona's receipt key");
     assert_eq!(shard.shard_id().to_raw(), FIXTURE_SHARD_ID);
@@ -88,9 +88,12 @@ async fn the_daemon_client_accepts_a_receipt_the_resident_key_signed() {
     assert_eq!(endpoint.sign_failure_count(), 0);
     assert_eq!(endpoint.late_sign_failure_count(), 0);
 
-    let err = fetch(&client, derive_bundle(OTHER_SLOT).receipt_sign_pk.clone())
-        .await
-        .expect_err("another persona's receipt key refuses the same receipt");
+    let err = fetch(
+        &client,
+        derive_bundle(OTHER_SLOT).serving.receipt_sign_pk.clone(),
+    )
+    .await
+    .expect_err("another persona's receipt key refuses the same receipt");
     assert!(matches!(err, FetchError::BadCountersignature), "{err}");
 }
 
@@ -103,8 +106,11 @@ async fn the_daemon_client_accepts_a_receipt_the_resident_key_signed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_undecodable_receipt_key_costs_one_response_then_refuses_at_pre_flight() {
     let mut bundle = derive_bundle(SLOT);
-    bundle.receipt_sign_sk.corrupt_fn_dsa_half_for_tests();
-    let receipt_key = bundle.receipt_sign_pk.clone();
+    bundle
+        .serving
+        .receipt_sign_sk
+        .corrupt_fn_dsa_half_for_tests();
+    let receipt_key = bundle.serving.receipt_sign_pk.clone();
     let stake = StakeEngineHandle::spawn(
         BTreeMap::from([(slot(SLOT), bundle)]),
         BTreeSet::from([slot(SLOT)]),

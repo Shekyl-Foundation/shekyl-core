@@ -109,8 +109,8 @@ impl BondSlotKey {
         payload_hash: &SigningPayloadHash,
     ) -> Result<Vec<u8>, BondAssemblyError> {
         let (secret, site) = match self {
-            Self::Identity => (&keys.hybrid_sign_sk, "bond pqc auth"),
-            Self::BondSpend => (&keys.bond_spend_sk, "debit pqc auth"),
+            Self::Identity => (&keys.custody.hybrid_sign_sk, "bond pqc auth"),
+            Self::BondSpend => (&keys.custody.bond_spend_sk, "debit pqc auth"),
         };
         let sig = HybridEd25519MlDsa
             .sign(

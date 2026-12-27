@@ -3,64 +3,59 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The established handle: an owner sends and closes, and a refusal closes nothing.
+//! An owner's places: it sends in them, gets them back, and closes; a
+//! place dropped unspent closes its session (`SESSION_OWNER_ROUND.md`,
+//! `LO-1`, `LO-2`).
 
 use crate::common::{
-    inbound_clearnet, kind, outbound_clearnet, reply, request_headers, txpool_complement, Event,
-    Rig, Settings, SETTLE,
+    bodies, fluff, headers, inbound_clearnet, kind, outbound_clearnet, reply, request_headers,
+    txpool_complement, Event, Inbound, Rig, Settings, SETTLE,
 };
 use crate::session_test;
 use shekyl_levin::{
-    GetTxpoolComplement, NewTransactions, PortableMap, RequestBodies, RequestBundleBodies,
-    RequestCompactMissingTx, RequestHeaders, ResponseBodies, LINK_COMMANDS,
-    REQUESTS_IN_FLIGHT_BODIES, REQUESTS_IN_FLIGHT_HEADERS,
+    PortableMap, RequestHeaders, ResponseBodies, LINK_COMMANDS, REQUESTS_IN_FLIGHT_BODIES,
+    REQUESTS_IN_FLIGHT_HEADERS,
 };
 use shekyl_p2p_session::{
-    CloseCause, CloseKind, Command, Notice, Reply, Request, SendRefused, SyncInbound,
+    Bodies, BundleBodies, CloseCause, CloseKind, Command, Complement, Handed, Headers, MissingTxs,
+    Reply, RequestKind, SendRefused,
 };
 use shekyl_transport_layer::{Evidence, Reached};
 
-fn headers(n: u8) -> Request {
-    Request::Headers(RequestHeaders {
-        block_ids: vec![[n; 32]],
-    })
-}
-
-session_test!(an_owner_sends_through_the_handle, async {
+session_test!(an_owner_sends_in_its_places, async {
     let mut rig = Rig::new(Settings::default());
     let (session, mut wire) = rig.dial_kept(outbound_clearnet(8)).await;
-    let asked = session
-        .request(&Request::Headers(RequestHeaders {
+    let id = session.id();
+    let place = rig.take(id, |p| p.headers.pop());
+    place.ask(
+        &shekyl_p2p_session::Asking::encode(&RequestHeaders {
             block_ids: vec![[5; 32], [6; 32]],
-        }))
-        .expect("queued");
+        })
+        .expect("encodes"),
+        7,
+    );
     let heard = wire.read().await;
     assert_eq!(
         (heard.command, heard.reply),
         (Command::RequestHeaders, false)
     );
-    assert_eq!(
-        heard.id,
-        asked.get(),
-        "the request's id is the one returned"
-    );
     let request = RequestHeaders::load(&heard.payload).expect("decodes");
     assert_eq!(request.block_ids.len(), 2);
+    let asked = heard.id;
 
-    let encoded = Notice::NewTransactions(NewTransactions {
-        txs: vec![vec![1; 8]],
-        padding: Vec::new(),
-    })
-    .encode()
-    .expect("encodes");
-    assert_eq!(encoded.command(), Command::NewTransactions);
-    session.send_encoded(&encoded).expect("queued");
+    let notice = fluff(vec![vec![1; 8]]);
+    rig.take(id, |p| p.fluff.pop()).send(&notice);
     let heard = wire.read().await;
     assert_eq!(
         (heard.command, heard.reply),
         (Command::NewTransactions, false)
     );
-    assert!(heard.id > asked.get(), "ids count up and are not reused");
+    assert!(heard.id > asked, "ids count up and are not reused");
+    // The notice's place comes back at its last cell's cut.
+    let Event::Returned(back, Command::NewTransactions, Handed::Sent) = rig.event().await else {
+        panic!("the fluff place back");
+    };
+    assert_eq!(back, id);
 });
 
 // Every cell the session writes is one piece on the queue, of the one send
@@ -72,16 +67,12 @@ session_test!(a_message_of_many_cells_leaves_a_cell_at_a_time, async {
     let mut rig = Rig::new(Settings::default());
     let (session, mut wire) = rig.dial_kept(outbound_clearnet(21)).await;
     let big = vec![7u8; 20_000];
-    session
-        .send(&Notice::NewTransactions(NewTransactions {
-            txs: vec![big.clone()],
-            padding: Vec::new(),
-        }))
-        .expect("taken");
+    rig.take(session.id(), |p| p.fluff.pop())
+        .send(&fluff(vec![big.clone()]));
     let before = wire.pushes().len();
     let heard = wire.read().await;
     assert_eq!(heard.command, Command::NewTransactions);
-    let batch = NewTransactions::load(&heard.payload).expect("decodes");
+    let batch = shekyl_levin::NewTransactions::load(&heard.payload).expect("decodes");
     assert_eq!(batch.txs, vec![big]);
     let pushes = &wire.pushes()[before..];
     assert_eq!(pushes.len(), shekyl_link::cells_for(heard.payload.len()));
@@ -92,34 +83,40 @@ session_test!(a_message_of_many_cells_leaves_a_cell_at_a_time, async {
     );
 });
 
-// The reply to a request arrives with the request's id, and the owner is
-// handed that id. A reply that names no request this node sent closes the
-// session, and so does a second reply to one request: the link layer
-// refuses both (transition 10).
+// The reply to a request comes back to the owner with the key it asked
+// with and the request's place (`LO-2`). A second reply to one request
+// closes the session: the link layer refuses it (transition 10).
 //
-// Red edit: in `route::route`, hand the owner the id of the peer's
-// last message, not the reply's.
-session_test!(a_reply_reaches_the_owner_under_its_requests_id, async {
+// Red edit: in `RequestTable::open`, take the table's first entry, not
+// the reply's. The first request's key comes back.
+session_test!(a_reply_comes_back_with_its_key_and_place, async {
     let mut rig = Rig::new(Settings::default());
     let (session, mut wire) = rig.dial_kept(outbound_clearnet(22)).await;
-    let first = session.request(&headers(1)).expect("queued");
-    let second = session.request(&headers(2)).expect("queued");
-    assert_ne!(first, second);
+    let id = session.id();
+    rig.take(id, |p| p.headers.pop()).ask(&headers(1), 1);
+    rig.take(id, |p| p.headers.pop()).ask(&headers(2), 2);
     let (a, b) = (wire.read().await, wire.read().await);
-    assert_eq!((a.id, b.id), (first.get(), second.get()));
+    assert_ne!(a.id, b.id);
+    let free = REQUESTS_IN_FLIGHT_HEADERS - 2;
+    assert_eq!(rig.count(id, |p| p.headers.len()), free);
     let answer = crate::common::no_headers().store().expect("stores");
     // The second request is answered first.
-    wire.inject(reply(second.get(), Command::ResponseHeaders, &answer))
+    wire.inject(reply(b.id, Command::ResponseHeaders, &answer))
         .await;
-    let Event::Sync(_, Command::ResponseHeaders, taken, SyncInbound::ResponseHeaders(id, _)) =
+    let Event::Sync(_, Command::ResponseHeaders, taken, Inbound::Answered { key, .. }) =
         rig.event().await
     else {
         panic!("the reply to the sync owner");
     };
-    assert_eq!(id, second);
+    assert_eq!(key, 2, "the second request's key");
+    assert_eq!(
+        rig.count(id, |p| p.headers.len()),
+        free + 1,
+        "its place came back with it"
+    );
     drop(taken);
     // A second reply to it closes.
-    wire.inject(reply(second.get(), Command::ResponseHeaders, &answer))
+    wire.inject(reply(b.id, Command::ResponseHeaders, &answer))
         .await;
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SessionRefused);
@@ -136,129 +133,101 @@ session_test!(a_reply_to_no_request_closes_the_session, async {
     assert!(rig.no_event().await, "no owner saw it");
 });
 
-// A command at its capacity is refused by name and nothing is sent, while
-// another command on the same session still asks. Nobody is closed. An
-// answer gives the place back.
+// A command's places are its room: with every 2011 place out, the owner
+// has nothing to send another in, while 2013 still asks in its own.
+// Nobody is closed. An answer gives the place back.
 //
-// Red edit: in `SessionHandle::request`, queue the bytes before
-// `request_sent`, or ignore its refusal.
+// Red edit: in `LinkState::open`, make one place fewer for 2011 than its
+// room. The count is short.
 session_test!(
-    a_command_at_its_capacity_holds_back_and_another_still_asks,
+    a_command_with_its_places_out_waits_and_another_still_asks,
     async {
         let mut rig = Rig::new(Settings::default());
         let (session, mut wire) = rig.dial_kept(outbound_clearnet(24)).await;
+        let id = session.id();
+        assert_eq!(
+            rig.count(id, |p| p.headers.len()),
+            REQUESTS_IN_FLIGHT_HEADERS,
+            "one place for each request in flight"
+        );
         let mut ids = Vec::new();
         for n in 0..REQUESTS_IN_FLIGHT_HEADERS {
-            assert!(session.has_room(Command::RequestHeaders));
-            ids.push(
-                session
-                    .request(&headers(u8::try_from(n).expect("small")))
-                    .expect("room"),
-            );
-            assert_eq!(wire.read().await.command, Command::RequestHeaders);
+            let n = u8::try_from(n).expect("small");
+            rig.take(id, |p| p.headers.pop())
+                .ask(&headers(n), u32::from(n));
+            let heard = wire.read().await;
+            assert_eq!(heard.command, Command::RequestHeaders);
+            ids.push(heard.id);
         }
-        assert!(!session.has_room(Command::RequestHeaders));
-        let refused = session.request(&headers(9)).expect_err("full");
-        assert!(
-            matches!(
-                refused,
-                SendRefused::Full {
-                    command: Command::RequestHeaders,
-                    held: REQUESTS_IN_FLIGHT_HEADERS
-                }
-            ),
-            "{refused:?}"
-        );
+        assert_eq!(rig.count(id, |p| p.headers.len()), 0);
         // Another command still asks.
-        session
-            .request(&Request::Bodies {
-                request: RequestBodies {
-                    hashes: vec![[1; 32]],
-                },
-                answer_cap: 4_096,
-            })
-            .expect("2013 has its own room");
+        rig.take(id, |p| p.bodies.pop()).ask(&bodies(1, 4_096), 99);
         assert_eq!(wire.read().await.command, Command::RequestBodies);
-        assert!(wire.is_quiet().await, "the refused request was not sent");
+        assert!(wire.is_quiet().await, "nothing else was sent");
         assert_eq!(rig.layer.len(), 1, "nobody is closed");
 
         // An answer gives the place back.
         let answer = crate::common::no_headers().store().expect("stores");
-        wire.inject(reply(ids[0].get(), Command::ResponseHeaders, &answer))
+        wire.inject(reply(ids[0], Command::ResponseHeaders, &answer))
             .await;
-        let Event::Sync(_, Command::ResponseHeaders, taken, _) = rig.event().await else {
+        let Event::Sync(_, Command::ResponseHeaders, taken, Inbound::Answered { key: 0, .. }) =
+            rig.event().await
+        else {
             panic!("the reply");
         };
         drop(taken);
-        assert!(session.has_room(Command::RequestHeaders));
-        session.request(&headers(9)).expect("room again");
+        rig.take(id, |p| p.headers.pop()).ask(&headers(9), 9);
+        assert_eq!(wire.read().await.command, Command::RequestHeaders);
     }
 );
 
-// A second body request on one session holds back until the first is
-// answered (Rick, 2026-12-22: a session has room for one 2013). The
-// second is refused by name with nothing sent and nobody closed, and goes
-// out once the first's answer has arrived.
+// A session has one 2013 place (Rick, 2026-12-22: a session has room for
+// one 2013). The second body request waits for the first's answer, which
+// brings the place back.
 //
 // Red edit: give 2013 room for two (`REQUESTS_IN_FLIGHT_BODIES`, and the
-// sum it is asserted into). The second request is sent beside the first.
-session_test!(
-    a_second_body_request_holds_back_until_the_first_is_answered,
-    async {
-        let bodies = |n: u8| Request::Bodies {
-            request: RequestBodies {
-                hashes: vec![[n; 32]],
-            },
-            answer_cap: 4_096,
-        };
-        let mut rig = Rig::new(Settings::default());
-        let (session, mut wire) = rig.dial_kept(outbound_clearnet(26)).await;
-        let first = session.request(&bodies(1)).expect("room for one");
-        assert_eq!(wire.read().await.command, Command::RequestBodies);
-        assert!(!session.has_room(Command::RequestBodies));
-        let refused = session.request(&bodies(2)).expect_err("the first is out");
-        assert!(
-            matches!(
-                refused,
-                SendRefused::Full {
-                    command: Command::RequestBodies,
-                    held: REQUESTS_IN_FLIGHT_BODIES
-                }
-            ),
-            "{refused:?}"
-        );
-        assert!(wire.is_quiet().await, "the second request was not sent");
-        assert_eq!(rig.layer.len(), 1, "nobody is closed");
+// sum it is asserted into). The session hands out two places.
+session_test!(a_second_body_request_waits_for_the_first_answer, async {
+    let mut rig = Rig::new(Settings::default());
+    let (session, mut wire) = rig.dial_kept(outbound_clearnet(26)).await;
+    let id = session.id();
+    assert_eq!(REQUESTS_IN_FLIGHT_BODIES, 1);
+    assert_eq!(rig.count(id, |p| p.bodies.len()), 1);
+    rig.take(id, |p| p.bodies.pop()).ask(&bodies(1, 4_096), 1);
+    let first = wire.read().await;
+    assert_eq!(first.command, Command::RequestBodies);
+    assert_eq!(rig.count(id, |p| p.bodies.len()), 0, "the one place is out");
 
-        let answer = ResponseBodies {
-            bodies: Vec::new(),
-            deferred: Vec::new(),
-            missed_ids: vec![[1; 32]],
-        }
-        .store()
-        .expect("stores");
-        wire.inject(reply(first.get(), Command::ResponseBodies, &answer))
-            .await;
-        let Event::Sync(_, Command::ResponseBodies, taken, _) = rig.event().await else {
-            panic!("the reply");
-        };
-        drop(taken);
-        assert!(session.has_room(Command::RequestBodies));
-        session.request(&bodies(2)).expect("room again");
-        assert_eq!(wire.read().await.command, Command::RequestBodies);
+    let answer = ResponseBodies {
+        bodies: Vec::new(),
+        deferred: Vec::new(),
+        missed_ids: vec![[1; 32]],
     }
-);
+    .store()
+    .expect("stores");
+    wire.inject(reply(first.id, Command::ResponseBodies, &answer))
+        .await;
+    let Event::Sync(_, Command::ResponseBodies, taken, Inbound::Answered { key: 1, .. }) =
+        rig.event().await
+    else {
+        panic!("the reply");
+    };
+    drop(taken);
+    rig.take(id, |p| p.bodies.pop()).ask(&bodies(2, 4_096), 2);
+    assert_eq!(wire.read().await.command, Command::RequestBodies);
+});
 
-// A request on a session whose connector has closed its queue is refused
-// before anything registers: the command's room is not used up by
-// requests that can never be written.
+// When a session ends, every place and key its owners held on it ends
+// with it, and each owner hears it once (`LO-2`): here a request asked on
+// a queue the connector has closed, then the connector's end.
 //
-// Red edit: in `SessionHandle::open`, do not ask whether the queue is
-// closed. The request is then taken by the scheduler.
-session_test!(a_request_on_a_closed_queue_registers_nothing, async {
+// Red edit: in `session::run`, do not call `Typed::closed`. The owners
+// never hear, and keep their places.
+session_test!(a_sessions_places_and_keys_end_with_it, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(25));
     let session = rig.establish_inbound(&mut wire).await;
+    let id = session.id();
     let failed = shekyl_p2p_session::DialEnd::new(
         shekyl_transport_layer::DialFailure::local(
             shekyl_transport_layer::Retry::Again,
@@ -267,16 +236,42 @@ session_test!(a_request_on_a_closed_queue_registers_nothing, async {
         CloseCause::new(CloseKind::IoError),
     );
     wire.writer_fails(failed);
-    for n in 0..=REQUESTS_IN_FLIGHT_HEADERS {
-        let refused = session
-            .request(&headers(u8::try_from(n).expect("small")))
-            .expect_err("the queue is closed");
-        assert!(matches!(refused, SendRefused::Closed), "{refused:?}");
-        assert!(
-            session.has_room(Command::RequestHeaders),
-            "a refused request holds no place"
-        );
-    }
+    rig.take(id, |p| p.headers.pop()).ask(&headers(1), 1);
+    assert!(rig.holds_places(id));
+    wire.connector_ends(failed);
+    let (_, end) = rig.closed(id).await;
+    assert_eq!(kind(end), CloseKind::IoError);
+    tokio::time::sleep(SETTLE).await;
+    assert!(!rig.holds_places(id), "the places ended with the session");
+    assert_eq!(
+        rig.recorder
+            .closed_told
+            .load(std::sync::atomic::Ordering::SeqCst),
+        3,
+        "each owner heard once"
+    );
+});
+
+// A place an owner drops unspent on a live session closes it as this
+// node's own close (`LO-1`): the count of places is the count of what may
+// be in flight, and a place lost is a count gone wrong.
+//
+// Red edit: in `SessionDoor::dropped`, do nothing. The session stays
+// open.
+session_test!(a_place_dropped_unspent_closes_its_session, async {
+    let mut rig = Rig::new(Settings::default());
+    rig.recorder
+        .drop_places
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (wire, _gap) = rig.accept(inbound_clearnet(27));
+    wire.inject(crate::common::handshake_request(
+        crate::common::NETWORK,
+        [9; 32],
+    ))
+    .await;
+    let (facts, end) = rig.closed(wire.id).await;
+    assert!(facts.established);
+    assert_eq!(kind(end), CloseKind::LocalClose);
 });
 
 // A reply is sent under the id of the request it answers, with the cell's
@@ -289,7 +284,7 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     let _session = rig.establish_inbound(&mut wire).await;
     let (id, cells) = request_headers();
     wire.inject(cells).await;
-    let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await else {
+    let Event::Sync(_, _, taken, Inbound::Asked(asked, _)) = rig.event().await else {
         panic!("2011 to the sync owner");
     };
     assert_eq!(asked.request(), Command::RequestHeaders);
@@ -328,44 +323,28 @@ session_test!(an_owner_answers_a_request_under_its_id, async {
     assert_eq!(kind(end), CloseKind::LocalClose);
 });
 
-// `Request::answer` names, for every request an owner can make, the
-// command the table says answers it: the two are written apart, and a
-// reply is matched to its request by the table.
+/// Each request kind's command is one the table answers, and its answer
+/// is held to the command that answers it.
+fn answered_by_the_table<K: RequestKind>() {
+    assert!(
+        LINK_COMMANDS.answer_to(K::COMMAND.link()).is_some(),
+        "{:?}",
+        K::COMMAND
+    );
+}
+
+// Every request an owner can make is one the table answers: a reply is
+// matched to its request by the table, never by hand.
 //
-// Red edit: in `Request::answer`, answer a header request with
-// `Command::ResponseBodies`.
+// Red edit: add a request kind for a notice (2002). The table answers
+// nothing for it.
 #[test]
-fn every_requests_answer_is_the_tables() {
-    let hashes = vec![[1; 32]];
-    let requests = [
-        Request::CompactMissingTx(RequestCompactMissingTx {
-            block_hash: [1; 32],
-            current_blockchain_height: 5,
-            missing_tx_indices: vec![0],
-        }),
-        Request::TxpoolComplement(GetTxpoolComplement {
-            hashes: hashes.clone(),
-        }),
-        headers(1),
-        Request::Bodies {
-            request: RequestBodies {
-                hashes: hashes.clone(),
-            },
-            answer_cap: 4_096,
-        },
-        Request::BundleBodies {
-            request: RequestBundleBodies { hashes },
-            answer_cap: 4_096,
-        },
-    ];
-    for request in requests {
-        assert_eq!(
-            LINK_COMMANDS.answer_to(request.command().link()),
-            Some(request.answer().link()),
-            "{:?}",
-            request.command()
-        );
-    }
+fn every_request_kind_is_answered_by_the_table() {
+    answered_by_the_table::<MissingTxs>();
+    answered_by_the_table::<Complement>();
+    answered_by_the_table::<Headers>();
+    answered_by_the_table::<Bodies>();
+    answered_by_the_table::<BundleBodies>();
 }
 
 session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
@@ -377,14 +356,6 @@ session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
     assert_eq!(kind(end), CloseKind::SessionRefused);
     assert_eq!(end.failure().reached(), Reached::StreamOpened);
     assert!(matches!(end.failure().evidence(), Evidence::Local));
-    assert!(
-        session
-            .request(&Request::Headers(RequestHeaders {
-                block_ids: Vec::new()
-            }))
-            .is_err(),
-        "a closed session refuses the send"
-    );
     // The peers owner's hook sent the event; the other two run after it.
     tokio::time::sleep(SETTLE).await;
     assert_eq!(
@@ -393,4 +364,5 @@ session_test!(an_owner_closes_through_the_handle_with_its_cause, async {
             .load(std::sync::atomic::Ordering::SeqCst),
         3
     );
+    assert!(!rig.holds_places(wire.id), "its places ended with it");
 });

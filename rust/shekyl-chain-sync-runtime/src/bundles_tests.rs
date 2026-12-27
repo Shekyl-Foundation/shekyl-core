@@ -112,9 +112,7 @@ fn a_relayed_bundle_is_taken_only_with_the_body_its_reference_names() {
         Err(RelayRefused::Undecodable(_))
     ));
     // What leaves for a peer is what arrived.
-    let Notice::NewBundle(out) = relay_message(&reference, &body) else {
-        panic!("a 2015");
-    };
+    let out = relay_message(&reference, &body);
     assert_eq!(relayed(&out.store().expect("store")), Ok((reference, body)));
 }
 

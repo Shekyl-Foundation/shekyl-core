@@ -317,6 +317,7 @@ pub(super) async fn step(
     // joined persona keeps its copy; this one moves into the signer.
     let receipt = Persona::from_master(&forge.seeds.persona_master(slot), Network::Regtest, slot)
         .into_keys()
+        .serving
         .receipt_sign_sk;
     let key: Arc<dyn PassKey> = Arc::new(PlanReceipts::new(
         receipt,

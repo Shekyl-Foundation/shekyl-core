@@ -327,8 +327,8 @@ fn run_tier1(v: &Tier1Vector) {
             let b = derive_archival_p_keys(&master, net, p_slot_b).unwrap();
             assert_pinned_pair(
                 &v.id,
-                &a.hybrid_sign_pk.to_canonical_bytes().unwrap(),
-                &b.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+                &a.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+                &b.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
                 v.expected.out_a_hex.as_deref().expect("out_a_hex"),
                 v.expected.out_b_hex.as_deref().expect("out_b_hex"),
                 "slots must differ",
@@ -343,37 +343,37 @@ fn run_tier2(v: &Tier2Vector) {
     let e = &v.expected;
 
     assert_eq!(
-        hex::encode(k.spend_pk.as_canonical_bytes()),
+        hex::encode(k.custody.spend_pk.as_canonical_bytes()),
         e.spend_pk_hex,
         "{} spend_pk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.view_pk.as_canonical_bytes()),
+        hex::encode(k.custody.view_pk.as_canonical_bytes()),
         e.view_pk_hex,
         "{} view_pk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.x25519_pk),
+        hex::encode(k.custody.x25519_pk),
         e.x25519_pk_hex,
         "{} x25519_pk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.ml_kem_ek),
+        hex::encode(k.custody.ml_kem_ek),
         e.ml_kem_ek_hex,
         "{} ml_kem_ek",
         v.id
     );
     assert_eq!(
-        hex::encode(k.hybrid_sign_pk.to_canonical_bytes().unwrap()),
+        hex::encode(k.custody.hybrid_sign_pk.to_canonical_bytes().unwrap()),
         e.hybrid_sign_pk_hex,
         "{} hybrid_sign_pk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.bond_spend_pk.to_canonical_bytes().unwrap()),
+        hex::encode(k.custody.bond_spend_pk.to_canonical_bytes().unwrap()),
         e.bond_spend_pk_hex,
         "{} bond_spend_pk",
         v.id
@@ -382,7 +382,7 @@ fn run_tier2(v: &Tier2Vector) {
     // through the two Tier-1 seeds it is generated from and through this
     // public half, which is what the bond record will carry.
     assert_eq!(
-        hex::encode(k.receipt_sign_pk.to_canonical_bytes()),
+        hex::encode(k.serving.receipt_sign_pk.to_canonical_bytes()),
         e.receipt_sign_pk_hex,
         "{} receipt_sign_pk",
         v.id
@@ -395,31 +395,31 @@ fn run_tier2(v: &Tier2Vector) {
     );
 
     assert_eq!(
-        hex::encode(k.spend_sk.as_canonical_bytes()),
+        hex::encode(k.custody.spend_sk.as_canonical_bytes()),
         e.spend_sk_hex,
         "{} spend_sk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.view_sk.as_canonical_bytes()),
+        hex::encode(k.custody.view_sk.as_canonical_bytes()),
         e.view_sk_hex,
         "{} view_sk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.ml_kem_dk.as_canonical_bytes()),
+        hex::encode(k.custody.ml_kem_dk.as_canonical_bytes()),
         e.ml_kem_dk_hex,
         "{} ml_kem_dk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.hybrid_sign_sk.to_canonical_bytes().unwrap()),
+        hex::encode(k.custody.hybrid_sign_sk.to_canonical_bytes().unwrap()),
         e.hybrid_sign_sk_hex,
         "{} hybrid_sign_sk",
         v.id
     );
     assert_eq!(
-        hex::encode(k.bond_spend_sk.to_canonical_bytes().unwrap()),
+        hex::encode(k.custody.bond_spend_sk.to_canonical_bytes().unwrap()),
         e.bond_spend_sk_hex,
         "{} bond_spend_sk",
         v.id
@@ -428,8 +428,8 @@ fn run_tier2(v: &Tier2Vector) {
     // Identity must never equal the address spend pubkey (privacy property of
     // the §9.3 dedicated-account-sign-seed resolution).
     assert_ne!(
-        &k.hybrid_sign_pk.ed25519,
-        k.spend_pk.as_canonical_bytes(),
+        &k.custody.hybrid_sign_pk.ed25519,
+        k.custody.spend_pk.as_canonical_bytes(),
         "{} identity must not reuse address spend pubkey",
         v.id
     );
@@ -727,8 +727,8 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
             net,
             None,
             (0, Some(7)),
-            &slot0.hybrid_sign_pk.to_canonical_bytes().unwrap(),
-            &slot7.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+            &slot0.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+            &slot7.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
         ),
         pair(
             "label_separation_account_sign_vs_bond_spend_ed",
@@ -756,19 +756,19 @@ fn build_tier2_vector(
         "master_seed_hex": hex::encode(master),
         "p_slot": p_slot,
         "expected": {
-            "spend_pk_hex": hex::encode(k.spend_pk.as_canonical_bytes()),
-            "view_pk_hex": hex::encode(k.view_pk.as_canonical_bytes()),
-            "x25519_pk_hex": hex::encode(k.x25519_pk),
-            "ml_kem_ek_hex": hex::encode(k.ml_kem_ek),
-            "hybrid_sign_pk_hex": hex::encode(k.hybrid_sign_pk.to_canonical_bytes().unwrap()),
-            "bond_spend_pk_hex": hex::encode(k.bond_spend_pk.to_canonical_bytes().unwrap()),
-            "receipt_sign_pk_hex": hex::encode(k.receipt_sign_pk.to_canonical_bytes()),
+            "spend_pk_hex": hex::encode(k.custody.spend_pk.as_canonical_bytes()),
+            "view_pk_hex": hex::encode(k.custody.view_pk.as_canonical_bytes()),
+            "x25519_pk_hex": hex::encode(k.custody.x25519_pk),
+            "ml_kem_ek_hex": hex::encode(k.custody.ml_kem_ek),
+            "hybrid_sign_pk_hex": hex::encode(k.custody.hybrid_sign_pk.to_canonical_bytes().unwrap()),
+            "bond_spend_pk_hex": hex::encode(k.custody.bond_spend_pk.to_canonical_bytes().unwrap()),
+            "receipt_sign_pk_hex": hex::encode(k.serving.receipt_sign_pk.to_canonical_bytes()),
             "p_canonical_id_hex": hex::encode(p_canonical_id(&k)),
-            "spend_sk_hex": hex::encode(k.spend_sk.as_canonical_bytes()),
-            "view_sk_hex": hex::encode(k.view_sk.as_canonical_bytes()),
-            "ml_kem_dk_hex": hex::encode(k.ml_kem_dk.as_canonical_bytes()),
-            "hybrid_sign_sk_hex": hex::encode(k.hybrid_sign_sk.to_canonical_bytes().unwrap()),
-            "bond_spend_sk_hex": hex::encode(k.bond_spend_sk.to_canonical_bytes().unwrap())
+            "spend_sk_hex": hex::encode(k.custody.spend_sk.as_canonical_bytes()),
+            "view_sk_hex": hex::encode(k.custody.view_sk.as_canonical_bytes()),
+            "ml_kem_dk_hex": hex::encode(k.custody.ml_kem_dk.as_canonical_bytes()),
+            "hybrid_sign_sk_hex": hex::encode(k.custody.hybrid_sign_sk.to_canonical_bytes().unwrap()),
+            "bond_spend_sk_hex": hex::encode(k.custody.bond_spend_sk.to_canonical_bytes().unwrap())
         }
     })
 }

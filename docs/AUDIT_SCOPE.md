@@ -187,7 +187,7 @@ For the protocol specification of these properties, see
      Every production caller:
      - `rust/shekyl-tx-builder/src/outputs.rs:118`
      - `rust/shekyl-crypto-pq/src/coinbase.rs:49`
-     - `rust/shekyl-crypto-pq/src/archival_p.rs:725`
+     - `rust/shekyl-crypto-pq/src/archival_p.rs:439`
      - `rust/shekyl-crypto-pq/src/account.rs:502` (`rederive_account`, the
        account's KEM keys from the seed) and `:588`
        (`check_pqc_public_key_matches_view`, which the address-derivation

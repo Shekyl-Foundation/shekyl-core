@@ -16,6 +16,7 @@ The subjects, read from the snapshot files themselves:
   chain-store/table/<name> each row under [tables] in the chain store's tables.snap
   chain-store/cell/<key>   each row under [cells] in the chain store's properties.snap
   peerlist/<stem>          each rust/shekyl-peerlist/schemas/<stem>.snap
+  crypto-pq/<stem>         each rust/shekyl-crypto-pq/schemas/<stem>.snap
 
 It fails when:
 
@@ -55,11 +56,12 @@ INVENTORY = ".cursor/rules/148-one-owner-per-fact-core.mdc"
 ENGINE_STATE = "rust/shekyl-engine-state/schemas"
 CHAIN_STORE = "rust/shekyl-chain-store/schemas"
 PEERLIST = "rust/shekyl-peerlist/schemas"
+KEYSTORE = "rust/shekyl-crypto-pq/schemas"
 
 # Fewer subjects than this in a tree, and a green gate would mean the tree was
 # not read (rule 47). Each floor is below the count at the commit that added
 # the gate (14, 47, 8, 1) and is not a pin: adding a block never trips it.
-FLOORS = {"engine-state": 10, "chain-store/table": 40, "chain-store/cell": 6, "peerlist": 1}
+FLOORS = {"engine-state": 10, "chain-store/table": 40, "chain-store/cell": 6, "peerlist": 1, "crypto-pq": 3}
 
 KINDS = ("chain", "view", "record", "secret", "cache", "mixed", "foreign", "unclassified")
 
@@ -122,6 +124,7 @@ def subjects(root: str) -> dict[str, list[str]]:
         "chain-store/table": catalogue(root, f"{CHAIN_STORE}/tables.snap", "tables"),
         "chain-store/cell": catalogue(root, f"{CHAIN_STORE}/properties.snap", "cells"),
         "peerlist": snap_stems(root, PEERLIST),
+        "crypto-pq": snap_stems(root, KEYSTORE),
     }
     for tree, names in found.items():
         if len(names) < FLOORS[tree]:
@@ -195,7 +198,7 @@ def selftest() -> int:
     if base_fails:
         print("fact inventory selftest: the tree itself is red; fix that first", file=sys.stderr)
         return 1
-    rels = [INVENTORY, ENGINE_STATE, CHAIN_STORE, PEERLIST]
+    rels = [INVENTORY, ENGINE_STATE, CHAIN_STORE, PEERLIST, KEYSTORE]
 
     def planted(mutate, expect: str, label: str) -> bool:
         with tempfile.TemporaryDirectory() as tmp:

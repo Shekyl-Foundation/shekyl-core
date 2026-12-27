@@ -98,14 +98,14 @@ impl std::error::Error for PersonaScanError {
 pub(crate) fn archival_guaranteed_view_pair(
     p_keys: &ArchivalPKeys,
 ) -> Result<GuaranteedViewPair, PersonaScanError> {
-    let spend = CompressedEdwardsY::from_slice(p_keys.spend_pk.as_canonical_bytes())
+    let spend = CompressedEdwardsY::from_slice(p_keys.custody.spend_pk.as_canonical_bytes())
         .map_err(|_| PersonaScanError::SpendKeyEncoding)?
         .decompress()
         .ok_or(PersonaScanError::SpendKeyOffCurve)?;
 
     let view = Zeroizing::new(
         Option::<Scalar>::from(Scalar::from_canonical_bytes(
-            *p_keys.view_sk.as_canonical_bytes(),
+            *p_keys.custody.view_sk.as_canonical_bytes(),
         ))
         .ok_or(PersonaScanError::NonCanonicalViewSecret)?,
     );
@@ -113,9 +113,10 @@ pub(crate) fn archival_guaranteed_view_pair(
     // The view secret double-duties as the X25519 (Montgomery) secret — the SAME
     // canonical bytes (`montgomery(view_sk)`), consistent by construction with the
     // stored `x25519_pk = montgomery(view_pk)`. Mirrors `CheckedKeys::scanner_of`.
-    let x25519_sk: Zeroizing<[u8; 32]> = Zeroizing::new(*p_keys.view_sk.as_canonical_bytes());
+    let x25519_sk: Zeroizing<[u8; 32]> =
+        Zeroizing::new(*p_keys.custody.view_sk.as_canonical_bytes());
     let ml_kem_dk: Zeroizing<Vec<u8>> =
-        Zeroizing::new(p_keys.ml_kem_dk.as_canonical_bytes().to_vec());
+        Zeroizing::new(p_keys.custody.ml_kem_dk.as_canonical_bytes().to_vec());
 
     GuaranteedViewPair::new(spend, view, x25519_sk, ml_kem_dk).map_err(PersonaScanError::ViewPair)
 }
@@ -130,7 +131,7 @@ pub(crate) fn guaranteed_scanner_for_persona(
     p_keys: &ArchivalPKeys,
 ) -> Result<GuaranteedScanner, PersonaScanError> {
     let view_pair = archival_guaranteed_view_pair(p_keys)?;
-    let spend_secret = Zeroizing::new(*p_keys.spend_sk.as_canonical_bytes());
+    let spend_secret = Zeroizing::new(*p_keys.custody.spend_sk.as_canonical_bytes());
     Ok(GuaranteedScanner::new(view_pair, spend_secret))
 }
 
@@ -159,13 +160,13 @@ mod tests {
         // One output addressed to the persona — KEM to its (x25519_pk, ml_kem_ek),
         // one-time key to its spend_pk.
         let kem_pk = HybridKemPublicKey {
-            x25519: persona.x25519_pk,
-            ml_kem: persona.ml_kem_ek.to_vec(),
+            x25519: persona.custody.x25519_pk,
+            ml_kem: persona.custody.ml_kem_ek.to_vec(),
         };
         let block = scannable_block_for_recipient(
             1,
             &kem_pk,
-            persona.spend_pk.as_canonical_bytes(),
+            persona.custody.spend_pk.as_canonical_bytes(),
             &fresh_tx_key(),
         );
 
@@ -189,13 +190,13 @@ mod tests {
 
         // Output addressed to `other`.
         let other_kem = HybridKemPublicKey {
-            x25519: other.x25519_pk,
-            ml_kem: other.ml_kem_ek.to_vec(),
+            x25519: other.custody.x25519_pk,
+            ml_kem: other.custody.ml_kem_ek.to_vec(),
         };
         let block = scannable_block_for_recipient(
             1,
             &other_kem,
-            other.spend_pk.as_canonical_bytes(),
+            other.custody.spend_pk.as_canonical_bytes(),
             &fresh_tx_key(),
         );
 
