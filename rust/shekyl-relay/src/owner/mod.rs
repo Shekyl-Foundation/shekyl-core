@@ -18,7 +18,7 @@
 //! Everything the C++ `levin_notify.cpp` hosted around `shekyl-relay`'s
 //! zone is one task here, [`actor`]: the dispatch (`dandelionpp_notify`),
 //! the effects a poll releases (`on_stem`, `on_fluff`, `on_noise`), the
-//! carrier verdicts, the floor watch, the published reads. The callbacks
+//! carrier verdicts, the floor watch, the reads it answers. The callbacks
 //! are direct calls; the connection registry is the owner's own map from
 //! [`ConnectionId`] to `Established`; the wake is a timing-engine owner
 //! under `OwnerClass::Relay` (brief §2 rule 7), armed at the zone's
@@ -26,9 +26,10 @@
 //! port touches none of it, it posts.
 //!
 //! What the owner needs from the node is [`PoolDoor`], the pool verbs relay
-//! uses and a door for each session ([`SessionPool`]), implemented by the
-//! node over its mempool's owner; and the node's sync watch, whose turn to
-//! synchronised starts a pool refill (`actor/refill.rs`).
+//! uses and, for each session, a door the task holds ([`SessionDoor`]) and
+//! an intake the session's own task holds ([`SessionIntake`]), implemented
+//! by the node over its mempool's owner; and the node's sync watch, whose
+//! turn to synchronised starts a pool refill (`actor/refill.rs`).
 //!
 //! [`ConnectionId`]: crate::ConnectionId
 
@@ -40,9 +41,12 @@ mod snapshot;
 
 pub use actor::{
     connection_id, start, RefillKey, RelayConfig, RelayHandle, RelayParts, RelayStartError,
-    Started, VerdictSink,
+    RelayStopped, Started, VerdictSink, QUESTIONS,
 };
-pub use pool::{Admit, Answered, Arrival, ComplementAnswer, MakeComplement, PoolDoor, SessionPool};
+pub use pool::{
+    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, MakeComplement, MakeShown,
+    PoolDoor, SessionDoor, SessionIntake, ShownAnswer,
+};
 pub use port::Port;
 pub use rng::SecureRelayRng;
 pub use snapshot::RelaySnapshot;

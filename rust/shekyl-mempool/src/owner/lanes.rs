@@ -209,6 +209,11 @@ impl Charge {
     pub(super) const fn amount(&self) -> usize {
         self.amount
     }
+
+    /// Whether it is a share of `bound`.
+    pub(super) fn is_of(&self, bound: &Arc<SourceBound>) -> bool {
+        Arc::ptr_eq(&self.bound, bound)
+    }
 }
 
 impl Drop for Charge {

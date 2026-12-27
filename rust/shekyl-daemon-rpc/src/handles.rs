@@ -706,8 +706,8 @@ impl P2pFacts for P2pAbsent {
         Err(FactsFault::NotReady)
     }
 
-    fn stem_tallies(&self) -> Result<shekyl_rpc_types::wire::p2p::RelayStats, FactsFault> {
-        Err(FactsFault::NotReady)
+    fn stem_tallies(&self) -> crate::chain_facts::StemTalliesRead {
+        Box::pin(async { Err(FactsFault::NotReady) })
     }
 }
 

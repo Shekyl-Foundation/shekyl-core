@@ -950,32 +950,17 @@ impl Relay {
     /// `None`.
     ///
     /// The same comparison as [`OriginPublication::judge`] on
-    /// [`Self::origin_armed`].
+    /// [`Self::armed_at`].
     #[must_use]
     pub fn origin_publication(&self, tx: &TxId, now: Millis) -> Option<OriginPublication> {
         self.armed_at(tx)
             .map(|armed_at| OriginPublication::judge(armed_at, now))
     }
 
-    /// Every origin's arm time. Held rows count only when this node is the
-    /// source. Unsent rows are origins by construction. The map is not
-    /// sorted: a reader judges each arm with the clock it has now.
-    #[must_use]
-    pub fn origin_armed(&self) -> HashMap<TxId, Millis> {
-        let mut armed =
-            HashMap::with_capacity(self.embargoes.held.len() + self.embargoes.unsent.len());
-        for (tx, held) in &self.embargoes.held {
-            if let Some(at) = held_arm(held) {
-                armed.insert(*tx, at);
-            }
-        }
-        for (tx, unsent) in &self.embargoes.unsent {
-            armed.insert(*tx, unsent.armed_at);
-        }
-        armed
-    }
-
-    fn armed_at(&self, tx: &TxId) -> Option<Millis> {
+    /// The arm time of this node's own `tx`, while the zone holds it
+    /// unpublished: a held row counts only when this node is the source,
+    /// and an unsent row is an origin by construction.
+    pub(crate) fn armed_at(&self, tx: &TxId) -> Option<Millis> {
         if let Some(held) = self.embargoes.held.get(tx) {
             return held_arm(held);
         }

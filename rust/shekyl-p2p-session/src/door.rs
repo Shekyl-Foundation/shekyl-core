@@ -39,6 +39,9 @@ pub trait Asks: Send + Sync + 'static {
     type Sync: Send + Sync + 'static;
     /// The relay's key.
     type Relay: Send + Sync + 'static;
+    /// The relay's part of each session, on the session's task
+    /// ([`crate::RelayOwner::Intake`]).
+    type RelayIntake: Send + Sync + 'static;
 }
 
 /// The key the relay knows a stem by: given with the stem, and back with
@@ -371,6 +374,7 @@ mod tests {
     impl Asks for Keys {
         type Sync = ();
         type Relay = ();
+        type RelayIntake = ();
     }
 
     fn door() -> (

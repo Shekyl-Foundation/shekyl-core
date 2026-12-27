@@ -3212,8 +3212,9 @@ The bytes a waiting stem names are the zone's held row for it
 (`Held::blob`). That is the relay's own copy, one allocation a
 transaction, shared by handle inside the relay (the row, the stem work,
 the lane's notice). It is the only copy of the bytes this node holds:
-the pool is lent them, parses them, and keeps the parsed transaction
-and no bytes (`SessionPool::offer`). A held row exists for
+the session's task parses them and hands the relay the parsed
+transaction with the blob (`SessionIntake::take`), and the pool keeps
+the parsed transaction and no bytes. A held row exists for
 every stem the node relays, whether it waits or was sent, until it
 fluffs or leaves the pool.
 

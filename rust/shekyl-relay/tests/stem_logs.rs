@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use shekyl_relay::owner::Admit;
 use shekyl_transport_layer::{CloseCause, CloseKind, DialEnd, DialFailure, Reached, Retry};
 use support::{blob, carrier_rig, id_of, new_transactions, Build, Rig, Sink, SETTLE, STEP};
 
@@ -255,4 +256,50 @@ fn a_stalled_writer_writes_no_written_line() {
         "a stalled writer's window was logged as written:\n{stalled}"
     );
     drop((first, second));
+}
+
+/// What the relay task logs for one received blob the pool answered with
+/// `verdict`: every event from the answer on, once the task has written
+/// the line `marker` names.
+fn logged_for(log: &Mutex<Vec<u8>>, verdict: Admit, marker: &str) -> String {
+    let rig = Rig::build(Build::default());
+    rig.pool.script(&blob(5), verdict);
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(5)], true));
+    support::wait_until("the blob was offered", || rig.pool.admits().len() == 1);
+    let from = log.lock().expect("the log").len();
+    rig.pool.answer_deferred();
+    support::wait_until("the relay task logged the answer", || {
+        text(log)[from..].contains(marker)
+    });
+    text(log)[from..].to_owned()
+}
+
+/// A session may close at any moment with a transaction still waiting at
+/// the pool, so that is no error in the operator's log. A pool that could
+/// not judge is one, which also shows the capture sees an error. The relay
+/// task writes both lines when the answer reaches it.
+/// Red edit: log `Admit::Dropped` with `tracing::error!`, or `info!`.
+#[test]
+fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
+    let _serial = one_at_a_time();
+    let log = captured();
+    let dropped = logged_for(
+        &log,
+        Admit::Dropped,
+        "a received transaction was dropped unjudged",
+    );
+    let line = dropped
+        .lines()
+        .find(|line| line.contains("a received transaction was dropped unjudged"))
+        .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
+    assert!(line.contains("DEBUG"), "{line}");
+    assert!(!dropped.contains("ERROR"), "{dropped}");
+    let fault = logged_for(
+        &log,
+        Admit::Fault,
+        "the pool could not judge a received transaction",
+    );
+    assert!(fault.contains("ERROR"), "{fault}");
 }

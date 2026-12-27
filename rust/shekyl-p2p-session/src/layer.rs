@@ -408,7 +408,7 @@ fn held_sessions(board: &Board) -> PerConnector<u32> {
 /// the layer itself names no key.
 pub(crate) struct Typed<A: Asks> {
     pub(crate) sync: Arc<dyn SyncOwner<Ask = A::Sync>>,
-    pub(crate) relay: Arc<dyn RelayOwner<Ask = A::Relay>>,
+    pub(crate) relay: Arc<dyn RelayOwner<Ask = A::Relay, Intake = A::RelayIntake>>,
 }
 
 impl<A: Asks> Typed<A> {

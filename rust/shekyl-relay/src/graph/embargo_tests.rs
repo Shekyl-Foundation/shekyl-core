@@ -302,8 +302,7 @@ fn an_origin_is_judged_when_it_is_read() {
     let mut z = stem_zone(&[1, 2], &mut rng);
     let sent = tx(11);
     originate(&mut z, &sent, &mut rng);
-    let armed = z.origin_armed();
-    let at = armed.get(&sent.0).copied().expect("the origin is armed");
+    let at = z.armed_at(&sent.0).expect("the origin is armed");
     for now in [at, at + budget - 1, at + budget] {
         assert_eq!(
             z.origin_publication(&sent.0, now),
@@ -312,9 +311,9 @@ fn an_origin_is_judged_when_it_is_read() {
         );
     }
     assert_eq!(
-        armed.get(&sent.0).copied(),
+        z.armed_at(&sent.0),
         Some(at),
-        "the map keeps the arm time after the late read"
+        "the zone keeps the arm time after the late read"
     );
 }
 
@@ -966,11 +965,7 @@ fn a_first_send_that_was_not_sent_leaves_the_grid_and_waits_under_an_embargo() {
     assert!(!z.holds_unsent(&sent.0), "it is off the grid");
     assert_eq!(z.unsent_deadline(), None, "nothing is planned on the grid");
     assert_eq!(z.stem_observations_in_flight(), 1, "one embargo is armed");
-    assert_eq!(
-        z.origin_armed().get(&sent.0),
-        Some(&0),
-        "the first arm time is kept"
-    );
+    assert_eq!(z.armed_at(&sent.0), Some(0), "the first arm time is kept");
     let fire = z.stem_observation_deadline().expect("armed");
     let fired = z.fire_embargoes(fire, &mut rng);
     assert_eq!(fired.stems.len(), 1, "the fire re-stems to the alternate");
@@ -1222,5 +1217,5 @@ fn an_own_transaction_reads_held_while_its_stem_is_out() {
         z.origin_publication(&sent.0, 150),
         Some(OriginPublication::Held)
     );
-    assert_eq!(z.origin_armed().get(&sent.0), Some(&100));
+    assert_eq!(z.armed_at(&sent.0), Some(100));
 }
