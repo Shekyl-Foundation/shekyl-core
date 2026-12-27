@@ -283,8 +283,14 @@ fn each_kind_takes_its_own_cipher_key() {
 fn a_plaintext_of_the_wrong_length_is_refused_at_seal() {
     let key = wrapping_key(9);
     let cases = [
-        (BlockId::Custody(SLOT), CUSTODY_PLAINTEXT_BYTES),
-        (BlockId::Serving(SLOT), SERVING_PLAINTEXT_BYTES),
+        (
+            BlockId::Custody(SLOT),
+            PersonaBlockKind::Custody.plaintext_bytes(),
+        ),
+        (
+            BlockId::Serving(SLOT),
+            PersonaBlockKind::Serving.plaintext_bytes(),
+        ),
         (BlockId::BodyStore, BODY_STORE_KEY_BYTES),
     ];
     for (id, right) in cases {
@@ -320,6 +326,7 @@ fn a_block_id_carries_a_slot_exactly_for_the_kinds_with_one() {
 /// wrapping key and nonce. `schema-snapshot.yml` runs this module by its
 /// path and holds each kind's version constant to its snapshot.
 mod snapshot {
+    use super::super::PersonaSlotBlock;
     use super::*;
     use std::path::PathBuf;
 

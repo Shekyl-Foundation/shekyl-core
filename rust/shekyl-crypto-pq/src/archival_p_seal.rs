@@ -17,7 +17,10 @@
 //! The header is `magic (8) ‖ version (1) ‖ network (1) ‖ kind (1)`, and for a
 //! persona's two kinds `‖ slot (4, little-endian)`. The kind decides whether
 //! a slot follows: the body-store key has none, and no zero stands in for it
-//! (rule 43).
+//! (rule 43). The plaintext under that header is the seed set and then the
+//! public half, and that layout is written beside the public half. Custody
+//! and serving share one seal, open and handoff path; the body-store key
+//! has no slot and calls the same seal function on its own.
 //!
 //! The cipher's key is not the platform's 32 bytes. It is HKDF-SHA-512 of
 //! them under [`PERSONA_KEYSTORE_AEAD_INFO`] with the kind's code appended,
@@ -41,7 +44,6 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::Sha512;
 use shekyl_heap_secret::HeapSecret;
-use shekyl_onion_key::ONION_PUBLIC_KEY_BYTES;
 use zeroize::Zeroizing;
 
 use super::{
@@ -50,10 +52,6 @@ use super::{
     PERSONA_SERVING_SEED_BYTES,
 };
 use crate::account::Network;
-use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
-use crate::kem::ML_KEM_768_EK_LEN;
-use crate::keys::{SpendPublicKey, ViewPublicKey};
-use crate::signature::HybridPublicKey;
 
 /// The first eight bytes of every block, in either form.
 pub const PERSONA_KEYSTORE_MAGIC: [u8; 8] = *b"SHEKYLPK";
@@ -80,21 +78,6 @@ const SLOT_BYTES: usize = 4;
 const WRAPPING_KEY_BYTES: usize = 32;
 const AEAD_KEY_BYTES: usize = 32;
 const BODY_STORE_KEY_BYTES: usize = 32;
-const POINT_BYTES: usize = 32;
-
-const SERVING_PUBLIC_BYTES: usize = ONION_PUBLIC_KEY_BYTES + FnDsaHybridPublicKey::CANONICAL_LEN;
-const SERVING_PLAINTEXT_BYTES: usize = PERSONA_SERVING_SEED_BYTES + SERVING_PUBLIC_BYTES;
-/// Seeds; spend, view, KEM and X25519 keys; identity and `bond_spend`;
-/// the release's `R`; the carried serving keys.
-const CUSTODY_PLAINTEXT_BYTES: usize = PERSONA_CUSTODY_SEED_BYTES
-    + POINT_BYTES
-    + POINT_BYTES
-    + ML_KEM_768_EK_LEN
-    + POINT_BYTES
-    + HybridPublicKey::CANONICAL_LEN
-    + HybridPublicKey::CANONICAL_LEN
-    + POINT_BYTES
-    + SERVING_PUBLIC_BYTES;
 
 /// Which block a header heads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,10 +135,12 @@ impl PersonaBlockKind {
         }
     }
 
+    /// The plaintext's exact length: the seed set plus the public half's
+    /// wire width, or the body-store key alone.
     const fn plaintext_bytes(self) -> usize {
         match self {
-            Self::Custody => CUSTODY_PLAINTEXT_BYTES,
-            Self::Serving => SERVING_PLAINTEXT_BYTES,
+            Self::Custody => PERSONA_CUSTODY_SEED_BYTES + PersonaCustodyPublic::WIRE_BYTES,
+            Self::Serving => PERSONA_SERVING_SEED_BYTES + PersonaServingPublic::WIRE_BYTES,
             Self::BodyStore => BODY_STORE_KEY_BYTES,
         }
     }
@@ -398,56 +383,44 @@ impl std::fmt::Debug for PersonaHandoff {
     }
 }
 
-// --- the persona blocks ---------------------------------------------------------
+// --- a slot's block: custody and serving share this path -------------------------
 
-impl PersonaServingBlock {
-    fn plaintext(&self) -> Zeroizing<Vec<u8>> {
-        let mut out = Zeroizing::new(Vec::with_capacity(SERVING_PLAINTEXT_BYTES));
-        self.seeds.write_to(&mut out);
-        write_serving_public(&self.public, &mut out);
-        out
-    }
+/// A persona block that carries a slot. The body-store key has none, so it
+/// does not implement this: seal, open and the handoff form are written
+/// once here, and each half supplies its plaintext.
+trait PersonaSlotBlock: Sized {
+    fn id_for(p_slot: u32) -> BlockId;
+
+    fn block_id(&self) -> BlockId;
+
+    fn network(&self) -> Network;
+
+    fn plaintext(&self) -> Result<Zeroizing<Vec<u8>>, PersonaBlockError>;
 
     fn from_plaintext(
         plaintext: &[u8],
         net: Network,
         p_slot: u32,
-    ) -> Result<Self, PersonaBlockError> {
-        let mut cursor = plaintext;
-        let short = || length(SERVING_PLAINTEXT_BYTES, plaintext.len());
-        let seeds = PersonaServingSeeds::read_from(&mut cursor).ok_or_else(short)?;
-        let public = read_serving_public(&mut cursor).ok_or_else(short)??;
-        if !cursor.is_empty() {
-            return Err(short());
-        }
-        Ok(Self {
-            net,
-            p_slot,
-            seeds,
-            public,
-        })
+    ) -> Result<Self, PersonaBlockError>;
+
+    fn to_handoff(&self) -> Result<PersonaHandoff, PersonaBlockError> {
+        Ok(handoff(
+            self.block_id(),
+            self.network(),
+            self.plaintext()?.as_slice(),
+        ))
     }
 
-    /// The handoff form.
-    #[must_use]
-    pub fn to_handoff(&self) -> PersonaHandoff {
-        handoff(BlockId::Serving(self.p_slot), self.net, &self.plaintext())
-    }
-
-    /// Read a handoff form of network `net` and slot `p_slot`.
-    pub fn from_handoff(
-        handoff: &PersonaHandoff,
+    fn from_handoff(
+        form: &PersonaHandoff,
         net: Network,
         p_slot: u32,
     ) -> Result<Self, PersonaBlockError> {
-        let id = BlockId::Serving(p_slot);
-        let start = check_header(handoff.as_bytes(), id, id.kind().handoff_bytes(), net)?;
-        let plaintext = handoff.as_bytes().get(start..).unwrap_or_default();
-        Self::from_plaintext(plaintext, net, p_slot)
+        let id = Self::id_for(p_slot);
+        Self::from_plaintext(handoff_plaintext(form, id, net)?, net, p_slot)
     }
 
-    /// The sealed form, under a fresh nonce.
-    pub fn seal(&self, wrapping_key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError> {
+    fn seal(&self, wrapping_key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError> {
         self.seal_with_nonce(wrapping_key, &fresh_nonce()?)
     }
 
@@ -457,12 +430,127 @@ impl PersonaServingBlock {
         nonce: &[u8; NONCE_BYTES],
     ) -> Result<Vec<u8>, PersonaBlockError> {
         seal(
-            BlockId::Serving(self.p_slot),
-            self.net,
-            &self.plaintext(),
+            self.block_id(),
+            self.network(),
+            self.plaintext()?.as_slice(),
             wrapping_key,
             nonce,
         )
+    }
+
+    fn open(
+        bytes: &[u8],
+        wrapping_key: &PersonaWrappingKey,
+        net: Network,
+        p_slot: u32,
+    ) -> Result<Self, PersonaBlockError> {
+        let id = Self::id_for(p_slot);
+        let plaintext = open(bytes, wrapping_key, id, net)?;
+        Self::from_plaintext(&plaintext, net, p_slot)
+    }
+}
+
+/// The plaintext after [`check_header`] has accepted the header. The slice
+/// starts where that check said the header ends. When the header does not
+/// fit in the buffer, the error is [`PersonaBlockError::Length`] and names
+/// the buffer's length.
+fn handoff_plaintext(
+    form: &PersonaHandoff,
+    id: BlockId,
+    net: Network,
+) -> Result<&[u8], PersonaBlockError> {
+    let bytes = form.as_bytes();
+    let header_len = check_header(bytes, id, id.kind().handoff_bytes(), net)?;
+    match bytes.split_at_checked(header_len) {
+        Some((_, plaintext)) => Ok(plaintext),
+        None => Err(length(header_len, bytes.len())),
+    }
+}
+
+fn plaintext_buffer(kind: PersonaBlockKind) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(Vec::with_capacity(kind.plaintext_bytes()))
+}
+
+/// Seeds, then the public half, with nothing left over. `read_public`
+/// returns `None` when its bytes run out.
+fn read_seeds_and_public<S, P>(
+    plaintext: &[u8],
+    kind: PersonaBlockKind,
+    read_seeds: impl FnOnce(&mut &[u8]) -> Option<S>,
+    read_public: impl FnOnce(&mut &[u8]) -> Option<Result<P, PersonaBlockError>>,
+) -> Result<(S, P), PersonaBlockError> {
+    let mut cursor = plaintext;
+    let short = || length(kind.plaintext_bytes(), plaintext.len());
+    let seeds = read_seeds(&mut cursor).ok_or_else(short)?;
+    let public = read_public(&mut cursor).ok_or_else(short)??;
+    if !cursor.is_empty() {
+        return Err(short());
+    }
+    Ok((seeds, public))
+}
+
+// --- the persona blocks ---------------------------------------------------------
+
+impl PersonaSlotBlock for PersonaServingBlock {
+    fn id_for(p_slot: u32) -> BlockId {
+        BlockId::Serving(p_slot)
+    }
+
+    fn block_id(&self) -> BlockId {
+        BlockId::Serving(self.p_slot)
+    }
+
+    fn network(&self) -> Network {
+        self.net
+    }
+
+    fn plaintext(&self) -> Result<Zeroizing<Vec<u8>>, PersonaBlockError> {
+        let mut out = plaintext_buffer(PersonaBlockKind::Serving);
+        self.seeds.write_to(&mut out);
+        self.public.write_to(&mut out);
+        Ok(out)
+    }
+
+    fn from_plaintext(
+        plaintext: &[u8],
+        net: Network,
+        p_slot: u32,
+    ) -> Result<Self, PersonaBlockError> {
+        let (seeds, public) = read_seeds_and_public(
+            plaintext,
+            PersonaBlockKind::Serving,
+            PersonaServingSeeds::read_from,
+            PersonaServingPublic::read_from,
+        )?;
+        Ok(Self {
+            net,
+            p_slot,
+            seeds,
+            public,
+        })
+    }
+}
+
+impl PersonaServingBlock {
+    /// The handoff form. The serving public half encodes unconditionally;
+    /// a failure here is a broken writer, not a block the caller can repair.
+    #[must_use]
+    pub fn to_handoff(&self) -> PersonaHandoff {
+        PersonaSlotBlock::to_handoff(self).expect("the serving public half encodes")
+    }
+
+    /// Read a handoff form of network `net` and slot `p_slot`.
+    pub fn from_handoff(
+        form: &PersonaHandoff,
+        net: Network,
+        p_slot: u32,
+    ) -> Result<Self, PersonaBlockError> {
+        PersonaSlotBlock::from_handoff(form, net, p_slot)
+    }
+
+    /// The sealed form, under a fresh nonce.
+    pub fn seal(&self, wrapping_key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError> {
+        PersonaSlotBlock::seal(self, wrapping_key)
     }
 
     /// Open a sealed serving block of network `net`, asked for as slot
@@ -473,32 +561,27 @@ impl PersonaServingBlock {
         net: Network,
         p_slot: u32,
     ) -> Result<Self, PersonaBlockError> {
-        let plaintext = open(bytes, wrapping_key, BlockId::Serving(p_slot), net)?;
-        Self::from_plaintext(&plaintext, net, p_slot)
+        PersonaSlotBlock::open(bytes, wrapping_key, net, p_slot)
     }
 }
 
-impl PersonaCustodyBlock {
+impl PersonaSlotBlock for PersonaCustodyBlock {
+    fn id_for(p_slot: u32) -> BlockId {
+        BlockId::Custody(p_slot)
+    }
+
+    fn block_id(&self) -> BlockId {
+        BlockId::Custody(self.p_slot)
+    }
+
+    fn network(&self) -> Network {
+        self.net
+    }
+
     fn plaintext(&self) -> Result<Zeroizing<Vec<u8>>, PersonaBlockError> {
-        let p = &self.public;
-        let mut out = Zeroizing::new(Vec::with_capacity(CUSTODY_PLAINTEXT_BYTES));
+        let mut out = plaintext_buffer(PersonaBlockKind::Custody);
         self.seeds.write_to(&mut out);
-        out.extend_from_slice(p.spend_pk.as_canonical_bytes());
-        out.extend_from_slice(p.view_pk.as_canonical_bytes());
-        out.extend_from_slice(p.ml_kem_ek.as_slice());
-        out.extend_from_slice(&p.x25519_pk);
-        out.extend_from_slice(
-            &p.identity_pk
-                .to_canonical_bytes()
-                .map_err(|_| PersonaBlockError::Public(PersonaKey::Identity))?,
-        );
-        out.extend_from_slice(
-            &p.bond_spend_pk
-                .to_canonical_bytes()
-                .map_err(|_| PersonaBlockError::Public(PersonaKey::BondSpend))?,
-        );
-        out.extend_from_slice(&p.release_r);
-        write_serving_public(&p.serving, &mut out);
+        self.public.write_to(&mut out)?;
         Ok(out)
     }
 
@@ -507,83 +590,39 @@ impl PersonaCustodyBlock {
         net: Network,
         p_slot: u32,
     ) -> Result<Self, PersonaBlockError> {
-        let mut c = plaintext;
-        let short = || length(CUSTODY_PLAINTEXT_BYTES, plaintext.len());
-        let seeds = PersonaCustodySeeds::read_from(&mut c).ok_or_else(short)?;
-        let spend_pk =
-            SpendPublicKey::from_canonical_bytes(*take::<POINT_BYTES>(&mut c).ok_or_else(short)?);
-        let view_pk =
-            ViewPublicKey::from_canonical_bytes(*take::<POINT_BYTES>(&mut c).ok_or_else(short)?);
-        let ml_kem_ek = Box::new(*take::<ML_KEM_768_EK_LEN>(&mut c).ok_or_else(short)?);
-        let x25519_pk = *take::<POINT_BYTES>(&mut c).ok_or_else(short)?;
-        let identity_pk = HybridPublicKey::from_canonical_bytes(
-            take::<{ HybridPublicKey::CANONICAL_LEN }>(&mut c).ok_or_else(short)?,
-        )
-        .map_err(|_| PersonaBlockError::Public(PersonaKey::Identity))?;
-        let bond_spend_pk = HybridPublicKey::from_canonical_bytes(
-            take::<{ HybridPublicKey::CANONICAL_LEN }>(&mut c).ok_or_else(short)?,
-        )
-        .map_err(|_| PersonaBlockError::Public(PersonaKey::BondSpend))?;
-        let release_r = *take::<POINT_BYTES>(&mut c).ok_or_else(short)?;
-        let serving = read_serving_public(&mut c).ok_or_else(short)??;
-        if !c.is_empty() {
-            return Err(short());
-        }
+        let (seeds, public) = read_seeds_and_public(
+            plaintext,
+            PersonaBlockKind::Custody,
+            PersonaCustodySeeds::read_from,
+            PersonaCustodyPublic::read_from,
+        )?;
         Ok(Self {
             net,
             p_slot,
             seeds,
-            public: PersonaCustodyPublic {
-                spend_pk,
-                view_pk,
-                ml_kem_ek,
-                x25519_pk,
-                identity_pk,
-                bond_spend_pk,
-                release_r,
-                serving,
-            },
+            public,
         })
     }
+}
 
+impl PersonaCustodyBlock {
     /// The handoff form.
     pub fn to_handoff(&self) -> Result<PersonaHandoff, PersonaBlockError> {
-        Ok(handoff(
-            BlockId::Custody(self.p_slot),
-            self.net,
-            &self.plaintext()?,
-        ))
+        PersonaSlotBlock::to_handoff(self)
     }
 
     /// Read a handoff form of network `net` and slot `p_slot`.
     pub fn from_handoff(
-        handoff: &PersonaHandoff,
+        form: &PersonaHandoff,
         net: Network,
         p_slot: u32,
     ) -> Result<Self, PersonaBlockError> {
-        let id = BlockId::Custody(p_slot);
-        let start = check_header(handoff.as_bytes(), id, id.kind().handoff_bytes(), net)?;
-        let plaintext = handoff.as_bytes().get(start..).unwrap_or_default();
-        Self::from_plaintext(plaintext, net, p_slot)
+        PersonaSlotBlock::from_handoff(form, net, p_slot)
     }
 
     /// The sealed form, under a fresh nonce.
     pub fn seal(&self, wrapping_key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError> {
-        self.seal_with_nonce(wrapping_key, &fresh_nonce()?)
-    }
-
-    fn seal_with_nonce(
-        &self,
-        wrapping_key: &PersonaWrappingKey,
-        nonce: &[u8; NONCE_BYTES],
-    ) -> Result<Vec<u8>, PersonaBlockError> {
-        seal(
-            BlockId::Custody(self.p_slot),
-            self.net,
-            &self.plaintext()?,
-            wrapping_key,
-            nonce,
-        )
+        PersonaSlotBlock::seal(self, wrapping_key)
     }
 
     /// Open a sealed custody block of network `net`, asked for as slot
@@ -594,40 +633,11 @@ impl PersonaCustodyBlock {
         net: Network,
         p_slot: u32,
     ) -> Result<Self, PersonaBlockError> {
-        let plaintext = open(bytes, wrapping_key, BlockId::Custody(p_slot), net)?;
-        Self::from_plaintext(&plaintext, net, p_slot)
+        PersonaSlotBlock::open(bytes, wrapping_key, net, p_slot)
     }
 }
 
-fn write_serving_public(public: &PersonaServingPublic, out: &mut Vec<u8>) {
-    out.extend_from_slice(&public.onion_pk);
-    out.extend_from_slice(&public.receipt_sign_pk.to_canonical_bytes());
-}
-
-/// `None` when the bytes run out; `Some(Err)` when the receipt key does not
-/// decode.
-fn read_serving_public(
-    cursor: &mut &[u8],
-) -> Option<Result<PersonaServingPublic, PersonaBlockError>> {
-    let onion_pk = *take::<ONION_PUBLIC_KEY_BYTES>(cursor)?;
-    let receipt = take::<{ FnDsaHybridPublicKey::CANONICAL_LEN }>(cursor)?;
-    Some(
-        FnDsaHybridPublicKey::from_canonical_bytes(receipt)
-            .map(|receipt_sign_pk| PersonaServingPublic {
-                onion_pk,
-                receipt_sign_pk,
-            })
-            .map_err(|_| PersonaBlockError::Public(PersonaKey::Receipt)),
-    )
-}
-
 // --- the shared body ---------------------------------------------------------------
-
-fn take<'a, const N: usize>(cursor: &mut &'a [u8]) -> Option<&'a [u8; N]> {
-    let (head, rest) = cursor.split_first_chunk::<N>()?;
-    *cursor = rest;
-    Some(head)
-}
 
 fn length(expected: usize, got: usize) -> PersonaBlockError {
     PersonaBlockError::Length { expected, got }
@@ -667,8 +677,8 @@ fn check_header(
     let expected_kind = expected.kind();
     let mut c = bytes;
     let short = || length(form_bytes, bytes.len());
-    let magic = take::<MAGIC_BYTES>(&mut c).ok_or_else(short)?;
-    let [version, net_code, kind_code] = *take::<3>(&mut c).ok_or_else(short)?;
+    let magic = super::take::<MAGIC_BYTES>(&mut c).ok_or_else(short)?;
+    let [version, net_code, kind_code] = *super::take::<3>(&mut c).ok_or_else(short)?;
     if *magic != PERSONA_KEYSTORE_MAGIC {
         return Err(PersonaBlockError::Magic);
     }
@@ -698,7 +708,7 @@ fn check_header(
         });
     }
     if let Some(expected) = expected.slot() {
-        let found = u32::from_le_bytes(*take::<SLOT_BYTES>(&mut c).ok_or_else(short)?);
+        let found = u32::from_le_bytes(*super::take::<SLOT_BYTES>(&mut c).ok_or_else(short)?);
         if found != expected {
             return Err(PersonaBlockError::Slot { expected, found });
         }
@@ -757,7 +767,7 @@ fn open(
     let short = || length(kind.sealed_bytes(), bytes.len());
     let (aad, rest) = bytes.split_at_checked(header_bytes).ok_or_else(short)?;
     let mut c = rest;
-    let nonce = take::<NONCE_BYTES>(&mut c).ok_or_else(short)?;
+    let nonce = super::take::<NONCE_BYTES>(&mut c).ok_or_else(short)?;
     let (ciphertext, tag) = c.split_last_chunk::<TAG_BYTES>().ok_or_else(short)?;
     let mut plaintext = Zeroizing::new(ciphertext.to_vec());
     let cipher = XChaCha20Poly1305::new((&*wrapping_key.aead_key(kind)).into());

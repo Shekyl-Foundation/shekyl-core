@@ -19,9 +19,10 @@
 //! both call, so there is one key-generation path.
 //!
 //! Each block carries the public half of every key its seeds rebuild
-//! (requirement 1). `from_seeds` rebuilds the keys, encodes each to its
-//! canonical bytes and compares them with the stored public half; a
-//! mismatch is refused and names the key, never its bytes.
+//! (requirement 1). That public half is one struct: its wire bytes and
+//! the comparison `from_seeds` makes are two exhaustive walks of it, so
+//! a field added to the struct is written and compared or the crate
+//! does not build. A mismatch names the key, never its bytes.
 //!
 //! Not in either block: the exit keys, the control key, the claim keys and
 //! the wallet's handoff key ([`super::slot`] holds the first three).
@@ -40,9 +41,10 @@ use super::{
 };
 use crate::account::{Network, MASTER_SEED_BYTES};
 use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
-use crate::kem::ML_KEM_768_EK_LEN;
+use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
 use crate::signature::{HybridPublicKey, HybridSecretKey};
+use crate::tx_key::TX_KEY_LEN;
 use crate::{CryptoError, TxKey};
 
 /// The width a row of a seed set expands to, by the row's kind.
@@ -175,6 +177,23 @@ fn take_heap<const N: usize>(cursor: &mut &[u8]) -> Option<HeapSecret<N>> {
     Some(HeapSecret::copied_from(head))
 }
 
+/// Take `N` bytes from the front of `cursor`, borrowed. `None` when the
+/// bytes run out: a short read is the caller's refusal, not a panic.
+fn take<'a, const N: usize>(cursor: &mut &'a [u8]) -> Option<&'a [u8; N]> {
+    let (head, rest) = cursor.split_first_chunk::<N>()?;
+    *cursor = rest;
+    Some(head)
+}
+
+/// Width of an Ed25519 public point on the wire: the canonical bytes of
+/// [`SpendPublicKey`] and of [`ViewPublicKey`], which are the same width.
+const EDWARDS_PUBLIC_BYTES: usize = std::mem::size_of::<SpendPublicKey>();
+const _: () = assert!(EDWARDS_PUBLIC_BYTES == std::mem::size_of::<ViewPublicKey>());
+
+/// Width of an X25519 public point. The view key's Montgomery image is
+/// this wide, the same width as the X25519 secret.
+const X25519_PUBLIC_BYTES: usize = X25519_SECRET_LEN;
+
 // STS-Q18 states the two lengths; the lists are what make them.
 const _: () = assert!(PERSONA_SERVING_SEED_BYTES == 96);
 const _: () = assert!(PERSONA_CUSTODY_SEED_BYTES == 352);
@@ -191,9 +210,9 @@ pub enum PersonaKey {
     Spend,
     /// The payment view key (custody).
     View,
-    /// The ML-KEM-768 key (custody).
+    /// The ML-KEM-768 encapsulation key (custody).
     Kem,
-    /// The view key's X25519 image (custody).
+    /// The view key's X25519 image (custody). [`X25519_PUBLIC_BYTES`] wide.
     X25519,
     /// The identity key (custody).
     Identity,
@@ -226,6 +245,10 @@ pub struct PersonaServingPublic {
 }
 
 impl PersonaServingPublic {
+    /// Wire width: the onion public key, then the receipt key's canonical
+    /// bytes. [`Self::write_to`] and [`Self::read_from`] are this wide.
+    const WIRE_BYTES: usize = ONION_PUBLIC_KEY_BYTES + FnDsaHybridPublicKey::CANONICAL_LEN;
+
     /// The onion public key: the bond record's serving endpoint.
     #[must_use]
     pub fn onion_pk(&self) -> &[u8; ONION_PUBLIC_KEY_BYTES] {
@@ -238,15 +261,49 @@ impl PersonaServingPublic {
         &self.receipt_sign_pk
     }
 
-    /// Each key's canonical bytes, in one fixed order.
-    fn canonical_rows(&self) -> Vec<(PersonaKey, Vec<u8>)> {
-        vec![
-            (PersonaKey::Onion, self.onion_pk.to_vec()),
-            (
-                PersonaKey::Receipt,
-                self.receipt_sign_pk.to_canonical_bytes(),
-            ),
-        ]
+    /// Append the wire bytes. Every field is named, so a new one does not
+    /// compile here until it is written.
+    fn write_to(&self, out: &mut Vec<u8>) {
+        let start = out.len();
+        let Self {
+            onion_pk,
+            receipt_sign_pk,
+        } = self;
+        out.extend_from_slice(onion_pk);
+        out.extend_from_slice(&receipt_sign_pk.to_canonical_bytes());
+        debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
+    }
+
+    /// Read the wire bytes. `None` when they run out; `Some(Err)` when the
+    /// receipt key does not decode.
+    fn read_from(cursor: &mut &[u8]) -> Option<Result<Self, seal::PersonaBlockError>> {
+        let onion_pk = *take::<ONION_PUBLIC_KEY_BYTES>(cursor)?;
+        let receipt = take::<{ FnDsaHybridPublicKey::CANONICAL_LEN }>(cursor)?;
+        Some(
+            FnDsaHybridPublicKey::from_canonical_bytes(receipt)
+                .map(|receipt_sign_pk| Self {
+                    onion_pk,
+                    receipt_sign_pk,
+                })
+                .map_err(|_| seal::PersonaBlockError::Public(PersonaKey::Receipt)),
+        )
+    }
+
+    /// The first key whose rebuilt value differs from this stored half.
+    /// Both halves of the struct are named, so a new field is a compile
+    /// error until it is compared.
+    fn first_differing(&self, rebuilt: &PersonaServingKeys) -> Option<PersonaKey> {
+        let Self {
+            onion_pk,
+            receipt_sign_pk,
+        } = self;
+        if *onion_pk != rebuilt.onion_keypair().public_key() {
+            return Some(PersonaKey::Onion);
+        }
+        if receipt_sign_pk != &rebuilt.receipt_sign_pk {
+            return Some(PersonaKey::Receipt);
+        }
+        None
     }
 }
 
@@ -258,14 +315,28 @@ pub struct PersonaCustodyPublic {
     spend_pk: SpendPublicKey,
     view_pk: ViewPublicKey,
     ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
-    x25519_pk: [u8; 32],
+    /// The view key's X25519 image, [`X25519_PUBLIC_BYTES`] wide.
+    x25519_pk: [u8; X25519_PUBLIC_BYTES],
     identity_pk: HybridPublicKey,
     bond_spend_pk: HybridPublicKey,
-    release_r: [u8; 32],
+    /// The release transaction's `R`. [`TX_KEY_LEN`] is that public key's width.
+    release_r: [u8; TX_KEY_LEN],
     serving: PersonaServingPublic,
 }
 
 impl PersonaCustodyPublic {
+    /// Wire width, in the order [`Self::write_to`] lays the fields out:
+    /// spend, view, the encapsulation key, the X25519 image, the identity
+    /// key, `bond_spend`, the release's `R`, then the carried serving half.
+    const WIRE_BYTES: usize = EDWARDS_PUBLIC_BYTES
+        + EDWARDS_PUBLIC_BYTES
+        + ML_KEM_768_EK_LEN
+        + X25519_PUBLIC_BYTES
+        + HybridPublicKey::CANONICAL_LEN
+        + HybridPublicKey::CANONICAL_LEN
+        + TX_KEY_LEN
+        + PersonaServingPublic::WIRE_BYTES;
+
     /// The serving half's public keys, carried for the bond post and not
     /// rebuilt by the custody half.
     #[must_use]
@@ -273,43 +344,127 @@ impl PersonaCustodyPublic {
         &self.serving
     }
 
-    /// Each rebuilt key's canonical bytes, in one fixed order. The carried
-    /// serving keys are not among them: the custody half has no seed to
-    /// rebuild them from.
-    fn canonical_rows(&self) -> Result<Vec<(PersonaKey, Vec<u8>)>, CryptoError> {
-        Ok(vec![
-            (
-                PersonaKey::Spend,
-                self.spend_pk.as_canonical_bytes().to_vec(),
-            ),
-            (PersonaKey::View, self.view_pk.as_canonical_bytes().to_vec()),
-            (PersonaKey::Kem, self.ml_kem_ek.to_vec()),
-            (PersonaKey::X25519, self.x25519_pk.to_vec()),
-            (PersonaKey::Identity, self.identity_pk.to_canonical_bytes()?),
-            (
-                PersonaKey::BondSpend,
-                self.bond_spend_pk.to_canonical_bytes()?,
-            ),
-            (PersonaKey::Release, self.release_r.to_vec()),
-        ])
+    /// Append the wire bytes. Every field is named, so a new one does not
+    /// compile here until it is written.
+    fn write_to(&self, out: &mut Vec<u8>) -> Result<(), seal::PersonaBlockError> {
+        let start = out.len();
+        let Self {
+            spend_pk,
+            view_pk,
+            ml_kem_ek,
+            x25519_pk,
+            identity_pk,
+            bond_spend_pk,
+            release_r,
+            serving,
+        } = self;
+        out.extend_from_slice(spend_pk.as_canonical_bytes());
+        out.extend_from_slice(view_pk.as_canonical_bytes());
+        out.extend_from_slice(ml_kem_ek.as_slice());
+        out.extend_from_slice(x25519_pk);
+        out.extend_from_slice(&canonical_hybrid(identity_pk, PersonaKey::Identity)?);
+        out.extend_from_slice(&canonical_hybrid(bond_spend_pk, PersonaKey::BondSpend)?);
+        out.extend_from_slice(release_r);
+        serving.write_to(out);
+        debug_assert_eq!(out.len() - start, Self::WIRE_BYTES);
+        Ok(())
+    }
+
+    /// Read the wire bytes. `None` when they run out; `Some(Err)` when a
+    /// key does not decode.
+    fn read_from(cursor: &mut &[u8]) -> Option<Result<Self, seal::PersonaBlockError>> {
+        let spend_pk = SpendPublicKey::from_canonical_bytes(*take::<EDWARDS_PUBLIC_BYTES>(cursor)?);
+        let view_pk = ViewPublicKey::from_canonical_bytes(*take::<EDWARDS_PUBLIC_BYTES>(cursor)?);
+        let ml_kem_ek = Box::new(*take::<ML_KEM_768_EK_LEN>(cursor)?);
+        let x25519_pk = *take::<X25519_PUBLIC_BYTES>(cursor)?;
+        let identity_pk = match hybrid_from_wire(cursor, PersonaKey::Identity)? {
+            Ok(key) => key,
+            Err(error) => return Some(Err(error)),
+        };
+        let bond_spend_pk = match hybrid_from_wire(cursor, PersonaKey::BondSpend)? {
+            Ok(key) => key,
+            Err(error) => return Some(Err(error)),
+        };
+        let release_r = *take::<TX_KEY_LEN>(cursor)?;
+        let serving = match PersonaServingPublic::read_from(cursor)? {
+            Ok(serving) => serving,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(Ok(Self {
+            spend_pk,
+            view_pk,
+            ml_kem_ek,
+            x25519_pk,
+            identity_pk,
+            bond_spend_pk,
+            release_r,
+            serving,
+        }))
+    }
+
+    /// The first rebuilt key whose canonical bytes differ from this stored
+    /// half. The carried serving keys are named and not compared: this half
+    /// has no seed to rebuild them. Every field is named, so a new one is a
+    /// compile error until someone decides whether the seeds rebuild it.
+    fn first_differing(
+        &self,
+        rebuilt: &PersonaCustodyKeys,
+    ) -> Result<Option<PersonaKey>, CryptoError> {
+        let Self {
+            spend_pk,
+            view_pk,
+            ml_kem_ek,
+            x25519_pk,
+            identity_pk,
+            bond_spend_pk,
+            release_r,
+            serving: _,
+        } = self;
+        if spend_pk.as_canonical_bytes() != rebuilt.spend_pk.as_canonical_bytes() {
+            return Ok(Some(PersonaKey::Spend));
+        }
+        if view_pk.as_canonical_bytes() != rebuilt.view_pk.as_canonical_bytes() {
+            return Ok(Some(PersonaKey::View));
+        }
+        if ml_kem_ek.as_slice() != rebuilt.ml_kem_ek.as_slice() {
+            return Ok(Some(PersonaKey::Kem));
+        }
+        if x25519_pk != &rebuilt.x25519_pk {
+            return Ok(Some(PersonaKey::X25519));
+        }
+        // The same canonical bytes the wire layout writes.
+        if identity_pk.to_canonical_bytes()? != rebuilt.hybrid_sign_pk.to_canonical_bytes()? {
+            return Ok(Some(PersonaKey::Identity));
+        }
+        if bond_spend_pk.to_canonical_bytes()? != rebuilt.bond_spend_pk.to_canonical_bytes()? {
+            return Ok(Some(PersonaKey::BondSpend));
+        }
+        if release_r != &rebuilt.release_tx_key().public_bytes() {
+            return Ok(Some(PersonaKey::Release));
+        }
+        Ok(None)
     }
 }
 
-/// The first key whose rebuilt bytes differ from the stored ones. Both
-/// lists come from the same type's `canonical_rows`, so they hold the same
-/// keys in the same order.
-fn first_mismatch(
-    rebuilt: &[(PersonaKey, Vec<u8>)],
-    stored: &[(PersonaKey, Vec<u8>)],
-) -> Option<PersonaKey> {
-    if rebuilt.len() != stored.len() {
-        return rebuilt.first().map(|(key, _)| *key);
-    }
-    rebuilt
-        .iter()
-        .zip(stored)
-        .find(|((rk, rb), (sk, sb))| rk != sk || rb != sb)
-        .map(|((key, _), _)| *key)
+/// The hybrid key's canonical bytes, or the block error that names it.
+fn canonical_hybrid(
+    key: &HybridPublicKey,
+    which: PersonaKey,
+) -> Result<Vec<u8>, seal::PersonaBlockError> {
+    key.to_canonical_bytes()
+        .map_err(|_| seal::PersonaBlockError::Public(which))
+}
+
+/// Read one hybrid public key. `None` when the bytes run out.
+fn hybrid_from_wire(
+    cursor: &mut &[u8],
+    which: PersonaKey,
+) -> Option<Result<HybridPublicKey, seal::PersonaBlockError>> {
+    let bytes = take::<{ HybridPublicKey::CANONICAL_LEN }>(cursor)?;
+    Some(
+        HybridPublicKey::from_canonical_bytes(bytes)
+            .map_err(|_| seal::PersonaBlockError::Public(which)),
+    )
 }
 
 // --- the blocks ---------------------------------------------------------------
@@ -398,10 +553,7 @@ impl PersonaServingKeys {
     /// refuses the persona and names the key.
     pub fn from_seeds(block: &PersonaServingBlock) -> Result<Self, PersonaHalfError> {
         let keys = build_serving(&block.seeds)?;
-        match first_mismatch(
-            &keys.public().canonical_rows(),
-            &block.public.canonical_rows(),
-        ) {
+        match block.public.first_differing(&keys) {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
             None => Ok(keys),
         }
@@ -444,8 +596,8 @@ pub struct PersonaCustodyKeys {
     pub ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
     /// ML-KEM-768 decapsulation key.
     pub ml_kem_dk: MlKem768DecapKey,
-    /// The view key's X25519 image.
-    pub x25519_pk: [u8; 32],
+    /// The view key's X25519 image, [`X25519_PUBLIC_BYTES`] wide.
+    pub x25519_pk: [u8; X25519_PUBLIC_BYTES],
     /// The identity key's public half; the bond record is named by it.
     pub hybrid_sign_pk: HybridPublicKey,
     /// The identity key's secret half.
@@ -462,7 +614,8 @@ pub struct PersonaCustodyKeys {
     /// Private, as the receipt key is ([`Self::onion_pk`]).
     onion_pk: [u8; ONION_PUBLIC_KEY_BYTES],
     release_tx: HeapSecret<SEED_LABEL_BYTES>,
-    release_r: [u8; 32],
+    /// The release transaction's `R`, [`TX_KEY_LEN`] wide.
+    release_r: [u8; TX_KEY_LEN],
 }
 
 impl PersonaCustodyKeys {
@@ -472,10 +625,7 @@ impl PersonaCustodyKeys {
     /// are taken from the block as stored.
     pub fn from_seeds(block: &PersonaCustodyBlock) -> Result<Self, PersonaHalfError> {
         let keys = build_custody(&block.seeds, &block.public.serving)?;
-        match first_mismatch(
-            &keys.public()?.canonical_rows()?,
-            &block.public.canonical_rows()?,
-        ) {
+        match block.public.first_differing(&keys)? {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
             None => Ok(keys),
         }
@@ -622,47 +772,69 @@ fn build_custody(
     })
 }
 
-/// Both halves' keys for slot `p_slot`, built once: the path
-/// [`super::derive_archival_p_keys`] and [`derive_persona_handoff`] share.
+/// Both halves of one slot, seeds and keys, from one expansion. The wallet
+/// keeps the keys ([`derive_persona_halves`]). The handoff keeps the seeds
+/// and the public halves ([`derive_persona_handoff`]) and drops the secrets.
+struct PersonaDerivation {
+    custody_seeds: PersonaCustodySeeds,
+    custody: PersonaCustodyKeys,
+    serving_seeds: PersonaServingSeeds,
+    serving: PersonaServingKeys,
+}
+
+/// Expand both seed sets and build both key sets. Serving is built first:
+/// the custody half carries its public keys and has no seed for them.
+fn derive_persona(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    p_slot: u32,
+) -> Result<PersonaDerivation, CryptoError> {
+    let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
+    let serving = build_serving(&serving_seeds)?;
+    let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
+    let custody = build_custody(&custody_seeds, &serving.public())?;
+    Ok(PersonaDerivation {
+        custody_seeds,
+        custody,
+        serving_seeds,
+        serving,
+    })
+}
+
+/// Both halves' keys for slot `p_slot`: [`super::derive_archival_p_keys`].
 pub(super) fn derive_persona_halves(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
     p_slot: u32,
 ) -> Result<(PersonaCustodyKeys, PersonaServingKeys), CryptoError> {
-    let serving = build_serving(&PersonaServingSeeds::derive(master_seed, net, p_slot))?;
-    let custody = build_custody(
-        &PersonaCustodySeeds::derive(master_seed, net, p_slot),
-        &serving.public(),
-    )?;
-    Ok((custody, serving))
+    let derived = derive_persona(master_seed, net, p_slot)?;
+    Ok((derived.custody, derived.serving))
 }
 
 /// Both seed sets of slot `p_slot`, each with the public half of the keys
 /// it rebuilds: what the wallet hands the custody half, which passes the
-/// serving block on (STS-Q18). The keys are built once, here, to record
-/// their public halves, and dropped; the halves rebuild them from the
-/// seeds and compare. No new domain string: the slot's labels.
+/// serving block on (STS-Q18). Built by [`derive_persona`], the same
+/// expansion the wallet's bundle uses. The secrets are dropped after their
+/// public halves are recorded; each half rebuilds them from the seeds and
+/// compares. No new domain string: the slot's labels.
 pub fn derive_persona_handoff(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
     p_slot: u32,
 ) -> Result<(PersonaCustodyBlock, PersonaServingBlock), CryptoError> {
-    let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
-    let serving_public = build_serving(&serving_seeds)?.public();
-    let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
-    let custody_public = build_custody(&custody_seeds, &serving_public)?.public()?;
+    let derived = derive_persona(master_seed, net, p_slot)?;
     Ok((
         PersonaCustodyBlock {
             net,
             p_slot,
-            seeds: custody_seeds,
-            public: custody_public,
+            seeds: derived.custody_seeds,
+            public: derived.custody.public()?,
         },
         PersonaServingBlock {
             net,
             p_slot,
-            seeds: serving_seeds,
-            public: serving_public,
+            seeds: derived.serving_seeds,
+            public: derived.serving.public(),
         },
     ))
 }

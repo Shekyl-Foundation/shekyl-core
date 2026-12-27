@@ -301,8 +301,8 @@ fn the_halves_are_the_wallets_bundle() {
 #[test]
 fn a_changed_public_key_is_refused_by_name() {
     let seed = [0x6b; MASTER_SEED_BYTES];
-    let (_, other_serving) = derive_persona_handoff(&seed, Network::Mainnet, 1).expect("slot 1");
-    let (other_custody, _) = derive_persona_handoff(&seed, Network::Mainnet, 1).expect("slot 1");
+    let (other_custody, other_serving) =
+        derive_persona_handoff(&seed, Network::Mainnet, 1).expect("slot 1");
 
     type ServingChange = fn(&mut PersonaServingPublic, &PersonaServingPublic);
     let serving_cases: [(PersonaKey, ServingChange); 2] = [
