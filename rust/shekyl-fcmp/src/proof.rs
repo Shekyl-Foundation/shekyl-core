@@ -621,6 +621,50 @@ impl SpendWitness {
     }
 }
 
+/// One input opened for either prover step: the output, and the two spend
+/// scalars both proofs open it with. The SAL step reads two further scalars
+/// itself; the membership-only step does not.
+struct OpenedSpend {
+    output: Output,
+    spend_key_x: Scalar,
+    spend_key_y: Scalar,
+}
+
+/// Decode the points and spend scalars both prover steps share. Each step
+/// then makes only its own rerandomization and auth proof, so a new field
+/// on [`ProveInput`] is opened in one place.
+fn open_spend_input(idx: usize, input: &ProveInput) -> Result<OpenedSpend, ProveError> {
+    let output_key = decompress_ed25519(&input.output_key).ok_or(ProveError::InvalidPoint {
+        input_index: idx,
+        field: "output_key",
+    })?;
+    let key_image = decompress_ed25519(&input.key_image_gen).ok_or(ProveError::InvalidPoint {
+        input_index: idx,
+        field: "key_image_gen",
+    })?;
+    let commitment = decompress_ed25519(&input.commitment).ok_or(ProveError::InvalidPoint {
+        input_index: idx,
+        field: "commitment",
+    })?;
+    let output = Output::new(output_key, key_image, commitment)
+        .map_err(|e| ProveError::UpstreamError(format!("Output::new at input {idx}: {e:?}")))?;
+    let spend_key_x =
+        deserialize_ed25519_scalar(&input.spend_key_x).ok_or(ProveError::InvalidScalar {
+            input_index: idx,
+            field: "spend_key_x",
+        })?;
+    let spend_key_y =
+        deserialize_ed25519_scalar(&input.spend_key_y).ok_or(ProveError::InvalidScalar {
+            input_index: idx,
+            field: "spend_key_y",
+        })?;
+    Ok(OpenedSpend {
+        output,
+        spend_key_x,
+        spend_key_y,
+    })
+}
+
 /// The spend's input count against the proof's bounds: at least one input,
 /// a depth the prover takes, and no more inputs than its generators cover.
 fn check_spend_shape(inputs: usize, tree_depth: u8) -> Result<(), ProveError> {
@@ -672,7 +716,6 @@ pub fn prove_sal_with_rng<R: RngCore + CryptoRng>(
 /// SAL proof, from `rng`, in input order: the first of the draws [`prove`]
 /// makes, so a seeded spend proved in two steps is byte for byte the spend
 /// proved in one.
-#[allow(non_snake_case)]
 fn prove_sal_inner<R: RngCore + CryptoRng>(
     rng: &mut R,
     inputs: &[ProveInput],
@@ -682,55 +725,36 @@ fn prove_sal_inner<R: RngCore + CryptoRng>(
     check_spend_shape(inputs.len(), tree_depth)?;
     let mut legs = Vec::with_capacity(inputs.len());
     for (idx, input) in inputs.iter().enumerate() {
-        let O = decompress_ed25519(&input.output_key).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "output_key",
-        })?;
-        let I = decompress_ed25519(&input.key_image_gen).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "key_image_gen",
-        })?;
-        let C = decompress_ed25519(&input.commitment).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "commitment",
-        })?;
-
-        let output = Output::new(O, I, C)
-            .map_err(|e| ProveError::UpstreamError(format!("Output::new at input {idx}: {e:?}")))?;
-
-        let x =
-            deserialize_ed25519_scalar(&input.spend_key_x).ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "spend_key_x",
-            })?;
-        let y =
-            deserialize_ed25519_scalar(&input.spend_key_y).ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "spend_key_y",
-            })?;
-        let z = deserialize_ed25519_scalar(&input.commitment_mask).ok_or(
+        let opened = open_spend_input(idx, input)?;
+        let commitment_mask = deserialize_ed25519_scalar(&input.commitment_mask).ok_or(
             ProveError::InvalidScalar {
                 input_index: idx,
                 field: "commitment_mask",
             },
         )?;
-        let a = deserialize_ed25519_scalar(&input.pseudo_out_blind).ok_or(
+        let pseudo_out_blind = deserialize_ed25519_scalar(&input.pseudo_out_blind).ok_or(
             ProveError::InvalidScalar {
                 input_index: idx,
                 field: "pseudo_out_blind",
             },
         )?;
 
-        let rerand = RerandomizedOutput::for_pseudo_out(&mut *rng, output, z, a);
+        let rerand = RerandomizedOutput::for_pseudo_out(
+            &mut *rng,
+            opened.output,
+            commitment_mask,
+            pseudo_out_blind,
+        );
         let crate_input = rerand.input();
 
-        let opening = OpenedInputTuple::open(&rerand, &x, &y).ok_or(ProveError::UpstreamError(
-            format!("OpenedInputTuple::open failed at input {idx}"),
-        ))?;
+        let opening = OpenedInputTuple::open(&rerand, &opened.spend_key_x, &opened.spend_key_y)
+            .ok_or(ProveError::UpstreamError(format!(
+                "OpenedInputTuple::open failed at input {idx}"
+            )))?;
         let (_, sal) = SpendAuthAndLinkability::prove(&mut *rng, signable_tx_hash, &opening);
         legs.push(WitnessLeg {
             auth: (crate_input, sal),
-            output,
+            output: opened.output,
             rerand,
             pqc_leaf_commitment: input.pqc_leaf_commitment,
             pqc_leaf_blind: zeroize::Zeroizing::new(input.pqc_leaf_blind),
@@ -1027,7 +1051,6 @@ pub fn prove_membership_auth_with_rng<R: RngCore + CryptoRng>(
 /// rerandomization, then the spend-auth leg, from `rng`, in input order:
 /// the first of the draws [`prove_membership_only`] makes, so a seeded
 /// proof made in two steps is byte for byte the proof made in one.
-#[allow(non_snake_case)]
 fn prove_membership_auth_inner<R: RngCore + CryptoRng>(
     rng: &mut R,
     inputs: &[ProveInput],
@@ -1038,48 +1061,28 @@ fn prove_membership_auth_inner<R: RngCore + CryptoRng>(
     check_spend_shape(inputs.len(), tree_depth)?;
     let mut legs = Vec::with_capacity(inputs.len());
     for (idx, input) in inputs.iter().enumerate() {
-        let O = decompress_ed25519(&input.output_key).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "output_key",
-        })?;
-        let I = decompress_ed25519(&input.key_image_gen).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "key_image_gen",
-        })?;
-        let C = decompress_ed25519(&input.commitment).ok_or(ProveError::InvalidPoint {
-            input_index: idx,
-            field: "commitment",
-        })?;
-
-        let output = Output::new(O, I, C)
-            .map_err(|e| ProveError::UpstreamError(format!("Output::new at input {idx}: {e:?}")))?;
-
-        let x =
-            deserialize_ed25519_scalar(&input.spend_key_x).ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "spend_key_x",
-            })?;
-        let y =
-            deserialize_ed25519_scalar(&input.spend_key_y).ok_or(ProveError::InvalidScalar {
-                input_index: idx,
-                field: "spend_key_y",
-            })?;
+        let opened = open_spend_input(idx, input)?;
 
         // Membership-only rerandomization: synthesized blinds bound to (x, leaf, context).
         // No commitment-blind arithmetic (z/a) — those are full-path pseudo-out concerns.
-        let rerand = membership_only_rerandomize(&mut *rng, output, &x, context).map_err(|e| {
-            ProveError::UpstreamError(format!("membership_only_rerandomize at input {idx}: {e:?}"))
-        })?;
+        let rerand =
+            membership_only_rerandomize(&mut *rng, opened.output, &opened.spend_key_x, context)
+                .map_err(|e| {
+                    ProveError::UpstreamError(format!(
+                        "membership_only_rerandomize at input {idx}: {e:?}"
+                    ))
+                })?;
         let crate_input = rerand.input();
 
-        let opening = OpenedInputTuple::open(&rerand, &x, &y).ok_or(ProveError::UpstreamError(
-            format!("OpenedInputTuple::open failed at input {idx}"),
-        ))?;
+        let opening = OpenedInputTuple::open(&rerand, &opened.spend_key_x, &opened.spend_key_y)
+            .ok_or(ProveError::UpstreamError(format!(
+                "OpenedInputTuple::open failed at input {idx}"
+            )))?;
         #[allow(clippy::cast_possible_truncation)]
         let msa = MembershipSpendAuth::prove(&mut *rng, signable_tx_hash, idx as u32, &opening);
         legs.push(WitnessLeg {
             auth: (crate_input, msa),
-            output,
+            output: opened.output,
             rerand,
             pqc_leaf_commitment: input.pqc_leaf_commitment,
             pqc_leaf_blind: zeroize::Zeroizing::new(input.pqc_leaf_blind),
