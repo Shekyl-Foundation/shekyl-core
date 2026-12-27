@@ -23,9 +23,10 @@ use shekyl_relay::owner::{Admit, QUESTIONS};
 use shekyl_relay::{transit_ms, ConnectorId, NodeSync, TxId};
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
+use support::pool::{AnswersOnDrop, Asked};
 use support::{
-    blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
-    FixedDraw, Rig, SETTLE, WAIT,
+    blob, id_of, new_transactions, refill_answer, txpool_complement, Build, Draws, FixedDraw, Rig,
+    SETTLE, WAIT,
 };
 
 #[test]
@@ -185,7 +186,7 @@ fn a_session_sends_while_the_pool_has_not_answered_its_peers_2010() {
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
     // The pool answers however the read ends, so the rig can end.
     let batch = {
-        let _answers = support::AnswersOnDrop(&rig.pool);
+        let _answers = AnswersOnDrop(&rig.pool);
         rig.read_batch_within(&mut asker, 10)
     };
     assert!(batch.fluff, "the fluff batch reached the asker first");
