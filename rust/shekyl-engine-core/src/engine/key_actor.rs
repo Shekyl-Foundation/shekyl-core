@@ -805,4 +805,6 @@ impl KeyEngine for KeyEngineHandle {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+mod scan_tests;
+#[cfg(test)]
 mod tests;
