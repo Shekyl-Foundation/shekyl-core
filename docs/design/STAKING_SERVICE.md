@@ -1374,10 +1374,18 @@ its own status.
   rebuilt only through `TxKey::from_release_seed`, so the key still has
   no constructor from bytes). Public halves stored: the spend, view and
   KEM public keys, the X25519 key, the identity key, `bond_spend_pk`
-  and the release's `R`. Beside them, two public values the custody
-  half cannot rebuild and the bond post needs (STS-F9):
-  `receipt_sign_pk` and the onion public key. These two are read by the
-  decoders that already exist; no new parser is added.
+  and the release's `R`. Beside them, three public values the custody
+  half cannot rebuild: `receipt_sign_pk` and the onion public key, which
+  the bond post needs (STS-F9), and the exit destination, the exit keys'
+  public half (their spend, X25519 and ML-KEM-768 encapsulation keys),
+  which the release pays. The first two are read by the decoders that
+  already exist. The destination is three fixed-width fields, and every
+  value of those widths is read; a key that does not parse is refused
+  where an output is built to it. The destination is set by the wallet's
+  derivation, from exit keys the wallet already derived for the slot, or
+  by the authenticated block, and by nothing else. The hash of the
+  release's two outputs is not stored: the custody keys compute it from
+  their release key and their destination (Rick, 2026-12-27).
 
   Not in either block: the exit keys (`ARCHIVAL_P_EXIT_SPEND_INFO`,
   `ARCHIVAL_P_EXIT_VIEW_INFO`, `ARCHIVAL_P_EXIT_KEM_INFO`), the control

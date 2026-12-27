@@ -3145,15 +3145,19 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     use shekyl_archival_bond_builder::{build_join_market_vin, verify_credit_funding};
     use shekyl_archival_retention::{bond_floor, HoldingsDescriptor, HoldingsKind, ShardSet};
     use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
-    use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+    use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
     use shekyl_crypto_pq::kem::HybridCiphertext;
     use shekyl_crypto_pq::output::construct_output;
     use shekyl_tx_builder::types::OutputInfo;
     use shekyl_tx_builder::{sign_transaction_with_terms, SpendInput, TreeContext};
 
     // ── Bond persona `P` + holdings → bond floor ─────────────────────
-    let p_keys = derive_archival_p_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
-        .expect("derive archival P keys");
+    let p_keys = derive_archival_p_keys(
+        &[0x33u8; MASTER_SEED_BYTES],
+        &derive_exit_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
+            .expect("exit keys derive"),
+    )
+    .expect("derive archival P keys");
     let holdings = HoldingsDescriptor {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![7, 42]).unwrap(),

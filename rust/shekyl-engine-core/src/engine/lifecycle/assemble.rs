@@ -14,7 +14,7 @@ use tracing::warn;
 use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
-use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::{
     LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
@@ -560,12 +560,20 @@ impl Engine<SoloSigner> {
         }
 
         let mut bundles = std::collections::BTreeMap::new();
+        let rederivation = |e: shekyl_crypto_pq::CryptoError| {
+            OpenError::Key(KeyError::Primitive {
+                detail: rederivation_failure_detail(&e),
+            })
+        };
         for &slot in &slots {
-            let keys = derive_archival_p_keys(master_seed, network, slot).map_err(|e| {
-                OpenError::Key(KeyError::Primitive {
-                    detail: rederivation_failure_detail(&e),
-                })
-            })?;
+            // The custody half carries the slot's exit destination, so a
+            // bundle is built from the slot's exit keys. They are derived
+            // here and dropped with this scope, until the bundle takes them
+            // from the KeyActor's exit-key set (REO-D4).
+            let keys = {
+                let exit = derive_exit_keys(master_seed, network, slot).map_err(rederivation)?;
+                derive_archival_p_keys(master_seed, &exit).map_err(rederivation)?
+            };
             bundles.insert(PSlot::from_raw(slot), keys);
         }
 

@@ -82,8 +82,12 @@ fn snapshot_at_anchor(block: &ScannableBlock, height: u64) -> LedgerSnapshot {
 fn test_persona(slot: u32) -> shekyl_crypto_pq::archival_p::ArchivalPKeys {
     shekyl_crypto_pq::archival_p::derive_archival_p_keys(
         &PROPERTY_TEST_MASTER_SEED,
-        Network::Regtest,
-        slot,
+        &shekyl_crypto_pq::archival_p::derive_exit_keys(
+            &PROPERTY_TEST_MASTER_SEED,
+            Network::Regtest,
+            slot,
+        )
+        .expect("exit keys derive"),
     )
     .expect("derive test persona")
 }

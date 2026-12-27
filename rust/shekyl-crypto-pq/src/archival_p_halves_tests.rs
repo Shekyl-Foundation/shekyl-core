@@ -23,10 +23,11 @@
 
 use super::*;
 use crate::archival_p::{
-    derive_archival_p_keys, ARCHIVAL_P_CLAIM_ML_DSA_INFO, ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
-    ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
-    ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
-    ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_LABELS,
+    derive_archival_p_keys, derive_exit_keys, ARCHIVAL_P_CLAIM_ML_DSA_INFO,
+    ARCHIVAL_P_CLAIM_SLH_DSA_INFO, ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO,
+    ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO, ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO,
+    ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO, ARCHIVAL_P_EXIT_VIEW_INFO,
+    ARCHIVAL_P_LABELS,
 };
 
 const P_DERIVE_V2: &str =
@@ -151,8 +152,11 @@ fn expected(v: &serde_json::Value, field: &str) -> Vec<u8> {
 fn halves_from_blocks(
     v: &serde_json::Value,
 ) -> (PersonaCustodyKeys, PersonaServingKeys, PersonaCustodyBlock) {
-    let (custody_block, serving_block) =
-        derive_persona_handoff(&master(v), net(v), slot(v)).expect("handoff");
+    let (custody_block, serving_block) = derive_persona_handoff(
+        &master(v),
+        &derive_exit_keys(&master(v), net(v), slot(v)).expect("exit keys derive"),
+    )
+    .expect("handoff");
     let serving = PersonaServingKeys::from_seeds(&serving_block).expect("serving half");
     let custody = PersonaCustodyKeys::from_seeds(&custody_block).expect("custody half");
     (custody, serving, custody_block)
@@ -248,9 +252,16 @@ fn from_seeds_rebuilds_exactly_the_pinned_public_keys() {
 fn the_halves_are_the_wallets_bundle() {
     let seed = [0x5a; MASTER_SEED_BYTES];
     for (net, p_slot) in [(Network::Mainnet, 0), (Network::Testnet, 9)] {
-        let bundle = derive_archival_p_keys(&seed, net, p_slot).expect("bundle");
-        let (custody_block, serving_block) =
-            derive_persona_handoff(&seed, net, p_slot).expect("handoff");
+        let bundle = derive_archival_p_keys(
+            &seed,
+            &derive_exit_keys(&seed, net, p_slot).expect("exit keys derive"),
+        )
+        .expect("bundle");
+        let (custody_block, serving_block) = derive_persona_handoff(
+            &seed,
+            &derive_exit_keys(&seed, net, p_slot).expect("exit keys derive"),
+        )
+        .expect("handoff");
         let custody = PersonaCustodyKeys::from_seeds(&custody_block).expect("custody");
         let serving = PersonaServingKeys::from_seeds(&serving_block).expect("serving");
         assert_eq!(
@@ -301,8 +312,11 @@ fn the_halves_are_the_wallets_bundle() {
 #[test]
 fn a_changed_public_key_is_refused_by_name() {
     let seed = [0x6b; MASTER_SEED_BYTES];
-    let (other_custody, other_serving) =
-        derive_persona_handoff(&seed, Network::Mainnet, 1).expect("slot 1");
+    let (other_custody, other_serving) = derive_persona_handoff(
+        &seed,
+        &derive_exit_keys(&seed, Network::Mainnet, 1).expect("exit keys derive"),
+    )
+    .expect("slot 1");
 
     type ServingChange = fn(&mut PersonaServingPublic, &PersonaServingPublic);
     let serving_cases: [(PersonaKey, ServingChange); 2] = [
@@ -312,7 +326,11 @@ fn a_changed_public_key_is_refused_by_name() {
         }),
     ];
     for (key, change) in serving_cases {
-        let (_, mut block) = derive_persona_handoff(&seed, Network::Mainnet, 0).expect("slot 0");
+        let (_, mut block) = derive_persona_handoff(
+            &seed,
+            &derive_exit_keys(&seed, Network::Mainnet, 0).expect("exit keys derive"),
+        )
+        .expect("slot 0");
         change(&mut block.public, &other_serving.public);
         match PersonaServingKeys::from_seeds(&block) {
             Err(PersonaHalfError::Mismatch(named)) => assert_eq!(named, key),
@@ -335,7 +353,11 @@ fn a_changed_public_key_is_refused_by_name() {
         (PersonaKey::Release, |p, o| p.release_r = o.release_r),
     ];
     for (key, change) in custody_cases {
-        let (mut block, _) = derive_persona_handoff(&seed, Network::Mainnet, 0).expect("slot 0");
+        let (mut block, _) = derive_persona_handoff(
+            &seed,
+            &derive_exit_keys(&seed, Network::Mainnet, 0).expect("exit keys derive"),
+        )
+        .expect("slot 0");
         change(&mut block.public, &other_custody.public);
         match PersonaCustodyKeys::from_seeds(&block) {
             Err(PersonaHalfError::Mismatch(named)) => assert_eq!(named, key),
@@ -346,8 +368,12 @@ fn a_changed_public_key_is_refused_by_name() {
 
 #[test]
 fn a_seed_set_prints_no_bytes() {
-    let (custody, serving) =
-        derive_persona_handoff(&[0x11; MASTER_SEED_BYTES], Network::Mainnet, 0).expect("handoff");
+    let (custody, serving) = derive_persona_handoff(
+        &[0x11; MASTER_SEED_BYTES],
+        &derive_exit_keys(&[0x11; MASTER_SEED_BYTES], Network::Mainnet, 0)
+            .expect("exit keys derive"),
+    )
+    .expect("handoff");
     assert_eq!(
         format!("{:?}", serving.seeds),
         "PersonaServingSeeds([REDACTED])"
