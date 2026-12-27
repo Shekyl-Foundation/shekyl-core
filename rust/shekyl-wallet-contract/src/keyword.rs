@@ -176,16 +176,42 @@ macro_rules! keyword_set {
 #[doc(hidden)]
 pub use serde as __serde;
 
+/// The longest word of any wallet keyword set (`multisig-hashes-undecryptable`).
+/// Derived: `shekyl-wallet-rpc`'s names test holds it equal to the longest
+/// `keyword` row the wire's names table publishes, so it moves with the sets.
+pub const LONGEST_KEYWORD: usize = 29;
+
+/// The longest word a reader keeps whole in an [`Open`] field: twice
+/// [`LONGEST_KEYWORD`]. The factor is chosen: room for a word a later build
+/// adds. A longer word is refused as a malformed reply.
+pub const KEPT_WORD_MAX: usize = 2 * LONGEST_KEYWORD;
+
 /// A reply field a reader takes as an open string (WR-Q1): the writer
 /// writes a word of `K`, and a reader keeps any other word whole, to show
 /// it as it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Open<K, S = String> {
+///
+/// Only a writer's own set reaches the wire: a writer builds an `Open` from
+/// a member of `K`, and [`Kept`], the other arm, has no constructor but
+/// `Deserialize`. A reader that read a kept word can write it back out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open<K> {
     /// A word of the set.
     Known(K),
-    /// A word this build does not know.
-    Other(S),
+    /// A word this build does not know, as a reader read it.
+    Other(Kept),
+}
+
+/// A word a reader read and does not know, at most [`KEPT_WORD_MAX`] bytes.
+/// Built only by `Deserialize`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Kept(String);
+
+impl Kept {
+    /// The word as it was read.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl<K: Keyword> Open<K> {
@@ -194,7 +220,7 @@ impl<K: Keyword> Open<K> {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Known(member) => member.word(),
-            Self::Other(word) => word,
+            Self::Other(word) => word.as_str(),
         }
     }
 }
@@ -205,15 +231,41 @@ impl<K: Keyword> From<K> for Open<K> {
     }
 }
 
-impl<K: Keyword> From<&str> for Open<K> {
-    /// Read a word as serde does: a word of the set is known, any other is
-    /// kept whole.
-    fn from(word: &str) -> Self {
-        K::from_word(word).map_or_else(|| Self::Other(word.to_owned()), Self::Known)
+impl<K: Keyword> Serialize for Open<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
     }
 }
 
-impl<K: WireNames, S> WireNames for Open<K, S> {
+impl<'de, K: Keyword> Deserialize<'de> for Open<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(OpenVisitor::<K>(PhantomData))
+    }
+}
+
+/// Reads an [`Open`] word: a member of the set, or another word kept whole
+/// up to [`KEPT_WORD_MAX`] bytes.
+struct OpenVisitor<K>(PhantomData<K>);
+
+impl<K: Keyword> Visitor<'_> for OpenVisitor<K> {
+    type Value = Open<K>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a word of at most {KEPT_WORD_MAX} bytes")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, word: &str) -> Result<Open<K>, E> {
+        if let Some(member) = K::from_word(word) {
+            return Ok(Open::Known(member));
+        }
+        if word.len() > KEPT_WORD_MAX {
+            return Err(E::invalid_length(word.len(), &self));
+        }
+        Ok(Open::Other(Kept(word.to_owned())))
+    }
+}
+
+impl<K: WireNames> WireNames for Open<K> {
     fn collect(names: &mut Names) {
         K::collect(names);
     }
@@ -221,7 +273,7 @@ impl<K: WireNames, S> WireNames for Open<K, S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keyword, Open};
+    use super::{Keyword, Open, KEPT_WORD_MAX, LONGEST_KEYWORD};
     use crate::names::Names;
 
     crate::keyword_set! {
@@ -262,10 +314,29 @@ mod tests {
     #[test]
     fn an_open_set_keeps_a_word_it_does_not_know() {
         let read: Open<Weather> = serde_json::from_value("hail".into()).unwrap();
-        assert_eq!(read, Open::Other("hail".to_owned()));
         assert_eq!(read.as_str(), "hail");
+        assert!(matches!(&read, Open::Other(kept) if kept.as_str() == "hail"));
+        assert_eq!(serde_json::to_value(&read).unwrap(), "hail");
         let known: Open<Weather> = serde_json::from_value("clear".into()).unwrap();
         assert_eq!(known, Open::Known(Weather::Clear));
         assert_eq!(serde_json::to_value(known).unwrap(), "clear");
+    }
+
+    /// A kept word is at most `KEPT_WORD_MAX` bytes; a longer one is a
+    /// malformed reply. Red edit: drop the length check in `visit_str`.
+    #[test]
+    fn an_open_set_refuses_a_word_past_its_maximum() {
+        let longest = "h".repeat(KEPT_WORD_MAX);
+        let read: Open<Weather> = serde_json::from_value(longest.clone().into()).unwrap();
+        assert_eq!(read.as_str(), longest);
+        let past = "h".repeat(KEPT_WORD_MAX + 1);
+        let refused = serde_json::from_value::<Open<Weather>>(past.into()).unwrap_err();
+        assert!(refused.to_string().contains("invalid length"), "{refused}");
+    }
+
+    /// The maximum is twice the longest word, the factor chosen.
+    #[test]
+    fn the_kept_maximum_is_twice_the_longest_keyword() {
+        assert_eq!(KEPT_WORD_MAX, 2 * LONGEST_KEYWORD);
     }
 }

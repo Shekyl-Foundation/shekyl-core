@@ -227,6 +227,24 @@ mod tests {
         );
     }
 
+    /// `LONGEST_KEYWORD`, from which a reader's kept-word maximum is
+    /// derived, is the longest keyword the table publishes. Red edit: give
+    /// a set a longer word.
+    #[test]
+    fn the_longest_keyword_is_the_stated_one() {
+        let (rendered, _) = render_names();
+        let longest = rendered
+            .lines()
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.split('\t').collect();
+                (cells.get(1) == Some(&"keyword"))
+                    .then(|| cells.get(3).map_or(0, |word| word.len()))
+            })
+            .max()
+            .expect("the table publishes keywords");
+        assert_eq!(longest, shekyl_wallet_contract::keyword::LONGEST_KEYWORD);
+    }
+
     #[test]
     #[ignore = "writes docs/generated/; run on purpose after a change to a wire type"]
     fn write_the_names() {
