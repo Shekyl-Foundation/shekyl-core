@@ -21,8 +21,10 @@
 #           "baseline": 12064698,
 #           "pr": 12064698,
 #           "delta_pct": 0.0,
-#           "verdict": "ok" | "warn" | "fail",
+#           "verdict": "ok" | "warn" | "fail" | "declared",
 #           "moved_from": "<baseline id>"   (only on a crate move)
+#           "declared": {...}               (only on a declared move)
+#           "refused": "<why>"              (a declared move that failed)
 #         },
 #         ...
 #       ],
@@ -35,7 +37,11 @@
 #         "has_warn": false,
 #         "unrouted": [],
 #         "baseline_zero": [],
-#         "moved": [{"from": "<baseline id>", "to": "<PR id>"}]
+#         "moved": [{"from": "<baseline id>", "to": "<PR id>"}],
+#         "declared": 1,
+#         "retired": [{"full_id": "...", "reason": "...", "commits": [...]}],
+#         "declared_unmeasured": [{"full_id": "...", ...}],
+#         "declaration_errors": [{"full_id" | "commit": "...", "why": "..."}]
 #       }
 #     }
 #
@@ -53,6 +59,28 @@
 #   - Both fields are kept in sync. Future schema evolution may
 #     deprecate `total` in favor of `gated_total` once consumers
 #     migrate; the deprecation is a v2 concern, not a v1 amendment.
+#
+# Declared changes (`--declarations`, written by `declared_changes.py`;
+# judged by `declaration.py`; `docs/benchmarks/README.md` "Declared changes"):
+#   - Each declaration has one outcome. A move whose row is in both captures
+#     is checked: the row reads `declared` only when its count moved by at
+#     least its class's warn tolerance, in either direction; its `from` is
+#     within that tolerance of the baseline count (the gap is a fraction of
+#     the baseline); it moved in the declared direction; and it landed within
+#     that tolerance of `to`. Otherwise the row fails, and `refused` says why.
+#     A zero baseline is one fault, for `(0, 0)` and `(0, n)` alike, and the
+#     measurement keeps the bucket it has without a declaration.
+#   - A declared row with a frozen baseline in `PERFORMANCE_BASELINE.md`
+#     carries its cumulative change against that figure (`since_frozen`),
+#     shown beside the declared move and not gated.
+#   - A retirement passes only when this capture ran the row and the row is
+#     gone. It then leaves `missing_in_pr`. A declaration of a row this
+#     capture did not run, move or retirement, is `declared_unmeasured`:
+#     listed, not judged, and not a retirement.
+#   - A declaration naming no row, a move of a row that is gone or new, a
+#     retirement of a row still present, and a trailer the grammar refused
+#     are `declaration_errors`, and they fail. A gone move is that error
+#     alone: it is not also `missing_in_pr`.
 #
 # Exit code:
 #   0 — no fails. warn entries are reported but do not exit nonzero.
@@ -84,8 +112,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
+import re
 import sys
 from typing import Any, NamedTuple
+
+from declaration import Classified, FileError, Loaded, Move, classify_declarations, load_path
 
 
 SCHEMA_VERSION_IN = "shekyl_rust_v0"
@@ -146,6 +178,23 @@ ENGINE_TRAIT_FAIL = 0.25
 # triage of a tripped gate but are not themselves gated.
 GATE_METRIC = "instructions"
 
+# The band a declared `from` may sit off the baseline, and the band a
+# declared `to` may sit off the measured count. A declared row moved when
+# its count changed by at least this, in either direction: a slowdown-only
+# class reads a speed-up ok without a declaration, and a declared one is
+# checked like any other.
+DECLARED_TOLERANCE = {
+    "crypto_bench": CRYPTO_WARN,
+    "hot_path_bench": HOT_PATH_WARN,
+    "engine_trait_bench": ENGINE_TRAIT_WARN,
+}
+
+# The frozen baselines (one `## Bench:` section per bench, its
+# `instructions` row). A declared row's change since its frozen figure is
+# shown, so declarations cannot ratchet a row upward unseen; it is not a
+# second gate.
+FROZEN_BASELINE_DOC = "docs/PERFORMANCE_BASELINE.md"
+
 # `delta_pct` is a fraction of the earlier value: 0.051 is a 5.1% move.
 # The log and the pull-request comment share one rendering of it.
 PERCENT_PER_FRACTION = 100
@@ -154,9 +203,14 @@ DELTA_DISPLAY_DECIMALS = 2
 # Compared rows are listed in this order, then by absolute delta
 # descending inside a verdict. `missing` is not a verdict: a deleted
 # bench is absent from `entries` and is still a gating failure.
-VERDICT_ORDER = ("fail", "warn", "unrouted", "ok")
-GATING_LOG_KINDS = frozenset({"missing", "fail"})
-_LOG_KINDS = ("missing",) + VERDICT_ORDER + ("added", "baseline-zero")
+VERDICT_ORDER = ("fail", "warn", "declared", "unrouted", "ok")
+GATING_LOG_KINDS = frozenset({"missing", "fail", "declaration"})
+_LOG_KINDS = ("declaration", "missing") + VERDICT_ORDER + (
+    "retired",
+    "unmeasured",
+    "added",
+    "baseline-zero",
+)
 _KIND_WIDTH = max(len(kind) for kind in _LOG_KINDS)
 
 
@@ -271,8 +325,61 @@ def load_envelope(path: str) -> dict[str, Any]:
         )
     return env
 
+_BENCH_SECTION = re.compile(r"^## Bench: `(?P<name>[A-Za-z0-9_]+)`")
+_FROZEN_INSTRUCTIONS = re.compile(r"^\| `instructions` \| `(?P<count>\d+)` \|\s*$")
 
-def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
+
+def frozen_figures(text: str) -> dict[str, int]:
+    """Each bench function's frozen `instructions` figure.
+
+    `docs/PERFORMANCE_BASELINE.md` owns the figures: a `## Bench:` section
+    per bench, whose first `instructions` row is its frozen gate metric. A
+    section with no such row (a criterion-only bench) has no figure.
+    """
+    out: dict[str, int] = {}
+    section: str | None = None
+    for line in text.splitlines():
+        heading = _BENCH_SECTION.match(line)
+        if heading:
+            section = heading["name"]
+            continue
+        if line.startswith("## "):
+            section = None
+            continue
+        row = _FROZEN_INSTRUCTIONS.match(line)
+        if row and section is not None and section not in out:
+            out[section] = int(row["count"])
+    return out
+
+
+def _apply_check(entry: dict[str, Any], check: Any) -> None:
+    """Attach one checked move. The measurement loop does not decide it."""
+    declared = {
+        "from": check.declared_from,
+        "to": check.declared_to,
+        "reason": check.reason,
+        "commits": list(check.commits),
+    }
+    if check.frozen is not None:
+        declared["frozen"] = check.frozen
+        declared["since_frozen"] = check.since_frozen
+    entry["declared"] = declared
+    if check.refused is None:
+        entry["verdict"] = "declared"
+    else:
+        entry["verdict"] = "fail"
+        entry["refused"] = check.refused
+
+
+def compare(
+    baseline: dict[str, Any],
+    pr: dict[str, Any],
+    loaded: Loaded | None = None,
+    frozen: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """`loaded` is `declaration.load` of the trailer file. `frozen` is
+    `frozen_figures` of the frozen-baseline document. Both default empty."""
+    frozen = frozen or {}
     base_iai = {_iai_full_id(e): e for e in baseline.get("iai_callgrind", [])}
     pr_iai = {_iai_full_id(e): e for e in pr.get("iai_callgrind", [])}
 
@@ -313,6 +420,20 @@ def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
     moves = _moves(set(base_iai), set(pr_iai))
     moved: list[dict[str, str]] = [{"from": old, "to": new} for old, new in moves.items()]
     moved_to = {new: old for old, new in moves.items()}
+    # Declarations are classified once, before the measurement loop.
+    # A crate move's old id and new id are one row, combined in commit order.
+    effects: Classified = classify_declarations(
+        loaded or Loaded((), ()),
+        base_by_id=base_iai,
+        pr_by_id=pr_iai,
+        crate_moves=moves,
+        row_in_scope=in_scope,
+        class_of=classify,
+        tolerance_of=DECLARED_TOLERANCE.get,
+        frozen=frozen,
+        metric=GATE_METRIC,
+        format_pct=format_delta_pct,
+    )
 
     for full_id in sorted(set(base_iai) | set(pr_iai)):
         if full_id in moves:
@@ -324,6 +445,13 @@ def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
             added_in_pr.append(full_id)
             continue
         if p is None:
+            # A declaration already accounted for this absence: a retirement
+            # this capture ran, a row this capture did not run, or a move of
+            # a row that is gone. The last is a fault only, not also missing.
+            if full_id in effects.consumed_absent:
+                if full_id in effects.unmeasured_ids:
+                    out_of_scope.append(full_id)
+                continue
             if in_scope(b):
                 missing_in_pr.append(full_id)
             else:
@@ -370,6 +498,9 @@ def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
         }
         if full_id in moved_to:
             entry["moved_from"] = moved_to[full_id]
+        check = effects.checks.get(full_id)
+        if check is not None:
+            _apply_check(entry, check)
         iai_entries.append(entry)
 
     # Criterion passthrough — informational only, no threshold. The
@@ -433,8 +564,14 @@ def compare(baseline: dict[str, Any], pr: dict[str, Any]) -> dict[str, Any]:
         "captured_rows": captured,
         "baseline_zero": baseline_zero,
         "moved": moved,
+        "declared": sum(1 for e in iai_entries if e["verdict"] == "declared"),
+        "retired": [row.as_dict() for row in effects.retired],
+        "declared_unmeasured": [row.as_dict() for row in effects.unmeasured],
+        "declaration_errors": [fault.as_dict() for fault in effects.faults],
     }
-    counts["has_fail"] = counts["fail"] > 0 or bool(missing_in_pr)
+    counts["has_fail"] = (
+        counts["fail"] > 0 or bool(missing_in_pr) or bool(effects.faults)
+    )
     counts["has_warn"] = counts["warn"] > 0
 
     return {
@@ -487,6 +624,42 @@ class LogRow(NamedTuple):
     kind: str
     full_id: str
     delta_pct: float | None = None
+    note: str | None = None
+
+
+def _declared_note(declared: dict[str, Any]) -> str:
+    if "from" in declared:
+        note = f"declared {declared['from']:,} -> {declared['to']:,} ({declared['reason']})"
+    else:
+        note = f"retire ({declared['reason']})"
+    if "since_frozen" in declared:
+        note += (
+            f"; {format_delta_pct(declared['since_frozen'])} since its frozen "
+            f"{declared['frozen']:,}"
+        )
+    return note
+
+
+def _entry_note(entry: dict[str, Any]) -> str | None:
+    if "declared" not in entry:
+        return None
+    note = _declared_note(entry["declared"])
+    if "refused" in entry:
+        note += f"; refused: {entry['refused']}"
+    return note
+
+
+def _quoted_line(line: str) -> str:
+    """A refused trailer line as the log prints it: printable ASCII, and no
+    `::` that a workflow could read as a command."""
+    printable = "".join(c if " " <= c <= "~" else "?" for c in line)
+    return printable.replace("::", ": :")[:200]
+
+
+def _error_note(error: dict[str, Any]) -> str:
+    if "line" in error:
+        return f"{error['why']}: {_quoted_line(error['line'])}"
+    return error["why"]
 
 
 def log_rows(report: dict[str, Any]) -> list[LogRow]:
@@ -504,10 +677,22 @@ def log_rows(report: dict[str, Any]) -> list[LogRow]:
             -abs(entry["delta_pct"]),
         ),
     )
-    rows = [LogRow("missing", full_id) for full_id in summary["missing_in_pr"]]
+    rows = [
+        LogRow("declaration", e.get("full_id") or e["commit"][:12], None, _error_note(e))
+        for e in summary.get("declaration_errors", [])
+    ]
+    rows.extend(LogRow("missing", full_id) for full_id in summary["missing_in_pr"])
     rows.extend(
-        LogRow(entry["verdict"], entry["full_id"], entry["delta_pct"])
+        LogRow(entry["verdict"], entry["full_id"], entry["delta_pct"], _entry_note(entry))
         for entry in entries
+    )
+    rows.extend(
+        LogRow("retired", r["full_id"], None, r["reason"])
+        for r in summary.get("retired", [])
+    )
+    rows.extend(
+        LogRow("unmeasured", d["full_id"], None, _declared_note(d))
+        for d in summary.get("declared_unmeasured", [])
     )
     rows.extend(LogRow("added", full_id) for full_id in summary["added_in_pr"])
     rows.extend(
@@ -517,13 +702,16 @@ def log_rows(report: dict[str, Any]) -> list[LogRow]:
     return rows
 
 
-def format_log_row(kind: str, full_id: str, delta_pct: float | None) -> str:
+def format_log_row(
+    kind: str, full_id: str, delta_pct: float | None, note: str | None = None
+) -> str:
     cell = (
         format_delta_pct(delta_pct)
         if delta_pct is not None
         else " " * _DELTA_CELL_WIDTH
     )
-    return f"{kind:<{_KIND_WIDTH}} {cell:>{_DELTA_CELL_WIDTH}}  {full_id}"
+    line = f"{kind:<{_KIND_WIDTH}} {cell:>{_DELTA_CELL_WIDTH}}  {full_id}"
+    return f"{line}  [{note}]" if note else line
 
 
 def summary_line(report: dict[str, Any]) -> str:
@@ -543,6 +731,14 @@ def summary_line(report: dict[str, Any]) -> str:
         line += f", {len(summary['out_of_scope'])} out of this capture's scope"
     if summary["baseline_zero"]:
         line += f", {len(summary['baseline_zero'])} baseline-zero anomaly"
+    if summary.get("declared"):
+        line += f", {summary['declared']} declared"
+    if summary.get("retired"):
+        line += f", {len(summary['retired'])} retired"
+    if summary.get("declared_unmeasured"):
+        line += f", {len(summary['declared_unmeasured'])} declared but not run"
+    if summary.get("declaration_errors"):
+        line += f", {len(summary['declaration_errors'])} declaration error(s)"
     return line
 
 
@@ -560,7 +756,8 @@ def render_log(report: dict[str, Any]) -> str:
         ),
     ]
     lines.extend(
-        format_log_row(row.kind, row.full_id, row.delta_pct) for row in log_rows(report)
+        format_log_row(row.kind, row.full_id, row.delta_pct, row.note)
+        for row in log_rows(report)
     )
     return "\n".join(lines)
 
@@ -576,7 +773,9 @@ def alarm_annotation(report: dict[str, Any], label: str, against: str) -> str | 
     for row in log_rows(report):
         if row.kind not in GATING_LOG_KINDS:
             continue
-        if row.delta_pct is None:
+        if row.kind == "declaration":
+            clauses.append(f"{row.kind} {row.full_id} ({row.note})")
+        elif row.delta_pct is None:
             clauses.append(f"{row.kind} {row.full_id}")
         else:
             clauses.append(
@@ -612,6 +811,20 @@ def main() -> int:
         help='Write the JSON report here. "-" (default) writes to stdout.',
     )
     ap.add_argument(
+        "--declarations",
+        default=None,
+        help="declared_changes.py's file for the range between the two captures.",
+    )
+    ap.add_argument(
+        "--frozen",
+        default=None,
+        help=(
+            "The frozen-baseline document (default: "
+            f"{FROZEN_BASELINE_DOC} beside this script's repository). "
+            "Read only when a move is declared."
+        ),
+    )
+    ap.add_argument(
         "--alarm-label",
         default=None,
         help="With --alarm-against, name this comparison on the ::error:: line.",
@@ -632,14 +845,25 @@ def main() -> int:
     try:
         baseline = load_envelope(args.baseline)
         pr = load_envelope(args.pr)
+        loaded = load_path(args.declarations) if args.declarations else None
+        frozen: dict[str, int] = {}
+        if loaded is not None and any(isinstance(trailer, Move) for trailer in loaded.trailers):
+            doc = pathlib.Path(
+                args.frozen
+                or pathlib.Path(__file__).resolve().parents[2] / FROZEN_BASELINE_DOC
+            )
+            frozen = frozen_figures(doc.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
         print(f"[compare] missing input: {e}", file=sys.stderr)
         return 2
     except json.JSONDecodeError as e:
         print(f"[compare] invalid JSON: {e}", file=sys.stderr)
         return 2
+    except FileError as e:
+        print(f"[compare] {e}", file=sys.stderr)
+        return 2
 
-    report = compare(baseline, pr)
+    report = compare(baseline, pr, loaded, frozen)
     out_text = json.dumps(report, indent=2, sort_keys=False)
     if args.out == "-":
         print(out_text)
