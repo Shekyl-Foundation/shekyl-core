@@ -48,8 +48,19 @@
 # an endpoint, a `_height` holding a count) is the types' own test,
 # `shekyl-rpc-types` `wire::tests::every_name_holds_its_kind`.
 #
+# The status table at the document's head is held to the document too. It has
+# one row for each Part (Part A is §0 to §9, the sections before Part B's
+# heading), and the gate refuses a row that is missing or names no Part, a
+# row whose sections are not its Part's, a row whose questions are not
+# exactly those its Part defines, and a row whose `Open:` list is not
+# exactly its Part's questions whose own line is not ruled: neither RULED
+# nor DERIVED in it, or PROPOSED or RECOMMENDED beside it. A question is
+# defined by its `**IG-Qn — ` line, once in the document; a later
+# `**IG-Qn amended …**` line is not a second definition.
+#
 # Instance of 47-gate-subject-assertion.mdc: an empty glossary or schema is a
-# missing subject and fails rather than passing vacuously.
+# missing subject and fails rather than passing vacuously, and so is a
+# document with no status table or no questions.
 #
 # Usage: check_input_grammar_walk.py [--selftest] [INPUT_GRAMMAR.md [schema.tsv]]
 
@@ -398,6 +409,114 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
     return errors
 
 
+STATUS_HEADER = "| Part | Sections | Questions | Status |"
+PART_HEADING = re.compile(r"^## (\d+)\. Part ([A-Z]) — ")
+SECTION_HEADING = re.compile(r"^## (\d+)\.")
+QUESTION_LINE = re.compile(r"^\s*(?:- )?\*\*IG-Q(\d+) — ")
+QUESTION_REF = re.compile(r"IG-Q(\d+)(?:…IG-Q(\d+))?")
+
+
+def question_head(lines: list[str], i: int) -> str:
+    """A question's own line, from its opening `**` to the closing one, which
+    may fall on a later line."""
+    text = lines[i]
+    j = i
+    while text.count("**") < 2 and j + 1 < len(lines):
+        j += 1
+        text += " " + lines[j]
+    start = text.index("**") + 2
+    end = text.find("**", start)
+    return text[start:end] if end >= 0 else text[start:]
+
+
+def is_open(head: str) -> bool:
+    settled = "RULED" in head or "DERIVED" in head
+    return not settled or "PROPOSED" in head or "RECOMMENDED" in head
+
+
+def doc_parts(doc: str):
+    """Each Part as (letter, first section, last section, questions, open
+    questions), and the faults of the questions' definitions."""
+    lines = doc.splitlines()
+    faults: list[str] = []
+    bounds = [(next((i for i, l in enumerate(lines) if l.startswith("## 0.")), 0), "A")]
+    bounds += [(i, m.group(2)) for i, l in enumerate(lines) if (m := PART_HEADING.match(l))]
+    seen: dict[int, str] = {}
+    parts = []
+    for k, (start, letter) in enumerate(bounds):
+        end = bounds[k + 1][0] if k + 1 < len(bounds) else len(lines)
+        secs = [int(m.group(1)) for l in lines[start:end] if (m := SECTION_HEADING.match(l))]
+        qs: set[int] = set()
+        open_qs: set[int] = set()
+        for i in range(start, end):
+            m = QUESTION_LINE.match(lines[i])
+            if not m:
+                continue
+            n = int(m.group(1))
+            if n in seen:
+                faults.append(f"status: IG-Q{n} is defined twice, in Part {seen[n]} and Part {letter}")
+            seen[n] = letter
+            qs.add(n)
+            if is_open(question_head(lines, i)):
+                open_qs.add(n)
+        parts.append((letter, secs[0] if secs else None, secs[-1] if secs else None, qs, open_qs))
+    return parts, faults
+
+
+def question_set(cell: str) -> set[int]:
+    out: set[int] = set()
+    for m in QUESTION_REF.finditer(cell):
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        out.update(range(lo, hi + 1))
+    return out
+
+
+def status_table(doc: str) -> list[str]:
+    """The status table against the Parts, their sections and questions."""
+    lines = doc.splitlines()
+    try:
+        head = lines.index(STATUS_HEADER)
+    except ValueError:
+        return ["status: the document has no status table: no subject to check (rule 47)"]
+    rows = {}
+    for line in lines[head + 2:]:
+        if not line.startswith("|"):
+            break
+        part, secs, qs, status = cells(line)[:4]
+        letter = part.split(" — ")[0].strip()
+        rows[letter] = (secs, qs, status)
+    parts, errors = doc_parts(doc)
+    if not any(p[3] for p in parts):
+        return errors + ["status: the document defines no questions: no subject to check (rule 47)"]
+    letters = [p[0] for p in parts]
+    for letter in rows:
+        if letter not in letters:
+            errors.append(f"status: the row for Part {letter} names no Part of the document")
+    for letter, first, last, qs, open_qs in parts:
+        if letter not in rows:
+            errors.append(f"status: Part {letter} has no row in the status table")
+            continue
+        secs, qcell, status = rows[letter]
+        want = f"§{first}" if first == last else f"§{first}–§{last}"
+        if secs != want:
+            errors.append(f"status: Part {letter}'s row gives sections {secs}; the Part is {want}")
+        listed = question_set(qcell)
+        if listed != qs:
+            errors.append(
+                f"status: Part {letter}'s row lists questions {sorted(listed - qs)} it does not define"
+                f" and omits {sorted(qs - listed)} it does"
+            )
+        _, _, tail = status.partition("Open:")
+        named = question_set(tail)
+        if named != open_qs:
+            errors.append(
+                f"status: Part {letter}'s Open list names {sorted(named - open_qs)} whose line is ruled"
+                f" and omits {sorted(open_qs - named)} whose line is not"
+            )
+    return errors
+
+
 def check(doc: str, schema: str) -> list[str]:
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, errors)
@@ -415,6 +534,7 @@ def check(doc: str, schema: str) -> list[str]:
             if why:
                 errors.append(why)
     drift(doc, rows, errors, state_keys(schema))
+    errors.extend(status_table(doc))
     return errors
 
 
@@ -510,6 +630,26 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         ("drift: the types carry a method §17 does not list",
          doc, add_name("", "chain_alt_list", "method"), "drift"),
         ("rule 47: an empty schema", doc, "# method\tkind\tholder\tname\tshown-to\tshape\n", "no subject"),
+        ("status: Part L's row deleted",
+         "\n".join(l for l in doc.splitlines() if not l.startswith("| L — ")), schema, "Part L has no row"),
+        ("status: a row for a Part the document lacks",
+         doc.replace("| A — ", "| Z — nothing | §99 | IG-Q999 | RULED. |\n| A — ", 1), schema, "names no Part"),
+        ("status: Part C's sections end at §19",
+         doc.replace("| C — the RPC wire's names | §16–§20 |", "| C — the RPC wire's names | §16–§19 |", 1),
+         schema, "the Part is §16–§20"),
+        ("status: Part C's row drops IG-Q126…IG-Q128",
+         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128 |", "| IG-Q42…IG-Q57 |", 1), schema, "omits [126, 127, 128]"),
+        ("status: Part C's Open list drops IG-Q128",
+         doc.replace("Open: IG-Q127, IG-Q128.", "Open: IG-Q127.", 1), schema, "omits [128]"),
+        ("status: IG-Q127's line ruled while the Open list still names it",
+         doc.replace("**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.**",
+                     "**IG-Q127 — the state's name — RULED 2026-12-27 (Rick).**", 1), schema, "names [127] whose line is ruled"),
+        ("status: a partly ruled line stays open (IG-Q139 dropped from Part O's Open list)",
+         doc.replace(", IG-Q138, IG-Q139. |", ", IG-Q138. |", 1), schema, "omits [139]"),
+        ("status: IG-Q12 defined a second time in Part B",
+         doc.replace("## 15. Questions for Part B", "## 15. Questions for Part B\n\n**IG-Q12 — again — RULED.**", 1),
+         schema, "IG-Q12 is defined twice"),
+        ("rule 47: no status table", doc.replace(STATUS_HEADER, "| Part | Status |", 1), schema, "no status table"),
     ]
     base = check(doc, schema)
     failed = 0

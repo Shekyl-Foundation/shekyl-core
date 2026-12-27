@@ -1,12 +1,25 @@
 # Shekyl input grammar — the rules and every binary's names
 
-**Status:** RULED (Rick) — Part A 2026-10-13 (§0–§9, IG-Q1…IG-Q20), Part B
-2026-10-14 (§10–§15, IG-Q21…IG-Q39); IG-Q40, the inbound cap, 2026-10-14;
-IG-Q41, the Tor binary, 2026-10-15; Part C (§16–§20, IG-Q42…IG-Q57), the RPC wire's names, 2026-10-19; Part D (§21–§22, IG-Q58…IG-Q65), checking a configuration and the shipped file, RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157; Part E (§23–§24, IG-Q66…IG-Q72), the Tor status fields, RULED 2026-10-24 (Rick), with amendments; Part F (§25–§26, IG-Q73…IG-Q93), the wire at the rename, RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, RULED 2026-11-11 (Rick), as posed; Part M (§34, IG-Q115…IG-Q122), the wallet's operator alarm board, PROPOSED 2026-11-28, awaiting Rick's ruling. Part N (§35, IG-Q123…IG-Q125), the node's service on Windows and its tunnel, RULED 2026-12-11 (Rick), as proposed with `remove`. Part O (§36, IG-Q129…IG-Q135 and IG-Q137…IG-Q139), the staking service, `shekyl-stakerd` and `shekyl-shardd`, PROPOSED 2026-12-25 and amended 2026-12-26 for the service's two halves; ruled of it (Rick): the handoff key is enrolled beside the wallet's channel key (IG-Q131) and `stake collect` stays (IG-Q135), 2026-12-25; the service is two binaries, `shekyl-stakerd` and `shekyl-shardd` (`STAKING_SERVICE.md` STS-Q17), and a half started after a failed start answers status and does nothing else (IG-Q139), 2026-12-26; and six points, 2026-12-26: `service-failed` (IG-Q139), one value `wallet-enrollment` for the wallet's two keys (IG-Q131), IG-7's class cited in the rows, no `data-dir` on either half, the serving half's node ceiling `chain` and `health` (IG-Q137), and where the serving half's record lives and who may have written it (IG-Q138); the rest is not ruled. Part G (§27–§28, IG-Q95…IG-Q101), the Tor supervisor's states added since Part E, RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96. Part H (§29, IG-Q103…IG-Q105), the owner's socket and the service mode, RULED 2026-11-12 (Rick), as posed. Part I (§30, IG-Q106), the owning connection, RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. Part J (§31, IG-Q107), a block's draw count on the wire (RPC 4.5), RULED 2026-11-14 (Rick). Part K (§32, IG-Q108…IG-Q111), the channel's clients and the tunnel, RULED 2026-11-15 (Rick), as recommended. Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
-Each question carries its ruling in
-its own line. The rules IG-1…IG-15 are the cursor rule
-[`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc); this
-document holds the glossary tree and the name tables.
+**Status:** by Part, in the table below, which a gate holds to the document: each Part's sections and the questions it defines, and in the status, after `Open:`, each of its questions whose own line is not ruled (no RULED or DERIVED in it, or PROPOSED or RECOMMENDED beside it). Each question carries its ruling in its own line. The rules IG-1…IG-15 are the cursor rule [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc), and §2 lists their amendments; this document holds the glossary tree and the name tables. Parts C and F are the daemon's wire at `CORE_RPC_VERSION` 4.0 (`RPC_WIRE.md` RW-Q8), its schema generated at `docs/generated/rpc_wire_schema.tsv`.
+
+| Part | Sections | Questions | Status |
+|---|---|---|---|
+| A — the daemon's names | §0–§9 | IG-Q1…IG-Q20 | RULED 2026-10-13 (Rick). IG-Q12's default DERIVED 2026-12-24. |
+| B — the wallet binaries, the console and the tools | §10–§15 | IG-Q21…IG-Q41 | RULED 2026-10-14 (Rick); IG-Q40, the inbound cap, 2026-10-14; IG-Q41, the Tor binary, 2026-10-15. |
+| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128. |
+| D — checking a configuration, and the file an install ships | §21–§22 | IG-Q58…IG-Q65 | RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157. |
+| E — the Tor status fields | §23–§24 | IG-Q66…IG-Q72 | RULED 2026-10-24 (Rick), with amendments. |
+| F — the wire at the rename | §25–§26 | IG-Q73…IG-Q94, IG-Q102, IG-Q136 | RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, 2026-11-11, as posed; IG-Q102, a block's bundle section, 2026-11-12; IG-Q136, a block read's section asked for, 2026-12-26. |
+| G — the Tor supervisor's states added since Part E | §27–§28 | IG-Q95…IG-Q101 | RULED 2026-11-11 (Rick), as recommended with amendments to IG-Q95 and IG-Q96; IG-Q99 amended 2026-11-15. |
+| H — the owner's socket and the service mode | §29 | IG-Q103…IG-Q105 | RULED 2026-11-12 (Rick), as posed. |
+| I — the owning connection | §30 | IG-Q106 | RULED 2026-11-12 (Rick) in the GS-C3 brief; the name is derived from the glossary. |
+| J — a block's draw count | §31 | IG-Q107 | RULED 2026-11-14 (Rick). |
+| K — the channel's clients and the tunnel | §32 | IG-Q108…IG-Q111 | RULED 2026-11-15 (Rick), as recommended. |
+| L — a block's cumulative archival length | §33 | IG-Q112…IG-Q114 | RULED 2026-11-18 (Rick), for the body-store fill; IG-Q113, 2026-11-21; IG-Q114, 2026-11-27, by the grammar lane on Rick's delegation. |
+| M — the wallet's operator alarm board | §34 | IG-Q115…IG-Q122 | PROPOSED 2026-11-28, awaiting Rick's ruling. Open: IG-Q115, IG-Q116, IG-Q117, IG-Q118, IG-Q119, IG-Q120, IG-Q121, IG-Q122. |
+| N — the node's service on Windows, and its tunnel | §35 | IG-Q123…IG-Q125 | RULED 2026-12-11 (Rick), as proposed with `remove`. |
+| O — the staking service, `shekyl-stakerd` and `shekyl-shardd` | §36 | IG-Q129…IG-Q135, IG-Q137…IG-Q139 | PROPOSED 2026-12-25 and amended 2026-12-26 for the service's two halves. Ruled of it (Rick): the handoff key is enrolled beside the wallet's channel key (IG-Q131) and `stake collect` stays (IG-Q135), 2026-12-25; the service is two binaries (`STAKING_SERVICE.md` STS-Q17), and a half started after a failed start answers status and does nothing else (IG-Q139), 2026-12-26; and six points, 2026-12-26: `service-failed` (IG-Q139), one value `wallet-enrollment` for the wallet's two keys (IG-Q131), IG-7's class cited in the rows, no `data-dir` on either half, the serving half's node ceiling `chain` and `health` (IG-Q137), and where the serving half's record lives and who may have written it (IG-Q138). Open: IG-Q129, IG-Q130, IG-Q131, IG-Q132, IG-Q133, IG-Q134, IG-Q135, IG-Q137, IG-Q138, IG-Q139. |
+
 **Verified against:** `shekyl-core` @ `737da3127` (`dev`; the option surface
 is unchanged from `2c3fae3c`, only `rpc_facts_ffi.*` moved) and PR-3 (#1056,
 `feat/p2p3-dialer-cutover`) @ `fce0a2fa`. Reviewed at **`737da3127`**. Every
@@ -56,61 +69,31 @@ Out of scope: log category names (owned by `shekyl-logging`); they can be brough
 
 ## 2. The rules
 
-**IG-1 Lexical.** An identifier is lowercase ASCII `[a-z][a-z0-9]*` segments. One path has three renderings and no other: words at the prompt (`chain height`); `-`-joined in option names and TOML keys (`log-level`); `_`-joined on the RPC wire for method, parameter and reply-field names (`chain_height`; [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q9). Identifiers, keywords and units are never translated.
+The rules IG-1…IG-15 are the cursor rule [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc), and only that rule: this section restates none of them. Part A ruled them on 2026-10-13 (§0, §8). Each amendment since is listed below, with the ruling it carries out and the change that wrote it into the rule. A ruling that changes a rule is written into rule 83 in the same change, with a row here.
 
-**IG-2 One vocabulary, as a tree.** The glossary is a tree of terms. Each term is defined once, project-wide, and lists its parents; a term with no parent is a *subject*. A term reused under several parents keeps its one meaning (`listen` under `clearnet`, `onion`, `rpc` and `view`). Every segment of every name is a term in the tree, including plain words (`file`, `dir`, `max`, `help`): the gate has no exemption list. The glossary is acyclic: no term is its own ancestor through its parents, and the gate refuses a cycle. An edge expresses refinement only; a name that points at another subject does so by reference (IG-Q42).
-
-**IG-3 Structure.** A name is a path through the tree: it starts at a subject and each segment is a child of the one before (`tor-socks-password` is `tor` → `socks` → `password`). A subject alone is a name (`network`). The qualifiers `max` and `min` may end any path. A path-valued option ends in `file` or `dir`. A term may both carry a value and have children (`tor`, `tor-socks`). `dev` is a subject like any other (IG-8); its children may be other subjects (`dev-relay-cover`). The gate checks that a name is well formed; whether it is an option is the table's. A command is a path whose last term is a *verb* (the command acts) or a *view* (a noun whose command prints it); verbs and views are terms of that kind under their parent, a subject that is itself a verb or a view is a command alone (`send`, `balance`), and each command has exactly one spelling. A view changes no state; a command that changes state ends in a verb.
-
-The gate walks every live and reserved name and every command in every binary's table (an X row is a refused spelling, exempt by kind; IG-10) and fails on: an undefined segment; an adjacent pair that is not a parent→child edge in the tree; a qualifier anywhere but last; a term defined twice. The edit that proves it can fail: add an option `socks-tor`.
-
-**IG-4 No negation.** No term is `no`, `non`, `not`, `disable`, `enable`, `ignore`, `skip` or `without`. A switch defaults to off. A capability that is on by default is a closed set (`<on|off>`, or named modes).
-
-**IG-5 One option per value; one name per option.** No two options set the same value; no aliases; no hidden duplicates; no short flags; no prefix abbreviation. A rename leaves no trace.
-
-**IG-6 Value kinds.** A kind is a syntax. Every option has exactly one:
-
-| Kind | CLI | File | Syntax |
-|---|---|---|---|
-| switch | `--x` | `x = true` / `false` | default off |
-| one-of | `--x word` | `x = "word"` | a closed lowercase keyword set; the default is named |
-| integer | `--x 12` | `x = 12` | decimal, no sign unless the row allows it, no separators |
-| quantity | `--x 100MiB` | `x = "100MiB"` | an integer and a unit: bytes `B KiB MiB GiB TiB` (IEC only; `KB`/`MB` refused as ambiguous); rates the same over `/s`; durations `ms s min h d` |
-| endpoint | `--x 127.0.0.1:11029`, `--x [::1]:11029` | string | a literal IP and a port; no hostnames |
-| peer-endpoint | an endpoint, or `<v3>.onion:port` | string | |
-| address | `--x shekyl1…` | string | a Shekyl address, checked against the network |
-| hash | `--x 6f1c…` | string | 64 hexadecimal characters, a 32-byte value: a transaction id, a block hash or a key image |
-| bytes | `--x AAEC…` | string | base64 (RFC 4648 §4, padded): a block's or a transaction's serialized bytes; hex is the `hash` kind only ([`RPC_WIRE.md`](RPC_WIRE.md) RW-Q4) |
-| amount | `--x 1.5` | string | a decimal SKL amount with at most `DISPLAY_DECIMAL_POINT` fractional digits (`shekyl-units`, the one source), parsed exactly to atomic units; never a float |
-| name | `--x miner` | string | a wallet's name: one path component, no separators |
-| account | `--x HOST\user` | string | a Windows account by its whole name: `COMPUTER\user`, `DOMAIN\user` or `NT SERVICE\name`; one named without its computer or domain is refused (IG-Q125) |
-| text | the rest of the line | string | free text, verbatim |
-| origin | `--x https://host:443` | string | an explicit web origin (RFC 6454): scheme `http` or `https`, a host, an optional port, nothing after; `*` is refused |
-| path | `--x /abs/path` | string | absolute only |
-| secret | not accepted | string | file only; never logged or echoed, and shown in the startup line only as set; zeroized; held only in Rust |
-| command | not accepted | array of strings `["/path/prog", "arg", "{height}"]` | file only; run without a shell; placeholders are `{name}`, each name a glossary term under the row with one meaning everywhere; braces are the only syntax, `%` is literal; an unknown name refuses |
-| list (of a scalar kind) | the flag repeated | an array under the same key | the keyword `none` is the empty list; a CLI list replaces the file's list whole |
-| map (of a scalar kind) | `--x key=value`, repeated | a table under the same key | keys are a closed set named in the row; the keyword `none` is the empty map; a CLI map replaces the file's map whole |
-
-A row narrows its kind with a constraint stated in the row and enforced by its constructor (a range, "global unicast only", "onion only"). A row may admit named keywords from the closed keyword set alongside its kind (`unlimited`, `auto`, `stdin`); paths are absolute, so a keyword never collides with a file. A row with no default is *unset* when not given, and the row states what unset means; there are no sentinel values. There are no floating-point values anywhere in the grammar.
-
-**IG-7 Surfaces.** Each row says where it may be given. Command-line only: `help`, `version`, `network`, `config-file`, `service` (each selects which file is read, so a key in that file could only restate or contradict it) and `config-verify` (a key in the file would make every start a check). Command-line only too, as a class (Rick, 2026-12-26): every switch that acts and exits (IG-Q109's shape, such as `rpc-key-create` or `wallet-enrollment`), and every switch that changes what one start does (`service-failed`, IG-Q139), since in the file it would make every start do it. File only: every secret and every command value. Everything else: both, CLI winning per key.
-
-**IG-8 Development levers.** A `dev-` option is hidden from help and generated docs, names the networks it is accepted on as data in its row (a `dev-` option given on any other network is refused at parse, rule 171), and is announced at every start when set. It follows every other rule. **No `dev-` option is ever accepted on mainnet**: a lever mainnet genuinely needs is not a development lever and gets a public row.
-
-**IG-9 One table per binary, generated everything.** The table row: id, name, kind, constraint, keywords, default (a value, unset, or "derived from the network row"), surfaces, runtime (`yes` or `no`: whether `option set` accepts the row, IG-12), grant (`health`, `status`, `peers` or `config`, default `config`: the grant under which `option show` discloses the row; [`RPC_CHANNEL.md`](RPC_CHANNEL.md) §6.4, RT-O24), visibility (`public` / `dev` / `rejected` / `reserved`), accepted networks (`dev` only), owning subsystem, help text. From the table: `--help`, completion, the documentation tables, and an annotated TOML example. A gate regenerates the docs and diffs them, and asserts the table is non-empty (rule 47). A row names `health` only if it passes RPC_CHANNEL §6.1's line for that grant: a client needs it to decide whether it can use the node now, and it says nothing lasting about the node; no row does today. The peer, closed-peer and ban rows are `peers`; everything that describes the host or links the operator (`mine-address`, `tor-onion`, paths, SOCKS endpoints, notify commands) is `config`; a secret's value is shown under no grant.
-
-**IG-10 Unknown and refused names.** An unknown name is one general refusal that names the nearest live name, computed from the table (edit distance), never from a hand list. A REJECTED row (a feature deliberately refused) carries its reason and a pointer to the decision; it is never accepted, never in help, and its refusal states the reason. A REJECTED row is a contract entry in the sense of rule 23, not a code symbol: it is never deleted as dead. A RESERVED row (a name held for a ruled future option; rule 23's reserved slot) is the same kind of entry: never accepted, never in help, and its refusal names what the name is reserved for and where that is ruled. Each REJECTED and RESERVED row records what its name takes on the command line, a value or nothing (`Takes`): what it took when it was live, or what it will take. The reader refuses the name once and passes over its value, so an operator's `--rpc-admin-listen 127.0.0.1:11029` is one `config.name.rejected` and not a refusal plus a stray word, and on `shekyl-cli` the value never becomes the command. A following `--option` is never taken as that value. An unknown name has no row to say what it takes, so what follows it is read as written.
-
-**IG-11 Diagnostics.** Every refusal is a typed value: a stable code (`config.value.range`, `config.file.permissions`, …), the option, the source (`cli`, `file:path:line`, `default`, `runtime`) and named parameters. One renderer turns it into the English message, which states what was wrong, where, and what to do (rule 82). Machine output and logs carry the code. A configuration refusal exits with status 2; a runtime failure with 1. **Amended 2026-11-18 (Rick):** every refusal or failure that ends a daemon start goes through one path (`shekyl-daemon`'s `run::StartEnd`): standard error, and the log file as soon as the configuration names one, appended as the logger appends (created at `0600` when its directory exists, the directory never created) and, once the logger runs, through its two sinks. `--config-verify` writes nothing, a refusal included. `config.replace.held-open` is the refusal for a file the start replaces (a rendezvous record, the bundle, the console key) that another program held open past the wait; it names the file and the directory to exclude from scanning, most likely from an antivirus scanner or a search indexer. **Amended 2026-11-19 (Rick):** `config.replace.read-only` is the refusal for such a file whose read-only attribute is set; it names the file and says to clear the attribute. The two are told apart by reading the attribute, never folded into one.
-
-**IG-12 Runtime changes share the constructor.** A value that can also change while running (rates, log level and categories, mining) is marked runtime in its row (IG-9) and is built by the same constructor on both surfaces, with the same refusals. `option set <name> <value>` changes it: it refuses a row not marked runtime with a typed code, requires the `node` grant, and never writes the file. `option show [<name>]` reports each value with its source (`default`, `file`, `cli`, `runtime`) and returns each row whose grant (IG-9) the caller holds; a row the caller may not see is absent, never emptied, and a secret's value is shown under no grant, only whether it is set. Every runtime row's default is writable as a value (`unlimited`, `none`), so `option set` returns a row to its default without a restart; what `option show` prints is valid input to `option set` and builds the same value; and no row is both runtime and a secret, which the gate asserts (RPC_CHANNEL §6.4, RT-O25, RT-O27). Mining changes while running through `mine start` and `mine stop` instead, which build `mine-threads` through its constructor, so that row is not marked runtime. `mine-address` is the config row, not an argument of `mine start`, and is not marked runtime either. The live value is owned by its subsystem. No binary ever writes its own config file.
-
-**IG-13 Inputs come from the table, and nowhere else.** No option value comes from the environment. Default paths come from the operating system's account and known-folder interfaces, never from `HOME`, `XDG_*` or `%APPDATA%`. Each binary's per-account root is the passwd entry's home plus `.shekyl` on Linux, FreeBSD and macOS, and `SHGetKnownFolderPath(FOLDERID_LocalAppData)` plus `Shekyl` on Windows, never Roaming AppData, which copies the wallet and its config to domain servers (rule 36); a run-as-user daemon's data and log defaults, the wallet directory and the wallet binaries' config files sit under it. On Windows the daemon's run mode selects its root, and every default path it derives (`config-file`, `data-dir`, `log-file`) sits under that root: run-as-user uses the per-account root and `service` (IG-Q36) uses `%ProgramData%\shekyl\`, which only the installer creates (owner and ACL: Administrators, SYSTEM and the service account); the daemon never creates the machine-wide root, and one that is missing, mis-owned or writable by others refuses with a typed code. On Linux, FreeBSD and macOS the run mode does not move the configuration file, which is R2's `/etc/shekyl/` in both modes; a run-as-user daemon's root is the per-account root and a `service` daemon's is the service's data home (IG-Q105). On every platform and in both run modes a node's default data directory is `<root>/<network>`, mainnet included, and its default log file sits inside that directory; a service refuses `data-dir`, so no unit, script or Windows registration passes it (Rick, 2026-12-11). A packaged unit may pass `log-file`, to put the log in the platform's log directory. The only environment reads permitted are presentation-only (terminal capabilities that change rendering, never a value). Every resolved default path appears in the startup line with its source. A service account's passwd home is unset or `/nonexistent`, so it has no per-account root: it runs with `service`, whose root is the service's data home (IG-Q105).
-
-**IG-14 Required announcements are not log events.** The effective-configuration line, `dev-` lever warnings and posture warnings (clearnet-only, offline, a plaintext RPC listener bound beyond loopback) reach the log and standard error at every server start whatever the log level, and so does a stop the operator asked for (`stop requested by` its cause: a signal, a console event or the RPC's `stop_daemon`; Rick, 2026-11-06), with no level tag. **Under a Windows service the log file is their one home** (Rick, 2026-12-24): a service starts with no standard error, and a write to it is discarded without an error, so nothing is shown there and nothing is reported lost. The log file is always there to take them: `log-file` has a default in the service's own folder, and a start that cannot write it is refused. A forced stop (chain sync's owner ending on its own) is an error event (`chain sync stopped:` the cause) and fails the exit. The effective-configuration line shows every value and its source; a secret is shown as set, never its value (IG-6). `shekyl-cli` is not a server: it shows that line only under `config-verify`, and keeps its exposure warnings at every run (Rick, 2026-11-23).
-
-**IG-15 Home.** The rules become one cursor rule. The glossary tree and the name tables live in one design document. One Rust crate holds the table types, the value kinds and their parsers, the unit types, the diagnostic type and the renderer; every binary builds its table from it.
+| Ruled | Rule | The amendment | Ruling | Landed in |
+|---|---|---|---|---|
+| 2026-10-14 | IG-3, IG-6, IG-13, IG-14 | A command ends in a verb or a view; a row may admit named keywords beside its kind; default paths come from the operating system's interfaces, under one per-account root on each platform; the required announcements | Part B (IG-Q21…IG-Q39) | #1068 |
+| 2026-10-14 | IG-3 | A view changes no state; a command that changes state ends in a verb | IG-Q34 | #1068 |
+| 2026-10-14 | IG-7, IG-12 | `service` is command-line only; `option set` | IG-Q37, IG-Q38 | #1068 |
+| 2026-10-14 | IG-13 | On Windows the run mode selects the daemon's root | IG-Q36 | #1068 |
+| 2026-10-14 | IG-9, IG-12 | `option show` returns each row under its grant; every runtime row's default is writable as a value | Rick, with `RPC_CHANNEL.md` §6.4 (IG-Q39) | #1074 |
+| 2026-10-18 | IG-1 | The RPC wire's rendering, `_`-joined | [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q9 | #1116 |
+| 2026-10-19 | IG-2 | The glossary is acyclic; an edge expresses refinement only | IG-Q42 | #1116 |
+| 2026-10-22 | IG-7 | `config-verify` is command-line only | Part D (IG-Q58…IG-Q62) | #1171 |
+| 2026-11-03 | IG-12 | Mining changes while running through `mine start` and `mine stop`; `mine-address` is not their argument | Merged with its fix; no separate ruling | #1259 |
+| 2026-11-06 | IG-14 | A stop the operator asked for is announced with its cause | Rick | #1292 |
+| 2026-11-07 | IG-14 | A forced stop is an error event and fails the exit | Merged with its fix; no separate ruling | #1292 |
+| 2026-11-12 | IG-13 | On Linux, FreeBSD and macOS the run mode does not move the configuration file; a `service` daemon's root is the service's data home | IG-Q105 | #1347 |
+| 2026-11-18 | IG-11 | One start-end path for every refusal or failure; `config-verify` writes nothing; `config.replace.held-open` | Rick | #1439 |
+| 2026-11-19 | IG-11 | `config.replace.read-only`, told apart from `config.replace.held-open` | Rick | #1457 |
+| 2026-11-23 | IG-14 | `shekyl-cli` is not a server | Rick | #1553 |
+| 2026-12-04 | IG-10 | Each REJECTED and RESERVED row records what its name takes (`Takes`) | Merged with its fix; no separate ruling | #1624 |
+| 2026-12-11 | IG-6 | The account kind | IG-Q125 | #1809 |
+| 2026-12-11 | IG-13 | A node's default data directory is `<root>/<network>`; a service refuses `data-dir` | Rick | #1806 |
+| 2026-12-24 | IG-14 | Under a Windows service the log file is the announcements' one home | Rick | #2026 |
+| 2026-12-26 | IG-7 | The class of switches that act and exit or change what one start does | Rick, in the review of Part O | #2096 |
+| 2026-12-26 | IG-15 | Rule 83 is the rules' one home; this section points there and lists the amendments | Rick, in the review of Part O | #2105 |
 
 ---
 
@@ -875,12 +858,7 @@ A market stake says what it commits to in one of three ways, and a client shows 
 | `stake` | — | `-29505 STAKE_NO_SHARDS_AVAILABLE` retired, never reused | a market stake chooses its shards |
 | `stake_quote` | `stake`'s three | new, a view | `shard`, `archival_size`, `bond_total`, `post_fee`, `release_fee`, `collect_fee`, `funding_fee`, `amount`, `padding_min`, `padding_max` (amounts), `cooldown_blocks`, `epoch_blocks` (blocks), `slash_failure_count`, `slash_epoch_count` (counts: a shard that fails that many of its last `slash_epoch_count` checked epochs loses its share of the bond), `profit` (amount an epoch, null when not known yet), `admissible_height` (height, null when a block can carry the bond now) |
 
-**IG-Q126 — the market stake's names — RULED 2026-12-19 (Rick).** Every new segment has a §19 row before it is used.
-
-- **The console.** `stake add --archival-size <size>` offers storage, and `archival` (§3) covers it. Beside an amount or beside `--archival-complete-tree` it is refused with a typed code, `config.value.conflict`. `stake join` takes `--yes`, because it sends money.
-- **A shard list can carry an amount, on both surfaces.** The wallet RPC's `stake` takes `amount` beside `shard`, and `stake join` takes `--amount`. A client stakes the list and the amount its user was shown, so the list alone cannot be the whole request: a fee that rose since would be paid without asking.
-- **The wallet RPC.** The names are the table's. The slash rule is two counts under terms the tree had, `failure` and `epoch`; `window` keeps its one meaning, an observation window in seconds (§3). The cooldown is in blocks, the wire's unit for a length of chain.
-- **`padding`** is the random amount added to a stake's funding so the sum sent does not give the stake away. `cover` is relay traffic (§3).
+Its question is IG-Q126, in §20.
 
 ### 16.10 The wallet RPC's gather, then fund
 
@@ -921,11 +899,7 @@ A send none of whose spent coins the wallet's ledger holds (a rescan began above
 | `get_transfers`, `get_transfer` | `state`, and `get_transfers`' `state` filter | value: `UNWATCHED` | an OUTGOING send only, including one the user abandoned whose coins then left view. It carries no `block_height`. A client's words say to ask the recipient before paying again, and never that the send failed or should be sent again. Coins visible again, and unspent by another send, return the row to `PENDING` or `ABANDONED` |
 | `tx_resend` | — | refusal `-29121 TX_NOT_HELD`'s message gains one sentence | the same refusal for every `UNWATCHED` send. An abandoned send whose coins have left view is this value until they return |
 
-**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `UNWATCHED`, in the form of the field's other values, which keep their names until the wallet's rename (§16.11); the keyword then is `unwatched`.
-
-- **One meaning (IG-2).** `untracked` is taken: a transaction the node holds with no record of publishing it (§19, `publication`). This state is about the wallet's scan, not the relay.
-- **No negation (IG-4).** `un-` forms a keyword of its own, as `unheld`, `unfinal` and `unspent` do. `not`, `no` and `non` are refused.
-- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it. An abandoned send whose coins then leave view is `UNWATCHED` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
+Its question is IG-Q127, in §20.
 
 ### 16.13 The wallet file that cannot be made private
 
@@ -936,11 +910,7 @@ Every open and create makes each of a wallet's files mode `0600` (decision log, 
 | `open_wallet`, `create_wallet`, `restore_wallet` | — | refusal `-29023 WALLET_FILE_UNUSABLE` | the file is a link, belongs to another account, or would not take the change. Unix only. No message carries a path |
 | the same | `data.file` | value: one of `wallet`, `keys`, `curvetree`, `pstore`, `pscan`, `pending`, `outcomes`, `multisig` | which file: the suffix it has beside the wallet file, and `wallet` for the wallet file itself |
 
-**IG-Q128 — the refusal's name and `data.file`'s values — RECOMMENDED 2026-12-23; the names are Rick's to rule.** `WALLET_FILE_UNUSABLE`.
-
-- **The same key for the same fault (IG-5).** The daemon refuses a data directory that is a symbolic link, not a directory, or another account's as `config.data-dir.unusable`, and one other accounts can enter as `config.data-dir.exposed` (§5). This refusal is the first class. The second never refuses here: a wallet file other accounts can read is tightened. `-29016 CURVE_TREE_STORE_UNUSABLE` and the persona Tor's `unusable` cause (§23) use the word the same way: the thing is there and this program cannot use it as it is.
-- **`exposed` is not the name.** It would say other accounts can read the file, which is the case that is repaired without a word, and it is false for a link to a private file.
-- **`data.file`'s values are the files' own suffixes**, which a person sees in the folder, so no second vocabulary names them. `wallet` is the wallet file, whose default extension it is.
+Its question is IG-Q128, in §20.
 
 ## 17. The method census
 
@@ -1406,6 +1376,25 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - `relayed` becomes the pool's one bit, `public` (`DAEMON_RELAY_PRIVACY.md` acceptance criterion 2; `DRS_X_STORE_FLIP.md` DX-F6). For any caller below host-only it is constant, `true`, because an entry not yet public is host-only (RT-O9.3).
 - The counts of entries not yet public, `num_not_relayed` on the statistics and `tx_pool_unbroadcast_count` on `daemon_status`, are host-only, and are named after the pool's bit: `private_count` and `txpool_private_count`.
 
+**IG-Q126 — the market stake's names — RULED 2026-12-19 (Rick).** Every new segment has a §19 row before it is used.
+
+- **The console.** `stake add --archival-size <size>` offers storage, and `archival` (§3) covers it. Beside an amount or beside `--archival-complete-tree` it is refused with a typed code, `config.value.conflict`. `stake join` takes `--yes`, because it sends money.
+- **A shard list can carry an amount, on both surfaces.** The wallet RPC's `stake` takes `amount` beside `shard`, and `stake join` takes `--amount`. A client stakes the list and the amount its user was shown, so the list alone cannot be the whole request: a fee that rose since would be paid without asking.
+- **The wallet RPC.** The names are the table's. The slash rule is two counts under terms the tree had, `failure` and `epoch`; `window` keeps its one meaning, an observation window in seconds (§3). The cooldown is in blocks, the wire's unit for a length of chain.
+- **`padding`** is the random amount added to a stake's funding so the sum sent does not give the stake away. `cover` is relay traffic (§3).
+
+**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.** `UNWATCHED`, in the form of the field's other values, which keep their names until the wallet's rename (§16.11); the keyword then is `unwatched`.
+
+- **One meaning (IG-2).** `untracked` is taken: a transaction the node holds with no record of publishing it (§19, `publication`). This state is about the wallet's scan, not the relay.
+- **No negation (IG-4).** `un-` forms a keyword of its own, as `unheld`, `unfinal` and `unspent` do. `not`, `no` and `non` are refused.
+- **It says what the wallet does, not what happened to the send.** The wallet does not know what happened. `DROPPED` and `FAILED` say the send ended, and `ABANDONED` that the user ended it. An abandoned send whose coins then leave view is `UNWATCHED` until they return: the wallet cannot judge it, and the abandon is stored with the row so it comes back with the coins.
+
+**IG-Q128 — the refusal's name and `data.file`'s values — RECOMMENDED 2026-12-23; the names are Rick's to rule.** `WALLET_FILE_UNUSABLE`.
+
+- **The same key for the same fault (IG-5).** The daemon refuses a data directory that is a symbolic link, not a directory, or another account's as `config.data-dir.unusable`, and one other accounts can enter as `config.data-dir.exposed` (§5). This refusal is the first class. The second never refuses here: a wallet file other accounts can read is tightened. `-29016 CURVE_TREE_STORE_UNUSABLE` and the persona Tor's `unusable` cause (§23) use the word the same way: the thing is there and this program cannot use it as it is.
+- **`exposed` is not the name.** It would say other accounts can read the file, which is the case that is repaired without a word, and it is false for a link to a private file.
+- **`data.file`'s values are the files' own suffixes**, which a person sees in the folder, so no second vocabulary names them. `wallet` is the wallet file, whose default extension it is.
+
 ---
 
 ## 21. Part D — checking a configuration, and the file an install ships
@@ -1755,6 +1744,8 @@ The `pow` switch on a header read has no code (IG-F24), and a bounded `chain_coi
 - **`section`, not `reference`.** The section *is* the list of references, in the order the header's root commits; a second term for each element would add a name for no reader.
 - **The bodies ride beside the references.** A reader matches each body to its reference by hash, as P2P 2014 carries them; a body this node no longer holds is simply absent from the list.
 - **The header field and its type take the term too.** The root commits the section, one reference per admitted bundle, so the block header's field is `section_root` and its type `SectionRoot` across the wire, types, rules, store and RPC. No wire byte changes; the domain label stays `shekyl/archival-bundle-root-v1`.
+
+**IG-Q136 — a block read's section, asked for — RULED 2026-12-26 (Rick), for the wallet's reply bound (#2078).** IG-Q102 put a block's bundle section on `block_show` and `block_list` unconditionally: `section`, its references, and `section_body`, the bodies this node holds. The section grows with the chain's bundles, not with the block's weight, so a reader cannot bound a block read's reply by the block it asked for, and the wallet's scan, which bounds each reply before it reads it, never reads the section. *Ruled:* `section` is a request switch on `block_show` and `block_list`, off by default, and a block's `section` and `section_body` are present exactly when it is on (RW-Q4 as amended): absent, never an empty list a reader would take for a block that admits no bundle. The switch walks `block` → `section`, the edge IG-Q102 added; it modifies a whole block, so `block_header_show` and `block_header_list` do not take it. A reader that replays or captures a chain (the corpus fetch, the regtest capture) turns it on. RPC 4.26.
 
 ---
 
@@ -2137,5 +2128,3 @@ What the person sees follows from the ruling:
 - **While the serving half runs this way,** the custody half refuses a handoff the serving half cannot take, naming the serving half's alarm. A bond post waits on readiness, as it always does.
 
 **Glossary rows this Part would add, once ruled.** New terms: `staking` (subject; parent also `service`), `handoff` (under `stake`, a verb; also a grant's name), `replace` (under `handoff`), `detail` (under `status`), `failed` (under `service`: the service manager's start after this binary's start failed, systemd's `OnFailure=`; RULED 2026-12-26), `enrollment` (under `wallet` and `staking`: what a staking service is given to admit this wallet; RULED 2026-12-26). `show` gains the parent `enrollment`. New parents: `install` and `remove` under `staking`; `endpoint` and `bundle` under `staking`; `show` under `bundle` as an option path of both halves and `fingerprint` under `client` as one of `shekyl-shardd`, which they already walk. `yes` gains the parents `handoff` and `remove`.
-
-**IG-Q136 — a block read's section, asked for — RULED 2026-12-26 (Rick), for the wallet's reply bound (#2078).** IG-Q102 put a block's bundle section on `block_show` and `block_list` unconditionally: `section`, its references, and `section_body`, the bodies this node holds. The section grows with the chain's bundles, not with the block's weight, so a reader cannot bound a block read's reply by the block it asked for, and the wallet's scan, which bounds each reply before it reads it, never reads the section. *Ruled:* `section` is a request switch on `block_show` and `block_list`, off by default, and a block's `section` and `section_body` are present exactly when it is on (RW-Q4 as amended): absent, never an empty list a reader would take for a block that admits no bundle. The switch walks `block` → `section`, the edge IG-Q102 added; it modifies a whole block, so `block_header_show` and `block_header_list` do not take it. A reader that replays or captures a chain (the corpus fetch, the regtest capture) turns it on. RPC 4.26.

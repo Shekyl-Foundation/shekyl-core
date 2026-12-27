@@ -14,7 +14,9 @@ existing spelling. There is no backward compatibility before genesis: a
 renamed spelling leaves no trace and no migration table; our own scripts
 and configs are fixed in the same change. The glossary tree and the name
 tables are in shekyl-core's [`INPUT_GRAMMAR.md`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/docs/design/INPUT_GRAMMAR.md);
-this rule holds the rules only.
+this rule holds the rules only, as amended since. That document's §2
+lists each amendment with its date and ruling, and an `IG-Qn` here is a
+question there, which records its ruling.
 
 ## Scope
 
@@ -30,217 +32,225 @@ names (`shekyl-logging`'s).
 
 **IG-1 Lexical.** An identifier is lowercase ASCII `[a-z][a-z0-9]*`
 segments. One path has three renderings and no other: words at the prompt
-(`chain height`); `-`-joined in option names and TOML keys
-(`log-level`); `_`-joined on the RPC wire for method, parameter and
-reply-field names (`chain_height`; RPC_WIRE RW-Q9). Identifiers,
-keywords and units are never translated.
+(`chain height`); `-`-joined in option names and TOML keys (`log-level`);
+`_`-joined on the RPC wire for method, parameter and reply-field names
+(`chain_height`; `docs/design/RPC_WIRE.md` RW-Q9). Identifiers, keywords
+and units are never translated.
 
 **IG-2 One vocabulary, as a tree.** The glossary is a tree of terms. Each
 term is defined once, project-wide, and lists its parents; a term with no
 parent is a *subject*. A term reused under several parents keeps its one
-meaning. Every segment of every name is a term in the tree, including
-plain words (`file`, `dir`, `max`, `help`): the gate has no exemption
-list. The glossary is acyclic: no term is its own ancestor through its
-parents, and the gate refuses a cycle. An edge expresses refinement only;
-a name that points at another subject does so by reference (IG-Q42 in
-`docs/design/INPUT_GRAMMAR.md`).
+meaning (`listen` under `clearnet`, `onion`, `rpc` and `view`). Every
+segment of every name is a term in the tree, including plain words
+(`file`, `dir`, `max`, `help`): the gate has no exemption list. The
+glossary is acyclic: no term is its own ancestor through its parents, and
+the gate refuses a cycle. An edge expresses refinement only; a name that
+points at another subject does so by reference (IG-Q42).
 
 **IG-3 Structure.** A name is a path through the tree: it starts at a
-subject and each segment is a child of the one before. A subject alone is
-a name. The qualifiers `max` and `min` may end any path. A path-valued
-option ends in `file` or `dir`. A term may both carry a value and have
-children. `dev` is a subject like any other (IG-8); its children may be
-other subjects. The gate checks that a name is well formed; whether it is
-an option is the table's. A command is a path whose last term is a
-*verb* (the command acts) or a *view* (a noun whose command prints it);
-verbs and views are terms of that kind under their parent, a subject that
-is itself a verb or a view is a command alone (`send`, `balance`), and
-each command has exactly one spelling. A view changes no state; a
-command that changes state ends in a verb. The gate walks every live and
-reserved name and every command in every binary's table (a REJECTED row is a
-refused spelling, exempt by kind; IG-10) and fails on: an undefined
-segment; an adjacent pair that is not a parent→child edge; a qualifier
-anywhere but last; a term defined twice. The edit that proves it can
-fail: add an option `socks-tor`.
+subject and each segment is a child of the one before
+(`tor-socks-password` is `tor` → `socks` → `password`). A subject alone is
+a name (`network`). The qualifiers `max` and `min` may end any path. A
+path-valued option ends in `file` or `dir`. A term may both carry a value
+and have children (`tor`, `tor-socks`). `dev` is a subject like any other
+(IG-8); its children may be other subjects (`dev-relay-cover`). The gate
+checks that a name is well formed; whether it is an option is the table's.
+A command is a path whose last term is a *verb* (the command acts) or a
+*view* (a noun whose command prints it); verbs and views are terms of that
+kind under their parent, a subject that is itself a verb or a view is a
+command alone (`send`, `balance`), and each command has exactly one
+spelling. A view changes no state; a command that changes state ends in a
+verb.
+
+The gate walks every live and reserved name and every command in every
+binary's table (an X row is a refused spelling, exempt by kind; IG-10) and
+fails on: an undefined segment; an adjacent pair that is not a
+parent→child edge in the tree; a qualifier anywhere but last; a term
+defined twice. The edit that proves it can fail: add an option
+`socks-tor`.
 
 **IG-4 No negation.** No term is `no`, `non`, `not`, `disable`, `enable`,
-`ignore`, `skip` or `without`. A switch defaults to off. A capability
-that is on by default is a closed set (`<on|off>`, or named modes).
+`ignore`, `skip` or `without`. A switch defaults to off. A capability that
+is on by default is a closed set (`<on|off>`, or named modes).
 
-**IG-5 One option per value; one name per option.** No two options set
-the same value; no aliases; no hidden duplicates; no short flags; no
-prefix abbreviation. A rename leaves no trace.
+**IG-5 One option per value; one name per option.** No two options set the
+same value; no aliases; no hidden duplicates; no short flags; no prefix
+abbreviation. A rename leaves no trace.
 
-**IG-6 Value kinds.** A kind is a syntax, and every option has exactly
-one: switch; one-of (a closed lowercase keyword set, default named);
-integer (decimal, no sign unless the row allows it, no separators);
-quantity (an integer and a unit — bytes `B KiB MiB GiB TiB`, IEC only,
-`KB`/`MB` refused; rates the same over `/s`; durations `ms s min h d`);
-endpoint (a literal IP and a port; no hostnames); peer-endpoint (an
-endpoint or `<v3>.onion:port`); address (a Shekyl address, checked
-against the network); account (a Windows account by its whole name:
-`COMPUTER\user`, `DOMAIN\user` or `NT SERVICE\name`; one named without its
-computer or domain is refused); origin (an explicit web origin, RFC 6454: scheme `http` or
-`https`, a host, an optional port, nothing after; `*` is refused); hash
-(64 hexadecimal characters, a 32-byte value: a transaction id, a block
-hash or a key image); bytes (base64, RFC 4648 §4, padded: a block's or
-a transaction's serialized bytes; hex is the hash kind only, RPC_WIRE
-RW-Q4); amount (a
-decimal SKL amount with at most `DISPLAY_DECIMAL_POINT` fractional
-digits, `shekyl-units` the one source, parsed exactly to atomic units,
-never a float); name (a wallet's name: one path component, no
-separators); text (the rest of the line, verbatim); path
-(absolute only); secret (file only; never logged or echoed, shown in the
-startup line only as set; zeroized; held only in Rust); command (file only; an
-argument array run without a shell; placeholders are `{name}`, each
-name a glossary term under the row with one meaning everywhere, braces
-the only syntax, `%` literal, an unknown name refused); list
-and map of a scalar kind (the flag repeated, a map's entries as
-`key=value` with its keys a closed set named in the row; `none` is the
-empty list or map; a command-line list or map replaces the file's
-whole). A row narrows its
-kind with a constraint enforced by its constructor and may admit named
-keywords (`unlimited`, `auto`, `stdin`; paths are absolute, so a keyword
-never collides with a file). A row with no default is *unset* when not
-given, and the row states what unset means; there are no sentinel
-values. There are no floating-point values anywhere in the grammar.
+**IG-6 Value kinds.** A kind is a syntax. Every option has exactly one:
 
-**IG-7 Surfaces.** Each row says where it may be given. Command-line
-only: `help`, `version`, `network`, `config-file`, `service` (each selects
-which file is read, so a key in that file could only restate or
-contradict it) and `config-verify` (a key in the file would make every
-start a check). Command-line only too, as a class: every switch that
-acts and exits (such as `rpc-key-create`), and every switch that changes
-what one start does, since in the file it would make every start do it.
-A row of the class says which of the two it is. File only: every secret
+| Kind | CLI | File | Syntax |
+|---|---|---|---|
+| switch | `--x` | `x = true` / `false` | default off |
+| one-of | `--x word` | `x = "word"` | a closed lowercase keyword set; the default is named |
+| integer | `--x 12` | `x = 12` | decimal, no sign unless the row allows it, no separators |
+| quantity | `--x 100MiB` | `x = "100MiB"` | an integer and a unit: bytes `B KiB MiB GiB TiB` (IEC only; `KB`/`MB` refused as ambiguous); rates the same over `/s`; durations `ms s min h d` |
+| endpoint | `--x 127.0.0.1:11029`, `--x [::1]:11029` | string | a literal IP and a port; no hostnames |
+| peer-endpoint | an endpoint, or `<v3>.onion:port` | string | |
+| address | `--x shekyl1…` | string | a Shekyl address, checked against the network |
+| hash | `--x 6f1c…` | string | 64 hexadecimal characters, a 32-byte value: a transaction id, a block hash or a key image |
+| bytes | `--x AAEC…` | string | base64 (RFC 4648 §4, padded): a block's or a transaction's serialized bytes; hex is the `hash` kind only (`docs/design/RPC_WIRE.md` RW-Q4) |
+| amount | `--x 1.5` | string | a decimal SKL amount with at most `DISPLAY_DECIMAL_POINT` fractional digits (`shekyl-units`, the one source), parsed exactly to atomic units; never a float |
+| name | `--x miner` | string | a wallet's name: one path component, no separators |
+| account | `--x HOST\user` | string | a Windows account by its whole name: `COMPUTER\user`, `DOMAIN\user` or `NT SERVICE\name`; one named without its computer or domain is refused (IG-Q125) |
+| text | the rest of the line | string | free text, verbatim |
+| origin | `--x https://host:443` | string | an explicit web origin (RFC 6454): scheme `http` or `https`, a host, an optional port, nothing after; `*` is refused |
+| path | `--x /abs/path` | string | absolute only |
+| secret | not accepted | string | file only; never logged or echoed, and shown in the startup line only as set; zeroized; held only in Rust |
+| command | not accepted | array of strings `["/path/prog", "arg", "{height}"]` | file only; run without a shell; placeholders are `{name}`, each name a glossary term under the row with one meaning everywhere; braces are the only syntax, `%` is literal; an unknown name refuses |
+| list (of a scalar kind) | the flag repeated | an array under the same key | the keyword `none` is the empty list; a CLI list replaces the file's list whole |
+| map (of a scalar kind) | `--x key=value`, repeated | a table under the same key | keys are a closed set named in the row; the keyword `none` is the empty map; a CLI map replaces the file's map whole |
+
+A row narrows its kind with a constraint stated in the row and enforced by
+its constructor (a range, "global unicast only", "onion only"). A row may
+admit named keywords from the closed keyword set alongside its kind
+(`unlimited`, `auto`, `stdin`); paths are absolute, so a keyword never
+collides with a file. A row with no default is *unset* when not given, and
+the row states what unset means; there are no sentinel values. There are
+no floating-point values anywhere in the grammar.
+
+**IG-7 Surfaces.** Each row says where it may be given. Command-line only:
+`help`, `version`, `network`, `config-file`, `service` (each selects which
+file is read, so a key in that file could only restate or contradict it)
+and `config-verify` (a key in the file would make every start a check).
+Command-line only too, as a class: every switch that acts and exits
+(IG-Q109's shape, such as `rpc-key-create` or `wallet-enrollment`), and
+every switch that changes what one start does (`service-failed`, IG-Q139),
+since in the file it would make every start do it. File only: every secret
 and every command value. Everything else: both, CLI winning per key.
 
 **IG-8 Development levers.** A `dev-` option is hidden from help and
-generated docs, names the networks it is accepted on as data in its row
-(a `dev-` option given on any other network is refused at parse; shekyl-core's
-[`171-network-uniformity`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/171-network-uniformity.mdc)), and is announced at every start when set. It follows every other
-rule. No `dev-` option is ever accepted on mainnet: a lever mainnet
-genuinely needs is not a development lever and gets a public row.
+generated docs, names the networks it is accepted on as data in its row (a
+`dev-` option given on any other network is refused at parse;
+shekyl-core's
+[`171-network-uniformity`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/171-network-uniformity.mdc)),
+and is announced at every start when set. It follows every other rule. No
+`dev-` option is ever accepted on mainnet: a lever mainnet genuinely needs
+is not a development lever and gets a public row.
 
 **IG-9 One table per binary, generated everything.** The table row: id,
 name, kind, constraint, keywords, default (a value, unset, or "derived
-from the network row"), surfaces, runtime (`yes` or `no`: whether
-`option set` accepts the row, IG-12), grant (`health`, `status`, `peers`
-or `config`, default `config`: the grant under which `option show`
-discloses the row; RPC_CHANNEL §6.4, RT-O24), visibility (`public` /
-`dev` / `rejected` / `reserved`), accepted networks (`dev` only), owning
-subsystem, help text. A row names `health` only if it passes
-RPC_CHANNEL §6.1's line for that grant: a client needs it to decide
-whether it can use the node now, and it says nothing lasting about the
-node. The peer, closed-peer and ban rows are `peers`; everything that
-describes the host or links the operator (`mine-address`, `tor-onion`,
-paths, SOCKS endpoints, notify commands) is `config`; a secret's value is
-shown under no grant. From the table: `--help`, completion, the
+from the network row"), surfaces, runtime (`yes` or `no`: whether `option
+set` accepts the row, IG-12), grant (`health`, `status`, `peers` or
+`config`, default `config`: the grant under which `option show` discloses
+the row; `docs/design/RPC_CHANNEL.md` §6.4, RT-O24), visibility (`public`
+/ `dev` / `rejected` / `reserved`), accepted networks (`dev` only), owning
+subsystem, help text. From the table: `--help`, completion, the
 documentation tables, and an annotated TOML example. A gate regenerates
-the docs and diffs them, and asserts the table is non-empty (rule 47).
+the docs and diffs them, and asserts the table is non-empty (rule 47). A
+row names `health` only if it passes RPC_CHANNEL §6.1's line for that
+grant: a client needs it to decide whether it can use the node now, and it
+says nothing lasting about the node; no row does today. The peer,
+closed-peer and ban rows are `peers`; everything that describes the host
+or links the operator (`mine-address`, `tor-onion`, paths, SOCKS
+endpoints, notify commands) is `config`; a secret's value is shown under
+no grant.
 
 **IG-10 Unknown and refused names.** An unknown name is one general
 refusal that names the nearest live name, computed from the table (edit
 distance), never from a hand list. A REJECTED row (a feature deliberately
 refused) carries its reason and a pointer to the decision; it is never
-accepted, never in help, and its refusal states the reason. A REJECTED
-row is a contract entry in the sense of rule 23, not a code symbol: it is
+accepted, never in help, and its refusal states the reason. A REJECTED row
+is a contract entry in the sense of rule 23, not a code symbol: it is
 never deleted as dead. A RESERVED row (a name held for a ruled future
 option; rule 23's reserved slot) is the same kind of entry: never
 accepted, never in help, and its refusal names what the name is reserved
-for and where that is ruled. Each REJECTED and RESERVED row records
-what its name takes on the command line, a value or nothing: what it
+for and where that is ruled. Each REJECTED and RESERVED row records what
+its name takes on the command line, a value or nothing (`Takes`): what it
 took when it was live, or what it will take. The reader refuses the name
-once and passes over its value, so a refused option given with its value
-is one refusal and not a refusal plus a stray word, and on `shekyl-cli`
-the value never becomes the command. A following `--option` is never
-taken as that value. An unknown name has no row to say what it takes, so
-what follows it is read as written.
+once and passes over its value, so an operator's `--rpc-admin-listen
+127.0.0.1:11029` is one `config.name.rejected` and not a refusal plus a
+stray word, and on `shekyl-cli` the value never becomes the command. A
+following `--option` is never taken as that value. An unknown name has no
+row to say what it takes, so what follows it is read as written.
 
 **IG-11 Diagnostics.** Every refusal is a typed value: a stable code
 (`config.value.range`, `config.file.permissions`, …), the option, the
-source (`cli`, `file:path:line`, `default`, `runtime`) and named parameters. One
-renderer turns it into the English message, which states what was wrong,
-where, and what to do (rule 82). Machine output and logs carry the code.
-A configuration refusal exits with status 2; a runtime failure with 1.
-Every refusal or failure that ends a server's start goes through one
-path: standard error, and the log file as soon as the configuration
-names one, appended as the logger appends (created owner-only when its
-directory exists; the directory is never created) and, once the logger
-runs, through its sinks. `config-verify` writes nothing, a refusal
-included. A file the start replaces that another program held open past
-the wait is refused as `config.replace.held-open`, naming the file and
-the directory to exclude from scanning; one whose read-only attribute is
-set is refused as `config.replace.read-only`, naming the file and saying
-to clear the attribute. The two are told apart by reading the attribute,
-never folded into one.
+source (`cli`, `file:path:line`, `default`, `runtime`) and named
+parameters. One renderer turns it into the English message, which states
+what was wrong, where, and what to do (rule 82). Machine output and logs
+carry the code. A configuration refusal exits with status 2; a runtime
+failure with 1. Every refusal or failure that ends a daemon start goes
+through one path (`shekyl-daemon`'s `run::StartEnd`): standard error, and
+the log file as soon as the configuration names one, appended as the
+logger appends (created at `0600` when its directory exists, the directory
+never created) and, once the logger runs, through its two sinks.
+`--config-verify` writes nothing, a refusal included.
+`config.replace.held-open` is the refusal for a file the start replaces (a
+rendezvous record, the bundle, the console key) that another program held
+open past the wait; it names the file and the directory to exclude from
+scanning, most likely from an antivirus scanner or a search indexer.
+`config.replace.read-only` is the refusal for such a file whose read-only
+attribute is set; it names the file and says to clear the attribute. The
+two are told apart by reading the attribute, never folded into one.
 
 **IG-12 Runtime changes share the constructor.** A value that can also
 change while running (rates, log level and categories, mining) is marked
 runtime in its row (IG-9) and is built by the same constructor on both
 surfaces, with the same refusals. `option set <name> <value>` changes it:
-it refuses a row not marked runtime with a typed code, requires the
-`node` grant, and never writes the file. `option show [<name>]` reports
-each value with its source (`default`, `file`, `cli`, `runtime`) and
-returns each row whose grant (IG-9) the caller holds; a row the caller
-may not see is absent, never emptied, and a secret's value is shown under
-no grant, only whether it is set. Every runtime row's default is writable
-as a value (`unlimited`, `none`), so `option set` returns a row to its
-default without a restart; what `option show` prints is valid input to
-`option set` and builds the same value; and no row is both runtime and a
-secret, which the gate asserts (RPC_CHANNEL §6.4, RT-O25, RT-O27). Mining
-changes while running through `mine start` and `mine stop` instead,
-which build `mine-threads` through its constructor, so that row is
-not marked runtime. `mine-address` is the config row, not an argument
-of `mine start`, and is not marked runtime either. The live value is
-owned by its subsystem. No binary ever writes its own config file.
+it refuses a row not marked runtime with a typed code, requires the `node`
+grant, and never writes the file. `option show [<name>]` reports each
+value with its source (`default`, `file`, `cli`, `runtime`) and returns
+each row whose grant (IG-9) the caller holds; a row the caller may not see
+is absent, never emptied, and a secret's value is shown under no grant,
+only whether it is set. Every runtime row's default is writable as a value
+(`unlimited`, `none`), so `option set` returns a row to its default
+without a restart; what `option show` prints is valid input to `option
+set` and builds the same value; and no row is both runtime and a secret,
+which the gate asserts (RPC_CHANNEL §6.4, RT-O25, RT-O27). Mining changes
+while running through `mine start` and `mine stop` instead, which build
+`mine-threads` through its constructor, so that row is not marked runtime.
+`mine-address` is the config row, not an argument of `mine start`, and is
+not marked runtime either. The live value is owned by its subsystem. No
+binary ever writes its own config file.
 
 **IG-13 Inputs come from the table, and nowhere else.** No option value
-comes from the environment. Default paths come from the operating
-system's account and known-folder interfaces, never from `HOME`, `XDG_*`
-or `%APPDATA%`. Each binary's per-account root is the passwd entry's home
+comes from the environment. Default paths come from the operating system's
+account and known-folder interfaces, never from `HOME`, `XDG_*` or
+`%APPDATA%`. Each binary's per-account root is the passwd entry's home
 plus `.shekyl` on Linux, FreeBSD and macOS, and
 `SHGetKnownFolderPath(FOLDERID_LocalAppData)` plus `Shekyl` on Windows,
 never Roaming AppData, which copies the wallet and its config to domain
-servers (rule 36); a run-as-user daemon's data and log defaults, the wallet
-directory and the wallet binaries' config files sit under it. On Windows
-the daemon's run mode selects its root, and every default path it derives
-(`config-file`, `data-dir`, `log-file`) sits under that root: run-as-user
-uses the per-account root and `service` uses
+servers (rule 36); a run-as-user daemon's data and log defaults, the
+wallet directory and the wallet binaries' config files sit under it. On
+Windows the daemon's run mode selects its root, and every default path it
+derives (`config-file`, `data-dir`, `log-file`) sits under that root:
+run-as-user uses the per-account root and `service` (IG-Q36) uses
 `%ProgramData%\shekyl\`, which only the installer creates (owner and ACL:
 Administrators, SYSTEM and the service account); the daemon never creates
 the machine-wide root, and one that is missing, mis-owned or writable by
-others refuses with a typed code. On Linux, FreeBSD and macOS the run
-mode does not move the configuration file, which is `/etc/shekyl/` in
-both modes; a run-as-user daemon's root is the per-account root and a
-`service` daemon's is the service's data home, which its checks hold to
-the service account. On every platform and in both run modes a node's
-default data directory is `<root>/<network>`, mainnet included, and its
-default log file sits inside that directory. A service refuses
-`data-dir`, so no unit, script or Windows registration passes it; a
-packaged unit may pass `log-file`, to put the log in the platform's log
-directory. A service account's passwd home is unset or `/nonexistent`,
-so it has no per-account root: it runs with `service`, whose root is the
-service's data home. The only environment reads permitted are
+others refuses with a typed code. On Linux, FreeBSD and macOS the run mode
+does not move the configuration file, which is R2's `/etc/shekyl/` in both
+modes; a run-as-user daemon's root is the per-account root and a `service`
+daemon's is the service's data home (IG-Q105). On every platform and in
+both run modes a node's default data directory is `<root>/<network>`,
+mainnet included, and its default log file sits inside that directory; a
+service refuses `data-dir`, so no unit, script or Windows registration
+passes it. A packaged unit may pass `log-file`, to put the log in the
+platform's log directory. The only environment reads permitted are
 presentation-only (terminal capabilities that change rendering, never a
 value). Every resolved default path appears in the startup line with its
-source.
+source. A service account's passwd home is unset or `/nonexistent`, so it
+has no per-account root: it runs with `service`, whose root is the
+service's data home (IG-Q105).
 
 **IG-14 Required announcements are not log events.** The
 effective-configuration line, `dev-` lever warnings and posture warnings
-(clearnet-only, offline, a plaintext RPC listener bound beyond
-loopback) reach the log and standard error at every server start
-whatever the log level, and so does a stop the operator asked for
-(`stop requested by` its cause: a signal, a console event or the RPC's
-stop), with no level tag. Under a Windows service the log file is their
-one home: a service starts with no standard error, and a write to it is
-discarded without an error. So `log-file` has a default in the service's
-own folder, and a start that cannot write it is refused. A forced stop
-(chain sync's owner ending on its own) is an error event (`chain sync
-stopped:` the cause) and fails the exit. The effective-configuration
-line shows every value and its source; a secret is shown as set,
-never its value (IG-6). `shekyl-cli` is not a server: it shows that line
-only under `config-verify`, and keeps its exposure warnings at every run.
+(clearnet-only, offline, a plaintext RPC listener bound beyond loopback)
+reach the log and standard error at every server start whatever the log
+level, and so does a stop the operator asked for (`stop requested by` its
+cause: a signal, a console event or the RPC's `stop_daemon`), with no
+level tag. Under a Windows service the log file is their one home: a
+service starts with no standard error, and a write to it is discarded
+without an error, so nothing is shown there and nothing is reported lost.
+The log file is always there to take them: `log-file` has a default in the
+service's own folder, and a start that cannot write it is refused. A
+forced stop (chain sync's owner ending on its own) is an error event
+(`chain sync stopped:` the cause) and fails the exit. The
+effective-configuration line shows every value and its source; a secret is
+shown as set, never its value (IG-6). `shekyl-cli` is not a server: it
+shows that line only under `config-verify`, and keeps its exposure
+warnings at every run.
 
 **IG-15 Home.** These rules are this file, and only this file:
 `docs/design/INPUT_GRAMMAR.md` §2 points here and lists each amendment
