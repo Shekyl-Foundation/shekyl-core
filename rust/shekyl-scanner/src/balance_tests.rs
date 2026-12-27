@@ -10,8 +10,8 @@ use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
 use proptest::prelude::*;
 use shekyl_curve_primitives::Commitment;
 use shekyl_engine_state::{
-    AbandonEdge, OutputState, SendDestination, SendInputRef, SendJournalBlock, SendRecipient,
-    SpendHorizon, UnspendableReason,
+    AbandonEdge, InFlightSpendLocks, OutputState, SendDestination, SendInputRef, SendJournalBlock,
+    SendRecipient, SpendHorizon, SpendReadiness, UnspendableReason,
 };
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, OutputIndexInTx, TxHash};
 use shekyl_units::AtomicUnits;
@@ -43,6 +43,19 @@ fn td(gindex: u64, amount: u64, mined: u64) -> TransferDetails {
         unspendable: None,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
+    }
+}
+
+/// `row`'s state at `horizon`, the rule resolved for one row: the
+/// per-row reading the walk's legs are checked against.
+fn state_at(
+    row: &TransferDetails,
+    horizon: SpendHorizon,
+    locks: &InFlightSpendLocks,
+) -> OutputState {
+    match horizon.readiness() {
+        SpendReadiness::TreeOnly(rule) => row.state(rule, locks),
+        SpendReadiness::TreeAndDepth(rule) => row.state(rule, locks),
     }
 }
 
@@ -356,7 +369,7 @@ proptest! {
         let mut soonest: Option<BlockCount> = None;
         for row in &rows {
             let amount = row.amount().to_raw();
-            match row.state(horizon, &locks) {
+            match state_at(row, horizon, &locks) {
                 OutputState::Spent => {}
                 OutputState::Spendable => by_state[0] += amount,
                 OutputState::Incoming => {

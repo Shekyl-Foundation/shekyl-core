@@ -531,11 +531,27 @@ impl LedgerBlock {
         min_amount: Option<AtomicUnits>,
         spend_locks: &crate::send_journal_block::InFlightSpendLocks,
     ) -> Vec<(usize, &TransferDetails)> {
+        use crate::output_state::SpendReadiness;
+        match horizon.readiness() {
+            SpendReadiness::TreeOnly(r) => self.spendable_outputs_by(r, min_amount, spend_locks),
+            SpendReadiness::TreeAndDepth(r) => {
+                self.spendable_outputs_by(r, min_amount, spend_locks)
+            }
+        }
+    }
+
+    /// [`Self::spendable_outputs`]'s walk under one resolved rule.
+    fn spendable_outputs_by<R: crate::output_state::Readiness>(
+        &self,
+        readiness: R,
+        min_amount: Option<AtomicUnits>,
+        spend_locks: &crate::send_journal_block::InFlightSpendLocks,
+    ) -> Vec<(usize, &TransferDetails)> {
         self.transfers
             .iter()
             .enumerate()
             .filter(|(_, td)| {
-                if !td.is_spendable(horizon, spend_locks) {
+                if !td.is_spendable(readiness, spend_locks) {
                     return false;
                 }
                 if let Some(min) = min_amount {

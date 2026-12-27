@@ -35,7 +35,9 @@
 
 use std::collections::BTreeSet;
 
-use shekyl_engine_state::{OutputState, SendJournalBlock, SpendHorizon};
+use shekyl_engine_state::{
+    InFlightSpendLocks, OutputState, Readiness, SendJournalBlock, SpendHorizon, SpendReadiness,
+};
 use shekyl_types::{BlockCount, BlockHeight};
 use shekyl_units::AtomicUnits;
 
@@ -123,6 +125,33 @@ impl BalanceSummary {
                 .collect()
         };
 
+        // The rule is resolved once; each arm runs the one walk, built per
+        // rule, so no row tests it (`hot_path_bench_balance_compute`).
+        let mut summary = match horizon.readiness() {
+            SpendReadiness::TreeOnly(r) => Self::walk(transfers, r, &locks, &served),
+            SpendReadiness::TreeAndDepth(r) => Self::walk(transfers, r, &locks, &served),
+        };
+        summary.add_in_flight(journal, &scanned);
+        summary
+    }
+
+    /// The on-chain legs of `transfers` under one resolved rule: every row
+    /// classified once, the soonest incoming output measured once after
+    /// the walk.
+    ///
+    /// Not inlined: each rule's walk is a function of its own, so its loop
+    /// keeps the legs and the soonest height in registers. Inlined, the two
+    /// walks share [`Self::compute`]'s registers and the loop spills them,
+    /// 168,532 instructions at 10,000 rows against 151,057
+    /// (`hot_path_bench_balance_compute`).
+    #[inline(never)]
+    fn walk<R: Readiness>(
+        transfers: &[TransferDetails],
+        readiness: R,
+        locks: &InFlightSpendLocks,
+        served: &impl Fn(SpendHorizon, &TransferDetails) -> bool,
+    ) -> Self {
+        let horizon = readiness.horizon();
         // The legs are summed in locals and written once, so the loop keeps
         // them in registers (`hot_path_bench_balance_compute`).
         let (mut spendable, mut syncing, mut incoming, mut unspendable) = (
@@ -131,20 +160,17 @@ impl BalanceSummary {
             AtomicUnits::ZERO,
             AtomicUnits::ZERO,
         );
-        // The soonest incoming output. While the tree's wait covers the
-        // reorg depth this is the least eligible height, and the wait is
-        // measured once after the walk. A depth raised past the tree's
-        // wait keeps each row's first ready tip instead: the later of the
-        // two waits, and the least of those.
+        // The soonest incoming output, as the rule keeps it
+        // ([`Readiness::sooner`]).
         let mut soonest: Option<BlockHeight> = None;
         for td in transfers {
             let amount = td.amount();
-            match td.state(horizon, &locks) {
+            match td.state(readiness, locks) {
                 OutputState::Spent | OutputState::InFlight => {}
                 OutputState::Unspendable => unspendable = accumulate(unspendable, amount),
                 OutputState::Incoming => {
                     incoming = accumulate(incoming, amount);
-                    soonest = Some(horizon.sooner(soonest, td.block_height, td.eligible_height));
+                    soonest = Some(readiness.sooner(soonest, td.block_height, td.eligible_height));
                 }
                 OutputState::Spendable if served(horizon, td) => {
                     spendable = accumulate(spendable, amount);
@@ -152,16 +178,14 @@ impl BalanceSummary {
                 OutputState::Spendable => syncing = accumulate(syncing, amount),
             }
         }
-        let mut summary = Self {
+        Self {
             spendable,
             syncing,
             incoming,
-            incoming_wait: soonest.map(|least| horizon.incoming_wait(least)),
+            incoming_wait: soonest.map(|least| readiness.incoming_wait(least)),
             outgoing: AtomicUnits::ZERO,
             unspendable,
-        };
-        summary.add_in_flight(journal, &scanned);
-        summary
+        }
     }
 
     /// The balance of a wallet that has scanned nothing. It holds no

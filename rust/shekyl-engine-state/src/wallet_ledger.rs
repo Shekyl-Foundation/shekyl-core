@@ -967,6 +967,24 @@ mod tests {
     };
     use shekyl_types::{BlockCount, BlockHeight};
 
+    /// The spend rule at the highest tip under the default reorg depth,
+    /// resolved: the tree's, since the default depth is within the tree's wait.
+    /// For a test of what the in-flight locks exclude, where every output is
+    /// past its maturity.
+    fn default_rule_at_max_tip() -> crate::TreeOnly {
+        match crate::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(u64::MAX),
+            crate::MIN_REORG_DEPTH,
+        )
+        .readiness()
+        {
+            crate::SpendReadiness::TreeOnly(rule) => rule,
+            crate::SpendReadiness::TreeAndDepth(_) => {
+                panic!("the default depth is within the tree's wait")
+            }
+        }
+    }
+
     /// A rule that does not end the fixtures in this module: their heights
     /// sit far below `reference + max_age + depth`.
     fn holding_rule() -> SendEndRule {
@@ -2045,13 +2063,7 @@ mod tests {
         );
         assert_eq!(w.send_journal.rows[&txid].lock_baseline, Some(25));
         assert!(
-            !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    crate::MIN_REORG_DEPTH
-                ),
-                &locks
-            ),
+            !w.ledger.transfers[0].is_spendable(default_rule_at_max_tip(), &locks),
             "the armed lock excludes the carried input from selection"
         );
         w.check_invariants().expect("invariants hold after stamp");
@@ -2122,23 +2134,11 @@ mod tests {
             );
         }
         assert!(
-            !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    crate::MIN_REORG_DEPTH
-                ),
-                &locks
-            ),
+            !w.ledger.transfers[0].is_spendable(default_rule_at_max_tip(), &locks),
             "unspent carried input is excluded from selection"
         );
         assert!(
-            !w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    crate::MIN_REORG_DEPTH
-                ),
-                &locks
-            ),
+            !w.ledger.transfers[1].is_spendable(default_rule_at_max_tip(), &locks),
             "spent input stays unspendable via `spent`, not the lock"
         );
         assert_eq!(locks, w.spend_locks(), "derivation is pure");
@@ -2366,23 +2366,11 @@ mod tests {
             "a released abandoned row (baseline None) derives no lock"
         );
         assert!(
-            !w.ledger.transfers[0].is_spendable(
-                crate::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    crate::MIN_REORG_DEPTH
-                ),
-                &locks
-            ),
+            !w.ledger.transfers[0].is_spendable(default_rule_at_max_tip(), &locks),
             "the armed abandoned row's input stays excluded from selection"
         );
         assert!(
-            w.ledger.transfers[1].is_spendable(
-                crate::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    crate::MIN_REORG_DEPTH
-                ),
-                &locks
-            ),
+            w.ledger.transfers[1].is_spendable(default_rule_at_max_tip(), &locks),
             "the released row's input is selectable again"
         );
         w.check_invariants().expect("invariants hold");

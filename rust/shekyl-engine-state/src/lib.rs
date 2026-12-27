@@ -80,7 +80,9 @@ pub use ledger_indexes::LedgerIndexes;
 pub use local_label::{LocalLabel, SecretStr};
 pub use multisig_state::{MultisigState, Reservation, ReserveError, MULTISIG_STATE_VERSION};
 pub use output_commitment::OutputCommitment;
-pub use output_state::{OutputStanding, OutputState, SpendHorizon};
+pub use output_state::{
+    OutputStanding, OutputState, Readiness, SpendHorizon, SpendReadiness, TreeAndDepth, TreeOnly,
+};
 pub use payment_id::PaymentId;
 pub use payment_request::{
     check_payment_request_label, DisputeReason, ParsePaymentRequestIdError, PaymentRequest,

@@ -6001,11 +6001,18 @@ async fn mine_until_funding_at_reference(
             let Some(top) = tip.tip() else {
                 return false;
             };
-            let horizon = shekyl_engine_state::SpendHorizon::anchored(top, reference, depth);
-            state
+            let mut funding = state
                 .funding_outputs()
                 .iter()
-                .any(|r| r.p_slot == p_slot && r.ready(horizon))
+                .filter(|r| r.p_slot == p_slot);
+            match shekyl_engine_state::SpendHorizon::anchored(top, reference, depth).readiness() {
+                shekyl_engine_state::SpendReadiness::TreeOnly(rule) => {
+                    funding.any(|r| r.ready(rule))
+                }
+                shekyl_engine_state::SpendReadiness::TreeAndDepth(rule) => {
+                    funding.any(|r| r.ready(rule))
+                }
+            }
         });
         if at_reference {
             return;

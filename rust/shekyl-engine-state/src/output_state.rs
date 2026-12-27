@@ -41,8 +41,9 @@ use crate::transfer::{ReceivedOutput, TransferDetails, SPENDABLE_AGE};
 
 /// The rule a wallet at one synced tip spends against: the tip, the
 /// reference block it anchors to, and the session's reorg depth. Built once
-/// per read and handed to [`TransferDetails::state`] for every row, so a
-/// balance and a build at the same tip classify by the same rule.
+/// per read; a walk over rows resolves it once ([`Self::readiness`]) and
+/// hands the resolved rule to [`TransferDetails::state`] for every row, so
+/// a balance and a build at the same tip classify by the same rule.
 ///
 /// An output is ready when its leaf is in the reference block's tree and
 /// its block is the session's reorg depth deep. The tree alone makes an
@@ -59,14 +60,20 @@ pub struct SpendHorizon {
     tip: BlockHeight,
     reference: Option<BlockHeight>,
     reorg_depth: BlockCount,
-    /// The depth can refuse an output the reference tree would already
-    /// spend. False when the tree's own wait is at least the depth: an
-    /// output's leaf is not in that tree until its block is
-    /// [`tree_covers`] deep, so the depth check would not change
-    /// [`Self::ready`]. The balance then keeps one eligible height and
-    /// measures the wait once, which is the walk it did before the depth
-    /// was part of the rule.
-    depth_binds: bool,
+    /// Which [`Readiness`] this horizon resolves to, decided at
+    /// construction: whether the depth can refuse an output the
+    /// reference tree would already spend.
+    rule: Rule,
+}
+
+/// The two rules a horizon resolves to. Private: a walk reads the rule
+/// once, through [`SpendHorizon::readiness`], never per row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rule {
+    /// The tree's own wait covers the depth: [`TreeOnly`].
+    TreeOnly,
+    /// A raised depth can outlast the tree's wait: [`TreeAndDepth`].
+    TreeAndDepth,
 }
 
 /// Whether `depth` can hold an output back past the reference that sits
@@ -113,11 +120,27 @@ impl SpendHorizon {
             Some(reference) => tip.saturating_sub(reference),
             None => shekyl_curve_tree::REF_ANCHOR_AGE,
         };
+        let rule = if tree_covers(reorg_depth, behind) {
+            Rule::TreeOnly
+        } else {
+            Rule::TreeAndDepth
+        };
         Self {
             tip,
             reference,
             reorg_depth,
-            depth_binds: !tree_covers(reorg_depth, behind),
+            rule,
+        }
+    }
+
+    /// The rule a walk classifies its rows by, resolved: the walk matches
+    /// this once and runs one body generic over [`Readiness`], which the
+    /// compiler builds once per rule, so no row pays for the choice.
+    #[must_use]
+    pub const fn readiness(self) -> SpendReadiness {
+        match self.rule {
+            Rule::TreeOnly => SpendReadiness::TreeOnly(TreeOnly(self)),
+            Rule::TreeAndDepth => SpendReadiness::TreeAndDepth(TreeAndDepth(self)),
         }
     }
 
@@ -134,60 +157,17 @@ impl SpendHorizon {
         self.reference
     }
 
-    /// Whether an output received in block `block_height`, eligible at
-    /// `eligible_height`, can be spent at this horizon: its leaf is in the
-    /// reference block's tree and its block is the reorg depth deep. Per
-    /// row on every balance read, so `#[inline]`, like
-    /// [`InFlightSpendLocks::contains`].
+    /// Whether the reference block's tree holds a leaf eligible at
+    /// `eligible_height`; false before the chain anchors a reference.
     #[inline]
-    #[must_use]
-    pub fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
-        let in_tree = self
-            .reference
-            .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r));
-        // The depth is redundant exactly when the tree's wait covers it,
-        // and only for an eligible height at least the spendable age past
-        // its block, which is every height [`crate::transfer::eligible_height`]
-        // returns. Skipping the check there is the balance walk's old cost.
-        in_tree && (!self.depth_binds || self.buried(block_height))
-    }
-
-    /// The value the balance keeps for one more incoming output. When the
-    /// depth does not bind, that value is the eligible height, and the
-    /// least of them is the soonest. When it binds, the value is the
-    /// output's first ready tip, which the two waits do not let the least
-    /// eligible height stand for.
-    #[inline]
-    #[must_use]
-    pub fn sooner(
-        self,
-        least: Option<BlockHeight>,
-        block_height: BlockHeight,
-        eligible_height: BlockHeight,
-    ) -> BlockHeight {
-        let at = if self.depth_binds {
-            self.ready_at(block_height, eligible_height)
-        } else {
-            eligible_height
-        };
-        least.map_or(at, |held| held.min(at))
-    }
-
-    /// Blocks until the soonest incoming output, the `least` value
-    /// [`Self::sooner`] kept, is spendable.
-    #[inline]
-    #[must_use]
-    pub fn incoming_wait(self, least: BlockHeight) -> BlockCount {
-        if self.depth_binds {
-            self.wait_until(least)
-        } else {
-            shekyl_curve_tree::tip_blocks_until_in_tree(least, self.tip)
-        }
+    fn in_tree(self, eligible_height: BlockHeight) -> bool {
+        self.reference
+            .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r))
     }
 
     /// Blocks the tip must advance until an output received in block
     /// `block_height`, eligible at `eligible_height`, is
-    /// [`Self::ready`]: the later of its leaf entering the reference
+    /// [`Readiness::ready`]: the later of its leaf entering the reference
     /// block's tree and its block reaching the reorg depth. Never less for
     /// a later block or eligible height.
     #[inline]
@@ -205,11 +185,10 @@ impl SpendHorizon {
     }
 
     /// The first tip at which an output received in block `block_height`,
-    /// eligible at `eligible_height`, is [`Self::ready`]: the later of the
-    /// first tip whose reference tree holds its leaf
+    /// eligible at `eligible_height`, is [`Readiness::ready`]: the later of
+    /// the first tip whose reference tree holds its leaf
     /// ([`shekyl_curve_tree::first_tip_holding`]) and its block plus the
-    /// reorg depth. A balance keeps the least over its incoming rows and
-    /// asks [`Self::wait_until`] once (`hot_path_bench_balance_compute`).
+    /// reorg depth.
     #[inline]
     #[must_use]
     pub fn ready_at(self, block_height: BlockHeight, eligible_height: BlockHeight) -> BlockHeight {
@@ -223,6 +202,129 @@ impl SpendHorizon {
     #[must_use]
     pub fn wait_until(self, ready_at: BlockHeight) -> BlockCount {
         ready_at.saturating_sub(self.tip)
+    }
+}
+
+/// A [`SpendHorizon`] resolved to its rule ([`SpendHorizon::readiness`]).
+/// A walk matches it once and calls one body generic over [`Readiness`]
+/// with either arm; it has no row methods of its own, so no walk can
+/// carry the choice into its loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpendReadiness {
+    /// The tree's wait covers the reorg depth.
+    TreeOnly(TreeOnly),
+    /// A raised reorg depth can outlast the tree's wait.
+    TreeAndDepth(TreeAndDepth),
+}
+
+/// The spend rule of one horizon, per row: is an output ready, and when is
+/// the soonest incoming one. Implemented by the two rules a
+/// [`SpendHorizon`] resolves to and by nothing else (sealed), so a walk
+/// generic over it has the rule fixed for its whole loop. Per row on every
+/// balance read, so each method is `#[inline]`, like
+/// [`InFlightSpendLocks::contains`].
+pub trait Readiness: Copy + sealed::Sealed {
+    /// The horizon this rule was resolved from.
+    fn horizon(self) -> SpendHorizon;
+
+    /// Whether an output received in block `block_height`, eligible at
+    /// `eligible_height`, can be spent at this horizon: its leaf is in the
+    /// reference block's tree and its block is the reorg depth deep.
+    fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool;
+
+    /// The value the balance keeps for one more incoming output, the least
+    /// of `least` and this output's.
+    fn sooner(
+        self,
+        least: Option<BlockHeight>,
+        block_height: BlockHeight,
+        eligible_height: BlockHeight,
+    ) -> BlockHeight;
+
+    /// Blocks until the soonest incoming output, the `least` value
+    /// [`Self::sooner`] kept, is spendable.
+    fn incoming_wait(self, least: BlockHeight) -> BlockCount;
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::TreeOnly {}
+    impl Sealed for super::TreeAndDepth {}
+}
+
+/// The rule when the tree's wait covers the reorg depth: an output's leaf
+/// is not in the reference tree until its block is deeper than the depth,
+/// so the tree alone decides. The balance keeps the least eligible height
+/// and measures the wait once after the walk.
+///
+/// This holds for an eligible height at least the spendable age past its
+/// block, which is every height [`crate::transfer::eligible_height`]
+/// returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeOnly(SpendHorizon);
+
+impl Readiness for TreeOnly {
+    #[inline]
+    fn horizon(self) -> SpendHorizon {
+        self.0
+    }
+
+    #[inline]
+    fn ready(self, _block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
+        self.0.in_tree(eligible_height)
+    }
+
+    /// The eligible height: the least of them is the soonest.
+    #[inline]
+    fn sooner(
+        self,
+        least: Option<BlockHeight>,
+        _block_height: BlockHeight,
+        eligible_height: BlockHeight,
+    ) -> BlockHeight {
+        least.map_or(eligible_height, |held| held.min(eligible_height))
+    }
+
+    #[inline]
+    fn incoming_wait(self, least: BlockHeight) -> BlockCount {
+        shekyl_curve_tree::tip_blocks_until_in_tree(least, self.0.tip)
+    }
+}
+
+/// The rule when a session raised its reorg depth past the tree's wait:
+/// an output is ready once its leaf is in the reference tree and its
+/// block is the depth deep. The balance keeps each incoming row's first
+/// ready tip ([`SpendHorizon::ready_at`]), which the two waits do not let
+/// the least eligible height stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeAndDepth(SpendHorizon);
+
+impl Readiness for TreeAndDepth {
+    #[inline]
+    fn horizon(self) -> SpendHorizon {
+        self.0
+    }
+
+    #[inline]
+    fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
+        self.0.in_tree(eligible_height) && self.0.buried(block_height)
+    }
+
+    /// The output's first ready tip.
+    #[inline]
+    fn sooner(
+        self,
+        least: Option<BlockHeight>,
+        block_height: BlockHeight,
+        eligible_height: BlockHeight,
+    ) -> BlockHeight {
+        let at = self.0.ready_at(block_height, eligible_height);
+        least.map_or(at, |held| held.min(at))
+    }
+
+    #[inline]
+    fn incoming_wait(self, least: BlockHeight) -> BlockCount {
+        self.0.wait_until(least)
     }
 }
 
@@ -289,17 +391,18 @@ impl TransferDetails {
         )
     }
 
-    /// This output's state at `horizon`, given the journal's in-flight
-    /// locks: [`Self::standing`] plus [`SpendHorizon::ready`] (see the
-    /// module docs and [`OutputState`] for the precedence).
+    /// This output's state under `readiness`, a resolved
+    /// [`SpendHorizon`], given the journal's in-flight locks:
+    /// [`Self::standing`] plus [`Readiness::ready`] (see the module docs
+    /// and [`OutputState`] for the precedence).
     #[inline]
     #[must_use]
-    pub fn state(&self, horizon: SpendHorizon, locks: &InFlightSpendLocks) -> OutputState {
+    pub fn state<R: Readiness>(&self, readiness: R, locks: &InFlightSpendLocks) -> OutputState {
         match self.standing(locks) {
             OutputStanding::Spent => OutputState::Spent,
             OutputStanding::Unspendable => OutputState::Unspendable,
             OutputStanding::InFlight => OutputState::InFlight,
-            OutputStanding::OnChain if horizon.ready(self.block_height, self.eligible_height) => {
+            OutputStanding::OnChain if readiness.ready(self.block_height, self.eligible_height) => {
                 OutputState::Spendable
             }
             OutputStanding::OnChain => OutputState::Incoming,

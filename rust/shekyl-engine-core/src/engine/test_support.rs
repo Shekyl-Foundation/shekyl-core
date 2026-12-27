@@ -1232,6 +1232,24 @@ pub(crate) fn horizon_at(tip: u64) -> shekyl_engine_state::SpendHorizon {
     shekyl_engine_state::SpendHorizon::anchored(tip, tip, shekyl_engine_state::MIN_REORG_DEPTH)
 }
 
+/// The spend rule at the highest tip under the default reorg depth,
+/// resolved: the tree's, since the default depth is within the tree's wait.
+/// For a test of what the in-flight locks exclude, where every output is
+/// past its maturity.
+pub(crate) fn default_rule_at_max_tip() -> shekyl_engine_state::TreeOnly {
+    match shekyl_engine_state::SpendHorizon::at_tip(
+        shekyl_types::BlockHeight::from_raw(u64::MAX),
+        shekyl_engine_state::MIN_REORG_DEPTH,
+    )
+    .readiness()
+    {
+        shekyl_engine_state::SpendReadiness::TreeOnly(rule) => rule,
+        shekyl_engine_state::SpendReadiness::TreeAndDepth(_) => {
+            panic!("the default depth is within the tree's wait")
+        }
+    }
+}
+
 /// (one owner: a field added to the record is applied there once, and the
 /// in-crate suites and the `test-helpers` downstream consumers share it).
 /// `spendable_height` is derived through the same shared X5 maturity math the

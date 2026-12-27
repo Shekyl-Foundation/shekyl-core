@@ -293,15 +293,17 @@ pub struct PFundingOutputRecord {
 }
 
 impl PFundingOutputRecord {
-    /// Whether a persona's spend at `horizon` can spend this output: its
+    /// Whether a persona's spend under `readiness`, its resolved
+    /// [`SpendHorizon`](crate::SpendHorizon), can spend this output: its
     /// leaf is in the tree at the spend's reference and its block is the
     /// session's reorg depth deep
-    /// ([`SpendHorizon::ready`](crate::SpendHorizon::ready)). Every persona
+    /// ([`Readiness::ready`](crate::Readiness::ready)). Every persona
     /// spend asks this, so none spends an output a reorg the session
     /// follows could still take back.
+    #[inline]
     #[must_use]
-    pub fn ready(&self, horizon: crate::SpendHorizon) -> bool {
-        horizon.ready(self.height, self.spendable_height)
+    pub fn ready<R: crate::Readiness>(&self, readiness: R) -> bool {
+        readiness.ready(self.height, self.spendable_height)
     }
 }
 

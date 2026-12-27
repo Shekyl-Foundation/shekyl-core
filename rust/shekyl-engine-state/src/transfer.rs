@@ -410,7 +410,8 @@ pub struct TransferDetails {
 }
 
 impl TransferDetails {
-    /// Whether a send could use this output at `horizon`: the
+    /// Whether a send could use this output under `readiness`, a resolved
+    /// [`SpendHorizon`](crate::SpendHorizon): the
     /// [`Self::state`] classifier's `Spendable` (module
     /// [`crate::output_state`]). The lock map is journal-derived
     /// ([`crate::SendJournalBlock::spend_locks`]); taking
@@ -419,12 +420,12 @@ impl TransferDetails {
     /// check tied to the derivation at compile time.
     #[inline]
     #[must_use]
-    pub fn is_spendable(
+    pub fn is_spendable<R: crate::output_state::Readiness>(
         &self,
-        horizon: crate::output_state::SpendHorizon,
+        readiness: R,
         spend_locks: &crate::send_journal_block::InFlightSpendLocks,
     ) -> bool {
-        self.state(horizon, spend_locks) == crate::output_state::OutputState::Spendable
+        self.state(readiness, spend_locks) == crate::output_state::OutputState::Spendable
     }
 
     /// The amount held in this output.

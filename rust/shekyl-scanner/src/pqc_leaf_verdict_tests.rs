@@ -78,6 +78,24 @@ fn scan_one(wallet: BenchWalletKeys, block: ScannableBlock) -> Option<Unspendabl
     outputs[0].unspendable()
 }
 
+/// The spend rule at the highest tip under the default reorg depth,
+/// resolved: the tree's, since the default depth is within the tree's wait.
+/// For a test of what the in-flight locks exclude, where every output is
+/// past its maturity.
+fn default_rule_at_max_tip() -> shekyl_engine_state::TreeOnly {
+    match shekyl_engine_state::SpendHorizon::at_tip(
+        shekyl_types::BlockHeight::from_raw(u64::MAX),
+        shekyl_engine_state::MIN_REORG_DEPTH,
+    )
+    .readiness()
+    {
+        shekyl_engine_state::SpendReadiness::TreeOnly(rule) => rule,
+        shekyl_engine_state::SpendReadiness::TreeAndDepth(_) => {
+            panic!("the default depth is within the tree's wait")
+        }
+    }
+}
+
 fn no_locks() -> InFlightSpendLocks {
     SendJournalBlock::empty().spend_locks()
 }
@@ -175,13 +193,7 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
         td.tx_hash, sender_tx_hash,
         "the row names the sender's transaction (rule 82)"
     );
-    assert!(!td.is_spendable(
-        shekyl_engine_state::SpendHorizon::at_tip(
-            shekyl_types::BlockHeight::from_raw(u64::MAX),
-            shekyl_engine_state::MIN_REORG_DEPTH
-        ),
-        &no_locks()
-    ));
+    assert!(!td.is_spendable(default_rule_at_max_tip(), &no_locks()));
 
     let amount = td.amount();
     let summary = BalanceSummary::compute_all_served(

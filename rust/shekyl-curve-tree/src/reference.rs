@@ -185,12 +185,18 @@ pub fn drained_through(reference_height: shekyl_types::BlockHeight) -> shekyl_ty
 /// A leaf whose maturity equals the reference height is not in that root; it
 /// enters when the next block connects. Every wallet path that selects
 /// inputs against a reference block uses this predicate.
+///
+/// Matured through `reference_height − 1`, and nothing at height 0, is
+/// matured below `reference_height`: one comparison. The balance walk asks
+/// this of every row, where the cutoff and the zero test cost about four
+/// instructions more (`hot_path_bench_balance_compute`).
+#[inline]
 #[must_use]
 pub fn in_tree_at_reference(
     maturity_height: shekyl_types::BlockHeight,
     reference_height: shekyl_types::BlockHeight,
 ) -> bool {
-    !reference_height.is_zero() && maturity_height <= drained_through(reference_height)
+    maturity_height < reference_height
 }
 
 /// Blocks from `reference_height` until a leaf maturing at `maturity_height`
@@ -496,6 +502,19 @@ mod tests {
             }
             assert!(!in_tree_at_reference(reference, reference));
             assert_eq!(blocks_until_in_tree(reference, reference), BlockCount::ONE);
+        }
+        for (m, r) in [
+            (u64::MAX - 1, u64::MAX),
+            (u64::MAX, u64::MAX),
+            (0, u64::MAX),
+            (u64::MAX, 1),
+        ] {
+            let (maturity, reference) = (BlockHeight::from_raw(m), BlockHeight::from_raw(r));
+            assert_eq!(
+                in_tree_at_reference(maturity, reference),
+                !reference.is_zero() && maturity <= drained_through(reference),
+                "maturity {m}, reference {r}"
+            );
         }
     }
 

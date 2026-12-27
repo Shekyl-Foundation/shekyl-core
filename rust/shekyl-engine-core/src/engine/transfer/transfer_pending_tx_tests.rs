@@ -1906,10 +1906,7 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
         assert_eq!(lock.tx_hash, tx_hash);
         assert!(
             !td.is_spendable(
-                shekyl_engine_state::SpendHorizon::at_tip(
-                    shekyl_types::BlockHeight::from_raw(u64::MAX),
-                    shekyl_engine_state::MIN_REORG_DEPTH
-                ),
+                crate::engine::test_support::default_rule_at_max_tip(),
                 &spend_locks
             ),
             "journal-locked output must be excluded from selection"
@@ -2276,10 +2273,7 @@ async fn submit_already_in_chain_above_synced_clamps_the_lock_baseline() {
             );
             assert!(
                 !td.is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(
-                        shekyl_types::BlockHeight::from_raw(u64::MAX),
-                        shekyl_engine_state::MIN_REORG_DEPTH
-                    ),
+                    crate::engine::test_support::default_rule_at_max_tip(),
                     &spend_locks
                 ),
                 "journal-locked output must be excluded from selection"
@@ -2459,10 +2453,7 @@ async fn submit_already_in_pool_surfaces_verdict_without_changing_disposition() 
             assert_eq!(lock.tx_hash, expected_hash);
             assert!(
                 !td.is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(
-                        shekyl_types::BlockHeight::from_raw(u64::MAX),
-                        shekyl_engine_state::MIN_REORG_DEPTH
-                    ),
+                    crate::engine::test_support::default_rule_at_max_tip(),
                     &spend_locks
                 ),
                 "journal-locked output must be excluded from selection"
