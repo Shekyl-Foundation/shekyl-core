@@ -15,7 +15,7 @@ use crate::engine::key_actor::key_set::ExitKeySets;
 use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::{
     LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
@@ -29,6 +29,46 @@ use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 use super::serving_slot::{serving_slot_at_open, ServingAtOpen};
 use super::support::rederivation_failure_detail;
 use super::StakeIntent;
+
+/// The slots an open derives keys for (`REGISTERED_EXIT_OUTPUTS.md` REO-D4,
+/// point 1). One function names both sets, so the exit-key set covers every
+/// bundle by construction.
+pub(crate) struct OpenSlots {
+    /// The slots whose persona bundle the stake engine holds: the bonded
+    /// slots, the cursor and its lookahead, and a first stake's slot
+    /// (`{S} ∪ lookahead`, `ARCHIVAL_STAKE_ACTIVATION_PLAN.md` §5.0 step 3).
+    /// Empty when no stake engine opens.
+    pub(crate) bundles: std::collections::BTreeSet<u32>,
+    /// The slots whose exit keys the key owner holds: the probe window the
+    /// bond watch covers, and every slot in [`Self::bundles`].
+    pub(crate) exit_keys: std::collections::BTreeSet<u32>,
+}
+
+impl OpenSlots {
+    /// Name the slots of an open over `staking`. A stake engine opens for a
+    /// staker, or for a first stake's `stake_intent`, and only then are
+    /// there bundles.
+    pub(crate) fn name(staking: &StakingBlock, stake_intent: Option<StakeIntent>) -> Self {
+        let mut bundles = std::collections::BTreeSet::new();
+        if staking.staking_enabled || stake_intent.is_some() {
+            bundles = staking.derive_forward_slots(ARCHIVAL_PERSONA_LOOKAHEAD);
+            // SA-R1-a: the intent slot rides the derive set, normally
+            // already inside the lookahead window (the monotone cursor IS
+            // the next slot), but unioned explicitly so the bootstrap spawn
+            // is the real spawn even for a non-default slot.
+            if let Some(intent) = stake_intent {
+                bundles.insert(intent.slot().to_raw());
+            }
+        }
+        let exit_keys = staking
+            .persona_id_cache
+            .keys()
+            .copied()
+            .chain(bundles.iter().copied())
+            .collect();
+        Self { bundles, exit_keys }
+    }
+}
 
 impl Engine<SoloSigner> {
     /// Internal field-by-field assembly used by [`Self::create`] and
@@ -224,21 +264,21 @@ impl Engine<SoloSigner> {
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
-        // The exit keys of every slot the release watch covers. Derived
-        // once, here, where the seed's borrow already is. The persona
-        // bundles below are built from this set, and only then does it
-        // move into the key actor. No message carries one (`key_set`).
-        // A refusal before that spawn drops the set and starts no actor.
-        let exit_keys = ExitKeySets::derive(
-            master_seed,
-            network,
-            ledger.staking.persona_id_cache.keys().copied(),
-        )
-        .map_err(|e| {
-            OpenError::Key(KeyError::Primitive {
-                detail: rederivation_failure_detail(&e),
-            })
-        })?;
+        // The slots this open derives keys for, named once
+        // (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The exit keys of each are
+        // derived here, where the seed's borrow already is. The persona
+        // bundles below take their destinations from this set, and only
+        // then does it move into the key actor. No message carries one
+        // (`key_set`). A refusal before that spawn drops the set and starts
+        // no actor.
+        let open_slots = OpenSlots::name(&ledger.staking, stake_intent);
+        let exit_keys =
+            ExitKeySets::derive(master_seed, network, open_slots.exit_keys.iter().copied())
+                .map_err(|e| {
+                    OpenError::Key(KeyError::Primitive {
+                        detail: rederivation_failure_detail(&e),
+                    })
+                })?;
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the
@@ -293,6 +333,7 @@ impl Engine<SoloSigner> {
             stake_intent,
             p_store_key,
             file.base_path(),
+            &open_slots,
             &exit_keys,
             #[cfg(feature = "conformance")]
             SessionRngCheck::for_open(),
@@ -474,7 +515,7 @@ impl Engine<SoloSigner> {
     /// is what turns a prepared value into actors, and it runs only after
     /// the curve-tree client has opened the same way.
     ///
-    /// The derive-forward set is
+    /// The bundle slots are [`OpenSlots::bundles`], whose derive-forward set is
     /// [`StakingBlock::derive_forward_slots`] — `{bonded} ∪ {cursor ..= cursor+k}`,
     /// where `cursor` is the **scan-reconciled monotone** persona cursor
     /// ([`StakingBlock::monotone_current_slot_from_record`]) — never at or below
@@ -485,10 +526,11 @@ impl Engine<SoloSigner> {
     /// retired-but-bonded persona's `bond_spend` key is needed to release it.
     ///
     /// The bundles are derived here from the transiently-borrowed `master_seed`
-    /// and from `exit_keys`, the set the open already derived for the release
-    /// watch. A slot that set holds lends its keys to the bundle. A slot it
-    /// does not hold — a bonded slot outside the probe window (STS-F18) — is
-    /// derived for the bundle and dropped. The seed is **not** moved in (it
+    /// and from `exit_keys`, the set the open derived over
+    /// [`OpenSlots::exit_keys`], which covers every bundle slot. Each bundle
+    /// carries its slot's destination from that set, and a slot the set lacks
+    /// is refused ([`KeyError::BundleSlotWithoutExitKeys`]), never derived a
+    /// second time. The seed is **not** moved in (it
     /// stays owned by the caller and drops at the caller's function end), and
     /// it never reaches the spawned actor. Which slot the actor starts active
     /// is not decided here: the open reads it from the sealed record
@@ -523,6 +565,7 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
+        open_slots: &OpenSlots,
         exit_keys: &ExitKeySets,
         #[cfg(feature = "conformance")] rng_check: SessionRngCheck,
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
@@ -597,38 +640,20 @@ impl Engine<SoloSigner> {
             );
         }
 
-        let mut slots = staking.derive_forward_slots(ARCHIVAL_PERSONA_LOOKAHEAD);
-        // SA-R1-a: the intent slot rides the derive set (`{S} ∪ lookahead`,
-        // plan §5.0 step 3) — normally already inside the lookahead window
-        // (the monotone cursor IS the next slot), but unioned explicitly so
-        // the bootstrap spawn is the real spawn even for a non-default slot.
-        if let Some(intent) = stake_intent {
-            slots.insert(intent.slot().to_raw());
-        }
-
         let mut bundles = std::collections::BTreeMap::new();
-        let rederivation = |e: shekyl_crypto_pq::CryptoError| {
-            OpenError::Key(KeyError::Primitive {
-                detail: rederivation_failure_detail(&e),
-            })
-        };
-        for &slot in &slots {
-            // One derivation. The release watch's set already holds this
-            // slot when it sits in the probe window, and the bundle carries
-            // that value's destination. A bonded slot behind the window is
-            // not in the set (STS-F18): its exit keys are derived for this
-            // bundle and dropped with the binding. The key owner does not
-            // take them.
-            let derived_outside_window;
-            let exit = match exit_keys.held(slot) {
-                Some(held) => held,
-                None => {
-                    derived_outside_window =
-                        derive_exit_keys(master_seed, network, slot).map_err(rederivation)?;
-                    &derived_outside_window
-                }
-            };
-            let keys = derive_archival_p_keys(master_seed, exit).map_err(rederivation)?;
+        for &slot in &open_slots.bundles {
+            // The destination comes from the exit-key set the open derived,
+            // which [`OpenSlots::name`] made cover every bundle slot. A slot
+            // it lacks is a defect in that naming, refused here rather than
+            // derived a second time.
+            let exit = exit_keys
+                .held(slot)
+                .ok_or(OpenError::Key(KeyError::BundleSlotWithoutExitKeys { slot }))?;
+            let keys = derive_archival_p_keys(master_seed, exit).map_err(|e| {
+                OpenError::Key(KeyError::Primitive {
+                    detail: rederivation_failure_detail(&e),
+                })
+            })?;
             bundles.insert(PSlot::from_raw(slot), keys);
         }
 
@@ -899,3 +924,7 @@ fn unfunded_stake_intent(
 #[cfg(all(test, feature = "conformance"))]
 #[path = "assemble_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "open_slots_tests.rs"]
+mod open_slots_tests;

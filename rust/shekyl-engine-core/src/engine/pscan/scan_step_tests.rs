@@ -72,6 +72,7 @@ fn bond_post_for(p: &ArchivalPKeys) -> BondPost {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         },
         holdings: Holdings::CompleteTree,
         bonded_total_atomic: 1_000,

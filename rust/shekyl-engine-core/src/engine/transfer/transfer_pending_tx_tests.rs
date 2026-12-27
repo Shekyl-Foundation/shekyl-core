@@ -3275,8 +3275,16 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     }];
 
     // ── Build the bond vin + the two change outputs ──────────────────
-    let built = build_join_market_vin(p_keys.bond_post_keys(), holdings.clone(), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        p_keys.bond_post_keys(),
+        holdings.clone(),
+        [0xEE; 32],
+        p_keys
+            .custody
+            .exit_outputs_hash()
+            .expect("the custody keys hash their release"),
+    )
+    .expect("build JoinMarket vin");
     assert_eq!(built.vin().bond_credit, floor);
     assert_eq!(built.vin().bond_debit, 0);
 

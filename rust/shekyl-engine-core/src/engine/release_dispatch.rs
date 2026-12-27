@@ -406,9 +406,11 @@ where
     /// (`MARKET_STAKE_ENTRY.md` SL-D13). Consensus admits a `Release` at two
     /// spends and two outputs only; which two is this wallet's, and it is the
     /// pair a claim would spend ([`BackingSet`], the one designation both
-    /// use). The exit pays the bond and the pair, less the fee, back to `P`'s
-    /// own base address as two outputs, which the drain then spends. A coin
-    /// somebody else sent to the persona is never among them. The fee comes
+    /// use). The exit pays the bond and the pair, less the fee, to the
+    /// slot's exit keys as the two outputs its join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4), which the wallet's exit-key
+    /// drain then spends. A coin somebody else sent to the persona is never
+    /// among them. The fee comes
     /// from the bond, which is far above it; the actor's
     /// `verify_debit_funding` is the authoritative balance check.
     ///

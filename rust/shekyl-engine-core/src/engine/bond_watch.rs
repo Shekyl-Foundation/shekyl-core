@@ -597,6 +597,7 @@ mod tests {
                 [0x5C; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         };
         assert_eq!(BOND_POST_KIND_JOINMARKET, 5);
         assert_eq!(super::post_kind_byte(&join), BOND_POST_KIND_JOINMARKET);
@@ -649,6 +650,7 @@ mod tests {
                 [0x5C; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         };
         assert!(slots(&bond_tx(id, join)).is_empty());
         for tag in [0u8, 1, 3, 4, 6, 0x7F] {

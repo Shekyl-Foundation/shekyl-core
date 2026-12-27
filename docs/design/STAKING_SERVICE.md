@@ -1382,11 +1382,12 @@ its own status.
   already exist. The destination is three fixed-width fields, and every
   value of those widths is read; a key that does not parse is refused
   where an output is built to it. The destination is set by the wallet's
-  derivation or by the authenticated block, and by nothing else. The open
-  derives each probe-window slot's exit keys once, for the release watch,
-  and builds that slot's persona bundle from that value. A bonded slot
-  outside the window is not in the set (STS-F18); the open derives its
-  exit keys for the bundle and drops them. The hash of the release's two
+  derivation or by the authenticated block, and by nothing else. One
+  function at open names the slots: the exit keys cover the probe window
+  the release watch reads and every slot with a persona bundle, each
+  derived once and moved into the key owner, and each bundle takes its
+  destination from that set. A bundle slot with no exit keys is a typed
+  error at open (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The hash of the release's two
   outputs is not stored: the custody keys compute it from their release
   key and their destination (Rick, 2026-12-27).
 

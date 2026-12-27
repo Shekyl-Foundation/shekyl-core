@@ -125,10 +125,19 @@ impl StakeEngine {
         // construction plus a runtime A-1 equality check; deleting the on-vin
         // signature deleted the circularity, and the duplicate with it.)
         let endpoint = keys.onion_keypair().public_key();
+        // The hash the join registers: the custody keys' own release key
+        // and exit destination (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The
+        // message carries neither, and nothing outside the custody half
+        // computes it.
+        let exit_outputs = keys
+            .custody
+            .exit_outputs_hash()
+            .map_err(|e| BondAssemblyError::build("exit-outputs hash", e))?;
         let built = build_join_market_vin(
             keys.bond_post_keys(),
             msg.holdings.descriptor().clone(),
             endpoint,
+            exit_outputs,
         )
         .map_err(StakeEngineError::BondBuild)?;
         let hybrid_pk_bytes = built.vin().hybrid_public_key.clone();

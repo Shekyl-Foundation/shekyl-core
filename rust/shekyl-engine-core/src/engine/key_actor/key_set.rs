@@ -96,11 +96,9 @@ impl ExitKeySets {
 
     /// The exit keys of `slot`, when this set holds them.
     ///
-    /// Absence is not a refusal. A persona bundle asks here, and a bonded
-    /// slot outside the probe window is not held: the open derives that
-    /// slot for the bundle and drops it (`STS-F18`). The key owner's
-    /// operations use [`Self::of`], which refuses a slot this set does not
-    /// hold.
+    /// The open's bundles ask here, and refuse a slot this set does not
+    /// hold with their own error. The key owner's operations use
+    /// [`Self::of`], which refuses it with the key owner's.
     #[must_use]
     pub(crate) fn held(&self, slot: u32) -> Option<&ExitKeys> {
         self.0.get(&slot)

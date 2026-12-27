@@ -6,7 +6,7 @@
 //! Shared funding-input preparation and vout construction (bond / claim).
 
 use curve25519_dalek::Scalar;
-use shekyl_crypto_pq::archival_p::ArchivalPKeys;
+use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
 use shekyl_crypto_pq::derivation::{derive_output_secrets, derive_pqc_public_key};
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::label::sentinel_plaintext;
@@ -76,14 +76,55 @@ pub(crate) struct ConstructedVouts {
     pub(crate) positions: Vec<usize>,
 }
 
+/// The keys a batch of vouts pays: public only (rule 36).
+#[derive(Clone, Copy)]
+pub(crate) struct VoutPayee<'a> {
+    spend_key: &'a [u8; 32],
+    view_x25519: &'a [u8; 32],
+    ml_kem_ek: &'a [u8],
+}
+
+impl<'a> VoutPayee<'a> {
+    /// `P`'s base address: its payment keys.
+    pub(crate) fn base(keys: &'a ArchivalPKeys) -> Self {
+        Self {
+            spend_key: keys.custody.spend_pk.as_canonical_bytes(),
+            view_x25519: &keys.custody.x25519_pk,
+            ml_kem_ek: &keys.custody.ml_kem_ek,
+        }
+    }
+
+    /// The slot's exit keys, where its release pays the bond
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    pub(crate) fn exit(exit: &'a ExitDestination) -> Self {
+        Self {
+            spend_key: exit.spend_pk().as_canonical_bytes(),
+            view_x25519: exit.x25519_pk(),
+            ml_kem_ek: exit.ml_kem_ek(),
+        }
+    }
+}
+
 /// Construct `amounts` as vouts to `P`'s base address, under the
-/// transaction key `tx_key`, through the builder every spend path uses
+/// transaction key `tx_key` ([`construct_vouts_to`]).
+pub(crate) fn construct_vouts_to_base(
+    keys: &ArchivalPKeys,
+    tx_key: &shekyl_crypto_pq::TxKey,
+    amounts: &[u64],
+    error_site: &'static str,
+    capture: impl FnMut(usize, &BuiltOutput),
+) -> Result<ConstructedVouts, BondAssemblyError> {
+    construct_vouts_to(VoutPayee::base(keys), tx_key, amounts, error_site, capture)
+}
+
+/// Construct `amounts` as vouts to `payee`, under the transaction key
+/// `tx_key`, through the builder every spend path uses
 /// (`shekyl_tx_builder::outputs`), which places them in the key's order
 /// (R-24). `capture` sees each built output as `(i, &BuiltOutput)`, `i` its
 /// place in `amounts`, so the emission path lifts its reward commit without
 /// a second loop or a parallel construction site.
-pub(crate) fn construct_vouts_to_base(
-    keys: &ArchivalPKeys,
+pub(crate) fn construct_vouts_to(
+    payee: VoutPayee<'_>,
     tx_key: &shekyl_crypto_pq::TxKey,
     amounts: &[u64],
     error_site: &'static str,
@@ -94,9 +135,9 @@ pub(crate) fn construct_vouts_to_base(
         .iter()
         .map(|&amount| Recipient {
             payee: Payee::Single {
-                spend_key: keys.custody.spend_pk.as_canonical_bytes(),
-                view_x25519: &keys.custody.x25519_pk,
-                ml_kem_ek: &keys.custody.ml_kem_ek,
+                spend_key: payee.spend_key,
+                view_x25519: payee.view_x25519,
+                ml_kem_ek: payee.ml_kem_ek,
                 label_plaintext: &label,
             },
             amount,

@@ -411,13 +411,20 @@ impl StakeEngine {
             .into());
         }
         // Payout splits across the consensus minimum of outputs, as the
-        // credit path splits its change.
+        // credit path splits its change. That minimum is the release's two
+        // registered outputs (`REGISTERED_EXIT_OUTPUTS.md` REO-D3).
         //
-        // These outputs return to P's OWN base address — never the principal.
-        // `release()` is post **plus a decorrelated drain** precisely so
-        // returning collateral never draws the P↔principal edge on-chain, and
-        // so the retire path's funded gate stays meaningful: wiping the slot
-        // while these outputs are unspent would strand them.
+        // These outputs pay the slot's exit keys — never the principal, and
+        // never `P`'s payment keys. The shared tail builds them under the
+        // custody keys' release key to their exit destination
+        // (`BondSlotKey::BondSpend`), so they are the outputs the join
+        // registered. The wallet's key owner drains them from the exit keys
+        // (`STAKING_SERVICE.md` `STS-F18`), so returning collateral never
+        // draws the P↔principal edge on-chain.
+        const _: () = assert!(
+            MIN_NON_COINBASE_OUTPUTS == shekyl_crypto_pq::exit_outputs::RELEASE_OUTPUTS,
+            "a release splits its payout across its registered outputs"
+        );
         let payout = sources - fee;
         let amounts =
             split_across_minimum_outputs(payout).ok_or(BondAssemblyError::OutputsUnfillable {
