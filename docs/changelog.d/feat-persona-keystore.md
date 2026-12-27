@@ -1,0 +1,1 @@
+- **Before the custody half posts a bond, it checks the serving half's public half for that slot** (`STAKING_SERVICE.md` §8, slice 5). The custody half compares the `receipt_sign_pk` and onion public key it carries with the ones the serving half reports, and refuses the post on a mismatch, naming the key.
