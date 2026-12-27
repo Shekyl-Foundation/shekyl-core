@@ -604,7 +604,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                         session,
                         RelayPlace::Window {
                             token,
-                            taken: windowed.taken,
+                            outcome: windowed.outcome,
                         },
                     );
                 }

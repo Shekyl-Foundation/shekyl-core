@@ -526,7 +526,7 @@ impl WindowToken {
 
     /// Spend the token on one window: the next cells of the carried stem
     /// `stem`, and dummies for the rest; all dummies for `None`. The token
-    /// comes back with "taken" or "not taken".
+    /// comes back with the window's outcome ([`WindowOutcome`]).
     pub fn send(mut self, stem: Option<StemKey>) {
         self.spent = true;
         self.door.hand(Hand::Window { stem });
@@ -569,6 +569,21 @@ pub enum StemVerdict {
     },
     /// It was given up before its last cell was cut, or not taken.
     NotSent,
+}
+
+/// What one spent window token did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOutcome {
+    /// A window was cut into the connector's queue at `at`, on the engine
+    /// clock: the next cells of the carried stem and dummies, or all
+    /// dummies. The outcome does not say which.
+    Cut {
+        /// When.
+        at: Tick,
+    },
+    /// Nothing was cut: the writer had not reported the last window taken,
+    /// or the queue was closed. Nothing of the stem moved.
+    NotCut,
 }
 
 /// Chain sync's places on a session, given when it is established.
@@ -625,12 +640,11 @@ pub enum RelayPlace {
         /// Its places.
         places: Vec<NoticePlace<Stem>>,
     },
-    /// The window token, and whether the window was cut.
+    /// The window token, and what the window it was spent on did.
     Window {
         /// The token.
         token: WindowToken,
-        /// Whether the writer had taken the last window, so this one was
-        /// cut.
-        taken: bool,
+        /// Whether a window was cut, and when.
+        outcome: WindowOutcome,
     },
 }

@@ -21,7 +21,7 @@ use shekyl_draw_rng::RelayRng;
 use shekyl_levin::ResponseTxpoolComplement;
 use shekyl_p2p_session::{
     Carried, Complement, Direction, Established, Fluff, Handed, NoticePlace, RelayPlace,
-    RelayPlaces, RequestPlace, SocketId, Stem, StemKey, Taken, WindowToken,
+    RelayPlaces, RequestPlace, SocketId, Stem, StemKey, Taken, WindowOutcome, WindowToken,
 };
 use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
@@ -42,7 +42,7 @@ use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
     ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
 };
-use crate::noise_queue::NoiseQueues;
+use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
 
 /// The zone a node runs.
@@ -249,9 +249,40 @@ pub(super) struct Seat {
     pub(super) stems: Vec<NoticePlace<Stem>>,
     /// 2010's places that are home.
     pub(super) complement: Vec<RequestPlace<Complement, RefillKey>>,
-    /// The window token, when it is home. Never spent when the zone does
-    /// not carry, and never dropped while the session is open.
-    pub(super) window: Option<WindowToken>,
+    /// The window token: home, or spent on a window of a carrier
+    /// channel. Never spent when the zone does not carry, and never
+    /// dropped while the session is open.
+    pub(super) window: SeatWindow,
+}
+
+/// Where a session's window token is.
+pub(super) enum SeatWindow {
+    /// Home: the next tick of its channel spends it.
+    Home(WindowToken),
+    /// Spent on a window of the carrier's `channel`. It comes back with
+    /// what that window did ([`WindowOutcome`]), and the line for the
+    /// window is written then, from the outcome.
+    Spent {
+        /// The channel whose tick spent it.
+        channel: usize,
+    },
+}
+
+/// The line for one carrier window, written when its token comes back:
+/// a window the session cut, at the instant it cut it, or a window it
+/// refused. Channel, instant and size only: the realised cadence is read
+/// from these lines (`DAEMON_RELAY_PRIVACY.md` §97), and no line says
+/// whether a window carried a stem or dummies.
+fn window_line(channel: usize, outcome: WindowOutcome) {
+    match outcome {
+        WindowOutcome::Cut { at } => tracing::debug!(
+            channel,
+            at_ns = at.get(),
+            bytes = WINDOW.bytes(),
+            "a carrier window was written"
+        ),
+        WindowOutcome::NotCut => tracing::debug!(channel, "a carrier window was refused"),
+    }
 }
 
 /// A stem out on a session, until its verdict.
@@ -580,7 +611,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                         fluff,
                         stems,
                         complement,
-                        window: Some(window),
+                        window: SeatWindow::Home(window),
                     },
                 );
                 self.driver.zone_mut().on_session_established(
@@ -740,11 +771,14 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 }
                 self.verdict(key, verdict);
             }
-            RelayPlace::Window { token, taken: _ } => {
-                // Taken or not, the token is home: a window the writer had
-                // not taken moved nothing, and the next tick spends it again.
+            RelayPlace::Window { token, outcome } => {
+                // Cut or not, the token is home: a window the session
+                // refused moved nothing, and the next tick spends it again.
                 if let Some(seat) = seat {
-                    seat.window = Some(token);
+                    let spent = std::mem::replace(&mut seat.window, SeatWindow::Home(token));
+                    if let SeatWindow::Spent { channel } = spent {
+                        window_line(channel, outcome);
+                    }
                 }
             }
         }

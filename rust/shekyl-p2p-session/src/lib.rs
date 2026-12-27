@@ -68,7 +68,7 @@ pub use place::{
     AnswerBound, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk, Carried,
     CompactBlock, Complement, Encoded, Fluff, Handed, Headers, MissingTxs, NoticeKind, NoticePlace,
     RelayPlace, RelayPlaces, RequestKind, RequestPlace, Stem, StemVerdict, SyncPlace, SyncPlaces,
-    WindowToken,
+    WindowOutcome, WindowToken,
 };
 pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
 

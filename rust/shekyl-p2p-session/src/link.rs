@@ -57,6 +57,7 @@ use shekyl_link::{
 use shekyl_timing_engine::Tick;
 
 use crate::door::StemKey;
+use crate::place::WindowOutcome;
 
 /// The engine's tick as the link layer's time: both count nanoseconds.
 pub(crate) const fn at(tick: Tick) -> Duration {
@@ -252,9 +253,9 @@ pub(crate) struct Pumped {
 /// What one window did.
 #[derive(Debug)]
 pub(crate) struct Windowed {
-    /// Whether a window was cut: the writer had reported the last one
-    /// taken.
-    pub(crate) taken: bool,
+    /// Whether a window was cut, and when: the writer had reported the
+    /// last one taken.
+    pub(crate) outcome: WindowOutcome,
     /// A stem the window finished.
     pub(crate) back: Option<Back>,
 }
@@ -706,14 +707,14 @@ impl<K> LinkState<K> {
         self.hear(now);
         if self.half.is_closed() {
             return Windowed {
-                taken: false,
+                outcome: WindowOutcome::NotCut,
                 back: None,
             };
         }
         let id = stem.and_then(|key| self.carried.get(&key).copied());
         let Some(WindowCut { cut, finished }) = self.sender.window(now, id) else {
             return Windowed {
-                taken: false,
+                outcome: WindowOutcome::NotCut,
                 back: None,
             };
         };
@@ -723,7 +724,7 @@ impl<K> LinkState<K> {
             self.finished(now, finished, &mut back);
         }
         Windowed {
-            taken: true,
+            outcome: WindowOutcome::Cut { at: tick(now) },
             back: back.pop(),
         }
     }
@@ -1057,7 +1058,7 @@ mod tests {
         assert!(state.pump(now).back.is_empty(), "nothing finished");
         assert!(ends.writer_queue.pop_now().is_none(), "nothing queued");
         assert!(
-            !state.window(now, None).taken,
+            state.window(now, None).outcome == WindowOutcome::NotCut,
             "no window is cut into it either"
         );
     }

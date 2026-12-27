@@ -29,7 +29,7 @@ use shekyl_p2p_session::{
     Established, Fluff, Handed, Headers, Intervals, MissingTxs, NoticePlace, Owners, Parts,
     PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RelayPlace, RelayPlaces,
     RequestPlace, SessionConfig, SessionFacts, SessionLayer, SocketId, Stem, StemKey, StemVerdict,
-    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, WindowToken,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, WindowOutcome, WindowToken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::{
@@ -195,7 +195,7 @@ pub enum Event {
     /// A stem's verdict, and how many places came back with it.
     Verdict(SocketId, StemKey, StemVerdict, usize),
     /// The window token came back: whether the window was cut.
-    Window(SocketId, bool),
+    Window(SocketId, WindowOutcome),
     Probe(ProbeArrival),
 }
 
@@ -366,9 +366,9 @@ impl RelayOwner for Recorder {
                 held.stems.extend(places);
                 Event::Verdict(session.id(), key, verdict, count)
             }
-            RelayPlace::Window { token, taken } => {
+            RelayPlace::Window { token, outcome } => {
                 held.window = Some(token);
-                Event::Window(session.id(), taken)
+                Event::Window(session.id(), outcome)
             }
         });
         self.send(event);
@@ -640,8 +640,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
     /// cut. Deliveries before it are dropped.
     pub async fn window_back(&mut self) -> bool {
         loop {
-            if let Event::Window(_, taken) = self.event().await {
-                return taken;
+            if let Event::Window(_, outcome) = self.event().await {
+                return matches!(outcome, WindowOutcome::Cut { .. });
             }
         }
     }

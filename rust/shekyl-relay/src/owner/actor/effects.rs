@@ -15,10 +15,10 @@ use shekyl_relay_privacy::schedule::Millis;
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 
-use super::{millis, Actor, Out, Seat, StemKeys};
+use super::{millis, Actor, Out, Seat, SeatWindow, StemKeys};
 use crate::driver::Effect;
 use crate::graph::{EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob};
-use crate::noise_queue::{CarrierLink, CarrierToken, Unsent, LONGEST_RUN, WINDOW};
+use crate::noise_queue::{CarrierLink, CarrierToken, Unsent, LONGEST_RUN};
 use crate::stem_watch::TxId;
 
 /// One stem notice (2019) for `blob`, encoded. `None` when it does not
@@ -55,30 +55,24 @@ struct Wire<'a> {
 }
 
 impl Wire<'_> {
-    /// Timestamp and size only: the realised cadence is read from these
-    /// lines (`DAEMON_RELAY_PRIVACY.md` §97); whether a window carried a
-    /// stem or a dummy is not written down.
-    fn written(&self) {
-        tracing::debug!(
-            channel = self.channel,
-            bytes = WINDOW.bytes(),
-            "a carrier window was written"
-        );
-    }
-}
-
-impl Wire<'_> {
     /// Spend `peer`'s window token on one window: the cells of `stem`, or
-    /// dummies. The token comes back with the window's outcome.
+    /// dummies. The token comes back with the window's outcome, and the
+    /// window's line is written then (`window_line`), under this channel.
     fn spend(&mut self, peer: ConnectionId, stem: Option<StemKey>) -> Result<(), Unsent> {
-        let token = self
-            .seats
-            .get_mut(&peer)
-            .and_then(|seat| seat.window.take())
-            .ok_or(Unsent)?;
-        token.send(stem);
-        self.written();
-        Ok(())
+        let seat = self.seats.get_mut(&peer).ok_or(Unsent)?;
+        let spent = SeatWindow::Spent {
+            channel: self.channel,
+        };
+        match std::mem::replace(&mut seat.window, spent) {
+            SeatWindow::Home(token) => {
+                token.send(stem);
+                Ok(())
+            }
+            out @ SeatWindow::Spent { .. } => {
+                seat.window = out;
+                Err(Unsent)
+            }
+        }
     }
 }
 

@@ -185,3 +185,74 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
         }
     }
 }
+
+/// The channels named by the lines in `text` that carry `message`.
+fn channels_of(text: &str, message: &str) -> std::collections::BTreeSet<String> {
+    text.lines()
+        .filter(|line| line.contains(message))
+        .filter_map(|line| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix("channel="))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// **A window line says what the session did with the window** (Rick,
+/// 2026-12-26, #2088 review item 2). Two covered sessions' writers stall
+/// before the first window: each session cuts its first window into the
+/// connector's queue, which the writer never takes, and refuses every
+/// window after. Once both channels have refused one, the drive goes on:
+/// it writes refused lines, and no "written" line. Each written line the
+/// first windows gave carries its instant.
+///
+/// What edit reds this: write "a carrier window was written" when the
+/// token is spent (`Wire::spend`), not from the window's outcome: every
+/// tick of a stalled writer then writes one.
+#[test]
+fn a_stalled_writer_writes_no_written_line() {
+    const WRITTEN: &str = "a carrier window was written";
+    const REFUSED: &str = "a carrier window was refused";
+    let _serial = one_at_a_time();
+    let log = captured();
+    let start = log.lock().expect("the log").len();
+    let since =
+        |from: usize| String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
+
+    let rig = carrier_rig();
+    let first = rig.outbound(1);
+    let second = rig.outbound(2);
+    first.stall(true);
+    second.stall(true);
+    let both = rig.drive(STEP, 60, || channels_of(&since(start), REFUSED).len() >= 2);
+    assert!(
+        both,
+        "both stalled sessions refused a window:\n{}",
+        since(start)
+    );
+    let cut = since(start);
+    assert!(
+        cut.lines()
+            .filter(|line| line.contains(WRITTEN))
+            .all(|line| line.contains("at_ns=")),
+        "a written line carries its instant:\n{cut}"
+    );
+    assert!(cut.contains(WRITTEN), "the first windows were cut:\n{cut}");
+
+    let from = log.lock().expect("the log").len();
+    rig.drive(STEP, 20, || false);
+    let stalled = since(from);
+    assert!(
+        stalled
+            .lines()
+            .filter(|line| line.contains(REFUSED))
+            .count()
+            >= 2,
+        "the stalled drive refused windows:\n{stalled}"
+    );
+    assert!(
+        !stalled.contains(WRITTEN),
+        "a stalled writer's window was logged as written:\n{stalled}"
+    );
+    drop((first, second));
+}
