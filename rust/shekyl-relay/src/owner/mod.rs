@@ -40,7 +40,7 @@ mod snapshot;
 
 pub use actor::{
     connection_id, start, RefillKey, RelayConfig, RelayHandle, RelayParts, RelayStartError,
-    Started, VerdictSink,
+    RelayStopped, Started, VerdictSink,
 };
 pub use pool::{Admit, Answered, Arrival, ComplementAnswer, MakeComplement, PoolDoor, SessionPool};
 pub use port::Port;

@@ -32,7 +32,7 @@ use shekyl_p2p_session::{
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
     start, Admit, Answered, Arrival, ComplementAnswer, PoolDoor, Port, RefillKey, RelayConfig,
-    RelayHandle, RelayParts, SessionPool, Started,
+    RelayHandle, RelayParts, RelaySnapshot, SessionPool, Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
@@ -577,6 +577,16 @@ pub struct Rig {
 }
 
 impl Rig {
+    /// The zone's reads, asked of the relay task and waited for: the test
+    /// thread may block.
+    pub fn snapshot(&self) -> RelaySnapshot {
+        self.relay
+            .read_snapshot()
+            .expect("the relay task runs")
+            .blocking_recv()
+            .expect("the relay task answers")
+    }
+
     pub fn build(build: Build) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -985,7 +995,7 @@ pub fn carrier_rig_from(build: Build) -> Rig {
         ..build
     });
     wait_until("fixture: the zone must run the carrier", || {
-        rig.relay.snapshot().noise
+        rig.snapshot().noise
     });
     rig
 }

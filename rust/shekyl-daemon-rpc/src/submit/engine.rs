@@ -44,7 +44,7 @@ use crate::consensus::{FCMP_REFERENCE_BLOCK_MAX_AGE, FCMP_REFERENCE_BLOCK_MIN_AG
 use crate::submit::facts::{KeyImageConflict, OriginPublication, SubmitFacts};
 use crate::submit::phase_a::{parse_submission, ParsedSubmission, SubmitTxKind};
 use crate::submit::possession::verify_debit_slot_possession;
-use crate::submit::reply::{OriginHold, PendingTxids, SubmitReply};
+use crate::submit::reply::{OriginHold, PendingTxids, PoolAnswer, SubmitReply};
 
 /// Where a submit spent its time: each phase's end, measured from the
 /// request's arrival at the engine. The one `info` line per answer carries
@@ -390,7 +390,6 @@ impl SubmitEngine {
                 probes: parsed.probes(),
                 parsed,
                 caller,
-                origins: self.origins.clone(),
                 baseline: None,
                 nudge: self.nudge.clone(),
                 pending: Arc::clone(&self.pending),
@@ -399,7 +398,11 @@ impl SubmitEngine {
                 done,
             }),
         );
-        Stage::AtPool { wait, told }
+        Stage::AtPool {
+            wait,
+            told,
+            origins: self.origins.clone(),
+        }
     }
 }
 
@@ -419,9 +422,11 @@ enum Stage {
     Closed,
     /// The pool has the offer.
     AtPool {
-        wait: oneshot::Receiver<Result<Verdict, NoVerdict>>,
+        wait: oneshot::Receiver<PoolAnswer>,
         /// Fires when the pool could not judge it at once.
         told: oneshot::Receiver<()>,
+        /// Where the relay is asked what it holds of the transaction.
+        origins: Option<OriginHold>,
     },
 }
 
@@ -456,13 +461,20 @@ impl Offered {
         let answer = match stage {
             Stage::Judged(verdict) => Ok(verdict),
             Stage::Closed => Err(EngineFault::PoolFault.into()),
-            Stage::AtPool { mut wait, mut told } => {
-                // The verdict first: one given as the pool also said the
+            Stage::AtPool {
+                mut wait,
+                mut told,
+                origins,
+            } => {
+                // The answer first: one given as the pool also said the
                 // offer waits is the answer. A `told` whose sender went
                 // without a word (the reply was answered) does not count.
                 let answer = tokio::select! {
                     biased;
-                    verdict = &mut wait => verdict.unwrap_or(Err(EngineFault::PoolStopped.into())),
+                    answered = &mut wait => match answered {
+                        Ok(answered) => answered.verdict(origins.as_ref()).await,
+                        Err(_) => Err(EngineFault::PoolStopped.into()),
+                    },
                     Ok(()) = &mut told => Ok(Verdict::Queued),
                 };
                 clock.answered = Some(clock.elapsed());
@@ -501,6 +513,11 @@ fn rejected(cause: Rejection) -> Verdict {
     Verdict::Rejected { cause }
 }
 
+/// Whether the pool admitted these bytes: the relay is nudged only then.
+pub(crate) const fn admitted(answer: &Answer) -> bool {
+    matches!(answer, Answer::Settled(Admission::Admitted { .. }))
+}
+
 /// The wire verdict for the pool's `answer`, named from the facts at the
 /// first reading (`baseline`) and at the answer (`fresh`), and whether the
 /// pool admitted these bytes (the relay is nudged only then).
@@ -517,8 +534,11 @@ pub fn classify(
     fresh: Option<&SubmitFacts>,
     caller: SubmitCaller,
 ) -> (Result<Verdict, NoVerdict>, bool) {
+    if admitted(answer) {
+        return (Ok(Verdict::Accepted), true);
+    }
     let verdict = match answer {
-        Answer::Settled(Admission::Admitted { .. }) => return (Ok(Verdict::Accepted), true),
+        Answer::Settled(Admission::Admitted { .. }) => Ok(Verdict::Accepted),
         Answer::Settled(Admission::PoolFull) => Ok(rejected(Rejection::FeeTooLow)),
         Answer::Settled(Admission::Duplicate(Duplicate::OnChain)) => fresh
             .and_then(|fresh| fresh.in_chain)

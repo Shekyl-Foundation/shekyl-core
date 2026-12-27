@@ -70,7 +70,7 @@ condition that its core returns every wake as a command.
 | State | Declared | Writers | Owner named |
 | --- | --- | --- | --- |
 | The dialer's `Shared`: lists, attempts, in-flight table, tallies | `shekyl-dialer/src/owner/mod.rs:211` | The per-connector owner threads, session-layer hooks on session tasks, attempt tasks, the ban-feed drain and `store_addresses`: about 30 sites in five kinds of task | The module calls itself "the owner"; the state is shared all the same, against `RC-Q` rule 4 |
-| The relay's `Held` and `Doors` | `shekyl-relay/src/owner/port.rs:53`, `:57` | The port on session tasks; the relay actor; a batch is locked from the pool owner's callback | "The task owns every piece of relay state" (the module's doc); these two are shared with the port |
+| The relay's `Held` and `Doors` | `shekyl-relay/src/owner/port.rs` at `8d44a89028` (lines 53, 57) | The port on session tasks; the relay actor; a batch is locked from the pool owner's callback | "The task owns every piece of relay state" (the module's doc); these two are shared with the port |
 | The session's link state (added 2026-12-26) | `shekyl-p2p-session/src/link.rs:147-153` at dev `5f4c56be14` | The session's task, every `SessionHandle` caller (the relay actor, chain sync's owner, the pool owner's thread, spawned tasks) and the harness probe, under one `Mutex` (`LO-F1`) | The session's task alone, with no lock: package 12, built in #2088 |
 | The socket table | `shekyl-transport-layer/src/admission.rs:462` | Accept tasks, dial paths, the session layer, RPC ban verbs, ban expiry | "The socket table" |
 | The link budget | `shekyl-capped-stream/src/gate.rs`, a process-wide `LazyLock` | Every reader and writer task; the network's start; the RPC's `option set` | "One node's budget" |
@@ -93,7 +93,7 @@ monitors of the hasher's kind, each with one documented job
   - **The pool's byte charge.** Outside transaction offers are charged per source in bytes and refused past the source's budget (`shekyl-mempool/src/owner/doors.rs:202-206`, `:244-307`). While the node is behind, the relay gives a batch's permit back at once (`shekyl-relay/src/owner/port.rs:258`), because the block the node waits for may be that session's next frame; each transaction still passes the pool's door and its charge.
 
   What no bound holds:
-  - **Session open and close.** Each posts one small message to the sync owner and the relay owner, with no permit (`shekyl-chain-sync-runtime/src/port.rs:104`, `:108`; `shekyl-relay/src/owner/port.rs:301`, `:307`). A peer pays a full handshake for each, so the exposure is rated low.
+  - **Session open and close.** Each posts one small message to the sync owner and the relay owner, with no permit (`shekyl-chain-sync-runtime/src/port.rs:104`, `:108`; `shekyl-relay/src/owner/port.rs` at `8d44a89028` (lines 301, 307)). A peer pays a full handshake for each, so the exposure is rated low.
   - **What is not from peers.** The pool's node messages and the operator's reads and flushes have no bound stated, and neither do the relay owner's sends from the pool and the node. The connector's inbox (the ingest's follower and door), the timing engine's (every owner that arms a timer) and the Tor supervisor's and node Tor layer's (internal events) are not traced. Package 9 traces each (`OW-R4`).
 - **OW-F4. One wake is left to a caller; the dialer's bell is left to each of its methods.**
   - The node's sync forwarder must pass every sync change to `pool.set_behind` (`shekyl-node/src/open_network.rs:196-204`). Nothing else tells the pool.
@@ -166,7 +166,7 @@ Three defects need no ruling. They are listed so they are not lost in the decisi
   - The one other taker, `request_sync_stop`, runs on the same thread, so the defect is latent.
   - The fix: take into a local, then stop. #1813 also makes the crate deny `clippy::significant_drop_in_scrutinee`, so the shape cannot come back.
 - **OW-F13. `shekyl-daemon-rpc`'s `handles::LIVE` is written and never read.** The write is at `run.rs:316` and the static at `handles.rs:76`. `live_handles` and `live_chain` have no callers. It goes.
-- **OW-F14. The relay's snapshot readers panic on a poisoned lock, which its writer skips** (`shekyl-relay/src/owner/actor/mod.rs:202`, `:216` against `:512`). The rule for both sides: take the value from a poisoned lock. The guarded value is an `Arc` replaced in one assignment, so no panic leaves it half-written, and shipped builds abort on panic, so only a test can poison it. Skipping the write would freeze every reader on a stale snapshot; panicking on the read turns one panic into another. Package 8 retires the snapshot (`OW-R2`), and the rule with it.
+- **OW-F14. The relay's snapshot readers panic on a poisoned lock, which its writer skips** (`shekyl-relay/src/owner/actor/mod.rs` at `8d44a89028`, lines 202 and 216 against 512). The rule for both sides: take the value from a poisoned lock. The guarded value is an `Arc` replaced in one assignment, so no panic leaves it half-written, and shipped builds abort on panic, so only a test can poison it. Skipping the write would freeze every reader on a stale snapshot; panicking on the read turns one panic into another. Package 8 retires the snapshot (`OW-R2`), and the rule with it.
 
 ## 5. Decisions
 

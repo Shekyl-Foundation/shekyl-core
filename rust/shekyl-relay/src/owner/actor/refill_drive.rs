@@ -10,53 +10,14 @@
 //! batch offered through that session's door, and the next request only
 //! once the pool has answered every transaction.
 
-use std::sync::{Arc, Mutex};
-
 use shekyl_levin::{GetTxpoolComplement, ResponseTxpoolComplement};
 use shekyl_p2p_session::{Asking, CloseCause, CloseKind, Complement, Established};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
-use tokio::sync::mpsc;
 
-use super::super::pool::{Admit, Arrival};
-use super::super::port::lock;
 use super::refill::Next;
-use super::{connection_id, Actor, Cmd, RefillKey};
+use super::{connection_id, Actor, RefillKey};
 use crate::stem_watch::TxId;
-
-/// One refill batch with the pool: what its answers have said so far.
-struct RefillBatch {
-    session: Established,
-    remaining: usize,
-    parsed: Vec<TxId>,
-    severed: bool,
-    more: bool,
-    inbox: mpsc::UnboundedSender<Cmd>,
-}
-
-impl RefillBatch {
-    /// One answer in, on the pool's thread. The last one goes to the task.
-    fn answered(&mut self, admit: Admit) {
-        match admit {
-            Admit::Admitted(tx) | Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
-            Admit::RefusedForm => self.severed = true,
-            // Not taken: the next request names what the pool shows, so the
-            // session answers it again. A dropped offer's session is closed
-            // or closing: the round draws another for what is still owed.
-            Admit::Ignored | Admit::Dropped | Admit::Fault => self.more = true,
-        }
-        self.remaining = self.remaining.saturating_sub(1);
-        if self.remaining > 0 {
-            return;
-        }
-        let _gone = self.inbox.send(Cmd::RefillTaken {
-            session: self.session.clone(),
-            parsed: std::mem::take(&mut self.parsed),
-            more: self.more,
-            severed: self.severed,
-        });
-    }
-}
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// Draw one session this round has not given up on and ask it for a
@@ -122,27 +83,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             );
             return;
         }
-        let door = lock(&self.doors).get(&session.id().get()).cloned();
-        let (Some(door), false) = (door, reply.txs.is_empty()) else {
+        if reply.txs.is_empty() || !self.offer_refill(session, reply.txs, reply.more) {
             let next = self.refill.taken(id, false, false);
             self.after_refill(next);
-            return;
-        };
-        let state = Arc::new(Mutex::new(RefillBatch {
-            session: session.clone(),
-            remaining: reply.txs.len(),
-            parsed: Vec::new(),
-            severed: false,
-            more: reply.more,
-            inbox: self.inbox_tx.clone(),
-        }));
-        for blob in reply.txs {
-            let state = Arc::clone(&state);
-            door.offer(
-                &blob,
-                Arrival::Refill,
-                Box::new(move |admit| lock(&state).answered(admit)),
-            );
         }
     }
 

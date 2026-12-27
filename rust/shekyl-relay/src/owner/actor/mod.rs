@@ -11,11 +11,17 @@
 //! Three things wake it: a command from a port or a handle, the timing
 //! engine at the zone's `next_wake`, and the node's sync watch turning
 //! (a held origin becomes due the moment the node is synchronised, RX-2).
-//! After any of them the wake is re-armed at the zone's new `next_wake`
-//! and the published snapshot replaced.
+//! After any of them the wake is re-armed at the zone's new `next_wake`.
+//!
+//! **The relay's state is all the task's** (`OWNERSHIP_ROUND.md` package
+//! 8). It holds each session's pool door and each batch with the pool
+//! ([`batch`]), and nothing it holds is behind a lock. A read is a
+//! question to it ([`RelayHandle::read_snapshot`],
+//! [`RelayHandle::read_origin`]), answered from its state as the question
+//! arrives (`OW-R2`).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::ResponseTxpoolComplement;
@@ -27,12 +33,14 @@ use shekyl_relay_privacy::params::{DandelionParams, MIN_PROVISIONED_OUT_PEERS};
 use shekyl_relay_privacy::schedule::{Millis, PeerDirection};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::{Clock, EngineError, Handle, OwnerClass, OwnerHandle, Tick};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
-use super::pool::PoolDoor;
-use super::port::{release_held, Doors, Held, Port};
+use super::pool::{Admit, Arrival, PoolDoor, SessionPool};
+use super::port::Port;
+use batch::{BatchKey, Batches};
 use refill::Refill;
 
+mod batch;
 mod effects;
 mod refill;
 mod refill_drive;
@@ -134,54 +142,24 @@ pub struct Started {
     pub handle: RelayHandle,
 }
 
-/// The relay task's clock, cloned onto the handle so a publication read
-/// is judged when it is asked. The closure is the clock; `Debug` names
-/// the clock rather than printing it.
-struct RelayNow {
-    now: Arc<dyn Fn() -> Millis + Send + Sync>,
-}
+/// The relay task has stopped: a question to it has no answer. The node
+/// stops it last, so a read that finds it stopped is a read during the
+/// node's stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayStopped;
 
-impl RelayNow {
-    fn new(now: impl Fn() -> Millis + Send + Sync + 'static) -> Self {
-        Self { now: Arc::new(now) }
-    }
-
-    fn get(&self) -> Millis {
-        (self.now)()
-    }
-}
-
-impl Clone for RelayNow {
-    fn clone(&self) -> Self {
-        Self {
-            now: Arc::clone(&self.now),
-        }
-    }
-}
-
-impl std::fmt::Debug for RelayNow {
+impl std::fmt::Display for RelayStopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("RelayNow")
+        f.write_str("the relay task has stopped")
     }
 }
+
+impl std::error::Error for RelayStopped {}
 
 /// The node's end of the owner.
 #[derive(Clone, Debug)]
 pub struct RelayHandle {
     inbox: mpsc::UnboundedSender<Cmd>,
-    /// Written by the task, read by the handle. Both sides take the value
-    /// from a poisoned lock (`PoisonError::into_inner`). The guarded value
-    /// is an `Arc` replaced in one assignment, so no panic can leave it
-    /// half-written; and every shipped build aborts on panic, so only a
-    /// test can poison it. Skipping the write would freeze every reader on
-    /// a stale snapshot; panicking on the read would turn one panic into
-    /// another. The same rule applies to `origins` (`OW-F14`).
-    snapshot: Arc<Mutex<Arc<RelaySnapshot>>>,
-    /// This node's origin arm times. Not a field of [`RelaySnapshot`]:
-    /// that snapshot is what health projects, and a transaction id does
-    /// not belong on it. A read judges the arm with [`RelayNow`].
-    origins: Arc<Mutex<Arc<HashMap<TxId, Millis>>>>,
-    now: RelayNow,
 }
 
 impl RelayHandle {
@@ -202,28 +180,39 @@ impl RelayHandle {
         let _gone = self.inbox.send(Cmd::Departed(txs));
     }
 
-    /// The zone's published reads.
-    #[must_use]
-    pub fn snapshot(&self) -> Arc<RelaySnapshot> {
-        Arc::clone(&self.snapshot.lock().unwrap_or_else(PoisonError::into_inner))
+    /// The zone's reads, as the task answers them when it takes the
+    /// question. Await the receiver, or wait on it from a thread that may
+    /// block. A receiver that errors means the task stopped before it
+    /// answered.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayStopped`]: the task has ended.
+    pub fn read_snapshot(&self) -> Result<oneshot::Receiver<RelaySnapshot>, RelayStopped> {
+        let (answer, read) = oneshot::channel();
+        self.inbox
+            .send(Cmd::Snapshot(answer))
+            .map_err(|_| RelayStopped)?;
+        Ok(read)
     }
 
-    /// This node's judgment of `tx`, if it still holds the origin
-    /// unpublished. Absent once the transaction has fluffed, and absent
-    /// for a relay position.
+    /// This node's judgment of `tx`, judged on the task's clock when it
+    /// takes the question: `None` once the transaction has fluffed, and
+    /// for a relay position. A receiver that errors means the task stopped
+    /// before it answered.
     ///
-    /// The arm time is the last snapshot. The clock is this read's. A
-    /// timer that has not yet woken still reports
-    /// [`OriginPublication::HeldOverdue`] once the budget has elapsed.
-    #[must_use]
-    pub fn origin_publication(&self, tx: TxId) -> Option<OriginPublication> {
-        let armed_at = self
-            .origins
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&tx)
-            .copied()?;
-        Some(OriginPublication::judge(armed_at, self.now.get()))
+    /// # Errors
+    ///
+    /// [`RelayStopped`]: the task has ended.
+    pub fn read_origin(
+        &self,
+        tx: TxId,
+    ) -> Result<oneshot::Receiver<Option<OriginPublication>>, RelayStopped> {
+        let (answer, read) = oneshot::channel();
+        self.inbox
+            .send(Cmd::Origin { tx, answer })
+            .map_err(|_| RelayStopped)?;
+        Ok(read)
     }
 
     /// End the task. Sessions established after this are not relayed to.
@@ -239,10 +228,14 @@ impl RelayHandle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RefillKey(u64);
 
-/// One established session as the task holds it: the session, and the
-/// places and window token the relay has on it.
+/// One established session as the task holds it: the session, its door
+/// to the pool, and the places and window token the relay has on it.
 pub(super) struct Seat {
     pub(super) session: Established,
+    /// What the session offers goes through this door, charged to it
+    /// alone. Its drop at the close takes the session's waiting offers
+    /// with it.
+    pub(super) door: Arc<dyn SessionPool>,
     /// 2002's places that are home.
     pub(super) fluff: Vec<NoticePlace<Fluff>>,
     /// 2019's places that are home.
@@ -311,19 +304,21 @@ pub(super) enum Cmd {
     Returned(SocketId, RelayPlace),
     /// A session is gone.
     Closed(SocketId),
-    /// A fluff notice's batch (2002) or a stem notice's transaction (2019),
-    /// admitted. `parsed` is every id the pool could read; `stem` and
-    /// `fluff` are the admitted ones, by the command they arrived as.
-    Arrived {
-        source: ConnectionId,
-        parsed: Vec<TxId>,
-        stem: Vec<(TxId, TxBlob)>,
-        fluff: Vec<(TxId, TxBlob)>,
-        /// The session's permit for the batch, dropped once the arrival
-        /// is in the zone: the session reads its next frame then. `None`
-        /// for a batch that was held while the node was not synchronised,
-        /// which gave its permit back when it was held.
-        taken: Option<Taken>,
+    /// What a fluff notice (2002) or a stem notice (2019) carried, with
+    /// the permit its delivery took: the task offers it to the pool.
+    Offer {
+        session: Established,
+        blobs: Vec<Vec<u8>>,
+        arrival: Arrival,
+        taken: Taken,
+    },
+    /// The pool's answer to one blob of the batch `batch`. `blob` is the
+    /// relayed bytes for a received batch, and `None` for a refill's,
+    /// which is never relayed again.
+    Answered {
+        batch: BatchKey,
+        admit: Admit,
+        blob: Option<TxBlob>,
     },
     /// A transaction this node originated.
     Local { tx: TxId, blob: TxBlob },
@@ -338,17 +333,12 @@ pub(super) enum Cmd {
         reply: ResponseTxpoolComplement,
         taken: Taken,
     },
-    /// The pool has answered every transaction of a refill batch. `parsed`
-    /// is every id it could read; `severed` whether a blob was not a
-    /// transaction.
-    RefillTaken {
-        session: Established,
-        parsed: Vec<TxId>,
-        /// More remain: the answer said so, or the pool did not take every
-        /// transaction (one past the session's bound, or a fault), which a
-        /// second request names again.
-        more: bool,
-        severed: bool,
+    /// The zone's reads, asked.
+    Snapshot(oneshot::Sender<RelaySnapshot>),
+    /// This node's judgment of `tx`, asked.
+    Origin {
+        tx: TxId,
+        answer: oneshot::Sender<Option<OriginPublication>>,
     },
     /// End the task.
     Stop,
@@ -422,24 +412,12 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
     if let Some(sink) = &verdict {
         sink(last_verdict);
     }
-    let snapshot = Arc::new(Mutex::new(Arc::new(RelaySnapshot::default())));
-    let origins = Arc::new(Mutex::new(Arc::new(HashMap::new())));
-    let doors: Doors = Arc::new(Mutex::new(HashMap::new()));
-    let held: Held = Arc::new(Mutex::new(Vec::new()));
     let port = Arc::new(Port::new(
         inbox_tx.clone(),
         Arc::clone(&pool),
-        Arc::clone(&doors),
-        node_sync.clone(),
-        Arc::clone(&held),
         runtime.clone(),
     ));
-    let handle = RelayHandle {
-        inbox: inbox_tx,
-        snapshot: Arc::clone(&snapshot),
-        origins: Arc::clone(&origins),
-        now: RelayNow::new(move || millis(clock.now())),
-    };
+    let handle = RelayHandle { inbox: inbox_tx };
     let actor = Actor {
         driver: Driver::new(zone),
         noise,
@@ -449,8 +427,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         keys: StemKeys::default(),
         floors,
         pool,
-        doors,
-        held,
+        batches: Batches::default(),
         refill: Refill::default(),
         refill_keys: 0,
         inbox_tx: inbox_tx_for_actor,
@@ -460,8 +437,6 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         inbox,
         verdict,
         last_verdict,
-        snapshot,
-        origins,
     };
     runtime.spawn(actor.run());
     Ok(Started { port, handle })
@@ -488,15 +463,14 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     keys: StemKeys,
     floors: Vec<(ConnectorId, FloorWatch)>,
     pool: Arc<dyn PoolDoor>,
-    /// Every established session's pool door, shared with the port.
-    doors: Doors,
-    /// The batches holding their session's permit, shared with the port.
-    held: Held,
+    /// The batches with the pool, received and refill, and the permits
+    /// the received ones hold.
+    batches: Batches,
     /// The pool refill's binding.
     refill: Refill<RefillKey>,
     /// The last refill key given.
     refill_keys: u64,
-    /// The task's own inbox, for the pool's answers to a refill batch.
+    /// The task's own inbox, for the pool's answers to a batch.
     inbox_tx: mpsc::UnboundedSender<Cmd>,
     /// The sync state at the last change: a turn to synchronised starts a
     /// refill round.
@@ -507,8 +481,6 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     /// Who hears the hop-0 verdict, and the value it last heard.
     verdict: Option<VerdictSink>,
     last_verdict: OriginVerdict,
-    snapshot: Arc<Mutex<Arc<RelaySnapshot>>>,
-    origins: Arc<Mutex<Arc<HashMap<TxId, Millis>>>>,
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
@@ -529,7 +501,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
         // The zone drew its first epoch at construction; arm its deadline.
         self.arm();
-        self.publish();
+        self.tell_verdict();
         loop {
             tokio::select! {
                 biased;
@@ -564,9 +536,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         if let Err(_engine_closing) = self.owner.arm(tick_of(next)) {}
     }
 
-    fn publish(&mut self) {
+    /// The zone's reads as they stand.
+    fn snapshot(&self) -> RelaySnapshot {
         let zone = self.driver.zone();
-        let snapshot = RelaySnapshot {
+        RelaySnapshot {
             noise: zone.noise_enabled(),
             live_stems: zone.live_stems(),
             stem_in_flight: zone.stem_observations_in_flight(),
@@ -576,11 +549,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 .iter()
                 .filter_map(|(connector, watch)| watch.snapshot().map(|snap| (*connector, snap)))
                 .collect(),
-        };
-        *self.snapshot.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(snapshot);
-        *self.origins.lock().unwrap_or_else(PoisonError::into_inner) =
-            Arc::new(zone.origin_armed());
-        let verdict = zone.origin_verdict();
+        }
+    }
+
+    /// Tell the verdict sink the hop-0 verdict, when it changed.
+    fn tell_verdict(&mut self) {
+        let verdict = self.driver.zone().origin_verdict();
         if verdict != self.last_verdict {
             self.last_verdict = verdict;
             if let Some(sink) = &self.verdict {
@@ -598,6 +572,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     Direction::Outbound => PeerDirection::Outbound,
                 };
                 let connector = session.connector();
+                let door = self.pool.session(session.id());
                 let RelayPlaces {
                     fluff,
                     stems,
@@ -608,6 +583,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     id,
                     Seat {
                         session,
+                        door,
                         fluff,
                         stems,
                         complement,
@@ -627,8 +603,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             Cmd::Returned(socket, place) => self.returned(connection_id(socket), place),
             Cmd::Closed(socket) => {
                 let id = connection_id(socket);
-                // Its places have ended with it.
+                // Its places have ended with it, and its door's drop takes
+                // what it had waiting at the pool.
                 self.sessions.remove(&id);
+                self.release_session(id);
                 // A lane bound to it is free at once.
                 if let Some(queue) = self.noise.as_mut() {
                     queue.closed(id);
@@ -653,28 +631,13 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     self.start_refill();
                 }
             }
-            Cmd::Arrived {
-                source,
-                parsed,
-                stem,
-                fluff,
+            Cmd::Offer {
+                session,
+                blobs,
+                arrival,
                 taken,
-            } => {
-                let now = self.now();
-                // Seen circulating: the stem watch resolves what it was
-                // waiting on, and the pool shows those (Q9).
-                let propagated = self.driver.zone_mut().record_arrival(&parsed, Some(source));
-                for tx in &propagated {
-                    self.pool.shown(tx);
-                }
-                if !stem.is_empty() {
-                    self.dispatch(&stem, Some(source), false, now);
-                }
-                if !fluff.is_empty() {
-                    self.fluff_and_record(&fluff, Some(source), now);
-                }
-                drop(taken);
-            }
+            } => self.offer(&session, blobs, arrival, taken),
+            Cmd::Answered { batch, admit, blob } => self.answered(batch, admit, blob),
             Cmd::Local { tx, blob } => {
                 let now = self.now();
                 self.dispatch(&[(tx, blob)], None, true, now);
@@ -685,7 +648,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 }
                 // Taken by a block meanwhile: a verdict on a stem of it has
                 // nothing to record. The verdict still frees its lane.
-                self.out.retain(|_, out| !txs.contains(&out.stem.tx));
+                let departed: HashSet<&TxId> = txs.iter().collect();
+                self.out.retain(|_, out| !departed.contains(&out.stem.tx));
             }
             Cmd::Refill {
                 session,
@@ -703,16 +667,43 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 }
                 self.on_refill(&session, key, reply);
             }
-            Cmd::RefillTaken {
-                session,
-                parsed,
-                more,
-                severed,
-            } => self.on_refill_taken(&session, &parsed, more, severed),
+            Cmd::Snapshot(answer) => {
+                // The asker has gone: nothing to tell.
+                let _gone = answer.send(self.snapshot());
+            }
+            Cmd::Origin { tx, answer } => {
+                let now = self.now();
+                let _gone = answer.send(self.driver.zone().origin_publication(&tx, now));
+            }
             Cmd::Stop => {}
         }
         self.arm();
-        self.publish();
+        self.tell_verdict();
+    }
+
+    /// A received batch the pool has answered: what parsed is recorded as
+    /// an arrival, and the admitted ones are relayed by the command they
+    /// came as.
+    fn arrived(
+        &mut self,
+        source: ConnectionId,
+        parsed: &[TxId],
+        stem: &[(TxId, TxBlob)],
+        fluff: &[(TxId, TxBlob)],
+    ) {
+        let now = self.now();
+        // Seen circulating: the stem watch resolves what it was waiting
+        // on, and the pool shows those (Q9).
+        let propagated = self.driver.zone_mut().record_arrival(parsed, Some(source));
+        for tx in &propagated {
+            self.pool.shown(tx);
+        }
+        if !stem.is_empty() {
+            self.dispatch(stem, Some(source), false, now);
+        }
+        if !fluff.is_empty() {
+            self.fluff_and_record(fluff, Some(source), now);
+        }
     }
 
     fn on_sync_changed(&mut self) {
@@ -724,7 +715,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         if sync == NodeSync::Unsynchronised {
             // The pool answers nothing while the node is behind: a session
             // waiting on its batch could not read the block the node needs.
-            release_held(&self.held);
+            self.release_held();
         }
         if turned && !self.refill.open() {
             self.refill.start();
@@ -745,7 +736,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             self.apply(effect);
         }
         self.arm();
-        self.publish();
+        self.tell_verdict();
     }
 
     /// A place, a stem's verdict, or the window token came back from

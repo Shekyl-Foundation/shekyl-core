@@ -30,7 +30,7 @@ use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_daemon_rpc::submit::{RelayNudge, SubmitEngine};
 use shekyl_mempool::owner::{DoorMaker, NodeDoor};
 use shekyl_p2p::{AdvertisedTip, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
-use shekyl_relay::owner::{PoolDoor, RelayHandle};
+use shekyl_relay::owner::{PoolDoor, RelayHandle, RelayStopped};
 use shekyl_relay::{OriginPublication as RelayOrigin, TxId};
 use shekyl_transport_layer::Sockets;
 use shekyl_types::TxHash;
@@ -268,16 +268,21 @@ const fn node_sync_of(state: SyncState) -> NodeSync {
     }
 }
 
-fn facts_origin(
-    relay: &RelayHandle,
-    txid: &TxHash,
-) -> Option<shekyl_daemon_rpc::submit::OriginPublication> {
+fn facts_origin(relay: &RelayHandle, txid: TxHash) -> shekyl_daemon_rpc::submit::OriginRead {
     use shekyl_daemon_rpc::submit::OriginPublication as Facts;
-    match relay.origin_publication(TxId::from_bytes(txid.to_bytes())) {
-        Some(RelayOrigin::Held) => Some(Facts::Held),
-        Some(RelayOrigin::HeldOverdue) => Some(Facts::HeldOverdue),
-        None => None,
-    }
+    let read = relay.read_origin(TxId::from_bytes(txid.to_bytes()));
+    Box::pin(async move {
+        // A relay task that has stopped holds no origin row: what this node
+        // offers then, the pool shows itself (RX-2).
+        let origin = match read {
+            Ok(read) => read.await.ok().flatten(),
+            Err(RelayStopped) => None,
+        };
+        origin.map(|origin| match origin {
+            RelayOrigin::Held => Facts::Held,
+            RelayOrigin::HeldOverdue => Facts::HeldOverdue,
+        })
+    })
 }
 
 /// The stem entry: a transaction this node offers is handed to the relay
@@ -312,7 +317,7 @@ pub(crate) fn offline_stem_entry(pool: NodeDoor) -> RelayNudge {
 /// admitted from this node is nudged into the relay's stem.
 fn install_submit(doors: &DoorMaker, rules: ChainRules, relay: RelayHandle, stem: RelayNudge) {
     let origins: shekyl_daemon_rpc::submit::OriginHold =
-        Arc::new(move |txid: &TxHash| facts_origin(&relay, txid));
+        Arc::new(move |txid: TxHash| facts_origin(&relay, txid));
     shekyl_daemon_rpc::submit::install_production(
         doors.clone(),
         SubmitEngine::new(rules.trust().network_id(), Some(origins), Some(stem)),

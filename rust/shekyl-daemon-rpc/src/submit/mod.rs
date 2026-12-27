@@ -40,7 +40,7 @@ pub use facts::{
     SubmitFacts,
 };
 pub use phase_a::{parse_submission, ParsedSubmission, PhaseAReject, SubmitTxKind};
-pub use reply::OriginHold;
+pub use reply::{OriginHold, OriginRead};
 pub use verify::VerifyReject;
 
 use std::collections::HashMap;

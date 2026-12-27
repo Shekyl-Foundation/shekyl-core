@@ -103,8 +103,19 @@ impl P2pFacts for NodeP2pFacts {
         })
     }
 
+    /// The relay task's reads, asked of it and waited for. `relay_stats`
+    /// calls this on a thread that may block. A relay task that has
+    /// stopped answers nothing, and the read is not ready: the node is
+    /// stopping.
     fn stem_tallies(&self) -> Result<RelayStats, FactsFault> {
-        Ok(project_stem_tallies(&self.network.relay_snapshot()))
+        let snapshot = self
+            .network
+            .relay()
+            .read_snapshot()
+            .ok()
+            .and_then(|read| read.blocking_recv().ok())
+            .ok_or(FactsFault::NotReady)?;
+        Ok(project_stem_tallies(&snapshot))
     }
 }
 

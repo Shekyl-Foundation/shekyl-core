@@ -12,10 +12,18 @@
 //! first reading is what the caller may know. The pool at the answer after
 //! the proofs is every entry.
 //!
-//! A reply pays everything it owes when its verdict is given, on whichever
+//! A reply pays everything it owes when the pool answers, on whichever
 //! path the offer ends: the txid leaves [`PendingTxids`], the relay is
-//! nudged for an admission, and the verdict goes to the call, or to the
-//! log when the call already answered `queued`.
+//! nudged for an admission, and the answer goes to the call with its
+//! facts ([`PoolAnswer`]), or its verdict to the log when the call already
+//! answered `queued`.
+//!
+//! **The verdict is named on the call's task, not here.** Where the
+//! transaction is in the pool and not shown, the verdict says what the
+//! relay holds of it, and the relay is a question to its task (`OW-R2`).
+//! The relay task waits on the pool's owner (its own 2010 reads what the
+//! pool shows), so the pool's thread may not wait on it (`OW-R4`): the
+//! call's task asks it ([`super::Offered::answered`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,13 +34,59 @@ use shekyl_types::TxHash;
 use tokio::sync::oneshot;
 
 use crate::submit::engine::{
-    cause_name, classify, verdict_name, NoVerdict, RelayNudge, SubmitCaller,
+    admitted, cause_name, classify, verdict_name, NoVerdict, RelayNudge, SubmitCaller,
 };
-use crate::submit::facts::{gather, FactsUnread, OriginPublication, Probes, SubmitFacts};
+use crate::submit::facts::{gather, OriginPublication, Probes, SubmitFacts};
 use crate::submit::phase_a::ParsedSubmission;
 
-/// This node's origin hold for a txid, on the relay task's clock.
-pub type OriginHold = Arc<dyn Fn(&TxHash) -> Option<OriginPublication> + Send + Sync>;
+/// This node's origin hold for a txid, asked of the relay: the answer is
+/// judged on the relay task's clock when the task takes the question.
+/// `None` when the zone holds no origin row for it.
+pub type OriginHold = Arc<dyn Fn(TxHash) -> OriginRead + Send + Sync>;
+
+/// One origin question's answer, to be awaited.
+pub type OriginRead =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<OriginPublication>> + Send>>;
+
+/// The pool's answer to one offer, with the facts its verdict is named
+/// from. Sent from the pool's thread to the call's task, which names the
+/// verdict there ([`Self::verdict`]).
+pub(crate) struct PoolAnswer {
+    parsed: ParsedSubmission,
+    caller: SubmitCaller,
+    answer: Answer,
+    baseline: Option<SubmitFacts>,
+    fresh: Option<SubmitFacts>,
+}
+
+impl PoolAnswer {
+    /// The verdict, with the relay asked through `origins` for what it
+    /// holds of a transaction in the pool and not shown: the one case a
+    /// verdict reads it ([`super::engine`]'s `disclosed_relay`).
+    pub(crate) async fn verdict(
+        mut self,
+        origins: Option<&OriginHold>,
+    ) -> Result<Verdict, NoVerdict> {
+        if let (Some(fresh), Some(origins)) = (self.fresh.as_mut(), origins) {
+            if fresh.in_pool && !fresh.in_pool_broadcast {
+                fresh.origin_publication = origins(self.parsed.txid).await;
+            }
+        }
+        self.named().0
+    }
+
+    /// The verdict from the facts as they stand, and whether the pool
+    /// admitted these bytes.
+    fn named(&self) -> (Result<Verdict, NoVerdict>, bool) {
+        classify(
+            &self.parsed,
+            &self.answer,
+            self.baseline.as_ref(),
+            self.fresh.as_ref(),
+            self.caller,
+        )
+    }
+}
 
 /// The transactions a caller was told are queued at this node's pool and
 /// that are not judged yet: one pending offer per txid. Offering one of
@@ -97,7 +151,6 @@ pub(crate) struct SubmitReply {
     pub(crate) parsed: ParsedSubmission,
     pub(crate) probes: Probes,
     pub(crate) caller: SubmitCaller,
-    pub(crate) origins: Option<OriginHold>,
     /// The first reading's facts: `None` until the owner took the offer,
     /// and when the chain could not be read then.
     pub(crate) baseline: Option<SubmitFacts>,
@@ -108,20 +161,14 @@ pub(crate) struct SubmitReply {
     pub(crate) mark: Option<PendingMark>,
     /// Told when the pool could not judge the offer at once.
     pub(crate) queued: Option<oneshot::Sender<()>>,
-    pub(crate) done: oneshot::Sender<Result<Verdict, NoVerdict>>,
-}
-
-impl SubmitReply {
-    fn origin(&self) -> Option<OriginPublication> {
-        self.origins
-            .as_ref()
-            .and_then(|origins| origins(&self.probes.txid))
-    }
+    pub(crate) done: oneshot::Sender<PoolAnswer>,
 }
 
 impl OfferReply for SubmitReply {
     fn first_reading(&mut self, reading: &FirstReading<'_, '_>) {
-        self.baseline = gather(&reading.chain, &reading.pool, &self.probes, self.origin()).ok();
+        // No verdict reads the first reading's origin hold: the relay is
+        // asked only on the call's task, for the answer's facts.
+        self.baseline = gather(&reading.chain, &reading.pool, &self.probes, None).ok();
     }
 
     fn queued(&mut self) {
@@ -132,24 +179,21 @@ impl OfferReply for SubmitReply {
     }
 
     fn answered(self: Box<Self>, answer: Answer, facts: Option<Facts<'_, '_, '_>>) {
+        // The origin hold is the call's task's to ask (`PoolAnswer::verdict`).
         let fresh = match facts {
             Some(Facts::Keyed(reading)) => {
-                gather(&reading.chain, &reading.pool, &self.probes, self.origin())
+                gather(&reading.chain, &reading.pool, &self.probes, None).ok()
             }
             Some(Facts::Proved(reading)) => {
-                gather(&reading.chain, &reading.pool, &self.probes, self.origin())
+                gather(&reading.chain, &reading.pool, &self.probes, None).ok()
             }
-            None => Err(FactsUnread),
+            None => None,
         };
-        let (verdict, admitted) = classify(
-            &self.parsed,
-            &answer,
-            self.baseline.as_ref(),
-            fresh.ok().as_ref(),
-            self.caller,
-        );
+        let admitted = admitted(&answer);
         let Self {
             parsed,
+            caller,
+            baseline,
             nudge,
             mark,
             done,
@@ -163,10 +207,19 @@ impl OfferReply for SubmitReply {
         if let Some(nudge) = nudge.filter(|_| admitted) {
             nudge(&parsed.txid, &parsed.blob);
         }
+        let answered = PoolAnswer {
+            parsed,
+            caller,
+            answer,
+            baseline,
+            fresh,
+        };
         // A call told `queued`, or ended by the node's stop, has answered:
-        // the verdict is the log's.
-        if let Err(verdict) = done.send(verdict) {
-            match verdict {
+        // the verdict is the log's. The line names the verdict and its
+        // cause, which the relay's answer does not change, so the relay is
+        // not asked.
+        if let Err(answered) = done.send(answered) {
+            match answered.named().0 {
                 Ok(verdict) => tracing::info!(
                     verdict = verdict_name(&verdict),
                     cause = cause_name(&verdict),

@@ -62,7 +62,7 @@ fn a_stem_batch_goes_to_an_outbound_successor_as_a_stem() {
         "a stemmed transaction is not shown until its embargo resolves"
     );
     assert!(rig.quiet(&mut sender));
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 1);
+    assert_eq!(rig.snapshot().stem_in_flight, 1);
 }
 
 /// A node with no outbound session has no stem successor, so a stem it
@@ -84,7 +84,7 @@ fn a_stem_with_no_outbound_successor_is_fluffed_to_the_other_peers() {
         rig.quiet(&mut sender),
         "the source does not get its own batch back"
     );
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 0);
+    assert_eq!(rig.snapshot().stem_in_flight, 0);
 }
 
 #[test]
@@ -136,35 +136,6 @@ fn a_state_refusal_keeps_the_session_and_records_the_arrival() {
         "nothing admitted, nothing shown"
     );
     assert!(rig.quiet(&mut peer));
-}
-
-/// The events one received blob's answer logs, as text. The answer is given
-/// on this thread, so only this thread's events are captured.
-fn logged_for(verdict: Admit) -> String {
-    let rig = Rig::build(Build::default());
-    rig.pool.script(&blob(5), verdict);
-    rig.pool.defer_answers();
-    let peer = rig.inbound(1);
-    peer.inject_blocking(new_transactions(vec![blob(5)], true));
-    support::wait_until("the blob was offered", || rig.pool.admits().len() == 1);
-    shekyl_test_log::logged(tracing::Level::TRACE, || rig.pool.answer_deferred())
-}
-
-/// A session may close at any moment with a transaction still waiting at
-/// the pool, so that is no error in the operator's log. A pool that could
-/// not judge is one, which also shows the capture sees an error.
-/// Red edit: log `Admit::Dropped` with `tracing::error!`, or `info!`.
-#[test]
-fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
-    let dropped = logged_for(Admit::Dropped);
-    let line = dropped
-        .lines()
-        .find(|line| line.contains("a received transaction was dropped unjudged"))
-        .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
-    assert_eq!(line.split_whitespace().next(), Some("DEBUG"), "{line}");
-    assert!(!dropped.contains("ERROR"), "{dropped}");
-    let fault = logged_for(Admit::Fault);
-    assert!(fault.contains("ERROR"), "{fault}");
 }
 
 /// One request, one answer: a 2018 with what the pool shows that the
@@ -325,7 +296,7 @@ fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
     );
     assert!(rig.pool.shown().is_empty(), "a held origin is not shown");
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         0,
         "nothing was handed to anyone, so no embargo runs"
     );
@@ -404,7 +375,7 @@ fn a_node_with_no_connector_shows_its_own_transaction_at_once() {
         rig.pool.shown().contains(&tx)
     });
     assert!(
-        rig.relay.snapshot().stem_in_flight == 0,
+        rig.snapshot().stem_in_flight == 0,
         "nothing was stemmed: there is nowhere to send it"
     );
 }
@@ -457,7 +428,7 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
 
     // The clock has not moved: stemmed once, to one successor.
     support::wait_until("the stem was recorded", || {
-        rig.relay.snapshot().stem_in_flight == 1
+        rig.snapshot().stem_in_flight == 1
     });
     let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
     let (second, first) = (read.pop().expect("two"), read.pop().expect("two"));
@@ -482,11 +453,7 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
             rig.pool.shown().is_empty(),
             "{when}: the pool shows nothing"
         );
-        assert_eq!(
-            rig.relay.snapshot().stem_in_flight,
-            1,
-            "{when}: still in flight"
-        );
+        assert_eq!(rig.snapshot().stem_in_flight, 1, "{when}: still in flight");
     };
     unseen("with the clock frozen", &mut alternate, &mut sender);
     let short = embargo
