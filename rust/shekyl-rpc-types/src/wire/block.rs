@@ -190,6 +190,31 @@ crate::wire_exclusive! {
     }
 }
 
+/// The most bytes a valid block's body is: its header
+/// ([`BLOCK_HEADER_MAX`]), its coinbase, which is a transaction and so at
+/// most [`TX_BODY_MAX`](crate::wire::tx::TX_BODY_MAX), the count's varint
+/// ([`BLOCK_TX_COUNT_MAX`]) and [`BLOCK_TX_MAX`] hashes of 32 bytes.
+/// Derived from those; `shekyl-daemon-rpc` pins each term to its consensus
+/// source, so a moved source turns a test red.
+pub const BLOCK_BODY_MAX: usize =
+    BLOCK_HEADER_MAX + crate::wire::tx::TX_BODY_MAX + BLOCK_TX_COUNT_MAX + BLOCK_TX_MAX * 32;
+
+/// The most bytes a block's header is: `shekyl_wire::block`'s
+/// `MAX_BLOCK_HEADER_SIZE`, its fixed fields with varint slack. Derived;
+/// `shekyl-daemon-rpc` pins the two equal.
+pub const BLOCK_HEADER_MAX: usize = 128;
+
+/// The most bytes a block's transaction count takes: the canonical varint
+/// of [`BLOCK_TX_MAX`] (the reader refuses a longer encoding). Derived;
+/// `shekyl-daemon-rpc` pins it to `shekyl_wire::varint::varint_len` of
+/// `MAX_BLOCK_TXS`.
+pub const BLOCK_TX_COUNT_MAX: usize = 2;
+
+/// The most transactions a block lists besides its coinbase:
+/// `shekyl_wire`'s `MAX_BLOCK_TXS`, the maximum block weight over the
+/// lightest transaction's. Derived; `shekyl-daemon-rpc` pins the two equal.
+pub const BLOCK_TX_MAX: usize = 303;
+
 crate::wire_object! {
     /// A transaction of a block. Without `prune` it is `{id, body}`, the
     /// whole transaction. Under `prune` it is the skeleton entry: `body`
@@ -198,7 +223,7 @@ crate::wire_object! {
     ["tx"]
     pub struct BlockTx {
         pub id: HashHex,
-        pub body: Bytes,
+        pub body [bytes crate::wire::tx::TX_BODY_MAX]: Bytes,
         #[serde(default, skip_serializing_if = "crate::kinds::Asked::is_unasked")]
         pub prunable_hash [asked "prune"]: crate::kinds::Asked<HashHex>,
         /// `null` where the identity has no third operand: the coinbase.
@@ -214,8 +239,8 @@ crate::wire_object! {
     ["block"]
     pub struct Block {
         pub header: BlockHeader,
-        pub body: Bytes,
-        pub tx: Vec<OrArchived<BlockTx>>,
+        pub body [bytes BLOCK_BODY_MAX]: Bytes,
+        pub tx [entries BLOCK_TX_MAX]: Vec<OrArchived<BlockTx>>,
         /// The global index of the block's first output (RW-Q5).
         pub output_index: Integer,
         /// The block's bundle references, in section order, as its header's

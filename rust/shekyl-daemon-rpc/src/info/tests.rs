@@ -320,6 +320,30 @@ fn a_clock_that_appears_behind_is_told_and_moves_nothing_else() {
     assert_eq!(slow, right);
 }
 
+/// **The revision is never wider than `REVISION_MAX`.** The build refuses
+/// a longer version string; one handed to the read anyway is cut on a
+/// character boundary and marked, and the version a build has is told
+/// whole.
+///
+/// Red edit: write `s.version.clone()` into `revision`.
+#[test]
+fn the_revision_is_held_to_its_maximum() {
+    use shekyl_rpc_types::wire::daemon::REVISION_MAX;
+    let told = |version: &str| {
+        let mut facts = synced_facts();
+        facts.status.version = version.to_owned();
+        ours(&facts, Disclosure::FULL)["revision"]
+            .as_str()
+            .expect("a revision")
+            .to_owned()
+    };
+    let long = told(&"\u{e9}".repeat(REVISION_MAX));
+    assert!(long.len() <= REVISION_MAX, "{} bytes", long.len());
+    assert!(long.ends_with('\u{2026}'));
+    let exact = "v".repeat(REVISION_MAX);
+    assert_eq!(told(&exact), exact);
+}
+
 /// **The target is the core's, as a tip, synchronized or not, and `null`
 /// when the core has none** (RK-D15, RK-D23).
 #[test]

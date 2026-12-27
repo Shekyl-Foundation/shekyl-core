@@ -218,6 +218,52 @@ async fn every_old_name_is_method_not_found() {
     }
 }
 
+/// **A refusal that echoes the caller is never wider than the stated
+/// maximums.** A method name the body limit lets through (a megabyte) is
+/// named back in the message and in the `method` parameter; the error
+/// object stays inside `ERROR_OBJECT_JSON_MAX`, each copy cut with its
+/// mark, and a short name is still named whole.
+///
+/// Red edit (both, since each alone holds the bound): build the message
+/// uncut in `Diagnostic::new` and answer method-not-found with
+/// `diagnostic.message.clone()` rather than `diagnostic.wire_message()`.
+#[tokio::test]
+async fn a_refusal_naming_a_long_method_stays_inside_the_maximums() {
+    use shekyl_rpc_types::errors::{
+        Diagnostic, DIAGNOSTIC_MESSAGE_MAX, DIAGNOSTIC_PARAMETER_VALUE_MAX, ERROR_OBJECT_JSON_MAX,
+    };
+    let state = state();
+    let long = "m".repeat(1 << 20);
+    let reply = send(&state, HOST, &call(&long, json!({}))).await;
+    let error = serde_json::to_string(&reply["error"]).expect("serializes");
+    assert!(
+        error.len() <= ERROR_OBJECT_JSON_MAX,
+        "{} bytes",
+        error.len()
+    );
+    let message = reply["error"]["message"].as_str().expect("a message");
+    assert!(message.len() <= DIAGNOSTIC_MESSAGE_MAX);
+    assert!(message.ends_with('\u{2026}'), "cut, and marked");
+    let named = reply["error"]["data"]["parameter"]["method"]
+        .as_str()
+        .expect("the method named");
+    assert!(named.len() <= DIAGNOSTIC_PARAMETER_VALUE_MAX);
+    assert!(named.starts_with("mmmm") && named.ends_with('\u{2026}'));
+    let data: Diagnostic =
+        serde_json::from_value(reply["error"]["data"].clone()).expect("a diagnostic");
+    assert_eq!(data.message, message, "the two copies agree");
+
+    let short = send(&state, HOST, &call("no_such_method", json!({}))).await;
+    assert_eq!(
+        short["error"]["data"]["parameter"]["method"],
+        "no_such_method"
+    );
+    assert_eq!(
+        short["error"]["message"],
+        "no method is named no_such_method"
+    );
+}
+
 /// Every row of the method table is a method to the armed owner:
 /// whatever it answers with every handle absent, it is not
 /// method-not-found. The 4.0 port of the 3.x

@@ -270,7 +270,7 @@ async fn restricted_listener_is_withheld_status_and_capped_by_native_handlers() 
         .expect("admin is shown Status");
     let disk_free = admin_info.disk_free.shown().expect("admin is shown Status");
     assert!(
-        started.0 > 0 && !revision.0.is_empty(),
+        started.0 > 0 && !revision.is_empty(),
         "the admin listener must still report the start time and the revision — \
          otherwise the assertions above would hold for a daemon that reports \
          nothing to anyone"

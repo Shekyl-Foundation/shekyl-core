@@ -246,7 +246,21 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// a block read's reply by the block's weight leaves the switch off. A 4.25
 /// reader requires both keys on every block, so it refuses a 4.26 block
 /// after the version read reports the daemon newer.
-pub const CORE_RPC_VERSION_MINOR: u32 = 26;
+///
+/// 4.27: every text, list and map in a reply the wallet reads states its
+/// maximum on its shape (`RPC_WIRE.md` RW-Q3; Rick, 2026-12-26), and the
+/// generated schema prints it: a diagnostic's code, message and parameter
+/// map; `daemon_status`'s `revision`, `grant`, `sync_connector` and
+/// `fix`; a rejection's consensus rule id; a block's, a transaction's and
+/// a shard's body; a block's transactions and a transaction's outputs; and
+/// `tx_list` and `chain_spent`, one entry for each item asked. The daemon
+/// cuts a text past its maximum on a character boundary, ending it in
+/// `…`, keeps a list's first entries, and refuses to build with a longer
+/// version string. A reader refuses a text or a list past its maximum,
+/// and keeps no more than `UNKNOWN_TAG_MAX` bytes of a keyword it does not
+/// know. A 4.26 daemon never sent past these either; a 4.26 reader reads
+/// every 4.27 reply.
+pub const CORE_RPC_VERSION_MINOR: u32 = 27;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -260,15 +274,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 26)` is `(4 << 16) | 26` = 262170. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 27)` is `(4 << 16) | 27` = 262171. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_170);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 26);
+        assert_eq!(CORE_RPC_VERSION, 262_171);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 27);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 26);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.26");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 27);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.27");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }
