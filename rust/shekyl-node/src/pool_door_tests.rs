@@ -13,10 +13,12 @@ use std::time::Duration;
 
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread};
+use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PoolRead, PoolRow};
 use shekyl_mempool::Pool;
 use shekyl_relay::owner::{Admit, Arrival, Intake, SessionDoor};
-use shekyl_types::UnixSeconds;
+use shekyl_relay::TxId;
+use shekyl_types::{TxHash, UnixSeconds};
+use shekyl_units::AtomicUnits;
 
 use shekyl_chain_rules::harness::fixture;
 use shekyl_mempool::owner::PARSED_HELD_PER_CHARGED_BYTE;
@@ -28,7 +30,7 @@ use shekyl_wire::transaction::{
 };
 use shekyl_wire::Transaction;
 
-use super::{parse, session_of};
+use super::{parse, session_of, Lacking};
 
 fn vec_heap<T>(v: &Vec<T>) -> usize {
     v.capacity() * size_of::<T>()
@@ -548,5 +550,59 @@ fn a_transaction_whose_door_closed_first_is_dropped_and_gives_its_charge_back() 
     assert!(
         intake.take(&spend).is_ok(),
         "the charge went back: a message's worth fits again"
+    );
+}
+
+/// A pool row as a read hands it back: `tx` under the id `[n; 32]`.
+fn row(n: u8, tx: Transaction) -> PoolRow {
+    PoolRow {
+        id: TxHash::from_bytes([n; 32]),
+        tx: Arc::new(tx),
+        weight: 0,
+        fee: AtomicUnits::from_raw(0),
+        shown: true,
+        key_images: Arc::from(Vec::new()),
+    }
+}
+
+/// A 2010's answer takes the rows its asker does not name, in the pool's
+/// order, and each row's measured length is exactly the bytes it is
+/// written as: the relay sizes the answer by one and writes it from the
+/// other, and an answer over the cap closes the asker's session. A spend
+/// of sixteen outputs carries a Bp+ clawback, so its weight is not its
+/// length.
+/// Red edits: keep a row the asker names; measure a row by its weight.
+#[test]
+fn a_complement_is_what_the_asker_lacks_measured_as_it_is_written() {
+    let txs = [spend_shape(1, 2), spend_shape(1, 16), spend_shape(2, 16)];
+    assert_ne!(
+        txs[2].weight(),
+        txs[2].serialized_len(),
+        "the clawback makes a weight no length"
+    );
+    let rows: PoolRead = (0u8..)
+        .zip(txs.iter())
+        .map(|(n, tx)| row(n, tx.clone()))
+        .collect();
+    let lacking = Lacking {
+        rows,
+        known: [TxId::from_bytes([1; 32])].into_iter().collect(),
+        next: 0,
+    };
+    let mut answered = Vec::new();
+    for unsent in lacking {
+        let len = unsent.serialized_len();
+        let bytes = unsent.serialize();
+        assert_eq!(len, bytes.len(), "measured as it is written");
+        answered.push(bytes);
+    }
+    let shown: Vec<Option<usize>> = answered
+        .iter()
+        .map(|bytes| txs.iter().position(|tx| tx.serialize() == *bytes))
+        .collect();
+    assert_eq!(
+        shown,
+        [Some(0), Some(2)],
+        "what the asker lacks, in the pool's order"
     );
 }

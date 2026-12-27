@@ -74,10 +74,28 @@ pub enum Arrival {
 /// Where one offer's answer goes. Called once, on the pool's thread.
 pub type Answered = Box<dyn FnOnce(Admit) + Send>;
 
+/// One transaction the pool shows that a 2010's asker lacks, not yet
+/// serialized. The answer measures it first and makes its bytes only if it
+/// carries it, so a request answers with one 2018's worth of copying
+/// however deep the pool is.
+pub trait Unsent: Send {
+    /// Its serialized length, in bytes: exactly the length of what
+    /// [`Self::serialize`] makes, since the answer is sized by one and
+    /// written from the other.
+    fn serialized_len(&self) -> usize;
+
+    /// Its bytes, made only for a transaction the answer carries.
+    fn serialize(self: Box<Self>) -> Vec<u8>;
+}
+
+/// What the pool shows that a 2010's asker lacks, in the pool's order,
+/// each transaction handed out only as the answer reaches it.
+pub type Complement = Box<dyn Iterator<Item = Box<dyn Unsent>> + Send>;
+
 /// The pool's answer to a 2010, not yet made: called, it gives the
-/// transactions the pool showed that the asker lacks, serialized. The
+/// transactions the pool showed that the asker lacks, unserialized. The
 /// caller makes it where the work belongs, off the pool's thread.
-pub type MakeComplement = Box<dyn FnOnce() -> Vec<Vec<u8>> + Send>;
+pub type MakeComplement = Box<dyn FnOnce() -> Complement + Send>;
 
 /// Where a 2010's answer goes (`LO-4`). Called once, on the pool's thread
 /// or the caller's: it must be quick and must not block.

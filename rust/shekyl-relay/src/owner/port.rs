@@ -50,7 +50,7 @@ use shekyl_p2p_session::{
 use tokio::sync::mpsc;
 
 use super::actor::{Cmd, Received, RefillKey};
-use super::pool::{Arrival, Intake, MakeComplement, PoolDoor};
+use super::pool::{Arrival, Intake, MakeComplement, PoolDoor, Unsent};
 use crate::stem_watch::TxId;
 
 /// The relay owner as the session layer holds it (`Owners::relay`).
@@ -118,34 +118,37 @@ impl Port {
     }
 }
 
-/// One answer's worth of `txs`, in order, whose encoded answer is within
-/// `cap`, and whether any transaction one answer could carry was left for
-/// the next. Filled by the answer's exact encoded size
+/// One answer's worth of what the asker lacks, in order, whose encoded
+/// answer is within `cap`, and whether any transaction one answer could
+/// carry was left for the next. Filled by the answer's exact encoded size
 /// ([`ResponseTxpoolComplementSize`]), so at [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]
-/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A blob no
-/// answer can carry is left out, and does not count as more: the pool holds
-/// none, and the asker would otherwise ask for ever.
-fn first_batch(txs: Vec<Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
+/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A transaction
+/// no answer can carry is left out, and does not count as more: the pool
+/// holds none, and the asker would otherwise ask for ever.
+///
+/// The batch is chosen by length, and only what it carries is serialized
+/// ([`Unsent`]): each transaction is measured as the walk reaches it, and
+/// the walk ends at the first one that another answer could carry, which
+/// is `more`. A pool many answers deep costs one answer's serializing.
+fn first_batch(
+    lacking: impl IntoIterator<Item = Box<dyn Unsent>>,
+    cap: u64,
+) -> (Vec<Vec<u8>>, bool) {
     let mut batch = Vec::new();
     let mut size = ResponseTxpoolComplementSize::EMPTY;
-    let mut more = false;
-    for tx in txs {
-        if ResponseTxpoolComplementSize::EMPTY
-            .with(tx.len())
-            .encoded_len()
-            > cap
-        {
+    for tx in lacking {
+        let len = tx.serialized_len();
+        if ResponseTxpoolComplementSize::EMPTY.with(len).encoded_len() > cap {
             continue;
         }
-        let with = size.with(tx.len());
-        if !more && with.encoded_len() <= cap {
-            size = with;
-            batch.push(tx);
-        } else {
-            more = true;
+        let with = size.with(len);
+        if with.encoded_len() > cap {
+            return (batch, true);
         }
+        size = with;
+        batch.push(tx.serialize());
     }
-    (batch, more)
+    (batch, false)
 }
 
 /// Make the pool's answer to a 2010 into its one 2018, and send it as the
@@ -277,7 +280,26 @@ mod tests {
     };
     use shekyl_wire::transaction::MAX_TX_SIZE;
 
-    use super::first_batch;
+    use super::{first_batch, Unsent};
+
+    /// A transaction already in bytes, as these tests hand them over.
+    struct Blob(Vec<u8>);
+
+    impl Unsent for Blob {
+        fn serialized_len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn serialize(self: Box<Self>) -> Vec<u8> {
+            self.0
+        }
+    }
+
+    fn unsent(txs: Vec<Vec<u8>>) -> Vec<Box<dyn Unsent>> {
+        txs.into_iter()
+            .map(|tx| Box::new(Blob(tx)) as Box<dyn Unsent>)
+            .collect()
+    }
 
     fn stored_len(txs: &[Vec<u8>], more: bool) -> u64 {
         let answer = ResponseTxpoolComplement {
@@ -289,7 +311,7 @@ mod tests {
 
     #[test]
     fn an_empty_complement_is_one_empty_answer_with_nothing_more() {
-        assert_eq!(first_batch(Vec::new(), 1024), (Vec::new(), false));
+        assert_eq!(first_batch(unsent(Vec::new()), 1024), (Vec::new(), false));
     }
 
     /// The bug this replaces: the batch was filled against the cap less a
@@ -302,7 +324,10 @@ mod tests {
     #[test]
     fn a_largest_transaction_is_carried_in_an_answer_of_exactly_the_cap() {
         let largest = vec![0xA5; MAX_TX_SIZE];
-        let (batch, more) = first_batch(vec![largest.clone()], CAP_RESPONSE_TXPOOL_COMPLEMENT);
+        let (batch, more) = first_batch(
+            unsent(vec![largest.clone()]),
+            CAP_RESPONSE_TXPOOL_COMPLEMENT,
+        );
         assert_eq!(batch, vec![largest]);
         assert!(!more);
         assert_eq!(stored_len(&batch, more), CAP_RESPONSE_TXPOOL_COMPLEMENT);
@@ -322,7 +347,7 @@ mod tests {
             .with(100)
             .with(100)
             .encoded_len();
-        let (batch, more) = first_batch(txs.clone(), budget);
+        let (batch, more) = first_batch(unsent(txs.clone()), budget);
         assert_eq!(
             stored_len(&batch, more),
             budget,
@@ -330,10 +355,10 @@ mod tests {
         );
         assert_eq!(batch, txs[..3].to_vec());
         assert!(more);
-        let (rest, more) = first_batch(txs[3..].to_vec(), budget);
+        let (rest, more) = first_batch(unsent(txs[3..].to_vec()), budget);
         assert_eq!(rest, txs[3..6].to_vec());
         assert!(more);
-        let (last, more) = first_batch(txs[9..].to_vec(), budget);
+        let (last, more) = first_batch(unsent(txs[9..].to_vec()), budget);
         assert_eq!(last, txs[9..].to_vec());
         assert!(!more);
     }
@@ -346,7 +371,7 @@ mod tests {
         let txs = vec![vec![1u8; 10], vec![2u8; 5000], vec![3u8; 10]];
         let cap = ResponseTxpoolComplementSize::EMPTY.with(1000).encoded_len();
         assert_eq!(
-            first_batch(txs, cap),
+            first_batch(unsent(txs), cap),
             (vec![vec![1u8; 10], vec![3u8; 10]], false)
         );
     }

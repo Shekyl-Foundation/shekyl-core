@@ -42,8 +42,8 @@ use shekyl_mempool::owner::{
 };
 use shekyl_mempool::{Admission, Departure, Judged};
 use shekyl_relay::owner::{
-    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
-    SessionDoor, SessionIntake, ShownAnswer,
+    Admit, Answered, Arrival, Charged, Complement, ComplementAnswer, Intake, PoolDoor, RelayHandle,
+    SessionDoor, SessionIntake, ShownAnswer, Unsent,
 };
 use shekyl_relay::TxId;
 use shekyl_transport_layer::SocketId;
@@ -117,18 +117,18 @@ impl PoolDoor for NodePoolDoor {
 
     fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer) {
         // The pool hands its read over on its own thread and returns; the
-        // filtering and the serializing are the answer's, where the relay
-        // makes it (`LO-4`).
+        // filtering, the measuring and the serializing are the answer's,
+        // where the relay makes it (`LO-4`), and only for what it carries.
         self.node.read_shown_then(Box::new(move |rows: PoolRead| {
-            answer(Box::new(move || {
-                // The request names up to `MAX_POOL_TXS` ids and the pool
-                // shows as many, so each row is a lookup, never a scan of
-                // the request.
-                let known: HashSet<&[u8; 32]> = known.iter().map(TxId::as_bytes).collect();
-                rows.iter()
-                    .filter(|row| !known.contains(&row.id.to_bytes()))
-                    .map(|row| row.tx.serialize())
-                    .collect()
+            answer(Box::new(move || -> Complement {
+                Box::new(Lacking {
+                    rows,
+                    // The request names up to `MAX_POOL_TXS` ids and the
+                    // pool shows as many, so each row is a lookup, never a
+                    // scan of the request.
+                    known: known.into_iter().collect(),
+                    next: 0,
+                })
             }));
         }));
     }
@@ -143,6 +143,44 @@ impl PoolDoor for NodePoolDoor {
                     .collect()
             }));
         }));
+    }
+}
+
+/// The rows of a pool read a 2010's asker lacks, in the pool's order,
+/// handed out one at a time as the answer reaches them: a row the answer
+/// does not reach is neither measured nor serialized.
+struct Lacking {
+    rows: PoolRead,
+    known: HashSet<TxId>,
+    next: usize,
+}
+
+impl Iterator for Lacking {
+    type Item = Box<dyn Unsent>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(row) = self.rows.get(self.next) {
+            self.next = self.next.saturating_add(1);
+            if !self.known.contains(&TxId::from_bytes(row.id.to_bytes())) {
+                return Some(Box::new(Shown(Arc::clone(&row.tx))));
+            }
+        }
+        None
+    }
+}
+
+/// A transaction the pool shows, as a 2010's answer takes it: its length
+/// and its bytes both come from one encoder, so the answer the relay sizes
+/// is the answer it writes.
+struct Shown(Arc<Transaction>);
+
+impl Unsent for Shown {
+    fn serialized_len(&self) -> usize {
+        self.0.serialized_len()
+    }
+
+    fn serialize(self: Box<Self>) -> Vec<u8> {
+        self.0.serialize()
     }
 }
 

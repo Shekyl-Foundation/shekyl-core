@@ -44,8 +44,8 @@ pub use actor::{
     RelayStopped, Started, VerdictSink, QUESTIONS,
 };
 pub use pool::{
-    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, MakeComplement, MakeShown,
-    PoolDoor, SessionDoor, SessionIntake, ShownAnswer,
+    Admit, Answered, Arrival, Charged, Complement, ComplementAnswer, Intake, MakeComplement,
+    MakeShown, PoolDoor, SessionDoor, SessionIntake, ShownAnswer, Unsent,
 };
 pub use port::Port;
 pub use rng::SecureRelayRng;
