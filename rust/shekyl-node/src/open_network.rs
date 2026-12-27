@@ -269,19 +269,19 @@ const fn node_sync_of(state: SyncState) -> NodeSync {
 }
 
 fn facts_origin(relay: &RelayHandle, txid: TxHash) -> shekyl_daemon_rpc::submit::OriginRead {
-    use shekyl_daemon_rpc::submit::OriginPublication as Facts;
-    let read = relay.read_origin(TxId::from_bytes(txid.to_bytes()));
+    use shekyl_daemon_rpc::submit::{OriginPublication as Facts, RelayStopped as Stopped};
+    let relay = relay.clone();
     Box::pin(async move {
-        // A relay task that has stopped holds no origin row: what this node
-        // offers then, the pool shows itself (RX-2).
-        let origin = match read {
-            Ok(read) => read.await.ok().flatten(),
-            Err(RelayStopped) => None,
-        };
-        origin.map(|origin| match origin {
+        // A relay task that has stopped holds no row to read: that is its
+        // own answer, not "no row" (rule 43).
+        let origin = relay
+            .origin(TxId::from_bytes(txid.to_bytes()))
+            .await
+            .map_err(|RelayStopped| Stopped)?;
+        Ok(origin.map(|origin| match origin {
             RelayOrigin::Held => Facts::Held,
             RelayOrigin::HeldOverdue => Facts::HeldOverdue,
-        })
+        }))
     })
 }
 

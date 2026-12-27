@@ -31,8 +31,9 @@ use shekyl_p2p_session::{
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
-    start, Admit, Answered, Arrival, ComplementAnswer, PoolDoor, Port, RefillKey, RelayConfig,
-    RelayHandle, RelayParts, RelaySnapshot, SessionPool, Started,
+    start, Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, Port, RefillKey,
+    RelayConfig, RelayHandle, RelayParts, RelaySnapshot, SessionDoor, SessionIntake, ShownAnswer,
+    Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
@@ -176,8 +177,18 @@ pub struct FakePool {
     complement: Mutex<Vec<Vec<u8>>>,
     shown_ids: Mutex<Vec<TxId>>,
     asked: Mutex<Vec<Asked>>,
-    /// While closed, an offer blocks: the backpressure test's gate.
-    gate: (Mutex<bool>, Condvar),
+    /// Every blob a session's intake took, in order, on the session's task.
+    taken: Mutex<Vec<Vec<u8>>>,
+    /// The blobs whose offer blocks the relay task until
+    /// [`FakePool::release_offers`]: a step of the task held, while what
+    /// reaches it queues.
+    offer_gate: (Mutex<std::collections::HashSet<Vec<u8>>>, Condvar),
+    /// Every blob the relay task began to offer, held or not.
+    offering: Mutex<Vec<Vec<u8>>>,
+    /// The blobs whose take blocks, as a slow parse would, until
+    /// [`FakePool::release_takes`]: the backpressure test's gate. It blocks
+    /// the session's own task.
+    gate: (Mutex<std::collections::HashSet<Vec<u8>>>, Condvar),
     /// While closed, [`PoolDoor::complement`] is answered only when the
     /// gate opens: a pool slow to say what it shows.
     complement_gate: Mutex<Option<Vec<ComplementAnswer>>>,
@@ -186,14 +197,17 @@ pub struct FakePool {
     deferred: Mutex<Option<Vec<Deferred>>>,
     /// The session doors made and not yet dropped.
     doors_open: std::sync::atomic::AtomicUsize,
+    /// A gate's hold lapsed at [`HELD_AT_MOST`] before the test let it go.
+    lapsed: std::sync::atomic::AtomicBool,
 }
 
-/// One session's door to the fake pool.
-struct FakeSession {
+/// One session's door to the fake pool: counted while the relay task holds
+/// it.
+struct FakeDoor {
     pool: Arc<FakePool>,
 }
 
-impl Drop for FakeSession {
+impl Drop for FakeDoor {
     fn drop(&mut self) {
         self.pool
             .doors_open
@@ -201,16 +215,69 @@ impl Drop for FakeSession {
     }
 }
 
-impl SessionPool for FakeSession {
-    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
-        let mut deferred = self.pool.deferred.lock().expect("deferred");
+/// How long a gate holds a blob at most: past every wait a test makes. A
+/// test whose thread is stuck while a gate holds then reports, at the rig's
+/// drop, that the hold lapsed, instead of hanging on the held task.
+const HELD_AT_MOST: Duration = Duration::from_secs(15);
+
+/// Block while `gate` holds `blob`, at most [`HELD_AT_MOST`]. A hold that
+/// lapses is recorded in `lapsed`: what the test held was let go by the
+/// clock, not by the test, and the rig's drop fails the test for it.
+fn held_until_released(
+    gate: &(Mutex<std::collections::HashSet<Vec<u8>>>, Condvar),
+    blob: &[u8],
+    lapsed: &std::sync::atomic::AtomicBool,
+) {
+    let held = gate.0.lock().expect("gate");
+    let (_held, waited) = gate
+        .1
+        .wait_timeout_while(held, HELD_AT_MOST, |held| held.contains(blob))
+        .expect("gate");
+    if waited.timed_out() {
+        lapsed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// One session's intake: it takes every blob, after the gate.
+struct FakeIntake {
+    pool: Arc<FakePool>,
+}
+
+impl SessionIntake for FakeIntake {
+    fn take(&self, blob: &[u8]) -> Result<Box<dyn Charged>, Admit> {
+        self.pool.taken.lock().expect("taken").push(blob.to_vec());
+        held_until_released(&self.pool.gate, blob, &self.pool.lapsed);
+        Ok(Box::new(FakeCharged {
+            pool: Arc::clone(&self.pool),
+            blob: blob.to_vec(),
+        }))
+    }
+}
+
+/// A blob the fake intake took. Its verdict is the script's, given when
+/// it is offered.
+struct FakeCharged {
+    pool: Arc<FakePool>,
+    blob: Vec<u8>,
+}
+
+impl Charged for FakeCharged {
+    fn id(&self) -> TxId {
+        id_of(&self.blob)
+    }
+
+    fn offer(self: Box<Self>, arrival: Arrival, answered: Answered) {
+        let Self { pool, blob } = *self;
+        pool.offering.lock().expect("offering").push(blob.clone());
+        held_until_released(&pool.offer_gate, &blob, &pool.lapsed);
+        pool.record(Asked::Admit(blob.clone(), arrival));
+        let mut deferred = pool.deferred.lock().expect("deferred");
         if let Some(waiting) = deferred.as_mut() {
-            self.pool.record(Asked::Admit(blob.to_vec(), arrival));
-            waiting.push((blob.to_vec(), answered));
+            waiting.push((blob, answered));
             return;
         }
         drop(deferred);
-        answered(self.pool.offer(blob, arrival));
+        answered(pool.verdict(&blob));
     }
 }
 
@@ -222,10 +289,14 @@ impl FakePool {
             complement: Mutex::new(Vec::new()),
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
-            gate: (Mutex::new(true), Condvar::new()),
+            taken: Mutex::new(Vec::new()),
+            gate: (Mutex::new(std::collections::HashSet::new()), Condvar::new()),
+            offer_gate: (Mutex::new(std::collections::HashSet::new()), Condvar::new()),
+            offering: Mutex::new(Vec::new()),
             complement_gate: Mutex::new(None),
             deferred: Mutex::new(None),
             doors_open: std::sync::atomic::AtomicUsize::new(0),
+            lapsed: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -248,31 +319,24 @@ impl FakePool {
             .take()
             .unwrap_or_default();
         for (blob, answered) in waiting {
-            let verdict = self
-                .verdicts
-                .lock()
-                .expect("verdicts")
-                .get(&blob)
-                .copied()
-                .unwrap_or(Admit::Admitted(id_of(&blob)));
-            answered(verdict);
+            answered(self.verdict(&blob));
         }
     }
 
-    fn offer(&self, blob: &[u8], arrival: Arrival) -> Admit {
-        self.record(Asked::Admit(blob.to_vec(), arrival));
-        {
-            let mut open = self.gate.0.lock().expect("gate");
-            while !*open {
-                open = self.gate.1.wait(open).expect("gate");
-            }
-        }
+    /// The scripted verdict for `blob`: admitted under [`id_of`] unless
+    /// scripted otherwise.
+    fn verdict(&self, blob: &[u8]) -> Admit {
         self.verdicts
             .lock()
             .expect("verdicts")
             .get(blob)
             .copied()
             .unwrap_or(Admit::Admitted(id_of(blob)))
+    }
+
+    /// Every blob a session's intake took, offered or not yet.
+    pub fn taken(&self) -> Vec<Vec<u8>> {
+        self.taken.lock().expect("taken").clone()
     }
 
     /// What this node's own 2010 names.
@@ -329,13 +393,42 @@ impl FakePool {
             .collect()
     }
 
-    /// Close the gate: an offer blocks until [`Self::open_gate`].
-    pub fn close_gate(&self) {
-        *self.gate.0.lock().expect("gate") = false;
+    /// Hold `blob`'s take: an intake taking it blocks until
+    /// [`Self::release_takes`].
+    pub fn hold_take(&self, blob: &[u8]) {
+        self.gate.0.lock().expect("gate").insert(blob.to_vec());
     }
 
-    pub fn open_gate(&self) {
-        *self.gate.0.lock().expect("gate") = true;
+    /// Hold `blob`'s offer: the relay task, offering it, blocks until
+    /// [`Self::release_offers`].
+    pub fn hold_offer(&self, blob: &[u8]) {
+        self.offer_gate
+            .0
+            .lock()
+            .expect("offer gate")
+            .insert(blob.to_vec());
+    }
+
+    /// Let `blob`'s held offer go on, and no other.
+    pub fn release_offer(&self, blob: &[u8]) {
+        self.offer_gate.0.lock().expect("offer gate").remove(blob);
+        self.offer_gate.1.notify_all();
+    }
+
+    /// Every blob the relay task began to offer, held or not.
+    pub fn offering(&self) -> Vec<Vec<u8>> {
+        self.offering.lock().expect("offering").clone()
+    }
+
+    /// Let every held offer go on.
+    pub fn release_offers(&self) {
+        self.offer_gate.0.lock().expect("offer gate").clear();
+        self.offer_gate.1.notify_all();
+    }
+
+    /// Let every held take go on.
+    pub fn release_takes(&self) {
+        self.gate.0.lock().expect("gate").clear();
         self.gate.1.notify_all();
     }
 
@@ -370,12 +463,16 @@ impl FakePool {
 }
 
 impl PoolDoor for FakePool {
-    fn session(&self, _id: SocketId) -> Arc<dyn SessionPool> {
+    fn session(&self, _id: SocketId) -> (SessionDoor, Intake) {
         self.doors_open
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Arc::new(FakeSession {
-            pool: self.me.upgrade().expect("the pool is alive"),
-        })
+        let pool = self.me.upgrade().expect("the pool is alive");
+        (
+            SessionDoor::new(FakeDoor {
+                pool: Arc::clone(&pool),
+            }),
+            Arc::new(FakeIntake { pool }),
+        )
     }
 
     fn shown(&self, tx: &TxId) {
@@ -393,8 +490,9 @@ impl PoolDoor for FakePool {
         self.answer_complement(answer);
     }
 
-    fn shown_ids(&self) -> Vec<TxId> {
-        self.shown_ids.lock().expect("shown ids").clone()
+    fn shown_then(&self, answer: ShownAnswer) {
+        let ids = self.shown_ids.lock().expect("shown ids").clone();
+        answer(Box::new(move || ids));
     }
 }
 
@@ -415,6 +513,7 @@ pub struct Keys;
 impl Asks for Keys {
     type Sync = ();
     type Relay = RefillKey;
+    type RelayIntake = shekyl_relay::owner::Intake;
 }
 
 /// The other owners: a peers owner with nothing to say, and recorders.
@@ -580,10 +679,8 @@ impl Rig {
     /// The zone's reads, asked of the relay task and waited for: the test
     /// thread may block.
     pub fn snapshot(&self) -> RelaySnapshot {
-        self.relay
-            .read_snapshot()
-            .expect("the relay task runs")
-            .blocking_recv()
+        self.runtime
+            .block_on(self.relay.snapshot())
             .expect("the relay task answers")
     }
 
@@ -972,9 +1069,22 @@ pub fn batch_of(heard: &Heard) -> Batch {
 
 impl Drop for Rig {
     fn drop(&mut self) {
+        // A test that failed while the pool held answers back would leave
+        // the task waiting on them: answered here, the rig stops and the
+        // failure is reported instead of a hang.
+        self.pool.answer_deferred();
+        self.pool.release_offers();
+        self.pool.release_takes();
         self.relay.stop();
         self.layer.shutdown();
         self.engine.close();
+        if !thread::panicking() {
+            assert!(
+                !self.pool.lapsed.load(std::sync::atomic::Ordering::SeqCst),
+                "a gate's hold lapsed before the test let it go: the test did \
+                 not prove what it held"
+            );
+        }
     }
 }
 

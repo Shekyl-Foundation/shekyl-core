@@ -385,42 +385,76 @@ fn outside_read(inbox: &OutsideInbox, scope: ReadScope) -> Option<Awaited<PoolRe
     Some(wait)
 }
 
-/// A share of an outside source's bound, taken for a blob before it is
-/// parsed (F-A, `POOL_OWNER_ROUND.md` §5h). A blob past the bound is never
-/// parsed, so a flood costs a source its reads, not the parsing, once its
-/// bound is full; while the node is behind its offers wait holding their
-/// charges, so the bound fills with its first message's worth.
+/// An outside source's bound, apart from its door: what charges a blob
+/// before it is parsed (F-A, `POOL_OWNER_ROUND.md` §5h), on the thread that
+/// read the blob. A blob past the bound is never parsed, so a flood costs a
+/// source its reads, not the parsing, once its bound is full; while the node
+/// is behind its offers wait holding their charges, so the bound fills with
+/// its first message's worth.
 ///
-/// Offer the parsed transaction with it, or drop it, the parse having
-/// refused the blob, to release the bytes. The charge carries the offered
-/// transaction when its canonical bytes are as long as the blob, as a
-/// canonical parse's are; any other is charged by its own length, as an
-/// offer made without a reservation is. So the bound holds what the owner
-/// is sent, whatever the caller offers.
-///
-/// It borrows its door, so the door cannot close while it is held: a
-/// door's drop tells the owner its source closed, and the owner drops the
-/// offers it then holds for it. An offer sent after that would be held for
-/// a source that no longer exists, so no reservation outlives the close.
-#[must_use = "dropping it releases the bytes without an offer"]
-pub struct Reserved<'door> {
-    charge: Charge,
-    door: &'door OutsideDoor,
+/// It is the bound only: what it charges reaches the owner through the
+/// source's door ([`OutsideDoor::offer_charged`]), so the thread that
+/// parses and the owner of the door may be two.
+#[derive(Clone)]
+pub struct Intake {
+    bound: Arc<SourceBound>,
 }
 
-impl Reserved<'_> {
-    /// Offer `tx`, the blob this was reserved for, parsed. Its verdict goes
-    /// to its reply: at once, on this thread, when it is not the blob's
-    /// length and its own would take the source past its bound, or when the
-    /// owner has stopped.
-    pub fn offer(self, tx: Transaction, carriage: Carriage, reply: Box<dyn OfferReply>) {
-        let Self { charge, door } = self;
-        if tx.serialized_len() == charge.amount() {
-            send_charged(&door.inbox, door.source, charge, tx, carriage, reply);
-            return;
+impl Intake {
+    /// Charge a blob of `len` bytes to the source before it is parsed.
+    /// `None` when it would take the source past its bound: the blob is
+    /// ignored, unparsed.
+    #[must_use]
+    pub fn reserve(&self, len: usize) -> Option<Reserved> {
+        Some(Reserved {
+            charge: self.bound.charge(len)?,
+        })
+    }
+}
+
+/// A share of an outside source's bound, taken for one blob before it is
+/// parsed. Make the parsed transaction a [`Charged`] with it, or drop it,
+/// the parse having refused the blob, to release the bytes.
+#[must_use = "dropping it releases the bytes without an offer"]
+pub struct Reserved {
+    charge: Charge,
+}
+
+impl Reserved {
+    /// The blob this was reserved for, parsed as `tx`.
+    pub fn parsed(self, tx: Transaction) -> Charged {
+        Charged {
+            charge: self.charge,
+            tx,
         }
-        drop(charge);
-        door.offer(tx, carriage, reply);
+    }
+}
+
+/// A parsed transaction under the charge its blob took.
+///
+/// **It reaches the owner only through a door** ([`OutsideDoor::offer_charged`]),
+/// and is held for that door's source. A door's drop tells the owner its
+/// source closed, and the owner drops the offers it then holds for it; an
+/// offer needs a door that is open, so none is held for a source that no
+/// longer exists. One whose door closed first is dropped, and its bytes go
+/// back to the bound.
+///
+/// The charge carries the transaction when it is the door's own source's
+/// and the canonical bytes are as long as the blob, as a canonical parse's
+/// are; any other is charged by its own length, as an offer made without a
+/// charge is. So the bound holds what the owner is sent, whatever the
+/// caller offers.
+#[must_use = "dropping it releases the bytes without an offer"]
+pub struct Charged {
+    charge: Charge,
+    tx: Transaction,
+}
+
+impl Charged {
+    /// The parsed transaction.
+    #[must_use]
+    pub const fn tx(&self) -> &Transaction {
+        &self.tx
     }
 }
 
@@ -453,15 +487,27 @@ impl OutsideDoor {
         }
     }
 
-    /// Charge a blob of `len` bytes to this source before it is parsed
-    /// ([`Reserved`]). `None` when it would take the source past its bound:
-    /// the blob is ignored, unparsed.
+    /// This source's bound, for the thread that reads its blobs: a blob is
+    /// charged there before it is parsed ([`Intake`]).
     #[must_use]
-    pub fn reserve(&self, len: usize) -> Option<Reserved<'_>> {
-        Some(Reserved {
-            charge: self.bound.charge(len)?,
-            door: self,
-        })
+    pub fn intake(&self) -> Intake {
+        Intake {
+            bound: Arc::clone(&self.bound),
+        }
+    }
+
+    /// Offer a transaction charged before it was parsed ([`Charged`]). Its
+    /// verdict goes to its reply: at once, on this thread, when it is not
+    /// charged to this source or not by its own length and its own would
+    /// take the source past its bound, or when the owner has stopped.
+    pub fn offer_charged(&self, charged: Charged, carriage: Carriage, reply: Box<dyn OfferReply>) {
+        let Charged { charge, tx } = charged;
+        if charge.is_of(&self.bound) && tx.serialized_len() == charge.amount() {
+            send_charged(&self.inbox, self.source, charge, tx, carriage, reply);
+            return;
+        }
+        drop(charge);
+        self.offer(tx, carriage, reply);
     }
 
     /// Offer a transaction. Its verdict goes to its reply: at once, on this

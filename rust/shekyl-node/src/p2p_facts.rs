@@ -14,10 +14,10 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
-use shekyl_daemon_rpc::chain_facts::{FactsFault, NetStats, P2pFacts};
+use shekyl_daemon_rpc::chain_facts::{FactsFault, NetStats, P2pFacts, StemTalliesRead};
 use shekyl_daemon_rpc::core::{ConnectionFacts, ConnectionsSnapshot, P2pRead, PeerEntry};
 use shekyl_p2p::{session_of, Endpoint, ListedAddress, Network, Row};
-use shekyl_relay::owner::RelaySnapshot;
+use shekyl_relay::owner::{RelaySnapshot, RelayStopped};
 use shekyl_relay::{ConnectorId, StemTallySnapshot};
 use shekyl_rpc_types::kinds::{Count, Text};
 use shekyl_rpc_types::wire::p2p::{Connector, Floor, RelayStats, Tally};
@@ -103,19 +103,19 @@ impl P2pFacts for NodeP2pFacts {
         })
     }
 
-    /// The relay task's reads, asked of it and waited for. `relay_stats`
-    /// calls this on a thread that may block. A relay task that has
-    /// stopped answers nothing, and the read is not ready: the node is
-    /// stopping.
-    fn stem_tallies(&self) -> Result<RelayStats, FactsFault> {
-        let snapshot = self
-            .network
-            .relay()
-            .read_snapshot()
-            .ok()
-            .and_then(|read| read.blocking_recv().ok())
-            .ok_or(FactsFault::NotReady)?;
-        Ok(project_stem_tallies(&snapshot))
+    /// The relay task's reads, asked of it: the read waits on the caller's
+    /// own task. A relay task that has stopped answers "stopped", which is
+    /// the node stopping: the read is not ready, and the tallies are not
+    /// read as empty.
+    fn stem_tallies(&self) -> StemTalliesRead {
+        let relay = self.network.relay().clone();
+        Box::pin(async move {
+            let snapshot = relay
+                .snapshot()
+                .await
+                .map_err(|RelayStopped| FactsFault::NotReady)?;
+            Ok(project_stem_tallies(&snapshot))
+        })
     }
 }
 

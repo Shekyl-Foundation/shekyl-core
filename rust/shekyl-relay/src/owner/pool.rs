@@ -7,12 +7,18 @@
 //! owner. Relay never sees a transaction's fields; it sees whether the pool
 //! took the bytes, and under which id.
 //!
-//! **Each session has a pool door of its own** ([`SessionPool`]): what a
-//! session offers is charged to that session alone, so one session's flood
-//! costs no other session anything, and the door's drop at the session's
-//! close takes its waiting offers with it. The answer comes later, from the
-//! pool's own thread, to the callback the offer carried.
+//! **Each session has a pool door of its own, in two parts.** The door
+//! ([`SessionDoor`]) is the relay task's, and its drop at the session's
+//! close takes the session's waiting offers with it. The intake
+//! ([`SessionIntake`]) is the session's own task's: each received blob is
+//! charged to the session's own bound there, by its length, and parsed and
+//! hashed there, so one session's flood costs no other session anything
+//! and the relay's task never parses a peer's bytes. The intake hands the
+//! relay a [`Charged`] transaction, which reaches the pool only while its
+//! door is open. The answer comes later, from the pool's own thread, to the
+//! callback the offer carried.
 
+use std::any::Any;
 use std::sync::Arc;
 
 use shekyl_p2p_session::SocketId;
@@ -77,27 +83,86 @@ pub type MakeComplement = Box<dyn FnOnce() -> Vec<Vec<u8>> + Send>;
 /// or the caller's: it must be quick and must not block.
 pub type ComplementAnswer = Box<dyn FnOnce(MakeComplement) + Send>;
 
-/// One session's door to the pool.
-pub trait SessionPool: Send + Sync {
-    /// Offer a received blob. Its answer goes to `answered`: at once, on
-    /// this thread, for bytes that are not a transaction or an offer past
-    /// the session's bound. The bytes are lent: the pool keeps the parsed
-    /// transaction and no copy of them, so the relay's [`TxBlob`] is the
-    /// one copy this node holds of a transaction it relays.
-    ///
-    /// [`TxBlob`]: crate::TxBlob
-    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered);
+/// What the pool shows, not yet read out: called, it gives the ids of the
+/// transactions the pool shows. The caller makes it where the work
+/// belongs, off the pool's thread.
+pub type MakeShown = Box<dyn FnOnce() -> Vec<TxId> + Send>;
+
+/// Where the pool's read of what it shows goes (`LO-4`). Called once, on
+/// the pool's thread or the caller's: it must be quick and must not block.
+pub type ShownAnswer = Box<dyn FnOnce(MakeShown) + Send>;
+
+/// One session's door to the pool, held by the relay task from the
+/// session's establishment to its close. Its drop tells the pool the
+/// session closed, and the pool drops the offers it holds for it.
+pub struct SessionDoor {
+    /// What closes the session at the pool when dropped.
+    _open: Box<dyn Any + Send + Sync>,
 }
+
+impl SessionDoor {
+    /// The door `open`, which closes the session at the pool when dropped.
+    pub fn new(open: impl Any + Send + Sync) -> Self {
+        Self {
+            _open: Box::new(open),
+        }
+    }
+
+    /// Offer `charged` through this door, as `arrival`: made while the
+    /// door is held, so while the session is open at the pool. Its answer
+    /// goes to `answered` ([`Charged::offer`]).
+    pub fn offer(&self, charged: Box<dyn Charged>, arrival: Arrival, answered: Answered) {
+        charged.offer(arrival, answered);
+    }
+}
+
+impl std::fmt::Debug for SessionDoor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionDoor").finish_non_exhaustive()
+    }
+}
+
+/// One session's intake, held by the session's own task: what the session
+/// receives is charged and parsed there, before the relay task sees it.
+pub trait SessionIntake: Send + Sync {
+    /// Charge `blob`'s length to the session's bound, then parse and hash
+    /// it. [`Admit::Ignored`] when the charge would take the session past
+    /// its bound: the blob is not parsed. [`Admit::RefusedForm`] when it is
+    /// not a transaction this chain can admit: its charge goes back.
+    ///
+    /// # Errors
+    ///
+    /// The blob's verdict when it goes no further than here.
+    fn take(&self, blob: &[u8]) -> Result<Box<dyn Charged>, Admit>;
+}
+
+/// A received transaction, charged to its session's bound and parsed, on
+/// its way to the pool. Dropped, it gives its charge back.
+pub trait Charged: Send {
+    /// Its id.
+    fn id(&self) -> TxId;
+
+    /// Offer it to the pool through its session's door, as `arrival`. Its
+    /// answer goes to `answered`: later, on the pool's thread, or at once,
+    /// on this thread, as [`Admit::Dropped`] when its door has closed, or
+    /// [`Admit::Fault`] when the pool has stopped. Quick: it sends.
+    fn offer(self: Box<Self>, arrival: Arrival, answered: Answered);
+}
+
+/// The relay owner's part of a session, on the session's task
+/// ([`shekyl_p2p_session::RelayOwner::Intake`]).
+pub type Intake = Arc<dyn SessionIntake>;
 
 /// The pool, as the relay owner reaches it.
 ///
-/// Every method is called from a session's task or from the relay task.
-/// None takes a lock the caller holds.
+/// Every method is called from a session's task or from the relay task,
+/// and none waits on the pool: an answer comes later, to its callback.
 pub trait PoolDoor: Send + Sync {
-    /// A door for the session `id`, charged to that session alone. Relay
-    /// makes one when the session is established and drops it when the
-    /// session closes.
-    fn session(&self, id: SocketId) -> Arc<dyn SessionPool>;
+    /// A door for the session `id`, charged to that session alone, and its
+    /// intake. Made on the session's task when it is established: the
+    /// intake stays there, and the door goes to the relay task, which drops
+    /// it when the session closes.
+    fn session(&self, id: SocketId) -> (SessionDoor, Intake);
 
     /// `tx` has been shown to the network: fluffed by this node, or seen
     /// circulating. The pool's relay state moves to shown (Q9) and the tip
@@ -111,6 +176,8 @@ pub trait PoolDoor: Send + Sync {
     fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer);
 
     /// The ids of the transactions the pool shows: what this node's own
-    /// 2010 names, so the answer is only what it lacks.
-    fn shown_ids(&self) -> Vec<TxId>;
+    /// 2010 names, so the answer is only what it lacks. Nothing waits on it
+    /// (`OW-R4`): `answer` is called once, later, with the read, and with an
+    /// empty one if the pool has stopped.
+    fn shown_then(&self, answer: ShownAnswer);
 }

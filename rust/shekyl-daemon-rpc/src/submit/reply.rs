@@ -21,9 +21,10 @@
 //! **The verdict is named on the call's task, not here.** Where the
 //! transaction is in the pool and not shown, the verdict says what the
 //! relay holds of it, and the relay is a question to its task (`OW-R2`).
-//! The relay task waits on the pool's owner (its own 2010 reads what the
-//! pool shows), so the pool's thread may not wait on it (`OW-R4`): the
-//! call's task asks it ([`super::Offered::answered`]).
+//! The pool and the relay never wait on each other (`OW-R4`), so nothing
+//! on the pool's thread asks the relay anything: the call's task asks it
+//! ([`super::Offered::answered`]). The nudge an admission sends is a
+//! message to the relay's unbounded inbox, which never waits.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,7 +35,7 @@ use shekyl_types::TxHash;
 use tokio::sync::oneshot;
 
 use crate::submit::engine::{
-    admitted, cause_name, classify, verdict_name, NoVerdict, RelayNudge, SubmitCaller,
+    admitted, cause_name, classify, verdict_name, EngineFault, NoVerdict, RelayNudge, SubmitCaller,
 };
 use crate::submit::facts::{gather, OriginPublication, Probes, SubmitFacts};
 use crate::submit::phase_a::ParsedSubmission;
@@ -44,9 +45,16 @@ use crate::submit::phase_a::ParsedSubmission;
 /// `None` when the zone holds no origin row for it.
 pub type OriginHold = Arc<dyn Fn(TxHash) -> OriginRead + Send + Sync>;
 
-/// One origin question's answer, to be awaited.
-pub type OriginRead =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Option<OriginPublication>> + Send>>;
+/// One origin question's answer, to be awaited on the call's task.
+pub type OriginRead = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<OriginPublication>, RelayStopped>> + Send>,
+>;
+
+/// The relay task has stopped, so its origin rows cannot be read: the node
+/// is stopping. Not "no row" (rule 43): a verdict named without the row
+/// would say the transaction is untracked when nothing was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayStopped;
 
 /// The pool's answer to one offer, with the facts its verdict is named
 /// from. Sent from the pool's thread to the call's task, which names the
@@ -67,10 +75,12 @@ impl PoolAnswer {
         mut self,
         origins: Option<&OriginHold>,
     ) -> Result<Verdict, NoVerdict> {
-        if let (Some(fresh), Some(origins)) = (self.fresh.as_mut(), origins) {
-            if fresh.in_pool && !fresh.in_pool_broadcast {
-                fresh.origin_publication = origins(self.parsed.txid).await;
-            }
+        // An admission's verdict reads no relay state: only an offer the
+        // pool did not take, of a transaction it holds unshown, asks.
+        if let (false, Some(fresh), Some(origins)) =
+            (admitted(&self.answer), self.fresh.as_mut(), origins)
+        {
+            read_origin(fresh, self.parsed.txid, origins).await?;
         }
         self.named().0
     }
@@ -86,6 +96,27 @@ impl PoolAnswer {
             self.caller,
         )
     }
+}
+
+/// Ask the relay what it holds of `txid` when the facts read it in the pool
+/// and not shown, the one case a verdict reads it, and put the answer in
+/// `fresh`.
+///
+/// # Errors
+///
+/// [`EngineFault::RelayStopped`]: the relay's task has stopped, so nothing
+/// was read. The facts are not named as if the zone held no row.
+async fn read_origin(
+    fresh: &mut SubmitFacts,
+    txid: TxHash,
+    origins: &OriginHold,
+) -> Result<(), EngineFault> {
+    if fresh.in_pool && !fresh.in_pool_broadcast {
+        fresh.origin_publication = origins(txid)
+            .await
+            .map_err(|RelayStopped| EngineFault::RelayStopped)?;
+    }
+    Ok(())
 }
 
 /// The transactions a caller was told are queued at this node's pool and
@@ -230,5 +261,74 @@ impl OfferReply for SubmitReply {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use std::sync::Arc;
+
+    use shekyl_types::{ChainCount, TxHash};
+
+    use super::{read_origin, OriginHold, RelayStopped};
+    use crate::submit::engine::EngineFault;
+    use crate::submit::facts::{OriginPublication, SubmitFacts};
+
+    fn unshown() -> SubmitFacts {
+        SubmitFacts {
+            in_pool: true,
+            in_pool_broadcast: false,
+            origin_publication: None,
+            in_chain: None,
+            key_image_conflicts: Vec::new(),
+            reference: None,
+            chain_height: ChainCount::from_raw(1),
+            bond_record_exists: None,
+            bond_record_bonded_total: None,
+            emission_claim_conflict: None,
+        }
+    }
+
+    fn answering(answer: Result<Option<OriginPublication>, RelayStopped>) -> OriginHold {
+        Arc::new(move |_txid| Box::pin(async move { answer }))
+    }
+
+    /// A relay that has stopped is its own answer (rule 43): the submit
+    /// faults, as for a stopped pool, and the facts are not named as if the
+    /// zone held no row, which the wallet would read as an untracked
+    /// transaction.
+    /// Red edit: in `read_origin`, read `Err(RelayStopped)` as no row.
+    #[tokio::test]
+    async fn a_stopped_relay_is_a_fault_not_an_untracked_transaction() {
+        let mut fresh = unshown();
+        assert_eq!(
+            read_origin(
+                &mut fresh,
+                TxHash::from_bytes([1; 32]),
+                &answering(Err(RelayStopped))
+            )
+            .await,
+            Err(EngineFault::RelayStopped)
+        );
+        let mut fresh = unshown();
+        assert_eq!(
+            read_origin(
+                &mut fresh,
+                TxHash::from_bytes([1; 32]),
+                &answering(Ok(None))
+            )
+            .await,
+            Ok(())
+        );
+        assert_eq!(fresh.origin_publication, None, "no row is read as no row");
+        let mut fresh = unshown();
+        read_origin(
+            &mut fresh,
+            TxHash::from_bytes([1; 32]),
+            &answering(Ok(Some(OriginPublication::Held))),
+        )
+        .await
+        .expect("read");
+        assert_eq!(fresh.origin_publication, Some(OriginPublication::Held));
     }
 }

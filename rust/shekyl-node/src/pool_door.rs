@@ -8,19 +8,22 @@
 //!
 //! **Each session has its own door at the pool's owner**: what it sends is
 //! charged to that session alone, and the door's drop at its close takes
-//! the session's waiting offers with it. A received blob is charged to the
-//! session's bound by its length first, and one past the bound is ignored
-//! unparsed (F-A, `POOL_OWNER_ROUND.md` §5h): the parse runs on the transport
-//! threads that also answer handshakes, and while the node is behind the
-//! relay hands the read permit straight back, so only the bound limits it.
-//! A charged blob is parsed here and offered through the session's door,
-//! stemmed, broadcast or as a refill, as the relay received it; the owner
-//! answers later, on its own thread, and the answer goes back to the relay
-//! as its verdict.
+//! the session's waiting offers with it. The relay task holds the door;
+//! the session's own task holds its intake ([`NodeIntake`]). A received
+//! blob is charged to the session's bound by its length first, on the
+//! session's task, and one past the bound is ignored unparsed (F-A,
+//! `POOL_OWNER_ROUND.md` §5h): the parse runs on the transport threads that
+//! also answer handshakes, and while the node is behind the relay hands the
+//! read permit straight back, so only the bound limits it. A charged blob
+//! is parsed and hashed there too, and the relay task hands the parsed
+//! transaction on through the session's door, stemmed, broadcast or as a
+//! refill, as the relay received it; the owner answers later, on its own
+//! thread, and the answer goes back to the relay as its verdict.
 //!
 //! A transaction the relay has shown moves to shown at the owner, which
 //! tells the tip follower (`DRS_X_STORE_FLIP.md` Q9) through its own event.
-//! The 2010 answer and this node's own 2010 read what the pool shows.
+//! The 2010 answer and this node's own 2010 read what the pool shows, and
+//! neither waits for the read (`LO-4`, `OW-R4`).
 //!
 //! Departures (an eviction, a reconcile, a flush) reach the relay owner
 //! through [`Departures`], told by the owner's events. The count the
@@ -31,14 +34,16 @@
 //! and has nothing to forget.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use shekyl_mempool::owner::{
-    Answer, Carriage, DoorMaker, Facts, NodeDoor, OfferReply, Outside, OutsideDoor, PoolRead,
+    Answer, Carriage, Charged as PoolCharged, DoorMaker, Facts, Intake as PoolIntake, NodeDoor,
+    OfferReply, Outside, OutsideDoor, PoolRead,
 };
 use shekyl_mempool::{Admission, Departure, Judged};
 use shekyl_relay::owner::{
-    Admit, Answered, Arrival, ComplementAnswer, PoolDoor, RelayHandle, SessionPool,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
+    SessionDoor, SessionIntake, ShownAnswer,
 };
 use shekyl_relay::TxId;
 use shekyl_transport_layer::SocketId;
@@ -99,18 +104,11 @@ impl NodePoolDoor {
             doors,
         }
     }
-
-    /// What the pool shows now. Empty once the owner has stopped.
-    fn shown_rows(&self) -> Option<PoolRead> {
-        self.node.read_shown()?.recv().ok()
-    }
 }
 
 impl PoolDoor for NodePoolDoor {
-    fn session(&self, id: SocketId) -> Arc<dyn SessionPool> {
-        Arc::new(NodeSession {
-            door: self.doors.outside(Outside::Peer(id.get())),
-        })
+    fn session(&self, id: SocketId) -> (SessionDoor, Intake) {
+        session_of(self.doors.outside(Outside::Peer(id.get())))
     }
 
     fn shown(&self, tx: &TxId) {
@@ -135,40 +133,78 @@ impl PoolDoor for NodePoolDoor {
         }));
     }
 
-    fn shown_ids(&self) -> Vec<TxId> {
-        self.shown_rows()
-            .map(|rows| {
+    fn shown_then(&self, answer: ShownAnswer) {
+        // The pool hands its read over on its own thread and returns; the
+        // ids are read out where the relay makes its request (`LO-4`).
+        self.node.read_shown_then(Box::new(move |rows: PoolRead| {
+            answer(Box::new(move || {
                 rows.iter()
                     .map(|row| TxId::from_bytes(row.id.to_bytes()))
                     .collect()
-            })
-            .unwrap_or_default()
+            }));
+        }));
     }
 }
 
-/// One session's door.
-struct NodeSession {
-    door: OutsideDoor,
+/// A session's two parts over its `door`: the door, for the relay task, and
+/// the intake, for the session's own task, which reaches the door only
+/// while the relay task holds it.
+fn session_of(door: OutsideDoor) -> (SessionDoor, Intake) {
+    let door = Arc::new(door);
+    let intake = Arc::new(NodeIntake {
+        bound: door.intake(),
+        door: Arc::downgrade(&door),
+    });
+    (SessionDoor::new(door), intake)
 }
 
-impl SessionPool for NodeSession {
-    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
-        let Some(reserved) = self.door.reserve(blob.len()) else {
-            answered(Admit::Ignored);
-            return;
-        };
-        let Some(tx) = parse(blob) else {
-            drop(reserved);
-            answered(Admit::RefusedForm);
-            return;
-        };
+/// One session's intake, on the session's own task: its bound at the pool,
+/// and its door, which the relay task holds.
+pub(crate) struct NodeIntake {
+    bound: PoolIntake,
+    door: Weak<OutsideDoor>,
+}
+
+impl SessionIntake for NodeIntake {
+    fn take(&self, blob: &[u8]) -> Result<Box<dyn Charged>, Admit> {
+        let reserved = self.bound.reserve(blob.len()).ok_or(Admit::Ignored)?;
+        // Refused, the reservation drops here and gives its bytes back.
+        let tx = parse(blob).ok_or(Admit::RefusedForm)?;
         let id = TxId::from_bytes(tx.hash().to_bytes());
+        Ok(Box::new(NodeCharged {
+            id,
+            charged: reserved.parsed(tx),
+            door: Weak::clone(&self.door),
+        }))
+    }
+}
+
+/// A received transaction, charged and parsed on its session's task.
+struct NodeCharged {
+    id: TxId,
+    charged: PoolCharged,
+    door: Weak<OutsideDoor>,
+}
+
+impl Charged for NodeCharged {
+    fn id(&self) -> TxId {
+        self.id
+    }
+
+    fn offer(self: Box<Self>, arrival: Arrival, answered: Answered) {
+        let Self { id, charged, door } = *self;
+        // The relay task dropped the door at the session's close: the pool
+        // has dropped what the session had waiting, and this goes with it.
+        let Some(door) = door.upgrade() else {
+            answered(Admit::Dropped);
+            return;
+        };
         let carriage = match arrival {
             Arrival::Stem => Carriage::Stem,
             Arrival::Fluff => Carriage::Broadcast,
             Arrival::Refill => Carriage::Refill,
         };
-        reserved.offer(tx, carriage, Box::new(RelayReply { id, answered }));
+        door.offer_charged(charged, carriage, Box::new(RelayReply { id, answered }));
     }
 }
 

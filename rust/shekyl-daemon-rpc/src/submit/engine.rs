@@ -134,6 +134,11 @@ pub enum EngineFault {
     /// for it: the daemon is shutting down.
     #[error("submit: the pool has stopped")]
     PoolStopped,
+    /// The relay's task has stopped, so what it holds of a transaction in
+    /// the pool and not shown cannot be read: the daemon is shutting down.
+    /// Not an untracked transaction: nothing was read.
+    #[error("submit: the relay has stopped")]
+    RelayStopped,
     /// The pool could not judge the offer (the chain was unreadable, or its
     /// client key was removed while it waited). It released nothing.
     #[error("submit: the pool could not judge the transaction")]

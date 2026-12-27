@@ -12,15 +12,20 @@
 //! permits those batches hold. The port judges only what the frame itself
 //! says: a fluff notice (2002) that repeats a blob closes its session.
 //!
-//! **Each session offers through a pool door of its own**, made by the
-//! task when the session is established and dropped when it closes, so
-//! what a session sends is charged to that session alone and its waiting
-//! offers leave with it. A fluff notice is offered blob by blob and a stem
-//! notice (2019) is its one transaction; which it was comes from the
-//! command, and neither carries a flag. While the node is synchronised the
-//! session's `Taken` goes to the task with the batch and is held until the
-//! pool has answered it: one batch per session with the pool, the
-//! backpressure the brief names (§2 rule 6).
+//! **Each session has a pool door of its own, made on its task when it is
+//! established.** The door goes to the relay task, which drops it when the
+//! session closes, so its waiting offers leave with it. The intake stays
+//! with the session's task ([`RelayOwner::Intake`]), and **the per-session
+//! byte charge is taken there**: each blob of a 2002, a 2019 or a 2018 is
+//! charged to the session's own bound by its length, then parsed and
+//! hashed, on the session's own task, before the relay task sees it. A blob
+//! past the bound is not parsed (F-A). The relay task never parses a
+//! peer's bytes. A fluff notice is taken blob by blob and a stem notice is
+//! its one transaction; which it was comes from the command, and neither
+//! carries a flag. The session's `Taken` goes to the task with the batch,
+//! and while the node is synchronised it is held until the pool has
+//! answered: one batch per session, the backpressure the brief names (§2
+//! rule 6).
 //!
 //! A 2010 is answered with one 2018, as the reply to that request: the
 //! transactions the pool shows that the asker lacks, as many as one answer
@@ -28,8 +33,8 @@
 //! pool** (`LO-4`): the question goes to the pool, its answer is made into
 //! the reply on the runtime, and the reply goes back through the request's
 //! `Asked`. Its `Taken` is held until the answer is queued. A 2018 goes to
-//! the task with the key of the request it answers and that request's
-//! place ([`Cmd::Refill`]).
+//! the task, charged and parsed, with the key of the request it answers and
+//! that request's place ([`Cmd::Refill`]).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,8 +49,8 @@ use shekyl_p2p_session::{
 };
 use tokio::sync::mpsc;
 
-use super::actor::{Cmd, RefillKey};
-use super::pool::{Arrival, MakeComplement, PoolDoor};
+use super::actor::{Cmd, Received, RefillKey};
+use super::pool::{Arrival, Intake, MakeComplement, PoolDoor};
 use crate::stem_watch::TxId;
 
 /// The relay owner as the session layer holds it (`Owners::relay`).
@@ -83,15 +88,30 @@ impl Port {
         let _gone = self.inbox.send(cmd);
     }
 
-    /// Hand what one notice carried to the task, with the permit its
-    /// delivery took: the task offers it through the session's door.
-    fn offer(&self, session: &Established, blobs: Vec<Vec<u8>>, arrival: Arrival, taken: Taken) {
+    /// Charge and parse what one notice carried, on the session's task,
+    /// and hand it to the relay task with the permit its delivery took:
+    /// the task offers it through the session's door.
+    fn offer(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        blobs: Vec<Vec<u8>>,
+        arrival: Arrival,
+        taken: Taken,
+    ) {
         if blobs.is_empty() {
             return;
         }
+        let received: Vec<Received> = blobs
+            .into_iter()
+            .map(|blob| {
+                let charged = intake.take(&blob)?;
+                Ok((charged, blob.into()))
+            })
+            .collect();
         self.post(Cmd::Offer {
             session: session.clone(),
-            blobs,
+            received,
             arrival,
             taken,
         });
@@ -156,8 +176,15 @@ fn answer_complement(session: &Established, made: MakeComplement, asked: Asked, 
 
 impl RelayOwner for Port {
     type Ask = RefillKey;
+    type Intake = Intake;
 
-    fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken) {
+    fn new_transactions(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        batch: NewTransactions,
+        taken: Taken,
+    ) {
         let id = session.id();
         // A blob repeated in one batch is the peer's fault, and offering it
         // twice would cost the pool twice.
@@ -171,11 +198,17 @@ impl RelayOwner for Port {
             return;
         }
         drop(seen);
-        self.offer(session, batch.txs, Arrival::Fluff, taken);
+        self.offer(session, intake, batch.txs, Arrival::Fluff, taken);
     }
 
-    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken) {
-        self.offer(session, vec![stem.tx], Arrival::Stem, taken);
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        stem: StemTransaction,
+        taken: Taken,
+    ) {
+        self.offer(session, intake, vec![stem.tx], Arrival::Stem, taken);
     }
 
     fn txpool_complement(
@@ -204,22 +237,27 @@ impl RelayOwner for Port {
     fn txpool_refill(
         &self,
         session: &Established,
+        intake: &Intake,
         key: RefillKey,
         place: RequestPlace<Complement, RefillKey>,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
+        let received = reply.txs.iter().map(|blob| intake.take(blob)).collect();
         self.post(Cmd::Refill {
             session: session.clone(),
             key,
             place,
-            reply,
+            received,
+            more: reply.more,
             taken,
         });
     }
 
-    fn on_established(&self, session: &Established, places: RelayPlaces<RefillKey>) {
-        self.post(Cmd::Established(session.clone(), places));
+    fn on_established(&self, session: &Established, places: RelayPlaces<RefillKey>) -> Intake {
+        let (door, intake) = self.pool.session(session.id());
+        self.post(Cmd::Established(session.clone(), places, door));
+        intake
     }
 
     fn returned(&self, session: &Established, place: RelayPlace) {

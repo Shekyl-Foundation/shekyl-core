@@ -15,7 +15,7 @@ use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread};
 use shekyl_mempool::Pool;
-use shekyl_relay::owner::{Admit, Arrival, SessionPool};
+use shekyl_relay::owner::{Admit, Arrival, Intake, SessionDoor};
 use shekyl_types::UnixSeconds;
 
 use shekyl_chain_rules::harness::fixture;
@@ -28,7 +28,7 @@ use shekyl_wire::transaction::{
 };
 use shekyl_wire::Transaction;
 
-use super::{parse, NodeSession};
+use super::{parse, session_of};
 
 fn vec_heap<T>(v: &Vec<T>) -> usize {
     v.capacity() * size_of::<T>()
@@ -401,11 +401,17 @@ impl HeldBehind {
         Self { owner, _dir: dir }
     }
 
-    fn session(&self, peer: u64) -> NodeSession {
-        NodeSession {
-            door: self.owner.outside(Outside::Peer(peer)),
-        }
+    fn session(&self, peer: u64) -> Session {
+        let (door, intake) = session_of(self.owner.outside(Outside::Peer(peer)));
+        Session { door, intake }
     }
+}
+
+/// A session's two parts, as the relay task and the session's task hold
+/// them.
+struct Session {
+    door: SessionDoor,
+    intake: Intake,
 }
 
 /// An offer made on a session: answered at the door before `offer`
@@ -427,11 +433,15 @@ impl Offered {
     }
 }
 
-/// Offer `blob` on `session`.
-fn offered(session: &NodeSession, blob: &[u8]) -> Offered {
+/// Take `blob` on `session`'s intake and offer it through its door.
+fn offered(session: &Session, blob: &[u8]) -> Offered {
+    let charged = match session.intake.take(blob) {
+        Ok(charged) => charged,
+        Err(admit) => return Offered::AtTheDoor(admit),
+    };
     let (told, answer) = mpsc::channel();
-    session.offer(
-        blob,
+    session.door.offer(
+        charged,
         Arrival::Fluff,
         Box::new(move |admit| {
             // The receiver lives in `Offered` until the test's last check;
@@ -510,4 +520,31 @@ fn an_offer_whose_session_closed_is_dropped_not_a_fault() {
         panic!("the offer waited");
     };
     assert_eq!(answer.recv_timeout(ANSWER_WAIT), Ok(Admit::Dropped));
+}
+
+/// A transaction the session's task charged, whose door the relay task
+/// dropped at the session's close before it was offered, is dropped, not a
+/// fault, and its charge goes back: nothing reaches the pool for a session
+/// that has closed there.
+/// Red edit: in `NodeCharged::offer`, answer `Admit::Fault` for a door that
+/// has gone.
+#[test]
+fn a_transaction_whose_door_closed_first_is_dropped_and_gives_its_charge_back() {
+    let spend = spend_shape(2, 2).serialize();
+    let owner = HeldBehind::new(spend.len());
+    let Session { door, intake } = owner.session(4);
+    let charged = intake.take(&spend).expect("charged and parsed");
+    drop(door);
+    let (told, answer) = mpsc::channel();
+    charged.offer(
+        Arrival::Fluff,
+        Box::new(move |admit| {
+            let _gone = told.send(admit);
+        }),
+    );
+    assert_eq!(answer.try_recv(), Ok(Admit::Dropped), "answered at once");
+    assert!(
+        intake.take(&spend).is_ok(),
+        "the charge went back: a message's worth fits again"
+    );
 }

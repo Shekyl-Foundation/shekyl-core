@@ -179,6 +179,7 @@ struct NodeAsks<K>(std::marker::PhantomData<fn() -> K>);
 impl<K: Send + Sync + 'static> shekyl_p2p_session::Asks for NodeAsks<K> {
     type Sync = K;
     type Relay = shekyl_relay::owner::RefillKey;
+    type RelayIntake = shekyl_relay::owner::Intake;
 }
 
 struct Inner {
@@ -358,7 +359,10 @@ impl Network {
                 sync,
                 relay: Arc::clone(&relay.port)
                     as Arc<
-                        dyn shekyl_p2p_session::RelayOwner<Ask = shekyl_relay::owner::RefillKey>,
+                        dyn shekyl_p2p_session::RelayOwner<
+                            Ask = shekyl_relay::owner::RefillKey,
+                            Intake = shekyl_relay::owner::Intake,
+                        >,
                     >,
                 probes,
                 sessions,

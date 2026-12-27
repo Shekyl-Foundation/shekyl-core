@@ -6,10 +6,14 @@
 //! The batches with the pool, as the relay task holds them.
 //!
 //! **The task alone holds each batch and the permit it keeps**
-//! (`OWNERSHIP_ROUND.md` package 8). A received notice's blobs, and a
-//! refill's, are offered through the session's door, and each answer comes
-//! back to the task as a [`Cmd::Answered`] under the batch's key. The
-//! pool's thread keeps nothing of the batch, so nothing is shared with it.
+//! (`OWNERSHIP_ROUND.md` package 8). A received notice's transactions, and
+//! a refill's, reach the task charged and parsed by the session's own task
+//! ([`super::super::pool::SessionIntake`]): the task hands them on and
+//! parses nothing. Each answer comes back to the task as a
+//! [`Cmd::Answered`] under the batch's key. A blob the session's task
+//! refused, past the bound or not a transaction, counts as its answer
+//! here. The pool's thread keeps nothing of the batch, so nothing is
+//! shared with it.
 //!
 //! **Whether a batch keeps its session's permit is decided here, and the
 //! permits are given back here** when the node falls behind
@@ -17,9 +21,11 @@
 //! cannot be listed holding a permit after the sweep that should have taken
 //! it: either it was offered before the task heard of the turn, and the
 //! sweep takes its permit, or after, and it reads "behind" and keeps none.
-//! A behind node's session gets its permit back when the task takes its
-//! batch, one turn of the task after the session's own: not at once, as
-//! when the port decided.
+//! The task hears the turn before anything else it has waiting
+//! (`Actor::run`), so a busy inbox does not delay it. The permit travels
+//! with the batch, so a session has at most one batch in the inbox or with
+//! the pool while the node is synchronised; while it is behind, the session
+//! gets its permit back when the task takes its batch.
 
 use std::collections::HashMap;
 
@@ -27,7 +33,7 @@ use shekyl_p2p_session::{CloseCause, CloseKind, Established, Taken};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 
-use super::super::pool::{Admit, Arrival};
+use super::super::pool::{Admit, Arrival, Charged};
 use super::{connection_id, Actor, Cmd};
 use crate::graph::{NodeSync, TxBlob};
 use crate::stem_watch::TxId;
@@ -85,26 +91,29 @@ enum Kind {
     },
 }
 
+/// One received blob as the session's task left it: charged and parsed,
+/// with the bytes the relay sends on, or its verdict when it went no
+/// further than the session's task.
+pub(crate) type Received = Result<(Box<dyn Charged>, TxBlob), Admit>;
+
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
-    /// Offer what one notice carried through its session's door. The
-    /// permit is kept while the node is synchronised, as the sync watch
-    /// reads now, and given back at once while it is behind: the block the
-    /// node waits for may be this session's next frame.
+    /// Hand what one notice carried to the pool through its session's
+    /// door. The permit is kept while the node is synchronised, as the sync
+    /// watch reads now, and given back at once while it is behind: the
+    /// block the node waits for may be this session's next frame.
     pub(super) fn offer(
         &mut self,
         session: &Established,
-        blobs: Vec<Vec<u8>>,
+        received: Vec<Received>,
         arrival: Arrival,
         taken: Taken,
     ) {
         let id = session.id();
-        let Some(door) = self
-            .sessions
-            .get(&connection_id(id))
-            .map(|seat| std::sync::Arc::clone(&seat.door))
-        else {
-            // Its close reached the task first: its door is gone, and so
-            // is what it had waiting.
+        let Some(seat) = self.sessions.get(&connection_id(id)) else {
+            // A session's own task posts its establishment, what it
+            // received and its close, in that order, so its batches find
+            // its door. Kept so that nothing is ever offered without one:
+            // what it sent drops here, its charges and its permit with it.
             tracing::debug!(?id, "a batch from a session with no pool door");
             return;
         };
@@ -114,7 +123,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             key,
             Batch {
                 session: session.clone(),
-                remaining: blobs.len(),
+                remaining: received.len(),
                 parsed: Vec::new(),
                 severed: false,
                 kind: Kind::Received {
@@ -125,38 +134,41 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 },
             },
         );
-        for blob in blobs {
-            let relayed: TxBlob = blob.into();
-            let inbox = self.inbox_tx.clone();
-            let lent = std::sync::Arc::clone(&relayed);
-            door.offer(
-                &lent,
-                arrival,
-                Box::new(move |admit| {
-                    let _gone = inbox.send(Cmd::Answered {
-                        batch: key,
-                        admit,
-                        blob: Some(relayed),
-                    });
-                }),
-            );
+        let mut refused = Vec::new();
+        for one in received {
+            match one {
+                Ok((charged, relayed)) => {
+                    let inbox = self.inbox_tx.clone();
+                    seat.door.offer(
+                        charged,
+                        arrival,
+                        Box::new(move |admit| {
+                            let _gone = inbox.send(Cmd::Answered {
+                                batch: key,
+                                admit,
+                                blob: Some(relayed),
+                            });
+                        }),
+                    );
+                }
+                Err(admit) => refused.push(admit),
+            }
+        }
+        for admit in refused {
+            self.answered(key, admit, None);
         }
     }
 
-    /// Offer a 2018's transactions through the session's door as a refill.
-    /// `false` when the session has no door: its close reached the task
-    /// first.
+    /// Hand a 2018's transactions to the pool through the session's door
+    /// as a refill. `false` when the session has no door: its close reached
+    /// the task first.
     pub(super) fn offer_refill(
         &mut self,
         session: &Established,
-        txs: Vec<Vec<u8>>,
+        received: Vec<Result<Box<dyn Charged>, Admit>>,
         more: bool,
     ) -> bool {
-        let Some(door) = self
-            .sessions
-            .get(&connection_id(session.id()))
-            .map(|seat| std::sync::Arc::clone(&seat.door))
-        else {
+        let Some(seat) = self.sessions.get(&connection_id(session.id())) else {
             return false;
         };
         let key = self.batches.mint();
@@ -164,25 +176,34 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             key,
             Batch {
                 session: session.clone(),
-                remaining: txs.len(),
+                remaining: received.len(),
                 parsed: Vec::new(),
                 severed: false,
                 kind: Kind::Refill { more },
             },
         );
-        for blob in txs {
-            let inbox = self.inbox_tx.clone();
-            door.offer(
-                &blob,
-                Arrival::Refill,
-                Box::new(move |admit| {
-                    let _gone = inbox.send(Cmd::Answered {
-                        batch: key,
-                        admit,
-                        blob: None,
-                    });
-                }),
-            );
+        let mut refused = Vec::new();
+        for one in received {
+            match one {
+                Ok(charged) => {
+                    let inbox = self.inbox_tx.clone();
+                    seat.door.offer(
+                        charged,
+                        Arrival::Refill,
+                        Box::new(move |admit| {
+                            let _gone = inbox.send(Cmd::Answered {
+                                batch: key,
+                                admit,
+                                blob: None,
+                            });
+                        }),
+                    );
+                }
+                Err(admit) => refused.push(admit),
+            }
+        }
+        for admit in refused {
+            self.answered(key, admit, None);
         }
         true
     }
