@@ -139,9 +139,9 @@ impl BalanceSummary {
     ///
     /// Not inlined: each rule's walk is a function of its own, so its loop
     /// keeps the legs and the soonest height in registers. Inlined, the two
-    /// walks share [`Self::compute`]'s registers and the loop spills them,
-    /// 168,532 instructions at 10,000 rows against 151,057
-    /// (`hot_path_bench_balance_compute`).
+    /// walks share [`Self::compute`]'s registers and the loop spills them;
+    /// the counts are `hot_path_bench_balance_compute`'s row in
+    /// `docs/benchmarks/shekyl_rust_v0.manifest.md`.
     #[inline(never)]
     fn walk<R: Rule>(
         transfers: &[TransferDetails],

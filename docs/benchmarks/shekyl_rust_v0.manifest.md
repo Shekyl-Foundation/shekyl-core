@@ -229,10 +229,10 @@ tree and the ready tip on each incoming row, then a per-row test of
 whether the depth binds, which took 10,000 rows from 168,515
 instructions to 264,764. The rule is now resolved once per walk into
 the tree-only or the tree-and-depth walk, and the tree's test is one
-comparison. Instructions at N = 100 / 1,000 / 10,000: 1,936 / 15,498 /
-151,057 at the default depth, from 3,023 / 26,829 / 264,764. With the
+comparison. Instructions at N = 100 / 1,000 / 10,000: 1,946 / 15,508 /
+151,067 at the default depth, from 3,023 / 26,829 / 264,764. With the
 bench's depth raised to 25 blocks, which binds (measured, not a gated
-row): 2,848 / 23,502 / 229,935, from 3,614 / 31,360 / 308,667; the
+row): 2,854 / 23,508 / 229,941, from 3,614 / 31,360 / 308,667; the
 depth's comparison and ready tip are paid only there.
 
 **Measurement boundary.** The inner closure is
@@ -672,7 +672,7 @@ balance answer.
 walk gained §2's depth comparison and ready tip: 13,534 instructions
 before, 18,629 after (+37.6 %; 30,946 with a wait taken per incoming
 row). With §2's rule resolved once per walk and the tree's one
-comparison, the walk is 13,549, from the rolling baseline's 15,574.
+comparison, the walk is 13,565, from the rolling baseline's 15,574.
 
 ## 8. `engine_trait_bench_key_account_public_address` *(deferred to Stage 1 KeyEngine PR)*
 
