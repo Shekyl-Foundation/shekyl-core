@@ -94,14 +94,30 @@ forge do the same. A transaction key is a 32-byte seed (`OKC-Q2`), and
 `TxKey::from_release_seed` takes the slot's
 `shekyl-archival-p-release-tx-seed-v1` output as that seed.
 
-In the wallet each of these has one owner (RULED 2026-12-26, Rick):
+In the wallet each of these has one owner (RULED 2026-12-26, Rick;
+points 1 and 2 RULED again 2026-12-27, on the persona's two halves of
+#2104). Each per-slot value has one derivation and one owner:
 
-1. The KeyActor derives the exit keys, the release's transaction seed
-   and the hash. The exit spend and view secrets never leave it.
-2. The StakeEngine receives the exit destination's public half (the exit
-   keys' claim anchor included), the release seed and the hash once,
-   with the persona, and owns them with that persona. It is the set
-   STAKING_SERVICE.md §7 hands the service.
+| Value | Owner | How it gets there |
+|---|---|---|
+| The exit spend and view secrets | the KeyActor alone | moved in at spawn, derived at open where the seed is borrowed (`lifecycle::assemble`) |
+| The release transaction's seed | the persona's custody half (`PersonaCustodyKeys`) | already there since #2104 (`release_tx_key`) |
+| The exit destination (public) | the custody half, as a carried value | set when the persona's bundle is built, from the exit keys the open derived |
+| The hash, for the join and the release | not stored | a method on the custody keys, over their own release key and destination |
+| The hash the wallet expects (STS-F26) | the bond watch | a public map by slot, built at open |
+
+1. The key owner holds no seed. Every key is derived at open, where the
+   seed's borrow is, and moved into its owner. The exit spend and view
+   secrets never leave the KeyActor. One function names the slots: the
+   KeyActor gets exit keys for the slots the bond watch covers and for
+   every slot with a bundle, and each bundle takes its destination from
+   that set. A bundle slot with no exit keys is a typed error at open.
+2. The StakeEngine holds the destination and the release seed inside
+   the persona's custody half, which is the set `STAKING_SERVICE.md` §7
+   hands the service. The custody block stores the destination, so a
+   restarted service can build its release. The exit keys' claim anchor
+   waits for `OKC-Q1` slice 2, and then goes inside the destination's
+   type.
 3. The join and release handlers read them from the StakeEngine's own
    state. `AssembleBond` and `AssembleRelease` do not carry them, and the
    orchestrator never sees them.
@@ -109,6 +125,12 @@ In the wallet each of these has one owner (RULED 2026-12-26, Rick):
    own transaction key is a type the caller cannot leave out.
 5. The consensus rule (REO-D3) is a pure check over the chain view. It
    adds no state and keeps no second copy of the record.
+
+The wallet checks the hash twice (STS-F26, RULED 2026-12-27). At open it
+derives the hash it expects for each watched slot and hands the bond
+watch that map; a sighted post whose record carries another hash raises
+an alarm. The release refuses to send when the custody keys' hash
+differs from the record's `exit_outputs`, and raises the same alarm.
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.
