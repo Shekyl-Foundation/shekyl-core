@@ -257,6 +257,14 @@ impl Names {
                 self.name(holder, name);
             }
         }
+        // An externally tagged enum's variant names are its keywords: a unit
+        // variant is written as its name, and any other as the one key a
+        // reader branches on.
+        if let Some(variants) = serde_variants::<T>() {
+            for variant in variants {
+                self.keyword(variant);
+            }
+        }
     }
 
     /// Hold `value`'s top-level keys equal to the names serde reads `T` by,

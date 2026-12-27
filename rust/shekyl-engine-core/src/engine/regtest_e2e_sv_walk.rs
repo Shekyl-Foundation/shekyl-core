@@ -555,7 +555,7 @@ async fn stake(rig: &Rig) -> u32 {
         json!({
             "amount": amount,
             "password": PASSWORD,
-            "posture": "support_complete_tree",
+            "posture": "support-complete-tree",
             "acknowledge_non_earning_unbounded": true,
         })
     };
