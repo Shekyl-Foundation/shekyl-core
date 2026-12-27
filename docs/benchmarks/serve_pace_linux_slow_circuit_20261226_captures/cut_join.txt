@@ -1,0 +1,260 @@
+# Linux holder (clock offset 11 ms)
+== lin-paced-10000: 12 fetches: cut at holder (stall) 7, whole 5
+   holder deltas stall +7 overrun +0; joined stall 7 overrun 0: JOIN MATCHES
+  lin-paced-10000               0 whole                      whole                        bytes 3,002,957 end  313.9 s gap   0.1 s     9571 B/s xoff 2 longest hold 61.1 s 
+  lin-paced-10000               1 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  290.6 s gap   0.1 s     9575 B/s xoff 3 longest hold 24.8 s (one open) holder stall at 54.7 s | tor closed 79.3 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000               2 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,849,442 end  297.8 s gap   0.1 s     9571 B/s xoff 1 longest hold 95.9 s holder stall at 38.1 s | tor closed 107.9 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000               3 whole                      whole                        bytes 3,002,957 end  313.0 s gap   0.1 s     9597 B/s xoff 2 longest hold 71.8 s 
+  lin-paced-10000               4 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  290.1 s gap   0.1 s     9591 B/s xoff 3 longest hold 29.4 s holder stall at 42.2 s | tor closed 96.3 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000               5 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,978,018 end  310.5 s gap   0.1 s     9594 B/s xoff 2 longest hold 53.2 s holder stall at 44.7 s | tor closed 93.7 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000               6 whole                      whole                        bytes 3,002,957 end  312.7 s gap   0.1 s     9605 B/s xoff 2 longest hold 65.9 s 
+  lin-paced-10000               7 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,978,018 end  319.0 s gap   0.1 s     9338 B/s xoff 3 longest hold 44.0 s holder stall at 47.7 s | tor closed 125.7 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000               8 whole                      whole                        bytes 3,002,957 end  311.5 s gap   0.1 s     9643 B/s xoff 2 longest hold 66.6 s 
+  lin-paced-10000               9 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,978,018 end  311.1 s gap   0.1 s     9576 B/s xoff 1 longest hold 104.2 s holder stall at 39.6 s | tor closed 119.7 s REASON=END REMOTE_REASON=DONE
+  lin-paced-10000              10 whole                      whole                        bytes 3,002,957 end  307.9 s gap   0.1 s     9755 B/s xoff 2 longest hold 0.8 s (one open) 
+  lin-paced-10000              11 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,849,442 end  291.7 s gap   0.1 s     9772 B/s xoff 2 longest hold 41.3 s holder stall at 70.0 s | tor closed 101.0 s REASON=END REMOTE_REASON=DONE
+== lin-paced-20000: 12 fetches: cut at holder (stall) 2, whole 10
+   holder deltas stall +2 overrun +0; joined stall 2 overrun 0: JOIN MATCHES
+  lin-paced-20000               0 whole                      whole                        bytes 3,002,957 end  158.7 s gap   0.1 s    18940 B/s xoff 2 longest hold 26.6 s 
+  lin-paced-20000               1 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  146.2 s gap   0.1 s    19037 B/s xoff 1 longest hold 42.9 s holder stall at 35.7 s | tor closed 49.5 s REASON=END REMOTE_REASON=DONE
+  lin-paced-20000               2 whole                      whole                        bytes 3,002,957 end  164.9 s gap   0.1 s    18218 B/s xoff 2 longest hold 23.1 s 
+  lin-paced-20000               3 whole                      whole                        bytes 3,002,957 end  164.8 s gap   0.1 s    18231 B/s xoff 2 longest hold 29.3 s 
+  lin-paced-20000               4 whole                      whole                        bytes 3,002,957 end  157.4 s gap   0.1 s    19091 B/s xoff 2 longest hold 24.0 s 
+  lin-paced-20000               5 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,978,018 end  156.0 s gap   0.1 s    19102 B/s xoff 2 longest hold 34.1 s holder stall at 41.7 s | tor closed 56.1 s REASON=END REMOTE_REASON=DONE
+  lin-paced-20000               6 whole                      whole                        bytes 3,002,957 end  159.6 s gap   0.1 s    18832 B/s xoff 3 longest hold 23.6 s (one open) 
+  lin-paced-20000               7 whole                      whole                        bytes 3,002,957 end  162.0 s gap   0.1 s    18549 B/s xoff 2 longest hold 30.8 s 
+  lin-paced-20000               8 whole                      whole                        bytes 3,002,957 end  158.1 s gap   0.1 s    19006 B/s xoff 3 longest hold 25.0 s 
+  lin-paced-20000               9 whole                      whole                        bytes 3,002,957 end  157.5 s gap   0.1 s    19084 B/s xoff 3 longest hold 24.9 s 
+  lin-paced-20000              10 whole                      whole                        bytes 3,002,957 end  162.9 s gap   0.1 s    18451 B/s xoff 2 longest hold 26.7 s 
+  lin-paced-20000              11 whole                      whole                        bytes 3,002,957 end  157.5 s gap   0.1 s    19079 B/s xoff 2 longest hold 0.5 s (one open) 
+== lin-paced-5000: 12 fetches: cut at holder (stall) 8, requester's bound 4
+   holder deltas stall +8 overrun +0; joined stall 8 overrun 0: JOIN MATCHES
+  lin-paced-5000                0 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,661,666 end  553.4 s gap   0.1 s     4810 B/s xoff 1 longest hold 48.0 s holder stall at 39.1 s | tor closed 73.4 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                1 requester's bound          Stall(BodyTimeout)           bytes 2,898,686 end  602.0 s gap   0.1 s     4816 B/s xoff 2 longest hold 129.9 s  | tor closed 154.0 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                2 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  578.2 s gap   0.1 s     4811 B/s xoff 1 longest hold 169.3 s holder stall at 36.1 s | tor closed 175.7 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                3 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  578.3 s gap   0.1 s     4811 B/s xoff 2 longest hold 117.8 s holder stall at 46.4 s | tor closed 188.0 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                4 requester's bound          Stall(BodyTimeout)           bytes 2,950,724 end  602.1 s gap   0.1 s     4902 B/s xoff 2 longest hold 147.3 s  | tor closed 172.7 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                5 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  577.7 s gap   0.1 s     4815 B/s xoff 2 longest hold 173.4 s (one open) holder stall at 35.8 s | tor closed 180.3 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                6 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,660,770 end  554.1 s gap   0.1 s     4803 B/s xoff 1 longest hold 172.5 s holder stall at 37.7 s | tor closed 180.8 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                7 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  578.3 s gap   0.1 s     4810 B/s xoff 2 longest hold 100.2 s holder stall at 51.8 s | tor closed 167.5 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                8 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  567.6 s gap   0.1 s     4901 B/s xoff 1 longest hold 168.7 s holder stall at 35.8 s | tor closed 175.0 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000                9 requester's bound          Stall(BodyTimeout)           bytes 2,897,686 end  602.6 s gap   0.2 s     4810 B/s xoff 2 longest hold 1.8 s (one open)  | tor closed 126.8 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000               10 requester's bound          Stall(BodyTimeout)           bytes 2,897,440 end  602.6 s gap   0.2 s     4809 B/s xoff 2 longest hold 0.6 s (one open)  | tor closed 121.2 s REASON=END REMOTE_REASON=DONE
+  lin-paced-5000               11 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,781,410 end  582.6 s gap   0.1 s     4775 B/s xoff 1 longest hold 172.7 s holder stall at 41.0 s | tor closed 184.3 s REASON=END REMOTE_REASON=DONE
+== lin-paced-70000: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-paced-70000               0 whole                      whole                        bytes 3,002,957 end   46.8 s gap   0.1 s    64347 B/s xoff 1 longest hold 2.5 s 
+  lin-paced-70000               1 whole                      whole                        bytes 3,002,957 end   58.5 s gap   0.1 s    51443 B/s xoff 2 longest hold 0.8 s (one open) 
+  lin-paced-70000               2 whole                      whole                        bytes 3,002,957 end   52.6 s gap   0.1 s    57197 B/s xoff 2 longest hold 1.9 s (one open) 
+  lin-paced-70000               3 whole                      whole                        bytes 3,002,957 end   58.6 s gap   0.1 s    51312 B/s xoff 2 longest hold 6.2 s 
+  lin-paced-70000               4 whole                      whole                        bytes 3,002,957 end   58.5 s gap   0.1 s    51429 B/s xoff 2 longest hold 5.7 s 
+  lin-paced-70000               5 whole                      whole                        bytes 3,002,957 end   51.8 s gap   0.1 s    58103 B/s xoff 1 longest hold 16.1 s 
+  lin-paced-70000               6 whole                      whole                        bytes 3,002,957 end   58.2 s gap   0.1 s    51675 B/s xoff 2 longest hold 0.3 s (one open) 
+  lin-paced-70000               7 whole                      whole                        bytes 3,002,957 end   51.4 s gap   0.1 s    58577 B/s xoff 1 longest hold 16.5 s 
+  lin-paced-70000               8 whole                      whole                        bytes 3,002,957 end   47.3 s gap   0.1 s    63587 B/s xoff 1 longest hold 0.5 s 
+  lin-paced-70000               9 whole                      whole                        bytes 3,002,957 end   57.9 s gap   0.1 s    51922 B/s xoff 2 longest hold 9.0 s 
+  lin-paced-70000              10 whole                      whole                        bytes 3,002,957 end   53.0 s gap   0.1 s    56795 B/s xoff 2 longest hold 0.1 s (one open) 
+  lin-paced-70000              11 whole                      whole                        bytes 3,002,957 end   52.0 s gap   0.1 s    57908 B/s xoff 1 longest hold 14.4 s 
+== lin-paced-none: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-paced-none                0 whole                      whole                        bytes 3,002,957 end    8.0 s gap   0.3 s   377161 B/s xoff 0 
+  lin-paced-none                1 whole                      whole                        bytes 3,002,957 end   10.6 s gap   0.2 s   282498 B/s xoff 0 
+  lin-paced-none                2 whole                      whole                        bytes 3,002,957 end    6.4 s gap   0.1 s   471274 B/s xoff 0 
+  lin-paced-none                3 whole                      whole                        bytes 3,002,957 end    6.9 s gap   0.3 s   432640 B/s xoff 0 
+  lin-paced-none                4 whole                      whole                        bytes 3,002,957 end    6.0 s gap   0.3 s   502335 B/s xoff 0 
+  lin-paced-none                5 whole                      whole                        bytes 3,002,957 end    8.4 s gap   0.3 s   357027 B/s xoff 0 
+  lin-paced-none                6 whole                      whole                        bytes 3,002,957 end    7.0 s gap   0.3 s   440123 B/s xoff 0 
+  lin-paced-none                7 whole                      whole                        bytes 3,002,957 end    7.6 s gap   0.4 s   395022 B/s xoff 0 
+  lin-paced-none                8 whole                      whole                        bytes 3,002,957 end   20.9 s gap   0.4 s   143778 B/s xoff 0 
+  lin-paced-none                9 whole                      whole                        bytes 3,002,957 end    8.0 s gap   0.3 s   375886 B/s xoff 0 
+  lin-paced-none               10 whole                      whole                        bytes 3,002,957 end    9.5 s gap   0.3 s   315304 B/s xoff 0 
+  lin-paced-none               11 whole                      whole                        bytes 3,002,957 end   18.3 s gap   1.4 s   164168 B/s xoff 0 
+== lin-slow-10000: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-slow-10000-ns1            0 whole                      whole                        bytes 3,002,957 end  364.9 s gap  23.2 s     8232 B/s xoff 0 
+  lin-slow-10000-ns1            1 whole                      whole                        bytes 3,002,957 end  341.5 s gap  10.4 s     8794 B/s xoff 0 
+  lin-slow-10000-ns1            2 whole                      whole                        bytes 3,002,957 end  338.4 s gap   8.9 s     8873 B/s xoff 0 
+  lin-slow-10000-ns1            3 whole                      whole                        bytes 3,002,957 end  347.3 s gap   9.4 s     8647 B/s xoff 0 
+  lin-slow-10000-ns2            0 whole                      whole                        bytes 3,002,957 end  353.6 s gap  10.8 s     8492 B/s xoff 0 
+  lin-slow-10000-ns2            1 whole                      whole                        bytes 3,002,957 end  343.2 s gap  12.8 s     8750 B/s xoff 0 
+  lin-slow-10000-ns2            2 whole                      whole                        bytes 3,002,957 end  342.8 s gap   8.7 s     8761 B/s xoff 0 
+  lin-slow-10000-ns2            3 whole                      whole                        bytes 3,002,957 end  345.7 s gap   7.2 s     8688 B/s xoff 0 
+  lin-slow-10000-ns3            0 whole                      whole                        bytes 3,002,957 end  360.4 s gap  12.1 s     8333 B/s xoff 0 
+  lin-slow-10000-ns3            1 whole                      whole                        bytes 3,002,957 end  337.9 s gap   8.8 s     8886 B/s xoff 0 
+  lin-slow-10000-ns3            2 whole                      whole                        bytes 3,002,957 end  357.8 s gap  10.7 s     8393 B/s xoff 0 
+  lin-slow-10000-ns3            3 whole                      whole                        bytes 3,002,957 end  337.8 s gap  12.3 s     8889 B/s xoff 0 
+== lin-slow-20000: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-slow-20000-ns1            0 whole                      whole                        bytes 3,002,957 end  167.9 s gap   1.8 s    17882 B/s xoff 0 
+  lin-slow-20000-ns1            1 whole                      whole                        bytes 3,002,957 end  167.8 s gap   5.1 s    17896 B/s xoff 0 
+  lin-slow-20000-ns1            2 whole                      whole                        bytes 3,002,957 end  167.8 s gap   2.0 s    17896 B/s xoff 0 
+  lin-slow-20000-ns1            3 whole                      whole                        bytes 3,002,957 end  168.2 s gap   2.0 s    17850 B/s xoff 0 
+  lin-slow-20000-ns2            0 whole                      whole                        bytes 3,002,957 end  168.0 s gap   5.1 s    17875 B/s xoff 0 
+  lin-slow-20000-ns2            1 whole                      whole                        bytes 3,002,957 end  167.8 s gap   2.8 s    17900 B/s xoff 0 
+  lin-slow-20000-ns2            2 whole                      whole                        bytes 3,002,957 end  167.2 s gap   1.8 s    17957 B/s xoff 0 
+  lin-slow-20000-ns2            3 whole                      whole                        bytes 3,002,957 end  167.7 s gap   4.6 s    17902 B/s xoff 0 
+  lin-slow-20000-ns3            0 whole                      whole                        bytes 3,002,957 end  170.3 s gap   4.5 s    17637 B/s xoff 0 
+  lin-slow-20000-ns3            1 whole                      whole                        bytes 3,002,957 end  167.5 s gap   2.0 s    17940 B/s xoff 0 
+  lin-slow-20000-ns3            2 whole                      whole                        bytes 3,002,957 end  170.8 s gap   1.2 s    17584 B/s xoff 0 
+  lin-slow-20000-ns3            3 whole                      whole                        bytes 3,002,957 end  171.3 s gap   1.9 s    17527 B/s xoff 0 
+== lin-slow-5000: 12 fetches: cut at holder (overrun) 1, cut at holder (stall) 10, ended in transit 1
+   holder deltas stall +10 overrun +1; joined stall 10 overrun 1: JOIN MATCHES
+  lin-slow-5000-ns1             0 cut at holder (stall)      Stall(Truncated { declared:  bytes   880,866 end  211.7 s gap  12.2 s     4161 B/s xoff 0 holder stall at 161.2 s | tor closed 211.7 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns1             1 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,151,394 end  274.9 s gap  12.3 s     4189 B/s xoff 0 holder stall at 220.4 s | tor closed 274.9 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns1             2 cut at holder (stall)      Stall(Truncated { declared:  bytes   637,090 end  238.2 s gap  27.1 s     2675 B/s xoff 0 holder stall at 142.1 s | tor closed 238.2 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns1             3 cut at holder (stall)      Stall(Truncated { declared:  bytes   491,042 end  150.2 s gap  12.0 s     3270 B/s xoff 0 holder stall at 73.4 s | tor closed 150.2 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns2             0 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,151,394 end  264.3 s gap  24.7 s     4356 B/s xoff 0 holder stall at 145.7 s | tor closed 264.3 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns2             1 cut at holder (overrun)    Stall(BodyTimeout)           bytes 2,552,744 end  605.2 s gap  11.4 s     4252 B/s xoff 0 holder overrun at 604.5 s | tor closed 605.2 s REASON=DONE
+  lin-slow-5000-ns2             2 cut at holder (stall)      Stall(Truncated { declared:  bytes   768,162 end  210.4 s gap  11.8 s     3665 B/s xoff 0 holder stall at 154.2 s | tor closed 210.4 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns2             3 cut at holder (stall)      Stall(Truncated { declared:  bytes   618,722 end  144.5 s gap   9.3 s     4282 B/s xoff 0 holder stall at 75.2 s | tor closed 144.5 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns3             0 cut at holder (stall)      Stall(Truncated { declared:  bytes   962,722 end  223.0 s gap  13.2 s     4324 B/s xoff 0 holder stall at 205.4 s | tor closed 223.0 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns3             1 ended in transit           Stall(Truncated { declared:  bytes   382,406 end   94.1 s gap   1.1 s     4093 B/s xoff 0  | tor closed 94.1 s REASON=DESTROY
+  lin-slow-5000-ns3             2 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,077,474 end  244.7 s gap  12.7 s     4404 B/s xoff 0 holder stall at 181.2 s | tor closed 244.7 s REASON=END REMOTE_REASON=DONE
+  lin-slow-5000-ns3             3 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,077,474 end  256.4 s gap   9.4 s     4202 B/s xoff 0 holder stall at 181.8 s | tor closed 256.4 s REASON=END REMOTE_REASON=DONE
+== lin-slow-ctl: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-slow-ctl-ns1              0 whole                      whole                        bytes 3,002,957 end   11.6 s gap   0.3 s   259077 B/s xoff 0 
+  lin-slow-ctl-ns1              1 whole                      whole                        bytes 3,002,957 end   19.5 s gap   0.3 s   153667 B/s xoff 0 
+  lin-slow-ctl-ns1              2 whole                      whole                        bytes 3,002,957 end   12.5 s gap   0.4 s   239413 B/s xoff 0 
+  lin-slow-ctl-ns1              3 whole                      whole                        bytes 3,002,957 end    7.6 s gap   0.4 s   397690 B/s xoff 0 
+  lin-slow-ctl-ns2              0 whole                      whole                        bytes 3,002,957 end   16.3 s gap   0.2 s   185208 B/s xoff 0 
+  lin-slow-ctl-ns2              1 whole                      whole                        bytes 3,002,957 end   18.3 s gap   0.2 s   164528 B/s xoff 0 
+  lin-slow-ctl-ns2              2 whole                      whole                        bytes 3,002,957 end    9.4 s gap   0.3 s   318211 B/s xoff 0 
+  lin-slow-ctl-ns2              3 whole                      whole                        bytes 3,002,957 end   15.2 s gap   0.2 s   197070 B/s xoff 0 
+  lin-slow-ctl-ns3              0 whole                      whole                        bytes 3,002,957 end   21.1 s gap   0.1 s   142165 B/s xoff 0 
+  lin-slow-ctl-ns3              1 whole                      whole                        bytes 3,002,957 end   10.4 s gap   0.5 s   288385 B/s xoff 0 
+  lin-slow-ctl-ns3              2 whole                      whole                        bytes 3,002,957 end    9.5 s gap   0.2 s   316901 B/s xoff 0 
+  lin-slow-ctl-ns3              3 whole                      whole                        bytes 3,002,957 end    9.8 s gap   0.3 s   305738 B/s xoff 0 
+== diag-lin-slow-5000-not-counted: 1 fetches: cut at holder (stall) 1
+   holder deltas: no before/after read for this arm
+  diag-lin-slow-5000-not-counted  0 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,732,834 end  425.3 s gap  10.9 s     4078 B/s no stream holder stall at 355.2 s
+
+# Windows holder (clock offset 860 ms)
+== win-paced-10000: 12 fetches: cut at holder (stall) 6, whole 6
+   holder deltas stall +6 overrun +0; joined stall 6 overrun 0: JOIN MATCHES
+  win-paced-10000               0 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,949,218 end  307.4 s gap   0.1 s     9598 B/s xoff 3 longest hold 50.1 s holder stall at 43.1 s | tor closed 108.7 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000               1 whole                      whole                        bytes 3,002,957 end  311.0 s gap   0.1 s     9658 B/s xoff 2 longest hold 67.7 s 
+  win-paced-10000               2 whole                      whole                        bytes 3,002,957 end  307.7 s gap   0.1 s     9763 B/s xoff 2 longest hold 75.4 s 
+  win-paced-10000               3 cut at holder (stall)      Stall(Truncated { declared:  bytes 3,001,601 end  313.0 s gap   0.1 s     9592 B/s xoff 3 longest hold 45.8 s holder stall at 42.3 s | tor closed 119.7 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000               4 whole                      whole                        bytes 3,002,957 end  313.2 s gap   0.1 s     9590 B/s xoff 2 longest hold 74.8 s 
+  win-paced-10000               5 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,883,682 end  299.1 s gap   0.1 s     9646 B/s xoff 3 longest hold 42.4 s holder stall at 37.6 s | tor closed 111.1 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000               6 cut at holder (stall)      Stall(Truncated { declared:  bytes 3,001,601 end  319.1 s gap   0.1 s     9409 B/s xoff 3 longest hold 68.1 s holder stall at 48.8 s | tor closed 121.0 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000               7 whole                      whole                        bytes 3,002,957 end  313.1 s gap   0.1 s     9593 B/s xoff 2 longest hold 68.2 s 
+  win-paced-10000               8 cut at holder (stall)      Stall(Truncated { declared:  bytes 3,001,601 end  307.8 s gap   0.1 s     9753 B/s xoff 2 longest hold 99.7 s (one open) holder stall at 33.0 s | tor closed 113.7 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000               9 whole                      whole                        bytes 3,002,957 end  312.8 s gap   0.1 s     9602 B/s xoff 2 longest hold 68.2 s 
+  win-paced-10000              10 cut at holder (stall)      Stall(Truncated { declared:  bytes 3,001,601 end  311.4 s gap   0.1 s     9641 B/s xoff 2 longest hold 69.0 s holder stall at 51.0 s | tor closed 125.9 s REASON=END REMOTE_REASON=DONE
+  win-paced-10000              11 whole                      whole                        bytes 3,002,957 end  311.6 s gap   0.1 s     9640 B/s xoff 2 longest hold 75.1 s 
+== win-paced-20000: 12 fetches: cut at holder (stall) 2, whole 10
+   holder deltas stall +2 overrun +0; joined stall 2 overrun 0: JOIN MATCHES
+  win-paced-20000               0 whole                      whole                        bytes 3,002,957 end  163.0 s gap   0.1 s    18429 B/s xoff 2 longest hold 23.4 s 
+  win-paced-20000               1 whole                      whole                        bytes 3,002,957 end  162.6 s gap   0.1 s    18475 B/s xoff 2 longest hold 28.2 s 
+  win-paced-20000               2 whole                      whole                        bytes 3,002,957 end  161.4 s gap   0.1 s    18614 B/s xoff 2 longest hold 25.0 s 
+  win-paced-20000               3 cut at holder (stall)      Stall(Truncated { declared:  bytes 3,001,601 end  159.4 s gap   0.1 s    18848 B/s xoff 2 longest hold 42.8 s (one open) holder stall at 38.4 s | tor closed 52.8 s REASON=END REMOTE_REASON=DONE
+  win-paced-20000               4 whole                      whole                        bytes 3,002,957 end  162.9 s gap   0.1 s    18444 B/s xoff 2 longest hold 24.6 s 
+  win-paced-20000               5 whole                      whole                        bytes 3,002,957 end  162.2 s gap   0.1 s    18522 B/s xoff 3 longest hold 23.8 s 
+  win-paced-20000               6 whole                      whole                        bytes 3,002,957 end  161.8 s gap   0.1 s    18567 B/s xoff 2 longest hold 56.5 s 
+  win-paced-20000               7 whole                      whole                        bytes 3,002,957 end  163.1 s gap   0.1 s    18419 B/s xoff 3 longest hold 25.8 s 
+  win-paced-20000               8 whole                      whole                        bytes 3,002,957 end  164.0 s gap   0.1 s    18326 B/s xoff 2 longest hold 57.8 s 
+  win-paced-20000               9 whole                      whole                        bytes 3,002,957 end  157.1 s gap   0.1 s    19122 B/s xoff 2 longest hold 57.6 s 
+  win-paced-20000              10 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,661,410 end  170.0 s gap   0.1 s    19010 B/s xoff 2 longest hold 15.6 s holder stall at 44.3 s | tor closed 170.0 s REASON=DONE
+  win-paced-20000              11 whole                      whole                        bytes 3,002,957 end  162.2 s gap   0.1 s    18526 B/s xoff 2 longest hold 0.7 s (one open) 
+== win-paced-5000: 12 fetches: cut at holder (stall) 10, requester's bound 2
+   holder deltas stall +10 overrun +0; joined stall 10 overrun 0: JOIN MATCHES
+  win-paced-5000                0 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,899,748 end  602.2 s gap   0.1 s     4816 B/s xoff 3 longest hold 97.8 s holder stall at 48.7 s | tor closed 220.2 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                1 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,914,190 end  603.6 s gap   0.1 s     4829 B/s xoff 2 longest hold 1.1 s (one open) holder stall at 39.1 s | tor closed 131.2 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                2 requester's bound          Stall(BodyTimeout)           bytes 2,898,542 end  605.8 s gap   0.1 s     4785 B/s xoff 2 longest hold 127.1 s  | tor closed 236.2 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                3 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,951,802 end  602.0 s gap   0.1 s     4904 B/s xoff 3 longest hold 123.7 s holder stall at 47.9 s | tor closed 217.8 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                4 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,883,682 end  589.3 s gap   0.1 s     4894 B/s xoff 3 longest hold 66.0 s holder stall at 45.6 s | tor closed 194.6 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                5 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,914,966 end  602.3 s gap   0.1 s     4840 B/s xoff 3 longest hold 95.3 s holder stall at 34.3 s | tor closed 216.0 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                6 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,818,146 end  575.3 s gap   0.1 s     4899 B/s xoff 2 longest hold 109.2 s holder stall at 61.1 s | tor closed 211.2 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                7 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,951,630 end  602.6 s gap   0.1 s     4899 B/s xoff 3 longest hold 126.1 s holder stall at 33.6 s | tor closed 226.6 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                8 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,883,682 end  599.7 s gap   0.1 s     4809 B/s xoff 2 longest hold 122.5 s holder stall at 34.3 s | tor closed 224.2 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000                9 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,818,146 end  587.0 s gap   0.1 s     4801 B/s xoff 2 longest hold 96.2 s holder stall at 50.7 s | tor closed 206.5 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000               10 requester's bound          Stall(BodyTimeout)           bytes 2,950,232 end  601.7 s gap   0.1 s     4904 B/s xoff 2 longest hold 159.4 s  | tor closed 177.0 s REASON=END REMOTE_REASON=DONE
+  win-paced-5000               11 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,949,218 end  602.1 s gap   0.1 s     4899 B/s xoff 3 longest hold 104.6 s holder stall at 49.4 s | tor closed 214.7 s REASON=END REMOTE_REASON=DONE
+== win-paced-70000: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  win-paced-70000               0 whole                      whole                        bytes 3,002,957 end   51.6 s gap   0.1 s    58257 B/s xoff 2 longest hold 2.6 s (one open) 
+  win-paced-70000               1 whole                      whole                        bytes 3,002,957 end   46.3 s gap   0.1 s    65023 B/s xoff 0 
+  win-paced-70000               2 whole                      whole                        bytes 3,002,957 end   52.9 s gap   0.1 s    56914 B/s xoff 1 longest hold 1.0 s 
+  win-paced-70000               3 whole                      whole                        bytes 3,002,957 end   51.3 s gap   0.1 s    58697 B/s xoff 1 longest hold 17.2 s 
+  win-paced-70000               4 whole                      whole                        bytes 3,002,957 end   51.2 s gap   0.1 s    58817 B/s xoff 2 longest hold 5.3 s 
+  win-paced-70000               5 whole                      whole                        bytes 3,002,957 end   51.5 s gap   0.1 s    58467 B/s xoff 1 longest hold 13.6 s 
+  win-paced-70000               6 whole                      whole                        bytes 3,002,957 end   53.0 s gap   0.1 s    56773 B/s xoff 1 longest hold 0.6 s 
+  win-paced-70000               7 whole                      whole                        bytes 3,002,957 end   58.5 s gap   0.1 s    51428 B/s xoff 2 longest hold 6.1 s 
+  win-paced-70000               8 whole                      whole                        bytes 3,002,957 end   58.8 s gap   0.1 s    51193 B/s xoff 2 longest hold 0.1 s (one open) 
+  win-paced-70000               9 whole                      whole                        bytes 3,002,957 end   58.6 s gap   0.1 s    51340 B/s xoff 2 longest hold 7.5 s 
+  win-paced-70000              10 whole                      whole                        bytes 3,002,957 end   58.3 s gap   0.1 s    51642 B/s xoff 1 longest hold 18.5 s 
+  win-paced-70000              11 whole                      whole                        bytes 3,002,957 end   51.8 s gap   0.1 s    58057 B/s xoff 2 longest hold 3.1 s (one open) 
+== win-paced-none: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  win-paced-none                0 whole                      whole                        bytes 3,002,957 end   19.5 s gap   0.2 s   154291 B/s xoff 0 
+  win-paced-none                1 whole                      whole                        bytes 3,002,957 end   13.0 s gap   0.4 s   231299 B/s xoff 0 
+  win-paced-none                2 whole                      whole                        bytes 3,002,957 end   37.9 s gap   2.6 s    79315 B/s xoff 0 
+  win-paced-none                3 whole                      whole                        bytes 3,002,957 end   25.5 s gap   2.0 s   117758 B/s xoff 0 
+  win-paced-none                4 whole                      whole                        bytes 3,002,957 end    5.9 s gap   0.2 s   505038 B/s xoff 0 
+  win-paced-none                5 whole                      whole                        bytes 3,002,957 end    7.6 s gap   0.3 s   396849 B/s xoff 0 
+  win-paced-none                6 whole                      whole                        bytes 3,002,957 end    6.8 s gap   0.3 s   442588 B/s xoff 0 
+  win-paced-none                7 whole                      whole                        bytes 3,002,957 end    6.2 s gap   0.3 s   482325 B/s xoff 0 
+  win-paced-none                8 whole                      whole                        bytes 3,002,957 end    9.8 s gap   0.4 s   309711 B/s xoff 0 
+  win-paced-none                9 whole                      whole                        bytes 3,002,957 end    7.1 s gap   0.2 s   422297 B/s xoff 0 
+  win-paced-none               10 whole                      whole                        bytes 3,002,957 end   11.2 s gap   0.4 s   268841 B/s xoff 0 
+  win-paced-none               11 whole                      whole                        bytes 3,002,957 end    9.4 s gap   0.3 s   318515 B/s xoff 0 
+== win-slow-10000: 12 fetches: cut at holder (stall) 3, ended in transit 2, whole 7
+   holder deltas stall +3 overrun +0; joined stall 3 overrun 0: JOIN MATCHES
+  win-slow-10000-ns4            0 whole                      whole                        bytes 3,002,957 end  349.9 s gap  16.4 s     8582 B/s xoff 0 
+  win-slow-10000-ns4            1 whole                      whole                        bytes 3,002,957 end  343.3 s gap   8.7 s     8748 B/s xoff 0 
+  win-slow-10000-ns4            2 whole                      whole                        bytes 3,002,957 end  354.4 s gap   9.1 s     8473 B/s xoff 0 
+  win-slow-10000-ns4            3 whole                      whole                        bytes 3,002,957 end  333.9 s gap   9.2 s     8992 B/s xoff 0 
+  win-slow-10000-ns5            0 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,029,448 end  248.4 s gap  19.6 s     8171 B/s xoff 0 holder stall at 159.1 s | tor closed 248.4 s REASON=DESTROY
+  win-slow-10000-ns5            1 whole                      whole                        bytes 3,002,957 end  340.1 s gap   7.2 s     8829 B/s xoff 0 
+  win-slow-10000-ns5            2 whole                      whole                        bytes 3,002,957 end  391.3 s gap  15.1 s     7674 B/s xoff 0 
+  win-slow-10000-ns5            3 whole                      whole                        bytes 3,002,957 end  342.6 s gap  11.5 s     8765 B/s xoff 0 
+  win-slow-10000-ns6            0 ended in transit           Stall(Truncated { declared:  bytes 1,476,668 end  203.2 s gap  24.4 s     7266 B/s xoff 0  | tor closed 203.2 s REASON=DESTROY
+  win-slow-10000-ns6            1 ended in transit           Stall(Truncated { declared:  bytes   122,586 end   16.7 s gap   0.6 s     7384 B/s xoff 0  | tor closed 16.7 s REASON=DESTROY
+  win-slow-10000-ns6            2 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,293,858 end  289.6 s gap  29.4 s     7921 B/s xoff 0 holder stall at 235.6 s | tor closed 289.6 s REASON=END REMOTE_REASON=DONE
+  win-slow-10000-ns6            3 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,245,282 end  194.3 s gap  26.6 s     6410 B/s xoff 0 holder stall at 119.9 s | tor closed 194.3 s REASON=END REMOTE_REASON=DONE
+== win-slow-20000: 12 fetches: requester's bound 1, whole 11
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  win-slow-20000-ns4            0 requester's bound          Stall(BodyTimeout)           bytes 1,180,856 end  101.5 s gap   3.7 s    16513 B/s xoff 0  | tor closed 101.5 s REASON=DONE
+  win-slow-20000-ns4            1 whole                      whole                        bytes 3,002,957 end  169.9 s gap   5.6 s    17672 B/s xoff 0 
+  win-slow-20000-ns4            2 whole                      whole                        bytes 3,002,957 end  179.1 s gap   3.5 s    17838 B/s xoff 0 
+  win-slow-20000-ns4            3 whole                      whole                        bytes 3,002,957 end  169.1 s gap   4.5 s    17762 B/s xoff 0 
+  win-slow-20000-ns5            0 whole                      whole                        bytes 3,002,957 end  189.5 s gap   5.5 s    15852 B/s xoff 0 
+  win-slow-20000-ns5            1 whole                      whole                        bytes 3,002,957 end  184.3 s gap   1.6 s    16293 B/s xoff 0 
+  win-slow-20000-ns5            2 whole                      whole                        bytes 3,002,957 end  168.7 s gap   2.9 s    17796 B/s xoff 0 
+  win-slow-20000-ns5            3 whole                      whole                        bytes 3,002,957 end  184.0 s gap   7.4 s    16319 B/s xoff 0 
+  win-slow-20000-ns6            0 whole                      whole                        bytes 3,002,957 end  172.3 s gap   5.1 s    17433 B/s xoff 0 
+  win-slow-20000-ns6            1 whole                      whole                        bytes 3,002,957 end  168.1 s gap   5.0 s    17866 B/s xoff 0 
+  win-slow-20000-ns6            2 whole                      whole                        bytes 3,002,957 end  181.8 s gap  13.5 s    16518 B/s xoff 0 
+  win-slow-20000-ns6            3 whole                      whole                        bytes 3,002,957 end  168.6 s gap   0.3 s    17816 B/s xoff 0 
+== win-slow-5000: 14 fetches: cut at holder (overrun) 2, cut at holder (stall) 9, ended in transit 1, not reached 2
+   holder deltas stall +9 overrun +2; joined stall 9 overrun 2: JOIN MATCHES
+  win-slow-5000-ns4             0 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,114,210 end  252.3 s gap  14.8 s     4415 B/s xoff 0 holder stall at 113.3 s | tor closed 252.3 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns4             1 cut at holder (stall)      Stall(Truncated { declared:  bytes   524,386 end  127.4 s gap  12.6 s     4116 B/s xoff 0 holder stall at 54.5 s | tor closed 127.4 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns4             2 cut at holder (overrun)    Stall(BodyTimeout)           bytes 2,511,990 end  620.7 s gap  20.0 s     4048 B/s xoff 0 holder overrun at 619.8 s | tor closed 620.7 s REASON=DONE
+  win-slow-5000-ns4             3 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,439,800 end  641.3 s gap  19.7 s     3894 B/s xoff 0 holder stall at 619.5 s | tor closed 641.4 s REASON=DONE
+  win-slow-5000-ns5             0 cut at holder (stall)      Stall(Truncated { declared:  bytes   720,994 end  188.6 s gap  25.4 s     3823 B/s xoff 0 holder stall at 87.6 s | tor closed 188.6 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns5             1 cut at holder (stall)      Stall(Truncated { declared:  bytes 2,359,394 end  575.2 s gap  17.5 s     4102 B/s xoff 0 holder stall at 489.7 s | tor closed 575.2 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns5             2 cut at holder (stall)      Stall(Truncated { declared:  bytes   983,138 end  234.3 s gap  15.9 s     4197 B/s xoff 0 holder stall at 146.0 s | tor closed 234.3 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns5             3 cut at holder (stall)      Stall(Truncated { declared:  bytes   983,138 end  243.9 s gap  14.7 s     4031 B/s xoff 0 holder stall at 164.9 s | tor closed 243.9 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns6             0 cut at holder (stall)      Stall(BodyTimeout)           bytes   696,780 end  194.6 s gap   2.8 s     4234 B/s xoff 0 holder stall at 178.3 s | tor closed 194.6 s REASON=DONE
+  win-slow-5000-ns6             1 not reached                Stall(DialTimeout)           bytes         4 end   60.0 s gap   0.0 s              no stream 
+  win-slow-5000-ns6             2 cut at holder (overrun)    Stall(BodyTimeout)           bytes 2,647,964 end  611.4 s gap  17.9 s     4332 B/s xoff 0 holder overrun at 610.8 s | tor closed 611.4 s REASON=DONE
+  win-slow-5000-ns6             3 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,048,674 end  271.5 s gap  21.0 s     3862 B/s xoff 0 holder stall at 192.0 s | tor closed 271.5 s REASON=END REMOTE_REASON=DONE
+  win-slow-5000-ns6-r1          0 not reached                Stall(DialTimeout)           bytes         4 end   60.0 s gap   0.0 s              no stream 
+  win-slow-5000-ns6-r2          0 ended in transit           Stall(Truncated { declared:  bytes 1,413,402 end  327.2 s gap   1.1 s     4323 B/s xoff 0  | tor closed 327.2 s REASON=DESTROY
+== win-slow-ctl: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  win-slow-ctl-ns4              0 whole                      whole                        bytes 3,002,957 end    9.4 s gap   0.3 s   318177 B/s xoff 0 
+  win-slow-ctl-ns4              1 whole                      whole                        bytes 3,002,957 end    9.7 s gap   0.4 s   308090 B/s xoff 0 
+  win-slow-ctl-ns4              2 whole                      whole                        bytes 3,002,957 end   13.6 s gap   0.1 s   220919 B/s xoff 0 
+  win-slow-ctl-ns4              3 whole                      whole                        bytes 3,002,957 end    9.3 s gap   0.2 s   324083 B/s xoff 0 
+  win-slow-ctl-ns5              0 whole                      whole                        bytes 3,002,957 end   25.5 s gap   0.7 s   117717 B/s xoff 0 
+  win-slow-ctl-ns5              1 whole                      whole                        bytes 3,002,957 end    9.0 s gap   0.6 s   332333 B/s xoff 0 
+  win-slow-ctl-ns5              2 whole                      whole                        bytes 3,002,957 end    9.2 s gap   0.2 s   324890 B/s xoff 0 
+  win-slow-ctl-ns5              3 whole                      whole                        bytes 3,002,957 end    8.1 s gap   0.1 s   371056 B/s xoff 0 
+  win-slow-ctl-ns6              0 whole                      whole                        bytes 3,002,957 end   11.6 s gap   0.2 s   259099 B/s xoff 0 
+  win-slow-ctl-ns6              1 whole                      whole                        bytes 3,002,957 end    7.2 s gap   0.2 s   414830 B/s xoff 0 
+  win-slow-ctl-ns6              2 whole                      whole                        bytes 3,002,957 end    7.4 s gap   0.1 s   407236 B/s xoff 0 
+  win-slow-ctl-ns6              3 whole                      whole                        bytes 3,002,957 end    7.4 s gap   0.2 s   403840 B/s xoff 0 
