@@ -11,6 +11,7 @@
 
 use tracing::warn;
 
+use crate::engine::key_actor::key_set::ExitKeySets;
 use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
@@ -223,18 +224,12 @@ impl Engine<SoloSigner> {
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
         file.zeroize_transient_file_kek();
-        // §6 step 3(b): spawn the `KeyActor`, which takes the `AllKeysBlob` by
-        // value. After this point no `&AllKeysBlob` is reachable from the
-        // orchestrator — every public read resolves from the handle's
-        // construction-time projections, and every secret-touching op routes
-        // through the actor's message protocol (§4.1–4.2). The owner runs on a
-        // runtime of its own (`OWNERSHIP_ROUND.md` `OW-R3`). It is spawned
-        // before the refresh, whose scan of each block it serves (`OW-F7`).
-        //
-        // The exit keys of every slot the release watch covers go in with
-        // it. They are derived here, where the seed's borrow already is,
-        // and never sent in a message (`key_set`).
-        let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(
+        // The exit keys of every slot the release watch covers. Derived
+        // once, here, where the seed's borrow already is. The persona
+        // bundles below are built from this set, and only then does it
+        // move into the key actor. No message carries one (`key_set`).
+        // A refusal before that spawn drops the set and starts no actor.
+        let exit_keys = ExitKeySets::derive(
             master_seed,
             network,
             ledger.staking.persona_id_cache.keys().copied(),
@@ -244,38 +239,6 @@ impl Engine<SoloSigner> {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
-        // The wallet's one prover: the key owner's sends and the stake
-        // engine's proofs are made on it (`OWNERSHIP_ROUND.md` package 3).
-        let prover = crate::engine::prover_owner::ProverHandle::spawn();
-        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys, prover.clone());
-        let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
-            ledger.sync_state.restore_from_height,
-            file.effective_skip_to_height(),
-            file.effective_refresh_from_block_height(),
-        );
-        let refresh = std::sync::Arc::new(if bond_watch_enabled {
-            crate::engine::local_refresh::LocalRefresh::with_bond_watch(
-                key.clone(),
-                scan_start_floor,
-                // The watch map: the probe-id cache inverted, since-retired
-                // slots filtered (see `bond_watch::watch_map`).
-                crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
-            )
-            .with_release_watch(crate::engine::bond_watch::release_watch_map(
-                &ledger.staking,
-            ))
-        } else {
-            // Retirement evidence unreadable (see the reconcile above): the
-            // refusal set is unknown, so the watch runs EMPTY this session —
-            // no sightings are produced and nothing can be (re-)adopted.
-            // The probe-id cache above still extended (ids are pure,
-            // derive-once, and never wrong); only adoption is gated.
-            // The release watch adopts nothing, so it runs all the same.
-            crate::engine::local_refresh::LocalRefresh::new(key.clone(), scan_start_floor)
-                .with_release_watch(crate::engine::bond_watch::release_watch_map(
-                    &ledger.staking,
-                ))
-        });
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the
@@ -330,6 +293,7 @@ impl Engine<SoloSigner> {
             stake_intent,
             p_store_key,
             file.base_path(),
+            &exit_keys,
             #[cfg(feature = "conformance")]
             SessionRngCheck::for_open(),
         )?;
@@ -362,6 +326,49 @@ impl Engine<SoloSigner> {
 
         // Spawn only after the opens have succeeded: nothing after this
         // point fails, so no `?` drops a live actor.
+        //
+        // §6 step 3(b): the `KeyActor` takes the `AllKeysBlob` by value.
+        // After this point no `&AllKeysBlob` is reachable from the
+        // orchestrator — every public read resolves from the handle's
+        // construction-time projections, and every secret-touching op
+        // routes through the actor's message protocol (§4.1–4.2). The
+        // owner runs on a runtime of its own (`OWNERSHIP_ROUND.md`
+        // `OW-R3`). It is spawned before the refresh, whose scan of each
+        // block it serves (`OW-F7`). The exit-key set derived above moves
+        // in now; the bundles already borrowed it.
+        //
+        // The wallet's one prover: the key owner's sends and the stake
+        // engine's proofs are made on it (`OWNERSHIP_ROUND.md` package 3).
+        let prover = crate::engine::prover_owner::ProverHandle::spawn();
+        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys, prover.clone());
+        let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
+            ledger.sync_state.restore_from_height,
+            file.effective_skip_to_height(),
+            file.effective_refresh_from_block_height(),
+        );
+        let refresh = std::sync::Arc::new(if bond_watch_enabled {
+            crate::engine::local_refresh::LocalRefresh::with_bond_watch(
+                key.clone(),
+                scan_start_floor,
+                // The watch map: the probe-id cache inverted, since-retired
+                // slots filtered (see `bond_watch::watch_map`).
+                crate::engine::bond_watch::watch_map(&ledger.staking, &probe_retired),
+            )
+            .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                &ledger.staking,
+            ))
+        } else {
+            // Retirement evidence unreadable (see the reconcile above): the
+            // refusal set is unknown, so the watch runs EMPTY this session —
+            // no sightings are produced and nothing can be (re-)adopted.
+            // The probe-id cache above still extended (ids are pure,
+            // derive-once, and never wrong); only adoption is gated.
+            // The release watch adopts nothing, so it runs all the same.
+            crate::engine::local_refresh::LocalRefresh::new(key.clone(), scan_start_floor)
+                .with_release_watch(crate::engine::bond_watch::release_watch_map(
+                    &ledger.staking,
+                ))
+        });
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
         let operator_alarms = std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new());
         let stake = match stake_ready {
@@ -477,11 +484,15 @@ impl Engine<SoloSigner> {
     /// absent from the held set is unreachable for the wallet's life — and a
     /// retired-but-bonded persona's `bond_spend` key is needed to release it.
     ///
-    /// The bundles are derived here from the transiently-borrowed `master_seed`;
-    /// the seed is **not** moved in (it stays owned by the caller and drops at the
-    /// caller's function end), and it never reaches the spawned actor. Which
-    /// slot the actor starts active is not decided here: the open reads it
-    /// from the sealed record (`SINGLE_STAKE_ENTRY.md` SV-Q4) and hands it to
+    /// The bundles are derived here from the transiently-borrowed `master_seed`
+    /// and from `exit_keys`, the set the open already derived for the release
+    /// watch. A slot that set holds lends its keys to the bundle. A slot it
+    /// does not hold — a bonded slot outside the probe window (STS-F18) — is
+    /// derived for the bundle and dropped. The seed is **not** moved in (it
+    /// stays owned by the caller and drops at the caller's function end), and
+    /// it never reaches the spawned actor. Which slot the actor starts active
+    /// is not decided here: the open reads it from the sealed record
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4) and hands it to
     /// [`Self::spawn_prepared_stake_engine`].
     ///
     /// # Cost
@@ -501,6 +512,10 @@ impl Engine<SoloSigner> {
     ///
     /// [`OpenError::Key`] if any archival derivation fails (same closed-error
     /// contract as `rederive_account`).
+    // CLIPPY: each argument is a distinct input of this one open step. A
+    // struct would only rename them. The conformance build adds the
+    // random-source check, which is what crosses the count.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_stake_engine_if_staker(
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
@@ -508,6 +523,7 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
+        exit_keys: &ExitKeySets,
         #[cfg(feature = "conformance")] rng_check: SessionRngCheck,
     ) -> Result<Option<PreparedStakeEngine>, OpenError> {
         // SA-R1-a (ARCHIVAL_STAKE_ACTIVATION_PLAN.md §5.6/§5.7, RATIFIED):
@@ -597,14 +613,22 @@ impl Engine<SoloSigner> {
             })
         };
         for &slot in &slots {
-            // The custody half carries the slot's exit destination, so a
-            // bundle is built from the slot's exit keys. They are derived
-            // here and dropped with this scope, until the bundle takes them
-            // from the KeyActor's exit-key set (REO-D4).
-            let keys = {
-                let exit = derive_exit_keys(master_seed, network, slot).map_err(rederivation)?;
-                derive_archival_p_keys(master_seed, &exit).map_err(rederivation)?
+            // One derivation. The release watch's set already holds this
+            // slot when it sits in the probe window, and the bundle carries
+            // that value's destination. A bonded slot behind the window is
+            // not in the set (STS-F18): its exit keys are derived for this
+            // bundle and dropped with the binding. The key owner does not
+            // take them.
+            let derived_outside_window;
+            let exit = match exit_keys.held(slot) {
+                Some(held) => held,
+                None => {
+                    derived_outside_window =
+                        derive_exit_keys(master_seed, network, slot).map_err(rederivation)?;
+                    &derived_outside_window
+                }
             };
+            let keys = derive_archival_p_keys(master_seed, exit).map_err(rederivation)?;
             bundles.insert(PSlot::from_raw(slot), keys);
         }
 

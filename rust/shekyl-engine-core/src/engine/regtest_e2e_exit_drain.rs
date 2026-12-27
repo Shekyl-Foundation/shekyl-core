@@ -170,11 +170,8 @@ async fn release_paying_the_exit_keys(
 
     // The exit's own balance (`AssembleRelease`): the pair and the bond in,
     // the fee and two outputs out.
-    let keys = derive_archival_p_keys(
-        master_seed,
-        &derive_exit_keys(master_seed, NETWORK, SLOT).expect("exit keys derive"),
-    )
-    .expect("the persona's keys");
+    let exit_keys = derive_exit_keys(master_seed, NETWORK, SLOT).expect("the exit keys");
+    let keys = derive_archival_p_keys(master_seed, &exit_keys).expect("the persona's keys");
     let vin = build_release_vin(keys.bond_post_keys(), bonded).expect("the release input");
     assert_eq!(
         p_canonical_id_from_hybrid_pubkey(&vin.vin().hybrid_public_key),
@@ -188,7 +185,6 @@ async fn release_paying_the_exit_keys(
 
     // The two outputs pay the slot's exit keys under the slot's release
     // transaction key: the outputs a wallet can name before it bonds.
-    let exit_keys = derive_exit_keys(master_seed, NETWORK, SLOT).expect("the exit keys");
     let destination = exit_keys.destination();
     let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(master_seed, NETWORK, SLOT));
     let label = sentinel_plaintext();
