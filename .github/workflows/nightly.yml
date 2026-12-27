@@ -741,8 +741,11 @@ jobs:
     # the same branch, through compare.py's thresholds
     # (scripts/bench/nightly_drift.sh). A row past its fail threshold, or a
     # row gone, is a red night. The comparison is with the night before,
-    # whatever it concluded, so a count moved on purpose is red once and is
-    # then the figure the next night is held to.
+    # whatever it concluded. A move a commit between the two captures
+    # declared (Bench-Move, Bench-Retire) is judged against its
+    # declaration, as on a pull request and on the push to dev; an
+    # undeclared move is red once and is then the figure the next night is
+    # held to.
     #
     # Its own job: it holds `actions: read`, to list and fetch the earlier
     # artifact, and the capture job above holds no token at all.
@@ -756,10 +759,14 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs['bench-full'] || inputs.branch && format('{{"include":[{{"branch":"{0}"}}]}}', inputs.branch) || '{"include":[{"branch":"main"},{"branch":"dev"}]}') }}
     steps:
+      # Every commit, no trees or blobs past the checkout: the declared
+      # changes are read from the messages between the two captures.
       - uses: actions/checkout@v4
         with:
           ref: ${{ matrix.sha || matrix.branch }}
           persist-credentials: false
+          fetch-depth: 0
+          filter: tree:0
 
       - name: Artifact name for this branch
         id: artifact

@@ -464,6 +464,15 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/bench/test_compare.py
 
+      - name: Run declared-change tests
+        # `scripts/bench/test_declared_changes.py` is the declaration
+        # rules: the trailer grammar, the commit range, and the one
+        # outcome each move or retirement has against a capture. Same
+        # reason as the comparator suite: this job has no `paths:` filter,
+        # so a pull request that edits the gate cannot skip the tests.
+        if: '!cancelled()'
+        run: python3 scripts/bench/test_declared_changes.py
+
       - name: Run benchmark capture parse tests
         # `scripts/bench/iai_parse.py` reads gungraun's stdout for the
         # capture, and refuses a registered row it cannot read instead of

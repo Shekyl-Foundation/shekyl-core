@@ -53,6 +53,8 @@ def _fmt_verdict_badge(verdict: str) -> str:
         "ok": "ok",
         "warn": "WARN",
         "fail": "**FAIL**",
+        "declared": "declared",
+        "retired": "retired",
         "unrouted": "(unrouted)",
         "info": "info",
         "added": "added",
@@ -80,6 +82,79 @@ def _fmt_host_line(host: dict[str, Any]) -> str:
     if host.get("rustc_version"):
         parts.append(host["rustc_version"].split(" (")[0])
     return " / ".join(parts) if parts else "unknown host"
+
+
+def _commits(commits: list[str]) -> str:
+    return ", ".join(f"`{c[:10]}`" for c in commits)
+
+
+def _declared_sections(report: dict[str, Any]) -> list[str]:
+    """The declared moves, the retirements and the refused declarations.
+
+    The reasons come from commit trailers; `declared_changes.py` refused
+    any that could open a cell, a tag, a mention or a code span.
+    """
+    summary = report["summary"]
+    lines: list[str] = []
+    moves = [e for e in report["entries"] if "declared" in e]
+    if moves:
+        lines.append("### Declared moves (`Bench-Move`)")
+        lines.append("")
+        lines.append(
+            "| Verdict | Benchmark | From | To | Measured | Since frozen | Reason | Commits |"
+        )
+        lines.append("|---|---|---:|---:|---:|---:|---|---|")
+        for e in moves:
+            d = e["declared"]
+            reason = d["reason"]
+            if "refused" in e:
+                reason += f" — **refused:** {e['refused']}"
+            since = (
+                f"{format_delta_pct(d['since_frozen'])} (of {d['frozen']:,})"
+                if "since_frozen" in d
+                else "—"
+            )
+            lines.append(
+                f"| {_fmt_verdict_badge(e['verdict'])} | `{e['full_id']}` "
+                f"| {d['from']:,} | {d['to']:,} | {e['pr']:,} | {since} | {reason} "
+                f"| {_commits(d['commits'])} |"
+            )
+        lines.append("")
+        lines.append(
+            "_Since frozen: the row's change against its Stage 1 frozen baseline "
+            "in `docs/PERFORMANCE_BASELINE.md`, the cumulative figure reviewers "
+            "cite. Shown, not gated._"
+        )
+        lines.append("")
+    if summary.get("retired"):
+        lines.append("### Retired rows (`Bench-Retire`)")
+        lines.append("")
+        lines.append("| Benchmark | Reason (where its subject is gated now) | Commits |")
+        lines.append("|---|---|---|")
+        for r in summary["retired"]:
+            lines.append(f"| `{r['full_id']}` | {r['reason']} | {_commits(r['commits'])} |")
+        lines.append("")
+    if summary.get("declared_unmeasured"):
+        lines.append("### Declared, not run by this capture")
+        lines.append("")
+        lines.append("| Kind | Benchmark | From | To | Reason | Commits |")
+        lines.append("|---|---|---:|---:|---|---|")
+        for d in summary["declared_unmeasured"]:
+            declared_from = f"{d['from']:,}" if "from" in d else "—"
+            declared_to = f"{d['to']:,}" if "to" in d else "—"
+            lines.append(
+                f"| {d.get('kind', 'move')} | `{d['full_id']}` | {declared_from} "
+                f"| {declared_to} | {d['reason']} | {_commits(d['commits'])} |"
+            )
+        lines.append("")
+    if summary.get("declaration_errors"):
+        lines.append("### Declarations the gate refused")
+        lines.append("")
+        for e in summary["declaration_errors"]:
+            where = f"`{e['full_id']}`" if "full_id" in e else f"commit `{e['commit'][:10]}`"
+            lines.append(f"- {where}: {e['why']}")
+        lines.append("")
+    return lines
 
 
 def render(report: dict[str, Any], profile_artifact_url: str | None) -> str:
@@ -110,7 +185,22 @@ def render(report: dict[str, Any], profile_artifact_url: str | None) -> str:
         f"{gated_total} gated entries — "
         f"{summary['ok']} ok / {summary['warn']} warn / "
         f"{summary['fail']} fail"
+        + (f" / {summary['declared']} declared" if summary.get("declared") else "")
     )
+    if summary.get("declaration_errors"):
+        lines.append(
+            f"- **Declarations the gate refused (treated as `fail`):** "
+            f"{len(summary['declaration_errors'])} — see below."
+        )
+    if summary.get("retired"):
+        lines.append(
+            f"- **Retired (declared):** {len(summary['retired'])} entries — see below."
+        )
+    if summary.get("declared_unmeasured"):
+        lines.append(
+            f"- **Declared, not run by this capture (not judged here):** "
+            f"{len(summary['declared_unmeasured'])} entries — see below."
+        )
 
     if summary["missing_in_pr"]:
         lines.append(
@@ -214,6 +304,7 @@ def render(report: dict[str, Any], profile_artifact_url: str | None) -> str:
         )
 
     lines.append("")
+    lines.extend(_declared_sections(report))
 
     # Criterion informational section
     crit = report.get("criterion_entries", [])
