@@ -155,6 +155,8 @@ forge = [
     "dep:shekyl-genesis-tool",
     "dep:shekyl-processor-budget",
     "dep:tempfile",
+    # The round-trip drive's bundle-table keys (`chain_drive`).
+    "dep:redb",
 ]
 
 # A refused connector start is logged as the caller's fault, not as a
@@ -329,6 +331,10 @@ shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched", optiona
 
 # bench-internals: the bench store's own directory (`bench_support.rs`).
 tempfile = { workspace = true, optional = true }
+# The round-trip drive (`chain_drive`, under `forge`) reads a bundle table's
+# key through redb's own `u64` encoding, so the oracle writes no endianness
+# of its own. The store already depends on it.
+redb = { workspace = true, optional = true }
 # The snapshot cache's file digest (`snapshot.rs`, forged-snapshot and tests).
 sha2 = { workspace = true, optional = true }
 # The forged chains' pins and fetched files, for the TEST_ONLY

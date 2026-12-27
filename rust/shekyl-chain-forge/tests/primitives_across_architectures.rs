@@ -23,7 +23,7 @@
 use curve25519_dalek::Scalar;
 use rand_chacha::rand_core::SeedableRng;
 use shekyl_crypto_pq::account::Network;
-use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
 use shekyl_crypto_pq::fn_dsa_hybrid::HybridEd25519FnDsa;
 use shekyl_crypto_pq::signature::{
     HybridEd25519MlDsa, SCHEME_DOMAIN_RECEIPT, SCHEME_DOMAIN_WITNESS_BUNDLE,
@@ -37,7 +37,11 @@ fn sha256(bytes: &[u8]) -> String {
 /// ML-DSA identity and bond keys and the FN-DSA receipt key.
 #[test]
 fn a_personas_keys_are_the_same_on_every_architecture() {
-    let keys = derive_archival_p_keys(&[0x51; 64], Network::Regtest, 3).expect("derives");
+    let keys = derive_archival_p_keys(
+        &[0x51; 64],
+        &derive_exit_keys(&[0x51; 64], Network::Regtest, 3).expect("exit keys derive"),
+    )
+    .expect("derives");
     let mut public = Vec::new();
     public.extend_from_slice(
         &keys
@@ -83,7 +87,11 @@ fn a_seeded_fn_dsa_signature_is_the_same_on_every_architecture() {
 /// A seeded ML-DSA hybrid signature under a persona's identity key.
 #[test]
 fn a_seeded_ml_dsa_signature_is_the_same_on_every_architecture() {
-    let keys = derive_archival_p_keys(&[0x52; 64], Network::Regtest, 1).expect("derives");
+    let keys = derive_archival_p_keys(
+        &[0x52; 64],
+        &derive_exit_keys(&[0x52; 64], Network::Regtest, 1).expect("exit keys derive"),
+    )
+    .expect("derives");
     let signature = HybridEd25519MlDsa
         .sign_with_ml_dsa_seed(
             &keys.custody.hybrid_sign_sk,

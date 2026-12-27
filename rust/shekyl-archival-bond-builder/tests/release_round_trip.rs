@@ -45,7 +45,7 @@ use shekyl_archival_retention::{
     BondPostError, BondTerm, HoldingsDescriptor, HoldingsKind, ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
 use shekyl_ct_balance::amount_commitment;
 use shekyl_units::{AtomicUnits, NonZeroAtomicUnits};
 
@@ -54,8 +54,12 @@ const BONDED: u64 = 3 * 750_000_000;
 
 /// The witness, as `build_release_vin` returns it.
 fn built() -> ReleaseVin {
-    let keys = derive_archival_p_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
-        .expect("derive archival P keys");
+    let keys = derive_archival_p_keys(
+        &[0x5B; MASTER_SEED_BYTES],
+        &derive_exit_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
+            .expect("exit keys derive"),
+    )
+    .expect("derive archival P keys");
     build_release_vin(keys.bond_post_keys(), BONDED).expect("build Release vin")
 }
 
@@ -196,8 +200,12 @@ fn the_debit_must_be_the_whole_balance() {
 /// loudly to the person who asked for it.
 #[test]
 fn nothing_to_release_is_refused_at_assembly_not_at_the_chain() {
-    let keys = derive_archival_p_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
-        .expect("derive archival P keys");
+    let keys = derive_archival_p_keys(
+        &[0x5B; MASTER_SEED_BYTES],
+        &derive_exit_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
+            .expect("exit keys derive"),
+    )
+    .expect("derive archival P keys");
     assert!(matches!(
         build_release_vin(keys.bond_post_keys(), 0),
         Err(BondBuildError::NothingToRelease)
