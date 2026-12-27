@@ -6,57 +6,27 @@
 //! The pool refill, as the relay task runs it.
 //!
 //! The round's state is [`super::refill::Refill`]. This is the half that
-//! sends, offers and closes: one session drawn, one answer accepted, the
-//! batch offered through that session's door, and the next request only
-//! once the pool has answered every transaction.
+//! reads, sends, offers and closes: one session drawn, the pool's read of
+//! what it shows asked, the request sent when the read comes back, one
+//! answer accepted, the batch offered through that session's door, and the
+//! next request only once the pool has answered every transaction.
+//!
+//! **The task waits on the pool for nothing** (`OW-R4`). The pool hands its
+//! read over on its own thread and returns, the ids are read out and the
+//! 2010 (up to 969,846 bytes, `CAP_GET_TXPOOL_COMPLEMENT`) is built on the
+//! runtime, and the request comes back to the task as a
+//! [`Cmd::RefillRead`]. The 2018's transactions reach the task charged and
+//! parsed by the session's own task.
 
-use std::sync::{Arc, Mutex};
-
-use shekyl_levin::{GetTxpoolComplement, ResponseTxpoolComplement};
+use shekyl_levin::{GetTxpoolComplement, PayloadError};
 use shekyl_p2p_session::{Asking, CloseCause, CloseKind, Complement, Established};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
-use tokio::sync::mpsc;
 
-use super::super::pool::{Admit, Arrival};
-use super::super::port::lock;
+use super::super::pool::{Admit, Charged, MakeShown};
 use super::refill::Next;
 use super::{connection_id, Actor, Cmd, RefillKey};
 use crate::stem_watch::TxId;
-
-/// One refill batch with the pool: what its answers have said so far.
-struct RefillBatch {
-    session: Established,
-    remaining: usize,
-    parsed: Vec<TxId>,
-    severed: bool,
-    more: bool,
-    inbox: mpsc::UnboundedSender<Cmd>,
-}
-
-impl RefillBatch {
-    /// One answer in, on the pool's thread. The last one goes to the task.
-    fn answered(&mut self, admit: Admit) {
-        match admit {
-            Admit::Admitted(tx) | Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
-            Admit::RefusedForm => self.severed = true,
-            // Not taken: the next request names what the pool shows, so the
-            // session answers it again. A dropped offer's session is closed
-            // or closing: the round draws another for what is still owed.
-            Admit::Ignored | Admit::Dropped | Admit::Fault => self.more = true,
-        }
-        self.remaining = self.remaining.saturating_sub(1);
-        if self.remaining > 0 {
-            return;
-        }
-        let _gone = self.inbox.send(Cmd::RefillTaken {
-            session: self.session.clone(),
-            parsed: std::mem::take(&mut self.parsed),
-            more: self.more,
-            severed: self.severed,
-        });
-    }
-}
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// Draw one session this round has not given up on and ask it for a
@@ -74,19 +44,53 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
     }
 
-    /// Ask `id` for the transactions it shows that this node lacks. `false`
-    /// when the request could not be sent, and `id` is out of the round.
+    /// Ask the pool what it shows, for a request to `id`: the request
+    /// goes when the read comes back ([`Self::on_refill_read`]). `false`
+    /// when `id` has no 2010 place home, and is out of the round.
     fn ask_refill(&mut self, id: ConnectionId) -> bool {
-        let hashes = self
-            .pool
-            .shown_ids()
-            .iter()
-            .map(|tx| *tx.as_bytes())
-            .collect();
-        let request = Asking::<Complement>::encode(&GetTxpoolComplement { hashes });
-        // The session has one 2010 place. A session whose place is out, or
-        // a request that does not encode, puts the session out of the
-        // round.
+        // The session has one 2010 place. A session whose place is out is
+        // out of the round.
+        if self
+            .sessions
+            .get(&id)
+            .is_none_or(|seat| seat.complement.is_empty())
+        {
+            tracing::debug!("a pool refill request was not sent");
+            self.refill.unsendable(id);
+            return false;
+        }
+        self.refill.reading(id);
+        let inbox = self.inbox_tx.clone();
+        let runtime = self.runtime.clone();
+        self.pool.shown_then(Box::new(move |shown: MakeShown| {
+            // On the pool's thread: hand the read on and return.
+            drop(runtime.spawn(async move {
+                let hashes = shown().iter().map(|tx| *tx.as_bytes()).collect();
+                let request = Asking::<Complement>::encode(&GetTxpoolComplement { hashes });
+                // The task has ended: nothing waits for the request.
+                let _gone = inbox.send(Cmd::RefillRead {
+                    session: id,
+                    request,
+                });
+            }));
+        }));
+        true
+    }
+
+    /// The pool's read came back as `request`, for a request to `id`. One
+    /// for a session the round no longer reads for is dropped: it closed,
+    /// or the round ended, in a step before this one. A request that did
+    /// not encode, or a session whose place is out, puts the session out of
+    /// the round.
+    pub(super) fn on_refill_read(
+        &mut self,
+        id: ConnectionId,
+        request: Result<Asking<Complement>, PayloadError>,
+    ) {
+        if !self.refill.reads_for(id) {
+            tracing::debug!("a pool read for a refill this node gave up; dropped");
+            return;
+        }
         let place = self
             .sessions
             .get_mut(&id)
@@ -94,25 +98,28 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let (Some(place), Ok(request)) = (place, request) else {
             tracing::debug!("a pool refill request was not sent");
             self.refill.unsendable(id);
-            return false;
+            self.start_refill();
+            return;
         };
         self.refill_keys = self.refill_keys.wrapping_add(1);
         let key = RefillKey(self.refill_keys);
         tracing::debug!(id = ?place.session(), "asked a session for a pool refill");
         place.ask(&request, key);
         self.refill.asked(id, key);
-        true
     }
 
-    /// A 2018, the reply to the 2010 this node sent under `key`. One
-    /// whose request this round gave up is dropped, with no fault to the
-    /// peer. An accepted answer's transactions are offered through that
-    /// session's door as a refill: admitted shown, and never relayed again.
+    /// A 2018, the reply to the 2010 this node sent under `key`: its
+    /// transactions as the session's task charged and parsed them, and
+    /// whether more remain. One whose request this round gave up is
+    /// dropped, with no fault to the peer, and its charges go back. An
+    /// accepted answer's transactions are offered through that session's
+    /// door as a refill: admitted shown, and never relayed again.
     pub(super) fn on_refill(
         &mut self,
         session: &Established,
         key: RefillKey,
-        reply: ResponseTxpoolComplement,
+        received: Vec<Result<Box<dyn Charged>, Admit>>,
+        more: bool,
     ) {
         let id = connection_id(session.id());
         if !self.refill.answer(id, key) {
@@ -122,27 +129,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             );
             return;
         }
-        let door = lock(&self.doors).get(&session.id().get()).cloned();
-        let (Some(door), false) = (door, reply.txs.is_empty()) else {
+        if received.is_empty() || !self.offer_refill(session, received, more) {
             let next = self.refill.taken(id, false, false);
             self.after_refill(next);
-            return;
-        };
-        let state = Arc::new(Mutex::new(RefillBatch {
-            session: session.clone(),
-            remaining: reply.txs.len(),
-            parsed: Vec::new(),
-            severed: false,
-            more: reply.more,
-            inbox: self.inbox_tx.clone(),
-        }));
-        for blob in reply.txs {
-            let state = Arc::clone(&state);
-            door.offer(
-                &blob,
-                Arrival::Refill,
-                Box::new(move |admit| lock(&state).answered(admit)),
-            );
         }
     }
 

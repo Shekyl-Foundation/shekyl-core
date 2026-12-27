@@ -270,14 +270,12 @@ fn every_refusal_has_its_own_reason() {
             GroupRefusalKind::LostToThisMember,
         ),
     ];
-    let mut reasons = std::collections::BTreeSet::new();
+    let mut reasons = Vec::new();
     for (refusal, reason, kind) in table {
         assert_eq!(unspendable_reason(refusal), reason, "{refusal:?}");
         assert_eq!(GroupRefusalKind::from(refusal.reach()), kind, "{refusal:?}");
-        assert!(
-            reasons.insert(reason.rpc_name()),
-            "{refusal:?} shares a reason"
-        );
+        assert!(!reasons.contains(&reason), "{refusal:?} shares a reason");
+        reasons.push(reason);
     }
 }
 

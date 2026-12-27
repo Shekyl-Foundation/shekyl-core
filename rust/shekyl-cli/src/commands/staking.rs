@@ -127,7 +127,7 @@ fn note_shown_endings(rpc: &RpcSession, val: &Value) {
         .unwrap_or_default();
     for entry in &outcomes {
         if let Ok(height) = u64::try_from(entry.at_height) {
-            rpc.note_shown_ending(&entry.kind, height);
+            rpc.note_shown_ending(entry.kind.as_str(), height);
         }
     }
 }
@@ -204,7 +204,7 @@ pub(crate) fn show_acknowledged(val: &Value) {
 /// rather than downgraded to "not serving".
 fn serving_posture_display(posture: Option<&str>) -> String {
     match posture {
-        Some("support_complete_tree") => "support complete tree (non-earning)".to_owned(),
+        Some("support-complete-tree") => "support complete tree (non-earning)".to_owned(),
         Some("market") => "market".to_owned(),
         // An unknown spelling is a newer server talking to an older
         // CLI. Echo it rather than claiming "not serving", which
@@ -398,10 +398,15 @@ mod tests {
     use super::{kind_word, serving_posture_display, serving_priority_line};
     use shekyl_wallet_rpc::types::InFlightEntry;
 
+    /// A word as the console reads it off the wire.
+    fn read<T: serde::de::DeserializeOwned>(word: &str) -> T {
+        serde_json::from_value(word.into()).expect(word)
+    }
+
     fn entry(state: &str, sent: Option<i64>, returns: Option<i64>) -> InFlightEntry {
         InFlightEntry {
-            kind: "drain".into(),
-            state: state.into(),
+            kind: read("drain"),
+            state: read(state),
             dispatched_at_height: sent.into(),
             attempts: u32::from(sent.is_some()),
             funds_return_at: returns.into(),
@@ -479,7 +484,7 @@ mod tests {
             "a due stake's reason is shown: {waiting}"
         );
         let mut fetching = entry("gathering", None, None);
-        fetching.kind = "stake".to_owned();
+        fetching.kind = read("stake");
         fetching.reason = None.into();
         assert_eq!(
             in_flight_line(&fetching),
@@ -487,7 +492,7 @@ mod tests {
         );
         fetching.reason = Some("3 of 7 are here.".to_owned()).into();
         assert!(in_flight_line(&fetching).contains("3 of 7"));
-        fetching.state = "ready".to_owned();
+        fetching.state = read("ready");
         let ready = in_flight_line(&fetching);
         assert!(
             ready.contains("stake confirm") && ready.contains("stake cancel"),
@@ -575,7 +580,7 @@ mod tests {
         assert_eq!(serving_posture_display(None), "not serving");
         assert_eq!(serving_posture_display(Some("market")), "market");
         assert_eq!(
-            serving_posture_display(Some("support_complete_tree")),
+            serving_posture_display(Some("support-complete-tree")),
             "support complete tree (non-earning)"
         );
         assert_eq!(

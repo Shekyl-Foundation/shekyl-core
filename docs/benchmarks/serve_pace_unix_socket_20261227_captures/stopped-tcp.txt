@@ -1,0 +1,12 @@
+label final
+utc_ms 1798391076929
+conns 36
+served 19
+stall_cuts 17
+whole_response_cuts 0
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 30002
+tor_exit signal: 9 (SIGKILL)
+end

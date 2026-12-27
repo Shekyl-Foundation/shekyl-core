@@ -78,6 +78,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "design", "INPUT_GRAMMAR.md")
 SCHEMA = os.path.join(ROOT, "docs", "generated", "rpc_wire_schema.tsv")
+# The rules IG-1…IG-15 are rule 83's alone (§2); IG-4's terms are read there.
+RULE_83 = os.path.join(ROOT, ".cursor", "rules", "83-input-grammar.mdc")
 
 # The wallet's two surfaces (§16.11), each rendered from its own types.
 SURFACES = {
@@ -85,10 +87,23 @@ SURFACES = {
     "shekyl-cli": "docs/generated/shekyl-cli_commands.tsv",
 }
 COMMAND_KINDS = {"method", "command"}
-SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag"}
+# A keyword row is a value on the wire, not a name: it is not walked, and
+# its spelling is held to KEYWORD (§16.14).
+KEYWORD_KIND = "keyword"
+# A code row is an error code's name, read beside its number: not walked, and
+# no segment is an IG-4 term (§16.14, IG-Q86).
+CODE_KIND = "code"
+SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag", KEYWORD_KIND, CODE_KIND}
+KEYWORD = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+# The surfaces whose tables carry keyword rows (§16.14).
+KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
 OLD_NAMES_COUNT = 214
+# The error codes whose names hold an IG-4 term until their rename, and how
+# many are left.
+OLD_CODES_REL = "scripts/ci/wallet_codes_before_rename.tsv"
+OLD_CODES_COUNT = 21
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
@@ -375,26 +390,79 @@ def old_names(text: str, errors: list[str]) -> set[tuple[str, str, str]]:
     return old
 
 
-def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: int = OLD_NAMES_COUNT) -> list[str]:
+def old_codes(text: str, errors: list[str]) -> set[str]:
+    """The error codes whose names keep an IG-4 term until their rename."""
+    old = set()
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        if "\t" in line or not line.strip():
+            errors.append(f"{OLD_CODES_REL} line {n} is not one code's name: {line!r}")
+        elif line in old:
+            errors.append(f"{OLD_CODES_REL} line {n} repeats {line!r}")
+        else:
+            old.add(line)
+    return old
+
+
+def negations(rule: str, errors: list[str]) -> set[str]:
+    """IG-4's refused terms, read from its own sentence in rule 83, never a copy."""
+    m = re.search(r"\*\*IG-4 No negation\.\*\*\s+No term is (.+?)\.\s", rule, re.S)
+    terms = set(re.findall(r"`([a-z]+)`", m.group(1))) if m else set()
+    if not terms:
+        errors.append("IG-4's sentence lists no term: no negation to refuse (rule 47)")
+    return terms
+
+
+def check_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str, codes_text: str,
+                 old_count: int = OLD_NAMES_COUNT, codes_count: int = OLD_CODES_COUNT) -> list[str]:
     """The wallet RPC's and the console's names (§16.11).
 
     A name is a glossary path, or it is on the list of names that predate the
     wallet's own rename (§16.1). The list only shrinks: a row whose name is
     gone, or now walks, is refused, and so is a list longer than its count.
+    An error code's name has no IG-4 term as a segment, or it is on the
+    second list, which shrinks the same way (§16.14).
     """
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, [])  # its own faults are check()'s
     old = old_names(old_text, errors)
+    held_codes = old_codes(codes_text, errors)
+    negated = negations(rule, errors)
     if len(old) != old_count:
         errors.append(f"{OLD_NAMES_REL} holds {len(old)} names and OLD_NAMES_COUNT is {old_count}: "
                       "the list only shrinks, and the count goes down with it")
+    if len(held_codes) != codes_count:
+        errors.append(f"{OLD_CODES_REL} holds {len(held_codes)} codes and OLD_CODES_COUNT is {codes_count}: "
+                      "the list only shrinks, and the count goes down with it")
     unwalked = set()
+    negated_codes = set()
     for surface, text in surfaces.items():
         rows = surface_rows(text, SURFACES[surface], errors)
         if not any(kind in COMMAND_KINDS for _, kind, _, _ in rows):
             errors.append(f"{SURFACES[surface]} names no method: no subject to check (rule 47)")
+        if surface in KEYWORD_SURFACES and not any(kind == KEYWORD_KIND for _, kind, _, _ in rows):
+            errors.append(f"{SURFACES[surface]} names no keyword: no subject to check (rule 47)")
+        if surface in KEYWORD_SURFACES and not any(kind == CODE_KIND for _, kind, _, _ in rows):
+            errors.append(f"{SURFACES[surface]} names no error code: no subject to check (rule 47)")
         seen = set()
         for method, kind, holder, name in rows:
+            if kind == KEYWORD_KIND:
+                if not KEYWORD.fullmatch(name):
+                    errors.append(f"keyword: {surface}: {method}: `{name}` is not lower-case and "
+                                  "hyphenated (§16.14)")
+                for word in sorted(set(name.split("-")) & negated):
+                    errors.append(f"keyword: {surface}: {method}: `{name}` has IG-4's term `{word}` "
+                                  "as a word (§16.14)")
+                continue
+            if kind == CODE_KIND:
+                terms = sorted(set(name.lower().split("_")) & negated)
+                if terms:
+                    negated_codes.add(name)
+                    if name not in held_codes:
+                        errors.append(f"code: {surface}: `{name}` has IG-4's term `{terms[0]}` as a segment "
+                                      "(§16.14, IG-Q86)")
+                continue
             key = (surface, holder, name)
             if key in seen:
                 continue
@@ -410,6 +478,9 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
     for surface, holder, name in sorted(old - unwalked):
         errors.append(f"stale: {OLD_NAMES_REL} lists `{name}` ({surface}, under `{holder or '—'}`), which is gone "
                       "or is now a glossary path: delete the row")
+    for name in sorted(held_codes - negated_codes):
+        errors.append(f"stale: {OLD_CODES_REL} lists `{name}`, which is gone or holds no IG-4 term: "
+                      "delete the row")
     return errors
 
 
@@ -570,7 +641,7 @@ def check(doc: str, schema: str) -> list[str]:
     return errors
 
 
-def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
+def selftest_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str, codes_text: str) -> int:
     """Red edits of the wallet's tables; returns the failing cases."""
     def field(name: str, holder: str = "stake") -> dict[str, str]:
         return {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + f"stake\tfield\t{holder}\t{name}\n"}
@@ -595,9 +666,50 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
         ("a listed name deleted from the list while the wire carries it",
          surfaces, old_text.replace(old_rows[0] + "\n", "", 1), OLD_NAMES_COUNT - 1, "shekyl"),
         ("rule 47: an empty wallet table", {**surfaces, "wallet-rpc": ""}, old_text, OLD_NAMES_COUNT, "no subject"),
+        ("a keyword with an underscore",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tended_unconfirmed\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("an upper-case keyword",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tWrongAmount\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("a keyword with a doubled hyphen",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tnone--held\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("a keyword with an IG-4 term",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "error\tkeyword\t\tnot-a-store\n"},
+         old_text, OLD_NAMES_COUNT, "IG-4's term `not`"),
+        ("rule 47: a wallet table with no keyword",
+         {**surfaces, "wallet-rpc": "\n".join(line for line in surfaces["wallet-rpc"].splitlines()
+                                              if "\tkeyword\t" not in line) + "\n"},
+         old_text, OLD_NAMES_COUNT, "names no keyword"),
+        ("rule 47: a wallet table with no error code",
+         {**surfaces, "wallet-rpc": "\n".join(line for line in surfaces["wallet-rpc"].splitlines()
+                                              if "\tcode\t" not in line) + "\n"},
+         old_text, OLD_NAMES_COUNT, "names no error code"),
+    ]
+    held_rows = [line for line in codes_text.splitlines() if line and not line.startswith("#")]
+    planted = {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "error\tcode\t\tSTAKE_NOT_SELFTEST\n"}
+    code_cases = [
+        ("a new error code `STAKE_NOT_SELFTEST`", planted, codes_text, OLD_CODES_COUNT,
+         "IG-4's term `not` as a segment"),
+        ("`STAKE_NOT_SELFTEST` put on the list of codes", planted, codes_text + "STAKE_NOT_SELFTEST\n",
+         OLD_CODES_COUNT, "the list only shrinks"),
+        ("a listed code no table carries", surfaces, codes_text + "WALLET_NOT_SELFTEST\n",
+         OLD_CODES_COUNT + 1, "stale"),
+        ("a listed code that holds no IG-4 term", surfaces, codes_text + "WALLET_ALREADY_OPEN\n",
+         OLD_CODES_COUNT + 1, "stale"),
+        ("a listed code deleted from the list while the wire carries it",
+         surfaces, codes_text.replace(held_rows[0] + "\n", "", 1), OLD_CODES_COUNT - 1, "IG-4's term"),
     ]
     failed = 0
-    base = check_wallet(doc, surfaces, old_text)
+    unlisted = rule.replace("**IG-4 No negation.**", "**IG-4 Negation.**", 1)
+    errs = check_wallet(doc, unlisted, surfaces, old_text, codes_text) if unlisted != rule else []
+    if any("IG-4's sentence lists no term" in e for e in errs):
+        print("ok    rule 47: IG-4's sentence not found: refused")
+    else:
+        print(f"FAIL  rule 47: IG-4's sentence not found: expected a refusal, got {errs or 'none'}")
+        failed += 1
+    base = check_wallet(doc, rule, surfaces, old_text, codes_text)
     if base:
         print("FAIL  the wallet's tables as they stand must pass:\n  " + "\n  ".join(base))
         failed += 1
@@ -608,7 +720,18 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
             print(f"FAIL  {title}: the edit did not apply")
             failed += 1
             continue
-        errs = check_wallet(doc, edited, old, count)
+        errs = check_wallet(doc, rule, edited, old, codes_text, count)
+        if any(expect in e for e in errs):
+            print(f"ok    {title}: refused ({next(e for e in errs if expect in e)})")
+        else:
+            print(f"FAIL  {title}: expected a `{expect}` refusal, got {errs or 'none'}")
+            failed += 1
+    for title, edited, codes, count, expect in code_cases:
+        if edited == surfaces and codes == codes_text:
+            print(f"FAIL  {title}: the edit did not apply")
+            failed += 1
+            continue
+        errs = check_wallet(doc, rule, edited, old_text, codes, codes_count=count)
         if any(expect in e for e in errs):
             print(f"ok    {title}: refused ({next(e for e in errs if expect in e)})")
         else:
@@ -617,7 +740,7 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
     return failed
 
 
-def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> int:
+def selftest(doc: str, rule: str, schema: str, surfaces: dict[str, str], old_text: str, codes_text: str) -> int:
     def add_name(holder: str, name: str, kind: str = "field") -> str:
         return schema + f"selftest\t{kind}\t{holder}\t{name}\tstatus\ttext\n"
 
@@ -710,7 +833,7 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         else:
             print(f"FAIL  {title}: expected a `{expect}` refusal, got {errs or 'none'}")
             failed += 1
-    failed += selftest_wallet(doc, surfaces, old_text)
+    failed += selftest_wallet(doc, rule, surfaces, old_text, codes_text)
     print(f"{failed} failing case(s)")
     return 1 if failed else 0
 
@@ -719,8 +842,8 @@ def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
     path = args[0] if args else DOC
     schema_path = args[1] if len(args) > 1 else SCHEMA
-    wallet_files = [os.path.join(ROOT, rel) for rel in (*SURFACES.values(), OLD_NAMES_REL)]
-    for p in (path, schema_path, *wallet_files):
+    wallet_files = [os.path.join(ROOT, rel) for rel in (*SURFACES.values(), OLD_NAMES_REL, OLD_CODES_REL)]
+    for p in (path, schema_path, RULE_83, *wallet_files):
         if not os.path.exists(p):
             print(f"input grammar walk: {p} is missing: no subject to check (rule 47)")
             return 1
@@ -728,13 +851,14 @@ def main(argv: list[str]) -> int:
         doc = source.read()
     with open(schema_path, encoding="utf-8") as source:
         schema = source.read()
-    *tables, old_text = (pathlib.Path(p).read_text(encoding="utf-8") for p in wallet_files)
+    rule = pathlib.Path(RULE_83).read_text(encoding="utf-8")
+    *tables, old_text, codes_text = (pathlib.Path(p).read_text(encoding="utf-8") for p in wallet_files)
     surfaces = dict(zip(SURFACES, tables))
     if "--selftest" in argv:
-        return selftest(doc, schema, surfaces, old_text)
+        return selftest(doc, rule, schema, surfaces, old_text, codes_text)
     errors = check(doc, schema)
     errors.extend(python_client(schema))
-    errors.extend(check_wallet(doc, surfaces, old_text))
+    errors.extend(check_wallet(doc, rule, surfaces, old_text, codes_text))
     for e in errors:
         print(e)
     if errors:
@@ -750,6 +874,9 @@ def main(argv: list[str]) -> int:
         f"input grammar walk: {len(carried)} names on the wallet's surfaces, "
         f"{OLD_NAMES_COUNT} of them from before its rename"
     )
+    codes = {r[3] for r in surface_rows(surfaces["wallet-rpc"], "wallet-rpc", []) if r[1] == CODE_KIND}
+    print(f"input grammar walk: {len(codes)} wallet error codes, {OLD_CODES_COUNT} of them holding an IG-4 term "
+          "until their rename")
     return 0
 
 

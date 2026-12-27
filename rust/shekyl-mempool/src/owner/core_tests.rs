@@ -284,13 +284,13 @@ fn an_outside_door_charges_its_source_before_anything_reaches_the_owner() {
     );
 }
 
-/// F-A: a reservation's charge carries the offered transaction only when it
-/// is the blob's length. A transaction offered under a reservation of a few
-/// bytes is charged by its own length: once it is sent, the source holds
-/// its bytes, and another transaction's worth no longer fits.
-/// Red edit: send every offer under its reservation's charge.
+/// F-A: a charge carries the offered transaction only when it is the
+/// blob's length. A transaction offered under a charge of a few bytes is
+/// charged by its own length: once it is sent, the source holds its bytes,
+/// and another transaction's worth no longer fits.
+/// Red edit: in `offer_charged`, send every offer under its charge.
 #[test]
-fn a_reservation_carries_only_a_transaction_of_its_blobs_length() {
+fn a_charge_carries_only_a_transaction_of_its_blobs_length() {
     const RESERVED: usize = 16;
     let chain = spendable_chain();
     let tx = listed_on(&chain, [0x79; 32]);
@@ -300,9 +300,13 @@ fn a_reservation_carries_only_a_transaction_of_its_blobs_length() {
         "the transaction is longer than the reservation"
     );
     let (outside, _received) = door(Source::Peer(6), len + RESERVED);
+    let intake = outside.intake();
     let (told, answers) = mpsc::channel();
-    outside.reserve(RESERVED).expect("within the bound").offer(
-        tx,
+    outside.offer_charged(
+        intake
+            .reserve(RESERVED)
+            .expect("within the bound")
+            .parsed(tx),
         Carriage::Broadcast,
         Box::new(Told(told)),
     );
@@ -312,8 +316,45 @@ fn a_reservation_carries_only_a_transaction_of_its_blobs_length() {
         "sent, charged by its own length"
     );
     assert!(
-        outside.reserve(len).is_none(),
+        intake.reserve(len).is_none(),
         "the source holds the transaction's bytes, not the reservation's"
+    );
+}
+
+/// F-A: a charge carries its transaction only through its own source's
+/// door. One taken on another source's bound is charged to the door's own
+/// source, by its own length, and its first charge goes back: the bound a
+/// door's offers hold is its own source's, whichever intake charged them.
+/// Red edit: in `offer_charged`, drop the `is_of` check.
+#[test]
+fn a_charge_from_another_source_is_charged_to_the_doors_own() {
+    let chain = spendable_chain();
+    let tx = listed_on(&chain, [0x7a; 32]);
+    let len = tx.serialized_len();
+    let (own, _received) = door(Source::Peer(7), len);
+    let (other, _other_received) = door(Source::Peer(8), len);
+    let (told, answers) = mpsc::channel();
+    own.offer_charged(
+        other
+            .intake()
+            .reserve(len)
+            .expect("within the bound")
+            .parsed(tx),
+        Carriage::Broadcast,
+        Box::new(Told(told)),
+    );
+    assert_eq!(
+        answers.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "sent, charged to the door's own source"
+    );
+    assert!(
+        own.intake().reserve(1).is_none(),
+        "the door's own source holds the transaction's bytes"
+    );
+    assert!(
+        other.intake().reserve(len).is_some(),
+        "the other source's charge went back"
     );
 }
 

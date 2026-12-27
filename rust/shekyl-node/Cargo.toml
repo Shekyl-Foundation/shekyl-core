@@ -122,6 +122,13 @@ shekyl-store-codec = { path = "../shekyl-store-codec" }
 serde_json = { workspace = true }
 tempfile = "3"
 redb = { workspace = true }
+# The relay's sessions over the in-memory peer, for the test of a submit
+# during a refill with each owner held (`pool_door_owners_tests.rs`).
+# `harness` is TEST_ONLY: dev edge only, and check_test_only_features.py
+# holds that no normal edge turns it on. `shekyl-draw-rng` for the
+# `RelayRng` trait the test's fixed draw implements; no feature.
+shekyl-p2p-session = { path = "../shekyl-p2p-session", features = ["harness"] }
+shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 
 # The suite's nodes share this test process's descriptor table, so the
 # tests raise its soft limit once (`tests::in_process_nodes_share_one_descriptor_table`).

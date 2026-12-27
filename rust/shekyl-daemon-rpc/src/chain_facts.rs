@@ -374,13 +374,24 @@ pub trait P2pFacts: Send + Sync {
     /// §55). The handler serializes the value. The body is that object, not
     /// a status envelope.
     ///
-    /// # Errors
-    ///
-    /// [`FactsFault::NotReady`] before the node is up. A node owns its
-    /// network for its whole life, so once up the tallies are always there
-    /// to read; an offline node's are empty.
-    fn stem_tallies(&self) -> Result<shekyl_rpc_types::wire::p2p::RelayStats, FactsFault>;
+    /// The read answers [`FactsFault::NotReady`] before the node is up, and
+    /// once the relay's task has stopped, which is the node stopping: the
+    /// handle behind the read has been taken down, and the tallies are not
+    /// read as empty. A node owns its network for its whole life, so in
+    /// between the tallies are always there to read; an offline node's are
+    /// empty.
+    fn stem_tallies(&self) -> StemTalliesRead;
 }
+
+/// The relay's floor and stem tallies, asked of its task and awaited on the
+/// caller's own task: no thread waits for the answer.
+pub type StemTalliesRead = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<shekyl_rpc_types::wire::p2p::RelayStats, FactsFault>,
+            > + Send,
+    >,
+>;
 
 /// The dynamic base-fee estimate: three priced tiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

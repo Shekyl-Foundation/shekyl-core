@@ -136,8 +136,8 @@ pub fn record_forfeit(alarms: &OperatorAlarms, epoch: u64, forfeited_atomic_tota
 }
 
 /// Map one reading of the durable staking state onto the board
-/// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3): `spent_elsewhere` is how many
-/// records currently carry a `spent_elsewhere` outcome, and `held_stakes` how
+/// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3): `spent-elsewhere` is how many
+/// records currently carry a `spent-elsewhere` outcome, and `held_stakes` how
 /// many stakes the end-date release holds because every reserved input is
 /// spent with no confirmation seen. The cadence driver reads both from the
 /// sealed files on every fire, so the condition is re-derived after a
@@ -348,7 +348,7 @@ mod tests {
         );
     }
 
-    /// A `spent_elsewhere` outcome or a held stake raises the integrity
+    /// A `spent-elsewhere` outcome or a held stake raises the integrity
     /// alarm, re-raising updates the counts in place, and a reading of zero
     /// for both arms the row without leaving a live alarm.
     #[test]

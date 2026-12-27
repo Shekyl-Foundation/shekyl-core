@@ -125,7 +125,7 @@ pub(crate) async fn get_tx_proof(
 
     let result = GetTxProofResult {
         proof: generated.proof,
-        direction: generated.direction.as_contract_str().to_owned(),
+        direction: generated.direction.into(),
     };
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_tx_proof: {e}")))
@@ -199,7 +199,7 @@ pub(crate) async fn check_tx_proof(
             confirmations,
         } => CheckTxProofResult {
             valid: true,
-            direction: Some(direction.as_contract_str().to_owned()),
+            direction: Some(direction.into()),
             received: Some(received.into()),
             outputs: Some(
                 outputs

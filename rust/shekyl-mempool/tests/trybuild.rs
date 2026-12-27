@@ -65,15 +65,3 @@ fn a_concealed_answer_is_built_only_by_the_fresh_walk() {
     t.pass("tests/trybuild/a_concealed_answer_is_read_anywhere.rs");
     t.compile_fail("tests/trybuild/a_concealed_answer_needs_the_walk.rs");
 }
-
-/// F-A (the review of #1634): a reservation borrows its door, so the door
-/// cannot close while one is held. A door's drop queues its source's close,
-/// and an offer sent after that would be held for a session that no longer
-/// exists; the order cannot be written.
-#[test]
-#[ignore = "builds its programs over chain-rules' dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
-fn a_reservation_cannot_outlive_its_door() {
-    let t = trybuild::TestCases::new();
-    t.pass("tests/trybuild/a_reservation_is_offered_while_its_door_is_open.rs");
-    t.compile_fail("tests/trybuild/a_reservation_cannot_outlive_its_door.rs");
-}

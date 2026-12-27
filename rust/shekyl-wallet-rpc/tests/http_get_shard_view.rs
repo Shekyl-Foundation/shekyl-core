@@ -260,7 +260,7 @@ async fn a_call_outside_the_grant_and_a_skeletonless_store_are_each_not_offered(
 
     let tor_off = shard_view(&fake_daemon(by_method(&ShardRefusal::TorOff))).await;
     assert_eq!(tor_off["error"]["code"], -29536, "{tor_off}");
-    assert_eq!(tor_off["error"]["data"]["cause"], "tor_off", "{tor_off}");
+    assert_eq!(tor_off["error"]["data"]["cause"], "tor-off", "{tor_off}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

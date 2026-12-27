@@ -1,0 +1,157 @@
+# Each link moves a 3,000,000-byte plain transfer from its host side at the rate; the bar is within 10 % (6,300 and 4,500 bytes a second) with no gap of 5 s.
+# After each check, each link's two token buckets, from ns1 up: toward the namespace first (it carries the transfer), then from it.
+
+# 7,000, before the arms (ended 14:35:58Z): every link passed
+rate 7000 ns1 bytes 3000000 seconds 472.9 rate 6344 longest_gap 1.79
+rate 7000 ns2 bytes 3000000 seconds 469.6 rate 6388 longest_gap 1.58
+rate 7000 ns3 bytes 3000000 seconds 471.6 rate 6361 longest_gap 2.24
+rate 7000 ns4 bytes 3000000 seconds 472.7 rate 6346 longest_gap 1.88
+rate 7000 ns5 bytes 3000000 seconds 472.0 rate 6356 longest_gap 1.70
+rate 7000 ns6 bytes 3000000 seconds 471.4 rate 6364 longest_gap 2.01
+
+qdisc tbf 807d: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3313181 bytes 2417 pkt (dropped 0, overlimits 5546 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 807e: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 347640 bytes 2418 pkt (dropped 0, overlimits 14 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 807f: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3291281 bytes 2349 pkt (dropped 0, overlimits 5323 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8080: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 320028 bytes 2367 pkt (dropped 0, overlimits 42 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8081: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3305526 bytes 2404 pkt (dropped 0, overlimits 5487 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8082: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 336828 bytes 2400 pkt (dropped 0, overlimits 11 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8083: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3311715 bytes 2406 pkt (dropped 0, overlimits 5505 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8084: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 336328 bytes 2401 pkt (dropped 0, overlimits 67 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8085: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3312353 bytes 2419 pkt (dropped 0, overlimits 5525 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8086: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 348508 bytes 2409 pkt (dropped 0, overlimits 84 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8087: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3305473 bytes 2391 pkt (dropped 0, overlimits 5448 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8088: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 331856 bytes 2383 pkt (dropped 0, overlimits 29 requeues 0) 
+ backlog 0b 0p requeues 0
+
+# 5,000, first check (ended 14:47:12Z): every link missed the bar by 15 to 45 bytes a second, each queue at about 5,000 bytes a second on the wire
+rate 5000 ns1 bytes 3000000 seconds 668.8 rate 4485 longest_gap 3.12
+rate 5000 ns2 bytes 3000000 seconds 669.6 rate 4480 longest_gap 3.53
+rate 5000 ns3 bytes 3000000 seconds 669.5 rate 4481 longest_gap 2.52
+rate 5000 ns4 bytes 3000000 seconds 669.8 rate 4479 longest_gap 2.86
+rate 5000 ns5 bytes 3000000 seconds 673.4 rate 4455 longest_gap 3.70
+rate 5000 ns6 bytes 3000000 seconds 669.3 rate 4482 longest_gap 2.17
+
+qdisc tbf 8089: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3348911 bytes 2484 pkt (dropped 0, overlimits 5914 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808a: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 383146 bytes 2494 pkt (dropped 0, overlimits 80 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808b: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3351667 bytes 2467 pkt (dropped 0, overlimits 5871 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808c: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 391002 bytes 2504 pkt (dropped 0, overlimits 108 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808d: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3350439 bytes 2556 pkt (dropped 0, overlimits 6156 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808e: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 389142 bytes 2531 pkt (dropped 0, overlimits 52 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 808f: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3352621 bytes 2537 pkt (dropped 0, overlimits 6073 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8090: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 393798 bytes 2523 pkt (dropped 0, overlimits 123 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8091: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3369641 bytes 2581 pkt (dropped 0, overlimits 6224 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8092: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 376634 bytes 2531 pkt (dropped 0, overlimits 42 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8093: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3349469 bytes 2504 pkt (dropped 0, overlimits 5969 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8094: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 383686 bytes 2512 pkt (dropped 0, overlimits 134 requeues 0) 
+ backlog 0b 0p requeues 0
+
+# 5,000, second check, after the 7,000 arms (15:42:40Z to 15:54:02Z): ns1, ns2, ns4, ns5, ns6 passed; ns3 missed
+rate 5000 ns1 bytes 3000000 seconds 660.2 rate 4544 longest_gap 1.90
+rate 5000 ns2 bytes 3000000 seconds 657.7 rate 4561 longest_gap 1.90
+rate 5000 ns3 bytes 3000000 seconds 681.2 rate 4404 longest_gap 3.39
+rate 5000 ns4 bytes 3000000 seconds 648.5 rate 4626 longest_gap 2.09
+rate 5000 ns5 bytes 3000000 seconds 650.7 rate 4611 longest_gap 1.93
+rate 5000 ns6 bytes 3000000 seconds 658.2 rate 4558 longest_gap 3.47
+
+qdisc tbf 80a3: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3322699 bytes 2448 pkt (dropped 0, overlimits 5767 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80a4: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 244420 bytes 2447 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80a5: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3297069 bytes 2420 pkt (dropped 0, overlimits 5697 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80a6: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 254474 bytes 2429 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80a7: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3408937 bytes 2606 pkt (dropped 0, overlimits 6308 requeues 0) 
+ backlog 2004b 6p requeues 0
+qdisc tbf 80a8: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 439525 bytes 2622 pkt (dropped 0, overlimits 60 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80a9: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3251573 bytes 2334 pkt (dropped 0, overlimits 5437 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80aa: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 217990 bytes 2333 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80ab: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3259633 bytes 2396 pkt (dropped 0, overlimits 5612 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80ac: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 236274 bytes 2353 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80ad: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3296239 bytes 2352 pkt (dropped 0, overlimits 5489 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80ae: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 218658 bytes 2357 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+
+# 5,000, third check, ns3 alone, its Tor running (ended 16:05:43Z): missed
+rate 5000 ns3 bytes 3000000 seconds 670.7 rate 4473 longest_gap 2.89
+
+qdisc tbf 80b5: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3356455 bytes 2570 pkt (dropped 0, overlimits 6214 requeues 0) 
+ backlog 1270b 3p requeues 0
+qdisc tbf 80b6: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 361643 bytes 2501 pkt (dropped 0, overlimits 86 requeues 0) 
+ backlog 0b 0p requeues 0
+
+# 5,000, fourth check, ns3 alone, its Tor stopped for the check and started again unshaped after it (16:06:20Z to 16:16:49Z): passed
+rate 5000 ns3 bytes 3000000 seconds 628.9 rate 4770 longest_gap 1.51
+
+qdisc tbf 80b7: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3147363 bytes 2211 pkt (dropped 0, overlimits 5085 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80b8: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 121194 bytes 1881 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0

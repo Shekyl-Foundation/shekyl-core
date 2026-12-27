@@ -191,7 +191,7 @@ mod tests {
         // The complete tree earns nothing, and its storage grows with the
         // chain. Red edit: read the profit first.
         let said = lines(&quote(
-            "support_complete_tree",
+            "support-complete-tree",
             "4000000".into(),
             serde_json::Value::Null,
         ))

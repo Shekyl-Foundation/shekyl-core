@@ -51,6 +51,7 @@ pub struct Keys;
 impl Asks for Keys {
     type Sync = u32;
     type Relay = u32;
+    type RelayIntake = ();
 }
 
 /// Our tip as the tests publish it.
@@ -299,12 +300,25 @@ impl SyncOwner for Recorder {
 
 impl RelayOwner for Recorder {
     type Ask = u32;
+    type Intake = ();
 
-    fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken) {
+    fn new_transactions(
+        &self,
+        session: &Established,
+        _intake: &(),
+        batch: NewTransactions,
+        taken: Taken,
+    ) {
         self.send(Event::Relay(session.id(), batch.txs.len(), taken));
     }
 
-    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken) {
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        _intake: &(),
+        stem: StemTransaction,
+        taken: Taken,
+    ) {
         self.send(Event::Stem(session.id(), stem.tx.len(), taken));
     }
 
@@ -326,6 +340,7 @@ impl RelayOwner for Recorder {
     fn txpool_refill(
         &self,
         session: &Established,
+        _intake: &(),
         key: u32,
         place: RequestPlace<Complement, u32>,
         reply: ResponseTxpoolComplement,

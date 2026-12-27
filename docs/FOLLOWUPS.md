@@ -11,9 +11,17 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
-- **A group address takes the address classes when multisig has a user surface (Rick, 2026-12-27).** A refused address string answers one code per class, -29135 to -29142 (`INPUT_GRAMMAR.md` §16.14, IG-Q140). A group address is no Bech32m string and has no `AddressError`, so one for another network, or with keys no output can be built to, answers `-29100 INVALID_RECIPIENT`. When a person can enter a group address in a wallet, it takes the same classes and codes: another network is `-29136 ADDRESS_OTHER_NETWORK`, and so on for each class that applies to the group payload.
+- **A group address takes the address classes when multisig has a user surface (Rick, 2026-12-27).** A refused address string answers one code per class, -29135 to -29142 (`INPUT_GRAMMAR.md` §16.15, IG-Q140). A group address is no Bech32m string and has no `AddressError`, so one for another network, or with keys no output can be built to, answers `-29100 INVALID_RECIPIENT`. When a person can enter a group address in a wallet, it takes the same classes and codes: another network is `-29136 ADDRESS_OTHER_NETWORK`, and so on for each class that applies to the group payload.
   - Owner: crypto lane, [OKC-Q1](design/PQ_OUTPUT_KEY_CUSTODY.md) slice 2
   - Target: pre-genesis (trigger: multisig gains a user surface)
+
+- **Rename the wallet RPC's 21 negated error codes in one PR (Rick, 2026-12-27).** IG-Q86 refuses an IG-4 term as a code segment ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14). 21 of the wallet RPC's 136 error codes hold one, among them `BODY_STORE_NOT_A_STORE`, `WALLET_NOT_OPEN` and JSON-RPC's own `METHOD_NOT_FOUND`; they are listed in `scripts/ci/wallet_codes_before_rename.tsv`, which the walk gate holds to only shrink (#2102). One PR renames all 21 with positive names Rick rules (for example `BODY_STORE_INCOMPLETE`, as `-29016`'s `incomplete` is), one contract bump; the GUI, which reads the names, updates in the same release; the list empties. Falsify by: the list is empty, `OLD_CODES_COUNT` is 0, and the walk gate passes.
+  - Owner: wallet lane, [wallet RPC errors](design/INPUT_GRAMMAR.md) §16.14
+  - Target: pre-genesis
+
+- **Hold the node's keywords to the wallet's check (Rick, 2026-12-27).** The wallet RPC publishes its keyword sets to its names table, and the walk gate refuses one that is not lower-case and hyphenated or has one of IG-4's terms as a word ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14, #2102). The node's keyword sets (a shard fetch's attempt outcomes, `tx_submit`'s causes and the rest) publish nothing to `docs/generated/rpc_wire_schema.tsv`, so the same check does not reach them. Publish them there as `keyword` rows, and run the form and IG-4 checks over both tables. Falsify by: a node keyword with an underscore or a `not` segment planted in the node's table fails the walk gate.
+  - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
+  - Target: pre-genesis
 
 - **Derive the transaction key in the key owner and remove the stored copy (2026-12-26).** The ledger stores each send's transaction key (`TxMetaBlock.tx_keys`). Until a derivation exists, the key owner's outbound-proof operation reads it from the ledger owner inside its own handler. That read is the one wait edge in the wallet's wait graph ([`OW-R4`](design/OWNERSHIP_ROUND.md#ow-r4-every-inbox-states-its-bound-what-a-full-inbox-does-and-no-wait-cycle--ruled-2026-12-12)). Define the label, its vectors and the spec for deriving the key from the key owner's secret and the send's journal row; then delete the stored keys and the edge.
   - Owner: crypto lane, [ownership round](design/OWNERSHIP_ROUND.md) package 3 (Rick, 2026-12-25 and 2026-12-26)

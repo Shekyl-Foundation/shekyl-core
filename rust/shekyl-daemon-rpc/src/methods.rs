@@ -454,8 +454,8 @@ pub fn peer_list(
 /// # Errors
 ///
 /// The facts' fault.
-pub fn relay_stats(facts: &dyn P2pFacts) -> Result<p2p::RelayStats, RpcFault> {
-    Ok(facts.stem_tallies()?)
+pub async fn relay_stats(facts: &dyn P2pFacts) -> Result<p2p::RelayStats, RpcFault> {
+    Ok(facts.stem_tallies().await?)
 }
 
 /// A request in flight, in whole seconds: its age rounds down and its time
@@ -909,10 +909,12 @@ pub(crate) mod tests {
         fn p2p_state(&self) -> Result<P2pRead<()>, FactsFault> {
             self.state.clone()
         }
-        fn stem_tallies(&self) -> Result<p2p::RelayStats, FactsFault> {
-            Ok(p2p::RelayStats {
-                floor: Vec::new(),
-                tally: Vec::new(),
+        fn stem_tallies(&self) -> crate::chain_facts::StemTalliesRead {
+            Box::pin(async {
+                Ok(p2p::RelayStats {
+                    floor: Vec::new(),
+                    tally: Vec::new(),
+                })
             })
         }
     }

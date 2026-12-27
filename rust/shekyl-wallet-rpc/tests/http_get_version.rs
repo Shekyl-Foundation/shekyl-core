@@ -747,8 +747,8 @@ async fn lifecycle_create_open_close_change_password() {
         redact_create_wallet_response(&created)
     );
     assert_eq!(created["result"]["wallet"]["name"], "alice");
-    assert_eq!(created["result"]["wallet"]["capability"], "FULL");
-    assert_eq!(created["result"]["wallet"]["network"], "STAGENET");
+    assert_eq!(created["result"]["wallet"]["capability"], "full");
+    assert_eq!(created["result"]["wallet"]["network"], "stagenet");
     let mnemonic = created["result"]["mnemonic"]
         .as_str()
         .expect("mnemonic on stagenet");
