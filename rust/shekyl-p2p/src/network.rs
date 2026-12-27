@@ -36,8 +36,7 @@ use shekyl_p2p_session::{
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_peerlist::RefusedSet;
 use shekyl_relay::owner::{
-    self as relay, PoolDoor, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, RelayStartError,
-    SecureRelayRng,
+    self as relay, PoolDoor, RelayConfig, RelayHandle, RelayParts, RelayStartError, SecureRelayRng,
 };
 use shekyl_relay::NodeSync;
 use shekyl_runtime::{runtime, Pool, RuntimeBudget, ThreadName};
@@ -180,6 +179,7 @@ struct NodeAsks<K>(std::marker::PhantomData<fn() -> K>);
 impl<K: Send + Sync + 'static> shekyl_p2p_session::Asks for NodeAsks<K> {
     type Sync = K;
     type Relay = shekyl_relay::owner::RefillKey;
+    type RelayIntake = shekyl_relay::owner::Intake;
 }
 
 struct Inner {
@@ -359,7 +359,10 @@ impl Network {
                 sync,
                 relay: Arc::clone(&relay.port)
                     as Arc<
-                        dyn shekyl_p2p_session::RelayOwner<Ask = shekyl_relay::owner::RefillKey>,
+                        dyn shekyl_p2p_session::RelayOwner<
+                            Ask = shekyl_relay::owner::RefillKey,
+                            Intake = shekyl_relay::owner::Intake,
+                        >,
                     >,
                 probes,
                 sessions,
@@ -677,12 +680,6 @@ impl Network {
     #[must_use]
     pub fn listed(&self, public_only: bool) -> Vec<ListedAddress> {
         facts::listed(&self.inner.dialer, public_only)
-    }
-
-    /// The relay owner's published snapshot.
-    #[must_use]
-    pub fn relay_snapshot(&self) -> Arc<RelaySnapshot> {
-        self.inner.relay.snapshot()
     }
 
     /// One row per connector this network runs, in declaration order: its

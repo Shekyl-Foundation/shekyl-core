@@ -128,6 +128,7 @@ pub struct NoKeys;
 impl shekyl_p2p_session::Asks for NoKeys {
     type Sync = ();
     type Relay = ();
+    type RelayIntake = ();
 }
 
 /// Stands in for the sync and relay owners and the probe sink. It holds
@@ -229,12 +230,25 @@ impl SyncOwner for Recorder {
 
 impl RelayOwner for Recorder {
     type Ask = ();
+    type Intake = ();
 
-    fn new_transactions(&self, session: &Established, batch: NewTransactions, _taken: Taken) {
+    fn new_transactions(
+        &self,
+        session: &Established,
+        _intake: &(),
+        batch: NewTransactions,
+        _taken: Taken,
+    ) {
         self.note(Told::Relay(session.id(), batch.txs.len()));
     }
 
-    fn stem_transaction(&self, session: &Established, _stem: StemTransaction, _taken: Taken) {
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        _intake: &(),
+        _stem: StemTransaction,
+        _taken: Taken,
+    ) {
         self.note(Told::Relay(session.id(), 1));
     }
 
@@ -259,6 +273,7 @@ impl RelayOwner for Recorder {
     fn txpool_refill(
         &self,
         session: &Established,
+        _intake: &(),
         _key: (),
         _place: RequestPlace<Complement, ()>,
         reply: ResponseTxpoolComplement,

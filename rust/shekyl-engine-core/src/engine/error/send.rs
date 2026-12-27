@@ -91,7 +91,7 @@ pub enum SendError {
     /// handle, a source ciphertext that decapsulates), or encoding the
     /// signed transaction failed. A bug, never a state the request put the
     /// wallet in; [`SignerFault`] names which.
-    #[error("the signer failed: {fault}")]
+    #[error("the signer failed: {fault:?}")]
     SignerFailed {
         /// The fault.
         fault: SignerFault,

@@ -360,8 +360,8 @@ entry with:
   | --- | --- | --- |
   | `rejected` | a terminal verdict was seen and a record holding reserved inputs reached its end date without landing (WR-Q3) | `returned` |
   | `expired` | the end date passed with every reserved input still live: the transaction never landed | `returned` |
-  | `ended_unconfirmed` | the end date passed for a record with **no** reserved inputs, the Q11 zero-fee claim, whose landing the scan cannot see (WR-Q3). It takes precedence over `rejected` when a terminal verdict was seen | none were held |
-  | `spent_elsewhere` | the end date passed with the record's reserved inputs **partly** spent by another transaction (WR-Q3) | the unspent rest is `returned` |
+  | `ended-unconfirmed` | the end date passed for a record with **no** reserved inputs, the Q11 zero-fee claim, whose landing the scan cannot see (WR-Q3). It takes precedence over `rejected` when a terminal verdict was seen | none were held |
+  | `spent-elsewhere` | the end date passed with the record's reserved inputs **partly** spent by another transaction (WR-Q3) | the unspent rest is `returned` |
 
   A stake's `returned` is the principal's balance: the stake's persona ends
   with it, and a drain sends back what it held
@@ -375,15 +375,15 @@ entry with:
     §1.1 the cause is usually the wallet's own timing. For example: "The
     stake was not accepted in time and has been withdrawn. Its funds are
     being returned to this wallet."
-  - `ended_unconfirmed`: "This reward claim could not be confirmed. If it
+  - `ended-unconfirmed`: "This reward claim could not be confirmed. If it
     was accepted, the reward it earned will appear in your balance." When
     a terminal verdict was recorded, the daemon's refusal sentence is kept
     with it.
-  - `spent_elsewhere`: "Some of the funds set aside for this were spent by
+  - `spent-elsewhere`: "Some of the funds set aside for this were spent by
     another transaction. The rest are spendable again. This should not
     happen; check the wallet's logs and your keys."
 - **`at_height`**: the tip height when the outcome was written;
-- **`funds`**: `returned`, or `none_held` for `ended_unconfirmed`.
+- **`funds`**: `returned`, or `none-held` for `ended-unconfirmed`.
 
 **How it is written.** In the same `mutate` closure that removes the
 record, which for every outcome is the end-date release of WR-Q3. The
@@ -392,7 +392,7 @@ because `.wallet.pending` goes when nothing in it is live. The save writes
 the ending first and the record's removal second. A crash between the two
 leaves an ending beside a record that is still live, and the reader leaves
 that ending out, so the two never disagree: the record has not ended until
-its removal is saved. `spent_elsewhere` alone is shown beside its record,
+its removal is saved. `spent-elsewhere` alone is shown beside its record,
 and is written over itself when the record ends again. No daemon verdict removes
 a submitted record (WR-Q3). A terminal verdict is recorded on the record
 when it is seen, its `TerminalErrorKind` in the shared v13 bump, so the
@@ -403,7 +403,7 @@ gain a match (WR-Q3).
 
 **How it is cleared** (the acknowledgement RULED 2026-10-17, §7.3).
 - By the next successful seal of the same kind for the same persona,
-  except `spent_elsewhere`, which clears only on acknowledgement.
+  except `spent-elsewhere`, which clears only on acknowledgement.
 - Or by `acknowledge_staking_outcome { kind, through_height }`, which
   clears every outcome of `kind`, for every persona, written at or below
   `through_height`: the newest ending the owner was shown. No persona or
@@ -471,8 +471,8 @@ date, and a record's transaction can only have landed at or below it.
 | a reorg-deep JoinMarket match for the persona | stake | `remove_confirmed` already retired it (`dispatch.rs:549`) | none: a confirmed stake |
 | every reserved input gone from live funding | claim, drain, exit | `remove_settled` already retired it (`dispatch.rs:561`; `pending_post_block.rs:1003-1043`) | none: it landed |
 | no match, or every reserved input still live | any | released; the reservation is freed | `expired` |
-| the record reserves **no** inputs | the Q11 zero-fee claim | released; the per-persona claim gate reopens | `ended_unconfirmed` |
-| reserved inputs **partly** spent | claim, drain, exit | released; the unspent rest is freed; a loud alarm | `spent_elsewhere` |
+| the record reserves **no** inputs | the Q11 zero-fee claim | released; the per-persona claim gate reopens | `ended-unconfirmed` |
+| reserved inputs **partly** spent | claim, drain, exit | released; the unspent rest is freed; a loud alarm | `spent-elsewhere` |
 
 **The phantom-slot cleanup is safe after a release.** The cleanup
 (`engine/stake_persist.rs:187-231`) drops a bonded slot when covered scan
@@ -498,14 +498,14 @@ evidence shows no bond and no pending record bridges it.
   reservation (`pending_post_block.rs:987-1001`), so today the persona's
   claim gate (`has_live_claim_for`) stays shut for good, and that persona
   can never claim again.
-- **Why the outcome is `ended_unconfirmed`, not `expired`.** The scan
+- **Why the outcome is `ended-unconfirmed`, not `expired`.** The scan
   cannot tell whether this claim landed. If it did, the reward arrives
   through the scan like any other.
 - **A terminal verdict does not make it `rejected`.** A daemon can relay
   the claim and still answer a refusal, and nothing the wallet holds shows
   whether it landed, so asserting `rejected` (funds `returned`) could be
   false for a claim that landed and held no funds. The outcome stays
-  `ended_unconfirmed`, funds `none_held`, with the daemon's reason kept.
+  `ended-unconfirmed`, funds `none-held`, with the daemon's reason kept.
 - **After the gate reopens.** The next claim is built from the daemon's
   claim source (`fetch_vouched_claim_source`, `emission_source.rs:752`).
   Since the release waits for a reorg-deep frontier, that source already
@@ -521,7 +521,7 @@ evidence shows no bond and no pending record bridges it.
 - **Why it is released.** Past the end date the record's transaction can
   never be mined, so the unspent rest is freed.
 - **The alarm.** It is loud, and it survives a restart.
-  - The durable `spent_elsewhere` outcome is the system of record.
+  - The durable `spent-elsewhere` outcome is the system of record.
   - A new operator-alarm condition with the `LatchedRederived` lifetime
     (`shekyl-operator-alarm/src/lib.rs:259-282`) is re-detected from that
     outcome on every wallet start, and clears when the outcome is
@@ -594,14 +594,14 @@ a record was signed under the limit in force then.
   is retired as settled, with no outcome.
 - A drain with part of its inputs absent is released at the frontier
   `r + 100`. Its remaining gindexes are freed, `outcomes[0].outcome ==
-  "spent_elsewhere"` is written in the same seal, and the alarm condition
+  "spent-elsewhere"` is written in the same seal, and the alarm condition
   is raised. After a restart the alarm is raised again from the outcome,
   and acknowledging the outcome clears it.
 - A zero-fee claim with no reserved inputs is released at the frontier
-  `r + 100`, `outcomes[0].outcome == "ended_unconfirmed"` is written, and
+  `r + 100`, `outcomes[0].outcome == "ended-unconfirmed"` is written, and
   `has_live_claim_for` for its persona returns `false`.
 - A zero-fee claim with a recorded terminal verdict is released at the
-  frontier `r + 100` as `ended_unconfirmed`, funds `none_held`, with the
+  frontier `r + 100` as `ended-unconfirmed`, funds `none-held`, with the
   daemon's reason kept; never as `rejected`.
 - A due tick past `r + 100` sends nothing.
 - Changing `fcmp_reference_block_max_age` fails the release module's own
@@ -622,7 +622,7 @@ kind that does it today:
 | --- | --- | --- |
 | Stake | yes: the dispatch driver's terminal arm removes the record and releases its reservation (`pscan/dispatch.rs:794-803`) | held to the end date as `refused`; the outcome is `rejected` with its reason if it did not land |
 | Exit | yes, on a definite first-send `RejectedTerminal` (`release_dispatch.rs:303-309`, `:657-669`), on the premise that such bytes "were never admitted to any pool and never relayed" (`:640-649`), true only for an honest daemon, and to avoid bricking the one-live-exit lane, which the end date now prevents | held to the end date as `refused`; the outcome is `rejected` with its reason if it did not land. The `PersonaMismatch` release stays: it is refused before any transport, so no byte left the wallet and no daemon gave a verdict |
-| Claim | no: a submit failure leaves the sealed record live (`claim_dispatch.rs:428-435`); `remove_claim` has no production caller, and retirement is `remove_settled` on chain evidence (`pscan/dispatch.rs:561`) | unchanged; one that saw a terminal verdict reports `rejected` with its reason at the end date, not `expired`, except the zero-fee claim, which reports `ended_unconfirmed` with the reason kept |
+| Claim | no: a submit failure leaves the sealed record live (`claim_dispatch.rs:428-435`); `remove_claim` has no production caller, and retirement is `remove_settled` on chain evidence (`pscan/dispatch.rs:561`) | unchanged; one that saw a terminal verdict reports `rejected` with its reason at the end date, not `expired`, except the zero-fee claim, which reports `ended-unconfirmed` with the reason kept |
 | Drain | no: as the claim (`drain_dispatch.rs:443-449`; `remove_drain` has no production caller) | as the claim |
 
 **Each kind carries a reference, and none re-proves.**
@@ -657,13 +657,13 @@ including the empty and the partly spent reservation.
   takes the confirmed path; one that did not ends `rejected` with its
   reason. The exception is a record with no reserved inputs, the Q11
   zero-fee claim, whose landing the scan cannot see: it ends
-  `ended_unconfirmed`, with the daemon's reason kept.
+  `ended-unconfirmed`, with the daemon's reason kept.
 - **What it costs.** The `reference_height` field on all four kinds (the
   one shared v13 bump), with the terminal verdict seen, if any. A refused
   stake, claim, drain or exit keeps the record until about a day after its
   end date. What it still holds is `reserved` (WR-Q6): zero when the
   record reserved nothing. It then reports `rejected` with its reason
-  (the zero-fee claim holds none and reports `ended_unconfirmed`).
+  (the zero-fee claim holds none and reports `ended-unconfirmed`).
 
 **The exit's "fate unknown" gets an end** (the code is RETIRED since 2026-12-10, `SINGLE_STAKE_ENTRY.md` SV-Q5)**.** `unstake`'s
 `-29522 UNSTAKE_FATE_UNKNOWN` today has no way to resolve. Its message
@@ -672,7 +672,7 @@ says the record is held "until it settles" and not to retry blindly
 waits for "the recovery slice (FOLLOWUPS dispatch-driver
 prune+resubmit)" (`wallet_rpc.yaml:1344-1353`). Under this ruling,
 `outcomes` holds a definite answer for the exit by `funds_return_at`:
-settled, `expired`, or `spent_elsewhere`. The error's text and its
+settled, `expired`, or `spent-elsewhere`. The error's text and its
 contract entry say so in plain words. For example: "Check
 `staking_info`: by the height it names, this exit will either have
 completed or been withdrawn with its funds returned."
@@ -739,11 +739,11 @@ persona that is not active.
 **Linkage, said to the user.** A broadcast record publishes the key
 images of its inputs to every node that saw it in a pool. When its funds
 come back, any later spend of them can be linked to the attempt. The
-`expired`, `rejected` and `spent_elsewhere` outcomes of a record that was
+`expired`, `rejected` and `spent-elsewhere` outcomes of a record that was
 sent carry, in plain words: "Anyone who saw this attempt can link a later
 spend of these funds to it."
 
-**Logs.** Nothing new is logged, except the `spent_elsewhere` error line
+**Logs.** Nothing new is logged, except the `spent-elsewhere` error line
 on each start (WR-Q3), which names no persona.
 
 **Falsifiers.**
@@ -795,7 +795,7 @@ holds nothing and stays until the staking scan passes that height. At
 `null` it says the amount shows once the scan has run, and, when there
 is an end date, that the record stays until the scan passes it. Neither
 sentence says the scan will show whether the record was mined: a
-zero-fee claim ends `ended_unconfirmed` because the scan cannot see
+zero-fee claim ends `ended-unconfirmed` because the scan cannot see
 whether it landed (§5).
 
 **Overflow.** The inputs are the wallet's own distinct outputs, so a sum
@@ -838,7 +838,7 @@ where a daemon can produce the case.
 
 ## 5. Follow-on: settlement evidence for the Q11 zero-fee claim — not ruled here
 
-WR-Q3 releases the zero-fee claim as `ended_unconfirmed` because the scan
+WR-Q3 releases the zero-fee claim as `ended-unconfirmed` because the scan
 cannot see whether it landed. The real fix closes the FOLLOWUPS row "Q11
 zero-fee-input emission claim has no settlement evidence", whose named
 blocker is that the accrual has no claim-match set.
@@ -863,7 +863,7 @@ blocker is that the accrual has no claim-match set.
   recovers. A claim that paid nothing to `P` would leave no recovered
   output to classify, and would need the emission input itself recorded.
 
-The follow-on is the claim lane's. Until it lands, `ended_unconfirmed` is
+The follow-on is the claim lane's. Until it lands, `ended-unconfirmed` is
 the honest outcome for that one case.
 
 ## 6. What this round does not do
@@ -898,11 +898,11 @@ and the review rulings of 2026-10-17 (§7.3).
   daemon refused reads `refused` until its end date and `expired` after
   it, carrying the reason on both sides; the outcome `rejected` is written
   at the release. A zero-fee claim with a recorded verdict ends
-  `ended_unconfirmed`, keeping the daemon's sentence, and reports
-  `funds: none_held`.
+  `ended-unconfirmed`, keeping the daemon's sentence, and reports
+  `funds: none-held`.
 - **One error line per start, and nothing else logged** (WR-Q3, WR-Q5).
   The cadence driver's outcome leg writes it when it first reads a
-  `spent_elsewhere` outcome or a held stake, and again only when the
+  `spent-elsewhere` outcome or a held stake, and again only when the
   counts change. It names no persona, slot or record. The release itself
   logs nothing.
 - **`held` is an `in_flight` state** (ruled 2026-10-17, §7.3): a stake whose
@@ -937,12 +937,12 @@ and the review rulings of 2026-10-17 (§7.3).
 | WR-Q1: no `stalled` | `rg -nw stalled` over the three paths returns only two comments about RPC concurrency in `send.rs`; without `-w` it also matches `installed` |
 | WR-Q1, amended: `refused` below the end date, `expired` with the same reason after it | `a_recorded_verdict_reads_refused_then_expired_with_its_reason` |
 | WR-Q2, amended: the full arc of a terminal refusal | `a_terminal_verdict_holds_the_post_and_never_resends` (the driver records the cause, holds the record and its reservation, never resends, and releases at the end date with the outcome carrying the reason) and `a_recorded_verdict_reads_refused_then_expired_with_its_reason` (the read before and after the end date) |
-| WR-Q3: a refused zero-fee claim ends `ended_unconfirmed` | `the_release_outcome_follows_the_precedence_table`; its sentence and `none_held` in `reasons_are_user_sentences_and_linkage_follows_the_send` |
+| WR-Q3: a refused zero-fee claim ends `ended-unconfirmed` | `the_release_outcome_follows_the_precedence_table`; its sentence and `none-held` in `reasons_are_user_sentences_and_linkage_follows_the_send` |
 | WR-Q3 / WR-Q5: the error line once per start | `the_integrity_error_is_written_once_per_start_and_on_change` |
 | WR-Q2: the acknowledgement by kind and height | `pending_post_block` `an_acknowledgement_clears_every_persona_through_the_height_shown`; through the facade and the seal, `an_acknowledgement_clears_every_personas_outcome_through_the_height_shown`; the CLI default, `acknowledge_defaults_to_the_newest_ending_shown` |
 | WR-Q3 / WR-Q4: the release table, every kind | `pending_post_block` tests and `the_release_moves_each_kind_from_in_flight_to_outcomes` |
 | §7.3: a stake with every input spent holds; a partly spent one releases | `the_release_outcome_follows_the_precedence_table`; `a_stake_with_every_input_spent_reads_held` (ledger at the end date while the frontier is still behind it); the alarm from the two seals, `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
-| §7.3: `spent_elsewhere` clears only on acknowledgement | `spent_elsewhere_survives_a_new_seal_and_a_new_ending`; its alarm survives a new seal in `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
+| §7.3: `spent-elsewhere` clears only on acknowledgement | `spent_elsewhere_survives_a_new_seal_and_a_new_ending`; its alarm survives a new seal in `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | WR-Q6: an entry's `reserved` is what its reserved inputs still hold; `null` with no scan evidence | `staking_outcomes::tests::an_in_flight_record_reports_what_it_still_holds`; `staking::tests::an_in_flight_entry_carries_what_it_holds`; `types::tests::staking_info_refuses_a_reply_missing_a_required_member`; the CLI's `an_in_flight_line_says_what_it_holds`; `staking_outcomes::tests::reasons_are_user_sentences_and_linkage_follows_the_send` (no `refused` reason claims funds) |
 | WR-Q5: no persona, slot, delay or funding output on the wire; `p_slot` refused | `types::tests::staking_outcome_wire_names_no_persona_slot_or_funding_output`, `staking_reads_on_fresh_wallet_at_the_tip_are_zero` |
 
@@ -957,14 +957,14 @@ and the review rulings of 2026-10-17 (§7.3).
   stays; `in_flight` reads `held`; the `PendingFundsIntegrity` alarm is
   raised, re-derived on every cadence fire from the two seals
   (`ReservationSpentElsewhere`, `held_stakes`). A stake with only part of
-  its inputs spent still releases as `spent_elsewhere`.
+  its inputs spent still releases as `spent-elsewhere`.
   The read and the alarm use the ledger tip as the end-date clock, the
   same clock as every other `in_flight` state (WR-Q1). The release still
   waits until the sealed frontier covers the end date before it keeps the
   record rather than freeing it. A stake the sealed funding set already
   shows fully spent therefore reads `held` once the ledger reaches the end
   date, including while the frontier is still behind it.
-- **`spent_elsewhere` clears only on acknowledgement.** A new seal or a
+- **`spent-elsewhere` clears only on acknowledgement.** A new seal or a
   new ending of the same kind for that persona leaves it, and its alarm,
   in place.
 - **The acknowledgement, and WR-Q5's reopen resolved.** An exit's ending

@@ -20,6 +20,12 @@
 //! answer nothing asked for never reaches here. An answer whose request
 //! this round has given up is dropped with no fault to the peer.
 //!
+//! **The request is built from a read the pool answers later** (`OW-R4`):
+//! the round reads what the pool shows for the session it drew, and asks
+//! when the read comes back. The read's answer is matched by the round's
+//! state as it arrives, the session the round is reading for; a read for a
+//! session the round no longer reads for is dropped (`OW-R2`).
+//!
 //! **No clock here closes anyone.** A session that never answers is closed
 //! by the link layer's reply deadline, and the round then draws another.
 //!
@@ -36,14 +42,25 @@ use super::RefillKey;
 use shekyl_draw_rng::{bounded_uniform, RelayRng};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 
-/// The request this node has open.
+/// The session this round is on, and where its request stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked<I> {
     session: ConnectionId,
-    /// The key the request was asked with. Its answer arrives with it.
-    request: I,
-    /// Its answer arrived and is with the pool.
-    with_pool: bool,
+    phase: Phase<I>,
+}
+
+/// Where the round's request to its session stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase<I> {
+    /// The pool is reading what it shows, which the request names.
+    Reading,
+    /// Sent.
+    Asked {
+        /// The key the request was asked with. Its answer arrives with it.
+        request: I,
+        /// Its answer arrived and is with the pool.
+        with_pool: bool,
+    },
 }
 
 /// What the task does once an answer's batch is taken.
@@ -80,8 +97,8 @@ impl<I> Default for Refill<I> {
 }
 
 impl<I: Copy + Eq> Refill<I> {
-    /// Whether a round is open: a request asked, or its batch with the
-    /// pool.
+    /// Whether a round is open: a request being read, asked, or its batch
+    /// with the pool.
     pub(super) const fn open(&self) -> bool {
         self.asked.is_some()
     }
@@ -120,12 +137,29 @@ impl<I: Copy + Eq> Refill<I> {
         candidates.get(index).copied()
     }
 
+    /// The pool is reading what it shows, for a request to `session`.
+    pub(super) fn reading(&mut self, session: ConnectionId) {
+        self.asked = Some(Asked {
+            session,
+            phase: Phase::Reading,
+        });
+    }
+
+    /// Whether the round is reading for a request to `session`: a read
+    /// for any other is one the round no longer waits for.
+    pub(super) fn reads_for(&self, session: ConnectionId) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.session == session && asked.phase == Phase::Reading)
+    }
+
     /// The request to `session` went out as `request`.
     pub(super) fn asked(&mut self, session: ConnectionId, request: I) {
         self.asked = Some(Asked {
             session,
-            request,
-            with_pool: false,
+            phase: Phase::Asked {
+                request,
+                with_pool: false,
+            },
         });
     }
 
@@ -140,10 +174,15 @@ impl<I: Copy + Eq> Refill<I> {
     /// is one this node gave up, and the task drops the answer.
     pub(super) fn answer(&mut self, from: ConnectionId, request: I) -> bool {
         match &mut self.asked {
-            Some(asked)
-                if asked.session == from && asked.request == request && !asked.with_pool =>
-            {
-                asked.with_pool = true;
+            Some(Asked {
+                session,
+                phase:
+                    Phase::Asked {
+                        request: asked,
+                        with_pool,
+                    },
+            }) if *session == from && *asked == request && !*with_pool => {
+                *with_pool = true;
                 true
             }
             _ => false,
@@ -154,7 +193,12 @@ impl<I: Copy + Eq> Refill<I> {
     /// `severed` whether it held a blob that closed the session.
     pub(super) fn taken(&mut self, from: ConnectionId, more: bool, severed: bool) -> Next {
         match self.asked {
-            Some(asked) if asked.session == from && asked.with_pool => {
+            Some(Asked {
+                session,
+                phase: Phase::Asked {
+                    with_pool: true, ..
+                },
+            }) if session == from => {
                 if severed {
                     self.give_up(from);
                     Next::Draw
@@ -266,5 +310,22 @@ mod tests {
         assert_eq!(refill.taken(id(1), true, true), Next::Draw);
         let mut rng = SplitMix64::new(1);
         assert_eq!(refill.draw(&[id(1), id(3)], &mut rng), Some(id(3)));
+    }
+
+    /// The pool's read is matched by the round's state as it arrives: a
+    /// read for a session the round gave up is not the read it waits for,
+    /// and the read for the session drawn next is.
+    /// Red edit: in `reads_for`, read only the phase, not the session.
+    #[test]
+    fn a_read_for_a_session_given_up_is_not_the_reads_answer() {
+        let mut refill: Refill<u32> = Refill::default();
+        refill.reading(id(1));
+        assert!(refill.reads_for(id(1)));
+        assert!(refill.closed(id(1)), "the session read for closed");
+        refill.reading(id(2));
+        assert!(!refill.reads_for(id(1)), "its read is dropped");
+        assert!(refill.reads_for(id(2)));
+        refill.asked(id(2), 7);
+        assert!(!refill.reads_for(id(2)), "asked: no read is waited for");
     }
 }

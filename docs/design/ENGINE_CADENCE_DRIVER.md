@@ -431,7 +431,7 @@ onion is up) is pinned to that tick.
 
 Re-derives the `PendingFundsIntegrity` operator alarm
 (`ReservationSpentElsewhere`, lifetime `LatchedRederived`) from the
-durable `spent_elsewhere` outcomes in the sealed pending block
+durable `spent-elsewhere` outcomes in the sealed pending block
 (`engine/cadence/outcomes.rs`). The outcome is the system of record; the
 dispatch tick writes it when a record reaches its end date with part of
 its reservation spent by another transaction, which nothing outside the

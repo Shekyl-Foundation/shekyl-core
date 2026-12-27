@@ -45,8 +45,8 @@ pub(super) fn print_staking_work(val: &Value) {
         for entry in &outcomes {
             crate::out_line!(
                 "  {} {} at block {}: {}",
-                kind_word(&entry.kind),
-                entry.outcome.replace('_', " "),
+                kind_word(entry.kind.as_str()),
+                entry.outcome.as_str().replace('-', " "),
                 entry.at_height,
                 entry.reason
             );
@@ -55,7 +55,7 @@ pub(super) fn print_staking_work(val: &Value) {
             "Use \"stake acknowledge <{}>\" to clear an ending once you have read it.",
             outcomes
                 .iter()
-                .map(|e| kind_word(&e.kind))
+                .map(|e| kind_word(e.kind.as_str()))
                 .collect::<Vec<_>>()
                 .join("|")
         );
@@ -78,7 +78,7 @@ pub(super) fn in_flight_line(entry: &InFlightEntry) -> String {
 /// was not mined is built only for [`ReservedReading::Holds`]. A zero hold
 /// and an unread amount are also how a zero-fee claim looks, and the
 /// staking scan cannot show whether that claim was mined
-/// (`WALLET_RPC_STAKING_OUTCOMES.md` §5): it ends `ended_unconfirmed`.
+/// (`WALLET_RPC_STAKING_OUTCOMES.md` §5): it ends `ended-unconfirmed`.
 enum ReservedReading {
     Holds(shekyl_units::AtomicUnits),
     HoldsNothing,
@@ -132,7 +132,7 @@ fn funds_sentence(entry: &InFlightEntry) -> Option<String> {
 }
 
 fn in_flight_state_line(entry: &InFlightEntry) -> String {
-    let kind = kind_word(&entry.kind);
+    let kind = kind_word(entry.kind.as_str());
     match (entry.state.as_str(), entry.dispatched_at_height.0) {
         // A stake not funded yet: how far its fetch is, or what it needs.
         ("gathering", _) => match entry.reason.0.as_deref() {

@@ -11,9 +11,15 @@
 #   nightly_drift.sh <artifact-name> <tonight's shekyl_rust_v0.json>
 #
 # The earlier capture is whichever run uploaded the artifact last, green
-# or not: the comparison is with the night before, so a count that moved
-# on purpose is red for one night and is then the figure the next night
-# is held to. The issue the red opens is the record of the move.
+# or not: the comparison is with the night before. A row a commit between
+# the two captures declared (Bench-Move, Bench-Retire; declared_changes.py
+# reads the earlier envelope's captured_on.git_rev to tonight's) is judged
+# against its declaration, as the pull request and the push to dev judge
+# it: a declared move that landed is not red. An undeclared move is red
+# for one night and is then the figure the next night is held to; the
+# issue the red opens is the record of the move. The clone needs the
+# commits between the two captures (nightly.yml checks out every commit,
+# without trees).
 #
 # No earlier capture (the first night, or every earlier artifact expired)
 # is not a failure: there is nothing to drift from, and the run says so.
@@ -63,4 +69,10 @@ if [ ! -s "${baseline}" ]; then
   exit 2
 fi
 
-"$(dirname "$0")/drift_report.sh" "${name}" "${baseline}" "${current}" "the capture before tonight's (artifact ${previous})"
+here="$(dirname "$0")"
+python3 "${here}/declared_changes.py" --repo "${here}/../.." \
+  --base "$(jq -r .captured_on.git_rev "${baseline}")" \
+  --head "$(jq -r .captured_on.git_rev "${current}")" \
+  --out "${work}/declarations.json"
+
+"${here}/drift_report.sh" "${name}" "${baseline}" "${current}" "the capture before tonight's (artifact ${previous})" "${work}/declarations.json"

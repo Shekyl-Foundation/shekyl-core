@@ -217,7 +217,7 @@ pub fn cmd_stake(
         choice,
         password: &password,
         posture: if foundation {
-            "support_complete_tree"
+            "support-complete-tree"
         } else {
             "market"
         },

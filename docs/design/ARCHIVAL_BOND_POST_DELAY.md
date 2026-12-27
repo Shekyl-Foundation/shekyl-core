@@ -404,13 +404,13 @@ funding, a new delay draw). Nothing is ever re-staked from an old funding.
 
 1. Signed, and unmined at its end date: the end date ends it (Rule 2), as
    `expired`, or `rejected` when a daemon refused it.
-2. Funding spent elsewhere: ends at once, `spent_elsewhere`.
+2. Funding spent elsewhere: ends at once, `spent-elsewhere`.
 3. Withdrawn by the owner: allowed at any time before the post is signed,
    including while it waits past its due block; refused once it is signed
    (`withdrawn`).
 4. The shards can no longer be bonded: ends at once (`unbondable`).
 5. Maximum wait reached: a plan still blocked by a limited reason when the
-   maximum passes ends (`waited_out`).
+   maximum passes ends (`waited-out`).
 
 Every ending does the same thing: the plan or the post is dropped and the
 persona's funding is drained to the principal. Ending 1's post was sent, so
@@ -910,7 +910,7 @@ built. Each carry below is recorded in both documents (rule 126 A5);
   terminal verdict was seen and a record holding reserved inputs reached
   its end date without landing; its funds are `returned` and the reason
   sentence stays. A record with no reserved inputs, the Q11 zero-fee
-  claim, ends `ended_unconfirmed` instead, keeping the reason. Per kind, at source: the stake
+  claim, ends `ended-unconfirmed` instead, keeping the reason. Per kind, at source: the stake
   and the exit release on a daemon verdict today and change; the claim and
   the drain already do not (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q4).
 - **WR-Q5 (what the response reveals).** The wire carries no due count,

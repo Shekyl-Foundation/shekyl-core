@@ -139,7 +139,7 @@ pub(crate) fn guaranteed_scanner_for_persona(
 mod tests {
     use super::*;
     use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-    use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
+    use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
     use shekyl_crypto_pq::kem::HybridKemPublicKey;
     use shekyl_scanner::bench_fixtures::{fresh_tx_key, scannable_block_for_recipient};
 
@@ -154,8 +154,11 @@ mod tests {
     #[test]
     fn adapter_scanner_recovers_a_persona_owned_output() {
         let seed = [0x07u8; MASTER_SEED_BYTES];
-        let persona =
-            derive_archival_p_keys(&seed, Network::Regtest, 0).expect("derive a test persona");
+        let persona = derive_archival_p_keys(
+            &seed,
+            &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+        )
+        .expect("derive a test persona");
 
         // One output addressed to the persona — KEM to its (x25519_pk, ml_kem_ek),
         // one-time key to its spend_pk.
@@ -185,8 +188,16 @@ mod tests {
     #[test]
     fn adapter_scanner_rejects_a_foreign_output() {
         let seed = [0x07u8; MASTER_SEED_BYTES];
-        let mine = derive_archival_p_keys(&seed, Network::Regtest, 0).expect("derive persona 0");
-        let other = derive_archival_p_keys(&seed, Network::Regtest, 1).expect("derive persona 1");
+        let mine = derive_archival_p_keys(
+            &seed,
+            &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+        )
+        .expect("derive persona 0");
+        let other = derive_archival_p_keys(
+            &seed,
+            &derive_exit_keys(&seed, Network::Regtest, 1).expect("exit keys derive"),
+        )
+        .expect("derive persona 1");
 
         // Output addressed to `other`.
         let other_kem = HybridKemPublicKey {

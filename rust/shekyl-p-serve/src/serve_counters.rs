@@ -73,6 +73,16 @@ pub struct ServeCounterReader {
 }
 
 impl ServeCounterReader {
+    /// Zeroed totals for a probe that runs [`crate::serve::serve_accepted`].
+    ///
+    /// Not part of the shipped surface: `bench-internals` and tests only.
+    #[cfg(any(test, feature = "bench-internals"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn bench() -> Self {
+        Self::zeroed()
+    }
+
     pub(crate) fn zeroed() -> Self {
         Self {
             slots: Slots::zeroed(),

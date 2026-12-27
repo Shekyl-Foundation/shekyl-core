@@ -318,12 +318,17 @@ impl Rig {
     /// would look for it before its bond says so.
     fn persona_from_seed(&self, slot: u32) -> Persona {
         use shekyl_crypto_pq::account::{normalize_seed, Network};
-        use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_p_onion_keypair};
+        use shekyl_crypto_pq::archival_p::{
+            derive_archival_p_keys, derive_exit_keys, derive_p_onion_keypair,
+        };
         let master = normalize_seed(&self.seed);
-        let verifying_key = derive_archival_p_keys(&master, Network::Regtest, slot)
-            .expect("derive the persona's keys")
-            .serving
-            .receipt_sign_pk;
+        let verifying_key = derive_archival_p_keys(
+            &master,
+            &derive_exit_keys(&master, Network::Regtest, slot).expect("exit keys derive"),
+        )
+        .expect("derive the persona's keys")
+        .serving
+        .receipt_sign_pk;
         let endpoint = derive_p_onion_keypair(&master, Network::Regtest, slot).public_key();
         Persona {
             slot,
@@ -556,7 +561,7 @@ async fn stake(rig: &Rig) -> u32 {
         json!({
             "amount": amount,
             "password": PASSWORD,
-            "posture": "support_complete_tree",
+            "posture": "support-complete-tree",
             "acknowledge_non_earning_unbounded": true,
         })
     };

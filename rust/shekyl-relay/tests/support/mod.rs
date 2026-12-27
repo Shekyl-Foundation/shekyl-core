@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,8 +31,7 @@ use shekyl_p2p_session::{
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
-    start, Admit, Answered, Arrival, ComplementAnswer, PoolDoor, Port, RefillKey, RelayConfig,
-    RelayHandle, RelayParts, SessionPool, Started,
+    start, Port, RefillKey, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, Started,
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
@@ -158,255 +157,24 @@ pub fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
-/// What the fake pool was asked.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Asked {
-    Admit(Vec<u8>, Arrival),
-    Shown(TxId),
-    Complement(Vec<TxId>),
-}
+pub mod pool;
+use pool::FakePool;
 
-/// An offer waiting for its answer: its blob and where the answer goes.
-type Deferred = (Vec<u8>, Answered);
-
-/// The pool as the owner sees it, scripted per blob.
-pub struct FakePool {
-    me: Weak<FakePool>,
-    verdicts: Mutex<HashMap<Vec<u8>, Admit>>,
-    complement: Mutex<Vec<Vec<u8>>>,
-    shown_ids: Mutex<Vec<TxId>>,
-    asked: Mutex<Vec<Asked>>,
-    /// While closed, an offer blocks: the backpressure test's gate.
-    gate: (Mutex<bool>, Condvar),
-    /// While closed, [`PoolDoor::complement`] is answered only when the
-    /// gate opens: a pool slow to say what it shows.
-    complement_gate: Mutex<Option<Vec<ComplementAnswer>>>,
-    /// While `Some`, offers are answered later, as the real pool answers
-    /// from its own thread: each waits here until [`FakePool::answer_deferred`].
-    deferred: Mutex<Option<Vec<Deferred>>>,
-    /// The session doors made and not yet dropped.
-    doors_open: std::sync::atomic::AtomicUsize,
-}
-
-/// One session's door to the fake pool.
-struct FakeSession {
-    pool: Arc<FakePool>,
-}
-
-impl Drop for FakeSession {
-    fn drop(&mut self) {
-        self.pool
-            .doors_open
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-impl SessionPool for FakeSession {
-    fn offer(&self, blob: &[u8], arrival: Arrival, answered: Answered) {
-        let mut deferred = self.pool.deferred.lock().expect("deferred");
-        if let Some(waiting) = deferred.as_mut() {
-            self.pool.record(Asked::Admit(blob.to_vec(), arrival));
-            waiting.push((blob.to_vec(), answered));
-            return;
-        }
-        drop(deferred);
-        answered(self.pool.offer(blob, arrival));
-    }
-}
-
-impl FakePool {
-    pub fn new() -> Arc<Self> {
-        Arc::new_cyclic(|me| Self {
-            me: me.clone(),
-            verdicts: Mutex::new(HashMap::new()),
-            complement: Mutex::new(Vec::new()),
-            shown_ids: Mutex::new(Vec::new()),
-            asked: Mutex::new(Vec::new()),
-            gate: (Mutex::new(true), Condvar::new()),
-            complement_gate: Mutex::new(None),
-            deferred: Mutex::new(None),
-            doors_open: std::sync::atomic::AtomicUsize::new(0),
-        })
-    }
-
-    /// How many session doors are open: made and not yet dropped.
-    pub fn doors_open(&self) -> usize {
-        self.doors_open.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// From now on, offers are answered only at [`Self::answer_deferred`].
-    pub fn defer_answers(&self) {
-        *self.deferred.lock().expect("deferred") = Some(Vec::new());
-    }
-
-    /// Answer every deferred offer, and answer at once from now on.
-    pub fn answer_deferred(&self) {
-        let waiting = self
-            .deferred
-            .lock()
-            .expect("deferred")
-            .take()
-            .unwrap_or_default();
-        for (blob, answered) in waiting {
-            let verdict = self
-                .verdicts
-                .lock()
-                .expect("verdicts")
-                .get(&blob)
-                .copied()
-                .unwrap_or(Admit::Admitted(id_of(&blob)));
-            answered(verdict);
-        }
-    }
-
-    fn offer(&self, blob: &[u8], arrival: Arrival) -> Admit {
-        self.record(Asked::Admit(blob.to_vec(), arrival));
-        {
-            let mut open = self.gate.0.lock().expect("gate");
-            while !*open {
-                open = self.gate.1.wait(open).expect("gate");
-            }
-        }
-        self.verdicts
-            .lock()
-            .expect("verdicts")
-            .get(blob)
-            .copied()
-            .unwrap_or(Admit::Admitted(id_of(blob)))
-    }
-
-    /// What this node's own 2010 names.
-    pub fn set_shown_ids(&self, ids: Vec<TxId>) {
-        *self.shown_ids.lock().expect("shown ids") = ids;
-    }
-
-    /// What `admit` answers for `blob`. Unscripted blobs are admitted
-    /// under [`id_of`].
-    pub fn script(&self, blob: &[u8], verdict: Admit) {
-        self.verdicts
-            .lock()
-            .expect("verdicts")
-            .insert(blob.to_vec(), verdict);
-    }
-
-    pub fn set_complement(&self, txs: Vec<Vec<u8>>) {
-        *self.complement.lock().expect("complement") = txs;
-    }
-
-    pub fn asked(&self) -> Vec<Asked> {
-        self.asked.lock().expect("asked").clone()
-    }
-
-    /// Every blob offered, however it arrived.
-    pub fn admits(&self) -> Vec<Vec<u8>> {
-        self.asked()
-            .into_iter()
-            .filter_map(|asked| match asked {
-                Asked::Admit(blob, _) => Some(blob),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The blobs offered as a refill.
-    pub fn refills(&self) -> Vec<Vec<u8>> {
-        self.asked()
-            .into_iter()
-            .filter_map(|asked| match asked {
-                Asked::Admit(blob, Arrival::Refill) => Some(blob),
-                _ => None,
-            })
-            .collect()
-    }
-
-    pub fn shown(&self) -> Vec<TxId> {
-        self.asked()
-            .into_iter()
-            .filter_map(|asked| match asked {
-                Asked::Shown(tx) => Some(tx),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Close the gate: an offer blocks until [`Self::open_gate`].
-    pub fn close_gate(&self) {
-        *self.gate.0.lock().expect("gate") = false;
-    }
-
-    pub fn open_gate(&self) {
-        *self.gate.0.lock().expect("gate") = true;
-        self.gate.1.notify_all();
-    }
-
-    /// Close the complement's gate: [`PoolDoor::complement`] is recorded
-    /// as asked and answered only at [`Self::open_complement_gate`].
-    pub fn close_complement_gate(&self) {
-        *self.complement_gate.lock().expect("complement gate") = Some(Vec::new());
-    }
-
-    /// Answer every question the closed gate held, with what the pool
-    /// shows now, and answer at once from now on.
-    pub fn open_complement_gate(&self) {
-        let waiting = self
-            .complement_gate
-            .lock()
-            .expect("complement gate")
-            .take()
-            .unwrap_or_default();
-        for answer in waiting {
-            self.answer_complement(answer);
-        }
-    }
-
-    fn answer_complement(&self, answer: ComplementAnswer) {
-        let txs = self.complement.lock().expect("complement").clone();
-        answer(Box::new(move || txs));
-    }
-
-    fn record(&self, asked: Asked) {
-        self.asked.lock().expect("asked").push(asked);
-    }
-}
-
-impl PoolDoor for FakePool {
-    fn session(&self, _id: SocketId) -> Arc<dyn SessionPool> {
-        self.doors_open
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Arc::new(FakeSession {
-            pool: self.me.upgrade().expect("the pool is alive"),
-        })
-    }
-
-    fn shown(&self, tx: &TxId) {
-        self.record(Asked::Shown(*tx));
-    }
-
-    fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer) {
-        self.record(Asked::Complement(known));
-        let mut gate = self.complement_gate.lock().expect("complement gate");
-        if let Some(waiting) = gate.as_mut() {
-            waiting.push(answer);
-            return;
-        }
-        drop(gate);
-        self.answer_complement(answer);
-    }
-
-    fn shown_ids(&self) -> Vec<TxId> {
-        self.shown_ids.lock().expect("shown ids").clone()
-    }
-}
-
-/// Opens the pool's complement gate when dropped, a panic's unwinding
-/// included: a session left waiting on a closed gate would keep the rig
-/// from ending.
-pub struct AnswersOnDrop<'a>(pub &'a FakePool);
-
-impl Drop for AnswersOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.open_complement_gate();
-    }
+/// Wait for `read` on a thread of its own and send its answer on the
+/// returned receiver. Not on the rig's runtime: a held offer blocks the
+/// worker the relay task runs on, and a reader woken there would wait with
+/// it, so the answer would seem not given while the task is held.
+fn asked_on_a_thread<T: Send + 'static>(
+    read: impl std::future::Future<Output = T> + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (send, answer) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a reader's runtime");
+        let _gone = send.send(runtime.block_on(read));
+    });
+    answer
 }
 
 /// The keys the rig's owners ask with: chain sync asks nothing here.
@@ -415,6 +183,7 @@ pub struct Keys;
 impl Asks for Keys {
     type Sync = ();
     type Relay = RefillKey;
+    type RelayIntake = shekyl_relay::owner::Intake;
 }
 
 /// The other owners: a peers owner with nothing to say, and recorders.
@@ -577,6 +346,35 @@ pub struct Rig {
 }
 
 impl Rig {
+    /// The zone's reads, asked of the relay task and waited for: the test
+    /// thread may block.
+    pub fn snapshot(&self) -> RelaySnapshot {
+        self.runtime
+            .block_on(self.relay.snapshot())
+            .expect("the relay task answers")
+    }
+
+    /// Ask the relay task for the zone's reads. The answer comes on the
+    /// returned receiver, as [`Self::ask_origin`]'s.
+    pub fn ask_snapshot(
+        &self,
+    ) -> std::sync::mpsc::Receiver<Result<RelaySnapshot, shekyl_relay::owner::RelayStopped>> {
+        let relay = self.relay.clone();
+        asked_on_a_thread(async move { relay.snapshot().await })
+    }
+
+    /// Ask the relay task what it holds of `tx`. The answer comes on the
+    /// returned receiver, so the test thread may hold the task meanwhile.
+    pub fn ask_origin(
+        &self,
+        tx: TxId,
+    ) -> std::sync::mpsc::Receiver<
+        Result<Option<shekyl_relay::OriginPublication>, shekyl_relay::owner::RelayStopped>,
+    > {
+        let relay = self.relay.clone();
+        asked_on_a_thread(async move { relay.origin(tx).await })
+    }
+
     pub fn build(build: Build) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -962,9 +760,22 @@ pub fn batch_of(heard: &Heard) -> Batch {
 
 impl Drop for Rig {
     fn drop(&mut self) {
+        // A test that failed while the pool held answers back would leave
+        // the task waiting on them: answered here, the rig stops and the
+        // failure is reported instead of a hang.
+        self.pool.answer_deferred();
+        self.pool.release_offers();
+        self.pool.release_takes();
         self.relay.stop();
         self.layer.shutdown();
         self.engine.close();
+        if !thread::panicking() {
+            assert!(
+                !self.pool.hold_lapsed(),
+                "a gate's hold lapsed before the test let it go: the test did \
+                 not prove what it held"
+            );
+        }
     }
 }
 
@@ -985,7 +796,7 @@ pub fn carrier_rig_from(build: Build) -> Rig {
         ..build
     });
     wait_until("fixture: the zone must run the carrier", || {
-        rig.relay.snapshot().noise
+        rig.snapshot().noise
     });
     rig
 }

@@ -186,12 +186,35 @@ mod tests {
             if *method == Method::CreateWallet {
                 crate::lifecycle::hold_create_wallet_names(&mut fields);
             }
+            let mut keywords: Vec<String> = Vec::new();
             for (kind, names) in [("parameter", parameters), ("field", fields)] {
                 for row in names.rows {
                     out.push_str(&format!("{name}\t{kind}\t{}\t{}\n", row.holder, row.name));
                 }
+                for word in names.keywords {
+                    if !keywords.contains(&word) {
+                        keywords.push(word);
+                    }
+                }
                 faults.extend(names.faults);
             }
+            for word in keywords {
+                out.push_str(&format!("{name}\tkeyword\t\t{word}\n"));
+            }
+        }
+        // An error's `data` is not reachable from the table; its keywords are
+        // the sets `WalletRpcError::data` writes (`INPUT_GRAMMAR.md` §16.14).
+        let mut data = shekyl_wallet_contract::names::Names::default();
+        shekyl_wallet_contract::error::WalletRpcError::data_keywords(&mut data);
+        for word in data.keywords {
+            out.push_str(&format!("error\tkeyword\t\t{word}\n"));
+        }
+        faults.extend(data.faults);
+        // Every error code's name, which a client reads beside its number:
+        // the walk gate holds each segment to IG-4 (`INPUT_GRAMMAR.md`
+        // §16.14, IG-Q86).
+        for code in shekyl_wallet_contract::error::WalletRpcErrorCode::ALL {
+            out.push_str(&format!("error\tcode\t\t{}\n", code.name()));
         }
         (out, faults)
     }
@@ -208,6 +231,24 @@ mod tests {
             rendered,
             "run: cargo test -p shekyl-wallet-rpc --lib -- --ignored write_the_names"
         );
+    }
+
+    /// `LONGEST_KEYWORD`, from which a reader's kept-word maximum is
+    /// derived, is the longest keyword the table publishes. Red edit: give
+    /// a set a longer word.
+    #[test]
+    fn the_longest_keyword_is_the_stated_one() {
+        let (rendered, _) = render_names();
+        let longest = rendered
+            .lines()
+            .filter_map(|line| {
+                let cells: Vec<&str> = line.split('\t').collect();
+                (cells.get(1) == Some(&"keyword"))
+                    .then(|| cells.get(3).map_or(0, |word| word.len()))
+            })
+            .max()
+            .expect("the table publishes keywords");
+        assert_eq!(longest, shekyl_wallet_contract::keyword::LONGEST_KEYWORD);
     }
 
     #[test]

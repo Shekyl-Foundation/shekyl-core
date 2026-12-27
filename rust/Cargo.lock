@@ -4138,6 +4138,7 @@ dependencies = [
  "shekyl-daemon-config",
  "shekyl-daemon-rpc",
  "shekyl-difficulty",
+ "shekyl-draw-rng",
  "shekyl-economics",
  "shekyl-genesis-tool",
  "shekyl-harness-spender",
@@ -4150,6 +4151,7 @@ dependencies = [
  "shekyl-onion-v3",
  "shekyl-options",
  "shekyl-p2p",
+ "shekyl-p2p-session",
  "shekyl-p2p-transport",
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
@@ -4309,8 +4311,10 @@ dependencies = [
  "shekyl-p-store",
  "shekyl-socks",
  "shekyl-timing-engine",
+ "shekyl-tor-control-client",
  "shekyl-types",
  "shekyl-wire",
+ "socket2",
  "tokio",
 ]
 
