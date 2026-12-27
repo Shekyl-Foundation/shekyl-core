@@ -2459,8 +2459,6 @@ impl From<SignFault> for WalletRpcError {
 // The daemon: each fault, named where it was raised, to its own code.
 // ---------------------------------------------------------------------------
 
-/// The wallet RPC code for a channel failure. A new fault is named here.
-/// [`WalletRpcError::code`] does not grow an inner match.
 /// The code of an address class: one each, no catch-all.
 const fn address_class_code(class: AddressClass) -> WalletRpcErrorCode {
     match class {
@@ -2489,6 +2487,8 @@ const fn address_class_keyword(class: AddressClass) -> &'static str {
     }
 }
 
+/// The wallet RPC code for a channel failure. A new fault is named here.
+/// [`WalletRpcError::code`] does not grow an inner match.
 const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> WalletRpcErrorCode {
     use shekyl_rpc_client::WalletChannelFault as Fault;
     match fault {

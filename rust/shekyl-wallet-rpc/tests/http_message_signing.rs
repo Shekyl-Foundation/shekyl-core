@@ -205,12 +205,10 @@ async fn sign_and_the_full_verify_taxonomy() {
 
     // ── Classical-only display form: valid address, wrong shape for
     // this operation — -29139 ADDRESS_DISPLAY_ONLY. Built with
-    // `encode_classical_display()` (the form users actually hold), NOT
+    // `encode_classical_display()` (the form users actually hold), not
     // by splitting the full string at the segment separator: the first
-    // bech32m segment of a full address is the 81-byte BOUND payload,
-    // which fails plain address decode as InvalidAddress and would
-    // leave the ClassicalOnly arm of the engine taxonomy unexercised
-    // end to end.
+    // segment of a full address is the bound classical segment, which
+    // is damaged, not the display form.
     let classical = shekyl_address::ShekylAddress::decode_for_network(
         &address,
         shekyl_address::Network::Stagenet,

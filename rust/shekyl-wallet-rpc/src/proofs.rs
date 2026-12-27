@@ -18,17 +18,15 @@
 //!   chain, so they dial the tenant's daemon directly
 //!   ([`crate::lifecycle::make_daemon`]) and never touch wallet state.
 //!
-//! The counterparty address is compared and bound in DECODED form
-//! (contract `GetTxProofParams`): Bech32m admits an all-uppercase
-//! encoding of the same address, so raw string comparison would
-//! silently misroute direction selection. Proofs bind the full hybrid
-//! address (`network ‖ spend ‖ view ‖ ml_kem_encap_key`), so the
-//! classical-only address form is refused as `-29139 ADDRESS_DISPLAY_ONLY` here rather than
-//! failing verification confusingly downstream.
+//! The counterparty address is compared and bound in decoded form
+//! (contract `GetTxProofParams`). Proofs bind the full hybrid address
+//! (`spend ‖ view ‖ ml_kem_encap_key`), so the string is admitted through
+//! [`PaymentAddress`]: the display form is `-29139 ADDRESS_DISPLAY_ONLY`,
+//! capitals included, rather than failing verification downstream.
 
 use serde::Deserialize;
 use serde_json::Value;
-use shekyl_address::{AddressClass, ShekylAddress};
+use shekyl_address::{PaymentAddress, ShekylAddress};
 use shekyl_engine_core::engine::proofs::{self, CheckedReserveProof, CheckedTxProof};
 
 /// The longest payment-proof string, in characters: the tx proof armor's
@@ -279,25 +277,19 @@ fn parse_txid(s: &str) -> Result<[u8; 32], WalletRpcError> {
 
 /// Decode a proof-bound address against the tenant's network.
 ///
-/// A refusal takes its address class's code (-29135 to -29142). The
-/// classical-only (single-segment) form is the display-only class: proofs
-/// bind the full hybrid address bytes and OUTBOUND verification
-/// re-encapsulates against the ML-KEM key, so an address without its PQC
-/// segment can never verify, and refusing here beats a confusing
-/// `valid: false` downstream. Parse detail is logged server-side, not
-/// echoed (the input is client-controlled).
+/// The door is [`PaymentAddress`]: the same admission a send uses, so a
+/// display address written in capitals is the display-only class and not a
+/// spelling class. Proofs bind the full hybrid address and outbound
+/// verification re-encapsulates against the ML-KEM key, so an address
+/// without that key can never verify. Parse detail is logged server-side,
+/// not echoed (the input is client-controlled).
 fn decode_proof_address(s: &str, network: Network) -> Result<ShekylAddress, WalletRpcError> {
-    let address = ShekylAddress::decode_for_network(s, network).map_err(|e| {
-        tracing::warn!(detail = %e, "proof address decode failed");
-        WalletRpcError::Address { class: e.class() }
-    })?;
-    if !address.has_pqc_segment() {
-        tracing::warn!("proof address lacks the PQC segment (classical-only form)");
-        return Err(WalletRpcError::Address {
-            class: AddressClass::DisplayOnly,
-        });
-    }
-    Ok(address)
+    PaymentAddress::decode(s, network)
+        .map(PaymentAddress::into_inner)
+        .map_err(|e| {
+            tracing::warn!(detail = %e, "proof address decode failed");
+            WalletRpcError::Address { class: e.class() }
+        })
 }
 
 #[cfg(test)]
@@ -366,6 +358,12 @@ mod tests {
         let display = addr.encode_classical_display().expect("display form");
         let err = decode_proof_address(&display, shekyl_address::Network::Stagenet)
             .expect_err("classical-only must refuse");
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDisplayOnly);
+        let err = decode_proof_address(
+            &display.to_ascii_uppercase(),
+            shekyl_address::Network::Stagenet,
+        )
+        .expect_err("capitals of the display form are still the display form");
         assert_eq!(err.code(), WalletRpcErrorCode::AddressDisplayOnly);
         // A full address's first segment alone is a cut address, not the
         // display form: it carries the tag the display form leaves out.

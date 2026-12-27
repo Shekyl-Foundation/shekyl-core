@@ -68,12 +68,8 @@ impl From<VerifyMessageError> for WalletRpcError {
     fn from(err: VerifyMessageError) -> Self {
         match err {
             // The signer's address takes its class's code, as a send's
-            // recipient does. The display form cannot verify: it is that
-            // class.
+            // recipient does. The display form is that class.
             VerifyMessageError::InvalidAddress(class) => WalletRpcError::Address { class },
-            VerifyMessageError::ClassicalOnly => WalletRpcError::Address {
-                class: shekyl_engine_core::engine::AddressClass::DisplayOnly,
-            },
             VerifyMessageError::Crypto(inner) => WalletRpcError::from(inner),
         }
     }
@@ -161,7 +157,10 @@ mod tests {
             WalletRpcErrorCode::AddressSpliced
         );
         assert_eq!(
-            WalletRpcError::from(VerifyMessageError::ClassicalOnly).code(),
+            WalletRpcError::from(VerifyMessageError::InvalidAddress(
+                AddressClass::DisplayOnly
+            ))
+            .code(),
             WalletRpcErrorCode::AddressDisplayOnly
         );
     }
