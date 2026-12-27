@@ -8,9 +8,11 @@
 //! §4 + §7.X C4).
 //!
 //! `LocalRefresh` is the Stage 1 production [`RefreshEngine`] body
-//! — an aggregate that owns its [`ViewMaterial`] for the
-//! a-instance-scoped lifetime per §5.4.7 R4 and implements the
-//! producer-side contract on top of [`shekyl_scanner::Scanner`].
+//! — a worker that holds no secret. It fetches each block and sends it to
+//! the key owner, which holds the wallet's [`shekyl_scanner::Scanner`] and
+//! scans it ([`KeyEngineHandle::scan_block`], `OWNERSHIP_ROUND.md`
+//! `OW-F7`); the worker implements the rest of the producer-side contract
+//! around that step.
 //! Stage 4 swaps `LocalRefresh` for an `ActorRef<RefreshActor>`
 //! that wraps an actor body around the same logic; the trait
 //! surface holds across the swap.
@@ -39,13 +41,8 @@
 //!    this site lands at C5 alongside the `RpcError → ProtocolErrorKind`
 //!    classifier (per §7.X C5 "Producer-side `RpcError`
 //!    classification").
-//! 3. **Scanner construction** — a fresh
-//!    [`shekyl_scanner::Scanner`] is built from
-//!    [`LocalRefresh::view_material`] per attempt (the view-material
-//!    bytes are copied into [`Zeroizing<…>`](Zeroizing) wrappers
-//!    the scanner takes ownership of; the scanner's
-//!    [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop) chain wipes them
-//!    at attempt end).
+//! 3. (No scanner here: the key owner holds the one the wallet's checked
+//!    keys built.)
 //! 4. **Cancellation checkpoint 3** (pre-scan) — observed before
 //!    the per-block scan loop begins.
 //! 5. **Per-block scan loop** — for each height from
@@ -71,8 +68,10 @@
 //!      own size gate at
 //!      [`Scanner::scan_with_cancel`](shekyl_scanner::Scanner::scan_with_cancel)
 //!      entry is redundant defense-in-depth);
-//!    - [`Scanner::scan_with_cancel`](shekyl_scanner::Scanner::scan_with_cancel)
-//!      scans the block with **cancellation checkpoint 5** firing
+//!    - the key owner scans the block
+//!      ([`Scanner::scan_with_cancel`](shekyl_scanner::Scanner::scan_with_cancel)
+//!      inside [`KeyEngineHandle::scan_block`]) with **cancellation
+//!      checkpoint 5** firing
 //!      at the per-output safe-point (per the F11-S §7.Y
 //!      disposition that escalated checkpoint 5 from
 //!      per-transaction to per-output granularity);
@@ -92,8 +91,10 @@
 //! 6. **Atomicity-under-cancellation (R7)** — at any
 //!    cancellation observation (checkpoints 2, 3, or 5), all
 //!    in-flight per-block partial state is discarded; the
-//!    [`Scanner`]'s [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop)
-//!    chain handles the per-block secret-bearing materials.
+//!    per-output secret-bearing materials drop inside the key owner.
+//!    A cancellation while the block waits in the key owner's inbox
+//!    returns at once: the wait is raced against the token, and the
+//!    scan, when it runs, sees the token before its first output.
 //!    [`LocalRefreshError::Cancelled`] propagates to the
 //!    orchestrator.
 //!
@@ -123,12 +124,13 @@
 //! fires at the **per-output safe-point** between consecutive
 //! per-output decap iterations within a transaction's scan loop.
 //! The safe-point is the iteration boundary AFTER the prior
-//! per-output [`Zeroizing<…>`](Zeroizing) materials drop and
+//! per-output `Zeroizing<…>` materials drop and
 //! BEFORE the next per-output view-tag / hybrid-decap / key-image
 //! derivation begins. Mid-derivation firing is forbidden;
 //! the per-output drop window is the audited safe-point pin.
 //!
-//! The mechanism: [`LocalRefresh::produce_scan_result`] calls
+//! The mechanism: [`LocalRefresh::produce_scan_result`] sends the
+//! block and a clone of its token to the key owner, which calls
 //! [`Scanner::scan_with_cancel`](shekyl_scanner::Scanner::scan_with_cancel)
 //! with a closure that reads [`CancellationToken::is_cancelled`].
 //! The scanner-side helper exposes per-output safe-points by
@@ -151,14 +153,12 @@
 //! span, and a daemon payload cannot land in it.
 //!
 //! [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`]: ../../../../docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md
-//! [`Scanner`]: shekyl_scanner::Scanner
 //! [`ScanError::InvalidScannableBlock`]: shekyl_scanner::ScanError
-//! [`Zeroizing`]: zeroize::Zeroizing
+//! [`KeyEngineHandle::scan_block`]: super::key_actor::KeyEngineHandle::scan_block
 
 use std::time::Duration;
 
-use curve25519_dalek::edwards::CompressedEdwardsY;
-use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Scanner, ViewPair, MAX_OUTPUTS};
+use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, MAX_OUTPUTS};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, CurveTreeRoot, PCanonicalId};
 use shekyl_wire::Input;
 use std::collections::BTreeMap;
@@ -166,14 +166,13 @@ use std::collections::BTreeMap;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
-use zeroize::Zeroizing;
 
 use super::curve_tree_decode;
 use super::diagnostics::{DiagnosticSink, MalformedKind, RefreshDiagnostic, SuppressedClass};
+use super::key_actor::KeyEngineHandle;
 use super::refresh::{LedgerSnapshot, RefreshOptions, RefreshPhase, RefreshProgress};
 use super::traits::daemon::DaemonEngine;
 use super::traits::refresh::RefreshEngine;
-use super::view_material::ViewMaterial;
 use crate::engine::bond_watch::{exit_releases_in, sightings_in};
 use crate::scan::ExitReleaseObserved;
 use crate::scan::{
@@ -232,19 +231,17 @@ const MAX_REORG_REWINDS_PER_ATTEMPT: u32 = 8;
 
 /// The Stage 1 production [`RefreshEngine`] implementor.
 ///
-/// Holds [`ViewMaterial`] for the a-instance-scoped lifetime per
-/// §5.4.7 R4; each call to
-/// [`Self::produce_scan_result`] builds a fresh
-/// [`shekyl_scanner::Scanner`] from the view material, runs the
-/// producer-side scan loop, and returns either a complete
-/// [`ScanResult`] or [`LocalRefreshError`]. See the module-level
-/// rustdoc for the full per-attempt flow.
+/// Holds a handle to the key owner and no secret; each call to
+/// [`Self::produce_scan_result`] runs the producer-side scan loop,
+/// sending each block to the key owner to scan, and returns either a
+/// complete [`ScanResult`] or [`LocalRefreshError`]. See the
+/// module-level rustdoc for the full per-attempt flow.
 ///
 /// # Construction
 ///
-/// [`Self::new`] consumes a [`ViewMaterial`] by move (the type is
-/// not [`Clone`]) and is the empty-watch constructor. The assemble
-/// path uses [`Self::with_bond_watch`] to arm the probe-id map.
+/// [`Self::new`] takes the key owner's handle and is the empty-watch
+/// constructor. The assemble path uses [`Self::with_bond_watch`] to arm
+/// the probe-id map. The constructors are `pub(crate)`, as the handle is.
 /// Once constructed, `LocalRefresh` is shared `&LocalRefresh` for
 /// the orchestrator's lifetime — calls are `&self`, with all
 /// per-attempt state living in local variables of
@@ -252,7 +249,7 @@ const MAX_REORG_REWINDS_PER_ATTEMPT: u32 = 8;
 ///
 /// # `#[non_exhaustive]` not used
 ///
-/// Every `LocalRefresh` field is private (`view_material`,
+/// Every `LocalRefresh` field is private (`key`,
 /// `scan_start_floor`, `bond_watch`). External callers cannot
 /// construct or pattern-match against the struct shape regardless
 /// of the outer `pub` visibility — they reach the type only through
@@ -274,11 +271,9 @@ const MAX_REORG_REWINDS_PER_ATTEMPT: u32 = 8;
 /// `pub(crate)` annotation on the trait without changing
 /// anything in this file.
 pub struct LocalRefresh {
-    /// View-and-spend material handed in at construction. Owned
-    /// for the implementor's lifetime; the
-    /// [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop) chain wipes the
-    /// secret bytes when the implementor drops.
-    view_material: ViewMaterial,
+    /// The key owner, which scans each block. Holding it is the authority
+    /// to ask for a scan; it carries no secret.
+    key: KeyEngineHandle,
     /// Minimum block height for the producer scan loop (wallet
     /// birthday + session overrides). Zero means scan from
     /// `synced_height + 1` only. The orchestrator anchors the ledger
@@ -305,36 +300,31 @@ pub struct LocalRefresh {
 }
 
 impl LocalRefresh {
-    /// Construct a [`LocalRefresh`] from owned [`ViewMaterial`] and the
-    /// scan floor, with an empty bond watch. Test doubles and wrappers
+    /// Construct a [`LocalRefresh`] over the key owner and the scan floor,
+    /// with an empty bond watch. Test doubles and wrappers
     /// that do not reconstruct staking use this; assemble uses
     /// [`Self::with_bond_watch`] — EXCEPT when the sealed staking
     /// evidence is unreadable, where assemble deliberately falls back
     /// here: the retired refusal set is unknown, so an armed watch could
     /// re-adopt durably retired slots (see the open-time reconcile in
     /// `lifecycle.rs`).
-    ///
-    /// The view material is held for `LocalRefresh`'s lifetime
-    /// per §5.4.7 R4 a-instance-scoped; on drop the embedded
-    /// [`ViewMaterial`]'s [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop)
-    /// chain wipes the secret bytes.
-    pub const fn new(
-        view_material: ViewMaterial,
+    pub(crate) const fn new(
+        key: KeyEngineHandle,
         scan_start_floor: shekyl_types::BlockHeight,
     ) -> Self {
-        Self::with_bond_watch(view_material, scan_start_floor, BTreeMap::new())
+        Self::with_bond_watch(key, scan_start_floor, BTreeMap::new())
     }
 
     /// Arm the principal scan's bond watch (SA-R-6): `id → slot` inverted
     /// from the open-built probe-id cache. The only production caller is
     /// `assemble`, the seam that already holds the cache.
-    pub const fn with_bond_watch(
-        view_material: ViewMaterial,
+    pub(crate) const fn with_bond_watch(
+        key: KeyEngineHandle,
         scan_start_floor: shekyl_types::BlockHeight,
         bond_watch: BTreeMap<PCanonicalId, u32>,
     ) -> Self {
         Self {
-            view_material,
+            key,
             scan_start_floor,
             bond_watch,
             release_watch: BTreeMap::new(),
@@ -343,7 +333,7 @@ impl LocalRefresh {
 
     /// Arm the release watch. The only production caller is `assemble`.
     #[must_use]
-    pub fn with_release_watch(mut self, release_watch: BTreeMap<PCanonicalId, u32>) -> Self {
+    pub(crate) fn with_release_watch(mut self, release_watch: BTreeMap<PCanonicalId, u32>) -> Self {
         self.release_watch = release_watch;
         self
     }
@@ -359,44 +349,6 @@ impl LocalRefresh {
     #[cfg(test)]
     pub(crate) fn bond_watch_is_armed(&self) -> bool {
         !self.bond_watch.is_empty()
-    }
-
-    /// Build a fresh [`Scanner`] from
-    /// [`Self::view_material`]. Called once per
-    /// [`Self::produce_scan_result`] attempt; the scanner's
-    /// secret-bearing internal copies are wiped via
-    /// [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop) at attempt end.
-    ///
-    /// Returns [`LocalRefreshError::Internal`] if scanner
-    /// construction fails. Scanner construction failure is not
-    /// reachable from adversarial input: the view-material is the
-    /// wallet's own key material, validated at wallet open time;
-    /// failure here indicates a structural invariant violation
-    /// rather than a daemon-driven failure mode.
-    fn build_scanner(&self) -> Result<Scanner, LocalRefreshError> {
-        let spend_pub =
-            CompressedEdwardsY::from_slice(self.view_material.spend_pub.compress().as_bytes())
-                .map_err(|_| LocalRefreshError::Internal)?
-                .decompress()
-                .ok_or(LocalRefreshError::Internal)?;
-
-        // The view material's `view_scalar` is already a
-        // `Zeroizing<Scalar>`. The scanner needs a `Zeroizing<Scalar>`
-        // by value; copy the inner scalar/bytes into fresh
-        // wrappers so the originals remain owned by `ViewMaterial`
-        // for the implementor's lifetime. `Zeroizing<T>` derefs
-        // to `T` via `Deref`; `Scalar` and `[u8; 32]` are `Copy`
-        // so `*` alone suffices, while `Vec<u8>` needs `.clone()`
-        // on the dereferenced inner.
-        let view_scalar = Zeroizing::new(*self.view_material.view_scalar);
-        let x25519_sk: Zeroizing<[u8; 32]> = Zeroizing::new(*self.view_material.x25519_sk);
-        let ml_kem_dk: Zeroizing<Vec<u8>> = Zeroizing::new((*self.view_material.ml_kem_dk).clone());
-
-        let view_pair = ViewPair::new(spend_pub, view_scalar, x25519_sk, ml_kem_dk)
-            .map_err(|_| LocalRefreshError::Internal)?;
-
-        let spend_secret: Zeroizing<[u8; 32]> = Zeroizing::new(*self.view_material.spend_secret);
-        Ok(Scanner::new(view_pair, spend_secret))
     }
 }
 
@@ -594,8 +546,6 @@ impl RefreshEngine for LocalRefresh {
                 return Err(LocalRefreshError::Cancelled);
             }
 
-            let mut scanner = self.build_scanner()?;
-
             // Scan from the snapshot's next scan height: genesis when
             // nothing is scanned, otherwise the block after the tip. The
             // birthday floor skip is realized entirely by the orchestrator's
@@ -660,7 +610,7 @@ impl RefreshEngine for LocalRefresh {
             };
 
             // Per-block scan loop with checkpoint-5 per-output
-            // cancellation via Scanner::scan_with_cancel.
+            // cancellation inside the key owner's scan.
             let mut effective_start = start;
             let mut block_hashes: Vec<(BlockHeight, BlockHash)> = Vec::new();
             let mut new_transfers: Vec<DetectedTransfer> = Vec::new();
@@ -952,16 +902,21 @@ impl RefreshEngine for LocalRefresh {
                 block_leaves.push((h, leaves));
                 block_curve_tree_roots.push((h, scannable.block.header.curve_tree_root));
 
-                // Per-output safe-point cancellation (checkpoint 5)
-                // via Scanner::scan_with_cancel. The closure reads
-                // cancel.is_cancelled() at the top of each output
-                // iteration inside scan_transaction_with_cancel
-                // (the prep-1 API): after prior per-output
-                // Zeroizing materials drop, before next iteration's
-                // secret derivation begins.
-                let mut is_cancelled_closure = || cancel.is_cancelled();
-                let outcome = scanner
-                    .scan_with_cancel(scannable, &mut is_cancelled_closure)
+                // The key owner scans the block (OW-F7), with per-output
+                // safe-point cancellation (checkpoint 5): its scanner
+                // reads the token at the top of each output iteration,
+                // after the prior output's Zeroizing materials drop and
+                // before the next one's secret derivation begins. The
+                // wait for the owner is raced against the token, so a
+                // block queued behind a signing does not hold a
+                // cancelled attempt.
+                let scanned = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(LocalRefreshError::Cancelled),
+                    scanned = self.key.scan_block(scannable, cancel.clone()) => scanned,
+                };
+                let outcome = scanned
+                    .map_err(|_stopped| LocalRefreshError::KeyOwnerStopped)?
                     .map_err(|source| {
                         // Scanner-side structural rejection. Emit
                         // a typed DaemonMalformed { InvalidBlockStructure }

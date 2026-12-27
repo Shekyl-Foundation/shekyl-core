@@ -14,6 +14,8 @@ use shekyl_rpc_channel::handshake::StaticPublic;
 use shekyl_rpc_grants::GrantSet;
 use shekyl_rpc_types::operator::Command;
 
+use crate::{ReplyBound, RpcError};
+
 use super::{
     load_or_create_client_key, read_bundle_file, read_client_key, BundleFileFault, ChannelFault,
     ChannelTarget, KeyOrigin, Leg, Pool,
@@ -157,12 +159,16 @@ pub struct WalletChannel {
     /// The pool every clone shares, renewed in place by [`Self::reopen`].
     pool: Arc<Pool>,
     within: Duration,
+    /// The longest reply a call on this clone reads ([`Self::reply_bounded`]);
+    /// `None` reads the whole reply.
+    reply_bound: Option<ReplyBound>,
 }
 
 impl std::fmt::Debug for WalletChannel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WalletChannel")
             .field("within", &self.within)
+            .field("reply_bound", &self.reply_bound)
             .finish_non_exhaustive()
     }
 }
@@ -177,6 +183,7 @@ impl WalletChannel {
         Self {
             pool: Pool::new(runtime, target, GrantSet::ALL),
             within,
+            reply_bound: None,
         }
     }
 
@@ -202,8 +209,20 @@ impl WalletChannel {
     #[must_use]
     pub fn bounded(&self, within: Duration) -> Self {
         Self {
-            pool: Arc::clone(&self.pool),
             within,
+            ..self.clone()
+        }
+    }
+
+    /// This channel with each later call through [`crate::DaemonTransport`]
+    /// reading no more than `bound` of the reply: the same pool. A reply
+    /// past it is refused before the rest is read, and the session that
+    /// carried it is dropped ([`Pool::post_within`]).
+    #[must_use]
+    pub(crate) fn reply_bounded(&self, bound: ReplyBound) -> Self {
+        Self {
+            reply_bound: Some(bound),
+            ..self.clone()
         }
     }
 
@@ -212,8 +231,22 @@ impl WalletChannel {
     /// The pool's call bound is this channel's bound. A deadline is
     /// [`ChannelFault::Budget`]. A connection that ends under the call is
     /// rechecked for revocation, and the body is not sent again.
+    ///
+    /// The reply is read whole. A call through [`crate::DaemonTransport`]
+    /// reads no more than this clone's [`Self::reply_bounded`].
     pub async fn post(&self, body: Vec<u8>) -> Result<Vec<u8>, ChannelFault> {
         self.pool.post(body, self.within).await
+    }
+
+    /// [`Self::post`] read no further than this clone's reply bound, as
+    /// the transport's answer: a reply past the bound is
+    /// [`ReplyBound::exceeded`].
+    pub(crate) async fn answer(&self, body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
+        self.pool
+            .post_within(body, self.within, self.reply_bound)
+            .await
+            .map_err(RpcError::from)?
+            .answer()
     }
 
     /// The key's ceiling and the grant the node gave, once a session has

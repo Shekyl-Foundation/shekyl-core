@@ -73,26 +73,22 @@
 //! reordered or miscounted transactions, and an `archived` slot where a
 //! skeleton was asked for. The size bounds are `MAX_BLOCK_BLOB_SIZE` /
 //! `MAX_TX_SIZE` in [`shekyl_wire::Block::from_bytes`] /
-//! [`shekyl_wire::Transaction::from_pruned_bytes`], behind the transport's
-//! reply cap. Retiring the scanner's
+//! [`shekyl_wire::Transaction::from_pruned_bytes`], behind the reply's own
+//! bound (`daemon::reply_bounds::block_show`), checked as the reply is
+//! read. Retiring the scanner's
 //! now-redundant defense-in-depth gates (`scan_transaction_with_cancel`'s
 //! `MAX_OUTPUTS` / timestamp-form gates) to true belt-and-suspenders is a
 //! shekyl-oxide-cutover follow-up tracked in `docs/FOLLOWUPS.md`.
 
 use shekyl_rpc_client::{wire, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
-use shekyl_rpc_types::kinds::{Asked, Bytes, Height, Size};
+use shekyl_rpc_types::kinds::{Asked, Bytes, Size};
 use shekyl_rpc_types::nullable::Nullable;
-use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, BlockTx};
-use shekyl_rpc_types::wire::shared::{OrArchived, Selector};
+use shekyl_rpc_types::wire::block::BlockTx;
+use shekyl_rpc_types::wire::shared::OrArchived;
 use shekyl_scanner::ScannableBlock;
 use shekyl_types::{ArchivalLength, PqcAuthHash, PrunableHash, TxHash};
 use shekyl_wire::{Block, BoundBody, BoundTx, SkeletonTx, SpendOperands};
-
-/// The daemon's cap on `tx_list` for a caller that is not the host
-/// (`bound.tx`); the proofs workflow's batched locator-tx fetch asks in
-/// chunks of this many.
-pub(crate) const TXS_PER_REQUEST: usize = 100;
 
 /// The one scannable-block fetch, and `DaemonEngine::fetch_scannable_block`'s
 /// default: one `block_show` by height under `prune`, which carries the
@@ -105,14 +101,7 @@ pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
 ) -> Result<ScannableBlock, RpcError> {
     let height = u64::try_from(number)
         .map_err(|_| RpcError::InternalError(format!("block height {number} does not fit u64")))?;
-    let reply = rpc
-        .call::<wire::BlockShow>(BlockShowSelect(BlockSelect {
-            select: Selector::Height(Height(height)),
-            pow: false,
-            prune: Some(true),
-            section: Some(false),
-        }))
-        .await?;
+    let reply = super::daemon::reply_bounds::block_show(rpc, height, true).await?;
     let block = parse_block_blob(&reply.body.0, number)?;
     let transactions = bind_block_txs(&block.transaction_hashes, &reply.tx)?;
     // A main-chain block always has a total (RPC 4.8); a `null` here is a
@@ -136,7 +125,7 @@ pub(crate) async fn default_fetch_scannable_block<R: Rpc>(
 /// matches the requested `number`.
 ///
 /// `Block::from_bytes` refuses more than `MAX_BLOCK_BLOB_SIZE` bytes up
-/// front; the transport's reply cap bounds what the decode of the reply
+/// front; the reply's bound, checked as it was read, bounds what its decode
 /// could allocate before that.
 fn parse_block_blob(bytes: &[u8], expected_number: usize) -> Result<Block, RpcError> {
     let block =

@@ -191,7 +191,12 @@ async fn refresh(wallet: &Arc<RwLock<Engine<SoloSigner>>>) {
 }
 
 async fn spendable(wallet: &Arc<RwLock<Engine<SoloSigner>>>) -> AtomicUnits {
-    wallet.read().await.ledger_copy().balance().spendable
+    wallet
+        .read()
+        .await
+        .ledger_copy()
+        .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+        .spendable
 }
 
 async fn address_of(wallet: &Arc<RwLock<Engine<SoloSigner>>>) -> String {

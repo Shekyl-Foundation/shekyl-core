@@ -208,8 +208,6 @@ rust/shekyl-engine-state/src/transfer.rs|pub path_blob: Vec<u8>
 # actual zeroizing memory lives on the real `TransferDetails`.
 rust/shekyl-engine-state/src/transfer.rs|tx_hash: [u8; 32]
 rust/shekyl-engine-state/src/transfer.rs|key: Vec<u8>
-rust/shekyl-engine-state/src/transfer.rs|key_offset: Vec<u8>
-rust/shekyl-engine-state/src/transfer.rs|commitment: Vec<u8>
 rust/shekyl-engine-state/src/transfer.rs|key_image: Option<[u8; 32]>
 # Spend-quadruple leg (WI-RPC-3): the schema mirror of
 # `TransferDetails.spending_tx_hash` — the real field is
@@ -268,3 +266,9 @@ rust/shekyl-engine-state/src/send_record.rs|pub tx_bytes: Option<Vec<u8>>
 # It lives for one reconcile pass, so the pass can change rows after
 # reading them, and is never saved.
 rust/shekyl-engine-state/src/send_reconcile.rs|txid: [u8; 32]
+#
+# `OutputCommitment.point` is an output's on-chain amount-commitment
+# point `C`, compressed: public, the same bytes the chain holds and the
+# membership path pairs with the output key. The mask that opens it is
+# not kept (OW-R5 package 3); the amount beside it is a `u64`.
+rust/shekyl-engine-state/src/output_commitment.rs|point: [u8; 32]

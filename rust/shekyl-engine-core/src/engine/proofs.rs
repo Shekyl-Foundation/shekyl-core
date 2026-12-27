@@ -9,11 +9,11 @@
 //! `rust/shekyl-proofs` primitives:
 //!
 //! - **`get_tx_proof`** — direction by decoded-address ownership (own
-//!   primary address ⇒ INBOUND, anything else ⇒ OUTBOUND). INBOUND signs
-//!   inside the key actor over per-output secrets re-derived from stored
-//!   source ciphertexts; OUTBOUND signs with the retained per-tx secret
-//!   (`TxMetaBlock.tx_keys`) engine-side — see
-//!   [`super::proof_bridge`]'s module docs for the split rationale.
+//!   primary address ⇒ INBOUND, anything else ⇒ OUTBOUND). Both sign
+//!   inside the key actor: INBOUND over per-output secrets re-derived from
+//!   stored source ciphertexts, OUTBOUND with the send's transaction key,
+//!   by the key owner's transaction-key operation, which takes the send's
+//!   journal row — see [`super::proof_bridge`]'s module docs.
 //! - **`get_reserve_proof`** — selects from every on-chain output in the
 //!   balance: spendable and incoming (`reserve_candidates`),
 //!   largest-first — the contract's fewest-beacons choice — and signs
@@ -74,17 +74,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_address::ShekylAddress;
-use shekyl_crypto_pq::kem::{HybridCiphertext, SharedSecret};
+use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
-use shekyl_crypto_pq::TxKey;
 use shekyl_encoding::armor::ArmorError;
 use shekyl_proofs::error::ProofError;
 use shekyl_proofs::reserve_proof::{verify_reserve_proof, ReserveOnChainOutput};
-use shekyl_proofs::tx_proof::{
-    generate_outbound_proof_with_secrets, verify_inbound_proof, verify_outbound_proof,
-    OnChainOutput,
-};
+use shekyl_proofs::tx_proof::{verify_inbound_proof, verify_outbound_proof, OnChainOutput};
 use shekyl_rpc_client::{Rpc, RpcError};
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
@@ -93,7 +89,8 @@ use super::error::KeyEngineError;
 use super::key_actor::KeyEngineHandle;
 use super::ledger_owner::LedgerHandle;
 use super::proof_bridge::{
-    InboundProofOutput, InboundProofRequest, ReserveProofOutput, ReserveProofRequest,
+    InboundProofOutput, InboundProofRequest, OutboundProofRequest, ReserveProofOutput,
+    ReserveProofRequest,
 };
 use super::proofs_chain_facts::{chain_tx_of, confirmations_of, fetch_proof_tx, ProofChainView};
 use super::signer::EngineSignerKind;
@@ -196,7 +193,7 @@ pub enum ProofsError {
     #[error("key engine failure: {0}")]
     Key(String),
 
-    /// `shekyl-proofs` refused generation (engine-side OUTBOUND path).
+    /// `shekyl-proofs` refused generation.
     #[error("proof generation failed: {0}")]
     Generate(#[from] ProofError),
 
@@ -411,8 +408,8 @@ pub(crate) struct ProofsCtx<'a, D> {
     /// Daemon RPC: OUTBOUND generation fetches the tx body to enumerate
     /// outputs.
     pub daemon: &'a D,
-    /// Wallet ledger: owned-output enumeration, retained tx secrets,
-    /// reserve selection.
+    /// Wallet ledger: owned-output enumeration, the send journal row an
+    /// OUTBOUND proof is about, reserve selection.
     pub ledger: &'a LedgerHandle,
     /// The wallet's own primary address (INBOUND binding + direction
     /// selection).
@@ -474,93 +471,37 @@ async fn generate_inbound<D: Rpc>(
     })
 }
 
-/// OUTBOUND: read the retained per-tx secret from `tx_meta.tx_keys`
-/// (`-29301` when absent — this wallet did not send the tx, or it
-/// predates retention), fetch the tx body from the daemon to enumerate
-/// outputs, discover which outputs derive to `counterparty` under the
-/// tx key, and sign engine-side (the secret is engine state, not actor
-/// key material).
+/// OUTBOUND: the send's journal row (`-29301` when there is none: this
+/// wallet did not send the tx), the tx body from the daemon for its
+/// outputs and public key, then the key owner's transaction-key operation,
+/// which finds the outputs that pay `counterparty` under the send's key and
+/// signs ([`KeyEngineHandle::generate_outbound_proof`]). The key never
+/// reaches this code.
 async fn generate_outbound<D: Rpc>(
     ctx: &ProofsCtx<'_, D>,
     txid: TxHash,
     counterparty: &ShekylAddress,
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
-    // The owner opens the stored key into its own wiped cell; the reply
-    // moves it without copying the seed.
-    let Some(tx_key): Option<TxKey> = ctx.ledger.open_tx_key(txid).await? else {
+    let Some(row) = ctx.ledger.send_row(txid).await? else {
         return Err(ProofsError::TxSecretUnavailable);
     };
-
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
-    // Any 32 bytes open as a key. The record is this transaction's when
-    // its key makes the bytes of the extra's one `0x01` field.
-    let chain = chain_tx_of(&fetched.tx)?;
-    if !chain.tx_public_key.is(tx_key.public_bytes()) {
-        return Err(ProofsError::TxSecretMismatch);
-    }
-    let on_chain = chain.outputs;
-
-    let recipient_x25519 = address_x25519_pk(counterparty)?;
-    let recipient_outputs = discover_recipient_outputs(
-        &tx_key,
-        &recipient_x25519,
-        &counterparty.ml_kem_encap_key,
-        &on_chain,
-    );
-    if recipient_outputs.is_empty() {
-        return Err(ProofsError::NoProvableOutputs(
-            "no output of the named transaction pays the given address under the retained tx key"
-                .into(),
-        ));
-    }
-
-    let proof_bytes = generate_outbound_proof_with_secrets(
-        &counterparty.network.network_id(),
-        &tx_key,
-        &txid.to_bytes(),
-        &canonical_address_bytes(counterparty),
-        message.as_bytes(),
-        &recipient_outputs,
-    )?;
+    let req = OutboundProofRequest {
+        network_id: counterparty.network.network_id(),
+        row,
+        chain: chain_tx_of(&fetched.tx)?,
+        address_bytes: canonical_address_bytes(counterparty),
+        recipient_x25519_pk: address_x25519_pk(counterparty)?,
+        recipient_ml_kem_ek: counterparty.ml_kem_encap_key.clone(),
+        message: message.as_bytes().to_vec(),
+    };
+    let proof_bytes = ctx.key.generate_outbound_proof(req, ctx.ledger).await?;
 
     Ok(GeneratedTxProof {
         proof: encode_tx_proof(TxProofDirection::Outbound, &proof_bytes)?,
         direction: TxProofDirection::Outbound,
     })
-}
-
-/// Which outputs of `on_chain` derive to the recipient under `tx_key` —
-/// exactly the verifier's KEM re-derivation check
-/// (`verify_outbound_proof` compares the re-derived ephemeral key and
-/// ML-KEM ciphertext against chain data), run generator-side so the
-/// proof names precisely the outputs that will verify.
-///
-/// Returns `(vout_index, combined_ss)` pairs (strictly increasing by
-/// index, by construction) so generation can reuse the derived shared
-/// secrets via [`generate_outbound_proof_with_secrets`] instead of
-/// running the hybrid KEM a second time per output. Each returned
-/// `SharedSecret` is `ZeroizeOnDrop`; non-matching derivations drop —
-/// and wipe — inside the loop.
-fn discover_recipient_outputs(
-    tx_key: &TxKey,
-    recipient_x25519_pk: &[u8; 32],
-    recipient_ml_kem_ek: &[u8],
-    on_chain: &[OnChainOutput],
-) -> Vec<(u64, SharedSecret)> {
-    let mut recipient_outputs = Vec::new();
-    for (i, out) in on_chain.iter().enumerate() {
-        let idx = i as u64;
-        let Ok((ss, eph_pk, ml_kem_ct)) =
-            tx_key.rederive_combined_ss(recipient_x25519_pk, recipient_ml_kem_ek, idx)
-        else {
-            continue;
-        };
-        if eph_pk == out.x25519_eph_pk && ml_kem_ct == out.ml_kem_ct {
-            recipient_outputs.push((idx, ss));
-        }
-    }
-    recipient_outputs
 }
 
 fn encode_tx_proof(direction: TxProofDirection, proof_bytes: &[u8]) -> Result<String, ProofsError> {
@@ -597,11 +538,12 @@ pub(crate) struct ReserveCandidate {
 /// so there is nothing to prove.
 pub(crate) fn reserve_candidates_of(
     wallet: &shekyl_engine_state::WalletLedger,
+    reorg_depth: shekyl_types::BlockCount,
 ) -> Vec<ReserveCandidate> {
     match wallet.ledger.height() {
         Some(tip) => reserve_candidates(
             wallet.ledger.transfers(),
-            shekyl_engine_state::SpendHorizon::at_tip(tip),
+            shekyl_engine_state::SpendHorizon::at_tip(tip, reorg_depth),
             &wallet.spend_locks(),
         ),
         None => Vec::new(),

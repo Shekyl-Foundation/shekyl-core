@@ -176,14 +176,20 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
         "the row names the sender's transaction (rule 82)"
     );
     assert!(!td.is_spendable(
-        shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(u64::MAX),
+            shekyl_engine_state::MIN_REORG_DEPTH
+        ),
         &no_locks()
     ));
 
     let amount = td.amount();
     let summary = BalanceSummary::compute_all_served(
         &ledger.transfers,
-        shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(u64::MAX)),
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(u64::MAX),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
         &shekyl_engine_state::SendJournalBlock::empty(),
     );
     assert_eq!(summary.unspendable, amount, "beside the balance");

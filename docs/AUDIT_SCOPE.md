@@ -196,7 +196,7 @@ For the protocol specification of these properties, see
      - `rust/shekyl-engine-core/src/engine/proofs.rs:367`
      - `rust/shekyl-genesis-tool/src/builder.rs:88`
    - Secret: the view secret is the X25519 secret.
-     `rust/shekyl-engine-core/src/engine/view_material.rs:257` takes it from
+     `rust/shekyl-engine-core/src/engine/local_keys.rs:186` takes it from
      the account's keys (a persona's,
      `rust/shekyl-engine-core/src/engine/pscan/persona_scanner.rs:116`).
      `x25519_shared_secret` (`rust/shekyl-crypto-pq/src/output.rs`) forms the

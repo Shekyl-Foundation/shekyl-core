@@ -89,8 +89,7 @@ use super::p_lane_fee::{p_lane_estimates, PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
-    AssembleEmissionClaim, AssembledEmissionClaim, PersonaHandle, StakeEngineError,
-    StakeEngineHandle,
+    AssembleEmissionClaim, AssembledEmissionClaim, StakeEngineError, StakeEngineHandle,
 };
 use super::traits::FeeEstimates;
 use super::tx_fee_model::InputCount;
@@ -101,9 +100,8 @@ use shekyl_curve_tree::{
     TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-#[cfg(test)]
-use shekyl_types::BlockCount;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_engine_state::SpendHorizon;
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 
 /// Why the claim pipeline refused before (or at) the actor hand-off. Every
 /// arm is caller-recoverable state, not a defect: refetch/resync/refund and
@@ -185,6 +183,10 @@ pub(crate) struct ClaimAssemblyContext<'a> {
     pub reserved: &'a BTreeSet<GlobalOutputIndex>,
     /// The claimant persona's canonical id — the fetch's single query field.
     pub p_canonical_id: PCanonicalId,
+    /// The session's reorg depth (`WalletFile::effective_max_reorg_depth`):
+    /// the pair is spent only once its block is that deep, and in the
+    /// reference's tree.
+    pub reorg_depth: BlockCount,
 }
 
 /// The gather tip and the claim's curve-tree reference height, or a refusal
@@ -235,22 +237,22 @@ fn claim_reference_height(
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (the orchestrator has no ledger access of its own; the engine owns
-/// the header window). `handle` is the operation-scoped slot capability; its
-/// slot also names the designation's record filter.
+/// the header window). `p_slot` names the claiming persona and the
+/// designation's record filter; the stake engine checks it is held when the
+/// assembly arrives.
 ///
 /// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
 /// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
 pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     rpc: &R,
-    handle: PersonaHandle,
+    p_slot: PSlot,
     ctx: ClaimAssemblyContext<'_>,
     estimates: FeeEstimates,
     block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let p_slot = handle.p_slot();
     let anchored = anchor_claim(rpc, &ctx, p_slot, &block_hash_at).await?;
-    let assembled = build_claim(&anchored, handle, &ctx, estimates).await?;
+    let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
     Ok(OrchestratedClaim {
         assembled,
         reference_height: anchored.reference.height,
@@ -329,11 +331,12 @@ async fn anchor_claim<R: WalletChainReader>(
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
     // designation moves into the build's seal).
-    BackingSet::of_persona(ctx.funding_records, p_slot, gather_tip).designate_pair(
-        ctx.pruning_landed,
-        ctx.reserved,
-        reference_height,
-    )?;
+    BackingSet::of_persona(
+        ctx.funding_records,
+        p_slot,
+        SpendHorizon::anchored(gather_tip, reference_height, ctx.reorg_depth),
+    )
+    .designate_pair(ctx.pruning_landed, ctx.reserved)?;
 
     // 5 (the snapshot). One reference, every membership path against it;
     // its depth prices the claim.
@@ -365,7 +368,7 @@ async fn anchor_claim<R: WalletChainReader>(
 /// the sealed operands to the actor.
 async fn build_claim(
     anchored: &AnchoredClaim,
-    handle: PersonaHandle,
+    p_slot: PSlot,
     ctx: &ClaimAssemblyContext<'_>,
     estimates: ValidatedFeeEstimates,
 ) -> Result<AssembledEmissionClaim, ClaimOrchestrationError> {
@@ -373,8 +376,16 @@ async fn build_claim(
     //    the gather tip, provable at the reference — so the handler's
     //    same-tip operand holds by construction (`backing_set.rs` stores
     //    ONE height).
-    let pair = BackingSet::of_persona(ctx.funding_records, handle.p_slot(), anchored.gather_tip)
-        .designate_pair(ctx.pruning_landed, ctx.reserved, anchored.reference.height)?;
+    let pair = BackingSet::of_persona(
+        ctx.funding_records,
+        p_slot,
+        SpendHorizon::anchored(
+            anchored.gather_tip,
+            anchored.reference.height,
+            ctx.reorg_depth,
+        ),
+    )
+    .designate_pair(ctx.pruning_landed, ctx.reserved)?;
 
     // The claim's shape, before any path exists. The emission input's length
     // and the mint come from the kept epochs; the spends are the pair.
@@ -433,7 +444,7 @@ async fn build_claim(
     //    and signing stay inside it) and return the reply unbroadcast.
     ctx.stake
         .assemble_emission_claim(AssembleEmissionClaim {
-            handle,
+            p_slot,
             operands,
             tree_ctx,
             estimates,

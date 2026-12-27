@@ -59,7 +59,6 @@ use crate::engine::lifecycle::EngineCreateParams;
 use crate::engine::local_refresh::LocalRefresh;
 use crate::engine::test_support::{derive_seed, test_block_hash_at, TestDaemon, ROLE_DAEMON};
 use crate::engine::traits::{DaemonEngine, RefreshEngine};
-use crate::engine::view_material::ViewMaterial;
 use crate::engine::{
     Credentials, CurveTreeIngestFault, DaemonClient, Engine, IoError, RefreshError, RefreshOptions,
     SoloSigner,
@@ -231,7 +230,7 @@ async fn drop_releases_slot_for_subsequent_start_refresh() {
 
 /// Deterministic wallet seed shared by every hybrid engine built
 /// via [`make_hybrid_engine_arc`]. Pulled out as a constant (Stage 2)
-/// so tests can re-derive the wallet's [`ViewMaterial`] without an
+/// so tests can re-derive the wallet's keys without an
 /// `Engine::keys()` accessor — that accessor was removed when the
 /// key blob moved into the `KeyActor` (`STAGE_2_KEY_ENGINE_ACTOR.md`
 /// §6). `seed[i] = (i & 0xff) * 17`, matching the prior inline loop.
@@ -250,21 +249,6 @@ const HYBRID_WALLET_SEED: [u8; SEED_BYTES] = {
     }
     seed
 };
-
-/// Re-derive the hybrid wallet's [`ViewMaterial`] from
-/// [`HYBRID_WALLET_SEED`] through the **same** derivation `Engine::create`
-/// runs ([`account_from_seed`] on the network
-/// [`EngineCreateParams::for_test_full`] pins, `Network::Stagenet`). This is
-/// the Stage-2 replacement for `ViewMaterial::try_from_keys(engine.keys())`:
-/// the orchestrator no longer exposes its keys (they live in the
-/// `KeyActor`), so the test re-derives the byte-identical view
-/// material from the known seed instead.
-fn hybrid_engine_view_material() -> ViewMaterial {
-    let (_master, blob) = account_from_seed(&HYBRID_WALLET_SEED, Network::Stagenet)
-        .expect("account_from_seed for the hybrid wallet seed (stagenet)");
-    ViewMaterial::try_from_keys(&blob)
-        .expect("ViewMaterial::try_from_keys against re-derived hybrid blob")
-}
 
 /// Build an `Engine<SoloSigner, TestDaemon>` ready for hybrid
 /// `start_refresh` tests. Returns the `TempDir` alongside so the
@@ -1146,17 +1130,14 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
 
     // Swap the producer slot for the stale-then-real wrapper. The
     // consume-and-rebuild `replace_refresh` needs an owned engine,
-    // so unwrap the single-strong-reference arc, re-derive
-    // `ViewMaterial` from the known hybrid seed (the engine no longer
-    // exposes its keys — they live in the `KeyActor`, §6), wrap it,
-    // and re-wrap the arc.
+    // so unwrap the single-strong-reference arc, build the producer
+    // over the engine's own key owner, wrap it, and re-wrap the arc.
     let arc = {
         let engine = std::sync::Arc::into_inner(arc)
             .expect("arc has one strong reference at this point")
             .into_inner();
-        let vm = hybrid_engine_view_material();
         let refresh = StaleThenRealRefresh::new(LocalRefresh::new(
-            vm,
+            engine.key.clone(),
             shekyl_types::BlockHeight::from_raw(0),
         ));
         let hybrid = engine.replace_refresh(refresh);
@@ -1246,9 +1227,9 @@ async fn hybrid_apply_scan_result_retries_on_concurrent_mutation() {
 ///   wrapper in the `R` position. The outer `StaleThenRealRefresh`
 ///   emits one stale result so the real merge rejects attempt 1
 ///   with [`RefreshError::ConcurrentMutation`] and the orchestrator
-///   retries. The `LocalRefresh` is constructed from the engine's
-///   own keys via [`ViewMaterial::try_from_keys`] — the same path
-///   [`super::lifecycle`] uses at [`Engine::create`] time.
+///   retries. The `LocalRefresh` is constructed over the engine's
+///   own key owner — what [`super::lifecycle`] does at
+///   [`Engine::create`] time.
 ///
 /// What this pins:
 ///
@@ -1309,14 +1290,13 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
     // `make_hybrid_engine_arc`'s internal deterministic-seed loop)
     // is independent of `MASTER_SEED` here, which only seeds the
     // daemon side — the wallet seed is regenerated per fixture and
-    // the keys derived from it are what the refresh wrapper
-    // consumes via `ViewMaterial::try_from_keys` below.
+    // the key owner over the keys derived from it is what the
+    // refresh wrapper scans through below.
     let mock_daemon = TestDaemon::with_seed_and_chain(daemon_seed, linear_chain(6));
 
     // Build the daemon-swapped engine, then chain `replace_refresh`
-    // to land the four-slot composition. The keys accessor is
-    // `pub(crate)`, so the `ViewMaterial` construction happens at
-    // the test site.
+    // to land the four-slot composition, over the engine's own key
+    // owner.
     let (arc, _tmp) = make_hybrid_engine_arc(mock_daemon);
     let arc = {
         // Pull the engine out of the `Arc<RwLock<…>>` to consume it
@@ -1327,14 +1307,12 @@ async fn hybrid_refresh_engine_orchestrator_cancellation_retries() {
         let engine = std::sync::Arc::into_inner(arc)
             .expect("arc has one strong reference at this point")
             .into_inner();
-        // Re-derive ViewMaterial from the known hybrid seed — the
-        // engine no longer exposes its keys (they live in the
-        // `KeyActor`, §6). Wrap it in the (no-failure)
-        // `FaultInjectingRefresh` for four-slot composition, then in
-        // `StaleThenRealRefresh` to drive the one-shot retry.
-        let vm = hybrid_engine_view_material();
+        // The producer scans through the engine's own key owner. Wrap
+        // it in the (no-failure) `FaultInjectingRefresh` for
+        // four-slot composition, then in `StaleThenRealRefresh` to
+        // drive the one-shot retry.
         let refresh = StaleThenRealRefresh::new(FaultInjectingRefresh::new(LocalRefresh::new(
-            vm,
+            engine.key.clone(),
             shekyl_types::BlockHeight::from_raw(0),
         )));
         let hybrid = engine.replace_refresh(refresh);
@@ -2254,7 +2232,7 @@ async fn a_rescan_after_a_reorg_below_the_birthday_walks_the_daemon_to_the_fork(
             .expect("arc has one strong reference at this point")
             .into_inner();
         let refresh = LocalRefresh::new(
-            hybrid_engine_view_material(),
+            engine.key.clone(),
             shekyl_types::BlockHeight::from_raw(BIRTHDAY),
         );
         Arc::new(RwLock::new(engine.replace_refresh(refresh)))

@@ -481,17 +481,25 @@ Bandwidth is added to the disclosure once it has been measured.
   only during a handover.
 
 **As built (2026-12-19), SL-D11 and SL-D19.** `StakeEngine` owns the
-stake from the request to the funding (`stake_engine/open_stake.rs`).
+stake from the request to the funding (`stake_engine/open_stake.rs`; the
+funding itself, `stake_engine/stake_funding.rs`).
 
 - **Saved.** The pending block holds one `UnfundedStake`: its persona, its
   shards, the amount the owner approved, and the first admissible count.
   Nothing is reserved for it and its slot is still the next one
   (pending-post v24).
 - **Messages.** `RequestStake` saves and returns. One task gathers and
-  hands `StakeGathered` back; that handler prices, builds, records and
-  sends. `CancelStake`, `ConfirmStake` and `WithdrawPlan` are messages to
-  the same owner, so none meets a funding half made, and nothing in the
-  gather takes the engine's lock.
+  hands `StakeGathered` back; that handler prices the stake and starts its
+  funding in a task of its own, which builds it, has the owner record it
+  (`FundingBuilt`) and sends it. The gather's answer waits for the
+  funding. `CancelStake`, `ConfirmStake`, `WithdrawPlan`, `StopPersona`
+  and the close's `PauseGather` are messages to the same owner, and each
+  ends a funding of what it changes in its own handler: the task is
+  aborted and the gather answered at once (Rick, 2026-12-25). Nothing is
+  read again when the build comes back, and a funding no longer there is
+  dropped. A build ended half way holds no inputs, one built and not sent
+  releases them, and one ended in its submit is the send journal's.
+  Nothing in the gather or the funding takes the engine's lock.
 - **The inbox** (`OW-R4`) is the stake engine's one mailbox: 64 messages,
   and a sender waits for a place when it is full. Nothing a handler waits
   on waits on the stake engine.
@@ -500,11 +508,10 @@ stake from the request to the funding (`stake_engine/open_stake.rs`).
   funding of one input and 81 s for one at the input cap (`MAX_INPUTS`,
   22), almost all of it the proof (`BENCHMARK_ALIGNMENT.md` BA-G13). The
   proof is made again at most `FUNDING_REBINDS` times if the chain
-  reorganizes under the submit. A serving persona's receipt signatures wait
-  behind the step, and a fetch gives up after 30 s without progress, so the
-  proof leaves the stake engine's mailbox with the keys package: no owner's
-  handler runs a proof (`OWNERSHIP_ROUND.md` `OW-R5`, package 3; Rick,
-  2026-12-23).
+  reorganizes under the submit. A fetch gives up after 30 s without
+  progress, so the step runs in the funding's task and never in a handler:
+  a serving persona's receipt signatures are answered while it proves
+  (`OWNERSHIP_ROUND.md` `OW-R5`, package 3; Rick, 2026-12-23).
 - **An approval is the session's and is not saved.** It covers the amount
   the owner saw. A stake that has come to need more, because fees rose, is
   not funded: it reads `ready` until its owner agrees to the new

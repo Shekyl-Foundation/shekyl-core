@@ -111,11 +111,12 @@ fn provability_boundary_refuses_a_coin_maturing_at_the_reference_height() {
     let (earlier, mut at) = (coin(7), coin(8));
     at.spendable_height = BlockHeight::from_raw(earlier.spendable_height.to_raw() + 1);
     let designate = |records: &[PFundingOutputRecord], reference: BlockHeight| {
-        BackingSet::of_persona(records, PSlot::from_raw(0), reference).designate_pair(
-            &SpentRecordsDurablyPruned::for_test(),
-            &BTreeSet::new(),
-            reference,
+        BackingSet::of_persona(
+            records,
+            PSlot::from_raw(0),
+            crate::engine::test_support::horizon_at(reference.to_raw()),
         )
+        .designate_pair(&SpentRecordsDurablyPruned::for_test(), &BTreeSet::new())
     };
 
     let reference = at.spendable_height;
@@ -240,10 +241,6 @@ mod end_to_end {
         let source = source_at_count(chain_height, vec![], vec![snapshot(2)]);
 
         let stake = spawn_over(&[0], &[], None);
-        let handle = stake
-            .mint_handle(PSlot::from_raw(0))
-            .await
-            .expect("slot 0 held");
         let keys = derive_bundle(0);
         let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
             &keys
@@ -373,16 +370,9 @@ mod end_to_end {
         // daemon that lies "synchronized".
         {
             let syncing = ClaimSourceDaemon::syncing(Arc::clone(&canned));
-            // Its own handle: `PersonaHandle` is deliberately one-shot,
-            // and a refused lane must not consume the one the assertion
-            // path below needs.
-            let bite_handle = stake
-                .mint_handle(PSlot::from_raw(0))
-                .await
-                .expect("slot 0 held");
             let err = orchestrate_emission_claim(
                 &syncing,
-                bite_handle,
+                PSlot::from_raw(0),
                 ClaimAssemblyContext {
                     stake: &stake,
                     tree: &tree,
@@ -390,6 +380,7 @@ mod end_to_end {
                     funding_records: &funding_records,
                     reserved: &reserved,
                     p_canonical_id: p_id,
+                    reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
                 |_| panic!("a refused lane must not reach the block-hash lookup"),
@@ -415,10 +406,7 @@ mod end_to_end {
             let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
             let err = orchestrate_emission_claim(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
-                stake
-                    .mint_handle(PSlot::from_raw(0))
-                    .await
-                    .expect("slot 0 held"),
+                PSlot::from_raw(0),
                 ClaimAssemblyContext {
                     stake: &stake,
                     tree: &tree,
@@ -426,6 +414,7 @@ mod end_to_end {
                     funding_records: &[],
                     reserved: &reserved,
                     p_canonical_id: p_id,
+                    reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
                 |_| panic!("a refused claim must not reach the block-hash lookup"),
@@ -453,7 +442,7 @@ mod end_to_end {
 
         let reply = orchestrate_emission_claim(
             &rpc,
-            handle,
+            PSlot::from_raw(0),
             ClaimAssemblyContext {
                 stake: &stake,
                 tree: &tree,
@@ -461,6 +450,7 @@ mod end_to_end {
                 funding_records: &funding_records,
                 reserved: &reserved,
                 p_canonical_id: p_id,
+                reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
             },
             estimates,
             |height| {

@@ -502,13 +502,13 @@ fn fixed_seed() -> [u8; SEED_BYTES] {
     crate::engine::test_support::fixed_seed(7)
 }
 
-/// The ticket witnesses a durable commit, not an in-memory mutation: a record
+/// The record's save is a durable commit, not an in-memory mutation: a record
 /// persisted, then closed and reopened through the real
 /// seal → `atomic_write_file` → read path, is still present with the cursor
 /// advanced monotonically past the bonded slot. Also covers idempotency (a
 /// repeat persist of the same slot neither duplicates the slot nor moves the
 /// cursor).
-/// A19 audit: a bond record whose save fails mints no ticket **and** is
+/// A19 audit: a bond record whose save fails answers an error **and** is
 /// restored in memory, so no later unrelated save writes a bond record no
 /// bond was signed for. The save is made to fail for real, for any user
 /// ([`BlockedStateSave`](crate::engine::test_support::BlockedStateSave)).
@@ -526,7 +526,7 @@ async fn persist_bond_record_save_failure_restores_the_record() {
     let result = engine.persist_bond_record(PSlot::from_raw(7)).await;
     drop(blocked);
 
-    assert!(result.is_err(), "a failed save mints no ticket");
+    assert!(result.is_err(), "a failed save answers an error");
     let g = engine.ledger.state_copy();
     assert!(
         !g.ledger.staking.staking_enabled,
@@ -560,11 +560,10 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     }
 
     let slot = PSlot::from_raw(7);
-    let ticket = engine
+    engine
         .persist_bond_record(slot)
         .await
         .expect("persist bond record");
-    assert_eq!(ticket.p_slot(), slot);
 
     // In-memory effect: enabled, slot recorded, cursor monotone-advanced past it.
     {
@@ -575,11 +574,10 @@ async fn persist_bond_record_commits_durably_and_survives_reopen() {
     }
 
     // Idempotent: re-persisting the same slot is a no-op on the set and cursor.
-    let ticket_again = engine
+    engine
         .persist_bond_record(slot)
         .await
         .expect("re-persist same slot");
-    assert_eq!(ticket_again.p_slot(), slot);
     {
         let g = engine.ledger.state_copy();
         assert_eq!(g.ledger.staking.bonded_slots, vec![7]);
@@ -904,7 +902,7 @@ async fn staker_reopen_spawns_stake_engine_over_bonded_union_lookahead() {
 
     // The bonded slot is held — reachable for releasing after the seed is gone.
     stake
-        .mint_handle(PSlot::from_raw(3))
+        .persona_canonical_id(PSlot::from_raw(3))
         .await
         .expect("bonded slot 3 is held");
 
@@ -912,7 +910,7 @@ async fn staker_reopen_spawns_stake_engine_over_bonded_union_lookahead() {
     let cursor = 4u32;
     for offset in 0..=ARCHIVAL_PERSONA_LOOKAHEAD {
         stake
-            .mint_handle(PSlot::from_raw(cursor + offset))
+            .persona_canonical_id(PSlot::from_raw(cursor + offset))
             .await
             .unwrap_or_else(|e| panic!("cursor+{offset} must be held, got {e:?}"));
     }
@@ -921,7 +919,7 @@ async fn staker_reopen_spawns_stake_engine_over_bonded_union_lookahead() {
     let beyond = cursor + ARCHIVAL_PERSONA_LOOKAHEAD + 1;
     assert!(
         matches!(
-            stake.mint_handle(PSlot::from_raw(beyond)).await,
+            stake.persona_canonical_id(PSlot::from_raw(beyond)).await,
             Err(StakeEngineError::LookaheadExhausted { .. })
         ),
         "slot beyond the lookahead window must not be held"
@@ -930,7 +928,7 @@ async fn staker_reopen_spawns_stake_engine_over_bonded_union_lookahead() {
     // A slot below the cursor that is not bonded is not held either.
     assert!(
         matches!(
-            stake.mint_handle(PSlot::from_raw(2)).await,
+            stake.persona_canonical_id(PSlot::from_raw(2)).await,
             Err(StakeEngineError::LookaheadExhausted { .. })
         ),
         "a released slot below the cursor must not be held"

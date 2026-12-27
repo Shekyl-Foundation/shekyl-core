@@ -480,10 +480,9 @@ mod tests {
     //!   returns `Ok` for any well-formed context.
     //!
     //! Each test spawns a real [`KeyActor`](super::super::key_actor::KeyActor)
-    //! over a real [`AllKeysBlob`]. `KeyEngineHandle::spawn` is require-ambient
-    //! (§4.2 — a [`KeyActor`] is an async task and must be spawned inside a
-    //! runtime), so these are `#[tokio::test]`s; the default current-thread
-    //! runtime hosts the actor task fine (`kameo`'s spawn is `tokio::spawn`).
+    //! over a real [`AllKeysBlob`]. The actor runs on a runtime of its own
+    //! (`OWNERSHIP_ROUND.md` `OW-R3`); these are `#[tokio::test]`s because
+    //! they await its replies.
     use super::*;
     use crate::engine::error::KeyEngineError;
     use crate::engine::traits::key::{FcmpPlusPlusContext, FeeDirective, KeyEngine, TxToSign};
@@ -539,6 +538,7 @@ mod tests {
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let signer = LocalSigner::new(engine_handle.clone());
 
@@ -564,6 +564,7 @@ mod tests {
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
+            crate::engine::prover_owner::ProverHandle::spawn(),
         ));
         let context = TransferSigningContext::from_tx(empty_tx_to_sign());
         let err = signer

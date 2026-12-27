@@ -119,6 +119,7 @@ async fn the_stake_engine_shutdown_closes_the_body_store_too() {
         None,
         BodyStore::open(&path, key()).expect("create"),
         [0; 16],
+        crate::engine::prover_owner::ProverHandle::spawn(),
     );
     stake
         .bodies

@@ -18,8 +18,7 @@
 //! Until A19 (alpha.11 bug hunt) the plain send wrote all of it in memory
 //! and sent; the comment above the write said it was persisted.
 //!
-//! So the ordering is lifted into the type system, as the bond path already
-//! does with `PersistedBondTicket` (`stake_persist.rs`):
+//! So the ordering is lifted into the type system:
 //! [`TransactionSubmitter::submit`](super::transaction_submitter::TransactionSubmitter::submit)
 //! takes a [`DurableTxBytes`], and a [`DurableTxBytes`] has two mints,
 //! each of which witnesses a durable record of the bytes:

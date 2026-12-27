@@ -183,10 +183,8 @@ mod tests {
             global_output_index: shekyl_types::GlobalOutputIndex::from_raw(gindex),
             block_height: shekyl_types::BlockHeight::from_raw(10),
             key: curve25519_dalek::constants::ED25519_BASEPOINT_POINT,
-            key_offset: curve25519_dalek::Scalar::ONE,
-            commitment: shekyl_curve_primitives::Commitment::new(
-                curve25519_dalek::Scalar::ONE,
-                1_000,
+            commitment: shekyl_engine_state::OutputCommitment::of(
+                &shekyl_curve_primitives::Commitment::new(curve25519_dalek::Scalar::ONE, 1_000),
             ),
             payment_id: None,
             spent: false,
@@ -473,9 +471,10 @@ mod tests {
             );
             assert!(
                 !wallet.ledger.transfers[0].is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(shekyl_types::BlockHeight::from_raw(
-                        u64::MAX
-                    )),
+                    shekyl_engine_state::SpendHorizon::at_tip(
+                        shekyl_types::BlockHeight::from_raw(u64::MAX),
+                        shekyl_engine_state::MIN_REORG_DEPTH
+                    ),
                     &locks
                 ),
                 "the replayed funding row is excluded from selection"

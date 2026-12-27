@@ -103,9 +103,9 @@ fn make_wallet() -> EngineFixture {
         *b = u8::try_from(i & 0xff).unwrap_or(0).wrapping_mul(11);
     }
     let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
-    // `Engine::create` → `assemble` spawns the `KeyActor`, which
-    // (post Stage-2 require-ambient) asserts an ambient Tokio
-    // runtime. Build the daemon first (`dummy_daemon` drives its
+    // `Engine::create` → `assemble` spawns the curve-tree actor,
+    // which asserts an ambient Tokio runtime (the key owner runs on
+    // a runtime of its own). Build the daemon first (`dummy_daemon` drives its
     // own `shared_runtime().block_on`, which must not run inside a
     // runtime context), then enter `shared_runtime` only for the
     // `create` call so the actor spawns onto the live shared

@@ -48,6 +48,16 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         E::ForegroundHold.tick_outcome(),
         ClaimTickOutcome::Yield
     ));
+    // Red edit: drop `RoundEnded` from `tick_outcome`, and a retire while
+    // the claim is proved raises the claim alarm.
+    assert!(matches!(
+        E::Claim(O::Stake(SE::RoundEnded {
+            slot: crate::engine::stake_engine::PSlot::from_raw(3),
+            why: crate::engine::stake_engine::RoundEnd::Retired,
+        }))
+        .tick_outcome(),
+        ClaimTickOutcome::Yield
+    ));
     assert!(matches!(
         E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))).tick_outcome(),
         ClaimTickOutcome::Idle
