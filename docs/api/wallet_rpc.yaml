@@ -1066,7 +1066,31 @@ info:
   # changes with this version; the fields and their meanings are
   # unchanged. The notes above spell each keyword as it was at their
   # version. api_version stays 1.
-  version: 0.61.0
+  # 0.62.0 (follows 0.61.0): no error code's name holds one of IG-4's
+  # negations as a segment (INPUT_GRAMMAR.md IG-Q86; names ruled by Rick,
+  # 2026-12-27). The 21 that did are renamed, each keeping its number:
+  # -32601 METHOD_NOT_FOUND is METHOD_UNKNOWN, -29001 WALLET_NOT_OPEN is
+  # WALLET_CLOSED, -29003 WALLET_FILE_NOT_FOUND is WALLET_FILE_MISSING,
+  # -29022 BODY_STORE_NOT_A_STORE is BODY_STORE_INCOMPLETE, -29103
+  # RESERVATION_NOT_FOUND is RESERVATION_UNKNOWN, -29110 WALLET_NOT_SYNCED
+  # is WALLET_UNSYNCED, -29112 OUTPUT_NOT_YET_SPENDABLE is
+  # OUTPUT_TOO_FRESH, -29120 SAVE_NOT_WRITABLE is SAVE_UNWRITABLE, -29121
+  # TX_NOT_HELD is TX_UNHELD, -29125 INPUT_NOT_IN_TREE is
+  # INPUT_PATH_MISMATCH, -29215 CHANNEL_NOT_ENROLLED is
+  # CHANNEL_UNENROLLED, -29216 CHANNEL_NOT_THE_DAEMON is
+  # CHANNEL_PROOF_MISMATCH, -29217 CHANNEL_NOT_RECOGNISED is
+  # CHANNEL_UNRECOGNISED, -29302 PROOF_NO_PROVABLE_OUTPUTS is
+  # PROOF_OUTPUTS_EMPTY, -29303 PROOF_TX_NOT_FOUND is PROOF_TX_UNKNOWN,
+  # -29513 UNSTAKE_NOT_STAKER is STAKE_ENGINE_ABSENT, -29523
+  # COLLECT_NO_EXIT is COLLECT_EXIT_MISSING, -29524
+  # COLLECT_NOT_SPENDABLE_YET is COLLECT_IMMATURE, -29536
+  # SHARD_VIEW_NOT_OFFERED is SHARD_VIEW_UNSERVED, -29548 SHARD_NOT_FINAL
+  # is SHARD_UNFINAL and -29549 SHARD_NO_HOLDER is SHARD_UNHELD. The wire
+  # carries a code's number, never its name, so a reply is byte for byte
+  # what it was; a client that names the codes in its own source renames
+  # them with this version. Messages, data and meanings are unchanged.
+  # api_version stays 1.
+  version: 0.62.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1361,13 +1385,13 @@ components:
       enum:
         - -32700   # PARSE_ERROR — JSON-RPC parse error
         - -32600   # INVALID_REQUEST — JSON-RPC invalid request
-        - -32601   # METHOD_NOT_FOUND — JSON-RPC method not found (covers RESERVED, unimplemented names)
+        - -32601   # METHOD_UNKNOWN — JSON-RPC method not found (covers RESERVED, unimplemented names)
         - -32602   # INVALID_PARAMS — JSON-RPC invalid params
         - -32603   # INTERNAL_ERROR — JSON-RPC internal error
         - -29000   # WALLET_ALREADY_OPEN
-        - -29001   # WALLET_NOT_OPEN
+        - -29001   # WALLET_CLOSED
         - -29002   # WALLET_FILE_EXISTS
-        - -29003   # WALLET_FILE_NOT_FOUND
+        - -29003   # WALLET_FILE_MISSING
         - -29004   # INVALID_PASSWORD
         # -29005 CAPABILITY_FORBIDS is RETIRED (never reuse): full is the
         # only capability (rule 23; decision log 2026-09-07), so no
@@ -1391,21 +1415,21 @@ components:
         - -29019   # SPEND_KEY_DERIVATION_FAILED
         - -29020   # WALLET_IN_USE
         - -29021   # WALLET_CHANGED
-        - -29022   # BODY_STORE_NOT_A_STORE
+        - -29022   # BODY_STORE_INCOMPLETE
         - -29023   # WALLET_FILE_UNUSABLE
         - -29100   # INVALID_RECIPIENT
         - -29101   # INSUFFICIENT_FUNDS
         - -29102   # FEE_ESTIMATION_FAILED
-        - -29103   # RESERVATION_NOT_FOUND
+        - -29103   # RESERVATION_UNKNOWN
         - -29104   # SNAPSHOT_INVALIDATED
         - -29105   # CONTENT_GEN_MISMATCH
         - -29106   # SUBMIT_REJECTED
         - -29107   # SUBMIT_AMBIGUOUS
         - -29108   # ABANDON_STATE_FORBIDS
         - -29109   # DAEMON_FEE_UNREASONABLE
-        - -29110   # WALLET_NOT_SYNCED
+        - -29110   # WALLET_UNSYNCED
         - -29111   # SPEND_UNAVAILABLE_REBUILDING
-        - -29112   # OUTPUT_NOT_YET_SPENDABLE
+        - -29112   # OUTPUT_TOO_FRESH
         - -29113   # CHAIN_TOO_SHORT_TO_SPEND
         - -29114   # SUBMIT_LOOP_BREAKER_TRIPPED
         - -29115   # SUBMIT_ALREADY_PENDING
@@ -1413,12 +1437,12 @@ components:
         - -29117   # RESELECTION_REQUIRED
         - -29118   # DAEMON_FEE_RESPONSE_INVALID
         - -29119   # SIGNER_FAILED
-        - -29120   # SAVE_NOT_WRITABLE
-        - -29121   # TX_NOT_HELD
+        - -29120   # SAVE_UNWRITABLE
+        - -29121   # TX_UNHELD
         - -29122   # TX_BYTES_MISSING
         - -29123   # TOO_MANY_INPUTS
         - -29124   # TOO_MANY_OUTPUTS
-        - -29125   # INPUT_NOT_IN_TREE
+        - -29125   # INPUT_PATH_MISMATCH
         - -29126   # INPUT_UNSPENDABLE
         # -29127 OUTPUTS_PARKED is RETIRED (never reuse): the wallet has
         # no user-set hold on outputs (decision log 2026-11-15). The
@@ -1449,9 +1473,9 @@ components:
         - -29212   # DAEMON_GRANT_REFUSED
         - -29213   # DAEMON_PEER_CHECK_FAILED
         - -29214   # DAEMON_IS_A_SERVICE
-        - -29215   # CHANNEL_NOT_ENROLLED
-        - -29216   # CHANNEL_NOT_THE_DAEMON
-        - -29217   # CHANNEL_NOT_RECOGNISED
+        - -29215   # CHANNEL_UNENROLLED
+        - -29216   # CHANNEL_PROOF_MISMATCH
+        - -29217   # CHANNEL_UNRECOGNISED
         - -29218   # CHANNEL_UNREACHABLE
         - -29219   # CHANNEL_TIMED_OUT
         - -29220   # CHANNEL_BUSY
@@ -1467,8 +1491,8 @@ components:
         - -29230   # CHANNEL_SILENT
         - -29300   # PROOF_MALFORMED
         - -29301   # PROOF_TX_SECRET_UNAVAILABLE
-        - -29302   # PROOF_NO_PROVABLE_OUTPUTS
-        - -29303   # PROOF_TX_NOT_FOUND
+        - -29302   # PROOF_OUTPUTS_EMPTY
+        - -29303   # PROOF_TX_UNKNOWN
         - -29304   # PROOF_TX_UNCONFIRMED
         - -29305   # PROOF_DAEMON_SYNCING
         - -29306   # PROOF_DAMAGED
@@ -1491,7 +1515,7 @@ components:
         # which moved a serving persona's money by hand (SL-D13).
         # -29512 STAKE_FUNDING_FRAGMENTED is RETIRED (never reuse): a stake's
         # funding is one structured output to its new persona (SV-Q1).
-        - -29513   # UNSTAKE_NOT_STAKER
+        - -29513   # STAKE_ENGINE_ABSENT
         - -29514   # UNSTAKE_NOTHING_STAKED
         - -29515   # UNSTAKE_BOND_CONFIRMING
         - -29516   # UNSTAKE_EXIT_IN_PROGRESS
@@ -1499,8 +1523,8 @@ components:
         # RETIRED (never reuse): each answered an exit unstake assembled and
         # sent. unstake now stops the persona and the wallet sends the exit
         # once consensus admits it (SV-Q5).
-        - -29523   # COLLECT_NO_EXIT
-        - -29524   # COLLECT_NOT_SPENDABLE_YET
+        - -29523   # COLLECT_EXIT_MISSING
+        - -29524   # COLLECT_IMMATURE
         - -29525   # COLLECT_DUST_REMAINDER
         - -29526   # COLLECT_PASS_IN_FLIGHT
         - -29527   # COLLECT_SYNCING
@@ -1516,7 +1540,7 @@ components:
         # the plaintext target. Recorded here so it is never reallocated.
         - -29534   # SHARD_STILL_OPEN
         - -29535   # SHARD_UNAVAILABLE
-        - -29536   # SHARD_VIEW_NOT_OFFERED
+        - -29536   # SHARD_VIEW_UNSERVED
         - -29537   # SHARD_VIEW_BUSY
         # -29538 STAKE_SCAN_BEHIND is RETIRED (never reuse): stake no longer
         # fetches its shards before it answers (SL-D11), so a scan that is
@@ -1536,8 +1560,8 @@ components:
         - -29545   # STAKE_FUNDS_RETURNING
         - -29546   # STAKE_AMOUNT_CANNOT_BOND
         # -29547 STAKE_FUNDING_REANCHORED is RETIRED (never reuse), as -29538.
-        - -29548   # SHARD_NOT_FINAL
-        - -29549   # SHARD_NO_HOLDER
+        - -29548   # SHARD_UNFINAL
+        - -29549   # SHARD_UNHELD
         - -29550   # STAKE_NOTHING_TO_BOND
         # -29551 STAKE_NOT_FUNDED, -29552 STAKE_ALREADY_FUNDED and -29553
         # STAKE_NONE_OPEN are RETIRED (never reuse): each said a verb was
@@ -1556,9 +1580,9 @@ components:
         within the ranges fixed in the file header.
 
           -29000 WALLET_ALREADY_OPEN      lifecycle: a wallet is open; close first
-          -29001 WALLET_NOT_OPEN          lifecycle: no wallet open
+          -29001 WALLET_CLOSED            lifecycle: no wallet open
           -29002 WALLET_FILE_EXISTS       create: refusing to overwrite
-          -29003 WALLET_FILE_NOT_FOUND    open: no such wallet file
+          -29003 WALLET_FILE_MISSING      open: no such wallet file
           -29004 INVALID_PASSWORD         open/change_password: MAC failure
           -29005 (RETIRED — never reuse)  was CAPABILITY_FORBIDS. full is
                                           the only capability, so the
@@ -1686,7 +1710,7 @@ components:
                                           while the request was in flight, so
                                           it did nothing. Open the wallet
                                           meant, then stake again
-          -29022 BODY_STORE_NOT_A_STORE   open: the file of the shard bodies
+          -29022 BODY_STORE_INCOMPLETE    open: the file of the shard bodies
                                           a staking wallet serves (the
                                           .pstore file beside it) is not a
                                           store: empty, or without redb's
@@ -1727,7 +1751,7 @@ components:
                                           the amount, the most padding it
                                           can draw and the funding's fee
           -29102 FEE_ESTIMATION_FAILED    build: daemon fee query failed
-          -29103 RESERVATION_NOT_FOUND    submit: unknown/expired handle
+          -29103 RESERVATION_UNKNOWN      submit: unknown/expired handle
           -29104 SNAPSHOT_INVALIDATED     submit: reorg raced the reservation;
                                           discard-or-rebuild (lazy R5)
           -29105 CONTENT_GEN_MISMATCH     submit: seen_gen != content_gen —
@@ -1787,7 +1811,7 @@ components:
                                           the only place the operator learns
                                           the daemon quoted an absurd rate.
                                           Nothing durable is written (W1)
-          -29110 WALLET_NOT_SYNCED        build, stake, unstake: the wallet
+          -29110 WALLET_UNSYNCED          build, stake, unstake: the wallet
                                           has not synced a block yet —
                                           refresh, then retry
           -29111 SPEND_UNAVAILABLE_REBUILDING build: the funds exist but wait on
@@ -1801,7 +1825,7 @@ components:
                                           before the first refresh after
                                           the wallet opens, CA-7): sync and
                                           retry
-          -29112 OUTPUT_NOT_YET_SPENDABLE build: an output is too fresh for the
+          -29112 OUTPUT_TOO_FRESH build: an output is too fresh for the
                                           reference block (data:
                                           {"wait_blocks"}); spendable as the
                                           tip advances
@@ -1863,7 +1887,7 @@ components:
                                           detail (A16). A stake refused here
                                           keeps its durable slot, and calling
                                           stake again resumes it
-          -29120 SAVE_NOT_WRITABLE        submit: the send's record (its
+          -29120 SAVE_UNWRITABLE          submit: the send's record (its
                                           signed bytes, tx secret and input
                                           locks) could not be saved because
                                           the wallet's folder, file or
@@ -1892,7 +1916,7 @@ components:
                                           nothing was sent and the seal was
                                           removed, so the call is retried
                                           (Rick, 2026-11-18 and 2026-11-19)
-          -29121 TX_NOT_HELD              tx_resend: no held send has this
+          -29121 TX_UNHELD                tx_resend: no held send has this
                                           id. The message names the journal
                                           row: unknown (tx_alarm lists the
                                           held sends), confirmed, released
@@ -1919,7 +1943,7 @@ components:
                                           — split the recipients across
                                           sends. Refused at the request,
                                           before selection
-          -29125 INPUT_NOT_IN_TREE        build: the wallet's membership data
+          -29125 INPUT_PATH_MISMATCH      build: the wallet's membership data
                                           does not hold an output the send
                                           spends (data: {"input"}, its
                                           position) — refresh and build
@@ -2140,9 +2164,9 @@ components:
                                           does not retry
           (A message's `[--network <network>]` is left out on mainnet,
           the default, and names any other network.)
-          -29215 CHANNEL_NOT_ENROLLED  Enroll this wallet on your node with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet
-          -29216 CHANNEL_NOT_THE_DAEMON  The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
-          -29217 CHANNEL_NOT_RECOGNISED  The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node.
+          -29215 CHANNEL_UNENROLLED  Enroll this wallet on your node with: shekyl-cli [--network <network>] rpc client add <fingerprint> wallet
+          -29216 CHANNEL_PROOF_MISMATCH  The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
+          -29217 CHANNEL_UNRECOGNISED  The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node.
           -29218 CHANNEL_UNREACHABLE  The channel endpoint did not answer. Check the node, daemon-endpoint and daemon-socks.
           -29219 CHANNEL_TIMED_OUT  The channel handshake timed out. Check the connection to your node.
           -29220 CHANNEL_BUSY  The node is busy. Try again shortly.
@@ -2186,7 +2210,7 @@ components:
                                           wallet holds no per-tx secret for
                                           this txid (not sent by this
                                           wallet, or sent by another copy)
-          -29302 PROOF_NO_PROVABLE_OUTPUTS
+          -29302 PROOF_OUTPUTS_EMPTY
                                           get_tx_proof (inbound): no owned
                                           outputs in this tx (the scan path
                                           stores a source ciphertext for
@@ -2195,7 +2219,7 @@ components:
                                           get_reserve_proof: zero eligible
                                           unspent outputs, or unspent total
                                           below the requested amount
-          -29303 PROOF_TX_NOT_FOUND       proofs: a txid named by the
+          -29303 PROOF_TX_UNKNOWN         proofs: a txid named by the
                                           request (or embedded in a reserve
                                           proof's locators) is unknown to
                                           the daemon
@@ -2295,7 +2319,7 @@ components:
                                           output to its new persona (SV-Q1),
                                           so it cannot arrive fragmented;
                                           the number is retired, not freed
-          -29513 UNSTAKE_NOT_STAKER       unstake/collect_unstaked: this
+          -29513 STAKE_ENGINE_ABSENT      unstake/collect_unstaked: this
                                           wallet runs no stake engine — the
                                           exit lane does not exist here
                                           (shared by the exit pair: one lane)
@@ -2328,7 +2352,7 @@ components:
                                           consensus admits it
                                           (SINGLE_STAKE_ENTRY.md SV-Q5). The
                                           numbers are retired, not freed
-          -29523 COLLECT_NO_EXIT          collect_unstaked: no confirmed
+          -29523 COLLECT_EXIT_MISSING     collect_unstaked: no confirmed
                                           exit awaits collection — unstake
                                           first, or wait for the exit to
                                           confirm and the wallet's own scan
@@ -2336,7 +2360,7 @@ components:
                                           slashed to zero, for the slash to
                                           reach the wallet's
                                           max_reorg_depth)
-          -29524 COLLECT_NOT_SPENDABLE_YET collect_unstaked: the exit is
+          -29524 COLLECT_IMMATURE collect_unstaked: the exit is
                                           observed but the persona's coins
                                           are not spendable yet (not in the
                                           tree at the reference height, or
@@ -2434,7 +2458,7 @@ components:
                                           unsigned, malformed,
                                           bad-countersignature, mismatch. No
                                           field names a holder
-          -29536 SHARD_VIEW_NOT_OFFERED   get_shard_view: this
+          -29536 SHARD_VIEW_UNSERVED      get_shard_view: this
                                           daemon does not fetch shards from
                                           their holders. data.cause is
                                           "restricted" (the call is outside
@@ -2499,7 +2523,7 @@ components:
                                           funding is sent after stake answers;
                                           one the stake stops following is an
                                           outcome staking_info shows
-          -29548 SHARD_NOT_FINAL          get_shard_view: the shard is closed
+          -29548 SHARD_UNFINAL            get_shard_view: the shard is closed
                                           and the chain can still undo the
                                           block that closed it, so nobody
                                           holds it yet and nobody was dialled
@@ -2510,7 +2534,7 @@ components:
                                           Also stake and stake_quote, for
                                           a shard the caller named: only a
                                           final shard can be staked on
-          -29549 SHARD_NO_HOLDER          get_shard_view: the shard is final
+          -29549 SHARD_UNHELD             get_shard_view: the shard is final
                                           and no bonded persona holds it, so
                                           there is nobody to fetch it from
                                           (the daemon's shard.unheld). data
@@ -2944,7 +2968,7 @@ components:
         setting `acknowledge_non_earning_unbounded`; without it the call
         refuses -29506 and the refusal message is the full warning (D-4).
         A wallet that has not synced a block yet refuses -29110
-        WALLET_NOT_SYNCED, as a send does: nothing was built; let the wallet
+        WALLET_UNSYNCED, as a send does: nothing was built; let the wallet
         sync, then stake again. A chain with no shard to hold yet refuses
         -29550; a named shard that has not closed or is not final refuses
         -29534 or -29548. A named shard that is final and has no price yet is
@@ -3793,7 +3817,7 @@ components:
         coins have since left view: the wire stays unwatched until a
         later scan holds those coins again, and then the abandon is what
         the list shows. No verdict
-        is -29107. -29121 TX_NOT_HELD, -29122 TX_BYTES_MISSING.
+        is -29107. -29121 TX_UNHELD, -29122 TX_BYTES_MISSING.
       properties:
         id:
           $ref: "#/components/schemas/Hex32"
@@ -5048,7 +5072,7 @@ components:
         the principal balance by a drain the wallet sends; a stake already
         signed is not withdrawn and answers -29515. A withdrawal while the
         wallet has scanned no block yet (a rescan under way) refuses -29110
-        WALLET_NOT_SYNCED: nothing is written; let the wallet sync, then
+        WALLET_UNSYNCED: nothing is written; let the wallet sync, then
         unstake again. A stake that has not been funded yet refuses -29555,
         and its data.verb is `stake_cancel`, which ends it.
       oneOf:

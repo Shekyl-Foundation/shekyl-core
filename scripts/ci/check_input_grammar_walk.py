@@ -100,10 +100,10 @@ KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
 OLD_NAMES_COUNT = 214
-# The error codes whose names hold an IG-4 term until their rename, and how
-# many are left.
+# The error codes whose names hold an IG-4 term, and how many: none since
+# their rename (wallet contract 0.62.0).
 OLD_CODES_REL = "scripts/ci/wallet_codes_before_rename.tsv"
-OLD_CODES_COUNT = 21
+OLD_CODES_COUNT = 0
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
@@ -391,7 +391,7 @@ def old_names(text: str, errors: list[str]) -> set[tuple[str, str, str]]:
 
 
 def old_codes(text: str, errors: list[str]) -> set[str]:
-    """The error codes whose names keep an IG-4 term until their rename."""
+    """The listed error codes whose names hold an IG-4 term."""
     old = set()
     for n, line in enumerate(text.splitlines(), 1):
         if not line or line.startswith("#"):
@@ -687,7 +687,6 @@ def selftest_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str
                                               if "\tcode\t" not in line) + "\n"},
          old_text, OLD_NAMES_COUNT, "names no error code"),
     ]
-    held_rows = [line for line in codes_text.splitlines() if line and not line.startswith("#")]
     planted = {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "error\tcode\t\tSTAKE_NOT_SELFTEST\n"}
     code_cases = [
         ("a new error code `STAKE_NOT_SELFTEST`", planted, codes_text, OLD_CODES_COUNT,
@@ -698,8 +697,6 @@ def selftest_wallet(doc: str, rule: str, surfaces: dict[str, str], old_text: str
          OLD_CODES_COUNT + 1, "stale"),
         ("a listed code that holds no IG-4 term", surfaces, codes_text + "WALLET_ALREADY_OPEN\n",
          OLD_CODES_COUNT + 1, "stale"),
-        ("a listed code deleted from the list while the wire carries it",
-         surfaces, codes_text.replace(held_rows[0] + "\n", "", 1), OLD_CODES_COUNT - 1, "IG-4's term"),
     ]
     failed = 0
     unlisted = rule.replace("**IG-4 No negation.**", "**IG-4 Negation.**", 1)
@@ -875,8 +872,7 @@ def main(argv: list[str]) -> int:
         f"{OLD_NAMES_COUNT} of them from before its rename"
     )
     codes = {r[3] for r in surface_rows(surfaces["wallet-rpc"], "wallet-rpc", []) if r[1] == CODE_KIND}
-    print(f"input grammar walk: {len(codes)} wallet error codes, {OLD_CODES_COUNT} of them holding an IG-4 term "
-          "until their rename")
+    print(f"input grammar walk: {len(codes)} wallet error codes, {OLD_CODES_COUNT} of them holding an IG-4 term")
     return 0
 
 

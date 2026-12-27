@@ -144,13 +144,13 @@ pub enum ProofsError {
     /// OUTBOUND where no output derives to the given address under the
     /// retained tx key, or a reserve request with zero eligible outputs
     /// / unspent total below the requested amount. Contract
-    /// `-29302 PROOF_NO_PROVABLE_OUTPUTS`.
+    /// `-29302 PROOF_OUTPUTS_EMPTY`.
     #[error("no provable outputs: {0}")]
     NoProvableOutputs(String),
 
     /// A txid named by the request (or embedded in a reserve proof's
     /// locators) is unknown to the daemon. Contract
-    /// `-29303 PROOF_TX_NOT_FOUND`. Carries the hex txid.
+    /// `-29303 PROOF_TX_UNKNOWN`. Carries the hex txid.
     #[error("transaction {0} is unknown to the daemon")]
     TxNotFound(String),
 
