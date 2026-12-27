@@ -8,7 +8,15 @@
 
 use super::*;
 use crate::account::MASTER_SEED_BYTES;
-use crate::archival_p::{derive_persona_handoff, PersonaCustodyKeys, PersonaServingKeys};
+use crate::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_persona_handoff, derive_release_tx_key_seed,
+    ExitDestination, PersonaCustodyKeys, PersonaServingKeys,
+};
+use crate::exit_outputs::{exit_outputs_hash, AmountFreeOutput};
+use crate::kem::X25519_SECRET_LEN;
+use crate::keys::SpendPublicKey;
+use crate::output::construct_output;
+use crate::TxKey;
 
 const SEED: [u8; MASTER_SEED_BYTES] = [0x3c; MASTER_SEED_BYTES];
 const NET: Network = Network::Testnet;
@@ -19,7 +27,11 @@ fn wrapping_key(byte: u8) -> PersonaWrappingKey {
 }
 
 fn blocks(p_slot: u32) -> (PersonaCustodyBlock, PersonaServingBlock) {
-    derive_persona_handoff(&SEED, NET, p_slot).expect("handoff")
+    derive_persona_handoff(
+        &SEED,
+        &derive_exit_keys(&SEED, NET, p_slot).expect("exit keys derive"),
+    )
+    .expect("handoff")
 }
 
 #[test]
@@ -233,6 +245,122 @@ fn a_changed_byte_or_another_key_fails_the_tag() {
     );
 }
 
+/// Where the custody plaintext carries the exit destination: its last
+/// [`ExitDestination::WIRE_BYTES`], the three keys in the order spend,
+/// X25519, encapsulation key. Offsets are from the plaintext's start.
+fn destination_offsets() -> [usize; 3] {
+    let spend = PersonaBlockKind::Custody.plaintext_bytes() - ExitDestination::WIRE_BYTES;
+    let x25519 = spend + std::mem::size_of::<SpendPublicKey>();
+    let ml_kem_ek = x25519 + X25519_SECRET_LEN;
+    [spend, x25519, ml_kem_ek]
+}
+
+/// The custody block authenticates the exit destination it carries: a
+/// byte changed in any of its three keys, in the sealed form, fails the
+/// tag (the destination sits under the header's associated data, inside the
+/// seal). The handoff form is checked at the same offsets to show they are
+/// the destination's: there the change is read back as another destination,
+/// since the handoff form's integrity is the channel's and the handoff
+/// signature's, not this crate's.
+#[test]
+fn a_block_whose_stored_destination_is_altered_is_refused() {
+    let key = wrapping_key(7);
+    let (custody, _) = blocks(SLOT);
+    let stored = derive_exit_keys(&SEED, NET, SLOT)
+        .expect("exit keys derive")
+        .destination();
+    let sealed = custody.seal(&key).expect("seal");
+    let handoff = custody.to_handoff().expect("handoff");
+    let header = PersonaBlockKind::Custody.header_bytes();
+    for at in destination_offsets() {
+        let mut form = handoff.as_bytes().to_vec();
+        form[header + at] ^= 0x01;
+        let read = PersonaCustodyBlock::from_handoff(&PersonaHandoff::from_bytes(&form), NET, SLOT)
+            .expect("the handoff form reads");
+        let keys = PersonaCustodyKeys::from_seeds(&read).expect("the seeds still check");
+        assert_ne!(
+            keys.exit_destination(),
+            &stored,
+            "offset {at} is the destination's"
+        );
+
+        let mut bytes = sealed.clone();
+        bytes[header + NONCE_BYTES + at] ^= 0x01;
+        assert_eq!(
+            PersonaCustodyBlock::open(&bytes, &key, NET, SLOT).err(),
+            Some(PersonaBlockError::Tag),
+            "offset {at}"
+        );
+    }
+    let opened = PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open");
+    let keys = PersonaCustodyKeys::from_seeds(&opened).expect("custody keys");
+    assert_eq!(keys.exit_destination(), &stored);
+}
+
+/// The release as a builder makes it, from the seed and not from the
+/// custody keys: both outputs to the slot's exit keys, placed by the slot's
+/// release key, paying `amounts`.
+fn built_release_hash(amounts: [u64; 2]) -> shekyl_types::ExitOutputsHash {
+    let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(&SEED, NET, SLOT));
+    let exit = derive_exit_keys(&SEED, NET, SLOT)
+        .expect("exit keys derive")
+        .destination();
+    let outputs: Vec<AmountFreeOutput> = tx_key
+        .place(amounts.to_vec())
+        .into_iter()
+        .map(|(position, amount)| {
+            AmountFreeOutput::from_output(
+                &construct_output(
+                    position,
+                    exit.x25519_pk(),
+                    exit.ml_kem_ek(),
+                    exit.spend_pk().as_canonical_bytes(),
+                    amount,
+                )
+                .expect("an output builds"),
+            )
+        })
+        .collect();
+    let outputs: [AmountFreeOutput; 2] = outputs.try_into().expect("two outputs");
+    exit_outputs_hash(&NET.network_id(), &outputs)
+}
+
+/// The custody keys' hash is the hash of the release the slot's keys build,
+/// whatever it pays: from the wallet's bundle, and from a restarted custody
+/// half's keys, rebuilt from its sealed block.
+#[test]
+fn the_custody_hash_is_the_hash_of_a_release_built_from_the_same_keys() {
+    let key = wrapping_key(8);
+    let (custody, _) = blocks(SLOT);
+    let sealed = custody.seal(&key).expect("seal");
+    let restarted = PersonaCustodyKeys::from_seeds(
+        &PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open"),
+    )
+    .expect("custody keys");
+    let bundle = derive_archival_p_keys(
+        &SEED,
+        &derive_exit_keys(&SEED, NET, SLOT).expect("exit keys derive"),
+    )
+    .expect("bundle");
+    let from_bundle = bundle.custody.exit_outputs_hash().expect("hash");
+    let from_restart = restarted.exit_outputs_hash().expect("hash");
+    for amounts in [
+        [0, 0],
+        [1, 2],
+        [u64::MAX, 0],
+        [50_000_000_000, 49_999_999_999],
+        [0x0123_4567_89AB_CDEF, 0xFEDC_BA98_7654_3210],
+    ] {
+        let built = built_release_hash(amounts);
+        assert_eq!(from_bundle, built, "bundle, amounts {amounts:?}");
+        assert_eq!(from_restart, built, "restart, amounts {amounts:?}");
+    }
+    // Another slot's keys hash another release.
+    let (other, _) = blocks(SLOT + 1);
+    let other = PersonaCustodyKeys::from_seeds(&other).expect("custody keys");
+    assert_ne!(other.exit_outputs_hash().expect("hash"), from_bundle);
+}
+
 /// The ruling of 2026-12-26: a block renamed to another slot's file is
 /// refused at the header, naming both slots; one whose header slot was
 /// edited to match is refused at the tag.
@@ -349,8 +477,11 @@ mod snapshot {
     /// requirement 1). Do not replace the derivation with literals.
     fn kinds() -> [(&'static str, &'static str, u8, Vec<u8>); 3] {
         let key = PersonaWrappingKey::from_bytes(&SNAP_WRAPPING_KEY);
-        let (custody, serving) =
-            derive_persona_handoff(&SNAP_SEED, SNAP_NET, SNAP_SLOT).expect("handoff");
+        let (custody, serving) = derive_persona_handoff(
+            &SNAP_SEED,
+            &derive_exit_keys(&SNAP_SEED, SNAP_NET, SNAP_SLOT).expect("exit keys derive"),
+        )
+        .expect("handoff");
         let body = PersonaBodyStoreKey(HeapSecret::copied_from(&SNAP_BODY_KEY));
         [
             (

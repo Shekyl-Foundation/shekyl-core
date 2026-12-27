@@ -4832,9 +4832,12 @@ pub(super) fn persona_destination(
     slot: u32,
 ) -> super::pending::TxDestination {
     use shekyl_crypto_pq::account::{normalize_seed, Network};
-    use shekyl_crypto_pq::archival_p::derive_archival_p_keys;
-    let keys = derive_archival_p_keys(&normalize_seed(seed), Network::Regtest, slot)
-        .expect("derive persona keys");
+    use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+    let keys = derive_archival_p_keys(
+        &normalize_seed(seed),
+        &derive_exit_keys(&normalize_seed(seed), Network::Regtest, slot).expect("exit keys derive"),
+    )
+    .expect("derive persona keys");
     super::pending::TxDestination::OwnPersona(keys.payment_destination())
 }
 

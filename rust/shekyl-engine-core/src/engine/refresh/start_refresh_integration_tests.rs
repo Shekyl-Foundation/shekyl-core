@@ -2031,16 +2031,14 @@ fn release_paying_the_exit_keys(
     use shekyl_scanner::Extra;
     use shekyl_wire::{Ct, CtBase, Output, Transaction, TxPrefix};
 
-    let persona =
-        derive_archival_p_keys(master_seed, Network::Stagenet, slot).expect("the persona's keys");
+    let exit_keys = derive_exit_keys(master_seed, Network::Stagenet, slot).expect("the exit keys");
+    let persona = derive_archival_p_keys(master_seed, &exit_keys).expect("the persona's keys");
     let vin = shekyl_archival_bond_builder::build_release_vin(persona.bond_post_keys(), 1_000)
         .expect("the release input");
     let bond_input = crate::engine::bond_assembly::wire_bond_post_input(vin.vin())
         .expect("the release input encodes");
 
-    let exit = derive_exit_keys(master_seed, Network::Stagenet, slot)
-        .expect("the exit keys")
-        .destination();
+    let exit = exit_keys.destination();
     let tx_key = shekyl_crypto_pq::TxKey::seeded([0x3eu8; 32]);
     let positions = tx_key.output_positions(amounts.len());
     let mut outputs = Vec::new();

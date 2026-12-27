@@ -45,10 +45,10 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_archival_p_keys, derive_p_account_sign_seed, derive_p_bond_spend_ed_seed,
-    derive_p_bond_spend_ml_dsa_seed, derive_p_hs_id_seed, derive_p_kem_d_z, derive_p_ml_dsa_seed,
-    derive_p_onion_keypair, derive_p_receipt_ed_seed, derive_p_receipt_fn_dsa_seed,
-    derive_p_spend_wide, derive_p_view_wide, ArchivalPKeys,
+    derive_archival_p_keys, derive_exit_keys, derive_p_account_sign_seed,
+    derive_p_bond_spend_ed_seed, derive_p_bond_spend_ml_dsa_seed, derive_p_hs_id_seed,
+    derive_p_kem_d_z, derive_p_ml_dsa_seed, derive_p_onion_keypair, derive_p_receipt_ed_seed,
+    derive_p_receipt_fn_dsa_seed, derive_p_spend_wide, derive_p_view_wide, ArchivalPKeys,
 };
 use shekyl_crypto_pq::archival_p_freeze::archival_p_derive_manifest_self_check;
 
@@ -185,7 +185,11 @@ fn assert_pinned_pair(id: &str, a: &[u8], b: &[u8], exp_a: &str, exp_b: &str, di
 fn keys_for(v_network: &str, master_hex: &str, p_slot: u32) -> ArchivalPKeys {
     let net = parse_network(v_network);
     let master = decode_master(master_hex);
-    derive_archival_p_keys(&master, net, p_slot).expect("derive_archival_p_keys")
+    derive_archival_p_keys(
+        &master,
+        &derive_exit_keys(&master, net, p_slot).expect("exit keys derive"),
+    )
+    .expect("derive_archival_p_keys")
 }
 
 fn run_tier1(v: &Tier1Vector) {
@@ -250,8 +254,11 @@ fn run_tier1(v: &Tier1Vector) {
                 "{}: the onion keypair's public key diverged from the pinned vector",
                 v.id
             );
-            let bundle = derive_archival_p_keys(&master, net, v.p_slot)
-                .expect("bundle derives for a pinned vector");
+            let bundle = derive_archival_p_keys(
+                &master,
+                &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+            )
+            .expect("bundle derives for a pinned vector");
             assert_eq!(
                 hex::encode(bundle.onion_keypair().public_key()),
                 exp,
@@ -323,8 +330,16 @@ fn run_tier1(v: &Tier1Vector) {
         "slot_separation" => {
             // Same inputs, two p_slots: identity keys must differ.
             let p_slot_b = v.p_slot_b.expect("p_slot_b");
-            let a = derive_archival_p_keys(&master, net, v.p_slot).unwrap();
-            let b = derive_archival_p_keys(&master, net, p_slot_b).unwrap();
+            let a = derive_archival_p_keys(
+                &master,
+                &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+            )
+            .unwrap();
+            let b = derive_archival_p_keys(
+                &master,
+                &derive_exit_keys(&master, net, p_slot_b).expect("exit keys derive"),
+            )
+            .unwrap();
             assert_pinned_pair(
                 &v.id,
                 &a.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
@@ -672,8 +687,10 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
     let hs_id_testnet = derive_p_hs_id_seed(m, Network::Testnet, 0);
     let hs_id_stagenet = derive_p_hs_id_seed(m, Network::Stagenet, 0);
     let hs_id_regtest = derive_p_hs_id_seed(m, Network::Regtest, 0);
-    let slot0 = derive_archival_p_keys(m, net, 0).unwrap();
-    let slot7 = derive_archival_p_keys(m, net, 7).unwrap();
+    let slot0 =
+        derive_archival_p_keys(m, &derive_exit_keys(m, net, 0).expect("exit keys derive")).unwrap();
+    let slot7 =
+        derive_archival_p_keys(m, &derive_exit_keys(m, net, 7).expect("exit keys derive")).unwrap();
 
     out.extend([
         pair(
@@ -749,7 +766,11 @@ fn build_tier2_vector(
     master: &[u8; MASTER_SEED_BYTES],
     p_slot: u32,
 ) -> serde_json::Value {
-    let k = derive_archival_p_keys(master, net, p_slot).unwrap();
+    let k = derive_archival_p_keys(
+        master,
+        &derive_exit_keys(master, net, p_slot).expect("exit keys derive"),
+    )
+    .unwrap();
     serde_json::json!({
         "id": id,
         "network": net.name(),

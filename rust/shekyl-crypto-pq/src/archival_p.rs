@@ -615,19 +615,21 @@ impl BondPostKeys<'_> {
     }
 }
 
-/// Derive the full `ArchivalPKeys` bundle for persona slot `p_slot`.
+/// Derive the full `ArchivalPKeys` bundle for the network and slot of
+/// `exit`, that slot's exit keys, which the caller derived from the same
+/// `master_seed` ([`derive_exit_keys`]). The custody half carries their
+/// destination; a bundle is not built without them.
 ///
 /// `master_seed` is the wallet's normalized 64-byte master seed.
 /// Byte-for-byte deterministic across architectures — pinned by the
 /// `ARCHIVAL_P_DERIVE_V2` KAT on the `aarch64` qemu lane.
 pub fn derive_archival_p_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
-    net: Network,
-    p_slot: u32,
+    exit: &ExitKeys,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    let (custody, serving) = halves::derive_persona_halves(master_seed, net, p_slot)?;
+    let (custody, serving) = halves::derive_persona_halves(master_seed, exit)?;
     Ok(ArchivalPKeys {
-        p_slot,
+        p_slot: exit.p_slot(),
         custody,
         serving,
     })
