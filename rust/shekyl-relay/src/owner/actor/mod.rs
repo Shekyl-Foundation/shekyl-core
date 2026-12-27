@@ -272,10 +272,13 @@ pub struct RefillKey(u64);
 /// to the pool, and the places and window token the relay has on it.
 pub(super) struct Seat {
     pub(super) session: Established,
-    /// What the session offers goes through this door, charged to it
-    /// alone: a transaction its task charged reaches the pool only while
-    /// the door is held. Its drop at the close takes the session's waiting
-    /// offers with it.
+    /// Held for its drop, which closes the session at the pool and takes
+    /// the offers waiting there. A charge offers itself; nothing reads the
+    /// door.
+    #[expect(
+        dead_code,
+        reason = "held for its drop, which closes the session at the pool"
+    )]
     pub(super) door: SessionDoor,
     /// 2002's places that are home.
     pub(super) fluff: Vec<NoticePlace<Fluff>>,

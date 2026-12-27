@@ -96,11 +96,25 @@ enum Kind {
 /// further than the session's task.
 pub(crate) type Received = Result<(Box<dyn Charged>, TxBlob), Admit>;
 
+/// One blob handed to the pool, and the bytes to relay if the pool admits
+/// it. A refill relays nothing, so those bytes are `None`.
+type Handed = Result<(Box<dyn Charged>, Option<TxBlob>), Admit>;
+
+impl Kind {
+    /// How the batch arrived, which is what the pool makes of each blob.
+    fn arrival(&self) -> Arrival {
+        match self {
+            Self::Received { arrival, .. } => *arrival,
+            Self::Refill { .. } => Arrival::Refill,
+        }
+    }
+}
+
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
-    /// Hand what one notice carried to the pool through its session's
-    /// door. The permit is kept while the node is synchronised, as the sync
-    /// watch reads now, and given back at once while it is behind: the
-    /// block the node waits for may be this session's next frame.
+    /// Hand what one notice carried to the pool. The permit is kept while
+    /// the node is synchronised, as the sync watch reads now, and given
+    /// back at once while it is behind: the block the node waits for may
+    /// be this session's next frame.
     pub(super) fn offer(
         &mut self,
         session: &Established,
@@ -109,92 +123,81 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         taken: Taken,
     ) {
         let id = session.id();
-        let Some(seat) = self.sessions.get(&connection_id(id)) else {
+        let taken = (*self.node_sync.borrow() == NodeSync::Synchronised).then_some(taken);
+        let handed = received
+            .into_iter()
+            .map(|one| one.map(|(charged, relayed)| (charged, Some(relayed))))
+            .collect();
+        if !self.hand(
+            session,
+            handed,
+            Kind::Received {
+                arrival,
+                stem: Vec::new(),
+                fluffed: Vec::new(),
+                taken,
+            },
+        ) {
             // A session's own task posts its establishment, what it
             // received and its close, in that order, so its batches find
             // its door. Kept so that nothing is ever offered without one:
             // what it sent drops here, its charges and its permit with it.
             tracing::debug!(?id, "a batch from a session with no pool door");
-            return;
-        };
-        let taken = (*self.node_sync.borrow() == NodeSync::Synchronised).then_some(taken);
-        let key = self.batches.mint();
-        self.batches.open.insert(
-            key,
-            Batch {
-                session: session.clone(),
-                remaining: received.len(),
-                parsed: Vec::new(),
-                severed: false,
-                kind: Kind::Received {
-                    arrival,
-                    stem: Vec::new(),
-                    fluffed: Vec::new(),
-                    taken,
-                },
-            },
-        );
-        let mut refused = Vec::new();
-        for one in received {
-            match one {
-                Ok((charged, relayed)) => {
-                    let inbox = self.inbox_tx.clone();
-                    seat.door.offer(
-                        charged,
-                        arrival,
-                        Box::new(move |admit| {
-                            let _gone = inbox.send(Cmd::Answered {
-                                batch: key,
-                                admit,
-                                blob: Some(relayed),
-                            });
-                        }),
-                    );
-                }
-                Err(admit) => refused.push(admit),
-            }
-        }
-        for admit in refused {
-            self.answered(key, admit, None);
         }
     }
 
-    /// Hand a 2018's transactions to the pool through the session's door
-    /// as a refill. `false` when the session has no door: its close reached
-    /// the task first.
+    /// Hand a 2018's transactions to the pool as a refill. `false` when
+    /// the session has no door: its close reached the task first.
     pub(super) fn offer_refill(
         &mut self,
         session: &Established,
         received: Vec<Result<Box<dyn Charged>, Admit>>,
         more: bool,
     ) -> bool {
-        let Some(seat) = self.sessions.get(&connection_id(session.id())) else {
+        let handed = received
+            .into_iter()
+            .map(|one| one.map(|charged| (charged, None)))
+            .collect();
+        self.hand(session, handed, Kind::Refill { more })
+    }
+
+    /// Hand `handed` to the pool under `kind`. The session's door stays in
+    /// the map for the call, and each charge offers itself
+    /// ([`Charged::offer`]) while that door is held. `false` when the
+    /// session has no door: `handed` and `kind` drop, charges and permit
+    /// with them. An empty hand inserts no batch: nothing is left to
+    /// answer, and the permit in `kind` drops here.
+    fn hand(&mut self, session: &Established, handed: Vec<Handed>, kind: Kind) -> bool {
+        if !self.sessions.contains_key(&connection_id(session.id())) {
             return false;
-        };
+        }
+        if handed.is_empty() {
+            return true;
+        }
+        let arrival = kind.arrival();
         let key = self.batches.mint();
         self.batches.open.insert(
             key,
             Batch {
                 session: session.clone(),
-                remaining: received.len(),
+                remaining: handed.len(),
                 parsed: Vec::new(),
                 severed: false,
-                kind: Kind::Refill { more },
+                kind,
             },
         );
         let mut refused = Vec::new();
-        for one in received {
+        for one in handed {
             match one {
-                Ok(charged) => {
+                Ok((charged, relayed)) => {
                     let inbox = self.inbox_tx.clone();
-                    seat.door.offer(
-                        charged,
-                        Arrival::Refill,
+                    charged.offer(
+                        arrival,
                         Box::new(move |admit| {
                             let _gone = inbox.send(Cmd::Answered {
                                 batch: key,
                                 admit,
-                                blob: None,
+                                blob: relayed,
                             });
                         }),
                     );

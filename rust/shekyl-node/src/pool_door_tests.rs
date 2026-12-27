@@ -433,15 +433,17 @@ impl Offered {
     }
 }
 
-/// Take `blob` on `session`'s intake and offer it through its door.
+/// Take `blob` on `session`'s intake and offer the charge while the
+/// session, door included, is still held.
 fn offered(session: &Session, blob: &[u8]) -> Offered {
     let charged = match session.intake.take(blob) {
         Ok(charged) => charged,
         Err(admit) => return Offered::AtTheDoor(admit),
     };
     let (told, answer) = mpsc::channel();
-    session.door.offer(
-        charged,
+    // The caller holds `session` for this call, door included, so the
+    // charge reaches the pool. Dropping the door first answers `Dropped`.
+    charged.offer(
         Arrival::Fluff,
         Box::new(move |admit| {
             // The receiver lives in `Offered` until the test's last check;

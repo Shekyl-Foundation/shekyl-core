@@ -95,6 +95,10 @@ pub type ShownAnswer = Box<dyn FnOnce(MakeShown) + Send>;
 /// One session's door to the pool, held by the relay task from the
 /// session's establishment to its close. Its drop tells the pool the
 /// session closed, and the pool drops the offers it holds for it.
+///
+/// The door is that drop. A charge offers itself ([`Charged::offer`])
+/// while the task still holds the door: the charge carries its own
+/// source, and a door already dropped answers [`Admit::Dropped`].
 pub struct SessionDoor {
     /// What closes the session at the pool when dropped.
     _open: Box<dyn Any + Send + Sync>,
@@ -106,13 +110,6 @@ impl SessionDoor {
         Self {
             _open: Box::new(open),
         }
-    }
-
-    /// Offer `charged` through this door, as `arrival`: made while the
-    /// door is held, so while the session is open at the pool. Its answer
-    /// goes to `answered` ([`Charged::offer`]).
-    pub fn offer(&self, charged: Box<dyn Charged>, arrival: Arrival, answered: Answered) {
-        charged.offer(arrival, answered);
     }
 }
 
