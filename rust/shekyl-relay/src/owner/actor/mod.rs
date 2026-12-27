@@ -37,8 +37,8 @@
 //! Raspberry Pi 4, 2026-12-27; `OWNERSHIP_ROUND.md` package 8): 3.3 ms,
 //! one pool answer, with ten sessions sending full 2002 batches and a
 //! refill answering; a batch's step took at most 1.4 ms. A question waits
-//! at most that long behind the step in hand, and the carrier's ticks ran
-//! at most 0.30 ms late.
+//! at most that long behind the step in hand, and the carrier's ticks, 37
+//! or 38 a 90 s run, ran at most 0.30 ms late.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
