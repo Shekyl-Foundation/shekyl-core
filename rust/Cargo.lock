@@ -4311,6 +4311,7 @@ dependencies = [
  "shekyl-timing-engine",
  "shekyl-types",
  "shekyl-wire",
+ "socket2",
  "tokio",
 ]
 

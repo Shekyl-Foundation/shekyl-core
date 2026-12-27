@@ -917,8 +917,10 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
         "The shekyl-archival-fetch-sched dev edge (2026-10-08) is the scheduler's loopback test signing a real serve behind the SOCKS shim — the same shape as shekyl-p-fetch's. "
         "The shekyl-bundle-producer dev edge (2026-10-25, SO-D12 increment 4c) is the producer's challenge read against a receipt-signing serve behind the same shim — the same shape again; "
         "the shekyl-chain-ingest dev edge (same date) is the producer's gate test, whose live-path arm serves under an identity test key; "
-        "the shekyl-p-loopback dev edge (2026-12-26, BA-T60) is the serve-pace probe's holder, production's serving host signing under the ephemeral test signer, in an ignored hand-run test of a crate nothing shipped builds.",
+        "the shekyl-p-loopback dev edge (2026-12-26, BA-T60) is the serve-pace probe's holder, production's serving host signing under the ephemeral test signer, in an ignored hand-run test of a crate nothing shipped builds. "
+        "Its bench-internals dev edge (2026-12-27, BA-T63) is the probe's socket holder, which writes serve_one_in_memory's bytes over a Unix socket under the endpoint's stall_rule constants before the cutover lets the endpoint bind one (SERVE_TARGET_SOCKET.md §10 item 2).",
         frozenset({
+            ("bench-internals", "shekyl-p-loopback", "dev"),
             ("test-signer", "shekyl-chain-ingest", "dev"),
             ("test-signer", "shekyl-p-loopback", "dev"),
             ("test-signer", "shekyl-archival-fetch-sched", "dev"),

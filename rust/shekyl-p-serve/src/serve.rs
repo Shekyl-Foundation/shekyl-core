@@ -259,6 +259,36 @@ const _: () = {
 /// property must never be foreclosed by what was convenient to build.
 const WRITE_CHUNK_BYTES: usize = 64 * 1024;
 
+/// The endpoint's write and read bounds, for a probe that writes a
+/// response to a socket the endpoint cannot bind yet.
+///
+/// The serve-pace probe's socket holder (`shekyl-p-loopback`,
+/// `tests/serve_pace/socket_holder.rs`; `SERVE_TARGET_SOCKET.md` §10
+/// item 2, `BA-T63`) serves [`serve_one_in_memory`]'s bytes over a Unix
+/// socket under these bounds before the cutover gives the endpoint that
+/// socket. They are the endpoint's own constants, not copies, so the
+/// probe's writer cannot drift from the rule it stands in for.
+///
+/// Not part of the shipped surface: `bench-internals` and tests only.
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+pub mod stall_rule {
+    use std::time::Duration;
+
+    /// The endpoint's `READ_TIMEOUT`: the bound on reading a request head.
+    pub const READ_TIMEOUT: Duration = super::READ_TIMEOUT;
+    /// The endpoint's `WRITE_TIMEOUT`: the bound on the whole response.
+    pub const WRITE_TIMEOUT: Duration = super::WRITE_TIMEOUT;
+    /// The endpoint's `WRITE_STALL_TIMEOUT`: how long one write may find no room.
+    pub const WRITE_STALL_TIMEOUT: Duration = super::WRITE_STALL_TIMEOUT;
+    /// The endpoint's `SEND_BUFFER_BYTES`: the send buffer asked for.
+    pub const SEND_BUFFER_BYTES: u32 = super::SEND_BUFFER_BYTES;
+    /// The endpoint's `WRITE_CHUNK_BYTES`: the body's write granularity.
+    pub const WRITE_CHUNK_BYTES: usize = super::WRITE_CHUNK_BYTES;
+    /// The endpoint's `DRAIN_TIMEOUT`: the drain after a whole response.
+    pub const DRAIN_TIMEOUT: Duration = super::DRAIN_TIMEOUT;
+}
+
 /// Backoff when `accept` fails (e.g. transient FD pressure). Prevents a
 /// tight spin without logging or changing response shape.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);

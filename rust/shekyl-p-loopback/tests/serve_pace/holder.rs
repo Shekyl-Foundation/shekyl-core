@@ -62,29 +62,29 @@ use shekyl_types::{PSlot, ShardId};
 
 /// The daemon tip the anchor gate reads. Any height past the anchor depth;
 /// the requester anchors at `TIP − PASS_ANCHOR_DEPTH_BLOCKS`.
-const TIP: u64 = 10_000;
+pub(crate) const TIP: u64 = 10_000;
 /// How long a stamp stands before the gate refuses it.
 const TIP_AGE_BOUND: Duration = Duration::from_secs(3_600);
 /// How often the holder stamps the tip again, well inside the bound.
 const TIP_RESTAMP: Duration = Duration::from_secs(60);
 /// How long the holder waits for its onion to be confirmed before it
 /// gives up. A first bootstrap and publish on a cold Tor directory.
-const PUBLISH_WAIT: Duration = Duration::from_secs(20 * 60);
+pub(crate) const PUBLISH_WAIT: Duration = Duration::from_secs(20 * 60);
 /// How often the holder looks for `want-*` and `stop`.
-const POLL: Duration = Duration::from_millis(500);
+pub(crate) const POLL: Duration = Duration::from_millis(500);
 /// The virtual port the onion publishes, as a wallet's does.
-const VIRTUAL_PORT: u16 = 80;
+pub(crate) const VIRTUAL_PORT: u16 = 80;
 /// Per-circuit stream cap, as the composition tests set it.
-const MAX_STREAMS: u16 = 8;
+pub(crate) const MAX_STREAMS: u16 = 8;
 
-fn now_ms() -> u128 {
+pub(crate) fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock after 1970")
         .as_millis()
 }
 
-fn say(text: &str) {
+pub(crate) fn say(text: &str) {
     println!("{} {text}", now_ms());
 }
 
@@ -176,7 +176,7 @@ fn plenty(_path: &Path) -> std::io::Result<u64> {
     Ok(u64::MAX)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut out, b| {
         write!(out, "{b:02x}").expect("write to a String");
         out
@@ -203,11 +203,11 @@ fn counters_text(label: &str, c: &ServeCounters) -> String {
 
 /// Write `text` to `path`, a name nothing has written before, closed by an
 /// `end` line: a reader takes the file only once that line is there.
-fn publish(path: &Path, text: &str) {
+pub(crate) fn publish(path: &Path, text: &str) {
     std::fs::write(path, format!("{text}end\n")).expect("write the file");
 }
 
-fn env_path(name: &str) -> PathBuf {
+pub(crate) fn env_path(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")))
 }
 
