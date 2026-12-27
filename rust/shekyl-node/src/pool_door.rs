@@ -258,3 +258,7 @@ mod tests;
 #[cfg(test)]
 #[path = "pool_door_log_tests.rs"]
 mod log_tests;
+
+#[cfg(test)]
+#[path = "pool_door_owners_tests.rs"]
+mod owners_tests;

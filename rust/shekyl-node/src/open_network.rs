@@ -268,7 +268,10 @@ const fn node_sync_of(state: SyncState) -> NodeSync {
     }
 }
 
-fn facts_origin(relay: &RelayHandle, txid: TxHash) -> shekyl_daemon_rpc::submit::OriginRead {
+pub(crate) fn facts_origin(
+    relay: &RelayHandle,
+    txid: TxHash,
+) -> shekyl_daemon_rpc::submit::OriginRead {
     use shekyl_daemon_rpc::submit::{OriginPublication as Facts, RelayStopped as Stopped};
     let relay = relay.clone();
     Box::pin(async move {
