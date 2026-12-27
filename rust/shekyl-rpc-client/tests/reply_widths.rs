@@ -20,7 +20,7 @@ use core::task::{Context, Poll, Waker};
 use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
-use shekyl_rpc_client::reply_width::largest_json;
+use shekyl_rpc_client::reply_width::{largest_json, Width};
 use shekyl_rpc_client::{wire, ReplyBound, Rpc, RpcError, RpcMethod, REPLY_ENVELOPE_MAX};
 use shekyl_rpc_types::errors::{Diagnostic, ErrorClass, DIAGNOSTIC_MESSAGE_MAX};
 use shekyl_rpc_types::kinds::NoParams;
@@ -48,11 +48,6 @@ impl Rpc for Canned {
     }
 }
 
-/// No list in a fixed reply is as long as its request.
-fn none(_: &str) -> Option<usize> {
-    None
-}
-
 /// A text of `bytes` UTF-8 bytes at its widest in JSON: control
 /// characters, six bytes each.
 fn widest_text(bytes: usize) -> String {
@@ -76,7 +71,7 @@ fn widest_key(index: usize, bytes: usize) -> String {
 
 /// The width the generator and `largest_json` agree on for `shape`.
 fn width(shape: &Shape, on: &[&str]) -> usize {
-    largest_json(shape, on, &none).expect("every leaf states its maximum")
+    largest_json(shape, &Width::stated(on)).expect("every leaf states its maximum")
 }
 
 /// The value of `shape` whose JSON is longest.

@@ -18,6 +18,7 @@ use shekyl_rpc_types::errors::ERROR_OBJECT_JSON_MAX;
 use shekyl_rpc_types::method::RpcMethod;
 use shekyl_rpc_types::schema::{Schema, WALLET_READS};
 
+use crate::reply_width::Width;
 use crate::RpcError;
 
 /// The most bytes a reply's envelope adds around its result or its error:
@@ -60,15 +61,19 @@ impl ReplyBound {
     ///
     /// `None` when the wallet does not read `M`, or when its reply holds a
     /// leaf whose shape states no maximum, or a list as long as something
-    /// the request asks: such a read's bound is built from the request.
+    /// the request asks: such a read's bound is [`Self::of_width`].
     #[must_use]
     pub fn of<M: RpcMethod>() -> Option<Self> {
         let read = WALLET_READS.iter().find(|read| read.method == M::NAME)?;
-        let result = crate::reply_width::largest_json(
-            &<M::Reply as Schema>::shape(),
-            read.switches,
-            &|_| None,
-        )?;
+        Self::of_width::<M>(&Width::stated(read.switches))
+    }
+
+    /// The bound of `M`'s reply under `width`: the shape's own maxima, the
+    /// request's counts and any shorter `bytes` field. `None` when a leaf
+    /// still states no maximum.
+    #[must_use]
+    pub fn of_width<M: RpcMethod>(width: &Width<'_>) -> Option<Self> {
+        let result = crate::reply_width::largest_json(&<M::Reply as Schema>::shape(), width)?;
         Self::answer(result)
     }
 

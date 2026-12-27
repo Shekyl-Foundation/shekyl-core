@@ -48,17 +48,6 @@ fn ids(count: usize) -> Vec<HashHex> {
         .collect()
 }
 
-/// One entry's fields besides its body fit their room.
-#[test]
-fn an_entry_s_fields_fit_their_room() {
-    let entry = serde_json::to_vec(&Slot::Item(largest_entry())).expect("an entry serializes");
-    let fields = entry.len() - base64_len(MAX_TX_SIZE);
-    assert!(
-        fields < TX_ENTRY_FIELDS,
-        "an entry's fields take {fields} bytes, past their room of {TX_ENTRY_FIELDS}"
-    );
-}
-
 /// A request carries no more ids than one maximum block's worth of the
 /// largest transactions.
 #[test]
@@ -79,7 +68,10 @@ async fn the_largest_honest_reply_is_read() {
         .collect();
     let body = reply_body(&reply);
     assert!(
-        body.len() <= tx_list_reply(TXS_PER_REQUEST).expect("four ids").get(),
+        body.len()
+            <= tx_list_reply(TXS_PER_REQUEST, true)
+                .expect("four ids")
+                .get(),
         "the largest honest reply is {} bytes, past the bound",
         body.len()
     );
@@ -101,7 +93,7 @@ async fn the_largest_honest_reply_is_read() {
 /// body instead. Red edit: `TxListBatch::list` asks with `call`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_past_the_bound_is_refused_before_the_rest_is_read() {
-    let bound = tx_list_reply(1).expect("one id").get();
+    let bound = tx_list_reply(1, true).expect("one id").get();
     let mut raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
         Content-Length: 1000000000\r\nConnection: close\r\n\r\n"
         .to_vec();
@@ -271,27 +263,6 @@ fn largest_coverage(finals: usize, unfinals: usize) -> wire::archival::Coverage 
     }
 }
 
-/// Each entry, with its separator, fits its room, and the reply's own
-/// fields fit theirs.
-#[test]
-fn a_coverage_entry_and_its_fields_fit_their_room() {
-    let shard = serde_json::to_vec(&largest_coverage_shard()).expect("serializes");
-    let unfinal = serde_json::to_vec(&largest_unfinal_shard()).expect("serializes");
-    for (what, entry) in [("a final shard", shard), ("an unfinal shard", unfinal)] {
-        assert!(
-            entry.len() < COVERAGE_ENTRY,
-            "{what} takes {} bytes, past its room of {COVERAGE_ENTRY}",
-            entry.len()
-        );
-    }
-    let fields = serde_json::to_vec(&largest_coverage(0, 0)).expect("serializes");
-    assert!(
-        fields.len() < COVERAGE_FIELDS,
-        "the reply's fields take {} bytes, past their room of {COVERAGE_FIELDS}",
-        fields.len()
-    );
-}
-
 /// A reply naming as many shards as the ceiling, each at its largest, is
 /// read; one naming a shard more is refused, though it fits the bytes; one
 /// past the bytes is refused before the rest is read. Red edits: drop the
@@ -392,32 +363,6 @@ fn largest_block(
     }
 }
 
-/// The header, one transaction's fields and the block's own fields each
-/// fit their room.
-#[test]
-fn a_block_s_fields_fit_their_room() {
-    let header = serde_json::to_vec(&largest_block_header()).expect("serializes");
-    assert!(
-        header.len() < BLOCK_HEADER_FIELDS,
-        "a header takes {} bytes, past its room of {BLOCK_HEADER_FIELDS}",
-        header.len()
-    );
-    // A one-byte body is four in base64; the rest of its room is padding.
-    let tx = serde_json::to_vec(&largest_block_tx(1)).expect("serializes");
-    assert!(
-        tx.len() + 4 < BLOCK_TX_FIELDS,
-        "a transaction's fields take {} bytes, past their room of {BLOCK_TX_FIELDS}",
-        tx.len()
-    );
-    let block = serde_json::to_vec(&largest_block(0, Vec::new())).expect("serializes");
-    let unasked = serde_json::to_vec(&largest_block(0, Vec::new()).header).expect("serializes");
-    let own = block.len() - unasked.len();
-    assert!(
-        own < BLOCK_FIELDS,
-        "a block's own fields take {own} bytes, past their room of {BLOCK_FIELDS}"
-    );
-}
-
 /// The longest honest reply, a maximum block's worth of the most
 /// transactions a block holds, each at its widest, with the block's own
 /// bytes at their most, is read whole; a reply past the bound is refused
@@ -425,24 +370,30 @@ fn a_block_s_fields_fit_their_room() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_block_show_reply_is_read_under_the_block_s_bound() {
     // Every body one past a multiple of three, the most base64 padding.
-    let each = MAX_BLOCK_BYTES / MAX_BLOCK_TXS;
+    let each = MAX_BLOCK_BYTES / shekyl_rpc_types::wire::block::BLOCK_TX_MAX;
     let each = each - (each + 2) % 3;
     assert_eq!(each % 3, 1);
-    let tx = (0..MAX_BLOCK_TXS).map(|_| largest_block_tx(each)).collect();
-    let body = reply_body(&largest_block(MAX_BLOCK_BLOB, tx));
+    let tx = (0..shekyl_rpc_types::wire::block::BLOCK_TX_MAX)
+        .map(|_| largest_block_tx(each))
+        .collect();
+    let body = reply_body(&largest_block(
+        shekyl_rpc_types::wire::block::BLOCK_BODY_MAX,
+        tx,
+    ));
+    let bound = block_show_reply(true).expect("a block");
     assert!(
-        body.len() <= BLOCK_SHOW_REPLY.get(),
+        body.len() <= bound.get(),
         "the largest honest reply is {} bytes, past {}",
         body.len(),
-        BLOCK_SHOW_REPLY.get()
+        bound.get()
     );
     let (_node, client) = node_answering(fake_owner::ok_json(&body));
     let shown = block_show(&client, 7, true)
         .await
         .expect("the reply is read");
-    assert_eq!(shown.tx.len(), MAX_BLOCK_TXS);
+    assert_eq!(shown.tx.len(), shekyl_rpc_types::wire::block::BLOCK_TX_MAX);
 
-    let (_node, client) = node_answering(past(BLOCK_SHOW_REPLY));
+    let (_node, client) = node_answering(past(bound));
     let refused = block_show(&client, 7, true)
         .await
         .expect_err("past its bound");
