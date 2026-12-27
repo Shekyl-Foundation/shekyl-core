@@ -376,13 +376,8 @@ Rick.
 Against a lab peer, not Tor, one refill over TCP loopback took 2,097,152
 bytes, and a peer reading the socket directly must take that inside the
 30 s stall bound: 69,905 bytes a second. That figure does not carry
-through Tor. With the same paced reader through the pinned Tor, a
-Windows holder's fetches came out as a Linux holder's at every pace from
-unthrottled down to 5,000 bytes a second: the hold is the requester
-Tor's, whatever the holder's system (BA-T60,
-[`serve_pace_windows_20261226.md`](../benchmarks/serve_pace_windows_20261226.md);
-BA-T61,
-[`serve_pace_linux_slow_circuit_20261226.md`](../benchmarks/serve_pace_linux_slow_circuit_20261226.md)).
+through Tor. What the stall rule does through Tor is `RQP-Q3`'s reading
+and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
 
 **`SH-14`, what the build owes — PROPOSED.** The ruling names the
 mechanism; these are its conditions as this round reads them:
@@ -653,34 +648,10 @@ that uses them today does. The endpoint binds once at start.
 ### 5.1 The rule is unchanged
 
 `WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. The
-slowest pace served stays 5,000 bytes a second, a whole shard in 600 s;
-the send buffer is sized for it (§5.2).
-
-The wait for room at that pace was measured against a lab peer, not
-Tor: a peer reading the socket directly, which the stall rule serves
-over the Unix socket (§2). Through Tor that pace is not served. In BA-T61, at 5,000 bytes a second
-no fetch was whole on a Linux or a Windows holder, whether the reader
-was paced or its network link was, and the stall rule ended most of
-them
-([`serve_pace_linux_slow_circuit_20261226.md`](../benchmarks/serve_pace_linux_slow_circuit_20261226.md)).
-A paced reader is held by its own Tor's stop signal: at 10,000 bytes a
-second the stall rule cut 7 of 12 on the Linux holder and 6 of 12 on the
-Windows holder, as in BA-T60
-([`serve_pace_windows_20261226.md`](../benchmarks/serve_pace_windows_20261226.md)),
-and below about 8,100 bytes a second every hold lasts 30 s or more
-(`REQUESTER_PROGRESS.md` §8 item 1). A reader that takes every byte,
-its link shaped, sent no stop signal. With the link at 20,000 bytes a
-second it was whole 12 of 12 on the Linux holder and 11 of 12 on the
-Windows holder, the twelfth ended by the client's bound on a circuit
-that stopped. At 10,000 it was whole 12 of 12 on Linux; on Windows 7
-were whole, the stall rule cut 3 and 2 circuits were destroyed, two of
-the cuts on the link that carried least and the third on a circuit
-later destroyed. With the link at 7,000 bytes a second the stall rule
-cut 2 of 12 on each holder, three of the four fetches able to finish
-inside 600 s (BA-T62,
-[`serve_pace_slow_circuit_7000_20261226.md`](../benchmarks/serve_pace_slow_circuit_7000_20261226.md)).
-So the stall rule's working floor through Tor is above 7,000 bytes a
-second of link and at or below 10,000, on Linux and on Windows.
+slowest pace this buffer is sized for stays 5,000 bytes a second, a
+whole shard in 600 s (§5.2). That pace was measured against a lab peer
+reading the socket directly. What the stall rule serves through Tor is
+the floor in `REQUESTER_PROGRESS.md` §8 item 1.
 
 ### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`)
 
@@ -704,13 +675,9 @@ be read, 65,536 bytes at 5,000 a second, about 13 s, on every system.
 Measured at that effective size: 11.9 s on macOS and 13.2 s on Windows.
 Linux was measured at 131,072, 26.2 s, before this ruling; the build's
 test is what holds it at the new size. Through Tor the peer is the
-holder's own Tor, and it does not read like that peer. On a Linux
-holder over TCP loopback, with the requester's link at 5,000 bytes a
-second, Tor read its side in bursts up to 15 s apart, and the holder's
-socket was acknowledged in steps of 94,336 bytes, each found at the
-holder's next probe of a closed window (BA-T61's diagnostic fetch). The
-cutover's pre-flight repeats that fetch over the Unix socket (§10
-item 2).
+holder's own Tor, and it does not read like that peer (BA-T61's
+diagnostic fetch, `REQUESTER_PROGRESS.md` §8 item 1). The cutover's
+pre-flight repeats that fetch over the Unix socket (§10 item 2).
 
 **The comment's limits are restated.** "What it does not bound" in
 `SEND_BUFFER_BYTES`'s comment (the peer's receive buffer) no longer

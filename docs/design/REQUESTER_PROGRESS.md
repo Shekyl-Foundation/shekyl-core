@@ -59,9 +59,7 @@ Rick, 2026-12-24. These are the round's inputs, not its proposals:
    review; it amends the frame's "held until this is built"). The
    limit the frame named, readers below about 70,000 bytes a second cut
    over TCP on Windows, was measured against a lab peer, not Tor
-   (§3.9). Through Tor, with the same paced reader, a Windows holder's
-   fetches came out as a Linux holder's at every pace (BA-T60, BA-T61;
-   §8 item 1).
+   (§3.9). What that reader does through Tor is §8 item 1.
 7. Whether this makes alpha.14 comes to Rick with the round (`RQP-Q3`,
    RULED 2026-12-26: it does not gate alpha.14).
 
@@ -413,10 +411,7 @@ about 70,000 bytes a second was expected to be cut there. That figure was
 measured against a lab peer, not Tor: one refill over TCP loopback took
 2,097,152 bytes, which a peer reading the socket directly must take
 inside the 30 s stall bound (`SERVE_TARGET_SOCKET.md` §4.2). Through Tor
-it does not hold. With the same paced reader, a Windows holder's fetches
-were whole 12, 12, 10, 6 and 0 of 12 from unthrottled down to 5,000
-bytes a second, and a Linux holder's 12, 12, 10, 5 and 0 (BA-T60,
-BA-T61; §8 item 1). No Windows limit goes in alpha.14's release notes
+it does not hold (§8 item 1). No Windows limit goes in alpha.14's release notes
 (`RQP-Q3`). When this round is built, the stall rule no longer
 depends on what the Windows loopback reports, and the slowest-pace test
 can be written for Windows as it is for the Unix socket. `SH-14`, who
@@ -675,12 +670,17 @@ Each item is run and recorded before the first production commit
      Registered in `BENCHMARK_ALIGNMENT.md` before the run. **Run
      2026-12-26
      ([`serve_pace_slow_circuit_7000_20261226.md`](../benchmarks/serve_pace_slow_circuit_7000_20261226.md)):**
-     whole 10 of 12 on each holder, the other two cut by the stall rule,
-     with no XOFF sent and no circuit destroyed. Three of the four cut
-     could have finished inside 600 s at the rate they were moving, two
-     on the Linux holder and one on the Windows holder. So the stall
-     rule's working floor through Tor lies above 7,000 bytes a second of
-     link on both systems and at or below 10,000.
+     whole 10 of 12 on each holder, with no XOFF sent and no circuit
+     destroyed. The floor stands on one stall cut on each holder of a
+     fetch that stayed up and could have finished inside 600 s. A
+     second Linux cut is a stall cut by the join: the circuit stopped
+     delivering before the holder's cut and the client's own 30 s bound
+     closed it, and the floor does not rest on it. The fourth cut could
+     not finish inside 600 s. So the stall rule's working floor through
+     Tor lies above 7,000 bytes a second of link on both systems. At
+     10,000, as `RQP-Q3` read BA-T61, no circuit that stayed up on a
+     full link was cut, so on that reading the floor is at or below
+     10,000.
    - **The staked persona, on alpha.14's testnet.** A staked Windows
      persona, both totals read through `staking_info`'s `serving_cuts`
      (§3.6). It follows the pre-flight's first item and does not hold it. Alpha.13's

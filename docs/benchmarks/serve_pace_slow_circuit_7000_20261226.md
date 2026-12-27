@@ -117,14 +117,15 @@ The four fetches cut:
   a second, the fetch would have been whole 518.6 and 575.5 s in, and
   the stall rule cut it; the requester went on reading what Tor held and
   saw the holder's side end the stream.
-- **The second Linux cut met both 30 s rules.** Its link ran full,
-  about 7,200 bytes a second on the interface, until 412 s, through
-  25.8 s of the holder's 30 s without room, and then went idle: the
-  reader's last byte came at 413.4 s, 4.2 s before the holder's cut, and
-  the holder's end of the stream never reached it. The client's own
-  bound, 30 s without a byte, closed it at 443.4 s. By the registered
-  rule it is a stall cut on a fetch that could finish; its circuit also
-  stopped delivering before the cut.
+- **The second Linux cut met both 30 s rules.** On the interface the
+  link carried 6,965 to 7,011 bytes a second through the sample at
+  412 s, and the next sample is the quiet one. The reader's last byte
+  came at 413.4 s, 25.8 s into the holder's 30 s without room (that
+  window opens at 387.6 s) and 4.2 s before the holder's cut, and the
+  holder's end of the stream never reached it. The client's own bound,
+  30 s without a byte, closed it at 443.4 s. By the registered rule it
+  is a stall cut on a fetch that could finish; its circuit also stopped
+  delivering before the cut. The floor does not rest on it.
 - **The fourth is not counted against the floor.** Its circuit moved
   4,961 bytes a second of payload, which would take 608.9 s, 9 s over
   the bound, and its link carried 5,558 bytes a second, 79 % of the
@@ -136,15 +137,17 @@ The four fetches cut:
 ## What this decides
 
 **The stall rule's working floor through Tor is above 7,000 bytes a
-second of link, on both holders.** At 7,000 the stall rule cut, on each
-holder, at least one fetch that stayed up, on a link carrying 92 % or
-more of the rate, and that could have finished inside 600 s: by the
-registered rule two of 12 on the Linux holder (one of them on a circuit
-that also stopped delivering 4 s before the cut) and one of 12 on the
-Windows holder. None was held by an XOFF. At 10,000, as Rick read
-BA-T61, no circuit that stayed up on a full link was cut. So the floor
-lies between 7,000 and 10,000 bytes a second of link, about 6,000 bytes
-a second of payload at the lower edge.
+second of link, on both holders.** The floor stands on one stall cut on
+each holder of a fetch that stayed up, on a link carrying 99.7 %
+(Linux, 6,982 bytes a second) or 92 % (Windows, 6,459) of the rate, and
+that could have finished inside 600 s (575.5 s and 518.6 s). None was
+held by an XOFF. The second Linux cut is a stall cut by the join, and
+it could have finished (530.2 s), but the circuit stopped delivering
+4.2 s before the cut and the client's own bound closed it; the floor
+does not rest on it. The fourth cut could not finish inside 600 s. At
+10,000, as Rick read BA-T61, no circuit that stayed up on a full link
+was cut. So the floor lies between 7,000 and 10,000 bytes a second of
+link, about 6,000 bytes a second of payload at the lower edge.
 
 The record does not say what held these holders. BA-T61's one sampled
 fetch at 5,000 found the hold on the loopback socket between the holder
