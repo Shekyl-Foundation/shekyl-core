@@ -235,8 +235,9 @@ async fn sign_message_outer_with_real_keys() {
         crate::engine::prover_owner::ProverHandle::spawn(),
     );
 
-    let segment = shekyl_address::BoundClassicalSegment::from_address_parts(&classical, &ml_kem_ek)
-        .expect("segment assembles");
+    let segment =
+        shekyl_address::BoundClassicalSegment::from_address_parts(network, &classical, &ml_kem_ek)
+            .expect("segment assembles");
 
     let message = b"actor end to end";
     let (preimage, sig_pq) =

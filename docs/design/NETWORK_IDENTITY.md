@@ -253,13 +253,13 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 - **B, cannot cross networks:** it is local to one process, file or group, or it is bound to a chain object that a check elsewhere holds to this network.
 - **C, replayable:** none.
 
-**Counts:** A = 56, B = 75, C = 0. NI-F11 (four emission rows) and NI-F13 (three rows) are RULED and built (NI-R14, NI-R15). Four B rows, the SAL and FROST transcripts (NI-F12), are B through enclosure, not through their own input; §A.8 brings that back for a ruling.
+**Counts:** A = 57, B = 74, C = 0. NI-F11 (four emission rows) and NI-F13 (three rows) are RULED and built (NI-R14, NI-R15). Four B rows, the SAL and FROST transcripts (NI-F12), are B through enclosure, not through their own input; §A.8 brings that back for a ruling.
 
 **The rule for choosing (NI-R15):** anything derived from keys or addresses binds the network's **name** (`shekyl/<network>`), since keys and addresses exist before any genesis (NI-R10); anything signed or proved against the chain binds its genesis-derived **id**. Either sits at a fixed position, ahead of any variable-length field, in the hash input, never in the customization string (NI-R13).
 
 | Mechanism | Rows | A | B |
 |---|---|---|---|
-| 1 cSHAKE256 | 56 | 32 | 24 |
+| 1 cSHAKE256 | 56 | 33 | 23 |
 | 2 HKDF | 44 | 15 | 29 |
 | 3 FROST | 4 | 0 | 4 |
 | 4 Blake2b | 8 | 0 | 8 |
@@ -273,7 +273,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 |---|---|---|---|---|
 | shekyl/genesis-txkey-v2 | `rust/shekyl-genesis-tool/src/txkey.rs` | genesis tx secret from the network name and the recipients | A | the preimage starts with `net.name()` |
 | shekyl/multisig-address-v2 | `rust/shekyl-address/src/multisig_address.rs` | multisig group fingerprint over the canonical payload | A | the input starts with the network's name, length-prefixed at byte 0 (NI-R15: derived from keys, so the name) |
-| shekyl/ek-bind-v1 | `rust/shekyl-address/src/address.rs` | an address's tag over its ML-KEM key | B | lives inside the address; the HRP carries the network and decode checks it |
+| shekyl/ek-bind-v2 | `rust/shekyl-address/src/address.rs` | an address's tag over its ML-KEM key | A | framed under the network's name (`frame(domain, name_id, [ml_kem_ek])`) |
 | shekyl/archival-serve-challenge-leaf-v2 | `rust/shekyl-archival-retention/src/challenge.rs` | challenge leaf index | A | the input includes `prev_block_hash` |
 | shekyl/archival-serve-challenge-fire-v1 | `rust/shekyl-archival-retention/src/challenge.rs` | beacon fire height | A | the input includes `block_hash_at_seal` |
 | shekyl/pqc-leaf-key-v1 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | per-output PQC key scalar k = H(pk) | B | a public pk→scalar map that becomes part of a leaf in that chain's tree |

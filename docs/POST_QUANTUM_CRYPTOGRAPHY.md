@@ -719,8 +719,9 @@ Design notes:
   ml_kem_ek)` tuple in `SUBADDRESS_UNDER_PQC.md` §5.7.4 lists `x25519_pk` as
   a *derived* capability, not a carried field — it is not in the payload.)
 - **`ek_bind_tag` binds the PQC segments to the classical segment.** The full
-  address's classical segment carries `cSHAKE256("shekyl/ek-bind-v1",
-  ml_kem_ek)[..16]`. Each segment has an independent Bech32m checksum that
+  address's classical segment carries `frame("shekyl/ek-bind-v2", name_id,
+  [ml_kem_ek])[..16]`, framed under the network's name, so a segment moved
+  under another network's prefixes fails its tag. Each segment has an independent Bech32m checksum that
   detects corruption *within* a segment but nothing *across* them; without the
   tag, a spliced address (classical from one party, PQC from another) decodes
   clean and a payer builds an output to a mismatched encapsulation key (funds

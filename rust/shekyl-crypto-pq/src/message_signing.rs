@@ -669,7 +669,8 @@ mod tests {
         classical.extend_from_slice(spend);
         classical.extend_from_slice(&VIEW_PK);
         classical.extend_from_slice(slh);
-        BoundClassicalSegment::from_address_parts(&classical, &TEST_EK).expect("fixture segment")
+        BoundClassicalSegment::from_address_parts(NET, &classical, &TEST_EK)
+            .expect("fixture segment")
     }
 
     /// Verify helper: same surface as production — segment in, no

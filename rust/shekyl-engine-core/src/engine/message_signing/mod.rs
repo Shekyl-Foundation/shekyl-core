@@ -192,7 +192,7 @@ fn bound_segment(ctx: &MessageSignCtx<'_>) -> Result<BoundClassicalSegment, Sign
     let ml_kem_ek = addr.ml_kem_encap_key().ok_or_else(|| {
         SignMessageError::Internal("pqc_public_key shorter than the x25519 prefix".into())
     })?;
-    BoundClassicalSegment::from_address_parts(&addr.classical_address_bytes, ml_kem_ek)
+    BoundClassicalSegment::from_address_parts(ctx.network, &addr.classical_address_bytes, ml_kem_ek)
         .map_err(|e| SignMessageError::Internal(format!("bound-segment assembly: {e}")))
 }
 

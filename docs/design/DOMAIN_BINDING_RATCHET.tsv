@@ -22,7 +22,6 @@
 #              without a ruling; its registry binding is "-".
 #
 # section	literal	note
-input-raw	shekyl/ek-bind-v1	input:SaltForKey: the site hashes the address's ML-KEM encapsulation key, a public key decoded from address bytes, not a key derived under salt_for; the binding needs a ruling (2026-11-07)
 input-raw	shekyl/archival-p-id-v1	input:SaltForKey: the site hashes the persona's public hybrid key, which every verifier reads off the wire; the key is derived under salt_for, its public half is not; the binding needs a ruling (2026-11-07)
 input-raw	shekyl/multisig-blob-key-v1	input:SaltForKey: the site (multisig_blob.rs blob_key) takes the group transport secret, a key derived under salt_for (R-4), as raw bytes; no SaltForKey type exists yet. Owner SO-D12, which mints the type
 input-raw	shekyl-subaddr-v1\0	input:SaltForKey: the input is the reduced view scalar, not an HKDF output, and the function's only callers are tests and KATs; its type needs a ruling (2026-11-07)

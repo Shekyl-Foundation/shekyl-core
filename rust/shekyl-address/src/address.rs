@@ -41,10 +41,11 @@
 //! them. Without more, a spliced address — classical from one party, PQC from
 //! another — decodes clean and a payer builds an output to a mismatched key
 //! (funds lost, undetected). The full-address classical segment therefore
-//! carries a 16-byte `ek_bind_tag = cSHAKE256("shekyl/ek-bind-v1",
-//! ml_kem_ek)[..16]`; decode reconstructs `ml_kem_ek` from the PQC segments and
-//! rejects on mismatch. Each legitimate classical segment commits to *its own*
-//! `ek`, so an accidental swap in either direction fails.
+//! carries a 16-byte `ek_bind_tag = frame("shekyl/ek-bind-v2", name_id,
+//! [ml_kem_ek])[..16]`, framed under the name of the network the prefixes
+//! name; decode reconstructs `ml_kem_ek` from the PQC segments and rejects on
+//! mismatch. Each legitimate classical segment commits to *its own* `ek` on
+//! its own network, so an accidental swap in either direction fails.
 //!
 //! It is a splice / transcription detector, **not** a cryptographic binding
 //! against a preimage adversary: 16 bytes is 2^128 classical / 2^64 Grover, and
@@ -63,6 +64,7 @@
 //! `NotLowercase`) are named on [`shekyl_encoding::EncodingError`].
 
 use shekyl_encoding::{decode_blob, encode_blob, EncodingError, MAX_BECH32M_LEN};
+use shekyl_network::envelope::NameDomain;
 
 use crate::network::{self, Network};
 
@@ -123,12 +125,16 @@ pub const CLASSICAL_BOUND_SEGMENT_LEN: usize = CLASSICAL_SEGMENT_LEN + EK_BIND_T
 /// The offset-derived layout must agree with the exported payload length.
 const _: () = assert!(CLASSICAL_SEGMENT_LEN == VERSION_LEN + CLASSICAL_PAYLOAD_LEN);
 
-/// Domain separator for the ek-binding tag. Genesis-frozen: a preimage change
-/// is a new domain (`-v2`), never a silent reinterpretation. Not a consensus
-/// generator DST, so it is intentionally absent from `FROZEN_DOMAIN_SEPARATORS`
-/// (that list is for point-deriving DSTs); the freeze is this literal plus the
-/// pinned KAT in the tests below.
-const EK_BIND_DST: &[u8] = b"shekyl/ek-bind-v1";
+/// Domain of the ek-binding tag: the signing envelope's frame under the
+/// network's name, `frame(this domain, name_id, [ml_kem_ek])`, read to
+/// [`EK_BIND_TAG_LEN`] bytes. The name binds the tag to the network the
+/// address's prefix names, so a classical segment re-prefixed for another
+/// network fails the tag as well as the prefix. Genesis-frozen: a preimage
+/// change is a new domain, never a silent reinterpretation. Not a consensus
+/// generator DST, so it is absent from `FROZEN_DOMAIN_SEPARATORS` (that list
+/// is for point-deriving DSTs); the freeze is this literal plus the pinned
+/// KAT in the tests below.
+const EK_BIND: NameDomain<1> = NameDomain::new(b"shekyl/ek-bind-v2");
 
 /// Assemble the display/view-only classical payload
 /// (`version ‖ spend ‖ view ‖ msg_sign_pk`). The one write of that
@@ -332,12 +338,13 @@ fn decode_segment(encoded: &str, expected_hrp: &str) -> Result<Vec<u8>, AddressE
     Ok(data)
 }
 
-/// The ek-binding tag: `cSHAKE256("shekyl/ek-bind-v1", ml_kem_ek)` truncated to
-/// [`EK_BIND_TAG_LEN`]. Commits the classical segment to the PQC key material.
-fn ek_bind_tag(ml_kem_encap_key: &[u8]) -> [u8; EK_BIND_TAG_LEN] {
-    let digest = shekyl_crypto_hash::cshake256_32(EK_BIND_DST, ml_kem_encap_key);
+/// The ek-binding tag: `frame("shekyl/ek-bind-v2", name_id, [ml_kem_ek])`
+/// truncated to [`EK_BIND_TAG_LEN`]. Commits the classical segment to the PQC
+/// key material on `network`.
+fn ek_bind_tag(network: Network, ml_kem_encap_key: &[u8]) -> [u8; EK_BIND_TAG_LEN] {
+    let framed = EK_BIND.frame(&network.name_id(), [ml_kem_encap_key]);
     let mut tag = [0u8; EK_BIND_TAG_LEN];
-    tag.copy_from_slice(&digest[..EK_BIND_TAG_LEN]);
+    tag.copy_from_slice(&framed.as_bytes()[..EK_BIND_TAG_LEN]);
     tag
 }
 
@@ -363,6 +370,7 @@ impl BoundClassicalSegment {
     /// Assemble from already-validated field values. Private: the layout
     /// is written here exactly once.
     fn assemble(
+        network: Network,
         version: u8,
         spend_key: &[u8; PUBKEY_LEN],
         view_key: &[u8; PUBKEY_LEN],
@@ -374,13 +382,14 @@ impl BoundClassicalSegment {
         out[SPEND_OFFSET..VIEW_OFFSET].copy_from_slice(spend_key);
         out[VIEW_OFFSET..MSG_SIGN_PK_OFFSET].copy_from_slice(view_key);
         out[MSG_SIGN_PK_OFFSET..CLASSICAL_SEGMENT_LEN].copy_from_slice(msg_sign_pk);
-        out[CLASSICAL_SEGMENT_LEN..].copy_from_slice(&ek_bind_tag(ml_kem_encap_key));
+        out[CLASSICAL_SEGMENT_LEN..].copy_from_slice(&ek_bind_tag(network, ml_kem_encap_key));
         Self(out)
     }
 
     /// Rebuild from the [`CLASSICAL_SEGMENT_LEN`]-byte classical payload
     /// (`version ‖ spend ‖ view ‖ msg_sign_pk`) and the ML-KEM
-    /// encapsulation key — the shape the wallet holds at signing time.
+    /// encapsulation key — the shape the wallet holds at signing time —
+    /// on `network`, whose name the tag is framed under.
     ///
     /// # Errors
     ///
@@ -390,6 +399,7 @@ impl BoundClassicalSegment {
     /// it is what stops a future v2 payload from being silently
     /// reassembled into a v1-shaped segment here.
     pub fn from_address_parts(
+        network: Network,
         classical_address_bytes: &[u8],
         ml_kem_encap_key: &[u8],
     ) -> Result<Self, AddressError> {
@@ -402,6 +412,7 @@ impl BoundClassicalSegment {
             });
         }
         Ok(Self::assemble(
+            network,
             fields.version,
             fields.spend_key,
             fields.view_key,
@@ -533,6 +544,7 @@ impl ShekylAddress {
     #[must_use]
     pub fn bound_classical_segment(&self) -> BoundClassicalSegment {
         BoundClassicalSegment::assemble(
+            self.network,
             self.version,
             &self.spend_key,
             &self.view_key,
@@ -609,7 +621,7 @@ impl ShekylAddress {
         // `ml_kem_ek` at encode time must match the key reconstructed from the
         // PQC segments. A spliced or corrupted address fails here instead of
         // silently yielding a mismatched encapsulation key.
-        if carried_tag != ek_bind_tag(&ml_kem_encap_key) {
+        if carried_tag != ek_bind_tag(net, &ml_kem_encap_key) {
             return Err(AddressError::EkBindMismatch);
         }
 
@@ -982,14 +994,46 @@ mod tests {
 
     #[test]
     fn ek_bind_tag_kat() {
-        // Genesis-frozen preimage: cSHAKE256("shekyl/ek-bind-v1", ek)[..16].
+        // Genesis-frozen preimage:
+        // frame("shekyl/ek-bind-v2", name_id, [ek])[..16].
         // Fixed vector: ek[i] = (i % 256) over the 1184-byte ML-KEM-768 length.
-        // Cross-implementer KAT — any change to the DST, the primitive, the
-        // truncation, or the ek length moves this and fails the build's tests.
+        // Cross-implementer KAT, one value per network, computed by
+        // `scripts/kat/stdlib_cshake.py`'s `frame` and `name_id`, which share
+        // nothing with this crate. Any change to the domain, the frame, the
+        // name, the truncation or the ek length moves these.
         let ek: Vec<u8> = (0u8..=255).cycle().take(PQC_PAYLOAD_LEN).collect();
-        let tag = ek_bind_tag(&ek);
-        let hex: String = tag.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "f60b83cfc93df3d80757ab13f087bdb1");
+        for (network, expected) in [
+            (Network::Mainnet, "c6b4562cf42c67e6d427ce441222697a"),
+            (Network::Testnet, "aa065f670340c2af79526d20403de601"),
+            (Network::Stagenet, "6e27e997586a41fa37beb474969778be"),
+            (Network::Regtest, "fdb9f5f5ee7799b3788fcf6c08c011e7"),
+        ] {
+            let tag = ek_bind_tag(network, &ek);
+            let hex: String = tag.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, expected, "{network:?}");
+        }
+    }
+
+    /// A classical segment moved under another network's prefix fails its
+    /// tag, not only the prefix: the tag is framed under the network's name.
+    #[test]
+    fn a_segment_moved_to_another_network_fails_its_tag() {
+        let addr = make_test_address(Network::Mainnet);
+        let encoded = addr.encode().unwrap();
+        let parts: Vec<&str> = encoded.split(SEGMENT_SEPARATOR).collect();
+        let (_, classical) = decode_blob(parts[0]).unwrap();
+        let (_, pqc_a) = decode_blob(parts[1]).unwrap();
+        let (_, pqc_b) = decode_blob(parts[2]).unwrap();
+        let moved = format!(
+            "{}{SEGMENT_SEPARATOR}{}{SEGMENT_SEPARATOR}{}",
+            encode_blob(network::classical_hrp(Network::Testnet), &classical).unwrap(),
+            encode_blob(network::pqc_a_hrp(Network::Testnet), &pqc_a).unwrap(),
+            encode_blob(network::pqc_b_hrp(Network::Testnet), &pqc_b).unwrap(),
+        );
+        assert!(matches!(
+            ShekylAddress::decode(&moved),
+            Err(AddressError::EkBindMismatch)
+        ));
     }
 
     /// The signing-side segment and the encoding-side segment are the
@@ -1011,8 +1055,12 @@ mod tests {
         payload.extend_from_slice(&addr.spend_key);
         payload.extend_from_slice(&addr.view_key);
         payload.extend_from_slice(&addr.msg_sign_pk);
-        let from_signer =
-            BoundClassicalSegment::from_address_parts(&payload, &addr.ml_kem_encap_key).unwrap();
+        let from_signer = BoundClassicalSegment::from_address_parts(
+            addr.network,
+            &payload,
+            &addr.ml_kem_encap_key,
+        )
+        .unwrap();
 
         assert_eq!(from_encoder, from_signer.as_bytes());
         assert_eq!(from_signer.spend_key(), &addr.spend_key);
@@ -1032,7 +1080,11 @@ mod tests {
         payload.extend_from_slice(&addr.view_key);
         payload.extend_from_slice(&addr.msg_sign_pk);
         assert!(matches!(
-            BoundClassicalSegment::from_address_parts(&payload, &addr.ml_kem_encap_key),
+            BoundClassicalSegment::from_address_parts(
+                addr.network,
+                &payload,
+                &addr.ml_kem_encap_key
+            ),
             Err(AddressError::UnsupportedVersion { version: 0x02 })
         ));
     }
@@ -1048,7 +1100,11 @@ mod tests {
         payload.extend_from_slice(&addr.spend_key);
         payload.extend_from_slice(&addr.view_key);
         assert!(matches!(
-            BoundClassicalSegment::from_address_parts(&payload, &addr.ml_kem_encap_key),
+            BoundClassicalSegment::from_address_parts(
+                addr.network,
+                &payload,
+                &addr.ml_kem_encap_key
+            ),
             Err(AddressError::BadLength { .. })
         ));
     }
