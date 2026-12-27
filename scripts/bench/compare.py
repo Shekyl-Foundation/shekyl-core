@@ -184,10 +184,11 @@ DECLARED_TOLERANCE = {
     "hot_path_bench": HOT_PATH_WARN,
     "engine_trait_bench": ENGINE_TRAIT_WARN,
 }
-# Without its declaration, a row that would read one of these moved. A
-# declaration of a row that reads ok without it names a row that did not
-# move, and fails.
-MOVED_VERDICTS = frozenset({"warn", "fail"})
+# A declared row moved when its count changed by at least that tolerance,
+# in either direction: a slowdown-only class reads a speed-up ok without
+# a declaration, and a declared one is checked like any other. A
+# declaration of a row that moved less names a row that did not move,
+# and fails.
 
 # The frozen baselines (one `## Bench:` section per bench, its
 # `instructions` row). A declared row's change since its frozen figure is
@@ -372,16 +373,19 @@ def judge_move(
     cls: str,
     base_val: int,
     pr_val: int,
-    undeclared: str,
+    moved: float,
     declaration: dict[str, Any],
 ) -> str | None:
     """Why a declared move fails, or None when the row reads `declared`."""
     if cls not in DECLARED_TOLERANCE:
         return "an unrouted row cannot be declared"
-    if undeclared not in MOVED_VERDICTS:
-        return "the row did not move: it reads ok without the declaration"
     start, end = declaration["from"], declaration["to"]
     tolerance = DECLARED_TOLERANCE[cls]
+    if abs(moved) < tolerance:
+        return (
+            f"the row did not move: {format_delta_pct(moved)} is inside its "
+            f"class's ±{tolerance:.0%} tolerance"
+        )
     stale = (base_val - start) / start
     if abs(stale) > tolerance:
         return (
@@ -550,7 +554,7 @@ def compare(
             if func in frozen:
                 entry["declared"]["frozen"] = frozen[func]
                 entry["declared"]["since_frozen"] = (pr_val - frozen[func]) / frozen[func]
-            refused = judge_move(cls, base_val, pr_val, entry["verdict"], d)
+            refused = judge_move(cls, base_val, pr_val, delta_pct, d)
             if refused is None:
                 entry["verdict"] = "declared"
             else:

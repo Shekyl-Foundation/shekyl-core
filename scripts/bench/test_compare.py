@@ -847,6 +847,40 @@ class DeclaredMoveTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("did not move", _entry(report, HOT_ID)["refused"])
 
+    def test_a_declared_speed_up_of_a_slowdown_only_row_is_checked(self) -> None:
+        # A hot-path speed-up reads ok undeclared; declared, it is the
+        # balance walk's fix, and the gate checks the prediction.
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*HOT, 264_764)]),
+            _envelope([_iai(*HOT, 170_000)]),
+            _declarations(_move(HOT_ID, 264_764, 172_000)),
+        )
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(_entry(report, HOT_ID)["verdict"], "declared")
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*HOT, 264_764)]),
+            _envelope([_iai(*HOT, 170_000)]),
+            _declarations(_move(HOT_ID, 264_764, 230_000)),
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("from the declared", _entry(report, HOT_ID)["refused"])
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*HOT, 264_764)]),
+            _envelope([_iai(*HOT, 170_000)]),
+            _declarations(),
+        )
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(_entry(report, HOT_ID)["verdict"], "ok")
+
+    def test_a_declaration_for_a_row_at_zero_did_not_move(self) -> None:
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*HOT, 0)]),
+            _envelope([_iai(*HOT, 0)]),
+            _declarations(_move(HOT_ID, 1_000, 2_000)),
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("did not move", _entry(report, HOT_ID)["refused"])
+
     def test_a_declaration_against_another_baseline_is_re_declared(self) -> None:
         # Written against 168,537; the baseline now reads 203,571.
         rc, report, _ = _run_declared(

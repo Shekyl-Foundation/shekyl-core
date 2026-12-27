@@ -278,8 +278,10 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   outside the range: once the baseline holds the new value the
   declaration is consumed, and a later pull request cannot reuse it.
 - **A declared move is a prediction, and it is checked.** The row reads
-  `declared` only if, without the declaration, it would warn or fail
-  (a declaration of a row that did not move fails); its `<from>` is the
+  `declared` only if its count changed by at least its class's warn
+  tolerance, in either direction (a declaration of a row that did not
+  move fails; a slowdown-only row's speed-up, which reads ok undeclared,
+  is checked once declared); its `<from>` is the
   baseline's count within its class's warn tolerance (otherwise the
   declaration was written against another baseline: re-declare it); its
   count moved in the declared direction; and it landed within that
