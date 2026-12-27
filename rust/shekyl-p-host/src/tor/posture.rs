@@ -212,7 +212,7 @@ mod tests {
             respawn_count: 0,
             progress: None,
             flagged: false,
-            fix: Vec::new(),
+            fix: shekyl_tor_status::KeywordList::default(),
             onion: None,
             bootstrap: None,
             carriage: Carriage::Carries,

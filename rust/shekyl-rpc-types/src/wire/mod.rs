@@ -58,7 +58,7 @@ crate::rpc_methods! {
     /// Transactions by id.
     TxList = "tx_list": tx::TxListQuery => tx::TxList, g(Chain), Finishes, CALL_WITHIN;
     /// Whether key images are spent.
-    ChainSpent = "chain_spent": chain::SpentQuery => Vec<chain::Spent>, g(Chain), Finishes, CALL_WITHIN;
+    ChainSpent = "chain_spent": chain::SpentQuery => chain::SpentList, g(Chain), Finishes, CALL_WITHIN;
     /// The fee tiers.
     Fee = "fee": NoParams => chain::Fee, g(Chain), Finishes, CALL_WITHIN;
     /// The coinbase sum over a range.

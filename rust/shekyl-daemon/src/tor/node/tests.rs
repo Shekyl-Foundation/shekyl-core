@@ -1027,7 +1027,7 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
             }
             let node = NodeLayer::start(managed(clearnet_on), 0);
             let status = node.status(Some(core.view(1)), 1);
-            let fix = status.tor.expect("a managed Tor's part").fix;
+            let fix = status.tor.expect("a managed Tor's part").fix.into_vec();
             assert_eq!(fix, expected, "{row}, clearnet on: {clearnet_on}");
         }
     }

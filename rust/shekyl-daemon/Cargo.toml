@@ -22,6 +22,9 @@ shekyl-options = { path = "../shekyl-options" }
 shekyl-logging = { path = "../shekyl-logging" }
 # The RPC owner, started on the node's handles.
 shekyl-daemon-rpc = { path = "../shekyl-daemon-rpc" }
+# `daemon_status`'s revision maximum, which the build's version string
+# is held to (`run.rs`).
+shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 # The warning a key file's unconfirmed write is logged with, which the
 # channel's server owns (`files::warn_unconfirmed`).
 shekyl-rpc-channel-server = { path = "../shekyl-rpc-channel-server" }
@@ -89,7 +92,6 @@ tempfile = "3"
 # `LocalTarget::test_override`: TEST_ONLY, a dev edge alone may enable it.
 shekyl-rpc-transport = { path = "../shekyl-rpc-transport", features = ["test-override"] }
 shekyl-rpc-client = { path = "../shekyl-rpc-client" }
-shekyl-rpc-types = { path = "../shekyl-rpc-types" }
 shekyl-network = { path = "../shekyl-network" }
 # The Tor loop test's tip watch carries the reader's section caps.
 shekyl-levin = { path = "../shekyl-levin" }
