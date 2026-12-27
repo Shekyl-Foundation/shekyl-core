@@ -42,7 +42,8 @@ use crate::budget::{Account, Cap, Charge, Share};
 use crate::cell::{decode, Cell, CellBody, CellRefusal, Decoded, Flags, MessageId};
 use crate::clock::{second_cell_deadline, total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
-use crate::table::{CapsInForce, Start};
+use crate::sender::{Fresh, Place};
+use crate::table::{CapsInForce, Request, Start};
 
 /// A whole message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,29 +59,42 @@ pub struct Message {
     pub payload: Vec<u8>,
 }
 
-/// What one cell did.
+/// What one cell did. `K` is the asker's key a request was registered with
+/// ([`Receiver::register`]).
 #[derive(Debug)]
-pub enum Event {
+pub enum Event<K> {
     /// A dummy: nothing changed (transition 2).
     Dropped,
     /// A message opened, and more of it is to come (transitions 8 and 9).
     Admitted,
     /// An open message grew (transition 12).
     Appended,
-    /// A message is whole. The owner holds its charge with it, and dropping
-    /// the charge releases it (transitions 12 and 15).
+    /// A message the peer started is whole. The owner holds its charge with
+    /// it, and dropping the charge releases it (transitions 12 and 15).
     Delivered(Message, Charge),
+    /// A reply is whole, with what its request was registered with: the
+    /// asker's key, and the request's place, which returns with its answer.
+    Answered {
+        /// The reply.
+        message: Message,
+        /// Its charge, held as [`Self::Delivered`]'s is.
+        charge: Charge,
+        /// The asker's key.
+        key: K,
+        /// The request's place.
+        place: Place,
+    },
 }
 
 /// What [`Receiver::receive`] found at the head of its input.
 #[derive(Debug)]
-pub enum Received {
-    /// One cell: what it did, and the bytes it took.
+pub enum Received<'a, K> {
+    /// One cell: what it did, and the input after it.
     Cell {
         /// What the cell did.
-        event: Event,
-        /// How many bytes of the input it was.
-        consumed: usize,
+        event: Event<K>,
+        /// The input that follows the cell.
+        rest: &'a [u8],
     },
     /// The input ends before the cell does. Read more, and hand over the
     /// same bytes and what followed them.
@@ -176,6 +190,13 @@ pub enum Close {
         /// The id.
         id: MessageId,
     },
+    /// A reply opened before its request's last cell was cut: the peer
+    /// answered what it cannot have read (Rick, 2026-12-26, `LO-Q1`).
+    #[error("the peer answered request {} before it was sent", id.get())]
+    ReplyBeforeAsked {
+        /// The request.
+        id: MessageId,
+    },
     /// A cell continues a message that is not open.
     #[error("a cell continues message {}, which is not open", id.get())]
     NotOpen {
@@ -240,7 +261,7 @@ impl Close {
             Self::OverCap { .. } => 5,
             Self::CommandOpen { .. } => 6,
             Self::WrongReply { .. } | Self::OverEntitled { .. } => 9,
-            Self::Unrequested { .. } => 10,
+            Self::Unrequested { .. } | Self::ReplyBeforeAsked { .. } => 10,
             Self::NotOpen { .. } => 11,
             Self::PastDeclared { .. } | Self::Short { .. } => 12,
             Self::SecondCellLate { .. } | Self::MessageLate { .. } => 13,
@@ -257,85 +278,77 @@ impl Close {
 /// that closes on a reply (`WSZ-5`, amended 2026-12-06).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entitlement {
-    /// The command of the request.
-    pub request: Command,
+    /// The request.
+    pub request: Request,
     /// The longest reply the request can have.
     pub entitled: Cap,
 }
 
-/// Why [`Receiver::request_sent`] took no request. Nothing is charged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum RequestRefused {
-    /// The id is already waiting for a reply.
-    #[error("request {} already awaits a reply", id.get())]
-    IdInUse {
-        /// The id.
-        id: MessageId,
-    },
-    /// The session already has as many requests of this command awaiting
-    /// replies as the table gives it room for. The owner holds this one
-    /// back until one is answered; another command's requests still go.
-    #[error(
-        "the session already has {in_flight} requests of command {} awaiting replies",
-        command.get()
-    )]
-    Full {
-        /// The request's command.
-        command: Command,
-        /// The command's room, which is taken.
-        in_flight: usize,
-    },
-    /// The command asks for nothing: it is not a request of the table.
-    #[error("command {} is not a request", command.get())]
-    NotARequest {
-        /// The command.
-        command: Command,
-    },
+/// Where a request's entry is (Rick, 2026-12-26, `LO-Q1`).
+#[derive(Debug)]
+enum Stage {
+    /// Handed to the sender, its last cell not yet cut. Its send deadline
+    /// holds it, and no reply may open.
+    Leaving,
+    /// Its last cell was cut at `at` while the clock was paused. The reply
+    /// deadline is drawn when the clock runs again, from `at`. The place
+    /// waits here for the answer.
+    Cut { at: Duration, place: Place },
+    /// Its last cell is cut: its reply's deadline runs, and the place it
+    /// was sent with waits here for the answer.
+    Awaiting { deadline: RunningTime, place: Place },
 }
 
-/// One request awaiting its reply, charged since it was sent.
+/// One request this node registered, charged since it was handed over.
 #[derive(Debug)]
-struct Awaited {
-    request: Command,
+struct Entry<K> {
     reply: Command,
     entitled: Cap,
-    deadline: RunningTime,
+    key: K,
+    stage: Stage,
     charge: Charge,
 }
 
 /// The requests this node has sent whose replies have not opened, by id
 /// (`WSZ-2`). It is this node's own, so it bounds what replies may hold.
-#[derive(Debug, Default)]
-struct RequestTable(BTreeMap<MessageId, Awaited>);
+#[derive(Debug)]
+struct RequestTable<K>(BTreeMap<MessageId, Entry<K>>);
 
-impl RequestTable {
+impl<K> RequestTable<K> {
     /// Transitions 9 and 10: `header` opens a reply to request `id`. The
     /// entitlement is consumed and its charge lowered to what the reply
     /// declares.
-    fn open(&mut self, id: MessageId, header: MessageHeader) -> Result<Open, Close> {
-        let awaited = self.0.get(&id).ok_or(Close::Unrequested { id })?;
-        if header.command != awaited.reply {
+    fn open(&mut self, id: MessageId, header: MessageHeader) -> Result<Open<K>, Close> {
+        // Every refusal below closes the session, which drops the table.
+        let Entry {
+            reply,
+            entitled,
+            key,
+            stage,
+            mut charge,
+        } = self.0.remove(&id).ok_or(Close::Unrequested { id })?;
+        // A cut whose clock has not resumed yet is still leaving as far as
+        // a reply is concerned: the session does not read while the clock
+        // is paused, and [`Receiver::resume`] draws the deadline first.
+        let Stage::Awaiting { deadline, place } = stage else {
+            return Err(Close::ReplyBeforeAsked { id });
+        };
+        if header.command != reply {
             return Err(Close::WrongReply {
-                expected: awaited.reply,
+                expected: reply,
                 got: header.command,
             });
         }
-        if !awaited.entitled.admits(header.declared) {
+        if !entitled.admits(header.declared) {
             return Err(Close::OverEntitled {
                 declared: header.declared,
-                entitled: awaited.entitled,
+                entitled,
             });
         }
-        let Awaited {
-            request,
-            deadline,
-            mut charge,
-            ..
-        } = self.0.remove(&id).expect("read above");
         charge.lower(header.declared);
         Ok(Open {
             header,
-            asked: Some(request),
+            asked: Some(Asker { key, place }),
             payload: Vec::new(),
             charge,
             deadline,
@@ -344,14 +357,20 @@ impl RequestTable {
     }
 }
 
+/// What a reply carries back to its asker.
+#[derive(Debug)]
+struct Asker<K> {
+    key: K,
+    place: Place,
+}
+
 /// An unfinished message (§4).
 #[derive(Debug)]
-struct Open {
+struct Open<K> {
     header: MessageHeader,
-    /// The request a reply answers: it keeps its command's place in the
-    /// request table until it is delivered. `None` for a message the peer
-    /// started.
-    asked: Option<Command>,
+    /// The asker of the request a reply answers. `None` for a message the
+    /// peer started.
+    asked: Option<Asker<K>>,
     payload: Vec<u8>,
     charge: Charge,
     /// When its last cell must have arrived.
@@ -361,7 +380,7 @@ struct Open {
     second_cell: Option<RunningTime>,
 }
 
-impl Open {
+impl<K> Open<K> {
     /// Take one cell's `bytes`; `last` when the cell ends the message.
     /// `Ok(true)` when the message is whole (transition 12).
     ///
@@ -395,31 +414,37 @@ impl Open {
         Ok(last)
     }
 
-    fn deliver(self, id: MessageId, reply: bool) -> Event {
-        Event::Delivered(
-            Message {
-                command: self.header.command,
-                id,
-                reply,
-                payload: self.payload,
+    fn deliver(self, id: MessageId) -> Event<K> {
+        let message = Message {
+            command: self.header.command,
+            id,
+            reply: self.asked.is_some(),
+            payload: self.payload,
+        };
+        match self.asked {
+            Some(Asker { key, place }) => Event::Answered {
+                message,
+                charge: self.charge,
+                key,
+                place,
             },
-            self.charge,
-        )
+            None => Event::Delivered(message, self.charge),
+        }
     }
 }
 
 /// What the receiver holds of an open session.
 #[derive(Debug)]
-struct Session {
+struct Session<K> {
     caps: CapsInForce,
     /// Until the handshake completes, only its command is admitted.
     established: bool,
     clock: Clock,
     /// Unfinished messages the peer started, by its ids.
-    started: BTreeMap<MessageId, Open>,
+    started: BTreeMap<MessageId, Open<K>>,
     /// Unfinished replies, by this node's request ids.
-    replies: BTreeMap<MessageId, Open>,
-    requests: RequestTable,
+    replies: BTreeMap<MessageId, Open<K>>,
+    requests: RequestTable<K>,
 }
 
 /// The bytes a session is charged now, on each of its accounts.
@@ -432,15 +457,18 @@ pub struct Charged {
     pub requested: u64,
 }
 
-/// One session's receive side.
+/// One session's receive side. `K` is the key an asker registers each
+/// request with ([`Self::register`]): the receiver holds it beside the
+/// request's entry and hands it back with the reply. It never reads one,
+/// and none goes on the wire.
 #[derive(Debug)]
-pub struct Receiver {
-    session: Result<Session, Close>,
+pub struct Receiver<K> {
+    session: Result<Session<K>, Close>,
     started: Arc<Account>,
     requested: Arc<Account>,
 }
 
-impl Receiver {
+impl<K> Receiver<K> {
     /// The receive side of a session that opens at `now`, before its
     /// handshake, under `caps`.
     #[must_use]
@@ -452,7 +480,7 @@ impl Receiver {
                 clock: Clock::start(now),
                 started: BTreeMap::new(),
                 replies: BTreeMap::new(),
-                requests: RequestTable::default(),
+                requests: RequestTable(BTreeMap::new()),
             }),
             started: Arc::default(),
             requested: Arc::default(),
@@ -483,82 +511,72 @@ impl Receiver {
         }
     }
 
-    /// The owner let the permit go at `now`.
+    /// The owner let the permit go at `now`. A request cut while the clock
+    /// was paused has its reply deadline drawn now, from its cut on the
+    /// clock as it runs: a cut after `now` was on running time.
     pub fn resume(&mut self, now: Duration) {
         if let Ok(session) = &mut self.session {
             session.clock.resume(now);
+            session.draw_cuts();
         }
     }
 
-    /// This node sent request `id` at `now`. Its reply is charged here, at
-    /// its entitled size, so an admitted reply never waits for room
-    /// (`WSZ-3`).
+    /// This node hands request `fresh` to its sender at `now`, for `key`.
+    /// Its reply is charged here, at its entitled size, so an admitted reply
+    /// never waits for room (`WSZ-3`). Until [`Self::left`] says its last
+    /// cell is cut, the request's send deadline holds it and a reply to it
+    /// closes the session. Nothing is refused: the id was never given
+    /// before, and the request's place was its room. A closed session takes
+    /// the request and forgets it: its reply will not come.
+    pub fn register(&mut self, fresh: Fresh, entitlement: Entitlement, key: K) -> MessageId {
+        let id = fresh.spend();
+        if let Ok(session) = &mut self.session {
+            let Entitlement { request, entitled } = entitlement;
+            session.requests.0.insert(
+                id,
+                Entry {
+                    reply: request.answer(),
+                    entitled,
+                    key,
+                    stage: Stage::Leaving,
+                    charge: self.requested.charge(entitled.largest()),
+                },
+            );
+        }
+        id
+    }
+
+    /// Request `id`'s last cell was cut at `now`: its reply may open from
+    /// here, within the reply deadline, which starts now. A cut while the
+    /// clock is paused keeps the cut on the entry, and the deadline is
+    /// drawn when the clock runs ([`Self::resume`]). `place` is the place
+    /// it was sent with, which waits for the answer. On a closed session
+    /// the place ends with it.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// [`RequestRefused::NotARequest`] for a command that asks for
-    /// nothing, [`RequestRefused::IdInUse`] when `id` still awaits a reply
-    /// or its reply is unfinished, and [`RequestRefused::Full`] when the
-    /// session already has as many requests of the command awaiting replies
-    /// as the table gives it room for. Every one charges nothing. A closed
-    /// session takes the request and forgets it: its reply will not come.
-    pub fn request_sent(
-        &mut self,
-        id: MessageId,
-        entitlement: Entitlement,
-        now: Duration,
-    ) -> Result<(), RequestRefused> {
+    /// The id is not a request this node handed over, or its last cell was
+    /// already cut. The place would otherwise leave the circulation while
+    /// the session stayed open.
+    pub fn left(&mut self, id: MessageId, place: Place, now: Duration) {
         let Ok(session) = &mut self.session else {
-            return Ok(());
+            return;
         };
-        let Entitlement { request, entitled } = entitlement;
-        let Some(asks) = session.caps.asks(request) else {
-            return Err(RequestRefused::NotARequest { command: request });
+        let Some(entry) = session.requests.0.get_mut(&id) else {
+            panic!("request {} left the sender without a table entry", id.get());
         };
-        if session.requests.0.contains_key(&id) || session.replies.contains_key(&id) {
-            return Err(RequestRefused::IdInUse { id });
+        if !matches!(entry.stage, Stage::Leaving) {
+            panic!("request {} left the sender twice", id.get());
         }
-        if session.awaiting(request) >= asks.in_flight {
-            return Err(RequestRefused::Full {
-                command: request,
-                in_flight: asks.in_flight,
-            });
-        }
-        let within = total_deadline(entitled.largest(), session.caps.turns());
-        session.requests.0.insert(
-            id,
-            Awaited {
-                request,
-                reply: asks.answer,
-                entitled,
+        let within = total_deadline(entry.entitled.largest(), session.caps.turns());
+        entry.stage = if session.clock.runs() {
+            Stage::Awaiting {
                 deadline: session.clock.at(now).after(within),
-                charge: self.requested.charge(entitled.largest()),
-            },
-        );
-        Ok(())
-    }
-
-    /// Request `id` was not sent after all: the queue refused its bytes.
-    /// Its place and its charge are released. `false` when `id` awaits no
-    /// reply, which a reply that has opened no longer does.
-    pub fn withdraw(&mut self, id: MessageId) -> bool {
-        match &mut self.session {
-            Ok(session) => session.requests.0.remove(&id).is_some(),
-            Err(_) => false,
-        }
-    }
-
-    /// Whether this node may send another request of `request` now: its
-    /// command has room in the table. `false` for a command that asks for
-    /// nothing, and on a closed session.
-    #[must_use]
-    pub fn has_room(&self, request: Command) -> bool {
-        self.session.as_ref().is_ok_and(|session| {
-            session
-                .caps
-                .asks(request)
-                .is_some_and(|asks| session.awaiting(request) < asks.in_flight)
-        })
+                place,
+            }
+        } else {
+            Stage::Cut { at: now, place }
+        };
     }
 
     /// Read one cell from the head of `input`, which arrived at `now`.
@@ -566,13 +584,17 @@ impl Receiver {
     /// # Errors
     ///
     /// The session closes ([`Close`]).
-    pub fn receive(&mut self, now: Duration, input: &[u8]) -> Result<Received, Close> {
+    pub fn receive<'a>(
+        &mut self,
+        now: Duration,
+        input: &'a [u8],
+    ) -> Result<Received<'a, K>, Close> {
         self.expire(now)?;
         match decode(input) {
             Ok(Decoded::Incomplete) => Ok(Received::Incomplete),
-            Ok(Decoded::Cell { cell, consumed }) => {
+            Ok(Decoded::Cell { cell, rest }) => {
                 let event = self.cell(now, &cell)?;
-                Ok(Received::Cell { event, consumed })
+                Ok(Received::Cell { event, rest })
             }
             Err(refusal) => Err(self.close(refusal.into())),
         }
@@ -634,7 +656,7 @@ impl Receiver {
         cause
     }
 
-    fn cell(&mut self, now: Duration, cell: &Cell<'_>) -> Result<Event, Close> {
+    fn cell(&mut self, now: Duration, cell: &Cell<'_>) -> Result<Event<K>, Close> {
         let done = match &mut self.session {
             Ok(session) => session.cell(now, cell, &self.started),
             Err(closed) => return Err(*closed),
@@ -643,13 +665,24 @@ impl Receiver {
     }
 }
 
-impl Session {
-    /// How many requests of `request` await their replies, a reply that
-    /// has opened included.
-    fn awaiting(&self, request: Command) -> usize {
-        let unopened = self.requests.0.values().filter(|a| a.request == request);
-        let opened = self.replies.values().filter(|o| o.asked == Some(request));
-        unopened.count() + opened.count()
+impl<K> Session<K> {
+    /// Draw the reply deadline of every request cut while the clock was
+    /// paused, from its cut on the clock as it now runs.
+    fn draw_cuts(&mut self) {
+        let turns = self.caps.turns();
+        for entry in self.requests.0.values_mut() {
+            let stage = std::mem::replace(&mut entry.stage, Stage::Leaving);
+            entry.stage = match stage {
+                Stage::Cut { at, place } => Stage::Awaiting {
+                    deadline: self
+                        .clock
+                        .at(at)
+                        .after(total_deadline(entry.entitled.largest(), turns)),
+                    place,
+                },
+                other => other,
+            };
+        }
     }
 
     /// §5's transitions 1 to 12, in order.
@@ -658,7 +691,7 @@ impl Session {
         now: Duration,
         cell: &Cell<'_>,
         account: &Arc<Account>,
-    ) -> Result<Event, Close> {
+    ) -> Result<Event<K>, Close> {
         let flags = cell.header().flags();
         let id = cell.header().id();
         let last = flags.contains(Flags::LAST);
@@ -685,7 +718,7 @@ impl Session {
                     self.admit(now, id, message, account)?
                 };
                 if open.take(id, payload, last)? {
-                    return Ok(open.deliver(id, reply));
+                    return Ok(open.deliver(id));
                 }
                 self.side(reply).insert(id, open);
                 Ok(Event::Admitted)
@@ -701,13 +734,13 @@ impl Session {
                     return Ok(Event::Appended);
                 }
                 let open = side.remove(&id).expect("read above");
-                Ok(open.deliver(id, reply))
+                Ok(open.deliver(id))
             }
         }
     }
 
     /// The unfinished messages of one of the two id spaces.
-    const fn side(&mut self, reply: bool) -> &mut BTreeMap<MessageId, Open> {
+    const fn side(&mut self, reply: bool) -> &mut BTreeMap<MessageId, Open<K>> {
         if reply {
             &mut self.replies
         } else {
@@ -722,7 +755,7 @@ impl Session {
         id: MessageId,
         header: MessageHeader,
         account: &Arc<Account>,
-    ) -> Result<Open, Close> {
+    ) -> Result<Open<K>, Close> {
         let MessageHeader { command, declared } = header;
         // 3.
         if self.started.contains_key(&id) {
@@ -782,7 +815,14 @@ impl Session {
             }
         });
         let replies = || {
-            let awaited = self.requests.0.iter().map(|(id, req)| (id, req.deadline));
+            let awaited = self
+                .requests
+                .0
+                .iter()
+                .filter_map(|(id, entry)| match entry.stage {
+                    Stage::Awaiting { deadline, .. } => Some((id, deadline)),
+                    Stage::Leaving | Stage::Cut { .. } => None,
+                });
             let opened = self.replies.iter().map(|(id, open)| (id, open.deadline));
             awaited
                 .chain(opened)
@@ -799,7 +839,14 @@ impl Session {
                 .map_or(open.deadline, |by| by.min(open.deadline))
         });
         let replies = self.replies.values().map(|open| open.deadline);
-        let awaited = self.requests.0.values().map(|req| req.deadline);
+        let awaited = self
+            .requests
+            .0
+            .values()
+            .filter_map(|entry| match entry.stage {
+                Stage::Awaiting { deadline, .. } => Some(deadline),
+                Stage::Leaving | Stage::Cut { .. } => None,
+            });
         started.chain(replies).chain(awaited).min()
     }
 }

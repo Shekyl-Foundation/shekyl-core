@@ -368,11 +368,11 @@ mod present {
             };
             loop {
                 match decode(rest) {
-                    Ok(Decoded::Cell { cell, consumed }) => {
+                    Ok(Decoded::Cell { cell, rest: after }) => {
+                        // The cell's length: what `decode` read of `rest`.
+                        let consumed = rest.len() - after.len();
                         emit(Record::Cell(line(socket, way, &cell, consumed)));
-                        // `consumed` is the cell's length, which `decode`
-                        // found within `rest`.
-                        rest = rest.get(consumed..).unwrap_or_default();
+                        rest = after;
                     }
                     Ok(Decoded::Incomplete) => {
                         debug_assert!(rest.len() < MAX_CELL_LEN);
@@ -601,11 +601,17 @@ mod present {
         ///
         /// Red edit: in `feed_into`, return after the first cell of a
         /// piece. The window is then one line.
+        /// A window of dummies, as a sender cuts it and its queue opens it.
+        fn dummy_window(now: Duration) -> Vec<u8> {
+            let mut opened = Sender::open(1, &[], now);
+            let cut = opened.sender.window(now, None).expect("an empty lane");
+            cut.cut.open(&opened.key).0
+        }
+
         #[test]
         fn a_carrier_windows_twenty_cells_are_twenty_lines() {
             let now = Duration::from_secs(1);
-            let mut sender = Sender::new(1, &[], now);
-            let window = sender.window_taken().window(now, None).into_bytes();
+            let window = dummy_window(now);
             assert_eq!(window.len(), WINDOW_LEN);
             let socket = name(ConnectorId::Clearnet);
             let mut tap = SizeTap::new(Way::Sent, socket);
@@ -652,10 +658,7 @@ mod present {
             let good = message(1, false, Command::TimedSync, 4);
             // A dummy that names a message is a header the decoder refuses.
             let now = Duration::from_secs(1);
-            let mut bad = Sender::new(1, &[], now)
-                .window_taken()
-                .window(now, None)
-                .into_bytes();
+            let mut bad = dummy_window(now);
             bad.truncate(SEND_CELL_LEN);
             bad[CELL_HEADER_LEN - 1] = 1;
             let mut tap = SizeTap::new(Way::Received, name(ConnectorId::Clearnet));

@@ -792,6 +792,43 @@ fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
     }
 }
 
+/// `LO-4`: the node's read by call is made on the owner's thread with what
+/// the pool shows, nothing waiting on it, and while the node is behind as
+/// at any other time: a session's pool question is answered whatever the
+/// node's sync state.
+/// Red edit: have `CallOnce::make` drop the call unmade. It is then made
+/// by its drop, with nothing in it.
+#[test]
+fn a_read_by_call_is_made_with_what_the_pool_shows() {
+    let tx = listed_on(&spendable_chain(), [0x79; 32]);
+    let id = tx.txid_parts().hash;
+    let rig = rig("call", vec![tx], &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_behind(true);
+    let (made, read) = mpsc::channel();
+    node.read_shown_then(Box::new(move |rows: PoolRead| {
+        let _gone = made.send(rows.iter().map(|row| row.id).collect::<Vec<_>>());
+    }));
+    assert_eq!(read.recv_timeout(WAIT), Ok(vec![id]));
+}
+
+/// A read by call that no owner will build is still made, once, with
+/// nothing in it: nothing waits on it, so nothing else would answer.
+/// Red edit: drop `CallOnce`'s `Drop`. The call is then never made.
+#[test]
+fn a_read_by_call_to_a_stopped_owner_is_made_with_nothing() {
+    let tx = listed_on(&spendable_chain(), [0x7A; 32]);
+    let rig = rig("call-stopped", vec![tx], &judge(Vec::new()));
+    let node = rig.owner.node();
+    rig.owner.stop();
+    let (made, read) = mpsc::channel();
+    node.read_shown_then(Box::new(move |rows: PoolRead| {
+        let _gone = made.send(rows.len());
+    }));
+    assert_eq!(read.recv_timeout(WAIT), Ok(0));
+    assert!(read.recv_timeout(WAIT).is_err(), "made once");
+}
+
 /// An outside door's read that the owner drops unread, as a stopping owner
 /// drops what is left in its inboxes, releases the door's one read in
 /// flight: the door's next read is told the owner stopped, not that its

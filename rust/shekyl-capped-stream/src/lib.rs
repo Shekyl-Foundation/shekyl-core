@@ -36,7 +36,7 @@ pub use accept::accept_error_is_transient;
 pub use copy::{read_capped, write_capped, write_granted, READ_CHUNK_BYTES};
 pub use gap::SilenceGap;
 pub use gate::{node_gate, LinkGate};
-pub use queue::{ByteQueue, CloseReason, Lane, PushError, QueueRoom, Taken};
+pub use queue::{ByteQueue, CloseReason, Lane, LinkHalf, PushError, QueueRoom, Reported, Taken};
 pub use read::{read_granted, read_socket, ReadStop, ReadyRead, SocketStop};
 pub use session::{
     FrameSender, InboundEnd, QueueHold, SendHalf, Session, StreamEnds, UNREAD_FRAMES,

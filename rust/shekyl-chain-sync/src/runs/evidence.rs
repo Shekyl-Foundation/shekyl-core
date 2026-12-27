@@ -181,12 +181,7 @@ where
 
     /// One evidence check, drawn uniformly from the waiting candidates.
     /// Nothing is drawn while the latch is set, or while a check runs.
-    pub(crate) fn start_evidence(
-        &mut self,
-        rng: &mut impl RelayRng,
-        now: Instant,
-        out: &mut Vec<Command<K>>,
-    ) {
+    pub(crate) fn start_evidence(&mut self, rng: &mut impl RelayRng, out: &mut Vec<Command<K>>) {
         if self.alarm || self.evidence_holder().is_some() {
             return;
         }
@@ -220,7 +215,7 @@ where
             // The in-flight response still extends the suffix. That
             // response discards it and asks from the fork.
             if !fetching {
-                self.refetch_evidence(session, now, out);
+                self.refetch_evidence(session);
             }
             return;
         }
@@ -229,7 +224,7 @@ where
 
     /// The evidence window does not begin at the fork. Drop it and ask
     /// for the headers from the parent the run extends.
-    pub(super) fn refetch_evidence(&mut self, session: K, now: Instant, out: &mut Vec<Command<K>>) {
+    pub(super) fn refetch_evidence(&mut self, session: K) {
         let Some((parent, parent_height)) = self
             .peers
             .get(&session)
@@ -253,7 +248,7 @@ where
             run.chain.checked.clear();
             run.chain.proven = 0;
         }
-        self.follow_up(session, (parent_height, parent), now, out);
+        self.follow_up(session, (parent_height, parent));
     }
 
     pub(super) fn past_bound(&self, session: K, cap: BlockCount) -> bool {

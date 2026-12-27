@@ -11,11 +11,16 @@
 //! §2 rule 5). Every method is called from a session's own task, on the
 //! transport runtime, with the layer holding no lock: an owner that
 //! enqueues returns at once, and an owner that does work there stalls that
-//! one session only.
+//! one session only. The session never waits on an owner
+//! (`SESSION_OWNER_ROUND.md`, `LO-4`).
+//!
+//! An owner that asks keys its requests with a type of its own
+//! ([`SyncOwner::Ask`], [`RelayOwner::Ask`]). The session hands the key
+//! back with the answer and never reads it (`LO-2`).
 //!
 //! A message an owner receives arrives with a [`Taken`]. Dropping it is
 //! the owner's acknowledgement that the message has been taken into the
-//! owner's own state; the session reads its next frame only then (brief
+//! owner's own state; the session reads its next cell only then (brief
 //! §7.7). An owner that holds the `Taken` holds the session's reader.
 
 use std::fmt;
@@ -30,83 +35,48 @@ use shekyl_levin::{
 use shekyl_link::Charge;
 use shekyl_timing_engine::{Asleep, Tick};
 use shekyl_transport_layer::{ConnectorId, DialEnd, Direction, SocketId};
-use tokio::sync::OwnedSemaphorePermit;
 
+use crate::door::{Door, Hand};
 use crate::endpoint::Endpoint;
-use crate::handle::{Asked, Control, Established, RequestId};
+use crate::handle::{Asked, Established};
 use crate::layer::PerConnector;
-use crate::link::Link;
+use crate::place::{
+    Bodies, BundleBodies, Complement, Headers, MissingTxs, RelayPlace, RelayPlaces, RequestKind,
+    RequestPlace, SyncPlace, SyncPlaces,
+};
 
 /// The lease on one delivered message (`WSZ-6`, amended 2026-12-22): the
-/// session's one permit, and the charge the message's bytes are held
-/// under. Holding the message means holding both, and dropping this drops
-/// both: the charge is released, the session's deadlines run again, and it
-/// reads its next cell.
+/// session's one read, and the charge the message's bytes are held under.
+/// Holding the message means holding both, and dropping this drops both:
+/// the charge is released, and the session hears that the lease ended,
+/// with the instant, through its inbox. Its deadlines run again from that
+/// instant, and it reads its next cell.
 ///
 /// While it is held the session parses nothing more from its peer and no
 /// deadline of the link runs, because the wait is this node's. An owner
 /// keeps it only while it waits on local work; otherwise it moves the
 /// bytes under a bound of its own and drops it.
 pub struct Taken {
-    lease: Option<Lease>,
-    /// Released last, after the charge and the clock.
-    _permit: OwnedSemaphorePermit,
-}
-
-/// What a lease gives back when it drops.
-struct Lease {
-    charge: Charge,
-    link: Arc<Link>,
-    control: Arc<dyn Control>,
-    command: Command,
-    since: Duration,
+    charge: Option<Charge>,
+    door: Arc<dyn Door>,
 }
 
 impl Taken {
-    /// The lease on a message of `command`, delivered under `charge`, held
-    /// from `since`: the session's link is paused here, and runs again
-    /// when the lease drops.
-    pub(crate) fn lease(
-        permit: OwnedSemaphorePermit,
-        charge: Charge,
-        link: Arc<Link>,
-        control: Arc<dyn Control>,
-        command: Command,
-        since: Duration,
-    ) -> Self {
-        link.lock().receiver.pause(since);
+    /// The lease on a message delivered under `charge`, ended through
+    /// `door`.
+    pub(crate) fn lease(charge: Charge, door: Arc<dyn Door>) -> Self {
         Self {
-            lease: Some(Lease {
-                charge,
-                link,
-                control,
-                command,
-                since,
-            }),
-            _permit: permit,
+            charge: Some(charge),
+            door,
         }
     }
 }
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        let Some(lease) = self.lease.take() else {
-            return;
-        };
-        let Lease {
-            charge,
-            link,
-            control,
-            command,
-            since,
-        } = lease;
-        drop(charge);
-        let now = control.now();
-        // The deadlines run again from here. The task arms the first of
-        // them: it waits on the permit this lease holds, which is released
-        // after this, and it arms the link after every read.
-        link.lock().receiver.resume(now);
-        control.held(command, now.saturating_sub(since));
+        drop(self.charge.take());
+        let at = self.door.now();
+        self.door.hand(Hand::LeaseEnd { at });
     }
 }
 
@@ -167,41 +137,51 @@ pub trait PeerOwner: Send + Sync {
     }
 }
 
+/// A reply to a request this node sent: the key the request was asked
+/// with, and its place, back for the next request. The link layer has
+/// already held the reply to that request's command, its entitled size
+/// and its deadline, so the owner matches nothing by hand.
+#[derive(Debug)]
+pub struct Answered<C: RequestKind, K> {
+    /// The key.
+    pub key: K,
+    /// The request's place.
+    pub place: RequestPlace<C, K>,
+    /// The payload, still encoded.
+    pub payload: Vec<u8>,
+}
+
 /// One message the sync owner receives: the payload as the wire carried
 /// it, under the arm that names its command. Decoding is the owner's,
 /// as it was the router's.
 ///
 /// A request a peer made comes with its [`Asked`], which the answer takes.
-/// A reply comes with the [`RequestId`] of the request this node sent: the
-/// link layer has already held it to that request's command, its entitled
-/// size and its deadline, so the owner finds what it asked by the id and
-/// matches nothing by hand. A reply whose id the owner has forgotten is
-/// one to a request it withdrew: it is dropped, with no fault to the peer.
-#[derive(Debug, PartialEq, Eq)]
-pub enum SyncInbound {
+/// A reply comes [`Answered`].
+#[derive(Debug)]
+pub enum SyncInbound<K> {
     /// 2008, announced.
     NewCompactBlock(Vec<u8>),
     /// 2008 as the reply to a 2009 this node sent.
-    MissingTxs(RequestId, Vec<u8>),
+    MissingTxs(Answered<MissingTxs, K>),
     /// 2009.
     RequestCompactMissingTx(Asked, Vec<u8>),
     /// 2011.
     RequestHeaders(Asked, Vec<u8>),
     /// 2012.
-    ResponseHeaders(RequestId, Vec<u8>),
+    ResponseHeaders(Answered<Headers, K>),
     /// 2013.
     RequestBodies(Asked, Vec<u8>),
     /// 2014.
-    ResponseBodies(RequestId, Vec<u8>),
+    ResponseBodies(Answered<Bodies, K>),
     /// 2015.
     NewBundle(Vec<u8>),
     /// 2016.
     RequestBundleBodies(Asked, Vec<u8>),
     /// 2017.
-    ResponseBundleBodies(RequestId, Vec<u8>),
+    ResponseBundleBodies(Answered<BundleBodies, K>),
 }
 
-impl SyncInbound {
+impl<K> SyncInbound<K> {
     /// The command the payload arrived under.
     #[must_use]
     pub const fn command(&self) -> Command {
@@ -223,44 +203,52 @@ impl SyncInbound {
     pub fn payload(&self) -> &[u8] {
         match self {
             Self::NewCompactBlock(p)
-            | Self::MissingTxs(_, p)
             | Self::RequestCompactMissingTx(_, p)
             | Self::RequestHeaders(_, p)
-            | Self::ResponseHeaders(_, p)
             | Self::RequestBodies(_, p)
-            | Self::ResponseBodies(_, p)
             | Self::NewBundle(p)
-            | Self::RequestBundleBodies(_, p)
-            | Self::ResponseBundleBodies(_, p) => p,
+            | Self::RequestBundleBodies(_, p) => p,
+            Self::MissingTxs(a) => &a.payload,
+            Self::ResponseHeaders(a) => &a.payload,
+            Self::ResponseBodies(a) => &a.payload,
+            Self::ResponseBundleBodies(a) => &a.payload,
         }
     }
 }
 
 /// The sync owner: chain sync and block relay.
 pub trait SyncOwner: Send + Sync {
+    /// The key it asks with.
+    type Ask: Send + 'static;
+
     /// A peer's sync payload, read as a claim and not judged here. From
     /// both handshake directions and both timed-sync directions. `taken`
-    /// is the permit of the frame that carried it: the session reads its
-    /// next frame once the owner has taken the claim (§7.7), so a peer's
+    /// is the lease of the message that carried it: the session reads its
+    /// next cell once the owner has taken the claim (§7.7), so a peer's
     /// claims queue no faster than the owner takes them.
     fn claim(&self, session: &Established, sync: CoreSyncData, carrier: ClaimCarrier, taken: Taken);
 
     /// One of the owner's commands arrived.
-    fn message(&self, session: &Established, message: SyncInbound, taken: Taken);
+    fn message(&self, session: &Established, message: SyncInbound<Self::Ask>, taken: Taken);
 
-    /// A session completed its handshake.
-    fn on_established(&self, session: &Established) {
-        let _ = session;
-    }
+    /// A session completed its handshake, with the owner's places on it.
+    /// A place dropped unspent closes the session.
+    fn on_established(&self, session: &Established, places: SyncPlaces<Self::Ask>);
 
-    /// A session closed with `end` as its first recorded end.
-    fn on_closed(&self, facts: &SessionFacts, end: DialEnd) {
-        let _ = (facts, end);
-    }
+    /// A notice's place came back: its last cell was cut, or it was over
+    /// the cap in force and not taken.
+    fn returned(&self, session: &Established, place: SyncPlace);
+
+    /// A session closed with `end` as its first recorded end. Every place
+    /// and key the owner held on it has ended: it hears this once.
+    fn on_closed(&self, facts: &SessionFacts, end: DialEnd);
 }
 
 /// The relay owner: transaction relay and the pool complement.
 pub trait RelayOwner: Send + Sync {
+    /// The key it asks with: its refill round.
+    type Ask: Send + 'static;
+
     /// 2002 arrived and decoded: transactions in fluff. The command says
     /// so; the notice carries no flag.
     fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken);
@@ -269,6 +257,8 @@ pub trait RelayOwner: Send + Sync {
     fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken);
 
     /// 2010 arrived and decoded. `asked` is what the one 2018 answers.
+    /// The owner answers it later, through `asked` (`LO-4`): the session
+    /// does not wait.
     fn txpool_complement(
         &self,
         session: &Established,
@@ -278,26 +268,27 @@ pub trait RelayOwner: Send + Sync {
     );
 
     /// 2018 arrived and decoded: the refill batch answering the 2010 this
-    /// node sent as `request`. The link layer has held it to that request;
-    /// an id the owner has forgotten is a round it gave up, and the batch
-    /// is dropped with no fault to the peer.
+    /// node sent with `key`, and the 2010's place back. A key whose round
+    /// the owner gave up is dropped with no fault to the peer.
     fn txpool_refill(
         &self,
         session: &Established,
-        request: RequestId,
+        key: Self::Ask,
+        place: RequestPlace<Complement, Self::Ask>,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     );
 
-    /// A session completed its handshake.
-    fn on_established(&self, session: &Established) {
-        let _ = session;
-    }
+    /// A session completed its handshake, with the owner's places and its
+    /// window token on it. A place dropped unspent closes the session.
+    fn on_established(&self, session: &Established, places: RelayPlaces<Self::Ask>);
 
-    /// A session closed with `end` as its first recorded end.
-    fn on_closed(&self, facts: &SessionFacts, end: DialEnd) {
-        let _ = (facts, end);
-    }
+    /// A place, a stem's verdict, or the window token came back.
+    fn returned(&self, session: &Established, place: RelayPlace);
+
+    /// A session closed with `end` as its first recorded end. Every place,
+    /// key and stem the owner held on it has ended: it hears this once.
+    fn on_closed(&self, facts: &SessionFacts, end: DialEnd);
 }
 
 /// A reachability probe of this node's own onion arrived
@@ -355,15 +346,15 @@ pub type EstablishedSink = Arc<dyn Fn(ConnectorId, Direction) + Send + Sync>;
 pub type HoldSink = Arc<dyn Fn(Command, Duration) + Send + Sync>;
 
 /// The three owners, as the composition hands them to the layer, and what
-/// the managed Tor supervisor hears from it.
-#[derive(Clone)]
-pub struct Owners {
+/// the managed Tor supervisor hears from it. `A` names the keys the two
+/// asking owners register their requests with.
+pub struct Owners<A: crate::door::Asks> {
     /// The lists and the dialer.
     pub peers: Arc<dyn PeerOwner>,
     /// Chain sync and block relay.
-    pub sync: Arc<dyn SyncOwner>,
+    pub sync: Arc<dyn SyncOwner<Ask = A::Sync>>,
     /// Transaction relay.
-    pub relay: Arc<dyn RelayOwner>,
+    pub relay: Arc<dyn RelayOwner<Ask = A::Relay>>,
     /// The managed Tor supervisor's reachability probe. `None` when no
     /// supervisor runs: then no probe is minted, and none can arrive.
     pub probes: Option<Arc<dyn ProbeSink>>,
@@ -378,25 +369,42 @@ pub struct Owners {
     pub holds: Option<HoldSink>,
 }
 
-impl Owners {
+impl<A: crate::door::Asks> Clone for Owners<A> {
+    fn clone(&self) -> Self {
+        Self {
+            peers: Arc::clone(&self.peers),
+            sync: Arc::clone(&self.sync),
+            relay: Arc::clone(&self.relay),
+            probes: self.probes.clone(),
+            sessions: self.sessions.clone(),
+            established: self.established.clone(),
+            holds: self.holds.clone(),
+        }
+    }
+}
+
+impl<A: crate::door::Asks> fmt::Debug for Owners<A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Owners")
+    }
+}
+
+/// The owners that hold no places: what the layer's shared state keeps.
+#[derive(Clone)]
+pub(crate) struct Sinks {
+    pub(crate) peers: Arc<dyn PeerOwner>,
+    pub(crate) probes: Option<Arc<dyn ProbeSink>>,
+    pub(crate) established: Option<EstablishedSink>,
+    pub(crate) holds: Option<HoldSink>,
+}
+
+impl Sinks {
+    /// The facts of an established session to the sinks and the peers
+    /// owner.
     pub(crate) fn established(&self, session: &Established) {
         if let Some(sink) = &self.established {
             sink(session.handle().connector(), session.handle().direction());
         }
         self.peers.on_established(session);
-        self.sync.on_established(session);
-        self.relay.on_established(session);
-    }
-
-    pub(crate) fn closed(&self, facts: &SessionFacts, end: DialEnd) {
-        self.peers.on_closed(facts, end);
-        self.sync.on_closed(facts, end);
-        self.relay.on_closed(facts, end);
-    }
-}
-
-impl fmt::Debug for Owners {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Owners")
     }
 }

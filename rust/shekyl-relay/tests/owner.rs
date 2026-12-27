@@ -186,18 +186,51 @@ fn a_complement_request_is_answered_from_the_pool() {
     )));
 }
 
+/// **A session does not wait on the pool** (`LO-4`). A peer's 2010 is a
+/// question the pool answers later: while it has not, the peer's session
+/// still sends what this node hands it. Here the pool is slow, and a fluff
+/// batch from another peer reaches the asker before its 2018 does; the
+/// 2018 follows when the pool answers.
+///
+/// What edit reds this: in `Port::txpool_complement`, wait on the answer
+/// before returning (the session's task then sends nothing until the pool
+/// answers, and the fluff batch does not come).
+#[test]
+fn a_session_sends_while_the_pool_has_not_answered_its_peers_2010() {
+    let rig = Rig::build(Build::default());
+    rig.pool.set_complement(vec![blob(7)]);
+    let mut asker = rig.inbound(1);
+    let sender = rig.inbound(2);
+    rig.pool.close_complement_gate();
+    let (request, cells) = txpool_complement(vec![[1; 32]]);
+    asker.inject_blocking(cells);
+    support::wait_until("the pool was asked for the complement", || {
+        rig.pool
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::Complement(_)))
+    });
+    sender.inject_blocking(new_transactions(vec![blob(9)], true));
+    support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+    // The pool answers however the read ends, so the rig can end.
+    let batch = {
+        let _answers = support::AnswersOnDrop(&rig.pool);
+        rig.read_batch_within(&mut asker, 10)
+    };
+    assert!(batch.fluff, "the fluff batch reached the asker first");
+    assert_eq!(batch.txs, vec![blob(9)]);
+    let answer = rig.read_answer(&mut asker, request);
+    assert_eq!(answer.txs, vec![blob(7)]);
+    drop(sender);
+}
+
 /// **The 2010 holder: the lease spans the pool's answer and ends when the
 /// reply is queued.** The pool is slow to say what it shows; the test's
 /// clock moves a minute meanwhile. The lease on the request lived exactly
 /// that minute, so the wait was counted as this node's: the link's
 /// deadlines did not run across it, and the peer was charged for the
-/// request until its answer was queued.
-///
-/// The request is served on the session's own task, which reads nothing
-/// until the call returns whether or not it holds the lease. So "a second
-/// message waits" cannot tell a held lease from a dropped one here, and
-/// this reads the lease's life instead, as the layer reports it
-/// (`Owners::holds`).
+/// request until its answer was queued. This reads the lease's life as
+/// the layer reports it (`Owners::holds`).
 ///
 /// What edit reds this: in `Port::txpool_complement`, drop `taken` before
 /// `self.pool.complement` is called. The lease then lived no time.

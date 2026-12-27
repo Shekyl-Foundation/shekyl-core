@@ -39,15 +39,19 @@
 //! own flight, its own binding and its own grace count, and each takes
 //! only the stems that wait for its own peer.
 //!
-//! # A lane says "sent" or "not sent", and nothing else
+//! # A lane judges nothing
 //!
-//! What becomes of a transaction is the zone's to decide, never the lane's
-//! (Rick, 2026-12-23). A lane takes its next message from the zone when it
-//! is free ([`CarrierLink::open`]): the next stem waiting for its peer,
-//! which the zone picks by serving sources in turn.
-//! It reports each message once, [`CarrierOutcome::Sent`] or
-//! [`CarrierOutcome::Discarded`]. Every stem a lane has not sent waits in
-//! the zone under its embargo (`Relay::wait_stem`), this node's own and
+//! What became of a stem is its session's to say, and what becomes of a
+//! transaction is the zone's (Rick, 2026-12-23 and 2026-12-26, `LO-5`). A
+//! lane takes its next message from the zone when it is free
+//! ([`CarrierLink::open`]): the next stem waiting for its peer, which the
+//! zone picks by serving sources in turn, handed whole to the session for
+//! the carrier to send by windows. From then on the lane only spends the
+//! session's window on it. It never says the message was sent or not sent:
+//! the session answers that, "finished" at its last cell's cut or "not
+//! sent", and the owner frees the lane on that verdict
+//! ([`NoiseQueues::settled`]). Every stem the session did not send waits
+//! in the zone under its embargo (`Relay::wait_stem`), this node's own and
 //! relayed ones alike, and the zone's one path acts when that fires: the
 //! other stem once, then fluff. The lane keeps no backlog of its own and
 //! there is no retry grid.
@@ -79,14 +83,14 @@
 //! grace is a channel's own.** After an epoch roll both channels may be in
 //! grace at once, and each counts its own windows.
 //!
-//! **A message finishes on the session it started on.** A send the session
-//! refused leaves the message where it was, and the same window is offered
-//! at the next tick, under the same id. A message leaves its lane unsent
-//! only when its session is gone: closed ([`NoiseQueues::closed`]), or
-//! still unfinished when its grace ran out. It is then
-//! [`CarrierOutcome::Discarded`], and waits in the zone like any stem that
-//! was not sent. A binding whose session is gone has nothing to finish, so
-//! the channel takes the slot's peer at once.
+//! **A message finishes on the session it started on.** A window the
+//! session has not handed back leaves the message where it was, and the
+//! next tick offers the message again. A message leaves its lane unsent
+//! only when its session is gone ([`NoiseQueues::closed`]), or when the
+//! grace ran out: the lane then gives it up ([`CarrierLink::give_up`]),
+//! after that tick's window, and the session's verdict says whether its
+//! last cell was cut first. A binding whose session is gone has nothing to
+//! finish, so the channel takes the slot's peer at once.
 //!
 //! CV-1, "a rebind restarts the run and never resumes it", is retired
 //! (Rick, 2026-12-22): its restart sent the head of a message to two
@@ -127,110 +131,55 @@ const _: () = assert!(NOISE_EPOCH_WINDOWS as usize == REBIND_GRACE + LONGEST_RUN
 
 /// A caller-minted handle for one message a lane took.
 ///
-/// Opaque on purpose: the lane stores and returns it, and only the
+/// Opaque on purpose: the lane stores it and is freed by it, and only the
 /// caller knows what it means. It is not a transaction hash, so the lane
 /// has nothing to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CarrierToken(pub u64);
 
-/// What became of a message a lane took. Reported once, terminally: every
-/// message a lane takes ends as one of these.
-///
-/// # What [`Self::Sent`] means, and what it does not
-///
-/// Every window was **accepted by the session's send queue**, not
-/// acknowledged by the peer. A socket that fails after accepting them
-/// never reports back, so relay recording and the F-10 observation are
-/// charged on acceptance.
-///
-/// # The failure arm is the load-bearing one
-///
-/// A message can leave its lane without being sent: its session went
-/// away. A caller waiting only for [`Self::Sent`] would wait for ever on a
-/// record that never fires. The consumer treats [`Self::Discarded`] as
-/// **not sent**, which is all it says: the stem waits in the zone like
-/// any other that was not sent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CarrierOutcome {
-    /// Every window was accepted by the send queue of `peer`'s session.
-    ///
-    /// **The peer is reported because the enqueuer cannot know it.** A
-    /// channel sends to the peer it is bound to when the message starts,
-    /// and during a grace that is not the peer the slot names. A message
-    /// goes whole to one session, and this is its peer.
-    Sent {
-        token: CarrierToken,
-        peer: ConnectionId,
-    },
-    /// The message left its lane without being sent. No peer: a
-    /// discarded message has no successor to charge.
-    Discarded(CarrierToken),
-}
-
-impl CarrierOutcome {
-    /// The peer every window was accepted for, or `None` for a discard.
-    #[must_use]
-    pub fn peer(self) -> Option<ConnectionId> {
-        match self {
-            Self::Sent { peer, .. } => Some(peer),
-            Self::Discarded(_) => None,
-        }
-    }
-
-    /// The token this outcome is about.
-    #[must_use]
-    pub fn token(self) -> CarrierToken {
-        match self {
-            Self::Sent { token, .. } | Self::Discarded(token) => token,
-        }
-    }
-
-    /// Whether every window was accepted by the session's send queue.
-    #[must_use]
-    pub fn was_sent(self) -> bool {
-        matches!(self, Self::Sent { .. })
-    }
-}
-
-/// A window the session did not take. Nothing moved: the same window is
-/// next.
+/// A window the session did not take: its window is not back yet. Nothing
+/// moved, and the tick is spent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unsent;
 
 /// The sessions and the waiting stems, as a lane reaches them: one window
 /// at a time, and one message when the lane is free.
 ///
-/// The owner's implementation is the session layer's paced send over the
+/// The owner's implementation spends the session's window token over the
 /// zone's waiting stems. The lanes' own tests implement it over a record.
 pub trait CarrierLink {
-    /// A message open on one session, and how far it has got. Dropping
-    /// one that is unfinished abandons the message on that session.
+    /// A message handed to one session for the carrier to send by windows.
     type Flight;
 
-    /// Open the oldest message waiting for `peer` on `peer`'s session,
-    /// under a new id, and name it. `None` when nothing waits for `peer`
-    /// or the session does not take it now; nothing was sent, and what
-    /// waited still waits.
+    /// Hand the oldest message waiting for `peer` to `peer`'s session, and
+    /// name it. `None` when nothing waits for `peer` or the session does not
+    /// take it now; nothing was sent, and what waited still waits.
     fn open(&mut self, peer: ConnectionId) -> Option<(Self::Flight, CarrierToken)>;
 
-    /// Send the flight's next window. `Ok(true)` when that was its last.
+    /// Spend `peer`'s window on the flight's next cells. A flight whose last
+    /// cell is cut gets dummies.
     ///
     /// # Errors
-    /// [`Unsent`]: the flight has not moved.
-    fn send_next(&mut self, flight: &mut Self::Flight) -> Result<bool, Unsent>;
+    /// [`Unsent`]: the session's window is not back.
+    fn send_next(&mut self, peer: ConnectionId, flight: &Self::Flight) -> Result<(), Unsent>;
 
-    /// Send one window that carries nothing to `peer`.
+    /// Spend `peer`'s window on one window that carries nothing.
     ///
     /// # Errors
     /// [`Unsent`].
     fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent>;
+
+    /// Give the flight up. Its session answers with the verdict: "not sent",
+    /// or "finished" when its last cell was cut first.
+    fn give_up(&mut self, flight: Self::Flight);
 }
 
 /// One channel: a lane.
 #[derive(Debug)]
 struct Lane<F> {
-    /// The message in flight on `bound`'s session, and its enqueuer's
-    /// handle for it. The lane holds no other message.
+    /// The message on `bound`'s session, and its owner's handle for it,
+    /// until the session's verdict frees the lane. The lane holds no other
+    /// message.
     flight: Option<(F, CarrierToken)>,
     /// The peer this channel's windows go to. During a grace it is not
     /// the peer the slot names.
@@ -253,39 +202,29 @@ impl<F> Default for Lane<F> {
 impl<F> Lane<F> {
     /// One window to `peer`: the flight's next, the first of the oldest
     /// message waiting for `peer` when `may_start`, or a dummy.
-    fn window<L>(
-        &mut self,
-        peer: ConnectionId,
-        may_start: bool,
-        link: &mut L,
-        resolved: &mut Vec<CarrierOutcome>,
-    ) where
+    fn window<L>(&mut self, peer: ConnectionId, may_start: bool, link: &mut L)
+    where
         L: CarrierLink<Flight = F>,
     {
         if self.flight.is_none() && may_start {
             self.flight = link.open(peer);
         }
-        let Some((flight, token)) = self.flight.as_mut() else {
-            // A dummy the session refused is a window not sent. The tick
-            // is spent either way.
-            let _unsent = link.send_dummy(peer);
-            return;
+        // A window not taken is a window not sent. The tick is spent either
+        // way, and the same message is offered at the next.
+        let _unsent = match self.flight.as_ref() {
+            Some((flight, _)) => link.send_next(peer, flight),
+            None => link.send_dummy(peer),
         };
-        // A refused window changes nothing here: the same one is next.
-        if link.send_next(flight) == Ok(true) {
-            resolved.push(CarrierOutcome::Sent {
-                token: *token,
-                peer,
-            });
-            self.flight = None;
-        }
     }
 
-    /// The channel has no peer. An unfinished flight is abandoned with
-    /// its session and reported not sent.
-    fn release(&mut self, resolved: &mut Vec<CarrierOutcome>) {
-        if let Some((_abandoned, token)) = self.flight.take() {
-            resolved.push(CarrierOutcome::Discarded(token));
+    /// The grace is over: the channel has no peer. A flight still held is
+    /// given up on its session, after the window that tick sent.
+    fn release<L>(&mut self, link: &mut L)
+    where
+        L: CarrierLink<Flight = F>,
+    {
+        if let Some((flight, _)) = self.flight.take() {
+            link.give_up(flight);
         }
         self.bound = None;
         self.grace = None;
@@ -300,8 +239,6 @@ impl<F> Lane<F> {
 #[derive(Debug)]
 pub struct NoiseQueues<F> {
     channels: Vec<Lane<F>>,
-    /// Terminal outcomes awaiting [`NoiseQueues::take_resolved`].
-    resolved: Vec<CarrierOutcome>,
 }
 
 impl<F> NoiseQueues<F> {
@@ -310,7 +247,6 @@ impl<F> NoiseQueues<F> {
     pub fn new(channels: usize) -> Self {
         Self {
             channels: (0..channels).map(|_| Lane::default()).collect(),
-            resolved: Vec::new(),
         }
     }
 
@@ -354,37 +290,49 @@ impl<F> NoiseQueues<F> {
         }
         if let Some(peer) = queue.bound {
             let starts = queue.grace.is_none();
-            queue.window(peer, starts, link, &mut self.resolved);
+            queue.window(peer, starts, link);
             match queue.grace {
                 None => {}
                 Some(left) if left > 1 => queue.grace = Some(left - 1),
                 // That was the grace's last window: the peer gets no more.
-                Some(_) => queue.release(&mut self.resolved),
+                Some(_) => queue.release(link),
             }
         }
     }
 
     /// `peer`'s session is gone. A channel bound to it has no peer: a
-    /// message in flight there is reported not sent, and no grace runs for
-    /// a session that is not there.
+    /// flight there ends with its session, whose end the owner hears, and
+    /// no grace runs for a session that is not there.
     pub fn closed(&mut self, peer: ConnectionId) {
         for queue in &mut self.channels {
             if queue.bound == Some(peer) {
-                queue.release(&mut self.resolved);
+                queue.flight = None;
+                queue.bound = None;
+                queue.grace = None;
             }
         }
     }
 
-    /// Take every outcome resolved since the last call.
+    /// The session gave its verdict on the message `token` names: the lane
+    /// that holds it is free. `false` when no lane holds it: it was given
+    /// up at a grace's end, or its session closed.
     ///
-    /// # CV-4: this is an output, not a channel back into the scheduler
+    /// # CV-4: this is an input to the lanes, not to the scheduler
     ///
-    /// These outcomes report what the cadence already did, after it did
-    /// it. Nothing here is readable by the schedule.
-    ///
-    /// Drains, so an outcome is delivered once.
-    pub fn take_resolved(&mut self) -> Vec<CarrierOutcome> {
-        std::mem::take(&mut self.resolved)
+    /// A freed lane takes its next message at its next scheduled tick.
+    /// Nothing here is readable by the schedule.
+    pub fn settled(&mut self, token: CarrierToken) -> bool {
+        for queue in &mut self.channels {
+            if queue
+                .flight
+                .as_ref()
+                .is_some_and(|(_, held)| *held == token)
+            {
+                queue.flight = None;
+                return true;
+            }
+        }
+        false
     }
 }
 

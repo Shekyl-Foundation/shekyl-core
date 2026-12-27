@@ -10,22 +10,21 @@
 use std::collections::HashMap;
 
 use shekyl_levin::{NewTransactions, StemTransaction};
-use shekyl_p2p_session::{EncodedNotice, Established, Notice, Pacing};
+use shekyl_p2p_session::{Carried, Encoded, Fluff, Stem, StemKey, StemVerdict};
 use shekyl_relay_privacy::schedule::Millis;
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 
-use super::Actor;
+use super::{millis, Actor, Out, Seat, SeatWindow, StemKeys};
 use crate::driver::Effect;
 use crate::graph::{EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob};
-use crate::noise_queue::{CarrierLink, CarrierOutcome, CarrierToken, Unsent, LONGEST_RUN, WINDOW};
+use crate::noise_queue::{CarrierLink, CarrierToken, Unsent, LONGEST_RUN};
 use crate::stem_watch::TxId;
 
 /// One stem notice (2019) for `blob`, encoded. `None` when it does not
 /// encode; the line does not name the transaction.
-fn stem_notice(blob: &TxBlob) -> Option<EncodedNotice> {
-    let notice = Notice::StemTransaction(StemTransaction { tx: blob.to_vec() });
-    match notice.encode() {
+fn stem_notice(blob: &TxBlob) -> Option<Encoded<Stem>> {
+    match Encoded::encode(&StemTransaction { tx: blob.to_vec() }) {
         Ok(encoded) => Some(encoded),
         Err(err) => {
             tracing::debug!(%err, "a stem notice did not encode");
@@ -34,36 +33,53 @@ fn stem_notice(blob: &TxBlob) -> Option<EncodedNotice> {
     }
 }
 
+/// The lane token a stem's key stands for: a carried stem's verdict frees
+/// its lane by it.
+const fn lane_token(key: StemKey) -> CarrierToken {
+    CarrierToken(key.get())
+}
+
 /// The sessions and the zone's waiting stems as the carrier's lanes reach
 /// them: the next stem waiting for a lane's peer, in the zone's order,
-/// sent one window at a time by the session's paced send, and the
-/// session's dummy.
+/// handed to the session in both of its 2019 places, and the session's
+/// window token spent at each tick.
 struct Wire<'a> {
-    sessions: &'a HashMap<ConnectionId, Established>,
+    seats: &'a mut HashMap<ConnectionId, Seat>,
     zone: &'a mut Relay,
-    /// The stems the lanes hold, by token.
-    flights: &'a mut HashMap<u64, StemWork>,
-    next_token: &'a mut u64,
+    /// The stems out on sessions, by key.
+    out: &'a mut HashMap<StemKey, Out>,
+    keys: &'a mut StemKeys,
     channel: usize,
+    /// The tick's instant: a stem a lane takes is out from then.
+    now: Millis,
 }
 
 impl Wire<'_> {
-    /// Timestamp and size only: the realised cadence is read from these
-    /// lines (`DAEMON_RELAY_PRIVACY.md` §97); whether a window carried a
-    /// stem or a dummy is not written down.
-    fn written(&self) {
-        tracing::debug!(
-            channel = self.channel,
-            bytes = WINDOW.bytes(),
-            "a carrier window was written"
-        );
+    /// Spend `peer`'s window token on one window: the cells of `stem`, or
+    /// dummies. The token comes back with the window's outcome, and the
+    /// window's line is written then (`window_line`), under this channel.
+    fn spend(&mut self, peer: ConnectionId, stem: Option<StemKey>) -> Result<(), Unsent> {
+        let seat = self.seats.get_mut(&peer).ok_or(Unsent)?;
+        let spent = SeatWindow::Spent {
+            channel: self.channel,
+        };
+        match std::mem::replace(&mut seat.window, spent) {
+            SeatWindow::Home(token) => {
+                token.send(stem);
+                Ok(())
+            }
+            out @ SeatWindow::Spent { .. } => {
+                seat.window = out;
+                Err(Unsent)
+            }
+        }
     }
 }
 
 impl CarrierLink for Wire<'_> {
-    type Flight = Pacing;
+    type Flight = Carried;
 
-    fn open(&mut self, peer: ConnectionId) -> Option<(Pacing, CarrierToken)> {
+    fn open(&mut self, peer: ConnectionId) -> Option<(Carried, CarrierToken)> {
         let stem = self.zone.next_waiting(peer)?;
         // A notice the lane cannot carry at all leaves the queue, so it
         // does not stand in front of the others. It waits under its
@@ -74,28 +90,46 @@ impl CarrierLink for Wire<'_> {
             self.zone.leave_lane(&stem.tx);
             return None;
         };
-        let flight = self.sessions.get(&peer)?.pace(&encoded).ok()?;
-        self.zone.lane_took(peer, &stem.tx);
-        let token = *self.next_token;
-        *self.next_token = self.next_token.wrapping_add(1);
-        self.flights.insert(token, stem);
-        Some((flight, CarrierToken(token)))
+        // A carried stem holds both of the session's 2019 places, so
+        // nothing else of 2019 starts on it while it is out. With one of
+        // them still out, the session takes it at a later tick.
+        let seat = self.seats.get_mut(&peer)?;
+        if seat.stems.len() < 2 {
+            return None;
+        }
+        let first = seat.stems.pop()?;
+        let second = seat.stems.pop()?;
+        let key = self.keys.mint();
+        match first.carry(second, &encoded, key) {
+            Ok(carried) => {
+                self.zone.lane_took(peer, &stem.tx, self.now);
+                self.out.insert(
+                    key,
+                    Out {
+                        stem,
+                        session: peer,
+                    },
+                );
+                Some((carried, lane_token(key)))
+            }
+            Err((first, second)) => {
+                seat.stems.push(first);
+                seat.stems.push(second);
+                None
+            }
+        }
     }
 
-    fn send_next(&mut self, flight: &mut Pacing) -> Result<bool, Unsent> {
-        flight.send_next(WINDOW).map_err(|_refused| Unsent)?;
-        self.written();
-        Ok(flight.done())
+    fn send_next(&mut self, peer: ConnectionId, flight: &Carried) -> Result<(), Unsent> {
+        self.spend(peer, Some(flight.key()))
     }
 
     fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent> {
-        self.sessions
-            .get(&peer)
-            .ok_or(Unsent)?
-            .send_dummy(WINDOW)
-            .map_err(|_refused| Unsent)?;
-        self.written();
-        Ok(())
+        self.spend(peer, None)
+    }
+
+    fn give_up(&mut self, flight: Carried) {
+        flight.give_up();
     }
 }
 
@@ -156,73 +190,116 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// peer its slot names. A free lane takes the next stem waiting for
     /// its peer, in the zone's order.
     fn carrier_due(&mut self, channel: usize, slot: Option<ConnectionId>) {
+        let now = self.now();
         let Some(lanes) = self.noise.as_mut() else {
             debug_assert!(false, "a carrier tick on a zone with no carrier");
             return;
         };
         let mut wire = Wire {
-            sessions: &self.sessions,
+            seats: &mut self.sessions,
             zone: self.driver.zone_mut(),
-            flights: &mut self.flights,
-            next_token: &mut self.next_token,
+            out: &mut self.out,
+            keys: &mut self.keys,
             channel,
+            now,
         };
         lanes.due(channel, slot, &mut wire);
     }
 
-    /// The zone published `txs`: the pool shows them, and a lane still
-    /// carrying one has nothing left to report.
+    /// The zone published `txs`: the pool shows them, and a stem of one
+    /// still out on a session has nothing left to record. Its verdict
+    /// still frees its lane.
     fn published(&mut self, txs: &[TxId]) {
         for tx in txs {
             self.pool.shown(tx);
         }
-        self.flights.retain(|_, flight| !txs.contains(&flight.tx));
+        self.out.retain(|_, out| !txs.contains(&out.stem.tx));
     }
 
-    /// A carrier verdict: the last window of a lane's message went out, or
-    /// the lane dropped it. Sent is the zone's record, made only now, when
-    /// the send is known to have been made (§3.1d). Not sent is the zone's
-    /// wait, as for every stem that was not sent.
-    pub(super) fn apply_verdict(&mut self, outcome: CarrierOutcome) {
-        let CarrierToken(token) = outcome.token();
-        let Some(stem) = self.flights.remove(&token) else {
-            // The zone moved the transaction on while its lane carried it.
-            tracing::debug!(token, "a carrier verdict named a token nothing holds");
+    /// A stem's verdict, the session's (`LO-5`). **Every stem handed to a
+    /// session ends here**, plain or carried, once: with the verdict the
+    /// session gave, or as not sent when its session closed first
+    /// ([`Self::session_ended`]).
+    ///
+    /// Finished is the zone's record, made only now, when the send is known
+    /// to have been made (§3.1d), and its embargo is drawn from the instant
+    /// the session cut the last cell, not from when the verdict reached
+    /// this task. Not sent is the zone's wait, as for every stem that was
+    /// not sent. A carried stem's verdict frees its lane either way.
+    pub(super) fn verdict(&mut self, key: StemKey, verdict: StemVerdict) {
+        if let Some(lanes) = self.noise.as_mut() {
+            lanes.settled(lane_token(key));
+        }
+        let Some(Out { stem, .. }) = self.out.remove(&key) else {
+            // The zone moved the transaction on while it was out.
+            tracing::debug!("a stem's verdict named a stem nothing holds");
             return;
         };
-        let now = self.now();
-        if outcome.was_sent() {
-            tracing::debug!("the carrier sent a stem's last window");
-            self.driver
-                .zone_mut()
-                .commit_stem(&stem, now, &mut *self.rng);
-        } else {
-            tracing::debug!("the carrier dropped a stem with its session");
-            let work = self.driver.zone_mut().lane_lost(&stem, now, &mut *self.rng);
-            self.waits(work, now);
+        match verdict {
+            StemVerdict::Finished { at } => {
+                tracing::debug!(
+                    txs = measured_ids(&[(stem.tx, TxBlob::clone(&stem.blob))]).as_deref(),
+                    "a stem was sent"
+                );
+                self.driver
+                    .zone_mut()
+                    .commit_stem(&stem, millis(at), &mut *self.rng);
+            }
+            StemVerdict::NotSent => {
+                let now = self.now();
+                self.lost(&stem, now);
+            }
         }
     }
 
-    /// Send one stem, and tell the zone how it went: sent, or not sent.
-    /// **Every stem leaves through here**, whatever asked for it: a
-    /// dispatch, a reshape, a held origin's first send.
+    /// `session` is gone: every stem still out on it was not sent.
+    pub(super) fn session_ended(&mut self, session: ConnectionId) {
+        let mut keys: Vec<StemKey> = self
+            .out
+            .iter()
+            .filter(|(_, out)| out.session == session)
+            .map(|(key, _)| *key)
+            .collect();
+        // In the order they were handed over, so what waits again waits in
+        // that order.
+        keys.sort_unstable();
+        for key in keys {
+            self.verdict(key, StemVerdict::NotSent);
+        }
+    }
+
+    /// A stem a session held was not sent: it waits again.
+    fn lost(&mut self, stem: &StemWork, now: Millis) {
+        tracing::debug!("a stem was not sent by its session");
+        let work = self.driver.zone_mut().stem_lost(stem, now, &mut *self.rng);
+        self.waits(work, now);
+    }
+
+    /// Hand one stem to its successor's session, or tell the zone it was
+    /// not sent. **Every stem leaves through here**, whatever asked for
+    /// it: a dispatch, a reshape, a held origin's first send.
     ///
-    /// A transaction whose notice a lane is sending is committed to that
-    /// session until its last window, and the zone holds that: its fire
-    /// asks for no stem of it, and a second offer of it, which is not
-    /// written to a covered successor, is not queued again
-    /// ([`Relay::wait_stem`]).
+    /// A handed stem is committed to that session until its verdict, and
+    /// the zone holds that ([`Relay::stem_out`]): its fire asks for no stem
+    /// of it, and a second offer of it is not queued again
+    /// ([`Relay::wait_stem`]). A transaction a session holds now is not
+    /// handed to another: its verdict decides what becomes of it.
     fn send_stem(&mut self, stem: &StemWork, now: Millis) {
-        if self.write_stem(stem) {
-            tracing::debug!(
-                txs = measured_ids(&[(stem.tx, TxBlob::clone(&stem.blob))]).as_deref(),
-                "a stem was written"
-            );
-            self.driver
-                .zone_mut()
-                .commit_stem(stem, now, &mut *self.rng);
-        } else {
-            self.not_sent(stem, now);
+        if self.driver.zone().in_flight(&stem.tx) {
+            return;
+        }
+        match self.write_stem(stem) {
+            Some(key) => {
+                self.driver.zone_mut().stem_out(stem, now);
+                self.out.insert(
+                    key,
+                    Out {
+                        stem: stem.clone(),
+                        session: stem.peer,
+                    },
+                );
+            }
+            None => self.not_sent(stem, now),
         }
     }
 
@@ -358,51 +435,51 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
     }
 
-    /// Write one stem notice (2019) whole on `stem.peer`'s session.
-    /// `false` when it was not sent.
+    /// Hand one stem notice (2019) whole to `stem.peer`'s session, in one
+    /// of its 2019 places, under a new key. `None` when it was not handed.
     ///
     /// A peer the carrier sends to takes no stem here: its session holds
     /// one unfinished stem notice, sent a window at a time by its lane, and
     /// nothing carrying a transaction leaves a covered session outside a
     /// window. Such a stem is not sent now, with or without a lane.
-    fn write_stem(&self, stem: &StemWork) -> bool {
+    fn write_stem(&mut self, stem: &StemWork) -> Option<StemKey> {
         if self.driver.zone().covered(stem.peer) {
-            return false;
+            return None;
         }
-        let Some(session): Option<&Established> = self.sessions.get(&stem.peer) else {
-            return false;
+        let encoded = stem_notice(&stem.blob)?;
+        let seat = self.sessions.get_mut(&stem.peer)?;
+        // A stem's successor is not named (§6.4).
+        let Some(place) = seat.stems.pop() else {
+            tracing::debug!("a stem notice found its session's 2019 places out");
+            return None;
         };
-        let Some(encoded) = stem_notice(&stem.blob) else {
-            return false;
-        };
-        match session.send_encoded(&encoded) {
-            Ok(()) => true,
-            // A stem's successor is not named (§6.4).
-            Err(refused) => {
-                tracing::debug!(%refused, "a stem notice was not sent");
-                false
-            }
-        }
+        let key = self.keys.mint();
+        place.send_stem(&encoded, key);
+        Some(key)
     }
 
-    /// One fluff notice (2002) to `peer`. `false` when the session is not
-    /// held or did not take the notice: a refusal leaves the session
-    /// open.
-    fn send_fluff(&self, peer: ConnectionId, blobs: &[TxBlob]) -> bool {
-        let Some(session): Option<&Established> = self.sessions.get(&peer) else {
+    /// One fluff notice (2002) to `peer`, in one of its session's 2002
+    /// places. `false` when the session is not held or has no place free:
+    /// nothing closes.
+    fn send_fluff(&mut self, peer: ConnectionId, blobs: &[TxBlob]) -> bool {
+        let Some(seat) = self.sessions.get_mut(&peer) else {
             return false;
         };
-        let notice = Notice::NewTransactions(NewTransactions {
+        let notice = match Encoded::<Fluff>::encode(&NewTransactions {
             txs: blobs.iter().map(|blob| blob.to_vec()).collect(),
             padding: Vec::new(),
-        });
-        match session.send(&notice) {
-            Ok(()) => true,
-            Err(refused) => {
-                tracing::debug!(?peer, %refused, "a fluff batch was not sent");
-                false
+        }) {
+            Ok(notice) => notice,
+            Err(err) => {
+                tracing::debug!(?peer, %err, "a fluff batch did not encode");
+                return false;
             }
-        }
+        };
+        let Some(place) = seat.fluff.pop() else {
+            return false;
+        };
+        place.send(&notice);
+        true
     }
 }
 

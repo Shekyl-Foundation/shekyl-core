@@ -70,7 +70,7 @@ where
         let Some(admitted) = self.admit_page(session, bytes, now, out) else {
             return Ok(());
         };
-        let Some(page) = self.split_held(main, session, admitted, now, out)? else {
+        let Some(page) = self.split_held(main, session, admitted, out)? else {
             return Ok(());
         };
         if self.lay_aside(session, page.base) {
@@ -84,7 +84,7 @@ where
             return Ok(());
         };
         self.attach_page(session, &mut judged, past_cap);
-        self.dispose_page(session, &judged, past_cap, now, out);
+        self.dispose_page(session, &judged, past_cap, out);
         Ok(())
     }
 
@@ -305,7 +305,6 @@ where
         main: &H,
         session: K,
         admitted: Admitted,
-        now: Instant,
         out: &mut Vec<Command<K>>,
     ) -> Result<Option<FreshPage>, H::Fault> {
         let Admitted {
@@ -348,7 +347,6 @@ where
                     last_served,
                     more,
                 },
-                now,
                 out,
             )?;
             return Ok(None);
@@ -411,7 +409,6 @@ where
         main: &H,
         session: K,
         held: &HeldPrefix<'a>,
-        now: Instant,
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         if !held.more {
@@ -429,7 +426,7 @@ where
             .and_then(|state| state.run.as_ref())
             .is_some_and(|run| !run.chain.checked.is_empty());
         if running {
-            self.finish_run(session, true, now, out);
+            self.finish_run(session, true);
             return Ok(());
         }
         let point = held.last_served.and_then(|hash| {
@@ -444,7 +441,7 @@ where
                 .map(|height| (height, hash))
         });
         match point {
-            Some(point) => self.follow_up(session, point, now, out),
+            Some(point) => self.follow_up(session, point),
             None => self.spend(session, Spent::Exhausted, out),
         }
         Ok(())
@@ -667,11 +664,10 @@ where
         session: K,
         page: &JudgedPage,
         past_cap: bool,
-        now: Instant,
         out: &mut Vec<Command<K>>,
     ) {
         if past_cap {
-            self.dispose_past_cap(session, page.more, now, out);
+            self.dispose_past_cap(session, page.more, out);
             return;
         }
         let claim = self
@@ -693,26 +689,20 @@ where
             Reach::BelowStar => self.spend(session, Spent::BelowStar, out),
             Reach::FillSlot { more } => {
                 self.consider_slot(session, out);
-                self.finish_run(session, more, now, out);
+                self.finish_run(session, more);
             }
             Reach::Prove { more } => {
                 self.plan_proof(session, HashClass::HeaderPow, out);
-                self.finish_run(session, more, now, out);
+                self.finish_run(session, more);
             }
-            Reach::Continue { more } => self.finish_run(session, more, now, out),
+            Reach::Continue { more } => self.finish_run(session, more),
         }
     }
 
     /// A past-cap page. The evidence check proves from the fork, or asks
     /// again when its window no longer starts there. Any other window is
     /// trimmed, and it is followed once when it ends or passes its bound.
-    fn dispose_past_cap(
-        &mut self,
-        session: K,
-        more: bool,
-        now: Instant,
-        out: &mut Vec<Command<K>>,
-    ) {
+    fn dispose_past_cap(&mut self, session: K, more: bool, out: &mut Vec<Command<K>>) {
         let evidence = self
             .peers
             .get(&session)
@@ -725,11 +715,11 @@ where
                 .and_then(|peer| peer.run.as_ref())
                 .is_some_and(Run::omits_fork);
             if omits_fork {
-                self.refetch_evidence(session, now, out);
+                self.refetch_evidence(session);
                 return;
             }
             self.plan_proof(session, HashClass::Evidence, out);
-            self.finish_run(session, more, now, out);
+            self.finish_run(session, more);
             return;
         }
         let over = self.past_bound(session, self.cap());
@@ -749,7 +739,7 @@ where
             }
             return;
         }
-        self.finish_run(session, true, now, out);
+        self.finish_run(session, true);
     }
 }
 

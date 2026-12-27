@@ -52,9 +52,11 @@ fn raw_header(length: u16, flags: u8, id: u32) -> [u8; CELL_HEADER_LEN] {
     out
 }
 
+/// A whole cell at the head of `input`, and how many bytes it took: what
+/// `decode` left over is the rest.
 fn decoded(input: &[u8]) -> (Cell<'_>, usize) {
     match decode(input) {
-        Ok(Decoded::Cell { cell, consumed }) => (cell, consumed),
+        Ok(Decoded::Cell { cell, rest }) => (cell, input.len() - rest.len()),
         other => panic!("a whole cell: {other:?}"),
     }
 }

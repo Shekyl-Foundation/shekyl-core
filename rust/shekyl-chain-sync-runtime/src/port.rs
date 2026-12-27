@@ -16,18 +16,26 @@
 //! This replaces the seam's router (CS-3 §4.2) and its claim tap (CS-Q10):
 //! the handshake and the timed sync are the session layer's, and the
 //! peer's sync payload reaches the owner already decoded, as a claim.
+//!
+//! The owner's places on a session ride in [`Inbound::Established`], and
+//! a notice's place comes back as [`Inbound::Returned`]: the owner task
+//! alone holds them (`SESSION_OWNER_ROUND.md`, `LO-1`). Its requests are
+//! keyed with [`SyncKey`], which comes back with the answer (`LO-2`).
 
 use shekyl_p2p_session::{
-    ClaimCarrier, CoreSyncData, Established, SessionFacts, SyncInbound, SyncOwner, Taken,
+    ClaimCarrier, CoreSyncData, Established, SessionFacts, SyncInbound, SyncOwner, SyncPlace,
+    SyncPlaces, Taken,
 };
+
+use crate::owner::SyncKey;
 use tokio::sync::mpsc;
 
 /// What the session layer hands the sync owner, one per trait call.
 #[derive(Debug)]
 pub enum Inbound {
-    /// A session completed its handshake. Precedes every other `Inbound`
-    /// of that session.
-    Established(Established),
+    /// A session completed its handshake, with the owner's places on it.
+    /// Precedes every other `Inbound` of that session.
+    Established(Established, SyncPlaces<SyncKey>),
     /// A peer's sync payload: its claim.
     Claim {
         /// The session.
@@ -45,11 +53,14 @@ pub enum Inbound {
         /// The session.
         session: Established,
         /// The message.
-        message: SyncInbound,
+        message: SyncInbound<SyncKey>,
         /// The session's permit for it (module docs).
         taken: Taken,
     },
-    /// The session is gone.
+    /// A notice's place came back: its last cell was cut, or the notice
+    /// was over the cap in force and not taken.
+    Returned(Established, SyncPlace),
+    /// The session is gone, and every place and key on it with it.
     Closed(SessionFacts),
 }
 
@@ -78,6 +89,8 @@ impl Port {
 }
 
 impl SyncOwner for Port {
+    type Ask = SyncKey;
+
     fn claim(
         &self,
         session: &Established,
@@ -93,7 +106,7 @@ impl SyncOwner for Port {
         });
     }
 
-    fn message(&self, session: &Established, message: SyncInbound, taken: Taken) {
+    fn message(&self, session: &Established, message: SyncInbound<SyncKey>, taken: Taken) {
         self.hand(Inbound::Message {
             session: session.clone(),
             message,
@@ -101,8 +114,12 @@ impl SyncOwner for Port {
         });
     }
 
-    fn on_established(&self, session: &Established) {
-        self.hand(Inbound::Established(session.clone()));
+    fn on_established(&self, session: &Established, places: SyncPlaces<SyncKey>) {
+        self.hand(Inbound::Established(session.clone(), places));
+    }
+
+    fn returned(&self, session: &Established, place: SyncPlace) {
+        self.hand(Inbound::Returned(session.clone(), place));
     }
 
     fn on_closed(&self, facts: &SessionFacts, _end: shekyl_p2p_session::DialEnd) {

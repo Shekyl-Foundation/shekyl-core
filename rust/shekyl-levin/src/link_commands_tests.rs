@@ -28,7 +28,12 @@ fn declared(bytes: u64) -> Declared {
 
 /// Start a message of `command`, `bytes` long, with a first cell that is
 /// the whole message when it fits one.
-fn start(receiver: &mut Receiver, id: u32, command: Command, bytes: u64) -> Result<Event, Close> {
+fn start(
+    receiver: &mut Receiver<()>,
+    id: u32,
+    command: Command,
+    bytes: u64,
+) -> Result<Event<()>, Close> {
     let whole = usize::try_from(bytes).expect("fits");
     let (flags, payload) = if whole <= MAX_ONE_CELL_PAYLOAD {
         (Flags::OPEN | Flags::LAST, whole)
@@ -41,13 +46,13 @@ fn start(receiver: &mut Receiver, id: u32, command: Command, bytes: u64) -> Resu
 /// Start a message of `command`, `bytes` long, with a first cell of `flags`
 /// carrying `payload` bytes.
 fn send(
-    receiver: &mut Receiver,
+    receiver: &mut Receiver<()>,
     id: u32,
     command: Command,
     bytes: u64,
     flags: Flags,
     payload: usize,
-) -> Result<Event, Close> {
+) -> Result<Event<()>, Close> {
     let message = MessageHeader {
         command: command.link(),
         declared: declared(bytes),

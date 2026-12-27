@@ -16,8 +16,8 @@ use crate::common::{
     timed_sync_response, Event, Rig, Settings, Wire,
 };
 use crate::session_test;
-use shekyl_levin::{PortableMap, RequestBodies, ResponseBodies, TipCaps};
-use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals, Request, RequestId};
+use shekyl_levin::{PortableMap, ResponseBodies, TipCaps};
+use shekyl_p2p_session::{ClaimCarrier, CloseKind, Command, Intervals};
 
 /// A 2014 payload carrying `missed` hashes: past the handshake's cap from
 /// a few dozen on. The session hands the payload to the sync owner
@@ -37,46 +37,30 @@ fn response_bodies(missed: usize) -> Vec<u8> {
     payload
 }
 
-/// A 2013 whose answer may be `answer_cap` bytes.
-fn request_bodies(answer_cap: u64) -> Request {
-    Request::Bodies {
-        request: RequestBodies {
-            hashes: vec![[5; 32]],
-        },
-        answer_cap,
-    }
-}
-
 /// Ask for bodies with an answer of `answer_cap` bytes at most, and read
-/// the request off the wire.
-async fn asked(
-    session: &shekyl_p2p_session::Established,
-    wire: &mut Wire,
-    answer_cap: u64,
-) -> RequestId {
-    let id = session
-        .handle()
-        .request(&request_bodies(answer_cap))
-        .expect("queued");
+/// the request off the wire: its id.
+async fn asked(rig: &Rig, wire: &mut Wire, answer_cap: u64) -> u32 {
+    rig.take(wire.id, |p| p.bodies.pop())
+        .ask(&crate::common::bodies(5, answer_cap), 1);
     let heard = wire.read().await;
     assert_eq!(
-        (heard.command, heard.id, heard.reply),
-        (Command::RequestBodies, id.get(), false)
+        (heard.command, heard.reply),
+        (Command::RequestBodies, false)
     );
-    id
+    heard.id
 }
 
 // Red edit: register every entitlement at `cap_in_force` of the handshake
-// in `SessionHandle::request`, whatever `answer_cap` the request carries.
+// in `LinkState::request`, whatever `answer_cap` the request carries.
 // The answer is then held to the handshake's cap and closes the session.
 session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(41));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let answer = response_bodies(100);
     let cap = u64::try_from(answer.len()).expect("small");
-    let id = asked(&session, &mut wire, cap).await;
-    wire.inject(reply(id.get(), Command::ResponseBodies, &answer))
+    let id = asked(&rig, &mut wire, cap).await;
+    wire.inject(reply(id, Command::ResponseBodies, &answer))
         .await;
     let Event::Sync(from, command, _taken, _) = rig.event().await else {
         panic!("the answer reaches the sync owner");
@@ -86,15 +70,15 @@ session_test!(an_answer_is_read_at_the_cap_its_request_set, async {
 
 // The cap is the request's, to the byte: an answer one byte past it is
 // refused at its opening cell, before a byte of it is held. Red edit: in
-// `SessionHandle::request`, register the entitlement at `answer_cap + 1`.
+// `LinkState::request`, register the entitlement at `answer_cap + 1`.
 session_test!(an_answer_past_the_cap_its_request_set_closes, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(50));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let answer = response_bodies(100);
     let cap = u64::try_from(answer.len()).expect("small") - 1;
-    let id = asked(&session, &mut wire, cap).await;
-    wire.inject(reply(id.get(), Command::ResponseBodies, &answer))
+    let id = asked(&rig, &mut wire, cap).await;
+    wire.inject(reply(id, Command::ResponseBodies, &answer))
         .await;
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SessionRefused);
@@ -107,11 +91,11 @@ session_test!(an_answer_past_the_cap_its_request_set_closes, async {
 session_test!(an_answer_nobody_awaits_closes_the_session, async {
     let mut rig = Rig::new(Settings::default());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(42));
-    let session = rig.establish_inbound(&mut wire).await;
+    let _session = rig.establish_inbound(&mut wire).await;
     let answer = response_bodies(100);
     let cap = u64::try_from(answer.len()).expect("small");
-    let id = asked(&session, &mut wire, cap).await;
-    let bytes = reply(id.get(), Command::ResponseBodies, &answer);
+    let id = asked(&rig, &mut wire, cap).await;
+    let bytes = reply(id, Command::ResponseBodies, &answer);
     wire.inject(bytes.clone()).await;
     let Event::Sync(_, _, taken, _) = rig.event().await else {
         panic!("the awaited answer reaches the sync owner");

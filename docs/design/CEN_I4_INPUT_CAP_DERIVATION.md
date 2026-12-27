@@ -443,7 +443,7 @@ is the cheapest form: the transaction never needs to be spendable.
 
 **`ICD-F13` — the verification runs on the transport runtime.** The session's
 read loop dispatches a `NewTransactions` notification straight into the relay
-owner (`rust/shekyl-p2p-session/src/session.rs:589-595`), which calls the pool
+owner (`Route::Fluff` in `established`, `rust/shekyl-p2p-session/src/session/mod.rs`), which calls the pool
 door inline (`port.rs:139`). Session tasks run on the transport runtime
 (`rust/shekyl-p2p-session/src/layer.rs:246`), whose worker count is
 `spans::WORKERS = 2` (`rust/shekyl-transport-layer/src/spans.rs:83`, a recorded

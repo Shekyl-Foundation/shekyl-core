@@ -23,9 +23,14 @@ fuzz_target!(|data: &[u8]| {
     let mut rest = data;
     loop {
         match decode(rest) {
-            Ok(Decoded::Cell { cell, consumed }) => {
-                assert!(consumed >= CELL_HEADER_LEN && consumed <= rest.len());
-                let (taken, after) = rest.split_at(consumed);
+            Ok(Decoded::Cell { cell, rest: after }) => {
+                let consumed = rest.len() - after.len();
+                assert!(consumed >= CELL_HEADER_LEN);
+                let taken = &rest[..consumed];
+                assert!(
+                    std::ptr::eq(after, &rest[consumed..]),
+                    "the rest follows the cell"
+                );
                 let (head, body) = taken.split_at(CELL_HEADER_LEN);
                 assert_eq!(&cell.header().encode()[..], head);
                 assert_eq!(cell.header().length().body_len(), body.len());
