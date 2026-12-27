@@ -991,15 +991,31 @@ its own status.
      no encrypted credentials, the half keeps its wrapping key in a key
      file in its own account, as this question rules where no store
      exists. The install does not refuse. The status read names the
-     binding in effect: a credential bound to the TPM, one bound to the
-     host key, or a key file.
+     binding in effect: a credential bound to the TPM and the host key,
+     one bound to the host key, or a key file.
+
+     **RULED (2026-12-27):** the install picks the store by the version
+     of systemd it finds and records the binding it made. The half uses
+     the recorded binding and never works it out again at start, so an
+     upgrade of systemd across 250 or 256 does not stop a half. Moving a
+     half to a newer binding is a step of its own: it wraps every block
+     again under the new key, and no block is ever absent while it does.
 
      A credential scoped to an account opens for any process of that
      account (STS-F28), which under STS-Q17 is at most the serving half's
      own Tor, and it reaches only the serving half's keys.
-  2. **TPM with no PCR.** The credential is bound to the TPM, and to the
-     host key where there is none, with no PCR policy, so a firmware or
-     Secure Boot change does not lock the service out. The package depends
+  2. **TPM with no PCR.** The credential is bound to the TPM and the
+     host key together, and to the host key alone where there is no TPM,
+     with no PCR policy, so a firmware or Secure Boot change does not
+     lock the service out. systemd does not offer the TPM alone for a
+     credential scoped to an account: on systemd 257 (2026-12-27),
+     `systemd-creds encrypt --with-key=tpm2 --uid=` is refused, and
+     `--with-key=host+tpm2` with no PCR decrypts for that account and
+     for no other. The host key is a lockout the TPM alone would not
+     have: a host that loses `/var/lib/systemd/credential.secret` loses
+     the credential. **RULED (2026-12-27):** accepted, because the
+     blocks are under `/var` too, and the recovery is the wallet's
+     handoff either way. The package depends
      on the three TPM libraries (`libtss2-esys`, `libtss2-rc`,
      `libtss2-mu`): without them systemd has no TPM path, which a stock
      Debian 13 install showed. The status read says which binding is in
@@ -1017,7 +1033,8 @@ its own status.
      trusted binary must be refused, which is the separation STS-Q17
      rests on; and an upgrade of the trusted binary must still read the
      item. If one fails, the half keeps its wrapping key in a key file
-     instead. The operator
+     instead. **RULED (2026-12-27):** until a signed build is measured,
+     the half on macOS keeps its wrapping key in a key file. The operator
      documentation says FileVault is what protects the keystore against a
      copied disk.
 - **STS-Q8 — RULED 2026-12-23 — who reads staking state.**
@@ -1520,7 +1537,9 @@ its own status.
     under `/run/credentials/` and not through the service manager's
     environment (rule 83). Below 250, a key file in the half's account.
     The install makes the credential with `systemd-creds encrypt`, the
-    key on standard input.
+    key on standard input, and records which store and binding it made;
+    the half reads that record and does not choose again (STS-Q7 point
+    1).
   - **Windows:** a key held by the TPM's key storage provider under the
     half's virtual service account, which unwraps the wrapping key at
     each start, as STS-F25 measured. With no TPM, the software key
@@ -1538,7 +1557,9 @@ its own status.
     checked at its source under rule 17 before it is added, or
     bindings of our own in a crate that carries `unsafe` (rule 145).
     Slice 4's macOS measurements (§8) decide which of the two makes
-    the item, and between the item and the key file.
+    the item, and between the item and the key file. Until a signed
+    build is measured, a key file in the half's account (STS-Q7 point
+    4).
   - **FreeBSD:** a key file in the half's account.
 
 ## 6. Where the Round 1 brief and the code disagree
@@ -1727,8 +1748,8 @@ four points ruled (2026-12-26). From slice 4 on, the service is two halves
 | 1. Exit and control derivations. Built first and handed to the DRS lane | The exit keys, the release's transaction key, the control key (STS-Q16), and the two output keys built ahead with their hash and its domain string, in `shekyl-crypto-pq`. Registry rows and pinned vectors | The crate's vectors on both architectures; the domain registry gate |
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
-| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17). The blocks are STS-Q18's: each half's seeds and the public halves they rebuild, sealed in `shekyl-crypto-pq` with the header as associated data, and the body-store key as a third kind | The format's vectors; STS-Q18's label-list and rebuild tests; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
-| 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16), and the words (STS-Q11); on systemd 250 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1); before the custody half posts a bond, it compares the `receipt_sign_pk` and onion public key it carries with the public half the serving half reports for that slot, and refuses the post on a mismatch, naming the key (Rick, 2026-12-27) | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and a refused credential on systemd 255 |
+| 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17). The blocks are STS-Q18's: each half's seeds and the public halves they rebuild, sealed in `shekyl-crypto-pq` with the header as associated data, and the body-store key as a third kind. Three PRs (2026-12-27): the block store with the Linux stores and the key file; then Windows, in `shekyl-win-sec`; then macOS, which keeps a key file until a signed build is measured | The format's vectors; STS-Q18's label-list and rebuild tests; a run on a host of each platform, with and without a TPM, that also shows core dumps off and decrypted key memory locked where the platform allows, the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM and the host key with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
+| 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16), and the words (STS-Q11); on systemd 250 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1); before the custody half posts a bond, it compares the `receipt_sign_pk` and onion public key it carries with the public half the serving half reports for that slot, and refuses the post on a mismatch, naming the key (Rick, 2026-12-27); a persona the plan holds with no block is an alarm (2026-12-27) | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and a refused credential on systemd 255 |
 | 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9). The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The signed handoff to the custody half and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet. The custody half answers, and asks the serving half for its counters and its alarms | The wallet RPC contract's tests; the graphical wallet's |
