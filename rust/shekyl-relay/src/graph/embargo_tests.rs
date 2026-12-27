@@ -157,6 +157,7 @@ fn a_dropped_stem_gets_one_reaction_own_or_relayed() {
             z.stem_observation_deadline().is_none(),
             "the fire asks for the reshape; the write arms it"
         );
+        z.stem_out(&first.stems[0], first_fire);
         z.commit_stem(
             &first.stems[0],
             first_fire,
@@ -363,6 +364,7 @@ fn the_daemon_judges_an_origin_hold_against_its_own_budget() {
         "the fire asks for the reshape; the write arms it"
     );
     for stem in &reshape.stems {
+        fired.stem_out(stem, first);
         fired.commit_stem(stem, first, &mut rng);
     }
     let second_at = fired
@@ -429,6 +431,7 @@ fn an_own_transaction_re_stems_once_to_its_alternate_then_is_broadcast() {
         z.stem_observation_deadline().is_none(),
         "the fire asks for the reshape; the write arms it"
     );
+    z.stem_out(&first.stems[0], fire);
     z.commit_stem(&first.stems[0], fire, &mut rng);
 
     let second_at = z.stem_observation_deadline().expect("armed by the write");
@@ -599,6 +602,7 @@ fn after_a_re_stem_neither_handed_peer_disarms_the_embargo() {
         };
         let alternate = restem.peer;
         assert_ne!(alternate, first, "to the alternate");
+        z.stem_out(restem, fire);
         z.commit_stem(restem, fire, &mut rng);
 
         let echo = if echo_from_first { first } else { alternate };
@@ -848,6 +852,7 @@ fn the_wire_carries_only_the_transaction() {
         d.zone().stem_observation_deadline().is_none(),
         "the poll asks for the reshape; the write arms it"
     );
+    d.zone_mut().stem_out(&stems[0], fire);
     d.zone_mut().commit_stem(&stems[0], fire, &mut rng);
 
     let second_fire = d
@@ -1079,12 +1084,13 @@ pub(super) fn stem_of(
 }
 
 /// A plain stem handed to its successor's session is in flight until the
-/// session's verdict (`SESSION_OWNER_ROUND.md`, `LO-5`), as a lane's is:
-/// a second offer of it meanwhile is not held. "Not sent" ends the flight
-/// and holds it under its embargo; "finished" ends it and records it.
+/// session's verdict (`SESSION_OWNER_ROUND.md`, `LO-5`), as a lane's is,
+/// on a row made at hand-over: a second offer of it meanwhile is not held
+/// again. "Not sent" ends the flight and holds it under its embargo;
+/// "finished" ends it and records it.
 ///
-/// Red edit: in `Relay::stem_out`, mark nothing for a stem with no row.
-/// The second offer is held.
+/// Red edit: in `Relay::stem_out`, mark the row nothing. The second offer
+/// is queued as a waiting stem and the flight is not seen.
 #[test]
 fn a_plain_stem_is_in_flight_until_its_verdict() {
     let mut rng = SplitMix64::new(7);
@@ -1096,19 +1102,125 @@ fn a_plain_stem_is_in_flight_until_its_verdict() {
         blob,
         source: None,
     };
-    z.stem_out(&stem);
+    z.stem_out(&stem, 0);
     assert!(z.in_flight(&tx));
+    assert_eq!(z.relay_state_len(), 1, "the row is made at hand-over");
     let work = z.wait_stem(&stem, 10, &mut rng);
     assert!(work.stems.is_empty() && work.published.is_empty());
-    assert_eq!(z.relay_state_len(), 0, "a second offer is not held");
+    assert!(z.in_flight(&tx), "a second offer leaves it out");
+    assert_eq!(z.stem_observation_deadline(), None, "and no timer runs");
 
     let work = z.stem_lost(&stem, 20, &mut rng);
     assert!(work.stems.is_empty() && work.published.is_empty());
     assert!(!z.in_flight(&tx));
     assert_eq!(z.relay_state_len(), 1, "not sent: it waits, held");
+    assert!(
+        z.stem_observation_deadline().is_some(),
+        "under an embargo drawn at the loss"
+    );
 
-    z.stem_out(&stem);
+    z.stem_out(&stem, 25);
     assert!(z.in_flight(&tx), "out again, on its row");
     z.commit_stem(&stem, 30, &mut rng);
     assert!(!z.in_flight(&tx), "finished: no longer in flight");
+    let embargo = z.stem_observation_deadline().expect("armed at the cut");
+    assert!(embargo > 30, "drawn from the cut: {embargo}");
+}
+
+/// A first-sent stem seen arriving from another peer while it is out is
+/// shown, and its verdict arms nothing (Rick, 2026-12-26, #2088 review
+/// item 1). The row is made at hand-over, so the arrival finds it.
+///
+/// Red edit: in `Relay::stem_out`, make no observation
+/// (`StemWatch::handed`). The arrival resolves nothing, the transaction is
+/// not shown, and "finished" arms an embargo on the row.
+#[test]
+fn a_first_sent_stem_seen_while_out_is_shown_and_its_verdict_arms_nothing() {
+    let mut rng = SplitMix64::new(11);
+    let mut z = stem_zone(&[1, 2], &mut rng);
+    let sent = tx(9);
+    let stem = stem_of(&sent, id(1), Some(id(7)));
+    z.stem_out(&stem, 0);
+    assert_eq!(
+        z.record_arrival(&[sent.0], Some(id(2))),
+        vec![sent.0],
+        "an arrival from another peer while it is out shows it"
+    );
+    assert!(!z.in_flight(&sent.0));
+    assert_eq!(z.relay_state_len(), 0, "and ends the row");
+    z.commit_stem(&stem, 30, &mut rng);
+    assert_eq!(z.relay_state_len(), 0, "finished arms nothing");
+    assert_eq!(z.stem_observation_deadline(), None);
+    assert_eq!(z.stem_observations_in_flight(), 0);
+}
+
+/// The successor's own echo while the stem is out resolves nothing: it
+/// was handed the bytes (F-10). The row stays out on its session.
+///
+/// Red edit: in `StemWatch::seen`, count an in-flight observation as not
+/// handed. The successor's echo shows the transaction.
+#[test]
+fn the_successors_echo_while_out_ends_nothing() {
+    let mut rng = SplitMix64::new(12);
+    let mut z = stem_zone(&[1, 2], &mut rng);
+    let sent = tx(9);
+    let stem = stem_of(&sent, id(1), Some(id(7)));
+    z.stem_out(&stem, 0);
+    assert!(z.record_arrival(&[sent.0], Some(id(1))).is_empty());
+    assert!(z.in_flight(&sent.0));
+    z.commit_stem(&stem, 30, &mut rng);
+    assert_eq!(z.relay_state_len(), 1, "finished: recorded and armed");
+    assert!(z.stem_observation_deadline().is_some());
+}
+
+/// The same for a stem that had waited, and for "not sent": an arrival
+/// from another peer while it is out shows it and ends its row, and
+/// neither verdict holds or arms it again (Rick, 2026-12-26, #2088 review
+/// item 1).
+///
+/// Red edit: in `Relay::come_back`, act on a row that is gone, making it
+/// as `hold_stem` does. "Finished" arms an embargo and "not sent" holds
+/// the transaction again.
+#[test]
+fn a_waited_stem_seen_while_out_is_shown_and_neither_verdict_holds_it() {
+    for finished in [true, false] {
+        let mut rng = SplitMix64::new(13);
+        let mut z = stem_zone(&[1, 2], &mut rng);
+        let sent = tx(9);
+        let stem = stem_of(&sent, id(1), Some(id(7)));
+        let work = z.wait_stem(&stem, 0, &mut rng);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+        assert_eq!(z.relay_state_len(), 1, "fixture: it waits, held");
+        z.stem_out(&stem, 5);
+        assert_eq!(z.record_arrival(&[sent.0], Some(id(2))), vec![sent.0]);
+        assert_eq!(z.relay_state_len(), 0);
+        if finished {
+            z.commit_stem(&stem, 30, &mut rng);
+        } else {
+            let work = z.stem_lost(&stem, 30, &mut rng);
+            assert!(work.stems.is_empty() && work.published.is_empty());
+        }
+        assert_eq!(z.relay_state_len(), 0, "finished={finished}: nothing held");
+        assert_eq!(z.stem_observation_deadline(), None);
+        assert_eq!(z.stem_observations_in_flight(), 0);
+    }
+}
+
+/// This node's own transaction reads held from its hand-over, while its
+/// first stem is out (Rick, 2026-12-26, #2088 review item 1).
+///
+/// Red edit: in `Relay::stem_out`, make no row (`hold_stem`). The origin
+/// reads `None` while it is out.
+#[test]
+fn an_own_transaction_reads_held_while_its_stem_is_out() {
+    let mut rng = SplitMix64::new(14);
+    let mut z = stem_zone(&[1, 2], &mut rng);
+    let sent = tx(9);
+    let stem = stem_of(&sent, id(1), None);
+    z.stem_out(&stem, 100);
+    assert_eq!(
+        z.origin_publication(&sent.0, 150),
+        Some(OriginPublication::Held)
+    );
+    assert_eq!(z.origin_armed().get(&sent.0), Some(&100));
 }

@@ -50,6 +50,8 @@ struct Wire<'a> {
     out: &'a mut HashMap<StemKey, Out>,
     keys: &'a mut StemKeys,
     channel: usize,
+    /// The tick's instant: a stem a lane takes is out from then.
+    now: Millis,
 }
 
 impl Wire<'_> {
@@ -106,7 +108,7 @@ impl CarrierLink for Wire<'_> {
         let key = self.keys.mint();
         match first.carry(second, &encoded, key) {
             Ok(carried) => {
-                self.zone.lane_took(peer, &stem.tx);
+                self.zone.lane_took(peer, &stem.tx, self.now);
                 self.out.insert(
                     key,
                     Out {
@@ -194,6 +196,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// peer its slot names. A free lane takes the next stem waiting for
     /// its peer, in the zone's order.
     fn carrier_due(&mut self, channel: usize, slot: Option<ConnectionId>) {
+        let now = self.now();
         let Some(lanes) = self.noise.as_mut() else {
             debug_assert!(false, "a carrier tick on a zone with no carrier");
             return;
@@ -204,6 +207,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             out: &mut self.out,
             keys: &mut self.keys,
             channel,
+            now,
         };
         lanes.due(channel, slot, &mut wire);
     }
@@ -292,7 +296,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
         match self.write_stem(stem) {
             Some(key) => {
-                self.driver.zone_mut().stem_out(stem);
+                self.driver.zone_mut().stem_out(stem, now);
                 self.out.insert(
                     key,
                     Out {

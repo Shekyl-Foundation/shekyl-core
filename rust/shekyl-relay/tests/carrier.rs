@@ -621,8 +621,9 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     thread::sleep(SETTLE);
     assert_eq!(
         rig.relay.snapshot().stem_in_flight,
-        2,
-        "the two in the session's places are out, not yet sent"
+        2 + PLACES_A_NOTICE,
+        "the two in the session's places are out, not yet sent, each \
+         watched from its hand-over"
     );
     let refused = blob(2 + held);
     let tx = id_of(&refused);
@@ -634,7 +635,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     assert!(rig.pool.shown().is_empty(), "refused is not fluffed");
     assert_eq!(
         rig.relay.snapshot().stem_in_flight,
-        3,
+        3 + PLACES_A_NOTICE,
         "it waits under its embargo"
     );
     assert!(rig.quiet(&mut other), "no other peer was tried at the door");

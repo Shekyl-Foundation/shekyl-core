@@ -159,7 +159,7 @@ impl Unsent {
     fn lane_drains(&mut self, peer: ConnectionId) -> Vec<TxId> {
         let mut took = Vec::new();
         while let Some(stem) = self.z.next_waiting(peer) {
-            self.z.lane_took(peer, &stem.tx);
+            self.z.lane_took(peer, &stem.tx, 0);
             took.push(stem.tx);
         }
         took
@@ -169,13 +169,18 @@ impl Unsent {
     fn fire(&mut self) -> Millis {
         let deadline = self.z.stem_observation_deadline().expect("armed");
         let work = self.z.fire_embargoes(deadline, &mut self.draw);
-        if self.z.in_flight(&self.subject.0) {
-            assert!(work.stems.is_empty() && work.published.is_empty());
-            self.trace.push(Step::InFlight { fired_at: deadline });
-        } else {
-            self.act(&work, deadline, None);
-        }
+        self.act(&work, deadline, None);
         deadline
+    }
+
+    /// The deadline the subject waited under comes round at `at` while its
+    /// notice is in flight: nothing moves, and no timer runs.
+    fn comes_round_in_flight(&mut self, at: Millis) {
+        assert!(self.z.in_flight(&self.subject.0));
+        let work = self.z.fire_embargoes(at, &mut self.draw);
+        assert!(work.stems.is_empty() && work.published.is_empty());
+        assert_eq!(self.z.stem_observation_deadline(), None);
+        self.trace.push(Step::InFlight { fired_at: at });
     }
 
     /// The lane sending the subject to `peer` lost its session at `now`,
@@ -242,10 +247,14 @@ fn on_a_stalled_successor(own: bool) -> Vec<Step> {
     let mut run = Unsent::new(own);
     let lane = run.planned;
     run.not_sent(lane, 0);
+    let due = run
+        .z
+        .stem_observation_deadline()
+        .expect("it waits under a timer");
     let took = run.lane_drains(lane);
     run.trace.push(Step::LaneTook(tags(&took)));
-    let fired = run.fire();
-    run.stem_lost(lane, fired + 1_000);
+    run.comes_round_in_flight(due);
+    run.stem_lost(lane, due + 1_000);
     run.fire();
     run.trace
 }
@@ -519,7 +528,7 @@ fn a_notice_in_flight_is_not_restemmed_and_its_embargo_is_drawn_at_its_last_wind
         .expect("it waits under a timer");
     // The lane takes it: the notice's first window.
     assert_eq!(z.next_waiting(lane).map(|next| next.tx), Some(subject.0));
-    z.lane_took(lane, &subject.0);
+    z.lane_took(lane, &subject.0, 0);
     assert!(z.in_flight(&subject.0));
     // Its timer comes round while the notice is still going out.
     let work = z.fire_embargoes(first, &mut rng);
@@ -590,7 +599,7 @@ fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
     let mut took = Vec::new();
     for _ in 0..4 {
         let next = z.next_waiting(lane).expect("four wait");
-        z.lane_took(lane, &next.tx);
+        z.lane_took(lane, &next.tx, 0);
         took.push(next.source);
     }
     assert_eq!(took, vec![flooding, Some(id(9)), None, flooding]);
@@ -664,7 +673,7 @@ fn a_host_that_reconnects_holds_one_turn_for_all_it_left_waiting() {
     let mut took = Vec::new();
     for _ in 0..4 {
         let next = z.next_waiting(lane).expect("eleven wait");
-        z.lane_took(lane, &next.tx);
+        z.lane_took(lane, &next.tx, 0);
         took.push(next.source);
     }
     assert_eq!(
@@ -741,7 +750,7 @@ fn an_open_sessions_stem_is_served_ahead_of_what_the_closed_ones_left() {
     let work = z.wait_stem(&stem_of(&live, lane, Some(id(9))), 1, &mut rng);
     assert!(work.stems.is_empty() && work.published.is_empty());
     let first = z.next_waiting(lane).expect("twenty-one wait");
-    z.lane_took(lane, &first.tx);
+    z.lane_took(lane, &first.tx, 1);
     assert_eq!(first.source, Some(id(20)));
     let second = z.next_waiting(lane).expect("twenty wait");
     assert_eq!(second.tx, live.0, "the open session's, in its turn");
@@ -784,7 +793,7 @@ fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
         z.next_waiting(lane).map(|next| next.tx),
         Some(numbered(0).0)
     );
-    z.lane_took(lane, &numbered(0).0);
+    z.lane_took(lane, &numbered(0).0, 0);
     assert_eq!(
         z.next_waiting(lane).map(|next| next.tx),
         Some(numbered(1).0)
@@ -820,7 +829,7 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
     }
     // The lane takes the first and is busy with it.
     assert_eq!(z.next_waiting(lane).map(|stem| stem.tx), Some(in_flight.0));
-    z.lane_took(lane, &in_flight.0);
+    z.lane_took(lane, &in_flight.0, 10);
     assert_eq!(z.waiting_for(lane), 1);
     // Its last window goes out: the lane has room. A newcomer arrives now.
     z.commit_stem(&stem_of(&in_flight, lane, Some(id(9))), 100, &mut rng);
@@ -831,7 +840,7 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
         Some(waited.0),
         "the one that waited goes first"
     );
-    z.lane_took(lane, &waited.0);
+    z.lane_took(lane, &waited.0, 100);
     assert_eq!(z.next_waiting(lane).map(|stem| stem.tx), Some(newcomer.0));
 }
 
@@ -981,6 +990,7 @@ fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
         z.stem_snapshot().iter().all(|(peer, _)| *peer != successor),
         "a closed successor is charged nothing"
     );
+    z.stem_out(&first.stems[0], deadline);
     z.commit_stem(&first.stems[0], deadline, &mut rng);
     let restem_deadline = z.stem_observation_deadline().expect("re-armed");
 

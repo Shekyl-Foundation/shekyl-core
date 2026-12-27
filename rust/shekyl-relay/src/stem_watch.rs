@@ -275,6 +275,14 @@ enum Charge {
     /// nothing, so its silence is not its own, and a peer that stalls or
     /// a lane another peer fills must not write a tally.
     NotSent,
+    /// The stem is out on its successor's session, from hand-over to the
+    /// session's verdict. The successor may hold the bytes already, so its
+    /// echo resolves nothing, as for a sent stem. Nothing expires it: the
+    /// session holds the notice, and its clock starts at the verdict
+    /// ([`StemWatch::settled`], [`StemWatch::given_back`]). The outcome
+    /// counts for nobody: the successor is judged on a deadline it was
+    /// given, and it has none yet.
+    InFlight,
 }
 
 impl StemWatch {
@@ -350,6 +358,77 @@ impl StemWatch {
         true
     }
 
+    /// `tx` was handed to `successor`'s session. From here to the
+    /// session's verdict an arrival from any peer but `successor` and
+    /// `earlier` ends it, and no deadline does ([`Charge::InFlight`]).
+    ///
+    /// A waiting observation becomes this one and keeps the deadline it
+    /// had, for the case the session gives the stem back. A sent one stays
+    /// as it is and resolves on its clock: it was given its deadline. With
+    /// none, the observation is new and its deadline is `now`: it had no
+    /// timer, and given back it draws one.
+    pub fn handed(
+        &mut self,
+        tx: TxId,
+        successor: ConnectionId,
+        earlier: Option<ConnectionId>,
+        source: Option<ConnectionId>,
+        now: Millis,
+    ) {
+        let earlier = earlier.filter(|earlier| *earlier != successor);
+        match self.pending.get_mut(&tx) {
+            Some(p) if p.charge == Charge::NotSent => {
+                p.charge = Charge::InFlight;
+                p.successor = successor;
+                p.earlier = earlier;
+            }
+            Some(_) => {}
+            None => {
+                self.pending.insert(
+                    tx,
+                    Pending {
+                        successor,
+                        earlier,
+                        source,
+                        connector: None,
+                        deadline: now,
+                        charge: Charge::InFlight,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The session `tx` was out on sent it: its in-flight observation
+    /// goes, and the caller records the stem ([`Self::stemmed`]).
+    pub fn settled(&mut self, tx: &TxId) {
+        if self
+            .pending
+            .get(tx)
+            .is_some_and(|pending| pending.charge == Charge::InFlight)
+        {
+            self.pending.remove(tx);
+        }
+    }
+
+    /// The session `tx` was out on gave it back unsent: it waits again
+    /// under the deadline it had, when that is still ahead of `now`. A
+    /// deadline that came round while the notice was out, or a stem that
+    /// had none, leaves no observation, and the wait draws a new one.
+    pub fn given_back(&mut self, tx: &TxId, now: Millis) {
+        let Some(pending) = self.pending.get_mut(tx) else {
+            return;
+        };
+        if pending.charge != Charge::InFlight {
+            return;
+        }
+        if pending.deadline > now {
+            pending.charge = Charge::NotSent;
+        } else {
+            self.pending.remove(tx);
+        }
+    }
+
     /// Whether an observation for `tx` is pending, sent or waiting.
     #[must_use]
     pub fn watches(&self, tx: &TxId) -> bool {
@@ -362,14 +441,15 @@ impl StemWatch {
         self.pending.remove(tx);
     }
 
-    /// Drop the observation for `tx` if it is a waiting one: the
-    /// transaction is gone, and nothing was sent that could still come
-    /// back. A sent stem's observation stays and resolves on its clock.
+    /// Drop the observation for `tx` if it is a waiting or an in-flight
+    /// one: the transaction is gone, and nothing was sent that could still
+    /// come back, or the session's verdict will find no row. A sent stem's
+    /// observation stays and resolves on its clock.
     pub fn drop_waiting(&mut self, tx: &TxId) {
         if self
             .pending
             .get(tx)
-            .is_some_and(|pending| pending.charge == Charge::NotSent)
+            .is_some_and(|pending| matches!(pending.charge, Charge::NotSent | Charge::InFlight))
         {
             self.pending.remove(tx);
         }
@@ -463,7 +543,7 @@ impl StemWatch {
         let due: Vec<TxId> = self
             .pending
             .iter()
-            .filter(|(_, p)| p.deadline <= now)
+            .filter(|(_, p)| p.charge != Charge::InFlight && p.deadline <= now)
             .map(|(tx, _)| *tx)
             .collect();
         for tx in &due {
@@ -482,7 +562,7 @@ impl StemWatch {
     /// has to say, here, whether it writes.
     fn resolve(&mut self, p: Pending, outcome: StemOutcome) {
         match p.charge {
-            Charge::Released | Charge::NotSent => {}
+            Charge::Released | Charge::NotSent | Charge::InFlight => {}
             Charge::Charged => {
                 let tally = self.tallies.entry(p.successor).or_default();
                 // First observation wins. The successor is one session.
@@ -598,7 +678,11 @@ impl StemWatch {
     /// wake alone.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Millis> {
-        self.pending.values().map(|p| p.deadline).min()
+        self.pending
+            .values()
+            .filter(|p| p.charge != Charge::InFlight)
+            .map(|p| p.deadline)
+            .min()
     }
 }
 
