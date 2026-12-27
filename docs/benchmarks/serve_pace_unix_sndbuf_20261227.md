@@ -68,8 +68,11 @@ buffer that run selects:
   A fetch that read to the holder's end is joined to a connection that
   wrote exactly its bytes. The rest are joined by the nearest start and
   end together: the dial's end against the accept, and the fetch's end
-  against the connection's end. In each arm the joined outcomes equal the
-  moves in the holder's totals (`fetches.txt`).
+  against the connection's end. In each arm every holder connection is
+  joined to exactly one fetch, and the arm's connections' outcomes equal
+  the moves in the holder's totals (`fetches.txt`). A first pass joined by
+  start time alone and gave one fetch ended in transit another fetch's
+  connection; that pass would have left a connection unjoined.
 
 ## Environment
 
@@ -171,11 +174,29 @@ transit.
 the next was two fills of the socket: 65,280 bytes at 32,768, 32,512 at
 16,384. Two skbs of half the buffer less 64 bytes fill it, and room is reported only
 when a quarter of it or less is still unread (BA-T63). The median long
-wait shrank with the buffer: at 7,000, 10.3 s at 65,536 in BA-T63, 5.8 s
-at 32,768 and 4.8 s at 16,384. The longest did not. In the 16,384 holder's
-stall cut, the Tor read nothing for 30 s. That connection's other 62
-long waits had a median of 5.0 s, and the longest were 11.2, 13.0 and
+wait shrank with the buffer: at 7,000, 5.8 s at 32,768 and 4.8 s at
+16,384 (BA-T63 measured 10.3 s at 65,536, with the earlier writer, at
+another hour). The longest did not: at both sizes the holder found no
+room for 30 s. In the 16,384 holder's stall cut, that connection's other
+62 long waits had a median of 5.0 s, and the longest were 11.2, 13.0 and
 13.5 s.
+
+**The stall cuts, from both ends** (`fetches.txt`; times from the
+fetch's start):
+
+| Buffer, link, fetch | Holder's cut | Requester's last byte | Written, not delivered |
+|---|---|---|---|
+| 32,768, 7,000, ns1 #3 | 110.9 s | 100.9 s, 10.0 s before | 11,724 bytes |
+| 32,768, 7,000, ns3 #2 | 440.6 s | 418.3 s, 22.3 s before | 111,152 bytes |
+| 16,384, 7,000, ns6 #3 (ended in transit) | 346.6 s | 333.7 s, 12.9 s before | 1,400 bytes |
+| 32,768, 7,000, ns1 #0 | 323.3 s | 335.3 s, 12.0 s after | none |
+| 32,768, 5,000, ns1 #0 | 232.2 s | 246.4 s, 14.2 s after | none |
+| 32,768, 5,000, ns1 #3 | 124.0 s | 130.6 s, 6.6 s after | none |
+
+Two kinds. In three of the four cuts at 7,000, delivery to the requester
+had stopped 10 to 22 s before the holder's cut, with bytes written that
+never arrived. In the fourth, and in both cuts at 5,000, the requester
+went on receiving after the cut and had every byte written.
 
 ## Against the acceptance bar
 
@@ -199,9 +220,11 @@ size against the bar as written.
   and 5,000 are BA-T63's, by the earlier writer, at another hour. That 32
   KiB had 3 stall cuts at 7,000 where 64 KiB had none is not a comparison
   made here.
-- **What the pauses are.** The holder's Tor read nothing for up to 30 s
-  at both smaller sizes. This run did not sample the holder's Tor or its
-  circuits.
+- **A margin at 5,000.** 16,384 met the 5,000 bar with a longest wait of
+  28.0 s, 2 s under the stall bound.
+- **What the pauses are.** At both smaller sizes the holder found no
+  room for up to 30 s. This run did not sample the holder's socket, its
+  Tor or its circuits, so it does not say where the bytes waited.
 - **Other systems.** Linux only. The skb size and the writability
   threshold are Linux's.
 
@@ -225,7 +248,7 @@ size against the bar as written.
   around each arm; `stopped-*.txt` hold the final totals.
 - `fetches.txt`: each fetch's class, its holder connection, the holder's
   cut time, the requester Tor's close, and the link and payload rates,
-  per arm, with each arm's check against the totals.
+  per arm, with each arm's check against the totals and of the join.
 - `waits_summary.txt`: the waits per holder and arm, over the counted
   fetches and over every connection. Its count of long waits "ended by
   the write that finished its piece" assumes 65,536-byte pieces of the

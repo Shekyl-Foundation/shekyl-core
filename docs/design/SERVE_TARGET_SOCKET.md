@@ -930,8 +930,8 @@ All ruled by Rick on 2026-12-23, on the pull request.
      no size met the 7,000 bar; at 5,000 the 16 KiB holder had no stall
      cut and every counted fetch ended at 600 s, and the 32 KiB holder had
      two stall cuts. The median wait shrank with the buffer and the
-     longest did not: the holder's Tor read nothing for up to 30 s at both
-     sizes
+     longest did not: at both sizes the holder found no room for up to
+     30 s
      ([`serve_pace_unix_sndbuf_20261227.md`](../benchmarks/serve_pace_unix_sndbuf_20261227.md)).
      Windows over TCP is a separate measurement: the same buffer sizes
      against the Windows holder, after the Unix result is in.
