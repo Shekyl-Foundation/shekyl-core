@@ -18,7 +18,8 @@ the send buffer's wording (§10). The diagnostic ran on 2026-12-27
 Unix socket is run again at send buffers of 32 KiB and 16 KiB before
 the first production commit (`BA-T64`), that `SH-Q4`'s buffer is the
 size that run selects, and what the cutover's acceptance must show
-(§5.2, §10).
+(§5.2, §10). That run was made on 2026-12-27: no size met the 7,000
+bytes-a-second bar (§10 item 2).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -923,9 +924,17 @@ All ruled by Rick on 2026-12-23, on the pull request.
      holder's longest wait for room, the cuts by each rule (the 30 s
      stall bound and the 600 s whole-response bound), and the unshaped
      fetch times against 64 KiB. Registered as `BA-T64`. The size it
-     selects is `SH-Q4`'s effective buffer (§5.2). Windows over TCP is a
-     separate measurement: the same buffer sizes against the Windows
-     holder, after the Unix result is in.
+     selects is `SH-Q4`'s effective buffer (§5.2). Run 2026-12-27: at
+     7,000 bytes a second the 32 KiB holder had three stall cuts and the
+     16 KiB holder one, and both waited 15 s or more on most fetches, so
+     no size met the 7,000 bar; at 5,000 the 16 KiB holder had no stall
+     cut and every counted fetch ended at 600 s, and the 32 KiB holder had
+     two stall cuts. The median wait shrank with the buffer and the
+     longest did not: the holder's Tor read nothing for up to 30 s at both
+     sizes
+     ([`serve_pace_unix_sndbuf_20261227.md`](../benchmarks/serve_pace_unix_sndbuf_20261227.md)).
+     Windows over TCP is a separate measurement: the same buffer sizes
+     against the Windows holder, after the Unix result is in.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`

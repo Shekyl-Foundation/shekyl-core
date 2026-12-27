@@ -1,0 +1,99 @@
+# BA-T64 shaper checks: a 3,000,000-byte plain transfer from each link's host side; bar: within 10 % of the rate, no gap of 5 s.
+## 7,000, all six links, each Tor running (19:13Z-19:21Z)
+ns1 bytes 3000000 seconds 477.7 rate 6280 longest_gap 1.72
+ns2 bytes 3000000 seconds 473.8 rate 6332 longest_gap 2.12
+ns3 bytes 3000000 seconds 472.5 rate 6350 longest_gap 2.10
+ns4 bytes 3000000 seconds 471.4 rate 6364 longest_gap 2.01
+ns5 bytes 3000000 seconds 474.6 rate 6321 longest_gap 1.94
+ns6 bytes 3000000 seconds 470.3 rate 6379 longest_gap 2.01
+## 7,000, ns1 again, tor1 stopped (19:21Z-19:29Z)
+bytes 3000000 seconds 449.0 rate 6681 longest_gap 1.08
+## 5,000, all six links, every Tor stopped (20:16Z-20:27Z)
+rate 5000 ns1 bytes 3000000 seconds 628.9 rate 4771 longest_gap 1.51
+rate 5000 ns2 bytes 3000000 seconds 629.0 rate 4770 longest_gap 1.51
+rate 5000 ns3 bytes 3000000 seconds 629.0 rate 4770 longest_gap 1.51
+rate 5000 ns4 bytes 3000000 seconds 629.1 rate 4769 longest_gap 1.51
+rate 5000 ns5 bytes 3000000 seconds 628.7 rate 4772 longest_gap 1.51
+rate 5000 ns6 bytes 3000000 seconds 629.5 rate 4766 longest_gap 1.70
+## queue statistics after each check
+### proof7000-all/tc-7000-123456.txt
+qdisc tbf 80bf: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3346709 bytes 2580 pkt (dropped 0, overlimits 6035 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c0: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 395664 bytes 2563 pkt (dropped 0, overlimits 62 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c1: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3330525 bytes 2454 pkt (dropped 0, overlimits 5641 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c2: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 354050 bytes 2460 pkt (dropped 0, overlimits 53 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c3: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3330311 bytes 2424 pkt (dropped 0, overlimits 5479 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c4: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 364572 bytes 2423 pkt (dropped 0, overlimits 172 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c5: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3307347 bytes 2397 pkt (dropped 0, overlimits 5457 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c6: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 341754 bytes 2400 pkt (dropped 0, overlimits 46 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c7: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3334993 bytes 2472 pkt (dropped 0, overlimits 5696 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c8: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 366101 bytes 2476 pkt (dropped 0, overlimits 78 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80c9: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3298909 bytes 2381 pkt (dropped 0, overlimits 5402 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80ca: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 330868 bytes 2388 pkt (dropped 0, overlimits 22 requeues 0) 
+ backlog 0b 0p requeues 0
+### proof-ns1-7000/tc-7000-1.txt
+qdisc tbf 80cb: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 3145059 bytes 2155 pkt (dropped 0, overlimits 4720 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80cc: root refcnt 17 rate 56Kbit burst 2999b lat 1.43e+03s 
+ Sent 125820 bytes 1930 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+### proof5000/tc-5000-123456.txt
+qdisc tbf 80d9: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3147167 bytes 2175 pkt (dropped 0, overlimits 4966 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80da: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 127686 bytes 1965 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80db: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3147829 bytes 2190 pkt (dropped 0, overlimits 5020 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80dc: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 125434 bytes 1937 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80dd: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3147851 bytes 2187 pkt (dropped 0, overlimits 5023 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80de: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 126054 bytes 1945 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80df: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3148473 bytes 2202 pkt (dropped 0, overlimits 5064 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80e0: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 125958 bytes 1949 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80e1: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3146427 bytes 2203 pkt (dropped 0, overlimits 5054 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80e2: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 123810 bytes 1917 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80e3: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 3150548 bytes 2192 pkt (dropped 0, overlimits 5029 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 80e4: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 125598 bytes 1939 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
