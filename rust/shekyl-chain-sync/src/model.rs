@@ -51,15 +51,64 @@ pub const BODY_REQUESTS_IN_FLIGHT: usize = 4;
 ///
 /// The table is read as it stood when the model was called. The
 /// commands the model plans in that call are sent after it returns, in
-/// order, and nothing else takes a place between: the header planner
-/// counts the requests it has already planned on a session in the call
-/// against the places the table gave ([`Sync::has_header_place`]). The
-/// body planner plans one span a call.
+/// order, and nothing else takes a place between. Each header request
+/// the call emits takes one from a [`HeaderRoom`] that starts at the
+/// table's count. The body planner plans one span a call.
 pub trait CommandTables<K> {
     /// Whether another body request (2013) can go on `session` now.
     fn has_room_for_bodies(&self, session: K) -> bool;
     /// How many more header requests (2011) can go on `session` now.
     fn header_places(&self, session: K) -> usize;
+}
+
+/// The 2011 places free for the rest of one planning call.
+///
+/// It starts at [`CommandTables::header_places`]. Each header request
+/// the call emits takes one ([`HeaderRoom::commit`]). A request already
+/// in the command buffer from an earlier call is not in here: that
+/// call's room ended when it returned, and the table moved when the
+/// request was sent.
+#[derive(Debug)]
+pub(crate) struct HeaderRoom<K> {
+    taken: BTreeMap<K, usize>,
+}
+
+impl<K: Copy + Ord> HeaderRoom<K> {
+    /// A room that has taken nothing yet.
+    pub(crate) fn new() -> Self {
+        Self {
+            taken: BTreeMap::new(),
+        }
+    }
+
+    /// Whether `session` has a 2011 place this call has not yet emitted into.
+    pub(crate) fn has(&self, tables: &impl CommandTables<K>, session: K) -> bool {
+        let taken = self.taken.get(&session).copied().unwrap_or(0);
+        tables.header_places(session) > taken
+    }
+
+    /// One header request was emitted on `session`.
+    fn take(&mut self, session: K) {
+        *self.taken.entry(session).or_default() += 1;
+    }
+
+    /// Record the header request and take its place for the rest of this call.
+    pub(crate) fn commit(
+        &mut self,
+        session: K,
+        id: u64,
+        deadline: Instant,
+        request: RequestHeaders,
+        out: &mut Vec<Command<K>>,
+    ) {
+        self.take(session);
+        out.push(Command::RequestHeaders {
+            session,
+            id,
+            deadline,
+            request,
+        });
+    }
 }
 
 pub use crate::protocol::{
@@ -335,7 +384,7 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), ClaimError<H::Fault>> {
         let claim = claim::admit(claim).map_err(ClaimError::Refused)?;
-        let call = out.len();
+        let mut room = HeaderRoom::new();
         let before = self.state();
         if let Some(open) = self.peers.get_mut(&session) {
             let changed = open.claim != Some(claim);
@@ -346,9 +395,9 @@ where
         } else {
             self.pending.insert(session, claim);
         }
-        self.plan_follow_ups(main, tables, call, now, out)
+        self.plan_follow_ups(main, tables, &mut room, now, out)
             .map_err(ClaimError::View)?;
-        self.plan(main, tables, call, now, rng, out)
+        self.plan(main, tables, &mut room, now, rng, out)
             .map_err(ClaimError::View)?;
         // The tip a claim names can make the session a body source (CS-F8).
         self.plan_bodies(tables, now, out);
@@ -710,27 +759,6 @@ where
         }
     }
 
-    /// Whether another header request can go on `session` in this call:
-    /// the places its table gave, less the header requests this call has
-    /// already planned on it, which are the commands in `out` from `call`
-    /// on ([`CommandTables`]).
-    pub(crate) fn has_header_place(
-        tables: &impl CommandTables<K>,
-        session: K,
-        call: usize,
-        out: &[Command<K>],
-    ) -> bool {
-        let planned = out
-            .get(call..)
-            .unwrap_or_default()
-            .iter()
-            .filter(|command| {
-                matches!(command, Command::RequestHeaders { session: on, .. } if *on == session)
-            })
-            .count();
-        tables.header_places(session) > planned
-    }
-
     /// Apply one event. `main` is the chain as of `now`, and `tables` the
     /// sessions' command tables as of now: the body planner asks them for
     /// room ([`CommandTables`]).
@@ -749,9 +777,9 @@ where
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
         let before = self.state();
-        // The commands this call plans start here: the header planner
-        // counts its own requests from this point ([`Self::has_header_place`]).
-        let call = out.len();
+        // The header places this call may still emit into. It starts at
+        // the table and shrinks as this call emits ([`HeaderRoom`]).
+        let mut room = HeaderRoom::new();
         self.expire_waiting(now);
         let header_response = match &event {
             Event::Headers { session, .. } => Some(*session),
@@ -859,8 +887,8 @@ where
             Some(session) => self.arm_draw(session, now, out),
             None => self.start_evidence(rng, out),
         }
-        self.plan_follow_ups(main, tables, call, now, out)?;
-        self.plan(main, tables, call, now, rng, out)?;
+        self.plan_follow_ups(main, tables, &mut room, now, out)?;
+        self.plan(main, tables, &mut room, now, rng, out)?;
         self.plan_bodies(tables, now, out);
         Ok(())
     }
@@ -942,15 +970,15 @@ where
     /// without freeing its place, and the next locator is built when the
     /// link releases it.
     ///
-    /// A session is drawn only where its table has a 2011 place now
-    /// ([`Self::has_header_place`]). With none, the request waits for the
-    /// next call: a place comes back with an answer, and its event calls
-    /// the model.
+    /// A session is drawn only where its table has a 2011 place this call
+    /// has not yet emitted into ([`HeaderRoom`]). With none, the request
+    /// waits for the next call: a place comes back with an answer, and
+    /// its event calls the model.
     fn plan<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
         tables: &impl CommandTables<K>,
-        call: usize,
+        room: &mut HeaderRoom<K>,
         now: Instant,
         rng: &mut impl RelayRng,
         out: &mut Vec<Command<K>>,
@@ -977,12 +1005,12 @@ where
                     && peer.claim.is_some_and(|claim| claim.work > self.star.work)
             })
             .map(|(session, _)| *session)
-            .filter(|session| Self::has_header_place(tables, *session, call, out))
+            .filter(|session| room.has(tables, *session))
             .collect();
         let Some(session) = draw_one(rng, &sources) else {
             return Ok(());
         };
-        self.emit_header_request(main, session, now, HeaderSlot::Extending, out)
+        self.emit_header_request(main, room, session, now, HeaderSlot::Extending, out)
     }
 
     /// An announcement whose parent is neither in `T` nor the local tip
@@ -1015,15 +1043,15 @@ where
     }
 
     /// Plan the follow-ups this node wants, each on a session whose table
-    /// has a 2011 place now and whose model place is free
-    /// ([`Self::has_header_place`]). A follow-up with no place waits for
-    /// the next call: a place comes back with an answer, and its event
-    /// calls the model.
+    /// has a 2011 place this call has not yet emitted into and whose
+    /// model place is free ([`HeaderRoom`]). A follow-up with no place
+    /// waits for the next call: a place comes back with an answer, and
+    /// its event calls the model.
     fn plan_follow_ups<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
         tables: &impl CommandTables<K>,
-        call: usize,
+        room: &mut HeaderRoom<K>,
         now: Instant,
         out: &mut Vec<Command<K>>,
     ) -> Result<(), H::Fault> {
@@ -1037,15 +1065,15 @@ where
             .filter_map(|(session, peer)| peer.follow_next.map(|from| (*session, from)))
             .collect();
         for (session, from) in wanted {
-            if !Self::has_header_place(tables, session, call, out) {
+            if !room.has(tables, session) {
                 continue;
             }
             match from {
                 FollowFrom::Point(height, hash) => {
-                    self.follow_from(session, (height, hash), now, out)
+                    self.follow_from(room, session, (height, hash), now, out)
                 }
                 FollowFrom::Locator => {
-                    self.emit_header_request(main, session, now, HeaderSlot::FollowUp, out)?;
+                    self.emit_header_request(main, room, session, now, HeaderSlot::FollowUp, out)?;
                 }
             }
         }
@@ -1058,6 +1086,7 @@ where
     fn emit_header_request<'id, H: HeaderView<'id>>(
         &mut self,
         main: &H,
+        room: &mut HeaderRoom<K>,
         session: K,
         now: Instant,
         slot: HeaderSlot,
@@ -1101,12 +1130,7 @@ where
             return Ok(());
         }
         self.next_id = self.next_id.saturating_add(1);
-        out.push(Command::RequestHeaders {
-            session,
-            id,
-            deadline,
-            request: RequestHeaders { block_ids },
-        });
+        room.commit(session, id, deadline, RequestHeaders { block_ids }, out);
         Ok(())
     }
 

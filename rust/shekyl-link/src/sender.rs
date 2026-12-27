@@ -728,10 +728,35 @@ impl Sender {
         self.round.push_back(held);
     }
 
-    /// Take `message`, into `place`, to send in turn. With `after`, it
-    /// does not open until the message this node started under that id
-    /// has left, and its deadline runs from then; an id that is not held
-    /// holds nothing back. Nothing is refused: the place was the room.
+    /// The message of `class` a new one of it waits behind: the newest this
+    /// node started that the sender still holds. A class with nothing held
+    /// has no predecessor. A reply is never one, and never waits.
+    fn tail(&self, class: Class) -> Option<MessageId> {
+        let followed: Vec<MessageId> = self
+            .waiting
+            .iter()
+            .filter(|waiting| waiting.place.class == class)
+            .map(|waiting| waiting.after)
+            .collect();
+        let mut holders = Vec::new();
+        for held in self.round.iter().chain(&self.carried) {
+            if !held.name().reply && held.places.first.class == class {
+                holders.push(held.name().id);
+            }
+        }
+        for waiting in &self.waiting {
+            if waiting.place.class == class {
+                holders.push(waiting.message.message().name().id);
+            }
+        }
+        holders.into_iter().rev().find(|id| !followed.contains(id))
+    }
+
+    /// Take `message`, into `place`, to send in turn. A message this node
+    /// starts waits behind the newest one of its class still held, and its
+    /// deadline runs from when that one has left; a class with nothing
+    /// held opens now. A reply never waits. Nothing is refused: the place
+    /// was the room.
     ///
     /// ```compile_fail
     /// # use std::{sync::Arc, time::Duration};
@@ -740,7 +765,7 @@ impl Sender {
     /// # let message = Outgoing::new(MessageId::new(1), false, Command::new(1), Arc::from([0u8].as_slice()))
     /// #     .unwrap().under(Cap::new(Declared::new(1))).unwrap();
     /// // A message is not handed over without a place.
-    /// sender.push(Duration::ZERO, message, None);
+    /// sender.push(Duration::ZERO, message);
     /// ```
     ///
     /// With a place, the same hand-over builds:
@@ -752,10 +777,15 @@ impl Sender {
     /// # let message = Outgoing::new(MessageId::new(1), false, Command::new(1), Arc::from([0u8].as_slice()))
     /// #     .unwrap().under(Cap::new(Declared::new(1))).unwrap();
     /// let place = opened.places[0].pop().unwrap();
-    /// opened.sender.push(Duration::ZERO, place, message, None);
+    /// opened.sender.push(Duration::ZERO, place, message);
     /// ```
-    pub fn push(&mut self, now: Duration, place: Place, message: Placed, after: Option<MessageId>) {
-        match after.filter(|&id| self.holds(Name { id, reply: false })) {
+    pub fn push(&mut self, now: Duration, place: Place, message: Placed) {
+        let follows = if message.message().name().reply {
+            None
+        } else {
+            self.tail(place.class)
+        };
+        match follows {
             Some(after) => self.waiting.push(Waiting {
                 after,
                 message,

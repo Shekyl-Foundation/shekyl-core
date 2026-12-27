@@ -150,9 +150,6 @@ struct Rig {
     now: Duration,
     /// The next id this side starts a message under.
     next_started: u32,
-    /// Each paced command's messages the sender may still hold, oldest
-    /// first.
-    places: BTreeMap<u16, Vec<MessageId>>,
     /// The message the carrier is sending, and its next tick.
     carried: Option<MessageId>,
     tick: Duration,
@@ -219,14 +216,6 @@ impl Rig {
         if self.carried == Some(name.id) && !name.reply {
             self.carried = None;
         }
-        if name.reply {
-            return;
-        }
-        let id = name.id;
-        for places in self.places.values_mut() {
-            places.retain(|&held| held != id);
-        }
-        self.places.retain(|_, places| !places.is_empty());
     }
 
     fn back(&mut self, places: Spent) {
@@ -292,28 +281,20 @@ impl Rig {
     fn start(&mut self, script: &mut Script<'_>) -> Option<()> {
         let (command, most) = PACED[usize::from(script.byte()?) % PACED.len()];
         let payload = script.payload(most)?;
-        // The scheduler's count of the command's places is the model's.
         let class = TABLE
             .class(Command::new(command), false)
             .expect("in the table");
-        let room = TABLE
-            .started_room(Command::new(command))
-            .expect("in the table");
-        let places = self.places.entry(command).or_default();
-        let place = self.pools[class.index()].pop();
-        assert_eq!(place.is_some(), places.len() < room);
-        let Some(place) = place else {
+        let Some(place) = self.pools[class.index()].pop() else {
             return Some(());
         };
         let id = MessageId::new(self.next_started);
         self.next_started += 1;
-        let after = places.last().copied();
-        places.push(id);
         let command = Command::new(command);
         let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
         self.owed.insert(message.name(), (command, payload));
         let message = message.under(cap(most)).expect("within its cap");
-        self.sender.push(self.now, place, message, after);
+        // The place's class is the command's. A second of it waits for the first.
+        self.sender.push(self.now, place, message);
         Some(())
     }
 
@@ -348,7 +329,7 @@ impl Rig {
         self.owed.insert(message.name(), (command, payload));
         // A reply is taken under what its request entitled.
         let message = message.under(cap(most)).expect("within its cap");
-        self.sender.push(self.now, place, message, None);
+        self.sender.push(self.now, place, message);
         Some(())
     }
 
@@ -438,7 +419,6 @@ fuzz_target!(|data: &[u8]| {
         receiver,
         now,
         next_started: 0,
-        places: BTreeMap::new(),
         carried: None,
         tick: now,
         owed: BTreeMap::new(),

@@ -443,9 +443,9 @@ Where the code contradicted this document, and what was built instead.
   while the session still holds the 2011 place. `CommandTables` gives each
   session's free 2011 places (`header_places`), and the model plans no
   header request on a session with none. The table is read as the model
-  was called; the commands run in order after it returns, and the model
-  counts the 2011s it has already planned on a session in that call
-  against the places (`Sync::has_header_place`). A follow-up is wanted
+  was called; the commands run in order after it returns, and each
+  header request the call emits takes one from a `HeaderRoom` that
+  starts at that count (`HeaderRoom::commit`). A follow-up is wanted
   where it arises and planned at the end of the call where a place is
   free, so one with no place waits for the call that finds its place back
   (`a_follow_up_with_no_header_place_waits_for_one`,
@@ -508,8 +508,9 @@ Where the code contradicted this document, and what was built instead.
   resumed clock found it passed: the session closed its peer at once, as
   late. The full pass under load found it
   (`a_reply_deadline_still_fires_after_another_deadline_did`). The
-  receiver now draws such a deadline again from the cut when the clock
-  resumes (`a_request_cut_before_the_lease_end_is_heard_is_timed_from_its_cut`).
+  entry holds that cut until the clock resumes, and the reply deadline
+  is drawn then, from the cut
+  (`a_request_cut_before_the_lease_end_is_heard_is_timed_from_its_cut`).
 - **A place given back is kept.** No chain-sync unit test can hold a
   place, as only a session mints one; the session rigs hold it. A sync
   stalls if the owner drops a request's place when its answer comes back

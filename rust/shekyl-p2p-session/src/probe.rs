@@ -289,10 +289,18 @@ impl Probe {
     fn ask(&mut self, command: Command, payload: Arc<[u8]>, answer: Under) -> Option<u32> {
         let place = self.places.get_mut(&command)?.pop()?;
         let now = self.bench.now();
-        let id = self
+        let id = match self
             .link
             .request(now, place, request_of(command), payload, answer, command)
-            .ok()?;
+        {
+            Ok(id) => id,
+            Err((untaken, place)) => {
+                let _ended_with_session = place;
+                tracing::debug!(?untaken, "a probe request was not taken; closing");
+                self.close(DialEnd::local_close_after_channel());
+                return None;
+            }
+        };
         self.drain();
         Some(id.get())
     }

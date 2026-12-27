@@ -919,12 +919,11 @@ fn a_paused_clock_passes_no_deadline() {
 
 /// A request whose last cell is cut while an owner's lease has paused the
 /// clock, and before the session hears the lease's end, is timed from its
-/// cut. The lease's end resumes the clock from the instant the owner let
-/// go, so the reply deadline is drawn again on the clock as it ran.
+/// cut. The entry holds the cut until the lease's end resumes the clock,
+/// and the reply deadline is drawn then, from the cut.
 ///
-/// Red edit: in `Receiver::resume`, do not draw again the deadlines of the
-/// requests cut while paused; the reply is late the instant the lease's end
-/// is heard.
+/// Red edit: in `Session::draw_cuts`, leave the entry at `Stage::Cut`. The
+/// reply is late the instant the lease's end is heard.
 #[test]
 fn a_request_cut_before_the_lease_end_is_heard_is_timed_from_its_cut() {
     let tick = Duration::from_nanos(1);

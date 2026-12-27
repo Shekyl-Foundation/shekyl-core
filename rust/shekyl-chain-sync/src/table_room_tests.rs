@@ -215,9 +215,9 @@ where
 /// whose table has no 2011 place is planned no header request; the next
 /// call after the place is back plans it.
 ///
-/// Red edit: in `Sync::plan`, draw the session without asking the table
-/// (drop the `has_header_place` filter); the request is planned on a
-/// session with no place.
+/// Red edit: in `Sync::plan`, draw the session without asking the room
+/// (drop the `room.has` filter); the request is planned on a session
+/// with no place.
 #[test]
 fn a_claim_on_a_session_with_no_header_place_is_planned_no_request() {
     chain_of(8).with_view(|view| {
@@ -256,9 +256,8 @@ fn a_claim_on_a_session_with_no_header_place_is_planned_no_request() {
 /// A follow-up wanted on a session with no 2011 place waits, and is
 /// planned at the next call that finds the place back.
 ///
-/// Red edit: in `Sync::plan_follow_ups`, plan without asking the table
-/// (drop the `has_header_place` check); the follow-up is planned with no
-/// place.
+/// Red edit: in `Sync::plan_follow_ups`, plan without asking the room
+/// (drop the `room.has` check); the follow-up is planned with no place.
 #[test]
 fn a_follow_up_with_no_header_place_waits_for_one() {
     chain_of(8).with_view(|view| {
@@ -282,24 +281,41 @@ fn a_follow_up_with_no_header_place_waits_for_one() {
     });
 }
 
-/// The table is read as the model was called: a header request this call
-/// already planned on a session takes one of the places it gave, and one
-/// planned in an earlier call does not.
+/// A header request this call emits takes one of the places the table
+/// gave. Another session's places are its own, and a fresh room does not
+/// read a command already in the buffer: that request was an earlier
+/// call, and the table moved when it was sent.
 ///
-/// Red edit: in `Sync::has_header_place`, count no planned request.
+/// Red edit: in `HeaderRoom::has`, ignore `taken`. A second request in
+/// the call is then planned into the same place.
 #[test]
 fn a_header_request_planned_in_the_call_takes_a_place() {
     let table = Table::headers(1);
-    let planned = vec![Command::RequestHeaders {
-        session: SESSION,
-        id: 7,
-        deadline: Instant::now(),
-        request: shekyl_levin::RequestHeaders {
+    let mut room = crate::model::HeaderRoom::new();
+    assert!(room.has(&table, SESSION));
+    assert!(room.has(&table, SESSION + 1));
+    room_take(&mut room, SESSION);
+    assert!(
+        !room.has(&table, SESSION),
+        "the request this call emitted took the place"
+    );
+    assert!(room.has(&table, SESSION + 1));
+}
+
+/// [`HeaderRoom::commit`] is what records a header request and spends its place.
+fn room_take(room: &mut crate::model::HeaderRoom<u8>, session: u8) {
+    let mut out = Vec::new();
+    room.commit(
+        session,
+        7,
+        Instant::now(),
+        shekyl_levin::RequestHeaders {
             block_ids: Vec::new(),
         },
-    }];
-    type Model = Sync<u8, fn(BlockHeight) -> RuleSet>;
-    assert!(!Model::has_header_place(&table, SESSION, 0, &planned));
-    assert!(Model::has_header_place(&table, SESSION, 1, &planned));
-    assert!(Model::has_header_place(&table, SESSION + 1, 0, &planned));
+        &mut out,
+    );
+    assert!(matches!(
+        out.as_slice(),
+        [Command::RequestHeaders { session: on, .. }] if *on == session
+    ));
 }

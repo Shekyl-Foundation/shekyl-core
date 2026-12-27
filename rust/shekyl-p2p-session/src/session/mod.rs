@@ -31,35 +31,30 @@
 //! is parsed when the lease's end comes back. While the lease is held the
 //! link's deadlines do not run: the wait is this node's.
 
+mod inbox;
+mod timed;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_capped_stream::Session;
-use shekyl_levin::{
-    Command, CoreSyncData, PortableMap, TimedSyncRequest, TimedSyncResponse, TipCaps,
-};
+use shekyl_levin::{Command, TipCaps};
 use shekyl_link::{Charge, Message, Place};
 use shekyl_timing_engine::{Clock, OwnerClass};
 use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use crate::door::{
-    Ask, AskHand, Asks, Door, Hand, Inbox, KeyDoor, NoticeKey, Own, RelayDoor, SessionDoor,
-    StemKey, SyncDoor,
-};
+use crate::door::{Ask, Asks, Door, Inbox, KeyDoor, Own, SessionDoor};
 use crate::handle::{Control, Established};
 use crate::handshake;
 use crate::layer::{DialAim, DialOutcome, Shared, Typed};
 use crate::link::{
-    self, request_of, under, Back, LinkState, Owed, Read, Refused, Under, Unread, Untaken,
+    self, request_of, under, LinkState, Owed, Read, Refused, Under, Unread, Untaken,
 };
 use crate::nonce::{InFlightNonce, NonceTake};
 use crate::owners::{Answered, ClaimCarrier, ProbeArrival, SyncInbound, Taken};
-use crate::place::{
-    Handed, NoticeKind, NoticePlace, RelayPlace, RelayPlaces, RequestKind, RequestPlace,
-    StemVerdict, SyncPlace, SyncPlaces, WindowToken,
-};
+use crate::place::RequestPlace;
 use crate::route::{self, Phase, Route, Unrouted};
 use crate::timing::{after, ticks, Deadlines, Due};
 
@@ -414,18 +409,28 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
             under,
             Ask::Own(own),
         );
-        if let Err(untaken) = asked {
-            self.untaken(untaken);
+        if let Err((untaken, place)) = asked {
+            self.untaken(untaken, place);
             return false;
         }
         true
     }
 
     /// The scheduler took nothing, and the message cannot be given back
-    /// to an owner: the session closes as this node's own close. An id
-    /// is never reused, and a request or an answer has no place to wait
-    /// in but its own.
-    fn untaken(&mut self, untaken: Untaken) {
+    /// to an owner: the session closes as this node's own close. `place`
+    /// ends with that close. An id is never reused, and a request or an
+    /// answer has no place to wait in but its own.
+    fn untaken(&mut self, untaken: Untaken, place: Place) {
+        // The place is a class tag. The close ends the session, so the
+        // slot is not handed out again.
+        let _ended_with_session = place;
+        self.close_untaken(untaken);
+    }
+
+    /// The scheduler took nothing and the session closes as this node's
+    /// own close. A reply's place is already back in its pool
+    /// ([`LinkState::answer`]); a request's was passed to [`Self::untaken`].
+    fn close_untaken(&mut self, untaken: Untaken) {
         tracing::debug!(id = ?self.id, ?untaken, "a message was not taken; closing");
         self.close(DialEnd::local_close_after_channel());
     }
@@ -438,7 +443,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         match self.link.answer(now, owed, command, payload.into(), under) {
             Ok(()) => true,
             Err(untaken) => {
-                self.untaken(untaken);
+                // `answer` returns the reply's place to its pool before
+                // reporting the refusal, so the close does not lose it.
+                self.close_untaken(untaken);
                 false
             }
         }
@@ -524,235 +531,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         }
     }
 
-    /// One message from an owner: a hand-over, an answer, the window
-    /// token, a stem given up, or a lease's end.
-    fn serve_inbox(&mut self, message: Inbox<A>) {
-        let now = self.link_now();
-        let hand = match message {
-            Inbox::Ask(AskHand {
-                place,
-                request,
-                payload,
-                answer,
-                key,
-            }) => {
-                if let Err(untaken) = self.link.request(now, place, request, payload, answer, key) {
-                    self.untaken(untaken);
-                }
-                return;
-            }
-            Inbox::Hand(hand) => hand,
-        };
-        match hand {
-            Hand::Notice {
-                place,
-                command,
-                payload,
-                key,
-            } => {
-                let under = under::in_force(command);
-                match self.link.start(now, place, command, payload, under, key) {
-                    Ok(()) => {}
-                    Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
-                    Err((untaken, place)) => {
-                        // A stem's line does not name its session: that is
-                        // the stem's successor (`RPC_CHANNEL.md` §6.4).
-                        if matches!(key, NoticeKey::Stem(_)) {
-                            tracing::debug!(?untaken, "a stem over its cap was not taken");
-                        } else {
-                            tracing::debug!(id = ?self.id, ?command, ?untaken, "a notice over its cap was not taken");
-                        }
-                        self.not_taken(command, place, key);
-                    }
-                }
-            }
-            Hand::Carry {
-                places,
-                payload,
-                key,
-            } => {
-                let under = under::in_force(Command::StemTransaction);
-                match self.link.carry(now, places, payload, under, key) {
-                    Ok(()) => {}
-                    Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
-                    Err((untaken, [first, second])) => {
-                        // The line does not name the session, the stem's
-                        // successor (`RPC_CHANNEL.md` §6.4).
-                        tracing::debug!(?untaken, "a carried stem over its cap was not taken");
-                        self.verdict(key, StemVerdict::NotSent, first, Some(second));
-                    }
-                }
-            }
-            Hand::Answer {
-                owed,
-                command,
-                payload,
-                under,
-            } => {
-                if let Err(untaken) = self.link.answer(now, owed, command, payload, under) {
-                    tracing::debug!(id = ?self.id, ?command, ?untaken, "an answer over its cap; closing");
-                    self.close(DialEnd::local_close_after_channel());
-                }
-            }
-            Hand::Window { stem } => {
-                let windowed = self.link.window(now, stem);
-                if let Some(back) = windowed.back {
-                    self.deliver(back);
-                }
-                if let State::Established(session) = &self.state {
-                    let token = WindowToken::new(self.relay_door());
-                    self.owners.relay.returned(
-                        session,
-                        RelayPlace::Window {
-                            token,
-                            outcome: windowed.outcome,
-                        },
-                    );
-                }
-            }
-            Hand::GiveUp(key) => {
-                if let Some(gave_up) = self.link.give_up(now, key) {
-                    if gave_up.opened {
-                        // The peer holds a message that will not end.
-                        self.close(DialEnd::local_close_after_channel());
-                    }
-                    self.verdict(key, StemVerdict::NotSent, gave_up.first, gave_up.second);
-                }
-            }
-            Hand::LeaseEnd { at } => {
-                if let Some(Lease { command, since }) = self.lease.take() {
-                    // The deadlines run again from the instant the owner
-                    // let the message go.
-                    self.link.receiver.resume(at);
-                    self.shared.held(command, at.saturating_sub(since));
-                }
-            }
-        }
-    }
-
-    /// The door chain sync holds its tokens through.
-    fn sync_door(&self) -> Arc<SyncDoor<A>> {
-        Arc::new(SyncDoor(Arc::clone(&self.door)))
-    }
-
-    /// The door the relay holds its tokens through.
-    fn relay_door(&self) -> Arc<RelayDoor<A>> {
-        Arc::new(RelayDoor(Arc::clone(&self.door)))
-    }
-
-    /// A notice over its cap, back to its owner "not taken".
-    fn not_taken(&mut self, command: Command, place: Place, key: NoticeKey) {
-        let State::Established(session) = &self.state else {
-            return;
-        };
-        let (sync, relay) = (&self.owners.sync, &self.owners.relay);
-        match (command, key) {
-            (_, NoticeKey::Stem(key)) => {
-                let places = vec![NoticePlace::new(place, self.relay_door())];
-                relay.returned(
-                    session,
-                    RelayPlace::Stem {
-                        key,
-                        verdict: StemVerdict::NotSent,
-                        places,
-                    },
-                );
-            }
-            (_, NoticeKey::Bundle(key)) => sync.returned(
-                session,
-                SyncPlace::Bundle(
-                    NoticePlace::new(place, self.sync_door()),
-                    Handed::NotTaken,
-                    key,
-                ),
-            ),
-            (Command::NewTransactions, NoticeKey::Plain) => relay.returned(
-                session,
-                RelayPlace::Fluff(NoticePlace::new(place, self.relay_door()), Handed::NotTaken),
-            ),
-            (Command::NewCompactBlock, NoticeKey::Plain) => sync.returned(
-                session,
-                SyncPlace::CompactBlock(
-                    NoticePlace::new(place, self.sync_door()),
-                    Handed::NotTaken,
-                ),
-            ),
-            // A 2015 is handed over with its key, and no other notice
-            // has an owner's place.
-            _ => {}
-        }
-    }
-
-    /// A place that came back from the scheduler, to its owner.
-    fn deliver(&mut self, back: Back) {
-        match back {
-            Back::Notice { command, place } => {
-                let State::Established(session) = &self.state else {
-                    return;
-                };
-                let (sync, relay) = (&self.owners.sync, &self.owners.relay);
-                match command {
-                    Command::NewTransactions => relay.returned(
-                        session,
-                        RelayPlace::Fluff(NoticePlace::new(place, self.relay_door()), Handed::Sent),
-                    ),
-                    Command::NewCompactBlock => sync.returned(
-                        session,
-                        SyncPlace::CompactBlock(
-                            NoticePlace::new(place, self.sync_door()),
-                            Handed::Sent,
-                        ),
-                    ),
-                    // A stem and a 2015 come back with their keys, and
-                    // nothing else this node starts is a notice.
-                    _ => {}
-                }
-            }
-            Back::Bundle { key, place } => {
-                if let State::Established(session) = &self.state {
-                    self.owners.sync.returned(
-                        session,
-                        SyncPlace::Bundle(
-                            NoticePlace::new(place, self.sync_door()),
-                            Handed::Sent,
-                            key,
-                        ),
-                    );
-                }
-            }
-            Back::Stem {
-                key,
-                at,
-                first,
-                second,
-            } => self.verdict(
-                key,
-                StemVerdict::Finished { at: link::tick(at) },
-                first,
-                second,
-            ),
-        }
-    }
-
-    /// A stem's verdict to the relay, with its places.
-    fn verdict(&mut self, key: StemKey, verdict: StemVerdict, first: Place, second: Option<Place>) {
-        let State::Established(session) = &self.state else {
-            return;
-        };
-        let places = std::iter::once(first)
-            .chain(second)
-            .map(|place| NoticePlace::new(place, self.relay_door()))
-            .collect();
-        self.owners.relay.returned(
-            session,
-            RelayPlace::Stem {
-                key,
-                verdict,
-                places,
-            },
-        );
-    }
-
     /// Whose form a close judges now.
     const fn phase(&self) -> Phase {
         match self.state {
@@ -828,29 +606,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 Due::TimedSync => self.send_timed_sync(),
             }
         }
-    }
-
-    /// Send this session's own 1002. Never while one is unanswered: its
-    /// one place is out until the reply, and the next draw waits for it.
-    fn send_timed_sync(&mut self) {
-        let tip = self.shared.tip.borrow().clone();
-        let Some(payload) = handshake::timed_sync_request_payload(tip.sync) else {
-            self.close(DialEnd::local_close_after_channel());
-            return;
-        };
-        if self.ask(Own::TimedSync, &payload) {
-            self.advertised.timed_sync_sent(tip.caps);
-        }
-    }
-
-    /// Draw the next timed sync for this session.
-    fn draw_timed_sync(&mut self) {
-        let span = {
-            let mut rng = self.shared.rng.lock().expect("session rng");
-            self.shared.config.intervals.draw_timed_sync(&mut **rng)
-        };
-        let now = self.deadlines.now();
-        self.deadlines.set_timed_sync(after(now, span));
     }
 
     /// The lease on a delivered message an owner is about to hold: the
@@ -1157,43 +912,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         Some(session)
     }
 
-    /// Every owner's places on this session, out of the session's hands.
-    fn hand_out_places(&mut self) -> (SyncPlaces<A::Sync>, RelayPlaces<A::Relay>) {
-        let mut take = |command: Command| self.places.remove(&command).unwrap_or_default();
-        let (compact, bundle, missing, headers, bodies, bundle_bodies, fluff, stems, complement) = (
-            take(Command::NewCompactBlock),
-            take(Command::NewBundle),
-            take(Command::RequestCompactMissingTx),
-            take(Command::RequestHeaders),
-            take(Command::RequestBodies),
-            take(Command::RequestBundleBodies),
-            take(Command::NewTransactions),
-            take(Command::StemTransaction),
-            take(Command::GetTxpoolComplement),
-        );
-        let sync_door: Arc<SyncDoor<A>> = self.sync_door();
-        let relay_door: Arc<RelayDoor<A>> = self.relay_door();
-        let sync_plain: Arc<dyn Door> = Arc::clone(&sync_door) as Arc<dyn Door>;
-        let relay_plain: Arc<dyn Door> = Arc::clone(&relay_door) as Arc<dyn Door>;
-        let sync_keyed: Arc<dyn KeyDoor<A::Sync>> = sync_door;
-        let relay_keyed: Arc<dyn KeyDoor<A::Relay>> = relay_door;
-        let sync = SyncPlaces {
-            compact_blocks: notices(compact, &sync_plain),
-            bundles: notices(bundle, &sync_plain),
-            missing_txs: requests(missing, &sync_keyed),
-            headers: requests(headers, &sync_keyed),
-            bodies: requests(bodies, &sync_keyed),
-            bundle_bodies: requests(bundle_bodies, &sync_keyed),
-        };
-        let relay = RelayPlaces {
-            fluff: notices(fluff, &relay_plain),
-            stems: notices(stems, &relay_plain),
-            complement: requests(complement, &relay_keyed),
-            window: WindowToken::new(relay_plain),
-        };
-        (sync, relay)
-    }
-
     /// `Established`: the dispatch table ([`route::route`]), then the
     /// owner the message is for, with its lease.
     fn established(
@@ -1239,102 +957,6 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
             }
         }
     }
-
-    /// A peer's 1002: its claim to the sync owner, our tip and disclosure
-    /// back.
-    ///
-    /// No rate bound on a peer's 1002s (Rick, 2026-11-05), because none is
-    /// needed:
-    /// - Repeat requests cannot scrape the lists. The disclosure is the
-    ///   connector's cached sample (D3), drawn once per window and served
-    ///   unchanged to every request in it.
-    /// - Each answer is about the size of its request: our tip and at most
-    ///   `DISCLOSE_COUNT` addresses.
-    /// - Per-session backpressure bounds our work. The claim carries this
-    ///   message's lease, so the session reads the peer's next cell only
-    ///   once the sync owner has taken the claim (§7.7); a peer that sends
-    ///   1002s faster waits on its own session.
-    ///
-    /// `--p2p-disclose-early` draws afresh on every request while it runs.
-    /// That is the operator's local choice for a node bootstrapping its own
-    /// lists, not a peer's lever.
-    fn timed_sync_request(
-        &mut self,
-        session: &Established,
-        owed: Owed,
-        payload: &[u8],
-        charge: Charge,
-    ) {
-        let Ok(request) = TimedSyncRequest::load(payload) else {
-            self.close(handshake::form_failure());
-            return;
-        };
-        let tip = self.shared.tip.borrow().clone();
-        let disclosure = self.shared.sinks.peers.disclosure(self.connector);
-        let Some(response) = handshake::timed_sync_response_payload(tip.sync, disclosure) else {
-            self.close(DialEnd::local_close_after_channel());
-            return;
-        };
-        if !self.answer_own(owed, Command::TimedSync, under::TIMED_SYNC, &response) {
-            return;
-        }
-        // The peer reads this tip from here, but what it sent before
-        // reading it may still be on the wire: the tip joins the floor.
-        self.advertised.advertise(tip.caps);
-        let taken = self.lease(Command::TimedSync, charge);
-        self.owners.sync.claim(
-            session,
-            request.payload_data,
-            ClaimCarrier::TimedSync,
-            taken,
-        );
-    }
-
-    /// The reply to this session's own 1002. The link layer delivers it
-    /// with the key the request was registered with, so it is the one
-    /// awaited (PWD-B1).
-    fn timed_sync_response(&mut self, session: &Established, payload: &[u8], charge: Charge) {
-        let Ok(response) = TimedSyncResponse::load(payload) else {
-            self.close(handshake::form_failure());
-            return;
-        };
-        // The peer answered after reading everything sent before our 1002:
-        // the tips advertised before it are released.
-        self.advertised.timed_sync_answered();
-        let TimedSyncResponse {
-            payload_data,
-            local_peerlist_new,
-        } = response;
-        let sync: CoreSyncData = payload_data;
-        let taken = self.lease(Command::TimedSync, charge);
-        self.owners
-            .sync
-            .claim(session, sync, ClaimCarrier::TimedSync, taken);
-        self.shared
-            .sinks
-            .peers
-            .list_received(session, local_peerlist_new);
-        self.draw_timed_sync();
-    }
-}
-
-/// `places`, as notice places of `C` on the session `door` reaches.
-fn notices<C: NoticeKind>(places: Vec<Place>, door: &Arc<dyn Door>) -> Vec<NoticePlace<C>> {
-    places
-        .into_iter()
-        .map(|place| NoticePlace::new(place, Arc::clone(door)))
-        .collect()
-}
-
-/// `places`, as request places of `C` on the session `door` reaches.
-fn requests<C: RequestKind, K>(
-    places: Vec<Place>,
-    door: &Arc<dyn KeyDoor<K>>,
-) -> Vec<RequestPlace<C, K>> {
-    places
-        .into_iter()
-        .map(|place| RequestPlace::new(place, Arc::clone(door)))
-        .collect()
 }
 
 /// A reply to a waiter that may have gone: the dial's task was dropped at

@@ -31,8 +31,8 @@
 //! opens, and circulate: an owner holds a place, spends it by handing a
 //! message over, and has it back when the message is done with. So the
 //! scheduler refuses nothing for room. The rule that a peer admits one
-//! unfinished message a command is kept here: a second message of a
-//! command waits for the first to leave ([`LinkState::start`]).
+//! unfinished message a command is kept by the scheduler: a second
+//! message of a class waits for the first to leave ([`shekyl_link::Sender::push`]).
 //!
 //! A message's cap at hand-over is its type's ([`Under`]): each message a
 //! session sends names how its cap is found, in a constant.
@@ -56,7 +56,7 @@ use shekyl_link::{
 };
 use shekyl_timing_engine::Tick;
 
-use crate::door::{BundleKey, NoticeKey, StemKey};
+use crate::door::{HeldNotice, StemKey};
 use crate::place::WindowOutcome;
 
 /// The engine's tick as the link layer's time: both count nanoseconds.
@@ -171,8 +171,8 @@ pub(crate) const fn request_of(command: Command) -> Request {
 /// What a message this node started is, while the scheduler holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Out {
-    /// A notice, and the key its owner knows it by.
-    Notice { command: Command, key: NoticeKey },
+    /// A notice. Its place comes back to the owner the variant names.
+    Notice(HeldNotice),
     /// A request: its place waits in the receive side for the answer.
     Request,
     /// A stem a carrier sends by windows.
@@ -221,16 +221,16 @@ pub(crate) enum Untaken {
 /// What comes back to an owner from the scheduler.
 #[derive(Debug)]
 pub(crate) enum Back {
-    /// A notice's last cell was cut: its place returns.
-    Notice { command: Command, place: Place },
-    /// A 2015's last cell was cut: its place returns with its key.
-    Bundle { key: BundleKey, place: Place },
-    /// A stem's last cell was cut at `at`, by the pace or by a window:
-    /// its place returns, and both for a carried one.
-    Stem {
-        key: StemKey,
+    /// A notice's last cell was cut at `at`. A carried stem brings its
+    /// second place; every other notice has one.
+    Notice {
+        /// Which notice.
+        notice: HeldNotice,
+        /// When its last cell was cut.
         at: Duration,
+        /// Its place.
         first: Place,
+        /// A carried stem's other place.
         second: Option<Place>,
     },
 }
@@ -280,11 +280,8 @@ pub(crate) struct LinkState<K> {
     sender: Sender,
     /// The connector's queue for this session.
     half: LinkHalf,
-    /// The messages this node started that the scheduler still holds,
-    /// by command, in the order they were handed over: a new one waits
-    /// for the last.
-    started: BTreeMap<Command, Vec<MessageId>>,
-    /// What each of them is.
+    /// What each message this node started is, while the scheduler holds it.
+    /// A second of a class waits for the first inside the scheduler.
     out: BTreeMap<MessageId, Out>,
     /// The carried stems, by their owner's key.
     carried: BTreeMap<StemKey, MessageId>,
@@ -334,7 +331,6 @@ impl<K> LinkState<K> {
             ids: Ids::default(),
             sender: opened.sender,
             half: send.clone().link(opened.key),
-            started: BTreeMap::new(),
             out: BTreeMap::new(),
             carried: BTreeMap::new(),
             limited: false,
@@ -387,20 +383,16 @@ impl<K> LinkState<K> {
     }
 
     /// Hand the scheduler `message`, which this node starts as `out`, in
-    /// `place`: the first of a command opens in its turn, and a later one
+    /// `place`. The first of its class opens in its turn, and a later one
     /// waits for the one before it to leave.
-    fn hold(&mut self, now: Duration, place: Place, command: Command, message: Placed, out: Out) {
+    fn hold(&mut self, now: Duration, place: Place, message: Placed, out: Out) {
         let id = message.message().name().id;
-        let held = self.started.entry(command).or_default();
-        let after = held.last().copied();
-        held.push(id);
         self.out.insert(id, out);
-        self.sender.push(now, place, message, after);
+        self.sender.push(now, place, message);
     }
 
-    /// Hand the scheduler a notice of `command`, which this node starts,
-    /// in `place`, under the cap `under` names. A stem carries its
-    /// owner's key, which comes back with its place.
+    /// Hand the scheduler `notice`, which this node starts, in `place`,
+    /// under the cap its command has in force.
     ///
     /// # Errors
     ///
@@ -410,18 +402,17 @@ impl<K> LinkState<K> {
         &mut self,
         now: Duration,
         place: Place,
-        command: Command,
         payload: Arc<[u8]>,
-        under: Under,
-        key: NoticeKey,
+        notice: HeldNotice,
     ) -> Result<(), (Untaken, Place)> {
+        let command = notice.command();
         let Some(fresh) = self.ids.mint() else {
             return Err((Untaken::IdsSpent, place));
         };
         let id = fresh.spend();
-        match self.placed(id, false, command, payload, under) {
+        match self.placed(id, false, command, payload, under::in_force(command)) {
             Ok(message) => {
-                self.hold(now, place, command, message, Out::Notice { command, key });
+                self.hold(now, place, message, Out::Notice(notice));
                 Ok(())
             }
             Err(untaken) => Err((untaken, place)),
@@ -448,23 +439,29 @@ impl<K> LinkState<K> {
         payload: Arc<[u8]>,
         answer: Under,
         key: K,
-    ) -> Result<MessageId, Untaken> {
-        let command =
-            Command::from_wire(u32::from(request.command().get())).ok_or(Untaken::TooLong)?;
-        let fresh = self.ids.mint().ok_or(Untaken::IdsSpent)?;
-        let message = self.placed(
+    ) -> Result<MessageId, (Untaken, Place)> {
+        let Some(command) = Command::from_wire(u32::from(request.command().get())) else {
+            return Err((Untaken::TooLong, place));
+        };
+        let Some(fresh) = self.ids.mint() else {
+            return Err((Untaken::IdsSpent, place));
+        };
+        let message = match self.placed(
             fresh.id(),
             false,
             command,
             payload,
             under::in_force(command),
-        )?;
+        ) {
+            Ok(message) => message,
+            Err(untaken) => return Err((untaken, place)),
+        };
         let entitlement = Entitlement {
             request,
             entitled: self.cap(answer),
         };
         let id = self.receiver.register(fresh, entitlement, key);
-        self.hold(now, place, command, message, Out::Request);
+        self.hold(now, place, message, Out::Request);
         Ok(id)
     }
 
@@ -539,7 +536,7 @@ impl<K> LinkState<K> {
         let Owed { id, place } = owed;
         match self.placed(id, true, command, payload, under) {
             Ok(message) => {
-                self.sender.push(now, place, message, None);
+                self.sender.push(now, place, message);
                 Ok(())
             }
             Err(untaken) => {
@@ -623,44 +620,30 @@ impl<K> LinkState<K> {
             return;
         }
         let out = self.out.remove(&name.id);
-        self.started.retain(|_, ids| {
-            ids.retain(|&id| id != name.id);
-            !ids.is_empty()
-        });
         match out {
             Some(Out::Request) => self.receiver.left(name.id, first, now),
-            Some(Out::Notice {
-                command,
-                key: NoticeKey::Plain,
-            }) => back.push(Back::Notice {
-                command,
-                place: first,
-            }),
-            Some(Out::Notice {
-                key: NoticeKey::Bundle(key),
-                ..
-            }) => back.push(Back::Bundle { key, place: first }),
-            Some(Out::Notice {
-                key: NoticeKey::Stem(key),
-                ..
-            }) => back.push(Back::Stem {
-                key,
+            Some(Out::Notice(notice)) => back.push(Back::Notice {
+                notice,
                 at: now,
                 first,
                 second,
             }),
             Some(Out::Carried(key)) => {
                 self.carried.remove(&key);
-                back.push(Back::Stem {
-                    key,
+                back.push(Back::Notice {
+                    notice: HeldNotice::Stem(key),
                     at: now,
                     first,
                     second,
                 });
             }
             // Every message this node starts is recorded as it is handed
-            // over; its places end with the session.
-            None => {}
+            // over. A missing record is this node's fault: the places
+            // would otherwise leave the circulation.
+            None => panic!(
+                "message {} left the scheduler without a record",
+                name.id.get()
+            ),
         }
     }
 
@@ -908,6 +891,18 @@ mod tests {
         Arc::from([0u8].as_slice())
     }
 
+    /// `command` as the notice its places come back as. A test key: the
+    /// scheduler does not read it.
+    fn held_notice(command: Command) -> HeldNotice {
+        match command {
+            Command::NewTransactions => HeldNotice::Fluff,
+            Command::NewCompactBlock => HeldNotice::CompactBlock,
+            Command::NewBundle => HeldNotice::Bundle(crate::door::BundleKey::new(0)),
+            Command::StemTransaction => HeldNotice::Stem(crate::door::StemKey::new(0)),
+            _ => panic!("not a notice: {command:?}"),
+        }
+    }
+
     /// The places are made once, when the session opens, and are the
     /// whole of what it may have in flight (`LO-1`): each command this
     /// node starts gets its room, each reply it may owe one place, and
@@ -959,16 +954,19 @@ mod tests {
         );
         for (command, places) in std::mem::take(&mut places) {
             for place in places {
-                state
-                    .start(
-                        now,
-                        place,
-                        command,
-                        byte(),
-                        Under::Bound(1),
-                        NoticeKey::Plain,
-                    )
-                    .expect("a command's own place");
+                if let Some(request) = LINK_COMMANDS.request(command.link()) {
+                    state
+                        .request(now, place, request, byte(), Under::Bound(1), ())
+                        .unwrap_or_else(|(untaken, _)| {
+                            panic!("a request's place is taken: {untaken:?}")
+                        });
+                } else {
+                    state
+                        .start(now, place, byte(), held_notice(command))
+                        .unwrap_or_else(|(untaken, _)| {
+                            panic!("a notice's place is taken: {untaken:?}")
+                        });
+                }
             }
         }
         assert_eq!(state.sender.held(), SEND_ROOM);
@@ -1013,22 +1011,14 @@ mod tests {
                 let now = Duration::from_secs(u64::from(pump) + 1);
                 for place in std::mem::take(&mut free) {
                     // A second notice waits for the first to leave.
-                    if let Err((untaken, _)) = state.start(
-                        now,
-                        place,
-                        Command::NewTransactions,
-                        byte(),
-                        Under::Bound(1),
-                        NoticeKey::Plain,
-                    ) {
+                    if let Err((untaken, _)) = state.start(now, place, byte(), HeldNotice::Fluff) {
                         panic!("a place is taken: {untaken:?}");
                     }
                 }
                 for back in state.pump(now).back {
-                    let Back::Notice { place, .. } = back else {
-                        panic!("only notices are out");
-                    };
-                    free.push(place);
+                    let Back::Notice { first, second, .. } = back;
+                    assert!(second.is_none(), "a plain notice holds one place");
+                    free.push(first);
                 }
             }
         });
@@ -1056,14 +1046,7 @@ mod tests {
             .and_then(Vec::pop)
             .expect("2002's");
         state
-            .start(
-                now,
-                place,
-                Command::NewTransactions,
-                byte(),
-                Under::Bound(1),
-                NoticeKey::Plain,
-            )
+            .start(now, place, byte(), HeldNotice::Fluff)
             .map_err(|(untaken, _)| untaken)
             .expect("taken");
         assert!(state.pump(now).back.is_empty(), "nothing finished");
@@ -1090,14 +1073,7 @@ mod tests {
             .and_then(Vec::pop)
             .expect("2002's");
         state
-            .start(
-                now,
-                place,
-                Command::NewTransactions,
-                byte(),
-                Under::Bound(1),
-                NoticeKey::Plain,
-            )
+            .start(now, place, byte(), HeldNotice::Fluff)
             .map_err(|(untaken, _)| untaken)
             .expect("taken");
         let _back = state.pump(now);

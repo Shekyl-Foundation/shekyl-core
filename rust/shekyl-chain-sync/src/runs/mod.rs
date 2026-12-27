@@ -396,28 +396,31 @@ where
     /// free and whose table has a 2011 place.
     pub(crate) fn follow_from(
         &mut self,
+        room: &mut crate::model::HeaderRoom<K>,
         session: K,
         point: (BlockHeight, BlockHash),
         now: Instant,
         out: &mut Vec<Command<K>>,
     ) {
-        let Some(state) = self.peers.get_mut(&session) else {
-            return;
+        let (id, deadline, block_ids) = {
+            let Some(state) = self.peers.get_mut(&session) else {
+                return;
+            };
+            let id = self.next_id;
+            self.next_id = self.next_id.saturating_add(1);
+            let request = HeaderRequest::new(session, id, vec![point], now, state.transit);
+            let deadline = request.deadline;
+            state.follow_up = Some(HeaderPlace::Wanted(request));
+            state.follow_next = None;
+            (id, deadline, vec![*point.1.as_bytes()])
         };
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        let request = HeaderRequest::new(session, id, vec![point], now, state.transit);
-        let deadline = request.deadline;
-        state.follow_up = Some(HeaderPlace::Wanted(request));
-        state.follow_next = None;
-        out.push(Command::RequestHeaders {
+        room.commit(
             session,
             id,
             deadline,
-            request: shekyl_levin::RequestHeaders {
-                block_ids: vec![*point.1.as_bytes()],
-            },
-        });
+            shekyl_levin::RequestHeaders { block_ids },
+            out,
+        );
     }
 
     pub(crate) fn release_session(&mut self, session: K) {

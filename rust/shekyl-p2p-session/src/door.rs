@@ -80,15 +80,31 @@ impl BundleKey {
     }
 }
 
-/// The key a notice is handed over with, when its owner knows it by one.
+/// Which notice a place was spent on. Each variant is a notice an owner
+/// can hand over, so the place comes back to that owner and no other pair
+/// can be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NoticeKey {
-    /// A 2002 or a 2008: its owner needs only the place back.
-    Plain,
-    /// A stem: its verdict comes back by it.
-    Stem(StemKey),
-    /// A 2015: its place comes back by it.
+pub(crate) enum HeldNotice {
+    /// 2002.
+    Fluff,
+    /// 2008.
+    CompactBlock,
+    /// 2015, by the key its owner handed it over with.
     Bundle(BundleKey),
+    /// 2019, by the key its owner handed it over with.
+    Stem(StemKey),
+}
+
+impl HeldNotice {
+    /// The command the notice is.
+    pub(crate) const fn command(self) -> Command {
+        match self {
+            Self::Fluff => Command::NewTransactions,
+            Self::CompactBlock => Command::NewCompactBlock,
+            Self::Bundle(_) => Command::NewBundle,
+            Self::Stem(_) => Command::StemTransaction,
+        }
+    }
 }
 
 /// The session's own requests.
@@ -112,13 +128,11 @@ pub(crate) enum Ask<A: Asks> {
 /// One message an owner posts, beside a request.
 #[derive(Debug)]
 pub(crate) enum Hand {
-    /// A notice of `command` in `place`, with the key its owner knows it
-    /// by.
+    /// A notice in `place`.
     Notice {
         place: Place,
-        command: Command,
+        notice: HeldNotice,
         payload: Arc<[u8]>,
-        key: NoticeKey,
     },
     /// A stem for the carrier to send by windows, in both of 2019's places.
     Carry {

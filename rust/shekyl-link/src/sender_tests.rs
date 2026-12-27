@@ -89,12 +89,26 @@ fn turns() -> usize {
 const START: Duration = Duration::from_secs(1_000);
 const ROOM: usize = 64;
 
-/// The one class of the senders these tests make, where a test does not
-/// count places.
+/// Started lanes a test sender has, beside the reply lane. One message
+/// this node starts waits behind another only on its own lane, which is
+/// how a command's second place waits in a session.
+const LANES: usize = 8;
+
+/// The lane a carried message and what follows it use. It holds [`ROOM`]
+/// places, so a test can count them.
+const CARRIED: Class = Class::new(0);
+
+/// The lane replies use. A reply never waits, so they share it.
+const REPLY_LANE: Class = Class::new(LANES);
+
+/// A place class for a receiver that only holds the place until the reply.
 const ANY: Class = Class::new(0);
 
 fn sender() -> Sending {
-    Sending::new(turns(), &[ROOM], START)
+    let mut rooms = vec![2; LANES];
+    rooms[CARRIED.index()] = ROOM;
+    rooms.push(ROOM);
+    Sending::new(turns(), &rooms, START)
 }
 
 /// A sender as a session and its queue drive it: the places it gave, back
@@ -227,19 +241,34 @@ impl Sending {
         Taken { bytes, finished }
     }
 
-    fn hand(
-        &mut self,
-        now: Duration,
-        message: Placed,
-        after: Option<MessageId>,
-    ) -> Result<(), Full> {
-        let place = self.place(ANY)?;
-        self.sender.push(now, place, message, after);
+    /// A lane with nothing this node started still held, so `message` opens
+    /// now. A reply uses [`REPLY_LANE`] and never waits.
+    fn hand(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
+        let class = if message.message().name().reply {
+            REPLY_LANE
+        } else {
+            self.open_lane()?
+        };
+        self.on_lane(now, class, message)
+    }
+
+    /// `message` on `class`. A second one this node starts on that lane
+    /// waits for the first.
+    fn on_lane(&mut self, now: Duration, class: Class, message: Placed) -> Result<(), Full> {
+        let place = self.place(class)?;
+        self.sender.push(now, place, message);
         Ok(())
     }
 
+    fn open_lane(&self) -> Result<Class, Full> {
+        (0..LANES)
+            .map(Class::new)
+            .find(|&class| self.has_room(class) && self.sender.tail(class).is_none())
+            .ok_or(Full { held: 0 })
+    }
+
     fn hand_carried(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
-        let places = [self.place(ANY)?, self.place(ANY)?];
+        let places = [self.place(CARRIED)?, self.place(CARRIED)?];
         self.sender.carry(now, places, message);
         Ok(())
     }
@@ -381,12 +410,8 @@ fn feed(
 #[test]
 fn no_cell_leaves_before_the_rate_has_earned_it() {
     let mut sender = sender();
-    sender
-        .hand(START, message(1, BULK, 300_000), None)
-        .expect("room");
-    sender
-        .hand(START, message(2, TIP, 300_000), None)
-        .expect("room");
+    sender.hand(START, message(1, BULK, 300_000)).expect("room");
+    sender.hand(START, message(2, TIP, 300_000)).expect("room");
     assert!(
         matches!(sender.cell_taken().poll(START), Poll::Cell(_)),
         "at once"
@@ -422,9 +447,7 @@ fn no_cell_leaves_before_the_rate_has_earned_it() {
 fn an_idle_sender_holds_one_cells_credit() {
     let mut sender = sender();
     let later = START + Duration::from_secs(3_600);
-    sender
-        .hand(later, message(1, BULK, 3_000), None)
-        .expect("room");
+    sender.hand(later, message(1, BULK, 3_000)).expect("room");
     assert!(matches!(sender.cell_taken().poll(later), Poll::Cell(_)));
     assert_eq!(
         sender.cell_taken().poll(later),
@@ -441,9 +464,7 @@ fn an_idle_sender_holds_one_cells_credit() {
 #[test]
 fn the_age_falls_while_nothing_is_held() {
     let mut sender = sender();
-    sender
-        .hand(START, message(1, BULK, 300_000), None)
-        .expect("room");
+    sender.hand(START, message(1, BULK, 300_000)).expect("room");
     let mut now = START;
     let mut held_for = Duration::ZERO;
     // Three seconds of backlog, then nothing more of this message.
@@ -462,9 +483,7 @@ fn the_age_falls_while_nothing_is_held() {
 
     let quiet = Duration::from_secs(2);
     let again = ended + quiet;
-    sender
-        .hand(again, message(2, BULK, 3_000), None)
-        .expect("room");
+    sender.hand(again, message(2, BULK, 3_000)).expect("room");
     assert!(matches!(sender.cell_taken().poll(again), Poll::Cell(_)));
     assert_eq!(
         sender.cell_taken().poll(again),
@@ -505,7 +524,7 @@ fn the_schedule_cannot_see_what_a_message_is() {
             let payload: Arc<[u8]> = vec![command.get().to_le_bytes()[0]; len].into();
             let message = Outgoing::new(MessageId::new(id), false, command, payload).expect("ok");
             let message = message.under(cap()).expect("within the cap");
-            sender.hand(now, message, None).expect("room");
+            sender.hand(now, message).expect("room");
         }
         seen.extend(
             drain(&mut sender, now)
@@ -540,7 +559,7 @@ fn edges() -> impl Iterator<Item = usize> {
 fn one_size(len: usize) {
     let mut sender = sender();
     let sent = message(7, BULK, len);
-    sender.hand(START, sent.clone(), None).expect("room");
+    sender.hand(START, sent.clone()).expect("room");
     let cells = drain(&mut sender, START);
     assert_eq!(cells.len(), cells_for(len));
     let mut receiver = receiver();
@@ -589,9 +608,7 @@ proptest! {
 fn a_message_in_one_piece_is_the_senders_cells() {
     for len in edges() {
         let mut sender = sender();
-        sender
-            .hand(START, message(7, BULK, len), None)
-            .expect("room");
+        sender.hand(START, message(7, BULK, len)).expect("room");
         let paced: Vec<u8> = drain(&mut sender, START)
             .into_iter()
             .flat_map(|(_, cell)| cell)
@@ -612,7 +629,7 @@ fn open_messages_take_turns_one_cell_each() {
     let mut sender = sender();
     for id in 1..=4 {
         sender
-            .hand(START, message(id, BULK, 4 * SEND_CELL_BODY), None)
+            .hand(START, message(id, BULK, 4 * SEND_CELL_BODY))
             .expect("room");
     }
     let mut now = START;
@@ -630,7 +647,7 @@ fn open_messages_take_turns_one_cell_each() {
     assert_eq!(ids, [1, 2, 3, 4, 1, 2]);
     // A fifth joins at the round's end, behind all four.
     sender
-        .hand(now, message(5, BULK, SEND_CELL_BODY), None)
+        .hand(now, message(5, BULK, SEND_CELL_BODY))
         .expect("room");
     let rest: Vec<u32> = drain(&mut sender, now)
         .iter()
@@ -644,19 +661,18 @@ fn open_messages_take_turns_one_cell_each() {
 /// the round.
 ///
 /// Red edit: in `Sender::push`, join every message at once
-/// (`after.filter(|_| false)`): two messages of one command are then
-/// open together, which a receiver closes for.
+/// (`follows = None`): two messages of one lane are then open together,
+/// which a receiver closes for.
 #[test]
 fn a_message_that_follows_another_waits_for_its_last_cell() {
     let mut sender = sender();
     let first = message(1, BULK, 3 * SEND_CELL_BODY);
     let second = message(2, BULK, SEND_CELL_BODY);
     let other = message(3, TIP, 6 * SEND_CELL_BODY);
-    sender.hand(START, first, None).expect("room");
-    sender
-        .hand(START, second, Some(MessageId::new(1)))
-        .expect("room");
-    sender.hand(START, other, None).expect("room");
+    // The two of one lane wait on each other. The other lane sends beside them.
+    sender.on_lane(START, CARRIED, first).expect("room");
+    sender.on_lane(START, CARRIED, second).expect("room");
+    sender.hand(START, other).expect("room");
     assert!(sender.holds(name(2)));
     let cells = drain(&mut sender, START);
     let ids: Vec<u32> = cells.iter().map(|(_, cell)| read(cell).0).collect();
@@ -673,9 +689,9 @@ fn a_message_that_follows_another_waits_for_its_last_cell() {
             .len();
     }
     assert_eq!(delivered, 3);
-    // An id that is not held holds nothing back.
+    // The lane is empty, so the next message on it sends at once.
     sender
-        .hand(START, message(9, NOTE, 1), Some(MessageId::new(1)))
+        .on_lane(START, CARRIED, message(9, NOTE, 1))
         .expect("room");
     assert_eq!(drain(&mut sender, START + Duration::from_secs(60)).len(), 1);
 }
@@ -703,12 +719,12 @@ fn all_open(sender: &mut Sending, receiver: &mut Receiver<u32>, len: usize) -> u
         let payload = payload(asked, len);
         let reply = Outgoing::new(MessageId::new(asked), true, answer, payload).expect("ok");
         let reply = reply.under(cap()).expect("within the cap");
-        sender.hand(START, reply, None).expect("room");
+        sender.hand(START, reply).expect("room");
         open += 1;
     }
     for (id, command) in [BULK, TIP, NOTE, ASK].into_iter().enumerate() {
         sender
-            .hand(START, message(n(id) + 1, command, len), None)
+            .hand(START, message(n(id) + 1, command, len))
             .expect("room");
         open += 1;
     }
@@ -923,7 +939,7 @@ fn a_window_does_not_move_the_pace() {
         let arrives = START + Duration::from_secs(2);
         assert_eq!(sender.cell_taken().poll(arrives), Poll::Idle);
         sender
-            .hand(arrives, message(1, BULK, 30_000), None)
+            .hand(arrives, message(1, BULK, 30_000))
             .expect("room");
         let mut now = arrives;
         let mut seen = Vec::new();
@@ -956,7 +972,7 @@ fn a_dropped_carried_message_frees_what_followed_it() {
         .hand_carried(START, message(5, NOTE, 50_000))
         .expect("room");
     sender
-        .hand(START, message(6, NOTE, 10), Some(MessageId::new(5)))
+        .on_lane(START, CARRIED, message(6, NOTE, 10))
         .expect("room");
     assert_eq!(sender.cell_taken().poll(START), Poll::Idle);
     assert!(!sender.carried_open(MessageId::new(5)));
@@ -1027,13 +1043,8 @@ fn a_sender_makes_its_places_once() {
         sender.place(note).expect("note 2"),
     ];
 
-    sender.push(START, first, message(1, BULK, 10), None);
-    sender.push(
-        START,
-        second,
-        message(2, BULK, 5_000),
-        Some(MessageId::new(1)),
-    );
+    sender.push(START, first, message(1, BULK, 10));
+    sender.push(START, second, message(2, BULK, 5_000));
     sender.carry(START, carried, message(3, NOTE, 5_000));
     assert_eq!(sender.held(), 3);
     assert_eq!(sender.held_bytes(), 10_010);
@@ -1070,9 +1081,11 @@ fn a_message_over_its_cap_is_not_taken() {
     );
     let mut sender = sender();
     assert_eq!(sender.bound_bytes(), 0);
-    sender.hand(START, message(1, BULK, 10), None).expect("1");
     sender
-        .hand(START, message(2, BULK, 20), Some(MessageId::new(1)))
+        .on_lane(START, CARRIED, message(1, BULK, 10))
+        .expect("1");
+    sender
+        .on_lane(START, CARRIED, message(2, BULK, 20))
         .expect("2");
     sender.hand_carried(START, message(3, NOTE, 30)).expect("3");
     assert_eq!(sender.held_bytes(), 60);
@@ -1086,16 +1099,14 @@ fn a_message_over_its_cap_is_not_taken() {
 }
 
 /// A reply and a message this node started may carry the same id: they
-/// are told apart, and a message follows only one this node started.
+/// are told apart. A reply is not a predecessor, so the messages this
+/// node starts leave in the order they joined.
 #[test]
 fn a_reply_and_a_started_message_share_an_id() {
     let mut sender = sender();
-    sender.hand(START, reply(1, 5_000), None).expect("room");
-    // Nothing this node started is held under id 1.
-    sender
-        .hand(START, message(2, BULK, 10), Some(MessageId::new(1)))
-        .expect("room");
-    sender.hand(START, message(1, TIP, 10), None).expect("room");
+    sender.hand(START, reply(1, 5_000)).expect("room");
+    sender.hand(START, message(2, BULK, 10)).expect("room");
+    sender.hand(START, message(1, TIP, 10)).expect("room");
     let ids: Vec<(u32, bool)> = drain(&mut sender, START)
         .iter()
         .map(|(_, cell)| {
@@ -1118,9 +1129,7 @@ fn a_message_that_has_not_left_by_its_deadline_is_late() {
     let mut sender = sender();
     assert_eq!(sender.next_deadline(), None);
     let len = 50_000;
-    sender
-        .hand(START, message(1, BULK, len), None)
-        .expect("room");
+    sender.hand(START, message(1, BULK, len)).expect("room");
     let within = total_deadline(Declared::new(n(len)), turns());
     let at = START + within;
     assert_eq!(sender.expire(at), Ok(()));
@@ -1144,9 +1153,7 @@ fn a_message_that_has_not_left_by_its_deadline_is_late() {
 #[test]
 fn a_last_cell_is_late_until_the_transport_takes_it() {
     let mut sender = sender();
-    sender
-        .hand(START, message(1, BULK, 10), None)
-        .expect("room");
+    sender.hand(START, message(1, BULK, 10)).expect("room");
     let within = total_deadline(Declared::new(10), turns());
     let Poll::Cell(cut) = sender.cell_taken().poll(START) else {
         panic!("a one-cell message leaves at once");
@@ -1167,9 +1174,7 @@ fn a_last_cell_is_late_until_the_transport_takes_it() {
 #[test]
 fn a_deadline_does_not_run_while_this_node_holds_the_bytes() {
     let mut sender = sender();
-    sender
-        .hand(START, message(1, BULK, 10), None)
-        .expect("room");
+    sender.hand(START, message(1, BULK, 10)).expect("room");
     let within = total_deadline(Declared::new(10), turns());
     let held = Duration::from_secs(600);
     sender.pause(START + Duration::from_secs(1));
@@ -1199,10 +1204,10 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let mut sender = sender();
     let long = 300_000;
     sender
-        .hand(START, message(1, BULK, long), None)
+        .on_lane(START, CARRIED, message(1, BULK, long))
         .expect("room");
     sender
-        .hand(START, message(2, BULK, 10), Some(MessageId::new(1)))
+        .on_lane(START, CARRIED, message(2, BULK, 10))
         .expect("room");
     let short_by = total_deadline(Declared::new(10), turns());
     let long_by = total_deadline(Declared::new(n(long)), turns());

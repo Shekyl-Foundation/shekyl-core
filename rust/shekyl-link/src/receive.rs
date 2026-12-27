@@ -290,6 +290,10 @@ enum Stage {
     /// Handed to the sender, its last cell not yet cut. Its send deadline
     /// holds it, and no reply may open.
     Leaving,
+    /// Its last cell was cut at `at` while the clock was paused. The reply
+    /// deadline is drawn when the clock runs again, from `at`. The place
+    /// waits here for the answer.
+    Cut { at: Duration, place: Place },
     /// Its last cell is cut: its reply's deadline runs, and the place it
     /// was sent with waits here for the answer.
     Awaiting { deadline: RunningTime, place: Place },
@@ -323,6 +327,9 @@ impl<K> RequestTable<K> {
             stage,
             mut charge,
         } = self.0.remove(&id).ok_or(Close::Unrequested { id })?;
+        // A cut whose clock has not resumed yet is still leaving as far as
+        // a reply is concerned: the session does not read while the clock
+        // is paused, and [`Receiver::resume`] draws the deadline first.
         let Stage::Awaiting { deadline, place } = stage else {
             return Err(Close::ReplyBeforeAsked { id });
         };
@@ -438,12 +445,6 @@ struct Session<K> {
     /// Unfinished replies, by this node's request ids.
     replies: BTreeMap<MessageId, Open<K>>,
     requests: RequestTable<K>,
-    /// Requests whose last cell was cut while the clock was paused, and the
-    /// instant of each cut. The lease's end resumes the clock from the
-    /// instant the owner let go, which the session hears later; until it
-    /// does, a reply deadline cannot be drawn on the clock as it will have
-    /// run. One entry a request, so the table bounds it.
-    cut_while_paused: Vec<(MessageId, Duration)>,
 }
 
 /// The bytes a session is charged now, on each of its accounts.
@@ -480,7 +481,6 @@ impl<K> Receiver<K> {
                 started: BTreeMap::new(),
                 replies: BTreeMap::new(),
                 requests: RequestTable(BTreeMap::new()),
-                cut_while_paused: Vec::new(),
             }),
             started: Arc::default(),
             requested: Arc::default(),
@@ -512,22 +512,12 @@ impl<K> Receiver<K> {
     }
 
     /// The owner let the permit go at `now`. A request cut while the clock
-    /// was paused has its reply deadline drawn again, from its cut on the
-    /// clock as it ran: a cut after `now` was on running time.
+    /// was paused has its reply deadline drawn now, from its cut on the
+    /// clock as it runs: a cut after `now` was on running time.
     pub fn resume(&mut self, now: Duration) {
         if let Ok(session) = &mut self.session {
             session.clock.resume(now);
-            let turns = session.caps.turns();
-            for (id, cut) in std::mem::take(&mut session.cut_while_paused) {
-                if let Some(entry) = session.requests.0.get_mut(&id) {
-                    if let Stage::Awaiting { deadline, .. } = &mut entry.stage {
-                        *deadline = session
-                            .clock
-                            .at(cut)
-                            .after(total_deadline(entry.entitled.largest(), turns));
-                    }
-                }
-            }
+            session.draw_cuts();
         }
     }
 
@@ -558,29 +548,35 @@ impl<K> Receiver<K> {
 
     /// Request `id`'s last cell was cut at `now`: its reply may open from
     /// here, within the reply deadline, which starts now. A cut while the
-    /// clock is paused is timed again when it resumes ([`Self::resume`]).
-    /// `place` is the
-    /// place it was sent with, which waits for the answer. On a closed
-    /// session, or for an id not leaving, the place is dropped: the session
-    /// has ended.
+    /// clock is paused keeps the cut on the entry, and the deadline is
+    /// drawn when the clock runs ([`Self::resume`]). `place` is the place
+    /// it was sent with, which waits for the answer. On a closed session
+    /// the place ends with it.
+    ///
+    /// # Panics
+    ///
+    /// The id is not a request this node handed over, or its last cell was
+    /// already cut. The place would otherwise leave the circulation while
+    /// the session stayed open.
     pub fn left(&mut self, id: MessageId, place: Place, now: Duration) {
         let Ok(session) = &mut self.session else {
             return;
         };
-        let turns = session.caps.turns();
-        let at = session.clock.at(now);
-        if let Some(entry) = session.requests.0.get_mut(&id) {
-            if matches!(entry.stage, Stage::Leaving) {
-                if !session.clock.runs() {
-                    session.cut_while_paused.push((id, now));
-                }
-                let within = total_deadline(entry.entitled.largest(), turns);
-                entry.stage = Stage::Awaiting {
-                    deadline: at.after(within),
-                    place,
-                };
-            }
+        let Some(entry) = session.requests.0.get_mut(&id) else {
+            panic!("request {} left the sender without a table entry", id.get());
+        };
+        if !matches!(entry.stage, Stage::Leaving) {
+            panic!("request {} left the sender twice", id.get());
         }
+        let within = total_deadline(entry.entitled.largest(), session.caps.turns());
+        entry.stage = if session.clock.runs() {
+            Stage::Awaiting {
+                deadline: session.clock.at(now).after(within),
+                place,
+            }
+        } else {
+            Stage::Cut { at: now, place }
+        };
     }
 
     /// Read one cell from the head of `input`, which arrived at `now`.
@@ -670,6 +666,25 @@ impl<K> Receiver<K> {
 }
 
 impl<K> Session<K> {
+    /// Draw the reply deadline of every request cut while the clock was
+    /// paused, from its cut on the clock as it now runs.
+    fn draw_cuts(&mut self) {
+        let turns = self.caps.turns();
+        for entry in self.requests.0.values_mut() {
+            let stage = std::mem::replace(&mut entry.stage, Stage::Leaving);
+            entry.stage = match stage {
+                Stage::Cut { at, place } => Stage::Awaiting {
+                    deadline: self
+                        .clock
+                        .at(at)
+                        .after(total_deadline(entry.entitled.largest(), turns)),
+                    place,
+                },
+                other => other,
+            };
+        }
+    }
+
     /// §5's transitions 1 to 12, in order.
     fn cell(
         &mut self,
@@ -806,7 +821,7 @@ impl<K> Session<K> {
                 .iter()
                 .filter_map(|(id, entry)| match entry.stage {
                     Stage::Awaiting { deadline, .. } => Some((id, deadline)),
-                    Stage::Leaving => None,
+                    Stage::Leaving | Stage::Cut { .. } => None,
                 });
             let opened = self.replies.iter().map(|(id, open)| (id, open.deadline));
             awaited
@@ -830,7 +845,7 @@ impl<K> Session<K> {
             .values()
             .filter_map(|entry| match entry.stage {
                 Stage::Awaiting { deadline, .. } => Some(deadline),
-                Stage::Leaving => None,
+                Stage::Leaving | Stage::Cut { .. } => None,
             });
         started.chain(replies).chain(awaited).min()
     }
