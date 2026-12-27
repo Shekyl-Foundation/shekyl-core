@@ -205,7 +205,7 @@ must assert is bound only classically: lock terms, the output's kind.
   each output when that output is created.
 - **The address freezes at genesis** in practice: every wallet, every
   published address and the message-signing preimage carry its bytes
-  (`rust/shekyl-address/src/address.rs:119-122`).
+  (`rust/shekyl-address/src/address/mod.rs`, `CLASSICAL_SEGMENT_LEN`).
 
 A secret only the recipient holds reaches an output through one door:
 something the recipient published before the output was made. Every
@@ -355,7 +355,7 @@ Genesis only has to put the anchor in the record.
 | Surface | Change |
 | --- | --- |
 | Address (rule 65) | One 32-byte field in the classical segment: 129 to 161 bytes in the payable form, 113 to 145 in the display form, about 51 more characters. No new HRP |
-| Address version | A ruling: add the field in place at `0x01`, as `msg_sign_pk` was added before any deployment beyond the test estate (`address.rs:71-79`), or bump the version byte |
+| Address version | A ruling: add the field in place at `0x01`, as `msg_sign_pk` was added before any deployment beyond the test estate (`address/mod.rs`, `ADDRESS_VERSION_V1`), or bump the version byte |
 | Per output on the wire | None. The entry stays 64 bytes |
 | Per claim | Both claim keys, and a signature under whichever V4 requires: 1,952 and 3,309 bytes for ML-DSA-65; 16,224 bytes for an SLH-DSA-192s signature |
 | Live circuit and consensus rules | None. The leaf holds the entry's point half, which does not change; nothing live reads the record |
@@ -539,7 +539,7 @@ knows an address. The holders in `OKC-F2` remain.
 
 A single-signature address already holds a post-quantum signing key
 that only the recipient has: the 48-byte SLH-DSA-192s `msg_sign_pk`
-(`address.rs:24-35`). The record could bind it, and a claim could
+(`address/mod.rs`, the module's `msg_sign_pk` section). The record could bind it, and a claim could
 require its signature.
 
 - **For:** no address bytes; a hash-based key, which does not rest on
@@ -751,7 +751,7 @@ display form. The version byte stays `ADDRESS_VERSION_V1`.
 - **Precedent.** `msg_sign_pk` was added in place, before any address
   was deployed beyond the pre-genesis test estate, and the multisig
   address's never-deployed draft took the same disposition
-  (`rust/shekyl-address/src/address.rs:69-79`). Nothing has been
+  (`rust/shekyl-address/src/address/mod.rs`, `ADDRESS_VERSION_V1`). Nothing has been
   deployed since: testnet takes a new genesis at the alpha.14 cut, and
   mainnet has none.
 - **Rule 65's version byte is for a change after deployment.** A bump

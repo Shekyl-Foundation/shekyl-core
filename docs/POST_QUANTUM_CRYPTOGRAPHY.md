@@ -746,7 +746,7 @@ Design notes:
   Wallets should support URI-based sharing and clipboard operations. A future
   compact address format (a registry-backed 67-char name) is a tracked
   genesis-consensus follow-up, not a committed plan.
-- Implementation: `rust/shekyl-address/src/address.rs` (`ShekylAddress`
+- Implementation: `rust/shekyl-address/src/address/mod.rs` (`ShekylAddress`
   type with `encode()`, `decode()`, `encode_classical_display()` methods).
 
 ## Why `tx_extra` Is Not Used

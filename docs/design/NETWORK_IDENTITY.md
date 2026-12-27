@@ -273,7 +273,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 |---|---|---|---|---|
 | shekyl/genesis-txkey-v2 | `rust/shekyl-genesis-tool/src/txkey.rs` | genesis tx secret from the network name and the recipients | A | the preimage starts with `net.name()` |
 | shekyl/multisig-address-v2 | `rust/shekyl-address/src/multisig_address.rs` | multisig group fingerprint over the canonical payload | A | the input starts with the network's name, length-prefixed at byte 0 (NI-R15: derived from keys, so the name) |
-| shekyl/ek-bind-v2 | `rust/shekyl-address/src/address.rs` | an address's tag over its ML-KEM key | A | framed under the network's name (`frame(domain, name_id, [ml_kem_ek])`) |
+| shekyl/ek-bind-v2 | `rust/shekyl-address/src/address/mod.rs` | an address's tag over its ML-KEM key | A | framed under the network's name (`frame(domain, name_id, [ml_kem_ek])`) |
 | shekyl/archival-serve-challenge-leaf-v2 | `rust/shekyl-archival-retention/src/challenge.rs` | challenge leaf index | A | the input includes `prev_block_hash` |
 | shekyl/archival-serve-challenge-fire-v1 | `rust/shekyl-archival-retention/src/challenge.rs` | beacon fire height | A | the input includes `block_hash_at_seal` |
 | shekyl/pqc-leaf-key-v1 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | per-output PQC key scalar k = H(pk) | B | a public pk→scalar map that becomes part of a leaf in that chain's tree |
