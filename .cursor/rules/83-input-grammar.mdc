@@ -22,11 +22,11 @@ question there, which records its ruling.
 
 Every identifier a person types or a script depends on: command-line
 flags of every shipped binary, config-file keys, command words of
-`shekyl-cli` (and of the daemon console until it moves into
-`shekyl-cli`), enumeration keywords, unit spellings, REJECTED names, and
-RPC method, parameter and reply-field names on the daemon's wire
-(`docs/design/RPC_WIRE.md` RW-Q1, RW-Q10). Out of scope: log category
-names (`shekyl-logging`'s).
+`shekyl-cli`, enumeration keywords, unit spellings, REJECTED names, and
+RPC method, parameter and reply-field names and keywords, on the daemon's
+wire (`docs/design/RPC_WIRE.md` RW-Q1, RW-Q10) and on the wallet RPC's
+(`docs/design/INPUT_GRAMMAR.md` Part C, whose name tables are §16.11).
+Out of scope: log category names (`shekyl-logging`'s).
 
 ## The rules
 
@@ -236,10 +236,9 @@ service's data home (IG-Q105).
 
 **IG-14 Required announcements are not log events.** The
 effective-configuration line, `dev-` lever warnings and posture warnings
-(clearnet-only, offline, a plaintext RPC listener bound beyond loopback)
-reach the log and standard error at every server start whatever the log
+(clearnet-only, offline) reach the log and standard error at every server start whatever the log
 level, and so does a stop the operator asked for (`stop requested by` its
-cause: a signal, a console event or the RPC's `stop_daemon`), with no
+cause: a signal, a console event or the RPC's `daemon_stop`), with no
 level tag. Under a Windows service the log file is their one home: a
 service starts with no standard error, and a write to it is discarded
 without an error, so nothing is shown there and nothing is reported lost.

@@ -20,11 +20,6 @@
 | N — the node's service on Windows, and its tunnel | §35 | IG-Q123…IG-Q125 | RULED 2026-12-11 (Rick), as proposed with `remove`. |
 | O — the staking service, `shekyl-stakerd` and `shekyl-shardd` | §36 | IG-Q129…IG-Q135, IG-Q137…IG-Q139 | PROPOSED 2026-12-25 and amended 2026-12-26 for the service's two halves. Ruled of it (Rick): the handoff key is enrolled beside the wallet's channel key (IG-Q131) and `stake collect` stays (IG-Q135), 2026-12-25; the service is two binaries (`STAKING_SERVICE.md` STS-Q17), and a half started after a failed start answers status and does nothing else (IG-Q139), 2026-12-26; and six points, 2026-12-26: `service-failed` (IG-Q139), one value `wallet-enrollment` for the wallet's two keys (IG-Q131), IG-7's class cited in the rows, no `data-dir` on either half, the serving half's node ceiling `chain` and `health` (IG-Q137), and where the serving half's record lives and who may have written it (IG-Q138). Open: IG-Q129, IG-Q130, IG-Q131, IG-Q132, IG-Q133, IG-Q134, IG-Q135, IG-Q137, IG-Q138, IG-Q139. |
 
-**Verified against:** `shekyl-core` @ `737da3127` (`dev`; the option surface
-is unchanged from `2c3fae3c`, only `rpc_facts_ffi.*` moved) and PR-3 (#1056,
-`feat/p2p3-dialer-cutover`) @ `fce0a2fa`. Reviewed at **`737da3127`**. Every
-`file:line` is at the dev pin unless marked `[PR-3]`. Part B (§10–§15) is
-verified against `shekyl-core` @ `7cf70b705` (`dev`).
 **Identifier family:** `IG-` (input grammar): rules `IG-1…IG-15`, questions
 `IG-Q1…IG-Qn`, findings `IG-F1…IG-Fn`. The prefixes collide with no
 registered family. Registered at birth in the PR that lands this document
@@ -59,9 +54,9 @@ The grammar governs every identifier a person types or a script depends on:
 
 - command-line flags of every shipped binary;
 - config-file keys;
-- command words of `shekyl-cli` (and of the daemon console until it moves into `shekyl-cli`);
+- command words of `shekyl-cli`;
 - enumeration keywords, unit spellings, and REJECTED names;
-- RPC method, parameter and reply-field names on the daemon's wire ([`RPC_WIRE.md`](RPC_WIRE.md) RW-Q1, RW-Q10; the census is Part C).
+- RPC method, parameter and reply-field names and keywords, on the daemon's wire ([`RPC_WIRE.md`](RPC_WIRE.md) RW-Q1, RW-Q10) and on the wallet RPC's (the census is Part C; the wallet's name tables are §16.11).
 
 Out of scope: log category names (owned by `shekyl-logging`); they can be brought in by ruling.
 
@@ -93,8 +88,10 @@ The rules IG-1…IG-15 are the cursor rule [`83-input-grammar`](../../.cursor/ru
 | 2026-12-11 | IG-6 | The account kind | IG-Q125 | #1888 |
 | 2026-12-11 | IG-13 | A node's default data directory is `<root>/<network>`; a service refuses `data-dir` | Rick | #1806 |
 | 2026-12-24 | IG-14 | Under a Windows service the log file is the announcements' one home | Rick | #2026 |
-| 2026-12-26 | IG-7 | The class of switches that act and exit or change what one start does | Rick, in the review of Part O | #2096 |
+| 2026-12-26 | IG-7 | The class of switches that act and exit or change what one start does | Rick, in the review of Part O (#2096) | #2105 |
 | 2026-12-26 | IG-15 | Rule 83 is the rules' one home; this section points there and lists the amendments | Rick, in the review of Part O | #2105 |
+| 2026-12-27 | Scope | The wallet RPC's names and keywords are in scope beside the daemon's wire; the daemon console, which moved into `shekyl-cli` with #1259, is gone from it | Rick, in the review of #2105 | #2105 |
+| 2026-12-27 | IG-14 | The stop the RPC asks for is `daemon_stop`; a plaintext listener beyond loopback is refused by the table, so it has no posture warning | Rick, in the review of #2105 | #2105 |
 
 ---
 

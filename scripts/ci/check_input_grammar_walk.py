@@ -58,6 +58,10 @@
 # defined by its `**IG-Qn — ` line, once in the document; a later
 # `**IG-Qn amended …**` line is not a second definition.
 #
+# §2 restates no rule (rule 83's IG-15): rule 83 holds the rules, and §2
+# points there and lists the amendments. The gate refuses a line in §2
+# that begins a rule, `**IG-<n>`.
+#
 # Instance of 47-gate-subject-assertion.mdc: an empty glossary or schema is a
 # missing subject and fails rather than passing vacuously, and so is a
 # document with no status table or no questions.
@@ -414,6 +418,24 @@ PART_HEADING = re.compile(r"^## (\d+)\. Part ([A-Z]) — ")
 SECTION_HEADING = re.compile(r"^## (\d+)\.")
 QUESTION_LINE = re.compile(r"^\s*(?:- )?\*\*IG-Q(\d+) — ")
 QUESTION_REF = re.compile(r"IG-Q(\d+)(?:…IG-Q(\d+))?")
+RULES_HEADING = "## 2. The rules"
+RULE_LINE = re.compile(r"^\*\*IG-\d+\b")
+
+
+def rules_pointer(doc: str) -> list[str]:
+    """§2 points to rule 83 and lists the amendments: no line in it begins a rule."""
+    lines = doc.splitlines()
+    try:
+        head = lines.index(RULES_HEADING)
+    except ValueError:
+        return [f"rules: the document has no `{RULES_HEADING}` section: no subject to check (rule 47)"]
+    errors = []
+    for n, line in enumerate(lines[head + 1:], head + 2):
+        if line.startswith("## "):
+            break
+        if RULE_LINE.match(line):
+            errors.append(f"rules: line {n} of §2 restates a rule; the rules are rule 83's: {line[:60]}")
+    return errors
 
 
 def question_head(lines: list[str], i: int) -> str:
@@ -544,6 +566,7 @@ def check(doc: str, schema: str) -> list[str]:
                 errors.append(why)
     drift(doc, rows, errors, state_keys(schema))
     errors.extend(status_table(doc))
+    errors.extend(rules_pointer(doc))
     return errors
 
 
@@ -663,6 +686,10 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         ("status: a second row for Part L",
          doc.replace("| L — ", "| L — again | §33 | IG-Q112…IG-Q114 | RULED. |\n| L — ", 1), schema,
          "Part L has a second row"),
+        ("rules: §2 restates IG-13",
+         doc.replace("## 3. Glossary", "**IG-13 Inputs come from the table, and nowhere else.**\n\n## 3. Glossary", 1),
+         schema, "restates a rule"),
+        ("rule 47: no §2", doc.replace(RULES_HEADING + "\n", "## 2. Rules\n", 1), schema, "no `## 2. The rules`"),
         ("rule 47: no status table", doc.replace(STATUS_HEADER, "| Part | Status |", 1), schema, "no status table"),
     ]
     base = check(doc, schema)
