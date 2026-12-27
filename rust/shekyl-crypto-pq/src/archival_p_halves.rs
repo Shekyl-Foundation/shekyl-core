@@ -10,7 +10,7 @@
 //!
 //! Each half is kept as the seeds its keys are made from, never as the
 //! keys. A seed set's fields and its label list are written once, in one
-//! [`persona_seed_set!`] invocation: the list is what the derivation
+//! `persona_seed_set!` invocation: the list is what the derivation
 //! expands, so a half's seeds cannot come from a label its list does not
 //! name (STS-Q18, requirement 3). The keys are built from the seeds by one
 //! builder for each half, which the wallet's own derivation
