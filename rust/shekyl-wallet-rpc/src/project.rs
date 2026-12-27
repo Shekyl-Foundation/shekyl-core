@@ -19,11 +19,12 @@ use shekyl_units::AtomicUnits;
 
 use crate::error::WalletRpcError;
 use crate::types::{
-    BuildPendingTxResult, GetBalanceResult, ReceiveAttributionKind, ReceiveAttributionView,
-    RefreshResult, RescanBlockchainResult, ShardAlarmCauseView, ShardAlarmResult, ShardAlarmView,
-    ShardCheckView, ShardRefillView, SubmitPendingTxResult, SubmitVerdictView, TransferDirection,
-    TransferState, TransferView, TxAlarmCause, TxAlarmView,
+    BuildPendingTxResult, DisputeReasonWord, GetBalanceResult, ReceiveAttributionKind,
+    ReceiveAttributionView, RefreshResult, RescanBlockchainResult, ShardAlarmCauseView,
+    ShardAlarmResult, ShardAlarmView, ShardCheckView, ShardRefillView, SubmitPendingTxResult,
+    SubmitVerdictView, TransferDirection, TransferState, TransferView, TxAlarmCause, TxAlarmView,
 };
+use shekyl_wallet_contract::wire_words::UnspendableReasonWord;
 
 /// Serialize the engine's one-glance balance ([`BalanceView`]) as the
 /// contract's `get_balance` result. Pure wire shaping: the ledger's legs,
@@ -79,8 +80,8 @@ pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> 
 
 /// Wire string for a row's received-but-unspendable reason
 /// (`TransferView::unspendable_reason`); `None` for a spendable row.
-pub fn unspendable_reason_string(td: &ReceivedOutput) -> Option<String> {
-    td.unspendable.map(|reason| reason.rpc_name().to_owned())
+pub fn unspendable_reason_word(td: &ReceivedOutput) -> Option<UnspendableReasonWord> {
+    td.unspendable.map(UnspendableReasonWord::from)
 }
 
 /// Project ledger receive-attribution to the RPC view (no cleartext labels).
@@ -114,16 +115,16 @@ pub fn attribution_view(attr: &ReceiveAttribution) -> ReceiveAttributionView {
             kind: ReceiveAttributionKind::Disputed,
             request_id: None,
             echoed_label_hash: None,
-            dispute_reason: Some(dispute_reason_string(reason)),
+            dispute_reason: Some(dispute_reason_word(reason)),
         },
     }
 }
 
-fn dispute_reason_string(reason: &DisputeReason) -> String {
+fn dispute_reason_word(reason: &DisputeReason) -> DisputeReasonWord {
     match reason {
-        DisputeReason::WrongLabel => "WrongLabel".to_owned(),
-        DisputeReason::WrongAmount => "WrongAmount".to_owned(),
-        DisputeReason::Other(s) => format!("Other({s})"),
+        DisputeReason::WrongLabel => DisputeReasonWord::WrongLabel,
+        DisputeReason::WrongAmount => DisputeReasonWord::WrongAmount,
+        DisputeReason::Other(_) => DisputeReasonWord::Other,
     }
 }
 
@@ -167,7 +168,7 @@ pub fn transfer_view(
         spent_height: td
             .spent_height
             .map(|h| i64::try_from(h.to_raw()).unwrap_or(i64::MAX)),
-        unspendable_reason: unspendable_reason_string(td),
+        unspendable_reason: unspendable_reason_word(td),
         // Receive-side row, so attribution is always meaningful here.
         attribution: Some(attribution_view(&td.receive_attribution)),
         // Per-txid note (SJ-DQ-7); shared across both directions of a txid.
@@ -446,20 +447,20 @@ mod tests {
             crate::types::ReceiveAttributionFilter::Matched
         ));
 
-        // Disputed renders every DisputeReason arm, including the free-form
-        // one whose payload reaches the wire.
+        // Disputed renders every DisputeReason arm. The free-form one is the
+        // keyword `other`: the owner's own words stay in the wallet.
         for (reason, expected) in [
-            (DisputeReason::WrongLabel, "WrongLabel"),
-            (DisputeReason::WrongAmount, "WrongAmount"),
-            (
-                DisputeReason::Other("paid twice".to_owned()),
-                "Other(paid twice)",
-            ),
+            (DisputeReason::WrongLabel, "wrong-label"),
+            (DisputeReason::WrongAmount, "wrong-amount"),
+            (DisputeReason::Other("paid twice".to_owned()), "other"),
         ] {
             let disputed = ReceiveAttribution::Disputed { reason };
             let view = attribution_view(&disputed);
             assert_eq!(view.kind, ReceiveAttributionKind::Disputed);
-            assert_eq!(view.dispute_reason.as_deref(), Some(expected));
+            assert_eq!(
+                view.dispute_reason.map(DisputeReasonWord::as_str),
+                Some(expected)
+            );
             assert_eq!(view.request_id, None);
             assert!(attribution_matches(
                 &disputed,
@@ -479,7 +480,7 @@ mod tests {
         }))
         .expect("serialize");
         assert_eq!(json["kind"], "disputed");
-        assert_eq!(json["dispute_reason"], "WrongAmount");
+        assert_eq!(json["dispute_reason"], "wrong-amount");
     }
 
     #[test]
@@ -707,7 +708,7 @@ mod tests {
                 .received();
         let no_locks = SendJournalBlock::empty().spend_locks();
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Confirmed);
-        assert_eq!(unspendable_reason_string(&td), None);
+        assert_eq!(unspendable_reason_word(&td), None);
 
         td.unspendable = Some(UnspendableReason::PqcLeafMismatch);
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Unspendable);
@@ -715,7 +716,7 @@ mod tests {
         assert_eq!(view.state, TransferState::Unspendable);
         assert_eq!(view.state.as_str(), "unspendable");
         assert_eq!(
-            view.unspendable_reason.as_deref(),
+            view.unspendable_reason.map(UnspendableReasonWord::as_str),
             Some("pqc-leaf-mismatch")
         );
         assert_eq!(
@@ -726,7 +727,7 @@ mod tests {
 
         td.unspendable = Some(UnspendableReason::PqcLeafEntryAbsent);
         assert_eq!(
-            unspendable_reason_string(&td).as_deref(),
+            unspendable_reason_word(&td).map(UnspendableReasonWord::as_str),
             Some("pqc-leaf-entry-absent")
         );
     }

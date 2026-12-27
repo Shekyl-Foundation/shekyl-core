@@ -21,6 +21,7 @@
 
 pub mod canonical_hex;
 pub mod error;
+pub mod keyword;
 mod message_sig_errors;
 pub mod names;
 mod proof_errors;
@@ -30,6 +31,7 @@ pub mod stake_request;
 mod staking_wire;
 pub mod transfer_id;
 mod transfer_state;
+pub mod wire_words;
 
 pub use staking_wire::{
     StakeStageWord, StakeVerbWord, StakingOutcome, StakingOutcomeFunds, StakingRecordKind,

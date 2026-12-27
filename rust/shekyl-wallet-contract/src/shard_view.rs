@@ -105,26 +105,16 @@ impl From<ShardView> for ShardViewResult {
     }
 }
 
-/// Why a daemon does not serve shard views (`-29536`'s `data.cause`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ShardViewNotOfferedCause {
-    /// The call is outside the wallet's grant on this daemon (`SV-D6`).
-    /// The wallet's own node, on a connection that holds the grant,
-    /// answers.
-    Restricted,
-    /// The daemon runs with Tor off and has no client to fetch a shard
-    /// through (IG-Q90).
-    TorOff,
-}
-
-impl ShardViewNotOfferedCause {
-    /// The wire spelling, as `data.cause` carries it.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Restricted => "restricted",
-            Self::TorOff => "tor-off",
-        }
+crate::keyword_set! {
+    /// Why a daemon does not serve shard views (`-29536`'s `data.cause`).
+    pub enum ShardViewNotOfferedCause {
+        /// The call is outside the wallet's grant on this daemon (`SV-D6`).
+        /// The wallet's own node, on a connection that holds the grant,
+        /// answers.
+        Restricted = "restricted",
+        /// The daemon runs with Tor off and has no client to fetch a shard
+        /// through (IG-Q90).
+        TorOff = "tor-off",
     }
 }
 

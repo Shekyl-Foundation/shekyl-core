@@ -241,26 +241,6 @@ pub enum UnspendableReason {
     MultisigLeafMismatch,
 }
 
-impl UnspendableReason {
-    /// The RPC and OpenAPI spelling of this reason
-    /// (`docs/api/wallet_rpc.yaml`). One name per variant, so a new refusal
-    /// cannot be persisted and then projected under a neighbour's string.
-    #[must_use]
-    pub const fn rpc_name(self) -> &'static str {
-        match self {
-            Self::PqcLeafMismatch => "pqc-leaf-mismatch",
-            Self::PqcLeafEntryAbsent => "pqc-leaf-entry-absent",
-            Self::MultisigEntryAbsent => "multisig-entry-absent",
-            Self::MultisigGroupSize => "multisig-group-size",
-            Self::MultisigHashesUndecryptable => "multisig-hashes-undecryptable",
-            Self::MultisigMemberDecap => "multisig-member-decap",
-            Self::MultisigMemberKeyHash => "multisig-member-key-hash",
-            Self::MultisigDuplicateKeyHash => "multisig-duplicate-key-hash",
-            Self::MultisigLeafMismatch => "multisig-leaf-mismatch",
-        }
-    }
-}
-
 /// The public facts of one received output, copied out of its
 /// [`TransferDetails`] for a reader outside the ledger (a transaction
 /// history, a transfer lookup). It carries none of the row's key material,

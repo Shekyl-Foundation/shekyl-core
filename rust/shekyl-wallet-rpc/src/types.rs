@@ -9,7 +9,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use shekyl_engine_core::{Capability, Network};
 use shekyl_rpc_types::Nullable;
-use shekyl_wallet_contract::{wire_names, wire_values};
+use shekyl_wallet_contract::keyword::Open;
+use shekyl_wallet_contract::wire_words::{
+    ProofDirection, ServingPostureWord, UnspendableReasonWord,
+};
+use shekyl_wallet_contract::{
+    wire_keywords, wire_names, wire_values, StakingOutcome, StakingOutcomeFunds, StakingRecordKind,
+    StakingRecordState,
+};
 
 use crate::error::WalletRpcError;
 
@@ -201,27 +208,22 @@ pub struct GetVersionResult {
 }
 wire_names!(["version"] struct GetVersionResult { version, api_version });
 
-/// OpenAPI `CapabilityMode` for full wallets (Phase 4b create/open).
-pub const CAPABILITY_FULL: &str = "full";
-
-/// Map an Engine [`Capability`] to its OpenAPI `CapabilityMode` string.
-///
-/// Single source of truth for the `WalletHandle.capability` response
-/// field. `Full` is the only capability (rule 23); the match is kept so
-/// a ratified future capability extends it here rather than minting a
-/// second stringification site.
-pub fn capability_mode_str(cap: Capability) -> &'static str {
-    match cap {
-        Capability::Full => CAPABILITY_FULL,
+shekyl_wallet_contract::keyword_set! {
+    /// OpenAPI `CapabilityMode`: what an open wallet can do. `full` is the
+    /// only capability (rule 23).
+    pub enum CapabilityMode {
+        /// A wallet that holds its own keys.
+        Full = "full",
     }
 }
 
-/// The wallet-rpc wire spelling of a network: [`Network::name`], the
-/// operator grammar's word, the same one every error's `data.network`
-/// carries (`docs/api/wallet_rpc.yaml`).
-#[must_use]
-pub(crate) fn network_wire(network: Network) -> &'static str {
-    network.name()
+impl From<Capability> for CapabilityMode {
+    /// Exhaustive, so a ratified future capability is given its word here.
+    fn from(capability: Capability) -> Self {
+        match capability {
+            Capability::Full => Self::Full,
+        }
+    }
 }
 
 /// `WalletHandle` returned by lifecycle methods that leave a wallet open.
@@ -230,9 +232,9 @@ pub struct WalletHandle {
     /// Wallet file stem within the served wallet directory.
     pub name: String,
     /// Capability mode. Always `full` — the only capability (rule 23).
-    pub capability: String,
+    pub capability: CapabilityMode,
     /// Network (`mainnet` / `testnet` / `stagenet` / `regtest`).
-    pub network: String,
+    pub network: Network,
     /// Present when open reconstructed state from `restore_height_hint`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restore_height_hint: Option<i64>,
@@ -280,7 +282,7 @@ pub struct StakeResult {
     /// for a complete tree.
     pub shard: Vec<u64>,
     /// The saved stake's state, the word `staking_info` reads for it.
-    pub state: String,
+    pub state: Open<StakingRecordState>,
 }
 
 wire_names!(["stake"] struct StakeResult { slot, shard, state });
@@ -462,14 +464,27 @@ pub struct ReceiveAttributionView {
     /// 64-char lowercase hex of the echoed label hash when `label-unknown`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub echoed_label_hash: Option<String>,
-    /// Dispute reason string when `disputed` (`WrongLabel` / `WrongAmount` /
-    /// `Other(...)`).
+    /// Why the payment is disputed, when `disputed`: `wrong-label`,
+    /// `wrong-amount` or `other`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dispute_reason: Option<String>,
+    pub dispute_reason: Option<DisputeReasonWord>,
 }
 wire_names!(["tx"] struct ReceiveAttributionView {
     kind, request_id, echoed_label_hash, dispute_reason,
 });
+
+shekyl_wallet_contract::keyword_set! {
+    /// Why a receive is disputed (`attribution.dispute_reason`).
+    pub enum DisputeReasonWord {
+        /// The label the payer echoed is not the request's.
+        WrongLabel = "wrong-label",
+        /// The amount is not the request's.
+        WrongAmount = "wrong-amount",
+        /// Another reason, which the owner wrote down; the wire carries
+        /// only that there is one.
+        Other = "other",
+    }
+}
 
 /// Optional `get_transfers` filter on receive attribution (WI-RPC-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -538,7 +553,7 @@ pub struct TransferView {
     /// `multisig-leaf-mismatch` — the check of that name failed, and the
     /// output can never be spent from this wallet.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unspendable_reason: Option<String>,
+    pub unspendable_reason: Option<UnspendableReasonWord>,
     /// Receive attribution (WI-RPC-4).
     ///
     /// Present on INCOMING rows only. Receive attribution answers "which
@@ -568,9 +583,9 @@ pub struct GetWalletInfoResult {
     /// Wallet file stem within the served wallet directory.
     pub name: String,
     /// Capability mode. Always `full` — the only capability (rule 23).
-    pub capability: String,
+    pub capability: CapabilityMode,
     /// Network (`mainnet` / `testnet` / `stagenet` / `regtest`).
-    pub network: String,
+    pub network: Network,
     /// Primary address.
     pub address: String,
     /// Wallet synced height, counted like `daemon_height` (as `get_height`).
@@ -1454,14 +1469,14 @@ pub struct StakingInfoResult {
     /// The last ending per kind of staking action (WR-Q2). Empty means none.
     pub outcomes: Vec<StakingOutcomeEntry>,
     /// What the serving host is currently obligated to serve
-    /// (`"market"` / `"support_complete_tree"`), or `null` when no host
+    /// (`"market"` / `"support-complete-tree"`), or `null` when no host
     /// is running — see the contract's `StakingInfoResult.posture`.
     /// Required: "no host" is an answer (rule 43).
     ///
     /// `null` for a bonded wallet is a legitimate reading, not a gap: the
     /// field reports the live serving truth, and a host inside its launch
     /// standoff is not yet serving anything.
-    pub posture: Nullable<String>,
+    pub posture: Nullable<Open<ServingPostureWord>>,
     /// Serving-runtime threads currently at normal priority because the OS
     /// refused to lower them (`SH-3`: serving runs below the daemon's
     /// priority by default). It reports the result of that call for the
@@ -1533,9 +1548,9 @@ wire_names!(["stake serving cuts"] struct ServingCutsView { stall, overrun });
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InFlightEntry {
     /// `stake`, `claim`, `drain` or `exit`.
-    pub kind: String,
+    pub kind: Open<StakingRecordKind>,
     /// `pending`, `dispatched`, `refused`, `expired` or `held`.
-    pub state: String,
+    pub state: Open<StakingRecordState>,
     /// The tip height the record was first offered to the node at; `null`
     /// when it was never offered.
     pub dispatched_at_height: Nullable<i64>,
@@ -1566,15 +1581,16 @@ wire_names!(["stake"] struct InFlightEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StakingOutcomeEntry {
     /// `stake`, `claim`, `drain` or `exit`.
-    pub kind: String,
-    /// `rejected`, `expired`, `ended_unconfirmed` or `spent_elsewhere`.
-    pub outcome: String,
+    pub kind: Open<StakingRecordKind>,
+    /// How it ended: `rejected`, `expired`, `ended-unconfirmed`,
+    /// `spent-elsewhere`, and the planned stake's endings.
+    pub outcome: Open<StakingOutcome>,
     /// A user sentence; never an enum name.
     pub reason: String,
     /// The tip height when the ending was written.
     pub at_height: i64,
-    /// `returned`, or `none_held` when the record held no funds.
-    pub funds: String,
+    /// `returned`, or `none-held` when the record held no funds.
+    pub funds: Open<StakingOutcomeFunds>,
 }
 wire_names!(["stake"] struct StakingOutcomeEntry { kind, outcome, reason, at_height, funds });
 
@@ -1585,28 +1601,14 @@ wire_names!(["stake"] struct StakingOutcomeEntry { kind, outcome, reason, at_hei
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AcknowledgeStakingOutcomeParams {
-    /// Which kind of ending to clear.
+    /// Which kind of ending to clear: `staking_info`'s own kinds. Closed:
+    /// an unknown kind in a request is an error, not something to ignore.
     pub kind: StakingRecordKind,
     /// The newest `at_height` the owner was shown, so an ending written
     /// after it is never cleared unseen.
     pub through_height: u64,
 }
 wire_names!(["stake"] struct AcknowledgeStakingOutcomeParams { kind, through_height });
-
-/// A staking record kind, as a request names it. Closed: an unknown kind in
-/// a request is an error, not something to ignore.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum StakingRecordKind {
-    /// A stake (bond post).
-    Stake,
-    /// An emission-reward claim.
-    Claim,
-    /// A return of staking funds to the principal balance.
-    Drain,
-    /// The exit that releases a stake.
-    Exit,
-}
 
 /// `acknowledge_staking_outcome` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1718,7 +1720,7 @@ pub struct GetTxProofResult {
     /// DISCLOSURE SEMANTICS); share only with the intended verifier.
     pub proof: String,
     /// `outbound` / `inbound`, selected by decoded-address ownership.
-    pub direction: String,
+    pub direction: ProofDirection,
 }
 wire_names!(["tx"] struct GetTxProofResult { proof, direction });
 
@@ -1742,7 +1744,7 @@ pub struct CheckTxProofResult {
     pub valid: bool,
     /// `outbound` / `inbound`, read from the proof payload (never guessed).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub direction: Option<String>,
+    pub direction: Option<ProofDirection>,
     /// Sum of the verified outputs' decrypted amounts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub received: Option<AtomicUnitsString>,
@@ -1796,8 +1798,10 @@ pub struct CheckReserveProofResult {
 }
 wire_names!(["balance"] struct CheckReserveProofResult { valid, total, spent, output_count });
 
-wire_values!(
-    Verified,
+// `verified` is the constant `true`, a scalar.
+wire_values!(Verified);
+
+wire_keywords!(
     TransferDirection,
     ReceiveAttributionKind,
     ReceiveAttributionFilter,
@@ -1808,7 +1812,6 @@ wire_values!(
     AlarmConditionView,
     DisarmedReasonView,
     PaymentRequestStateView,
-    StakingRecordKind,
 );
 
 #[cfg(test)]

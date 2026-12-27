@@ -25,15 +25,17 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use shekyl_engine_core::{
-    Engine, InFlightRecord, ReportedOutcome, ServingPosture, ServingStatus, SoloSigner,
-    StakeFacade, StakedOutput, StakingReadView,
+    Engine, InFlightRecord, ReportedOutcome, ServingStatus, SoloSigner, StakeFacade, StakedOutput,
+    StakingReadView,
 };
 use shekyl_types::BlockHeight;
+use shekyl_wallet_contract::keyword::Open;
 use shekyl_wallet_contract::stake_request::{
     StakeChoiceParams, StakeConfirmParams, StakeQuoteResult, STAKE_CANCEL, STAKE_CONFIRM,
     STAKE_QUOTE,
 };
 use shekyl_wallet_contract::wire_names;
+use shekyl_wallet_contract::wire_words::ServingPostureWord;
 use shekyl_wallet_contract::{
     StakingOutcome, StakingOutcomeFunds, StakingRecordKind, StakingRecordState,
 };
@@ -306,24 +308,17 @@ async fn read_view_with_serving(
 /// absence as a missing posture from a missing lifecycle. A parked
 /// lifecycle that has not published a posture still carries a count, and
 /// zero is that reading.
-pub(crate) fn serving_wire(status: Option<ServingStatus>) -> (Option<String>, Option<u32>) {
+pub(crate) fn serving_wire(
+    status: Option<ServingStatus>,
+) -> (Option<Open<ServingPostureWord>>, Option<u32>) {
     match status {
         None => (None, None),
         Some(status) => (
-            posture_str(status.posture),
+            status
+                .posture
+                .map(|posture| ServingPostureWord::from(posture).into()),
             Some(status.priority_not_lowered),
         ),
-    }
-}
-
-/// The wire spelling of a serving posture — the contract's values,
-/// produced in exactly one place so `staking_info` and `get_wallet_info`
-/// cannot disagree about what a foundation node is called.
-pub(crate) fn posture_str(posture: Option<ServingPosture>) -> Option<String> {
-    match posture {
-        Some(ServingPosture::Market) => Some("market".to_owned()),
-        Some(ServingPosture::SupportCompleteTree) => Some("support_complete_tree".to_owned()),
-        None => None,
     }
 }
 
@@ -353,8 +348,8 @@ fn height_wire(h: BlockHeight) -> i64 {
 
 fn in_flight_entry(r: &InFlightRecord) -> InFlightEntry {
     InFlightEntry {
-        kind: StakingRecordKind::from(r.kind).as_str().to_owned(),
-        state: StakingRecordState::from(r.state).as_str().to_owned(),
+        kind: StakingRecordKind::from(r.kind).into(),
+        state: StakingRecordState::from(r.state).into(),
         dispatched_at_height: r.sends.map(|s| height_wire(s.first_at_height)).into(),
         attempts: r.sends.map_or(0, |s| s.attempts),
         funds_return_at: r.state.funds_return_at().map(height_wire).into(),
@@ -365,11 +360,11 @@ fn in_flight_entry(r: &InFlightRecord) -> InFlightEntry {
 
 fn outcome_entry(o: &ReportedOutcome) -> StakingOutcomeEntry {
     StakingOutcomeEntry {
-        kind: StakingRecordKind::from(o.kind).as_str().to_owned(),
-        outcome: StakingOutcome::from(o.outcome).as_str().to_owned(),
+        kind: StakingRecordKind::from(o.kind).into(),
+        outcome: StakingOutcome::from(o.outcome).into(),
         reason: o.reason(),
         at_height: height_wire(o.at_height),
-        funds: StakingOutcomeFunds::from(o).as_str().to_owned(),
+        funds: StakingOutcomeFunds::from(o).into(),
     }
 }
 
@@ -394,20 +389,17 @@ fn staked_output_view(o: &StakedOutput) -> StakedOutputView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shekyl_engine_core::InFlightState;
+    use shekyl_engine_core::{InFlightState, ServingPosture};
     use shekyl_engine_state::pending_post_block::RecordKind;
 
     #[test]
-    fn posture_str_is_the_contract_spelling() {
+    fn a_posture_is_the_contract_spelling() {
+        let word = |posture| serde_json::to_value(ServingPostureWord::from(posture)).unwrap();
+        assert_eq!(word(ServingPosture::Market), "market");
         assert_eq!(
-            posture_str(Some(ServingPosture::Market)).as_deref(),
-            Some("market")
+            word(ServingPosture::SupportCompleteTree),
+            "support-complete-tree"
         );
-        assert_eq!(
-            posture_str(Some(ServingPosture::SupportCompleteTree)).as_deref(),
-            Some("support_complete_tree")
-        );
-        assert_eq!(posture_str(None), None);
     }
 
     #[test]
@@ -428,7 +420,7 @@ mod tests {
                 priority_not_lowered: 3,
                 cuts: None,
             })),
-            (Some("market".to_owned()), Some(3))
+            (Some(Open::Known(ServingPostureWord::Market)), Some(3))
         );
     }
 

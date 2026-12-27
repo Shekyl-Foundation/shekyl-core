@@ -186,13 +186,30 @@ mod tests {
             if *method == Method::CreateWallet {
                 crate::lifecycle::hold_create_wallet_names(&mut fields);
             }
+            let mut keywords: Vec<String> = Vec::new();
             for (kind, names) in [("parameter", parameters), ("field", fields)] {
                 for row in names.rows {
                     out.push_str(&format!("{name}\t{kind}\t{}\t{}\n", row.holder, row.name));
                 }
+                for word in names.keywords {
+                    if !keywords.contains(&word) {
+                        keywords.push(word);
+                    }
+                }
                 faults.extend(names.faults);
             }
+            for word in keywords {
+                out.push_str(&format!("{name}\tkeyword\t\t{word}\n"));
+            }
         }
+        // An error's `data` is not reachable from the table; its keywords are
+        // the sets `WalletRpcError::data` writes (`INPUT_GRAMMAR.md` §16.14).
+        let mut data = shekyl_wallet_contract::names::Names::default();
+        shekyl_wallet_contract::error::WalletRpcError::data_keywords(&mut data);
+        for word in data.keywords {
+            out.push_str(&format!("error\tkeyword\t\t{word}\n"));
+        }
+        faults.extend(data.faults);
         (out, faults)
     }
 

@@ -70,7 +70,13 @@ SURFACES = {
     "shekyl-cli": "docs/generated/shekyl-cli_commands.tsv",
 }
 COMMAND_KINDS = {"method", "command"}
-SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag"}
+# A keyword row is a value on the wire, not a name: it is not walked, and
+# its spelling is held to KEYWORD (§16.14).
+KEYWORD_KIND = "keyword"
+SURFACE_KINDS = COMMAND_KINDS | {"parameter", "field", "flag", KEYWORD_KIND}
+KEYWORD = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+# The surfaces whose tables carry keyword rows (§16.14).
+KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
 OLD_NAMES_COUNT = 214
@@ -378,8 +384,15 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
         rows = surface_rows(text, SURFACES[surface], errors)
         if not any(kind in COMMAND_KINDS for _, kind, _, _ in rows):
             errors.append(f"{SURFACES[surface]} names no method: no subject to check (rule 47)")
+        if surface in KEYWORD_SURFACES and not any(kind == KEYWORD_KIND for _, kind, _, _ in rows):
+            errors.append(f"{SURFACES[surface]} names no keyword: no subject to check (rule 47)")
         seen = set()
         for method, kind, holder, name in rows:
+            if kind == KEYWORD_KIND:
+                if not KEYWORD.fullmatch(name):
+                    errors.append(f"keyword: {surface}: {method}: `{name}` is not lower-case and "
+                                  "hyphenated (§16.14)")
+                continue
             key = (surface, holder, name)
             if key in seen:
                 continue
@@ -443,6 +456,19 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
         ("a listed name deleted from the list while the wire carries it",
          surfaces, old_text.replace(old_rows[0] + "\n", "", 1), OLD_NAMES_COUNT - 1, "shekyl"),
         ("rule 47: an empty wallet table", {**surfaces, "wallet-rpc": ""}, old_text, OLD_NAMES_COUNT, "no subject"),
+        ("a keyword with an underscore",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tended_unconfirmed\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("an upper-case keyword",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tWrongAmount\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("a keyword with a doubled hyphen",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tnone--held\n"},
+         old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("rule 47: a wallet table with no keyword",
+         {**surfaces, "wallet-rpc": "\n".join(line for line in surfaces["wallet-rpc"].splitlines()
+                                              if "\tkeyword\t" not in line) + "\n"},
+         old_text, OLD_NAMES_COUNT, "names no keyword"),
     ]
     failed = 0
     base = check_wallet(doc, surfaces, old_text)

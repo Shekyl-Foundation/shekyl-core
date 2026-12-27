@@ -1048,7 +1048,13 @@ info:
   # stale-root, reference-too-recent, consensus-rule, and reference-unknown,
   # which was reference_not_found and now reads as the node's tx_submit
   # names it), -29536's tor-off and -29016's other-chain and not-a-store.
-  # The -29108 message names the state in its new spelling. No old
+  # The staking words follow: the posture support-complete-tree (stake,
+  # stake_quote, staking_info), the outcomes ended-unconfirmed,
+  # spent-elsewhere and waited-out, the funds word none-held, and -29211's
+  # data.breach record-ended. A receive's dispute_reason is a keyword:
+  # wrong-label, wrong-amount or other; it was WrongLabel, WrongAmount or
+  # Other(...) with the owner's words, which now stay in the wallet. The
+  # -29108 message names the state in its new spelling. No old
   # spelling is accepted or sent. A client that matches these strings
   # changes with this version; the fields and their meanings are
   # unchanged. The notes above spell each keyword as it was at their
@@ -2099,7 +2105,7 @@ components:
                                           another chain refuses again.
                                           data: {"depth", "finality_depth",
                                           "breach": "measured" |
-                                          "record_ended", "history_cleared"}.
+                                          "record-ended", "history_cleared"}.
                                           depth is the span compared with W,
                                           or, when the hash record ended
                                           first, only how far that record
@@ -2255,7 +2261,7 @@ components:
                                           nothing to bond answers -29550
           -29506 STAKE_FOUNDATION_UNACKNOWLEDGED
                                           stake: posture
-                                          "support_complete_tree" was
+                                          "support-complete-tree" was
                                           requested without
                                           acknowledge_non_earning_unbounded.
                                           The refusal MESSAGE IS THE WARNING
@@ -2838,7 +2844,7 @@ components:
       properties:
         posture:
           type: string
-          enum: [market, support_complete_tree]
+          enum: [market, support-complete-tree]
           description: >
             Which obligation the bond takes on, as StakeParams.posture. A
             quote of a new choice is always `market`.
@@ -2847,11 +2853,11 @@ components:
           items: { type: integer, minimum: 0 }
           description: >
             The shards the stake would hold, ascending. Empty for
-            `support_complete_tree`, which holds every one.
+            `support-complete-tree`, which holds every one.
         archival_size:
           type: integer
           description: >
-            The storage they take, in bytes; for `support_complete_tree`,
+            The storage they take, in bytes; for `support-complete-tree`,
             what the whole set takes today.
         bond_total:
           type: string
@@ -2952,7 +2958,7 @@ components:
           type: string
           description: >
             Decimal atomic units: the stake, before the padding. Required for
-            `support_complete_tree`. Alone on a market stake it takes the
+            `support-complete-tree`. Alone on a market stake it takes the
             most shards it covers; what is left, less than one more shard
             costs, stays in the staking balance for fees, and when the chain
             has fewer shards than it covers, only what they need is sent.
@@ -2997,25 +3003,25 @@ components:
             open. Crosses a local transport only.
         posture:
           type: string
-          enum: [market, support_complete_tree]
+          enum: [market, support-complete-tree]
           default: market
           description: >
             Which archival obligation this bond takes on. `market` is an
             ordinary per-shard staking position inside the reward market.
-            `support_complete_tree` is the whole-corpus archival
+            `support-complete-tree` is the whole-corpus archival
             backstop: permanently excluded from the reward market by
             holdings shape, unbounded and monotone in disk, and fully
             inside the penalty economy. Absent means `market`, which is
             what makes this parameter additive rather than breaking.
             A posture, never a raw holdings kind: there is no select-all
-            affordance on this API. `support_complete_tree` takes `amount`
+            affordance on this API. `support-complete-tree` takes `amount`
             alone.
         acknowledge_non_earning_unbounded:
           type: boolean
           default: false
           description: >
             Required to be `true` for posture
-            `support_complete_tree`; ignored for `market`. Its absence
+            `support-complete-tree`; ignored for `market`. Its absence
             is not a validation nicety — it is the warning gate (D-4):
             the -29506 refusal body carries the full statement of terms,
             so a client either shows the operator those terms or
@@ -3059,7 +3065,7 @@ components:
           items: { type: integer, minimum: 0 }
           description: >
             The shards the bond will hold, ascending. Empty for
-            `support_complete_tree`, which names none.
+            `support-complete-tree`, which names none.
         state:
           type: string
           enum: [gathering]
@@ -3880,7 +3886,10 @@ components:
           description: 64-char lowercase hex of the echoed label hash (label-unknown).
         dispute_reason:
           type: string
-          description: WrongLabel / WrongAmount / Other(...) when disputed.
+          enum: [wrong-label, wrong-amount, other]
+          description: >
+            Why the receive is disputed, when kind is disputed. `other`
+            is a reason the owner wrote; its words stay in the wallet.
 
     Transfer:
       type: object
@@ -4690,7 +4699,7 @@ components:
             identity the wallet holds (WR-Q2). An entry stays until the
             same kind is started again for that identity or the owner
             acknowledges it (acknowledge_staking_outcome). A
-            `spent_elsewhere` entry stays until it is acknowledged. Empty
+            `spent-elsewhere` entry stays until it is acknowledged. Empty
             means there is nothing to report.
           items:
             $ref: "#/components/schemas/StakingOutcomeEntry"
@@ -4707,7 +4716,7 @@ components:
             is an answer (rule 43).
 
             Values defined at this contract version: `market`,
-            `support_complete_tree`.
+            `support-complete-tree`.
 
             **Deliberately an open string, not a closed enum.** A serving
             posture is added by a later round, and a *response* enum would
@@ -4838,7 +4847,7 @@ components:
             `reason` says why (a fee above its funds, a node that cannot be
             reached), and a funded stake that waits too long for a reason that
             does not clear stops and its funds come back (outcome
-            `waited_out`). `dispatched`: offered to the node and still able
+            `waited-out`). `dispatched`: offered to the node and still able
             to land. The node may have admitted it, only queued it, or not
             answered; this entry does not tell those apart, so a client
             must not show it as sent. `refused`: a node refused it and
@@ -4917,21 +4926,21 @@ components:
           description: >
             Values at this contract version. `rejected`: a node refused it
             and it did not land by its end date. `expired`: it did not land
-            by its end date. `ended_unconfirmed`: a reward claim that held
+            by its end date. `ended-unconfirmed`: a reward claim that held
             no funds reached its end date, and the wallet cannot see
             whether it landed; a node's refusal does not make it
-            `rejected`, and its sentence is kept in `reason`. `spent_elsewhere`: some of its funds were
+            `rejected`, and its sentence is kept in `reason`. `spent-elsewhere`: some of its funds were
             spent by another transaction, which should not happen.
             `withdrawn`: the owner withdrew a stake before it was sent
             (unstake). `unbondable`: a stake could not be made because the
             wallet's node no longer holds a shard it would keep.
-            `waited_out`: a stake was due but could not be sent for too
+            `waited-out`: a stake was due but could not be sent for too
             long. Nothing was sent for any of these three, nor for a
-            `spent_elsewhere` stake that was never sent; their funds are
+            `spent-elsewhere` stake that was never sent; their funds are
             returned to the principal balance by a drain, shown in
             in_flight until it lands. `unfunded`: a stake's funding never
             reached its persona, so the stake held no funds and nothing is
-            drained (`funds` is `none_held`). Three endings come before a
+            drained (`funds` is `none-held`). Three endings come before a
             stake is funded, so it held nothing and nothing was sent:
             `cancelled`, the owner cancelled it (stake_cancel); `unheld`,
             nobody holds a shard it names; `balance-short`, the balance no
@@ -4950,10 +4959,10 @@ components:
           type: string
           description: >
             `returned`: the funds it held are spendable again (for
-            `spent_elsewhere`, the unspent rest), or, for a stake, are
+            `spent-elsewhere`, the unspent rest), or, for a stake, are
             being returned to the principal balance by a drain, shown in
-            in_flight until it lands. `none_held`: it held none
-            (`ended_unconfirmed`, `unfunded`, `cancelled`, `unheld`,
+            in_flight until it lands. `none-held`: it held none
+            (`ended-unconfirmed`, `unfunded`, `cancelled`, `unheld`,
             `balance-short`).
 
     AcknowledgeStakingOutcomeParams:

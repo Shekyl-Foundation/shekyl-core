@@ -37,7 +37,7 @@ pub use shekyl_rpc_types::shard_refusal::FetchFailed;
 /// causes as one-key states since `CORE_RPC_VERSION` 4.0 (IG-Q76); this
 /// contract keeps the words its callers read until it is renamed in its
 /// own right.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RejectCause {
     /// The bytes do not parse, or break a structural or static rule.
@@ -746,9 +746,9 @@ pub enum WalletRpcError {
     #[error("this wallet belongs to {wallet}, but this server runs {expected}")]
     WalletNetworkMismatch {
         /// The network the wallet file declares.
-        wallet: String,
+        wallet: Network,
         /// The network this server runs.
-        expected: String,
+        expected: Network,
     },
     /// `-29008`: another process holds the wallet's lock.
     #[error("the wallet is open in another process — close it there first")]
@@ -1826,10 +1826,10 @@ impl WalletRpcError {
     /// Optional structured `error.data` object.
     pub fn data(&self) -> Option<Value> {
         match self {
-            Self::AbandonStateForbids { state } => Some(json!({ "state": state.as_str() })),
+            Self::AbandonStateForbids { state } => Some(json!({ "state": state })),
             Self::ContentGenMismatch { content_gen } => Some(json!({ "content_gen": content_gen })),
             Self::SubmitRejected { cause, row, ended } => {
-                let mut data = json!({ "verdict": "rejected", "cause": cause });
+                let mut data = json!({ "verdict": RefusedVerdict::Rejected, "cause": cause });
                 if let Some(row) = row {
                     data["row"] = json!(row);
                 }
@@ -1867,7 +1867,7 @@ impl WalletRpcError {
                 Some(json!({ "cause": cause, "height": height }))
             }
             Self::StakeStageMismatch(at) => Some(json!({
-                "stage": StakeStageWord::from(at.stage).as_str(),
+                "stage": StakeStageWord::from(at.stage),
                 "verb": at.verb.map(|verb| StakeVerbWord::from(verb).as_str()),
             })),
             Self::ShardNotFinal {
@@ -1894,7 +1894,7 @@ impl WalletRpcError {
                 "detail": failed.summary(),
             })),
             Self::ShardViewNotOffered { cause, detail } => {
-                Some(json!({ "cause": cause.as_str(), "detail": detail }))
+                Some(json!({ "cause": cause, "detail": detail }))
             }
             // The `-29530` pair: the version form carries what the client
             // needs to show the remedy; the unreadable form carries nothing
@@ -1912,8 +1912,8 @@ impl WalletRpcError {
             // The `-29526` pair shares one code with two remedies; the
             // structured discriminant is what lets automation branch
             // wait-vs-retry without parsing prose (F-2).
-            Self::CollectPassInFlight => Some(json!({ "cause": "pending" })),
-            Self::CollectInputRaced => Some(json!({ "cause": "raced" })),
+            Self::CollectPassInFlight => Some(json!({ "cause": CollectRefusal::Pending })),
+            Self::CollectInputRaced => Some(json!({ "cause": CollectRefusal::Raced })),
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -1927,15 +1927,17 @@ impl WalletRpcError {
                 "submitting": submitting,
             })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
-            Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause.as_str() })),
-            Self::WalletFileUnusable { file } => Some(json!({ "file": file.name() })),
+            Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause })),
+            Self::WalletFileUnusable { file } => {
+                Some(json!({ "file": crate::wire_words::WalletFileWord::from(*file) }))
+            }
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
             } => Some(json!({
                 "wallet_version": IdentityMismatch::version_display(*wallet_version),
                 "daemon_version": daemon_version.map(IdentityMismatch::version_display),
-                "update": daemon_version.map(|theirs| OlderSide::of(*wallet_version, theirs).as_str()),
+                "update": daemon_version.map(|theirs| OlderSide::of(*wallet_version, theirs)),
             })),
             Self::DaemonRulesMismatch {
                 wallet_digest,
@@ -1972,10 +1974,8 @@ impl WalletRpcError {
             Self::SaveDurabilityUnconfirmed { file_system, .. } => {
                 Some(json!({ "file_system": file_system }))
             }
-            Self::SaveNotWritable { target, .. } => Some(json!({ "target": target.as_str() })),
-            Self::SaveIoFailed { step, error, .. } => {
-                Some(json!({ "step": step.as_str(), "error": error }))
-            }
+            Self::SaveNotWritable { target, .. } => Some(json!({ "target": target })),
+            Self::SaveIoFailed { step, error, .. } => Some(json!({ "step": step, "error": error })),
             Self::TooManyInputs { count, limit } | Self::TooManyOutputs { count, limit } => {
                 Some(json!({ "count": count, "limit": limit }))
             }
@@ -2010,7 +2010,7 @@ impl WalletRpcError {
             } => Some(json!({
                 "depth": depth,
                 "finality_depth": finality_depth,
-                "breach": breach.as_str(),
+                "breach": crate::wire_words::FinalityBreachWord::from(*breach),
                 "history_cleared": history_cleared,
             })),
             _ => None,
@@ -2118,10 +2118,9 @@ impl From<OpenError> for WalletRpcError {
                     .collect(),
                 submitting: outstanding.submitting,
             },
-            OpenError::NetworkMismatch { wallet, expected } => Self::WalletNetworkMismatch {
-                wallet: wallet.to_string(),
-                expected: expected.to_string(),
-            },
+            OpenError::NetworkMismatch { wallet, expected } => {
+                Self::WalletNetworkMismatch { wallet, expected }
+            }
             OpenError::Io(io) => from_io_error(&io),
             OpenError::Key(e) => from_key_error(&e),
             OpenError::Persistence(e) => e.into(),
@@ -2562,11 +2561,12 @@ fn from_identity_mismatch(mismatch: IdentityMismatch) -> WalletRpcError {
     }
 }
 
-/// Which side of an RPC version mismatch to update: the older one.
-#[derive(Clone, Copy)]
-enum OlderSide {
-    Daemon,
-    Wallet,
+crate::keyword_set! {
+    /// Which side of an RPC version mismatch to update: the older one.
+    enum OlderSide {
+        Daemon = "daemon",
+        Wallet = "wallet",
+    }
 }
 
 impl OlderSide {
@@ -2576,14 +2576,6 @@ impl OlderSide {
             Self::Daemon
         } else {
             Self::Wallet
-        }
-    }
-
-    /// The `data.update` value.
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Daemon => "daemon",
-            Self::Wallet => "wallet",
         }
     }
 }
@@ -2729,8 +2721,8 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         F::NotPrivate { file, .. } => WalletRpcError::WalletFileUnusable { file: *file },
         F::HeldOpen(_) => WalletRpcError::WalletFileIoFailed,
         F::NetworkMismatch { expected, found } => WalletRpcError::WalletNetworkMismatch {
-            wallet: found.to_string(),
-            expected: expected.to_string(),
+            wallet: *found,
+            expected: *expected,
         },
         // `save_as` is not a JSON-RPC method, and a write-once violation is a
         // bug by the variant's own contract.
@@ -2792,30 +2784,21 @@ impl From<PersistenceError> for WalletRpcError {
     }
 }
 
-/// What a send's save could not write: `-29120`'s `data.target`, a closed
-/// set, each with its own advice (Rick, 2026-11-19).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SaveTarget {
-    /// The wallet's folder: this account may not create or replace a file
-    /// in it.
-    Folder,
-    /// The wallet's file: its read-only attribute is set (Windows).
-    File,
-    /// The drive holding the wallet: read-only, or write-protected.
-    Volume,
+crate::keyword_set! {
+    /// What a send's save could not write: `-29120`'s `data.target`, a closed
+    /// set, each with its own advice (Rick, 2026-11-19).
+    pub enum SaveTarget {
+        /// The wallet's folder: this account may not create or replace a file
+        /// in it.
+        Folder = "folder",
+        /// The wallet's file: its read-only attribute is set (Windows).
+        File = "file",
+        /// The drive holding the wallet: read-only, or write-protected.
+        Volume = "volume",
+    }
 }
 
 impl SaveTarget {
-    /// The keyword `data.target` carries.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Folder => "folder",
-            Self::File => "file",
-            Self::Volume => "volume",
-        }
-    }
-
     /// The cause and the remedy, for the message; the retry follows.
     const fn advice(self) -> &'static str {
         match self {
@@ -2831,37 +2814,26 @@ impl SaveTarget {
     }
 }
 
-/// The step of a send's save the disk failed: `-29131`'s `data.step`, a
-/// closed set (Rick, 2026-11-19).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SaveStep {
-    /// Writing the record's staged file: removing a leftover, creating,
-    /// writing and syncing it.
-    Write,
-    /// Renaming the staged file over the wallet's file.
-    Rename,
-    /// Syncing the wallet's folder, before the rename or after it (Unix).
-    FolderSync,
-    /// Flushing the wallet's file after the rename (Windows).
-    Flush,
-    /// Asking the wallet's drive what it is: its device and its file system
-    /// (Windows).
-    VolumeQuery,
+crate::keyword_set! {
+    /// The step of a send's save the disk failed: `-29131`'s `data.step`, a
+    /// closed set (Rick, 2026-11-19).
+    pub enum SaveStep {
+        /// Writing the record's staged file: removing a leftover, creating,
+        /// writing and syncing it.
+        Write = "write",
+        /// Renaming the staged file over the wallet's file.
+        Rename = "rename",
+        /// Syncing the wallet's folder, before the rename or after it (Unix).
+        FolderSync = "folder-sync",
+        /// Flushing the wallet's file after the rename (Windows).
+        Flush = "flush",
+        /// Asking the wallet's drive what it is: its device and its file system
+        /// (Windows).
+        VolumeQuery = "volume-query",
+    }
 }
 
 impl SaveStep {
-    /// The keyword `data.step` carries.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Write => "write",
-            Self::Rename => "rename",
-            Self::FolderSync => "folder-sync",
-            Self::Flush => "flush",
-            Self::VolumeQuery => "volume-query",
-        }
-    }
-
     /// The step, as the message names it.
     const fn words(self) -> &'static str {
         match self {
@@ -3042,34 +3014,23 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
     }
 }
 
-/// Why the curve-tree store cannot be used (`-29016`'s `data.cause`). The
-/// remedy is the same for each — delete the store and reopen — so they share
-/// a code; the message says which.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveTreeStoreCause {
-    /// The store's contents contradict themselves.
-    Corrupt,
-    /// The store was written by a version this build cannot read.
-    Unsupported,
-    /// The store was built on another chain: its genesis is not the
-    /// daemon's.
-    OtherChain,
-    /// The file is not a store at all: empty, or without redb's magic
-    /// number, which redb writes last when it makes a file. A wallet stopped
-    /// while it was being created by a build that made the store in steps
-    /// leaves one.
-    NotAStore,
-}
-
-impl CurveTreeStoreCause {
-    /// The `data.cause` value.
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Corrupt => "corrupt",
-            Self::Unsupported => "unsupported",
-            Self::OtherChain => "other-chain",
-            Self::NotAStore => "not-a-store",
-        }
+crate::keyword_set! {
+    /// Why the curve-tree store cannot be used (`-29016`'s `data.cause`). The
+    /// remedy is the same for each — delete the store and reopen — so they share
+    /// a code; the message says which.
+    pub enum CurveTreeStoreCause {
+        /// The store's contents contradict themselves.
+        Corrupt = "corrupt",
+        /// The store was written by a version this build cannot read.
+        Unsupported = "unsupported",
+        /// The store was built on another chain: its genesis is not the
+        /// daemon's.
+        OtherChain = "other-chain",
+        /// The file is not a store at all: empty, or without redb's magic
+        /// number, which redb writes last when it makes a file. A wallet stopped
+        /// while it was being created by a build that made the store in steps
+        /// leaves one.
+        NotAStore = "not-a-store",
     }
 }
 
@@ -3557,11 +3518,89 @@ fn shard_not_ready(shard: ShardId, why: ShardNotReady) -> WalletRpcError {
 /// `-29550`'s `data`: the cause's wire word, and the block that ends it.
 /// `None` while the first shard is still filling: how long that takes
 /// depends on the transactions to come, so no height is known.
-fn nothing_to_bond_data(why: &NothingToBond) -> (&'static str, Option<u64>) {
+fn nothing_to_bond_data(why: &NothingToBond) -> (NothingToBondCause, Option<u64>) {
     match why {
-        NothingToBond::NoneClosed => ("open", None),
-        NothingToBond::NoneFinal { final_at } => ("unfinal", Some(final_at.to_raw())),
-        NothingToBond::NonePriced { admissible_at } => ("unpriced", Some(admissible_at.to_raw())),
+        NothingToBond::NoneClosed => (NothingToBondCause::Open, None),
+        NothingToBond::NoneFinal { final_at } => {
+            (NothingToBondCause::Unfinal, Some(final_at.to_raw()))
+        }
+        NothingToBond::NonePriced { admissible_at } => {
+            (NothingToBondCause::Unpriced, Some(admissible_at.to_raw()))
+        }
+    }
+}
+
+crate::keyword_set! {
+    /// Why no shard can be bonded now (`-29556`'s `data.cause`).
+    pub enum NothingToBondCause {
+        /// Every shard is still open.
+        Open = "open",
+        /// No closed shard is final yet; `data.height` is when one is.
+        Unfinal = "unfinal",
+        /// No final shard is priced yet; `data.height` is when one is.
+        Unpriced = "unpriced",
+    }
+}
+
+crate::keyword_set! {
+    /// Why a collect pass was refused (`-29526`'s `data.cause`): wait for
+    /// the pass in flight, or retry after an input raced.
+    pub enum CollectRefusal {
+        /// A pass is already in flight.
+        Pending = "pending",
+        /// An input was spent between the plan and the pass.
+        Raced = "raced",
+    }
+}
+
+crate::keyword_set! {
+    /// A refused send's `data.verdict` (`-29106`), the one failure arm of
+    /// the submit verdict.
+    pub enum RefusedVerdict {
+        /// The node refused the transaction.
+        Rejected = "rejected",
+    }
+}
+
+crate::wire_keywords!(RejectCause);
+
+impl WalletRpcError {
+    /// The keyword sets [`WalletRpcError::data`] writes, for the wire's
+    /// names table (`INPUT_GRAMMAR.md` §16.14). `data` writes each keyword
+    /// by serde from one of these types; a `data` arm that adds a keyword
+    /// adds its set here.
+    pub fn data_keywords(names: &mut crate::names::Names) {
+        use crate::names::WireNames;
+        use crate::wire_words::{foreign_words, FinalityBreachWord, WalletFileWord};
+        crate::TransferState::collect(names);
+        RefusedVerdict::collect(names);
+        RejectCause::collect(names);
+        NothingToBondCause::collect(names);
+        StakeStageWord::collect(names);
+        foreign_words(
+            names,
+            &shekyl_rpc_types::shard_refusal::AttemptOutcome::ALL,
+            shekyl_rpc_types::shard_refusal::AttemptOutcome::word,
+        );
+        ShardViewNotOfferedCause::collect(names);
+        CollectRefusal::collect(names);
+        Network::collect(names);
+        CurveTreeStoreCause::collect(names);
+        WalletFileWord::collect(names);
+        OlderSide::collect(names);
+        foreign_words(
+            names,
+            &shekyl_engine_core::SignerFault::ALL,
+            shekyl_engine_core::SignerFault::keyword,
+        );
+        foreign_words(
+            names,
+            &shekyl_engine_core::InternalSignFault::ALL,
+            shekyl_engine_core::InternalSignFault::keyword,
+        );
+        SaveTarget::collect(names);
+        SaveStep::collect(names);
+        FinalityBreachWord::collect(names);
     }
 }
 
@@ -3910,7 +3949,7 @@ mod tests {
             "a short record is not a measured rollback: {message}"
         );
         let data = err.data().expect("structured depth");
-        assert_eq!(data["breach"], "record_ended");
+        assert_eq!(data["breach"], "record-ended");
         assert_eq!(data["history_cleared"], true);
     }
 

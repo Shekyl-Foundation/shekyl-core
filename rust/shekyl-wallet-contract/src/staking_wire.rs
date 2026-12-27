@@ -16,30 +16,18 @@
 use shekyl_engine_core::{InFlightState, ReportedOutcome, StageNow, StageVerb};
 use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind};
 
-/// What a staking record does (`staking_info`'s `kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StakingRecordKind {
-    /// A bond post.
-    Stake,
-    /// An emission-reward claim the wallet makes on its own.
-    Claim,
-    /// A return of staking funds to the principal balance.
-    Drain,
-    /// The release of a stake. The user's word, not the `Release` the
-    /// engine's record is named for.
-    Exit,
-}
-
-impl StakingRecordKind {
-    /// The wire keyword.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Stake => "stake",
-            Self::Claim => "claim",
-            Self::Drain => "drain",
-            Self::Exit => "exit",
-        }
+crate::keyword_set! {
+    /// What a staking record does (`staking_info`'s `kind`).
+    pub enum StakingRecordKind {
+        /// A bond post.
+        Stake = "stake",
+        /// An emission-reward claim the wallet makes on its own.
+        Claim = "claim",
+        /// A return of staking funds to the principal balance.
+        Drain = "drain",
+        /// The release of a stake. The user's word, not the `Release` the
+        /// engine's record is named for.
+        Exit = "exit",
     }
 }
 
@@ -54,41 +42,26 @@ impl From<RecordKind> for StakingRecordKind {
     }
 }
 
-/// Where an outstanding staking record stands (`staking_info`'s `state`,
-/// and `stake`'s).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StakingRecordState {
-    /// A stake whose shards are being fetched. Nothing has been sent.
-    Gathering,
-    /// A stake whose shards are all held, waiting for its owner's agreement.
-    Ready,
-    /// Saved, not yet sent: a planned stake, or a sealed post. While it is
-    /// due and cannot be sent, the record's reason says why.
-    Pending,
-    /// Offered to the node and still able to land.
-    Dispatched,
-    /// A node refused it and its end date has not passed.
-    Refused,
-    /// Its end date passed, so it can never be mined.
-    Expired,
-    /// Past its end date with every reserved input spent and no
-    /// confirmation seen.
-    Held,
-}
-
-impl StakingRecordState {
-    /// The wire keyword.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Gathering => "gathering",
-            Self::Ready => "ready",
-            Self::Pending => "pending",
-            Self::Dispatched => "dispatched",
-            Self::Refused => "refused",
-            Self::Expired => "expired",
-            Self::Held => "held",
-        }
+crate::keyword_set! {
+    /// Where an outstanding staking record stands (`staking_info`'s `state`,
+    /// and `stake`'s).
+    pub enum StakingRecordState {
+        /// A stake whose shards are being fetched. Nothing has been sent.
+        Gathering = "gathering",
+        /// A stake whose shards are all held, waiting for its owner's agreement.
+        Ready = "ready",
+        /// Saved, not yet sent: a planned stake, or a sealed post. While it is
+        /// due and cannot be sent, the record's reason says why.
+        Pending = "pending",
+        /// Offered to the node and still able to land.
+        Dispatched = "dispatched",
+        /// A node refused it and its end date has not passed.
+        Refused = "refused",
+        /// Its end date passed, so it can never be mined.
+        Expired = "expired",
+        /// Past its end date with every reserved input spent and no
+        /// confirmation seen.
+        Held = "held",
     }
 }
 
@@ -125,6 +98,20 @@ impl StakeStageWord {
             Self::Idle => "idle",
             Self::InFlight(state) => state.as_str(),
         }
+    }
+}
+
+impl serde::Serialize for StakeStageWord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl crate::names::WireNames for StakeStageWord {
+    /// `idle`, and every word of [`StakingRecordState`].
+    fn collect(names: &mut crate::names::Names) {
+        names.keyword(Self::Idle.as_str());
+        StakingRecordState::collect(names);
     }
 }
 
@@ -174,51 +161,32 @@ impl From<StageVerb> for StakeVerbWord {
     }
 }
 
-/// How a staking record ended without landing (`staking_info`'s
-/// `outcome`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StakingOutcome {
-    /// A node refused it and its end date passed.
-    Rejected,
-    /// Its end date passed with every reserved input still live.
-    Expired,
-    /// A record that reserves nothing reached its end date unseen.
-    EndedUnconfirmed,
-    /// Its reserved inputs were partly spent by another transaction.
-    SpentElsewhere,
-    /// The owner withdrew a planned stake before it was signed.
-    Withdrawn,
-    /// A planned stake's shards could no longer be bonded.
-    Unbondable,
-    /// A planned stake could not be signed within its maximum wait.
-    WaitedOut,
-    /// The send that funds a planned stake could no longer land.
-    Unfunded,
-    /// The owner cancelled a stake before it was funded.
-    Cancelled,
-    /// No one holds a shard the stake names, so it was never funded.
-    Unheld,
-    /// The balance no longer covered the stake when its shards were held.
-    BalanceShort,
-}
-
-impl StakingOutcome {
-    /// The wire keyword.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Rejected => "rejected",
-            Self::Expired => "expired",
-            Self::EndedUnconfirmed => "ended_unconfirmed",
-            Self::SpentElsewhere => "spent_elsewhere",
-            Self::Withdrawn => "withdrawn",
-            Self::Unbondable => "unbondable",
-            Self::WaitedOut => "waited_out",
-            Self::Unfunded => "unfunded",
-            Self::Cancelled => "cancelled",
-            Self::Unheld => "unheld",
-            Self::BalanceShort => "balance-short",
-        }
+crate::keyword_set! {
+    /// How a staking record ended without landing (`staking_info`'s
+    /// `outcome`).
+    pub enum StakingOutcome {
+        /// A node refused it and its end date passed.
+        Rejected = "rejected",
+        /// Its end date passed with every reserved input still live.
+        Expired = "expired",
+        /// A record that reserves nothing reached its end date unseen.
+        EndedUnconfirmed = "ended-unconfirmed",
+        /// Its reserved inputs were partly spent by another transaction.
+        SpentElsewhere = "spent-elsewhere",
+        /// The owner withdrew a planned stake before it was signed.
+        Withdrawn = "withdrawn",
+        /// A planned stake's shards could no longer be bonded.
+        Unbondable = "unbondable",
+        /// A planned stake could not be signed within its maximum wait.
+        WaitedOut = "waited-out",
+        /// The send that funds a planned stake could no longer land.
+        Unfunded = "unfunded",
+        /// The owner cancelled a stake before it was funded.
+        Cancelled = "cancelled",
+        /// No one holds a shard the stake names, so it was never funded.
+        Unheld = "unheld",
+        /// The balance no longer covered the stake when its shards were held.
+        BalanceShort = "balance-short",
     }
 }
 
@@ -240,23 +208,13 @@ impl From<OutcomeKind> for StakingOutcome {
     }
 }
 
-/// Whether an ending returned funds (`staking_info`'s outcome `funds`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StakingOutcomeFunds {
-    /// The record held funds, and they came back.
-    Returned,
-    /// The record held no funds, so nothing came back.
-    NoneHeld,
-}
-
-impl StakingOutcomeFunds {
-    /// The wire keyword.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Returned => "returned",
-            Self::NoneHeld => "none_held",
-        }
+crate::keyword_set! {
+    /// Whether an ending returned funds (`staking_info`'s outcome `funds`).
+    pub enum StakingOutcomeFunds {
+        /// The record held funds, and they came back.
+        Returned = "returned",
+        /// The record held no funds, so nothing came back.
+        NoneHeld = "none-held",
     }
 }
 
@@ -297,46 +255,19 @@ mod tests {
     fn every_keyword_is_named_by_its_schema() {
         let in_flight = schema("StakingInFlightEntry");
         let outcomes = schema("StakingOutcomeEntry");
-        let kinds = [
-            StakingRecordKind::Stake,
-            StakingRecordKind::Claim,
-            StakingRecordKind::Drain,
-            StakingRecordKind::Exit,
-        ]
-        .map(StakingRecordKind::as_str);
-        let states = [
-            StakingRecordState::Gathering,
-            StakingRecordState::Ready,
-            StakingRecordState::Pending,
-            StakingRecordState::Dispatched,
-            StakingRecordState::Refused,
-            StakingRecordState::Expired,
-            StakingRecordState::Held,
-        ]
-        .map(StakingRecordState::as_str);
-        let endings = [
-            StakingOutcome::Rejected,
-            StakingOutcome::Expired,
-            StakingOutcome::EndedUnconfirmed,
-            StakingOutcome::SpentElsewhere,
-            StakingOutcome::Withdrawn,
-            StakingOutcome::Unbondable,
-            StakingOutcome::WaitedOut,
-            StakingOutcome::Unfunded,
-            StakingOutcome::Cancelled,
-            StakingOutcome::Unheld,
-            StakingOutcome::BalanceShort,
-        ]
-        .map(StakingOutcome::as_str);
-        for word in kinds.iter().chain(&states) {
+        // Every member, from the set's own list: a new word cannot be left
+        // out of the check.
+        let kinds = StakingRecordKind::WORDS;
+        let states = StakingRecordState::WORDS;
+        let endings = StakingOutcome::WORDS;
+        for word in kinds.iter().chain(states) {
             assert!(
                 in_flight.contains(&format!("`{word}`")),
                 "`{word}` is not named by StakingInFlightEntry"
             );
         }
-        let funds = [StakingOutcomeFunds::Returned, StakingOutcomeFunds::NoneHeld]
-            .map(StakingOutcomeFunds::as_str);
-        for word in endings.iter().chain(&funds) {
+        let funds = StakingOutcomeFunds::WORDS;
+        for word in endings.iter().chain(funds) {
             assert!(
                 outcomes.contains(&format!("`{word}`")),
                 "`{word}` is not named by StakingOutcomeEntry"
