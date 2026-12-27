@@ -3568,7 +3568,8 @@ impl WalletRpcError {
     /// The keyword sets [`WalletRpcError::data`] writes, for the wire's
     /// names table (`INPUT_GRAMMAR.md` §16.14). `data` writes each keyword
     /// by serde from one of these types; a `data` arm that adds a keyword
-    /// adds its set here.
+    /// adds its set here. A test builds every variant and refuses a word
+    /// `data` writes that this list does not publish (`error_data_keywords.rs`).
     pub fn data_keywords(names: &mut crate::names::Names) {
         use crate::names::WireNames;
         use crate::wire_words::{foreign_words, FinalityBreachWord, WalletFileWord};
@@ -5845,3 +5846,7 @@ mod tests {
         assert_eq!(listed, emitted, "INPUT_GRAMMAR.md's -29119 keywords");
     }
 }
+
+#[cfg(test)]
+#[path = "error_data_keywords.rs"]
+mod data_keywords_tests;
