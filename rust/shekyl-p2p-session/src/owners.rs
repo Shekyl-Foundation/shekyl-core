@@ -249,12 +249,32 @@ pub trait RelayOwner: Send + Sync {
     /// The key it asks with: its refill round.
     type Ask: Send + 'static;
 
+    /// The owner's part of one session that runs on the session's own
+    /// task: made when the session is established, handed back with each
+    /// 2002, 2019 and 2018 the session delivers, and dropped with the
+    /// task. What the owner does with a message's bytes before it hands
+    /// them on, it does with this, on the session's task and at the
+    /// session's cost.
+    type Intake: Send + Sync + 'static;
+
     /// 2002 arrived and decoded: transactions in fluff. The command says
     /// so; the notice carries no flag.
-    fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken);
+    fn new_transactions(
+        &self,
+        session: &Established,
+        intake: &Self::Intake,
+        batch: NewTransactions,
+        taken: Taken,
+    );
 
     /// 2019 arrived and decoded: one transaction on its stem.
-    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken);
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        intake: &Self::Intake,
+        stem: StemTransaction,
+        taken: Taken,
+    );
 
     /// 2010 arrived and decoded. `asked` is what the one 2018 answers.
     /// The owner answers it later, through `asked` (`LO-4`): the session
@@ -273,6 +293,7 @@ pub trait RelayOwner: Send + Sync {
     fn txpool_refill(
         &self,
         session: &Established,
+        intake: &Self::Intake,
         key: Self::Ask,
         place: RequestPlace<Complement, Self::Ask>,
         reply: ResponseTxpoolComplement,
@@ -280,8 +301,10 @@ pub trait RelayOwner: Send + Sync {
     );
 
     /// A session completed its handshake, with the owner's places and its
-    /// window token on it. A place dropped unspent closes the session.
-    fn on_established(&self, session: &Established, places: RelayPlaces<Self::Ask>);
+    /// window token on it. A place dropped unspent closes the session. The
+    /// answer is the session's intake, which its task holds from here.
+    fn on_established(&self, session: &Established, places: RelayPlaces<Self::Ask>)
+        -> Self::Intake;
 
     /// A place, a stem's verdict, or the window token came back.
     fn returned(&self, session: &Established, place: RelayPlace);
@@ -354,7 +377,7 @@ pub struct Owners<A: crate::door::Asks> {
     /// Chain sync and block relay.
     pub sync: Arc<dyn SyncOwner<Ask = A::Sync>>,
     /// Transaction relay.
-    pub relay: Arc<dyn RelayOwner<Ask = A::Relay>>,
+    pub relay: Arc<dyn RelayOwner<Ask = A::Relay, Intake = A::RelayIntake>>,
     /// The managed Tor supervisor's reachability probe. `None` when no
     /// supervisor runs: then no probe is minted, and none can arrive.
     pub probes: Option<Arc<dyn ProbeSink>>,

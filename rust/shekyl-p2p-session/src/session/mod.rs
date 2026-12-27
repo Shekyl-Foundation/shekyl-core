@@ -286,6 +286,11 @@ struct Task<'a, C: Clock + Clone, A: Asks> {
     /// The delivered message an owner holds, while it holds it: the
     /// session reads nothing more until its lease ends.
     lease: Option<Lease>,
+    /// The relay owner's part of this session, from its establishment
+    /// ([`crate::RelayOwner::Intake`]): what each 2002, 2019 and 2018 is
+    /// handed to the owner with. Set as the session is established, before
+    /// any of those routes, so each finds it.
+    relay_intake: Option<A::RelayIntake>,
 }
 
 impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
@@ -326,6 +331,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
             connector,
             unread: Unread::default(),
             lease: None,
+            relay_intake: None,
         })
     }
 
@@ -712,9 +718,11 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                         };
                         let place = RequestPlace::new(place, self.relay_door());
                         let taken = self.lease(command, charge);
-                        self.owners
-                            .relay
-                            .txpool_refill(&session, key, place, batch, taken);
+                        if let Some(intake) = &self.relay_intake {
+                            self.owners
+                                .relay
+                                .txpool_refill(&session, intake, key, place, batch, taken);
+                        }
                     }
                 }
             }
@@ -907,7 +915,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         self.shared.sinks.established(&session);
         let (sync, relay) = self.hand_out_places();
         self.owners.sync.on_established(&session, sync);
-        self.owners.relay.on_established(&session, relay);
+        self.relay_intake = Some(self.owners.relay.on_established(&session, relay));
         self.draw_timed_sync();
         Some(session)
     }
@@ -939,11 +947,19 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
             }
             Route::Fluff(batch) => {
                 let taken = self.lease(command, charge);
-                self.owners.relay.new_transactions(session, batch, taken);
+                if let Some(intake) = &self.relay_intake {
+                    self.owners
+                        .relay
+                        .new_transactions(session, intake, batch, taken);
+                }
             }
             Route::Stem(stem) => {
                 let taken = self.lease(command, charge);
-                self.owners.relay.stem_transaction(session, stem, taken);
+                if let Some(intake) = &self.relay_intake {
+                    self.owners
+                        .relay
+                        .stem_transaction(session, intake, stem, taken);
+                }
             }
             Route::Complement(pool, asked) => {
                 let taken = self.lease(command, charge);

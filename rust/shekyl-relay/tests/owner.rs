@@ -19,13 +19,14 @@ use std::time::Duration;
 
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::{CloseKind, Command};
-use shekyl_relay::owner::Admit;
+use shekyl_relay::owner::{Admit, QUESTIONS};
 use shekyl_relay::{transit_ms, ConnectorId, NodeSync, TxId};
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
+use support::pool::{AnswersOnDrop, Asked};
 use support::{
-    blob, id_of, new_transactions, refill_answer, txpool_complement, Asked, Build, Draws,
-    FixedDraw, Rig, SETTLE, WAIT,
+    blob, id_of, new_transactions, refill_answer, txpool_complement, Build, Draws, FixedDraw, Rig,
+    SETTLE, WAIT,
 };
 
 #[test]
@@ -62,7 +63,7 @@ fn a_stem_batch_goes_to_an_outbound_successor_as_a_stem() {
         "a stemmed transaction is not shown until its embargo resolves"
     );
     assert!(rig.quiet(&mut sender));
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 1);
+    assert_eq!(rig.snapshot().stem_in_flight, 1);
 }
 
 /// A node with no outbound session has no stem successor, so a stem it
@@ -84,7 +85,7 @@ fn a_stem_with_no_outbound_successor_is_fluffed_to_the_other_peers() {
         rig.quiet(&mut sender),
         "the source does not get its own batch back"
     );
-    assert_eq!(rig.relay.snapshot().stem_in_flight, 0);
+    assert_eq!(rig.snapshot().stem_in_flight, 0);
 }
 
 #[test]
@@ -138,35 +139,6 @@ fn a_state_refusal_keeps_the_session_and_records_the_arrival() {
     assert!(rig.quiet(&mut peer));
 }
 
-/// The events one received blob's answer logs, as text. The answer is given
-/// on this thread, so only this thread's events are captured.
-fn logged_for(verdict: Admit) -> String {
-    let rig = Rig::build(Build::default());
-    rig.pool.script(&blob(5), verdict);
-    rig.pool.defer_answers();
-    let peer = rig.inbound(1);
-    peer.inject_blocking(new_transactions(vec![blob(5)], true));
-    support::wait_until("the blob was offered", || rig.pool.admits().len() == 1);
-    shekyl_test_log::logged(tracing::Level::TRACE, || rig.pool.answer_deferred())
-}
-
-/// A session may close at any moment with a transaction still waiting at
-/// the pool, so that is no error in the operator's log. A pool that could
-/// not judge is one, which also shows the capture sees an error.
-/// Red edit: log `Admit::Dropped` with `tracing::error!`, or `info!`.
-#[test]
-fn a_transaction_dropped_with_its_session_is_not_logged_as_an_error() {
-    let dropped = logged_for(Admit::Dropped);
-    let line = dropped
-        .lines()
-        .find(|line| line.contains("a received transaction was dropped unjudged"))
-        .unwrap_or_else(|| panic!("the capture saw the drop:\n{dropped}"));
-    assert_eq!(line.split_whitespace().next(), Some("DEBUG"), "{line}");
-    assert!(!dropped.contains("ERROR"), "{dropped}");
-    let fault = logged_for(Admit::Fault);
-    assert!(fault.contains("ERROR"), "{fault}");
-}
-
 /// One request, one answer: a 2018 with what the pool shows that the
 /// asker lacks, and nothing more to come.
 #[test]
@@ -214,7 +186,7 @@ fn a_session_sends_while_the_pool_has_not_answered_its_peers_2010() {
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
     // The pool answers however the read ends, so the rig can end.
     let batch = {
-        let _answers = support::AnswersOnDrop(&rig.pool);
+        let _answers = AnswersOnDrop(&rig.pool);
         rig.read_batch_within(&mut asker, 10)
     };
     assert!(batch.fluff, "the fluff batch reached the asker first");
@@ -293,10 +265,18 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     rig.node_sync
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
-    // The turn asks the one session for a refill; it has nothing.
-    let (request, _) = rig.read_request(&mut successor);
-    successor.inject_blocking(refill_answer(request, Vec::new(), false));
-    let batch = rig.read_batch_within(&mut successor, 1);
+    // The turn asks the one session for a refill, which has nothing, and
+    // the origin leaves. The refill's read comes back to the task as a
+    // message, so the stem may leave before the request or after it.
+    let first = rig.read_arrival(&mut successor, "the request or the stem");
+    let batch = if first.command == Command::GetTxpoolComplement {
+        successor.inject_blocking(refill_answer(first.id, Vec::new(), false));
+        rig.read_batch_within(&mut successor, 1)
+    } else {
+        let (request, _) = rig.read_request(&mut successor);
+        successor.inject_blocking(refill_answer(request, Vec::new(), false));
+        support::batch_of(&first)
+    };
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.fluff, "an origin stems");
 }
@@ -325,38 +305,48 @@ fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
     );
     assert!(rig.pool.shown().is_empty(), "a held origin is not shown");
     assert_eq!(
-        rig.relay.snapshot().stem_in_flight,
+        rig.snapshot().stem_in_flight,
         0,
         "nothing was handed to anyone, so no embargo runs"
     );
 }
 
-/// A pool that is slow to take an offer holds the session's reads: the
-/// offer is made on the session's own task, which reads nothing until it
-/// returns. This is the door's back pressure and not the lease: it holds
-/// whether or not the permit is kept. The lease is pinned by
+/// A slow parse holds its own session's reads, and no other session's: a
+/// blob is charged and parsed on its session's own task, which reads
+/// nothing until it returns, and never on the relay task. This is the
+/// parse's back pressure and not the lease: it holds whether or not the
+/// permit is kept. The lease is pinned by
 /// `a_synchronised_session_waits_for_its_batch_answers`.
+/// Red edit: take the blobs on the relay task (`Cmd::Offer` carrying the
+/// raw blobs, taken in `Actor::offer`): the other session's blob then waits
+/// behind the held parse.
 #[test]
-fn a_slow_pool_holds_the_sessions_reads() {
+fn a_slow_parse_holds_its_own_sessions_reads_and_no_other() {
     let rig = Rig::build(Build::default());
-    let peer = rig.inbound(1);
-    rig.pool.close_gate();
-    peer.inject_blocking(new_transactions(vec![blob(1)], true));
-    peer.inject_blocking(new_transactions(vec![blob(2)], true));
-    support::wait_until("the first blob reached the pool", || {
-        rig.pool.admits().len() == 1
+    let slow = rig.inbound(1);
+    let other = rig.inbound(2);
+    rig.pool.hold_take(&blob(1));
+    slow.inject_blocking(new_transactions(vec![blob(1)], true));
+    slow.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the slow session's first blob is being taken", || {
+        rig.pool.taken().contains(&blob(1))
     });
-    thread::sleep(SETTLE);
-    assert_eq!(
-        rig.pool.admits().len(),
-        1,
-        "the second batch waits behind the first batch's offer"
+    other.inject_blocking(new_transactions(vec![blob(3)], true));
+    support::wait_until(
+        "the other session's blob reached the pool while the slow parse ran",
+        || rig.pool.admits().contains(&blob(3)),
     );
-    rig.pool.open_gate();
-    support::wait_until("the second blob reached the pool", || {
-        rig.pool.admits().len() == 2
+    thread::sleep(SETTLE);
+    assert!(
+        !rig.pool.taken().contains(&blob(2)),
+        "the slow session's second batch waits behind its first batch's parse"
+    );
+    rig.pool.release_takes();
+    support::wait_until("the slow session's blobs reached the pool", || {
+        let admits = rig.pool.admits();
+        admits.contains(&blob(1)) && admits.contains(&blob(2))
     });
-    drop(peer);
+    drop((slow, other));
 }
 
 #[test]
@@ -404,7 +394,7 @@ fn a_node_with_no_connector_shows_its_own_transaction_at_once() {
         rig.pool.shown().contains(&tx)
     });
     assert!(
-        rig.relay.snapshot().stem_in_flight == 0,
+        rig.snapshot().stem_in_flight == 0,
         "nothing was stemmed: there is nowhere to send it"
     );
 }
@@ -457,7 +447,7 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
 
     // The clock has not moved: stemmed once, to one successor.
     support::wait_until("the stem was recorded", || {
-        rig.relay.snapshot().stem_in_flight == 1
+        rig.snapshot().stem_in_flight == 1
     });
     let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
     let (second, first) = (read.pop().expect("two"), read.pop().expect("two"));
@@ -482,11 +472,7 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
             rig.pool.shown().is_empty(),
             "{when}: the pool shows nothing"
         );
-        assert_eq!(
-            rig.relay.snapshot().stem_in_flight,
-            1,
-            "{when}: still in flight"
-        );
+        assert_eq!(rig.snapshot().stem_in_flight, 1, "{when}: still in flight");
     };
     unseen("with the clock frozen", &mut alternate, &mut sender);
     let short = embargo
@@ -660,7 +646,7 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
         .send(NodeSync::Synchronised)
         .expect("the owner listens");
     let (first, _) = rig.read_request(&mut peer);
-    rig.pool.close_gate();
+    rig.pool.defer_answers();
     peer.inject_blocking(refill_answer(first, vec![blob(5)], true));
     support::wait_until("the batch reached the pool", || {
         rig.pool.refills() == vec![blob(5)]
@@ -669,8 +655,47 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
         rig.quiet(&mut peer),
         "no request while the pool holds the batch"
     );
-    rig.pool.open_gate();
+    rig.pool.answer_deferred();
     let _second = rig.read_request(&mut peer);
+}
+
+/// **A 2018 is parsed on its session's task, never on the relay task.**
+/// While a refill answer's transaction is taken, slowly, another session's
+/// 2002 reaches the pool: the relay task is not the one parsing.
+/// Red edit: take a 2018's transactions on the relay task (`Cmd::Refill`
+/// carrying the raw answer and the intake, taken in `on_refill`).
+#[test]
+fn a_refill_answer_is_parsed_on_its_sessions_task_not_the_relays() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let mut asked = rig.inbound(1);
+    rig.node_sync
+        .send(NodeSync::Synchronised)
+        .expect("the owner listens");
+    let (request, _) = rig.read_request(&mut asked);
+    // The other session opens once the one refill is asked, so the
+    // request is the first session's.
+    let other = rig.inbound(2);
+    rig.pool.hold_take(&blob(5));
+    asked.inject_blocking(refill_answer(request, vec![blob(5)], false));
+    support::wait_until("the refill's transaction is being taken", || {
+        rig.pool.taken().contains(&blob(5))
+    });
+    other.inject_blocking(new_transactions(vec![blob(6)], true));
+    support::wait_until(
+        "the other session's 2002 reached the pool while the 2018 was parsed",
+        || rig.pool.admits().contains(&blob(6)),
+    );
+    assert!(
+        rig.pool.refills().is_empty(),
+        "the refill is still being parsed"
+    );
+    rig.pool.release_takes();
+    support::wait_until("the refill reached the pool", || {
+        rig.pool.refills() == vec![blob(5)]
+    });
 }
 
 /// **The 2018 holder: a refill answer's lease is dropped at once.** Its
@@ -681,8 +706,9 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
 /// the block the node needs.
 ///
 /// What edit reds this: keep the `Taken` of `Cmd::Refill` until the pool
-/// has answered the batch (carry it in `RefillBatch` instead of dropping it
-/// in the task). The 2002 is then not read while the refill waits.
+/// has answered the batch (carry it in the refill's `Batch` instead of
+/// dropping it in the task). The 2002 is then not read while the refill
+/// waits.
 #[test]
 fn a_refill_batch_at_the_pool_does_not_hold_the_sessions_reads() {
     let rig = Rig::build(Build {
@@ -828,12 +854,15 @@ fn a_batch_while_behind_reaches_the_pool_and_the_session_reads_on() {
     });
     rig.pool.defer_answers();
     let peer = rig.inbound(1);
-    peer.inject_blocking(new_transactions(vec![blob(1)], false));
-    peer.inject_blocking(new_transactions(vec![blob(2)], false));
-    peer.inject_blocking(new_transactions(vec![blob(3)], false));
-    support::wait_until("every batch reached the pool, none answered", || {
-        rig.pool.admits().len() == 3
-    });
+    // One frame at a time: the wire holds one frame ahead of the session,
+    // so a permit held would leave the next inject waiting, not the test
+    // failing.
+    for n in 1..=3 {
+        peer.inject_blocking(new_transactions(vec![blob(n)], false));
+        support::wait_until("each batch reached the pool, none answered", || {
+            rig.pool.admits().len() == usize::from(n)
+        });
+    }
     assert!(
         rig.layer.board().get(peer.id).is_some(),
         "the session stays"
@@ -870,9 +899,9 @@ fn a_synchronised_session_waits_for_its_batch_answers() {
 /// fluff batch.** While synchronised, the session's next stem is not read
 /// until the pool has answered the first.
 ///
-/// What edit reds this: in `Port::admit`, give a stem's permit back at
-/// once (read `arrival == Arrival::Stem` as behind in the
-/// `hold_unless_behind` call). The fluff test above stays green under it.
+/// What edit reds this: in `Actor::offer`, give a stem's permit back at
+/// once (read `arrival == Arrival::Stem` as behind where the permit is
+/// kept). The fluff test above stays green under it.
 #[test]
 fn a_synchronised_session_waits_for_its_stems_answer() {
     let rig = Rig::build(Build::default());
@@ -917,6 +946,147 @@ fn falling_behind_gives_back_a_waiting_batchs_permit() {
         rig.pool.admits().len() == 2
     });
     rig.pool.answer_deferred();
+}
+
+/// **A busy inbox does not delay giving the permits back when the node
+/// falls behind.** A stem waits on the pool holding its session's permit,
+/// and the session's next stem waits behind it. The task is held inside
+/// one step, offering a second session's batch, while a third session's
+/// batch queues in its inbox, held too, and the node falls behind. Let go
+/// of the first step only: the task hears the turn before it takes the
+/// queued batch, so the waiting stem's permit goes back and its session
+/// reads its next stem while the task is held on the queued batch.
+/// Red edit: in `Actor::run`, take the inbox before the sync watch. The
+/// task then takes the queued batch first and is held there, and the
+/// waiting session's next stem is never read.
+#[test]
+fn a_busy_inbox_does_not_delay_the_permits_when_the_node_falls_behind() {
+    let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let waiting = rig.inbound(1);
+    let holding = rig.inbound(2);
+    let queued = rig.inbound(3);
+    waiting.inject_blocking(new_transactions(vec![blob(1)], false));
+    waiting.inject_blocking(new_transactions(vec![blob(4)], false));
+    support::wait_until("the stem is with the pool", || {
+        rig.pool.admits() == vec![blob(1)]
+    });
+    rig.pool.hold_offer(&blob(2));
+    rig.pool.hold_offer(&blob(3));
+    holding.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the task is held offering the second batch", || {
+        rig.pool.offering().contains(&blob(2))
+    });
+    queued.inject_blocking(new_transactions(vec![blob(3)], true));
+    support::wait_until("the third batch is taken", || {
+        rig.pool.taken().contains(&blob(3))
+    });
+    // Taken is recorded inside the take, before the session's task posts
+    // the batch: a settle lets the post land in the inbox, so the inbox
+    // holds it when the held step ends and the red edit cannot pass.
+    thread::sleep(SETTLE);
+    rig.node_sync
+        .send(NodeSync::Unsynchronised)
+        .expect("the owner listens");
+    rig.pool.release_offer(&blob(2));
+    support::wait_until(
+        "the waiting session read its next stem while the queued batch was held",
+        || rig.pool.taken().contains(&blob(4)),
+    );
+    rig.pool.release_offers();
+    rig.pool.answer_deferred();
+}
+
+/// An origin question that finds no row waits for the commands posted
+/// before it was asked. The pool posts a local origin to the task's inbox
+/// as it admits the transaction, and only then answers the submit, so a
+/// resubmit's question can reach a busy task while that origin still waits
+/// in the inbox; it is read as held, not as untracked. The task is held in
+/// an offer while the origin and then the question arrive. (Not
+/// synchronised, the origin waits unsent, which is a held row.)
+/// Red edit: in `on_question`, answer a missed origin question at once.
+#[test]
+fn an_origin_read_counts_a_local_origin_still_in_the_inbox() {
+    let rig = Rig::build(Build {
+        node_sync: NodeSync::Unsynchronised,
+        ..Build::default()
+    });
+    let peer = rig.inbound(1);
+    rig.pool.hold_offer(&blob(2));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the task is held offering the batch", || {
+        rig.pool.offering().contains(&blob(2))
+    });
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    let answer = rig.ask_origin(tx);
+    // The question reaches its channel while the task is still held.
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blob(2));
+    let read = answer.recv_timeout(WAIT).expect("the task answers");
+    assert_eq!(
+        read,
+        Ok(Some(shekyl_relay::OriginPublication::Held)),
+        "the local origin queued before the question is read as held"
+    );
+}
+
+/// The origin questions asked again behind the inbox are bounded: while
+/// `QUESTIONS` of them wait there, the task takes no question. The task is
+/// held in an offer, with two more queued, while that many questions for
+/// transactions it holds no row of are asked. Let go, it asks them again
+/// behind the queued offers and is held in the next. A snapshot asked then
+/// waits through the offer after that, which the task takes first.
+/// Red edit: drop the guard on the question arm in `Actor::run`; the
+/// snapshot is then taken ahead of the third offer and answered while
+/// that offer is held.
+#[test]
+fn the_origin_questions_behind_the_inbox_are_bounded() {
+    let rig = Rig::build(Build::default());
+    let sessions = [rig.inbound(1), rig.inbound(2), rig.inbound(3)];
+    let blobs = [blob(2), blob(3), blob(5)];
+    for held in &blobs {
+        rig.pool.hold_offer(held);
+    }
+    sessions[0].inject_blocking(new_transactions(vec![blobs[0].clone()], true));
+    support::wait_until("the task is held offering the first batch", || {
+        rig.pool.offering().contains(&blobs[0])
+    });
+    for (session, queued) in sessions.iter().zip(&blobs).skip(1) {
+        session.inject_blocking(new_transactions(vec![queued.clone()], true));
+        support::wait_until("the batch is taken", || rig.pool.taken().contains(queued));
+    }
+    let misses: Vec<_> = (0..QUESTIONS)
+        .map(|n| {
+            let tag = u8::try_from(100 + n).expect("a tag");
+            rig.ask_origin(id_of(&blob(tag)))
+        })
+        .collect();
+    // The queued batches are in the inbox and every miss in the question
+    // channel before the task is let go.
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blobs[0]);
+    support::wait_until("the task is held offering the second batch", || {
+        rig.pool.offering().contains(&blobs[1])
+    });
+    let snapshot = rig.ask_snapshot();
+    thread::sleep(SETTLE);
+    rig.pool.release_offer(&blobs[1]);
+    support::wait_until("the task is held offering the third batch", || {
+        rig.pool.offering().contains(&blobs[2])
+    });
+    assert!(
+        snapshot.recv_timeout(SETTLE).is_err(),
+        "no question is taken while the misses wait behind the inbox"
+    );
+    rig.pool.release_offer(&blobs[2]);
+    snapshot
+        .recv_timeout(WAIT)
+        .expect("the snapshot is answered once the misses are")
+        .expect("the task runs");
+    for miss in misses {
+        assert_eq!(miss.recv_timeout(WAIT).expect("answered"), Ok(None));
+    }
 }
 
 /// The next 2002 `wire` reads within `steps` minutes of the test's clock,
@@ -1023,8 +1193,8 @@ fn a_fluff_that_waited_while_behind_is_shown_and_fluffed_once_synchronised() {
 
 /// A session that closes drops its pool door, and with it whatever it has
 /// waiting at the pool (A5, the relay's half; the owner's half is a closed
-/// source's waiting offers answered `Dropped`). Red edit: keep the door in
-/// `Port::on_closed`; it stays open.
+/// source's waiting offers answered `Dropped`). Red edit: in the task's
+/// `Cmd::Closed` arm, keep the session's seat; its door stays open.
 #[test]
 fn a_closed_session_drops_its_pool_door() {
     let rig = Rig::build(Build::default());

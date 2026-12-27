@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 use shekyl_daemon_rpc::tor_facts::TorHandle;
 use shekyl_p2p::OriginVerdict as RelayVerdict;
 use shekyl_p2p::{
-    Admit, Answered, Arrival, ClaimCarrier, ComplementAnswer, CoreSyncData, DialEnd, Established,
-    LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionFacts,
-    SessionPool, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner, SyncPlace, SyncPlaces,
-    Taken, TorPlan, TxId,
+    Admit, Charged, ClaimCarrier, ComplementAnswer, CoreSyncData, DialEnd, Established, Intake,
+    LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionDoor,
+    SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds, SyncInbound,
+    SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
@@ -83,21 +83,21 @@ static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
 struct EmptyPool;
 
 impl PoolDoor for EmptyPool {
-    fn session(&self, _: SocketId) -> Arc<dyn SessionPool> {
-        Arc::new(EmptyPool)
+    fn session(&self, _: SocketId) -> (SessionDoor, Intake) {
+        (SessionDoor::new(()), Arc::new(EmptyPool))
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
         answer(Box::new(Vec::new));
     }
-    fn shown_ids(&self) -> Vec<TxId> {
-        Vec::new()
+    fn shown_then(&self, answer: ShownAnswer) {
+        answer(Box::new(Vec::new));
     }
 }
 
-impl SessionPool for EmptyPool {
-    fn offer(&self, _: &[u8], _: Arrival, answered: Answered) {
-        answered(Admit::RefusedForm);
+impl SessionIntake for EmptyPool {
+    fn take(&self, _: &[u8]) -> Result<Box<dyn Charged>, Admit> {
+        Err(Admit::RefusedForm)
     }
 }
 

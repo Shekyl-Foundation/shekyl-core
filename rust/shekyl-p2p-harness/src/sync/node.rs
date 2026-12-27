@@ -84,6 +84,7 @@ struct HarnessAsks;
 impl shekyl_p2p_session::Asks for HarnessAsks {
     type Sync = shekyl_chain_sync_runtime::owner::SyncKey;
     type Relay = ();
+    type RelayIntake = ();
 }
 
 /// The peers and relay owners, and the probe sink: a recorder. It holds
@@ -116,12 +117,25 @@ impl PeerOwner for Recorder {
 
 impl RelayOwner for Recorder {
     type Ask = ();
+    type Intake = ();
 
-    fn new_transactions(&self, session: &Established, _batch: NewTransactions, taken: Taken) {
+    fn new_transactions(
+        &self,
+        session: &Established,
+        _intake: &(),
+        _batch: NewTransactions,
+        taken: Taken,
+    ) {
         self.record().transactions.push(session.id());
         drop(taken);
     }
-    fn stem_transaction(&self, session: &Established, _stem: StemTransaction, taken: Taken) {
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        _intake: &(),
+        _stem: StemTransaction,
+        taken: Taken,
+    ) {
         self.record().transactions.push(session.id());
         drop(taken);
     }
@@ -145,6 +159,7 @@ impl RelayOwner for Recorder {
     fn txpool_refill(
         &self,
         _session: &Established,
+        _intake: &(),
         _key: (),
         _place: RequestPlace<shekyl_p2p_session::Complement, ()>,
         _reply: ResponseTxpoolComplement,
@@ -450,7 +465,7 @@ impl Node {
             owners: Owners::<HarnessAsks> {
                 peers: Arc::clone(&recorder) as Arc<dyn PeerOwner>,
                 sync: Arc::new(sync_port),
-                relay: Arc::clone(&recorder) as Arc<dyn RelayOwner<Ask = ()>>,
+                relay: Arc::clone(&recorder) as Arc<dyn RelayOwner<Ask = (), Intake = ()>>,
                 probes: Some(Arc::clone(&recorder) as Arc<dyn ProbeSink>),
                 sessions: None,
                 established: None,

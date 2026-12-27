@@ -566,8 +566,8 @@ async fn dispatch(
         }
         Id::RelayStats => {
             request::<wire::RelayStats>(params)?;
-            let p2p = Arc::clone(&state.handles.p2p);
-            framed(blocking(move || crate::methods::relay_stats(p2p.as_ref())).await?)
+            // Asked of the relay task and awaited here: no worker waits.
+            framed(crate::methods::relay_stats(state.handles.p2p.as_ref()).await?)
         }
         Id::OptionSet => {
             let req = request::<wire::OptionSet>(params)?;
