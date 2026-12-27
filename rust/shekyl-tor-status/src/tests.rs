@@ -27,7 +27,7 @@ fn managed() -> TorStatus {
             respawn_count: 0,
             progress: Some(30),
             flagged: false,
-            fix: vec![],
+            fix: vec![].into(),
             onion: None,
             bootstrap: None,
             carriage: Carriage::Gone,
@@ -228,7 +228,7 @@ fn table() -> Vec<TorStatus> {
     ) {
         table.push(with_tor(|tor| {
             tor.cause = Some(TorCause::Missing);
-            tor.fix = vec![fix];
+            tor.fix = vec![fix].into();
         }));
     }
     for carriage in with_unknown(
@@ -681,7 +681,7 @@ fn the_fixes_sentence_is_each_fix_s_own_words_joined() {
         tor.state = TorState::Waiting;
         tor.cause = Some(TorCause::Missing);
         tor.progress = None;
-        tor.fix = fixes.clone();
+        tor.fix = fixes.clone().into();
     });
     let line = render(&status, None);
     assert!(line.ends_with(&each.join(" ")), "{line}");
@@ -693,7 +693,7 @@ fn the_fixes_sentence_is_each_fix_s_own_words_joined() {
         tor.state = TorState::Waiting;
         tor.cause = Some(TorCause::Missing);
         tor.progress = None;
-        tor.fix = vec![Fix::RestoreManaged, later];
+        tor.fix = vec![Fix::RestoreManaged, later].into();
     });
     let line = render(&status, None);
     assert!(
@@ -716,7 +716,7 @@ fn the_flag_is_a_neutral_fact_and_its_remedy_is_the_node_s_fix() {
             tor.progress = None;
             tor.carriage = Carriage::Carries;
             tor.flagged = true;
-            tor.fix = vec![remedy.clone()];
+            tor.fix = vec![remedy.clone()].into();
         });
         let line = render(&status, None);
         assert!(
@@ -800,7 +800,7 @@ fn every_combination_has_one_fate_and_the_line_says_it() {
                             respawn_count: 0,
                             progress: None,
                             flagged: false,
-                            fix: vec![],
+                            fix: vec![].into(),
                             onion: None,
                             bootstrap: None,
                             carriage,
@@ -877,7 +877,7 @@ fn every_combination_has_one_fate_and_the_line_says_it() {
                             respawn_count: 0,
                             progress: None,
                             flagged: false,
-                            fix: vec![],
+                            fix: vec![].into(),
                             onion: None,
                             bootstrap: None,
                             carriage,
@@ -1041,4 +1041,53 @@ fn a_node_names_the_node_and_a_wallet_names_this_computer() {
             && wallet.contains("Check this computer's date and time."),
         "{wallet}"
     );
+}
+
+/// **A reader never stores an unknown keyword whole** (Rick, 2026-12-26):
+/// a keyword or a state's key this build does not know is kept cut to
+/// `UNKNOWN_TAG_MAX` bytes, and the reply still reads.
+///
+/// Red edit: keep `other.to_owned()` in the keyword set's reader.
+#[test]
+fn an_unknown_keyword_is_kept_cut() {
+    let long = "x".repeat(UNKNOWN_TAG_MAX * 10);
+    let setting: TorSetting = serde_json::from_value(serde_json::json!(long)).expect("reads");
+    let TorSetting::Unknown { tag } = setting else {
+        panic!("an unknown keyword");
+    };
+    assert!(
+        tag.len() <= UNKNOWN_TAG_MAX && tag.ends_with('\u{2026}'),
+        "{tag}"
+    );
+    let skew: Skew = serde_json::from_value(serde_json::json!({ long.clone(): 5 })).expect("reads");
+    let Skew::Unknown { tag } = skew else {
+        panic!("an unknown state");
+    };
+    assert!(tag.len() <= UNKNOWN_TAG_MAX, "{tag}");
+    let short: TorSetting = serde_json::from_value(serde_json::json!("bridged")).expect("reads");
+    assert_eq!(
+        short,
+        TorSetting::Unknown {
+            tag: "bridged".to_owned()
+        }
+    );
+}
+
+/// **A keyword list holds each keyword once, at most its set's size**: its
+/// writer drops a repeat, and a reader refuses a list past the set's size.
+///
+/// Red edit: make `KeywordList`'s reader accept any count.
+#[test]
+fn a_keyword_list_is_held_to_its_sets_size() {
+    let fixes = KeywordList::from(vec![Fix::Operator, Fix::Operator, Fix::ClearnetOn]);
+    assert_eq!(&*fixes, &[Fix::Operator, Fix::ClearnetOn]);
+    let past: Vec<&str> = Fix::KEYWORDS
+        .iter()
+        .copied()
+        .chain(std::iter::once("operator"))
+        .collect();
+    assert!(serde_json::from_value::<KeywordList<Fix>>(serde_json::json!(past)).is_err());
+    let all: KeywordList<Fix> =
+        serde_json::from_value(serde_json::json!(Fix::KEYWORDS)).expect("the whole set reads");
+    assert_eq!(all.len(), KeywordList::<Fix>::MAX);
 }

@@ -1571,7 +1571,7 @@ impl RegtestDaemon {
             .revision
             .shown()
             .expect("the harness's own listener is shown Status")
-            .0
+            .into_string()
     }
 
     /// Every transaction this daemon holds in its pool, broadcast or not —
@@ -2276,7 +2276,7 @@ impl RegtestDaemon {
             key_images.len(),
             "chain_spent is positional; a short reply is unreadable"
         );
-        spent
+        spent.into_vec()
     }
 }
 

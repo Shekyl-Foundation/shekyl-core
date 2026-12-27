@@ -38,9 +38,9 @@
 use shekyl_economics::{project_at_tip, TipOperands};
 use shekyl_rpc_types::hex128::HexU128;
 use shekyl_rpc_types::kinds::{
-    Count, Duration, Height, Integer, Micro, Size, Text, Time, Withheld,
+    BoundedText, Count, Duration, Height, Integer, Micro, Size, Time, Withheld,
 };
-use shekyl_rpc_types::wire::daemon::{ConnectorMap, DaemonStatus, GrantName};
+use shekyl_rpc_types::wire::daemon::{ConnectorMap, DaemonStatus, GrantName, REVISION_MAX};
 use shekyl_rpc_types::HashHex;
 use shekyl_units::wire::AtomicUnitsString;
 
@@ -266,7 +266,7 @@ pub fn daemon_status(
         }) => (
             Withheld::Shown(posture),
             Withheld::Shown(origination),
-            Withheld::Shown(sync_connector),
+            Withheld::Shown(sync_connector.into()),
             Withheld::Shown(shekyl_rpc_types::Nullable(tor_quiet)),
             Withheld::Shown(shekyl_rpc_types::Nullable(tor)),
         ),
@@ -340,7 +340,7 @@ pub fn daemon_status(
         ),
         revision: shown(
             on,
-            Text(
+            BoundedText::<REVISION_MAX>::new(
                 status
                     .as_ref()
                     .map_or_else(String::new, |(s, _)| s.version.clone()),

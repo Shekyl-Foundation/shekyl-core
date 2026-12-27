@@ -71,7 +71,10 @@ pub fn parse_bootstrap_progress(reply: &ControlReply) -> Option<u8> {
         .find_map(|tok| tok.strip_prefix("PROGRESS="))?;
     // A percent is 0..=100; anything outside is malformed (not a reading), so it can
     // never be seen as `>= 100` and falsely gate `Ready`.
-    value.parse::<u8>().ok().filter(|&percent| percent <= 100)
+    value
+        .parse::<u8>()
+        .ok()
+        .filter(|&percent| percent <= shekyl_tor_status::PROGRESS_MAX)
 }
 
 /// One poll iteration's decision: what to publish and whether to keep polling.
@@ -96,7 +99,9 @@ pub(crate) fn bootstrap_step(peak: u8, parsed: Option<u8>) -> (BootstrapStep, u8
     match parsed {
         // `parse_bootstrap_progress` already rejects >100, so `Some` is 0..=100; the
         // `>= 100` guard is kept so the gate is robust independent of that filter.
-        Some(progress) if progress >= 100 => (BootstrapStep::Ready, peak),
+        Some(progress) if progress >= shekyl_tor_status::PROGRESS_MAX => {
+            (BootstrapStep::Ready, peak)
+        }
         Some(progress) => {
             // Clamp: a Tor `PROGRESS=` regression never lowers the published value, so
             // the "Connecting… n%" UX never renders backward (monotone telemetry).
