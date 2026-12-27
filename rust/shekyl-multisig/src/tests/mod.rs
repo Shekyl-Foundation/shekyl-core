@@ -19,6 +19,7 @@ pub(crate) fn single_address(network: Network) -> String {
         [0x11; 32],
         [0x22; 32],
         [0x33; MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![0x44; PQC_PAYLOAD_LEN],
     )
     .encode()
@@ -34,6 +35,7 @@ pub(crate) fn group_payload(network: Network, fill: u8) -> MultisigAddressPayloa
         2,
         [fill; 32],
         [fill; 32],
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![fill; HYBRID_KEM_PUBKEY_LEN],
         (1..=2)
             .map(|k| vec![fill.wrapping_add(k); HYBRID_KEM_PUBKEY_LEN])

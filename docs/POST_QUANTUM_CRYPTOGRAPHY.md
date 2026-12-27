@@ -689,17 +689,17 @@ within Bech32m's proven checksum detection range (<1023 characters):
 
 Example structure:
 ```
-shekyl1<version 0x01><spend_key 32B><view_key 32B><ek_bind_tag 16B><checksum>
+shekyl1<version 0x01><spend_key 32B><view_key 32B><msg_sign_pk 48B><claim_anchor 32B><ek_bind_tag 16B><checksum>
 /skpq1<ml_kem_first_592B><checksum>
 /skpq21<ml_kem_last_592B><checksum>
 ```
 
 | Segment | HRP | Raw bytes | Bech32m chars (approx) |
 |---|---|---|---|
-| Classical | `shekyl` | 1 + 64 + 16 = 81 | ~140 |
+| Classical | `shekyl` | 1 + 64 + 48 + 32 + 16 = 161 | ~271 |
 | PQC-A | `skpq` | 592 | ~956 |
 | PQC-B | `skpq2` | 592 | ~957 |
-| **Total** | — | **1265** | **~2055** |
+| **Total** | — | **1345** | **~2186** |
 
 Design notes:
 
@@ -707,7 +707,7 @@ Design notes:
   a compact registry-backed form — tracked in `FOLLOWUPS.md`, "Solo address
   registry", a genesis-consensus decision, not scheduled).
 - The classical segment alone (`shekyl1...`), **without** the 16-byte
-  `ek_bind_tag` (65 B, ~113 chars), is sufficient for view-only wallets,
+  `ek_bind_tag` (145 B, ~245 chars), is sufficient for view-only wallets,
   human identification, and scanning infrastructure. It is a non-payable
   label; the tag exists only to bind PQC segments, which the label lacks.
 - The `/`-separated PQC segments carry the ML-KEM-768 encapsulation key
@@ -729,6 +729,15 @@ Design notes:
   rejects on mismatch. It is a splice/transcription detector (16 bytes: 2^128
   classical, 2^64 Grover), not a cryptographic binding against a preimage
   adversary who could substitute the whole address anyway.
+- **`claim_anchor` names the account's claim keys.** It is the 32-byte
+  frame, under the network's name, of the account's two claim public keys
+  (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.2). A payer writes it into each
+  output's PQC leaf record, so that the output can be claimed only by the
+  holder of those keys. An anchor that is not the name frame of its two keys
+  can be written into a record but can never be claimed, since a claim's
+  verifier recomputes the frame with the network's name_id. An address in
+  the layout before the anchor decodes completely, checksums included, and
+  is refused as from an earlier Shekyl version.
 - The three-segment design ensures each individual Bech32m string stays
   within the proven error-detection range of the Bech32m checksum polynomial —
   an invariant now pinned by `const _` compile-time asserts in `address.rs`, so

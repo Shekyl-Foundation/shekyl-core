@@ -69,22 +69,6 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
     let (group_pk, group_sk) = kem.keypair_generate().unwrap();
     let (member_pks, member_sks): (Vec<_>, Vec<_>) =
         (0..n).map(|_| kem.keypair_generate().unwrap()).unzip();
-    let address = MultisigAddressPayload::new(
-        Network::Testnet,
-        n,
-        m,
-        (ED25519_BASEPOINT_POINT * b).compress().to_bytes(),
-        split.y_group,
-        kem_bytes(&group_pk),
-        member_pks.iter().map(kem_bytes).collect(),
-    )
-    .unwrap();
-    let mut transport = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(transport.as_mut());
-    let envelope_keys: Vec<_> = (0..n)
-        .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
-        .collect();
-    let envelope_publics: Vec<_> = envelope_keys.iter().map(|(pk, _)| pk.clone()).collect();
     // Each member draws its own claim seed. Only the anchor is collected.
     // The seeds stay in this process because the ceremony has no transport
     // yet; they are not an argument of the dealer's handover
@@ -97,6 +81,34 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         .map(|seed| seed.claim_public_keys(Network::Testnet).unwrap().anchor())
         .collect();
     refuse_repeated_anchor(&claim_anchors).unwrap();
+    let b_group = (ED25519_BASEPOINT_POINT * b).compress().to_bytes();
+    // The dealer frames the members' anchors into the group's (§12.3).
+    let group = shekyl_crypto_pq::claim_key::group_anchor(
+        Network::Testnet,
+        &b_group,
+        &split.y_group,
+        m,
+        n,
+        &claim_anchors,
+    )
+    .unwrap();
+    let address = MultisigAddressPayload::new(
+        Network::Testnet,
+        n,
+        m,
+        b_group,
+        split.y_group,
+        *group.as_bytes(),
+        kem_bytes(&group_pk),
+        member_pks.iter().map(kem_bytes).collect(),
+    )
+    .unwrap();
+    let mut transport = Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(transport.as_mut());
+    let envelope_keys: Vec<_> = (0..n)
+        .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
+        .collect();
+    let envelope_publics: Vec<_> = envelope_keys.iter().map(|(pk, _)| pk.clone()).collect();
 
     let handovers: Vec<_> = (0u8..)
         .zip(envelope_keys)

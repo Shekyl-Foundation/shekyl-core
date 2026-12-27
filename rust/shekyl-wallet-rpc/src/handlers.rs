@@ -384,6 +384,7 @@ mod tests {
             [0xAA; 32],
             [0xBB; 32],
             [0xEE; 48],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0xCC; 1184],
         )
         .encode()

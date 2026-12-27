@@ -474,8 +474,10 @@ pub(crate) struct FeeDirective {
 pub(crate) enum TxOutputContext {
     /// User payment. `amount` is the only confidential field.
     Payment {
+        /// Boxed: a destination holds a whole address, far larger than
+        /// the change variant.
         #[zeroize(skip)]
-        dest: OutputDestination,
+        dest: Box<OutputDestination>,
         amount: u64,
     },
     /// Change-to-self intent (no amount on the message).

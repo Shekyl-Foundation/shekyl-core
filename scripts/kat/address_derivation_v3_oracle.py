@@ -90,7 +90,7 @@ VIEW_INFO = b"shekyl-ed25519-view"
 KEM_INFO = b"shekyl-ml-kem-768"
 MLKEM_CHACHA_SEED_PREFIX = b"shekyl-mlkem-chacha-seed"
 ADDRESS_VERSION_V1 = 0x01
-CLASSICAL_ADDRESS_LEN = 1 + 32 + 32 + 48  # version, spend, view, SLH-DSA-192s pk
+CLASSICAL_ADDRESS_LEN = 1 + 32 + 32 + 48 + 32  # version, spend, view, SLH-DSA-192s pk, claim anchor
 ML_KEM_768_EK_LEN = 1184
 ML_KEM_768_DK_LEN = 2400
 

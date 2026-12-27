@@ -221,6 +221,7 @@ mod tests {
             [0xaa; 32],
             [0xbb; 32],
             [0xee; crate::MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0xcc; crate::PQC_PAYLOAD_LEN],
         )
         .encode()

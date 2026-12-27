@@ -543,6 +543,7 @@ fn a_group_whose_keys_cannot_be_paid_is_refused_at_the_request() {
         2,
         [0u8; 32],
         [0x11; 32],
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         kem(0x21),
         vec![kem(0x31), kem(0x41), kem(0x51)],
     )

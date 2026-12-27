@@ -536,6 +536,7 @@ mod tests {
             m,
             point(ED25519_BASEPOINT_POINT),
             point(*shekyl_curve_generators::T),
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             kem_bytes(&kem.keypair_generate().unwrap().0),
             (0..n)
                 .map(|_| kem_bytes(&kem.keypair_generate().unwrap().0))

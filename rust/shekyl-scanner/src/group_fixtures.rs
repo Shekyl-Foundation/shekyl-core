@@ -66,6 +66,7 @@ pub fn test_group(network: Network, n: u8, m: u8) -> TestGroup {
         m,
         b_point.compress().to_bytes(),
         y_point.compress().to_bytes(),
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         kem_bytes(&group_pk),
         member_pks.iter().map(kem_bytes).collect(),
     )

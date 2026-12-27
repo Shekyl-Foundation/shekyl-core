@@ -790,7 +790,10 @@ Pinned here; registered with the code that uses them (rule 30).
   `name`. A V4 verifier recomputes the anchor with the network's
   `name_id`, so an anchor from one network cannot stand on another,
   whatever network its keys were derived for. It binds the name, not
-  the genesis-derived id, so a regenerated genesis moves no anchor.
+  the genesis-derived id, so a regenerated genesis moves no anchor. An
+  anchor that is not the name frame of its two keys can be written into a
+  record but can never be claimed, since a claim's verifier recomputes the
+  frame with the network's name_id.
 - **The ML-DSA-65 claim key is FIPS 204's key generation from `ξ`
   itself** (`ml_dsa_65::KG::keygen_from_seed`), not the ChaCha20 stream
   over 32 seed bytes the workspace's other ML-DSA keys come from

@@ -147,6 +147,7 @@ mod tests {
             [0x11; 32],
             BASEPOINT,
             [0x22; MSG_SIGN_PK_LEN],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0x33; PQC_PAYLOAD_LEN],
         )
     }

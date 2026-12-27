@@ -664,11 +664,13 @@ mod tests {
     /// different key" is expressed as what it really is: a different
     /// address.
     fn segment_with(spend: &[u8; 32], slh: &[u8; SLH_192S_PK_LEN]) -> BoundClassicalSegment {
-        let mut classical = Vec::with_capacity(1 + 32 + 32 + SLH_192S_PK_LEN);
+        let mut classical =
+            Vec::with_capacity(1 + 32 + 32 + SLH_192S_PK_LEN + shekyl_address::CLAIM_ANCHOR_LEN);
         classical.push(shekyl_address::ADDRESS_VERSION_V1);
         classical.extend_from_slice(spend);
         classical.extend_from_slice(&VIEW_PK);
         classical.extend_from_slice(slh);
+        classical.extend_from_slice(&[0xa5; shekyl_address::CLAIM_ANCHOR_LEN]);
         BoundClassicalSegment::from_address_parts(NET, &classical, &TEST_EK)
             .expect("fixture segment")
     }

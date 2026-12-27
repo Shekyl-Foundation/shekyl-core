@@ -555,6 +555,7 @@ fn destination_payable(destination: &TxDestination, network: Network) -> Result<
 fn recipient_reason(err: &AddressError) -> &'static str {
     match err {
         AddressError::NetworkMismatch { .. } => "recipient address is for another network",
+        AddressError::EarlierVersion { .. } => "recipient address is from an earlier version",
         AddressError::UnsupportedVersion { .. } => {
             "recipient address uses a version this wallet does not pay"
         }

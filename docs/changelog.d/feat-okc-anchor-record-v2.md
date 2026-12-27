@@ -4,3 +4,11 @@
   under another network's prefixes fails its tag as well as its prefix.
   Every address string changes; addresses from an earlier build are refused.
   (`PQ_OUTPUT_KEY_CUSTODY.md` §12, OKC-Q1 slice 2.)
+- **An address carries its account's claim anchor.** The classical segment
+  gains a 32-byte `claim_anchor` after the message-signing key, in place at
+  version `0x01` (145 bytes alone, 161 with the tag), and the multisig
+  address's payload carries the group's anchor after `Y_group`, in place at
+  version `0x02`. A member file whose address's group anchor is not the frame
+  of its members' anchors is refused. An address in the layout before the
+  anchor is refused as from an earlier Shekyl version, and one of another
+  network as of the wrong network. (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.3.)

@@ -51,6 +51,7 @@ fn group(n: u8, m: u8) -> Group {
         m,
         b_group,
         y_group,
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         kem_pubkey_bytes(&group_pk),
         member_pks.iter().map(kem_pubkey_bytes).collect(),
     )
@@ -163,6 +164,7 @@ fn check_group_keys_agrees_with_construct_multisig_output() {
             a.m_required(),
             b,
             y,
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             group_kem,
             members,
         )
@@ -767,6 +769,7 @@ fn rebuild(
         g.address.m_required(),
         *g.address.b_group(),
         y_group,
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         g.address.group_kem_pubkey().to_vec(),
         members,
     )

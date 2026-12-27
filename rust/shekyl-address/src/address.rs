@@ -8,7 +8,8 @@
 //! A Shekyl address consists of up to three Bech32m segments joined by `/`:
 //!
 //! 1. **Classical**:
-//!    `<hrp>1<version><spend_key><view_key><msg_sign_pk><ek_bind_tag>` (~220 chars)
+//!    `<hrp>1<version><spend_key><view_key><msg_sign_pk><claim_anchor><ek_bind_tag>`
+//!    (~270 chars)
 //! 2. **PQC-A**: `<pqc_a_hrp>1<first_half_ml_kem_key>` (~960 chars)
 //! 3. **PQC-B**: `<pqc_b_hrp>1<second_half_ml_kem_key>` (~960 chars)
 //!
@@ -17,7 +18,7 @@
 //! pin at compile time, so a future key-size increase (e.g. a V4 lattice key)
 //! becomes a build error rather than a Bech32m checksum that validates but is
 //! no longer proven to detect. The classical segment alone (without the tag,
-//! 113 B) is sufficient for human identification and view-only wallets; the
+//! 145 B) is sufficient for human identification and view-only wallets; the
 //! PQC segments are machine-handled. Paying decodes through
 //! [`PaymentAddress`], which refuses that display form.
 //!
@@ -33,6 +34,19 @@
 //! own PQ key (SM-R-6 R6-a). Derived from the master seed scoped by
 //! `(network, seed_format)` like every other wallet key (SM-R-4 R4-c) —
 //! published keys must not link addresses across networks.
+//!
+//! ## `claim_anchor` — what a post-quantum claim must open (OKC-D1)
+//!
+//! The fifth classical-segment field is the account's 32-byte claim anchor,
+//! `frame("shekyl/claim-anchor-v1", name_id, [ml_dsa_65_pk, slh_dsa_pk])`
+//! over its two claim keys (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.2). A payer
+//! binds it into every output's PQC record, so after V4's switch only the
+//! holder of those claim keys can claim the output. It is in both the
+//! payable and the display form, since the display form is the account's
+//! identity, and it went in place at [`ADDRESS_VERSION_V1`] before any
+//! deployment. A string of the layout before it is refused as
+//! [`AddressError::EarlierVersion`] when it decodes completely in that
+//! layout, so the user is told to ask for a current address.
 //!
 //! ## `ek_bind_tag` — binding the PQC segments to the classical segment
 //!
@@ -91,8 +105,13 @@ const PUBKEY_LEN: usize = 32;
 /// `SLH_192S_PK_LEN`, so drift is a build error there.
 pub const MSG_SIGN_PK_LEN: usize = 48;
 
-/// Classical key-material total: spend + view + msg_sign_pk.
-pub const CLASSICAL_PAYLOAD_LEN: usize = 2 * PUBKEY_LEN + MSG_SIGN_PK_LEN;
+/// The claim anchor's width, the classical segment's fifth field. A literal
+/// for the same reason as [`MSG_SIGN_PK_LEN`]; `shekyl-crypto-pq`
+/// const-asserts it against its own `CLAIM_ANCHOR_LEN`.
+pub const CLAIM_ANCHOR_LEN: usize = 32;
+
+/// Classical key-material total: spend + view + msg_sign_pk + claim_anchor.
+pub const CLASSICAL_PAYLOAD_LEN: usize = 2 * PUBKEY_LEN + MSG_SIGN_PK_LEN + CLAIM_ANCHOR_LEN;
 
 /// Length of the ek-binding tag carried in the full-address classical segment
 /// (a domain-separated cSHAKE256 commitment to the ML-KEM encapsulation key,
@@ -100,7 +119,7 @@ pub const CLASSICAL_PAYLOAD_LEN: usize = 2 * PUBKEY_LEN + MSG_SIGN_PK_LEN;
 pub const EK_BIND_TAG_LEN: usize = 16;
 
 // Classical-segment byte layout:
-// `version || spend || view || msg_sign_pk || [ek_bind_tag]`.
+// `version || spend || view || msg_sign_pk || claim_anchor || [ek_bind_tag]`.
 // Every offset and segment length is derived from the field sizes, so decode
 // slicing never hard-codes a literal offset that could drift if the layout
 // changes again.
@@ -112,18 +131,27 @@ const SPEND_OFFSET: usize = VERSION_LEN;
 const VIEW_OFFSET: usize = SPEND_OFFSET + PUBKEY_LEN;
 /// Offset of the message-signing public key (the fourth field).
 const MSG_SIGN_PK_OFFSET: usize = VIEW_OFFSET + PUBKEY_LEN;
+/// Offset of the claim anchor (the fifth field).
+const CLAIM_ANCHOR_OFFSET: usize = MSG_SIGN_PK_OFFSET + MSG_SIGN_PK_LEN;
 /// Length of the display/view-only classical segment
-/// (`version || spend || view || msg_sign_pk`); also the offset at which
-/// the `ek_bind_tag` begins in the full form. Offsets stay private —
+/// (`version || spend || view || msg_sign_pk || claim_anchor`); also the
+/// offset at which the `ek_bind_tag` begins in the full form. Offsets stay private —
 /// callers assemble and split through [`classical_segment_bytes`] and
 /// [`ClassicalFields::parse`].
-pub const CLASSICAL_SEGMENT_LEN: usize = MSG_SIGN_PK_OFFSET + MSG_SIGN_PK_LEN;
+pub const CLASSICAL_SEGMENT_LEN: usize = CLAIM_ANCHOR_OFFSET + CLAIM_ANCHOR_LEN;
 /// Length of the full-address classical segment (adds the `ek_bind_tag`).
 /// Fixed-width by construction — the message-signing preimage binds this
 /// exact byte string (SM-R-3).
 pub const CLASSICAL_BOUND_SEGMENT_LEN: usize = CLASSICAL_SEGMENT_LEN + EK_BIND_TAG_LEN;
 /// The offset-derived layout must agree with the exported payload length.
 const _: () = assert!(CLASSICAL_SEGMENT_LEN == VERSION_LEN + CLASSICAL_PAYLOAD_LEN);
+
+/// The display segment's length in the layout before the claim anchor: one
+/// address version earlier, at the same version byte. Read only to name an
+/// old string as [`AddressError::EarlierVersion`]; nothing is decoded from it.
+const PRE_ANCHOR_SEGMENT_LEN: usize = CLASSICAL_SEGMENT_LEN - CLAIM_ANCHOR_LEN;
+/// The full classical segment's length in that layout.
+const PRE_ANCHOR_BOUND_SEGMENT_LEN: usize = PRE_ANCHOR_SEGMENT_LEN + EK_BIND_TAG_LEN;
 
 /// Domain of the ek-binding tag: the signing envelope's frame under the
 /// network's name, `frame(this domain, name_id, [ml_kem_ek])`, read to
@@ -137,8 +165,8 @@ const _: () = assert!(CLASSICAL_SEGMENT_LEN == VERSION_LEN + CLASSICAL_PAYLOAD_L
 const EK_BIND: NameDomain<1> = NameDomain::new(b"shekyl/ek-bind-v2");
 
 /// Assemble the display/view-only classical payload
-/// (`version ‖ spend ‖ view ‖ msg_sign_pk`). The one write of that
-/// layout: the encoder and every keys-blob fill go through here so
+/// (`version ‖ spend ‖ view ‖ msg_sign_pk ‖ claim_anchor`). The one write
+/// of that layout: the encoder and every keys-blob fill go through here so
 /// offsets cannot drift.
 #[must_use]
 pub fn classical_segment_bytes(
@@ -146,16 +174,18 @@ pub fn classical_segment_bytes(
     spend_key: &[u8; PUBKEY_LEN],
     view_key: &[u8; PUBKEY_LEN],
     msg_sign_pk: &[u8; MSG_SIGN_PK_LEN],
+    claim_anchor: &[u8; CLAIM_ANCHOR_LEN],
 ) -> [u8; CLASSICAL_SEGMENT_LEN] {
     let mut out = [0u8; CLASSICAL_SEGMENT_LEN];
     out[0] = version;
     out[SPEND_OFFSET..VIEW_OFFSET].copy_from_slice(spend_key);
     out[VIEW_OFFSET..MSG_SIGN_PK_OFFSET].copy_from_slice(view_key);
-    out[MSG_SIGN_PK_OFFSET..CLASSICAL_SEGMENT_LEN].copy_from_slice(msg_sign_pk);
+    out[MSG_SIGN_PK_OFFSET..CLAIM_ANCHOR_OFFSET].copy_from_slice(msg_sign_pk);
+    out[CLAIM_ANCHOR_OFFSET..CLASSICAL_SEGMENT_LEN].copy_from_slice(claim_anchor);
     out
 }
 
-/// The four fields of a classical segment, borrowed from a
+/// The five fields of a classical segment, borrowed from a
 /// [`CLASSICAL_SEGMENT_LEN`]-byte buffer. Offsets stay in this module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClassicalFields<'a> {
@@ -163,6 +193,7 @@ pub struct ClassicalFields<'a> {
     pub spend_key: &'a [u8; PUBKEY_LEN],
     pub view_key: &'a [u8; PUBKEY_LEN],
     pub msg_sign_pk: &'a [u8; MSG_SIGN_PK_LEN],
+    pub claim_anchor: &'a [u8; CLAIM_ANCHOR_LEN],
 }
 
 impl<'a> ClassicalFields<'a> {
@@ -189,7 +220,10 @@ impl<'a> ClassicalFields<'a> {
             view_key: bytes[VIEW_OFFSET..MSG_SIGN_PK_OFFSET]
                 .try_into()
                 .expect("length checked above"),
-            msg_sign_pk: bytes[MSG_SIGN_PK_OFFSET..CLASSICAL_SEGMENT_LEN]
+            msg_sign_pk: bytes[MSG_SIGN_PK_OFFSET..CLAIM_ANCHOR_OFFSET]
+                .try_into()
+                .expect("length checked above"),
+            claim_anchor: bytes[CLAIM_ANCHOR_OFFSET..CLASSICAL_SEGMENT_LEN]
                 .try_into()
                 .expect("length checked above"),
         })
@@ -305,6 +339,16 @@ pub enum AddressError {
     )]
     EkBindMismatch,
 
+    /// An address in the layout before the claim anchor: the string decodes
+    /// completely in that layout, every segment's checksum valid, so it was
+    /// written by an earlier Shekyl version, not damaged. The recipient has
+    /// a current address to give. `network` is the one its prefixes name,
+    /// so [`ShekylAddress::decode_for_network`] can name a wrong network
+    /// first: an address of another network is refused as that whatever
+    /// its version.
+    #[error("this address is from an earlier Shekyl version; ask the recipient for a current one")]
+    EarlierVersion { network: Network },
+
     /// The classical display form. It names a wallet and carries no
     /// encapsulation key, so nothing can be paid to it.
     /// [`PaymentAddress::decode`] returns this; [`ShekylAddress::decode`]
@@ -323,6 +367,9 @@ pub struct ShekylAddress {
     /// SLH-DSA-192s message-signing public key — the PQ signing anchor
     /// (fourth classical-segment field, see the module docs).
     pub msg_sign_pk: [u8; MSG_SIGN_PK_LEN],
+    /// The account's claim anchor (fifth classical-segment field, see the
+    /// module docs).
+    pub claim_anchor: [u8; CLAIM_ANCHOR_LEN],
     pub ml_kem_encap_key: Vec<u8>,
 }
 
@@ -375,19 +422,23 @@ impl BoundClassicalSegment {
         spend_key: &[u8; PUBKEY_LEN],
         view_key: &[u8; PUBKEY_LEN],
         msg_sign_pk: &[u8; MSG_SIGN_PK_LEN],
+        claim_anchor: &[u8; CLAIM_ANCHOR_LEN],
         ml_kem_encap_key: &[u8],
     ) -> Self {
         let mut out = [0u8; CLASSICAL_BOUND_SEGMENT_LEN];
-        out[0] = version;
-        out[SPEND_OFFSET..VIEW_OFFSET].copy_from_slice(spend_key);
-        out[VIEW_OFFSET..MSG_SIGN_PK_OFFSET].copy_from_slice(view_key);
-        out[MSG_SIGN_PK_OFFSET..CLASSICAL_SEGMENT_LEN].copy_from_slice(msg_sign_pk);
+        out[..CLASSICAL_SEGMENT_LEN].copy_from_slice(&classical_segment_bytes(
+            version,
+            spend_key,
+            view_key,
+            msg_sign_pk,
+            claim_anchor,
+        ));
         out[CLASSICAL_SEGMENT_LEN..].copy_from_slice(&ek_bind_tag(network, ml_kem_encap_key));
         Self(out)
     }
 
     /// Rebuild from the [`CLASSICAL_SEGMENT_LEN`]-byte classical payload
-    /// (`version ‖ spend ‖ view ‖ msg_sign_pk`) and the ML-KEM
+    /// (`version ‖ spend ‖ view ‖ msg_sign_pk ‖ claim_anchor`) and the ML-KEM
     /// encapsulation key — the shape the wallet holds at signing time —
     /// on `network`, whose name the tag is framed under.
     ///
@@ -417,6 +468,7 @@ impl BoundClassicalSegment {
             fields.spend_key,
             fields.view_key,
             fields.msg_sign_pk,
+            fields.claim_anchor,
             ml_kem_encap_key,
         ))
     }
@@ -445,7 +497,16 @@ impl BoundClassicalSegment {
     /// elsewhere (SM-R-6 R6-a).
     #[must_use]
     pub fn msg_sign_pk(&self) -> &[u8; MSG_SIGN_PK_LEN] {
-        self.0[MSG_SIGN_PK_OFFSET..CLASSICAL_SEGMENT_LEN]
+        self.0[MSG_SIGN_PK_OFFSET..CLAIM_ANCHOR_OFFSET]
+            .try_into()
+            .expect("fixed-width layout")
+    }
+
+    /// The address's claim anchor, read out of the segment for the same
+    /// reason as [`Self::spend_key`].
+    #[must_use]
+    pub fn claim_anchor(&self) -> &[u8; CLAIM_ANCHOR_LEN] {
+        self.0[CLAIM_ANCHOR_OFFSET..CLASSICAL_SEGMENT_LEN]
             .try_into()
             .expect("fixed-width layout")
     }
@@ -458,6 +519,7 @@ impl ShekylAddress {
         spend_key: [u8; 32],
         view_key: [u8; 32],
         msg_sign_pk: [u8; MSG_SIGN_PK_LEN],
+        claim_anchor: [u8; CLAIM_ANCHOR_LEN],
         ml_kem_encap_key: Vec<u8>,
     ) -> Self {
         ShekylAddress {
@@ -466,6 +528,7 @@ impl ShekylAddress {
             spend_key,
             view_key,
             msg_sign_pk,
+            claim_anchor,
             ml_kem_encap_key,
         }
     }
@@ -499,8 +562,9 @@ impl ShekylAddress {
     }
 
     /// Encode just the classical segment (short form for display). This is
-    /// the non-payable label form: `version || spend || view || msg_sign_pk`,
-    /// no ek-binding tag (there are no PQC segments to bind).
+    /// the non-payable label form:
+    /// `version || spend || view || msg_sign_pk || claim_anchor`, no
+    /// ek-binding tag (there are no PQC segments to bind).
     pub fn encode_classical_display(&self) -> Result<String, AddressError> {
         self.encode_classical()
     }
@@ -511,12 +575,13 @@ impl ShekylAddress {
             &self.spend_key,
             &self.view_key,
             &self.msg_sign_pk,
+            &self.claim_anchor,
         );
         Ok(encode_blob(network::classical_hrp(self.network), &payload)?)
     }
 
     /// Rebuild from the classical payload the wallet stores
-    /// (`version ‖ spend ‖ view ‖ msg_sign_pk`) plus the ML-KEM
+    /// (`version ‖ spend ‖ view ‖ msg_sign_pk ‖ claim_anchor`) plus the ML-KEM
     /// encapsulation key. The one constructor that knows those
     /// offsets — `Engine::primary_address` and keys-blob projection
     /// go through here instead of re-slicing.
@@ -531,6 +596,7 @@ impl ShekylAddress {
             *fields.spend_key,
             *fields.view_key,
             *fields.msg_sign_pk,
+            *fields.claim_anchor,
             ml_kem_encap_key,
         ))
     }
@@ -549,6 +615,7 @@ impl ShekylAddress {
             &self.spend_key,
             &self.view_key,
             &self.msg_sign_pk,
+            &self.claim_anchor,
             &self.ml_kem_encap_key,
         )
     }
@@ -576,7 +643,15 @@ impl ShekylAddress {
 
     /// Decode and validate that the address belongs to the expected network.
     pub fn decode_for_network(encoded: &str, expected: Network) -> Result<Self, AddressError> {
-        let addr = Self::decode(encoded)?;
+        let addr = match Self::decode(encoded) {
+            Err(AddressError::EarlierVersion { network }) if network != expected => {
+                return Err(AddressError::NetworkMismatch {
+                    addr_net: network,
+                    expected_net: expected,
+                })
+            }
+            other => other?,
+        };
         if addr.network != expected {
             return Err(AddressError::NetworkMismatch {
                 addr_net: addr.network,
@@ -592,8 +667,19 @@ impl ShekylAddress {
         let a_data = decode_segment(pqc_a, network::pqc_a_hrp(net))?;
         let b_data = decode_segment(pqc_b, network::pqc_b_hrp(net))?;
 
+        // A string that decoded completely, every checksum valid, in the
+        // layout before the claim anchor was written by an earlier version.
+        // Its tag is not checked: that version's tag domain is retired, and
+        // three valid checksums over the old lengths are already not damage.
+        if c_data.len() == PRE_ANCHOR_BOUND_SEGMENT_LEN
+            && c_data.first() == Some(&ADDRESS_VERSION_V1)
+            && a_data.len() + b_data.len() == PQC_PAYLOAD_LEN
+        {
+            return Err(AddressError::EarlierVersion { network: net });
+        }
+
         // Full-address classical segment is
-        // `version || spend || view || msg_sign_pk || tag`.
+        // `version || spend || view || msg_sign_pk || claim_anchor || tag`.
         if c_data.len() != CLASSICAL_BOUND_SEGMENT_LEN {
             return Err(AddressError::BadLength {
                 segment: "classical",
@@ -631,6 +717,7 @@ impl ShekylAddress {
             spend_key: *fields.spend_key,
             view_key: *fields.view_key,
             msg_sign_pk: *fields.msg_sign_pk,
+            claim_anchor: *fields.claim_anchor,
             ml_kem_encap_key,
         })
     }
@@ -638,6 +725,9 @@ impl ShekylAddress {
     fn decode_classical_only(encoded: &str) -> Result<Self, AddressError> {
         let (c_hrp, c_data) = decode_blob(encoded)?;
         let net = network::network_from_hrp(&c_hrp).ok_or(AddressError::UnknownHrp(c_hrp))?;
+        if c_data.len() == PRE_ANCHOR_SEGMENT_LEN && c_data.first() == Some(&ADDRESS_VERSION_V1) {
+            return Err(AddressError::EarlierVersion { network: net });
+        }
 
         Self::from_classical_bytes(net, &c_data, Vec::new())
     }
@@ -700,6 +790,7 @@ mod tests {
             spend_key: [0xaa; 32],
             view_key: [0xbb; 32],
             msg_sign_pk: [0xee; MSG_SIGN_PK_LEN],
+            claim_anchor: [0xa5; crate::CLAIM_ANCHOR_LEN],
             ml_kem_encap_key: vec![0xcc; PQC_PAYLOAD_LEN],
         }
     }
@@ -793,6 +884,7 @@ mod tests {
             [0x03; 32],
             [0x04; 32],
             [0x06; MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0xdd; PQC_PAYLOAD_LEN],
         );
         let bob_encoded = bob.encode().unwrap();
@@ -837,6 +929,7 @@ mod tests {
             spend_key: [0xaa; 32],
             view_key: [0xbb; 32],
             msg_sign_pk: [0xee; MSG_SIGN_PK_LEN],
+            claim_anchor: [0xa5; crate::CLAIM_ANCHOR_LEN],
             ml_kem_encap_key: vec![0xcc; 100],
         };
         assert!(addr.encode().is_err());
@@ -852,6 +945,7 @@ mod tests {
             spend_key: [0xaa; 32],
             view_key: [0xbb; 32],
             msg_sign_pk: [0xee; MSG_SIGN_PK_LEN],
+            claim_anchor: [0xa5; crate::CLAIM_ANCHOR_LEN],
             ml_kem_encap_key: Vec::new(),
         };
         assert!(!partial.has_pqc_segment());
@@ -927,6 +1021,7 @@ mod tests {
             [0x11; 32],
             [0x22; 32],
             [0x44; MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0x33; PQC_PAYLOAD_LEN],
         );
         assert_eq!(addr.version, ADDRESS_VERSION_V1);
@@ -960,6 +1055,7 @@ mod tests {
             [0x01; 32],
             [0x02; 32],
             [0x05; MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0xcc; PQC_PAYLOAD_LEN],
         );
         let bob = ShekylAddress::new(
@@ -967,6 +1063,7 @@ mod tests {
             [0x03; 32],
             [0x04; 32],
             [0x06; MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0xdd; PQC_PAYLOAD_LEN],
         );
 
@@ -1040,7 +1137,8 @@ mod tests {
     /// same bytes — checked against the *encoder's* output decoded back
     /// from bech32m, not against a second hand-assembly. This is the
     /// tripwire that fired when the fork-(ii) layout correction landed
-    /// (msg_sign_pk as the fourth field), exactly as designed: a layout
+    /// (msg_sign_pk as the fourth field), and again for the claim anchor
+    /// (the fifth), exactly as designed: a layout
     /// move must fail here instead of silently letting the wallet sign
     /// over bytes no verifier can reconstruct from the address string.
     #[test]
@@ -1055,6 +1153,7 @@ mod tests {
         payload.extend_from_slice(&addr.spend_key);
         payload.extend_from_slice(&addr.view_key);
         payload.extend_from_slice(&addr.msg_sign_pk);
+        payload.extend_from_slice(&addr.claim_anchor);
         let from_signer = BoundClassicalSegment::from_address_parts(
             addr.network,
             &payload,
@@ -1065,6 +1164,7 @@ mod tests {
         assert_eq!(from_encoder, from_signer.as_bytes());
         assert_eq!(from_signer.spend_key(), &addr.spend_key);
         assert_eq!(from_signer.msg_sign_pk(), &addr.msg_sign_pk);
+        assert_eq!(from_signer.claim_anchor(), &addr.claim_anchor);
     }
 
     /// A payload whose version byte this build does not know is refused,
@@ -1079,6 +1179,7 @@ mod tests {
         payload.extend_from_slice(&addr.spend_key);
         payload.extend_from_slice(&addr.view_key);
         payload.extend_from_slice(&addr.msg_sign_pk);
+        payload.extend_from_slice(&addr.claim_anchor);
         assert!(matches!(
             BoundClassicalSegment::from_address_parts(
                 addr.network,
@@ -1117,6 +1218,7 @@ mod tests {
             &addr.spend_key,
             &addr.view_key,
             &addr.msg_sign_pk,
+            &addr.claim_anchor,
         );
         let rebuilt = ShekylAddress::from_classical_bytes(
             addr.network,
@@ -1127,6 +1229,102 @@ mod tests {
         assert_eq!(rebuilt.spend_key, addr.spend_key);
         assert_eq!(rebuilt.view_key, addr.view_key);
         assert_eq!(rebuilt.msg_sign_pk, addr.msg_sign_pk);
+        assert_eq!(rebuilt.claim_anchor, addr.claim_anchor);
         assert_eq!(rebuilt.encode().unwrap(), addr.encode().unwrap());
+    }
+
+    /// `addr` written in the layout before the claim anchor: the classical
+    /// segment `version ‖ spend ‖ view ‖ msg_sign_pk ‖ tag`, the tag 16
+    /// bytes of its own, then `addr`'s two PQC segments; or, for the
+    /// display form, the classical segment alone without the tag.
+    fn pre_anchor_string(addr: &ShekylAddress, full: bool) -> String {
+        let mut classical = vec![addr.version];
+        classical.extend_from_slice(&addr.spend_key);
+        classical.extend_from_slice(&addr.view_key);
+        classical.extend_from_slice(&addr.msg_sign_pk);
+        let hrp = network::classical_hrp(addr.network);
+        if !full {
+            return encode_blob(hrp, &classical).unwrap();
+        }
+        classical.extend_from_slice(&[0x5a; EK_BIND_TAG_LEN]);
+        let encoded = addr.encode().unwrap();
+        let parts: Vec<&str> = encoded.split(SEGMENT_SEPARATOR).collect();
+        format!(
+            "{}{SEGMENT_SEPARATOR}{}{SEGMENT_SEPARATOR}{}",
+            encode_blob(hrp, &classical).unwrap(),
+            parts[1],
+            parts[2]
+        )
+    }
+
+    /// A string that decodes completely in the layout before the anchor,
+    /// every checksum valid, is named as an earlier version's, in the
+    /// payable and the display form, with the network its prefixes name.
+    #[test]
+    fn an_address_in_the_layout_before_the_anchor_is_an_earlier_version() {
+        let addr = make_test_address(Network::Mainnet);
+        for full in [true, false] {
+            let old = pre_anchor_string(&addr, full);
+            assert!(
+                matches!(
+                    ShekylAddress::decode(&old),
+                    Err(AddressError::EarlierVersion {
+                        network: Network::Mainnet
+                    })
+                ),
+                "full form: {full}"
+            );
+            assert!(matches!(
+                ShekylAddress::decode_for_network(&old, Network::Mainnet),
+                Err(AddressError::EarlierVersion { .. })
+            ));
+        }
+        assert!(matches!(
+            PaymentAddress::decode(&pre_anchor_string(&addr, true), Network::Mainnet),
+            Err(AddressError::EarlierVersion { .. })
+        ));
+    }
+
+    /// An earlier version's address of another network is refused as that
+    /// network's: the network is named first.
+    #[test]
+    fn an_earlier_version_address_of_another_network_is_wrong_network() {
+        let old = pre_anchor_string(&make_test_address(Network::Testnet), true);
+        assert!(matches!(
+            ShekylAddress::decode_for_network(&old, Network::Mainnet),
+            Err(AddressError::NetworkMismatch {
+                addr_net: Network::Testnet,
+                expected_net: Network::Mainnet
+            })
+        ));
+    }
+
+    /// The earlier-version refusal needs the whole old string intact. One
+    /// character changed fails a checksum, and so does a truncated string:
+    /// both are refused as the codec's, never as an earlier version.
+    #[test]
+    fn a_changed_or_truncated_old_address_is_not_an_earlier_version() {
+        let old = pre_anchor_string(&make_test_address(Network::Mainnet), true);
+        // One data character of the classical segment, swapped for another
+        // character of the Bech32 alphabet.
+        let at = old.find('1').unwrap() + 10;
+        let mut changed: Vec<char> = old.chars().collect();
+        changed[at] = if changed[at] == 'q' { 'p' } else { 'q' };
+        let changed: String = changed.into_iter().collect();
+        assert_ne!(changed, old);
+        assert!(matches!(
+            ShekylAddress::decode(&changed),
+            Err(AddressError::Bech32m(_))
+        ));
+        let truncated = &old[..old.len() - 1];
+        assert!(matches!(
+            ShekylAddress::decode(truncated),
+            Err(AddressError::Bech32m(_))
+        ));
+        let display = pre_anchor_string(&make_test_address(Network::Mainnet), false);
+        assert!(matches!(
+            ShekylAddress::decode(&display[..display.len() - 1]),
+            Err(AddressError::Bech32m(_))
+        ));
     }
 }

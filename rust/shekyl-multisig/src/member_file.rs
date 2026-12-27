@@ -58,8 +58,8 @@
 
 use shekyl_address::multisig_address::{MultisigAddressError, MultisigAddressPayload};
 use shekyl_crypto_pq::claim_key::{
-    refuse_repeated_anchor, ClaimAnchor, MemberClaimSeed, RepeatedAnchor, CLAIM_ANCHOR_LEN,
-    MEMBER_CLAIM_SEED_LEN,
+    group_anchor, refuse_repeated_anchor, ClaimAnchor, MemberClaimSeed, RepeatedAnchor,
+    CLAIM_ANCHOR_LEN, MEMBER_CLAIM_SEED_LEN,
 };
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
 use shekyl_crypto_pq::member_file_layout::{
@@ -122,6 +122,11 @@ pub enum MemberFileError {
     RepeatedClaimAnchor { first: usize, second: usize },
     #[error("this member's claim seed does not give its anchor in the list")]
     ClaimAnchorMismatch,
+    /// The address's group anchor is not the frame of the members' anchors
+    /// the file lists, over the address's group keys and threshold (§12.3):
+    /// the address and the anchors are not one group's.
+    #[error("the address's group anchor is not the members' anchors' frame")]
+    GroupAnchorMismatch,
     #[error("the claim keys could not be derived: {0}")]
     ClaimKeys(String),
 }
@@ -225,7 +230,9 @@ impl MemberHandover {
     /// envelope secret is the one behind its own public key. The claim
     /// anchors are held the same way: [`MemberFileError::ClaimAnchorCount`]
     /// unless there are `n`, and [`MemberFileError::RepeatedClaimAnchor`]
-    /// if two are equal (one member's claim keys would count twice toward `m`).
+    /// if two are equal (one member's claim keys would count twice toward `m`);
+    /// and [`MemberFileError::GroupAnchorMismatch`] unless the address's
+    /// group anchor is their frame over its group keys and threshold.
     pub fn new(
         address: MultisigAddressPayload,
         member_index: u8,
@@ -285,6 +292,21 @@ impl MemberHandover {
         refuse_repeated_anchor(&claim_anchors).map_err(|RepeatedAnchor { first, second }| {
             MemberFileError::RepeatedClaimAnchor { first, second }
         })?;
+        // The group size, the threshold, the count and the repeats are each
+        // refused above or by the address's own checks, so the frame's only
+        // refusal left is a group anchor the members' anchors do not make.
+        let framed = group_anchor(
+            address.network(),
+            address.b_group(),
+            address.y_group(),
+            address.m_required(),
+            n,
+            &claim_anchors,
+        )
+        .map_err(|_| MemberFileError::GroupAnchorMismatch)?;
+        if framed.as_bytes() != address.group_anchor() {
+            return Err(MemberFileError::GroupAnchorMismatch);
+        }
         Ok(Self {
             address,
             member_index,
@@ -595,13 +617,18 @@ mod tests {
             .collect()
     }
 
+    /// The test group's address, its group anchor framed over
+    /// [`anchors`] as a dealer frames it.
     fn address(n: u8) -> MultisigAddressPayload {
+        let (b, y) = ([0xB1; 32], [0x71; 32]);
+        let group = group_anchor(Network::Testnet, &b, &y, 2, n, &anchors(n)).unwrap();
         MultisigAddressPayload::new(
             Network::Testnet,
             n,
             2,
-            [0xB1; 32],
-            [0x71; 32],
+            b,
+            y,
+            *group.as_bytes(),
             vec![0x40; HYBRID_KEM_PUBKEY_LEN],
             (0..n).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
         )
@@ -834,8 +861,9 @@ mod tests {
         );
     }
 
-    /// The handover refuses a short or repeated anchor list before any seed
-    /// is bound. Binding refuses a seed whose anchor is not this member's.
+    /// The handover refuses a short or repeated anchor list, and a list the
+    /// address's group anchor is not the frame of, before any seed is
+    /// bound. Binding refuses a seed whose anchor is not this member's.
     #[test]
     fn the_claim_anchors_are_checked_on_assembly() {
         let build = |list: Vec<ClaimAnchor>, seed_of: u8| {
@@ -867,7 +895,8 @@ mod tests {
             build(anchors(3), 0),
             Some(MemberFileError::ClaimAnchorMismatch)
         );
-        // The right seed, its anchor taken on another network.
+        // The right seed, its anchor taken on another network: the list is
+        // not the one the address's group anchor frames.
         let mut other_network = anchors(3);
         other_network[1] = claim_seed(1)
             .claim_public_keys(Network::Mainnet)
@@ -875,7 +904,53 @@ mod tests {
             .anchor();
         assert_eq!(
             build(other_network, 1),
-            Some(MemberFileError::ClaimAnchorMismatch)
+            Some(MemberFileError::GroupAnchorMismatch)
+        );
+        // The members' anchors in another order frame another group anchor.
+        let mut reordered = anchors(3);
+        reordered.swap(0, 2);
+        assert_eq!(
+            build(reordered, 1),
+            Some(MemberFileError::GroupAnchorMismatch)
+        );
+    }
+
+    /// An address whose group anchor is not the frame of the members'
+    /// anchors is refused, and the group anchor round-trips in the address's
+    /// canonical bytes.
+    #[test]
+    fn the_address_group_anchor_is_the_members_frame() {
+        let good = address(3);
+        let bytes = good.to_canonical_bytes();
+        let back = MultisigAddressPayload::from_canonical_bytes(&bytes).unwrap();
+        assert_eq!(back.group_anchor(), good.group_anchor());
+        let mut altered = *good.group_anchor();
+        altered[0] ^= 1;
+        let wrong = MultisigAddressPayload::new(
+            Network::Testnet,
+            3,
+            2,
+            *good.b_group(),
+            *good.y_group(),
+            altered,
+            good.group_kem_pubkey().to_vec(),
+            good.hybrid_kem_pubkeys().to_vec(),
+        )
+        .unwrap();
+        let mut keys = envelope_keys(3);
+        let publics = keys.iter().map(|(pk, _)| pk.clone()).collect();
+        let (_, own) = keys.swap_remove(1);
+        assert_eq!(
+            MemberHandover::new(
+                wrong,
+                1,
+                (0..3).map(|i| [0x50 + i; 32]).collect(),
+                publics,
+                anchors(3),
+                secrets(own),
+            )
+            .err(),
+            Some(MemberFileError::GroupAnchorMismatch)
         );
     }
 
@@ -917,7 +992,8 @@ mod tests {
         );
     }
 
-    /// A file whose own anchor or claim seed was altered on disk is refused.
+    /// A file whose own anchor or claim seed was altered on disk is refused:
+    /// an altered anchor no longer frames to the address's group anchor.
     #[test]
     fn an_altered_claim_seed_or_anchor_is_refused_on_reading() {
         let bytes = file(3, 1).to_bytes().to_vec();
@@ -926,7 +1002,7 @@ mod tests {
         anchor[own_anchor_at] ^= 1;
         assert_eq!(
             MemberFile::from_bytes(&anchor).unwrap_err(),
-            MemberFileError::ClaimAnchorMismatch
+            MemberFileError::GroupAnchorMismatch
         );
         let seed_at = bytes.len()
             - 3 * CLAIM_ANCHOR_LEN

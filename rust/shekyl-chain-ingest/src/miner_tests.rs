@@ -164,6 +164,7 @@ fn harness_address() -> String {
         wallet.recipient().spend_public,
         EdwardsPoint::mul_base(&view).compress().to_bytes(),
         [0; MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         wallet.recipient().ml_kem_ek.clone(),
     )
     .encode()

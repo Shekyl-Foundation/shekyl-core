@@ -360,6 +360,7 @@ fn address() -> Result<String, String> {
         *keys.spend_pk.as_canonical_bytes(),
         *keys.view_pk.as_canonical_bytes(),
         [0; shekyl_address::MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         keys.ml_kem_ek.to_vec(),
     )
     .encode()

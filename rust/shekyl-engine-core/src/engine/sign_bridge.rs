@@ -707,20 +707,20 @@ mod tests {
         use super::super::traits::key::OutputDestination;
         let outputs = vec![
             TxOutputContext::Payment {
-                dest: OutputDestination {
+                dest: Box::new(OutputDestination {
                     destination: TxDestination::Address("shekyl1payee".into()),
                     rid: Some(PaymentRequestId(42)),
-                },
+                }),
                 amount: 5,
             },
             TxOutputContext::Change {
                 subaddress_index: 0,
             },
             TxOutputContext::Payment {
-                dest: OutputDestination {
+                dest: Box::new(OutputDestination {
                     destination: TxDestination::Address("shekyl1other".into()),
                     rid: None,
-                },
+                }),
                 amount: 7,
             },
         ];
@@ -737,10 +737,10 @@ mod tests {
             LabelPlaintextKind::Sentinel
         );
         let unechoable = vec![TxOutputContext::Payment {
-            dest: OutputDestination {
+            dest: Box::new(OutputDestination {
                 destination: TxDestination::Address("shekyl1payee".into()),
                 rid: Some(PaymentRequestId(0)),
-            },
+            }),
             amount: 1,
         }];
         assert!(matches!(
