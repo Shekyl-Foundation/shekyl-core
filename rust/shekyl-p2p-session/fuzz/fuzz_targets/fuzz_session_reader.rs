@@ -26,13 +26,14 @@
 //!   good: the first end is the end;
 //! - the close's cause is one the session's state allows: a dialed peer is
 //!   judged only before its handshake reply, "another framing" is an
-//!   accepted session's first bytes and nothing else, and a late reply
-//!   needs a request;
+//!   accepted session's first bytes and nothing else, and a late reply or
+//!   one before its request was cut needs a request;
 //! - a reply is delivered only for a request this node sent, once, under
 //!   the command that answers it; before the handshake the only delivery
 //!   is the handshake;
-//! - a delivered message is held under exactly its bytes, a refused
-//!   request charges nothing, and once the link layer has closed the
+//! - a request is sent only in a free place of its command, and one with
+//!   no place charges nothing;
+//! - a delivered message is held under exactly its bytes, and once the link layer has closed the
 //!   session and the owner has let go, nothing is charged at all.
 
 #![no_main]
@@ -47,8 +48,8 @@ use shekyl_levin::{
     RequestHeaders, StemTransaction, TimedSyncRequest, TimedSyncResponse, TipCaps, LINK_COMMANDS,
 };
 use shekyl_link::{MessageId, Outgoing, CELL_HEADER_LEN};
-use shekyl_p2p_session::probe::{Probe, Step};
-use shekyl_p2p_session::{CloseKind, Request, SendRefused};
+use shekyl_p2p_session::probe::{Probe, Request, Step};
+use shekyl_p2p_session::CloseKind;
 
 const NETWORK: [u8; 16] = [9; 16];
 
@@ -265,28 +266,28 @@ impl Rig {
         })
     }
 
+    /// An owner asks in a place of the request's command: sent when one
+    /// is free on an open session, and nothing at all otherwise.
     fn ask(&mut self, request: &Request) {
         let before = self.probe.charged().requested;
         let room = self.probe.has_room(request.command());
         let sent = self.probe.request(request);
         let after = self.probe.charged().requested;
         match sent {
-            Ok(id) => {
+            Some(id) => {
                 assert!(self.established && self.closed.is_none() && room);
                 assert!(after >= before);
-                assert!(self.asked.insert(id.get(), request.answer()).is_none());
+                let answer = LINK_COMMANDS
+                    .answer_to(request.command().link())
+                    .and_then(|answer| Command::from_wire(u32::from(answer.get())))
+                    .expect("every request is answered");
+                assert!(self.asked.insert(id, answer).is_none());
             }
-            Err(refused) => {
-                assert_eq!(after, before, "a refused request charges nothing");
+            None => {
+                assert_eq!(after, before, "a request not sent charges nothing");
                 assert_eq!(self.probe.has_room(request.command()), room);
                 if self.established && self.closed.is_none() {
-                    match refused {
-                        SendRefused::Full { command, .. } => {
-                            assert!(!room);
-                            assert_eq!(command, request.command());
-                        }
-                        other => panic!("an open session refused a request as {other}"),
-                    }
+                    assert!(!room, "an open session with a place sent nothing");
                 }
             }
         }
@@ -316,9 +317,14 @@ impl Rig {
                         .iter()
                         .any(|(answer, owing)| *owing == LINK_COMMANDS.owed(answer.link()))
             }
-            CloseKind::InvokeTimeout => {
+            // A reply whose request is still leaving, or never came: both
+            // need a request.
+            CloseKind::InvokeTimeout | CloseKind::ReplyBeforeAsked => {
                 self.opening.is_some() || self.sync.is_some() || !self.asked.is_empty()
             }
+            // The probe has no inbox: an overrun is this node's own count
+            // gone wrong, never a close from here.
+            CloseKind::InboxOverrun => false,
             _ => false,
         }
     }

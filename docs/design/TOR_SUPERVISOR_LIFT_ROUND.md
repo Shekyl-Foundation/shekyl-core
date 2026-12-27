@@ -591,7 +591,7 @@ the brief's line.
   reachable in exactly the state where the challenger is not. Behind the cap,
   the probe's answer is the challenger's answer.
 - **The daemon's probe is recognised the same way.** Its nonce is taken in the
-  handshake, after the session's permit (`shekyl-p2p-session/src/session.rs:435–458`).
+  handshake, after the session's permit (`inbound_request`, `shekyl-p2p-session/src/session/mod.rs`).
 
 So recognition is the connection task's **first step after `read_head`**
 (`serve.rs:512–514`; bounded at 8 KiB, `serve.rs:158`, and 30 s,

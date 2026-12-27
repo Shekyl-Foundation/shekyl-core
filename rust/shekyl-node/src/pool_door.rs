@@ -37,7 +37,9 @@ use shekyl_mempool::owner::{
     Answer, Carriage, DoorMaker, Facts, NodeDoor, OfferReply, Outside, OutsideDoor, PoolRead,
 };
 use shekyl_mempool::{Admission, Departure, Judged};
-use shekyl_relay::owner::{Admit, Answered, Arrival, PoolDoor, RelayHandle, SessionPool};
+use shekyl_relay::owner::{
+    Admit, Answered, Arrival, ComplementAnswer, PoolDoor, RelayHandle, SessionPool,
+};
 use shekyl_relay::TxId;
 use shekyl_transport_layer::SocketId;
 use shekyl_types::TxHash;
@@ -115,17 +117,22 @@ impl PoolDoor for NodePoolDoor {
         self.node.shown(TxHash::from_bytes(*tx.as_bytes()));
     }
 
-    fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>> {
-        let Some(rows) = self.shown_rows() else {
-            return Vec::new();
-        };
-        // The request names up to `MAX_POOL_TXS` ids and the pool shows as
-        // many, so each row is a lookup, never a scan of the request.
-        let known: HashSet<&[u8; 32]> = known.iter().map(TxId::as_bytes).collect();
-        rows.iter()
-            .filter(|row| !known.contains(&row.id.to_bytes()))
-            .map(|row| row.tx.serialize())
-            .collect()
+    fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer) {
+        // The pool hands its read over on its own thread and returns; the
+        // filtering and the serializing are the answer's, where the relay
+        // makes it (`LO-4`).
+        self.node.read_shown_then(Box::new(move |rows: PoolRead| {
+            answer(Box::new(move || {
+                // The request names up to `MAX_POOL_TXS` ids and the pool
+                // shows as many, so each row is a lookup, never a scan of
+                // the request.
+                let known: HashSet<&[u8; 32]> = known.iter().map(TxId::as_bytes).collect();
+                rows.iter()
+                    .filter(|row| !known.contains(&row.id.to_bytes()))
+                    .map(|row| row.tx.serialize())
+                    .collect()
+            }));
+        }));
     }
 
     fn shown_ids(&self) -> Vec<TxId> {

@@ -39,12 +39,13 @@ pub use tor::{SupervisorFeeds, TOR_DIAL_WITHIN, TOR_SOCKS_TIMEOUT};
 pub use path::{PathFact, PathFactsSink};
 pub use shekyl_dialer::{session_of, LinkCensus, LinkTally, TallySink};
 pub use shekyl_p2p_session::{
-    AdvertisedTip, Board, ClaimCarrier, CoreSyncData, Endpoint, Established, PerConnector,
-    ProbeArrival, ProbeHandshake, ProbeSink, Row, SessionsSink, SyncInbound, SyncOwner, Taken,
+    AdvertisedTip, Board, ClaimCarrier, CoreSyncData, DialEnd, Endpoint, Established, PerConnector,
+    ProbeArrival, ProbeHandshake, ProbeSink, Row, SessionFacts, SessionsSink, SyncInbound,
+    SyncOwner, SyncPlace, SyncPlaces, Taken,
 };
 pub use shekyl_peer_policy::InboundCeiling;
 pub use shekyl_relay::owner::{
-    Admit, Answered, Arrival, PoolDoor, RelayHandle, SessionPool, VerdictSink,
+    Admit, Answered, Arrival, ComplementAnswer, PoolDoor, RelayHandle, SessionPool, VerdictSink,
 };
 pub use shekyl_relay::{NodeSync, OriginVerdict, TxId};
 pub use shekyl_transport_layer::{

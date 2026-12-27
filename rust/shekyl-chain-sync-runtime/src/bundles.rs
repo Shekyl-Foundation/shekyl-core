@@ -31,7 +31,6 @@ use shekyl_levin::{
     HeldBundleBody, NewBundle, PortableMap, RequestBundleBodies, ResponseBundleBodies,
     BODIES_RESPONSE_BYTES, HASH_SIZE,
 };
-use shekyl_p2p_session::Notice;
 
 /// Why a relayed bundle was not taken: each is the sender's form failure,
 /// and its session closes.
@@ -63,11 +62,11 @@ pub fn relayed(payload: &[u8]) -> Result<(BundleRef, BundleBody), RelayRefused> 
 
 /// The 2015 that relays `reference` and `body`.
 #[must_use]
-pub fn relay_message(reference: &BundleRef, body: &BundleBody) -> Notice {
-    Notice::NewBundle(NewBundle {
+pub fn relay_message(reference: &BundleRef, body: &BundleBody) -> NewBundle {
+    NewBundle {
         reference: reference.encode(),
         body: body.as_bytes().to_vec(),
-    })
+    }
 }
 
 /// Answer a body request from `store` (module docs).

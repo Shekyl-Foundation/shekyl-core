@@ -30,12 +30,15 @@
 //! ([`hold_unless_behind`]), so a batch is never left holding a permit
 //! the task has already swept for.
 //!
-//! A 2010 is answered here with one 2018, as the reply to that request:
-//! the transactions the pool shows that the asker lacks, as many as one
-//! answer carries, and whether more remain. Its `Taken` is held until the
-//! answer is queued. A 2018 goes to the task with the id of the request
-//! it answers ([`Cmd::Refill`]). Everything that touches relay state goes
-//! to the task as a [`Cmd`].
+//! A 2010 is answered with one 2018, as the reply to that request: the
+//! transactions the pool shows that the asker lacks, as many as one answer
+//! carries, and whether more remain. **The session does not wait on the
+//! pool** (`LO-4`): the question goes to the pool, its answer is made into
+//! the reply on the runtime, and the reply goes back through the request's
+//! `Asked`. Its `Taken` is held until the answer is queued. A 2018 goes to
+//! the task with the key of the request it answers and that request's
+//! place ([`Cmd::Refill`]). Everything that touches relay state goes to
+//! the task as a [`Cmd`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -45,13 +48,13 @@ use shekyl_levin::{
     StemTransaction, CAP_RESPONSE_TXPOOL_COMPLEMENT,
 };
 use shekyl_p2p_session::{
-    Asked, CloseCause, CloseKind, DialEnd, Established, RelayOwner, Reply, RequestId, SessionFacts,
-    Taken,
+    Asked, CloseCause, CloseKind, Complement, DialEnd, Established, RelayOwner, RelayPlace,
+    RelayPlaces, Reply, RequestPlace, SessionFacts, Taken,
 };
 use tokio::sync::{mpsc, watch};
 
-use super::actor::{connection_id, Cmd};
-use super::pool::{Admit, Arrival, PoolDoor, SessionPool};
+use super::actor::{connection_id, Cmd, RefillKey};
+use super::pool::{Admit, Arrival, MakeComplement, PoolDoor, SessionPool};
 use crate::graph::{NodeSync, TxBlob};
 use crate::stem_watch::TxId;
 
@@ -194,6 +197,9 @@ pub struct Port {
     doors: Doors,
     node_sync: watch::Receiver<NodeSync>,
     held: Held,
+    /// Where a pool answer is made into its reply: neither the pool's
+    /// thread nor the asking session's task.
+    runtime: tokio::runtime::Handle,
 }
 
 impl std::fmt::Debug for Port {
@@ -211,6 +217,7 @@ impl Port {
         doors: Doors,
         node_sync: watch::Receiver<NodeSync>,
         held: Held,
+        runtime: tokio::runtime::Handle,
     ) -> Self {
         Self {
             inbox,
@@ -218,6 +225,7 @@ impl Port {
             doors,
             node_sync,
             held,
+            runtime,
         }
     }
 
@@ -298,7 +306,35 @@ fn first_batch(txs: Vec<Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
     (batch, more)
 }
 
+/// Make the pool's answer to a 2010 into its one 2018, and send it as the
+/// reply `asked` owes. `taken` is held until the reply is queued.
+fn answer_complement(session: &Established, made: MakeComplement, asked: Asked, taken: Taken) {
+    let (txs, more) = first_batch(made(), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+    // One request, one answer: the asker asks again, naming what it now
+    // holds, for the next batch.
+    let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
+    // The reply has its place from the request's delivery, so it is not
+    // refused for room. One the session does refuse (it is over its cap, or
+    // the session closed) leaves the session closed. One that does not
+    // encode closes it here: the asker's request can no longer be answered.
+    match reply.encode() {
+        Ok(encoded) => {
+            if let Err(refused) = asked.reply(&encoded) {
+                tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
+            }
+        }
+        Err(err) => {
+            tracing::error!(id = ?session.id(), %err, "the pool complement did not encode; closing the session");
+            session.close(CloseCause::new(CloseKind::LocalClose));
+        }
+    }
+    // Held until the answer is queued.
+    drop(taken);
+}
+
 impl RelayOwner for Port {
+    type Ask = RefillKey;
+
     fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken) {
         let id = session.id();
         // A blob repeated in one batch is the peer's fault, and offering it
@@ -328,49 +364,46 @@ impl RelayOwner for Port {
         taken: Taken,
     ) {
         let known: Vec<TxId> = request.hashes.into_iter().map(TxId::from_bytes).collect();
-        let (txs, more) = first_batch(self.pool.complement(&known), CAP_RESPONSE_TXPOOL_COMPLEMENT);
-        // One request, one answer: the asker asks again, naming what it now
-        // holds, for the next batch.
-        let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
-        // The reply has its place from the request's delivery, so it is
-        // not refused for room. One the session does refuse (it is over
-        // its cap, or the session closed) leaves the session closed. One
-        // that does not encode closes it here: the asker's request can no
-        // longer be answered.
-        match reply.encode() {
-            Ok(encoded) => {
-                if let Err(refused) = asked.reply(&encoded) {
-                    tracing::debug!(id = ?session.id(), %refused, "the pool complement was not sent");
-                }
-            }
-            Err(err) => {
-                tracing::error!(id = ?session.id(), %err, "the pool complement did not encode; closing the session");
-                session.close(CloseCause::new(CloseKind::LocalClose));
-            }
-        }
-        // Held until the answer is queued.
-        drop(taken);
+        let session = session.clone();
+        let runtime = self.runtime.clone();
+        // The pool answers on its own thread, which only hands the read on:
+        // the reply is made on the runtime, as the session's own work once
+        // was, and nothing waits for it meanwhile.
+        self.pool.complement(
+            known,
+            Box::new(move |made| {
+                drop(runtime.spawn(async move {
+                    answer_complement(&session, made, asked, taken);
+                }));
+            }),
+        );
     }
 
     fn txpool_refill(
         &self,
         session: &Established,
-        request: RequestId,
+        key: RefillKey,
+        place: RequestPlace<Complement, RefillKey>,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
         self.post(Cmd::Refill {
             session: session.clone(),
-            request,
+            key,
+            place,
             reply,
             taken,
         });
     }
 
-    fn on_established(&self, session: &Established) {
+    fn on_established(&self, session: &Established, places: RelayPlaces<RefillKey>) {
         let door = self.pool.session(session.id());
         lock(&self.doors).insert(session.id().get(), door);
-        self.post(Cmd::Established(session.clone()));
+        self.post(Cmd::Established(session.clone(), places));
+    }
+
+    fn returned(&self, session: &Established, place: RelayPlace) {
+        self.post(Cmd::Returned(session.id(), place));
     }
 
     fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {

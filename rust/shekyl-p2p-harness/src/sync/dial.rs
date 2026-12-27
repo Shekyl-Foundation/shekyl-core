@@ -239,8 +239,12 @@ impl PeerDial {
         };
         let writer = thread::spawn(move || {
             while let Ok(taken) = writer_queue.pop_blocking() {
-                writer_queue.release(&taken);
-                let Some(frames) = far.feed(&taken.bytes) else {
+                // Released before the far side reads it, as a socket writer
+                // reports a unit once the kernel has taken it: the session
+                // hears the unit taken no later than the peer has it.
+                let bytes = taken.bytes.clone();
+                writer_queue.release(taken);
+                let Some(frames) = far.feed(&bytes) else {
                     return;
                 };
                 for frame in frames {

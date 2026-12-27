@@ -207,7 +207,7 @@ where
         let wire = match encode(&taken.bytes) {
             Ok(wire) => wire,
             Err(kind) => {
-                outbound.release(&taken);
+                outbound.release(taken);
                 shutdown(write).await;
                 return CloseCause::new(kind);
             }
@@ -258,7 +258,8 @@ where
         if !wire.is_empty() {
             gate.record_message(LinkDirection::Up, conn);
         }
-        outbound.release(&taken);
+        drop(wire);
+        outbound.release(taken);
     }
 }
 

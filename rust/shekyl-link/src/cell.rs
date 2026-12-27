@@ -415,12 +415,13 @@ impl<'a> Cell<'a> {
 /// What [`decode`] found at the head of its input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decoded<'a> {
-    /// A whole cell, and the bytes it took from the input.
+    /// A whole cell, and the input that follows it.
     Cell {
         /// The cell.
         cell: Cell<'a>,
-        /// How many bytes of the input it was: its `length`.
-        consumed: usize,
+        /// The input after the cell's `length` bytes: where the next cell
+        /// starts.
+        rest: &'a [u8],
     },
     /// The input ends before the cell does. Nothing is refused yet; read
     /// more and decode again from the same place.
@@ -565,7 +566,7 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
     let Some((header, after_header)) = header(input)? else {
         return Ok(Decoded::Incomplete);
     };
-    let Some(wire_body) = after_header.get(..header.length.body_len()) else {
+    let Some((wire_body, rest)) = after_header.split_at_checked(header.length.body_len()) else {
         return Ok(Decoded::Incomplete);
     };
     Ok(Decoded::Cell {
@@ -573,7 +574,7 @@ pub fn decode(input: &[u8]) -> Result<Decoded<'_>, CellRefusal> {
             header,
             body: cell_body(header.flags, wire_body),
         },
-        consumed: usize::from(header.length.get()),
+        rest,
     })
 }
 

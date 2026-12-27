@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! The pool refill's binding: which session this node asked, under which
-//! request id, and whether its answer is with the pool (the pool has no
+//! key, and whether its answer is with the pool (the pool has no
 //! file, Rick 2026-11-28; the wire ruled the same day).
 //!
 //! A node that turns synchronised asks one session, drawn uniformly, for
@@ -14,11 +14,11 @@
 //! answer's batch: a source's bound at the pool is one message's worth, and
 //! a streamed answer would outrun the proofs and lose its later batches.
 //!
-//! **An answer is matched to its request by the request's id.** The link
-//! layer admits a 2018 only as the reply to a 2010 this node sent on that
-//! session, once, so an answer nothing asked for never reaches here. An
-//! answer whose request this round has given up is dropped with no fault
-//! to the peer.
+//! **An answer is matched to its request by the key it was asked with.**
+//! The link layer admits a 2018 only as the reply to a 2010 this node sent
+//! on that session, once, and hands it back with that request's key, so an
+//! answer nothing asked for never reaches here. An answer whose request
+//! this round has given up is dropped with no fault to the peer.
 //!
 //! **No clock here closes anyone.** A session that never answers is closed
 //! by the link layer's reply deadline, and the round then draws another.
@@ -32,15 +32,15 @@
 
 use std::collections::HashSet;
 
+use super::RefillKey;
 use shekyl_draw_rng::{bounded_uniform, RelayRng};
-use shekyl_p2p_session::RequestId;
 use shekyl_relay_privacy::stem_map::ConnectionId;
 
 /// The request this node has open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Asked<I> {
     session: ConnectionId,
-    /// The id the session gave the request. Its answer arrives with it.
+    /// The key the request was asked with. Its answer arrives with it.
     request: I,
     /// Its answer arrived and is with the pool.
     with_pool: bool,
@@ -57,10 +57,10 @@ pub(super) enum Next {
     Done,
 }
 
-/// The refill's state, held by the relay task. `I` is the request id: the
-/// session layer's in the task, a plain number in this module's tests.
+/// The refill's state, held by the relay task. `I` is the request's key:
+/// the relay's in the task, a plain number in this module's tests.
 #[derive(Debug)]
-pub(super) struct Refill<I = RequestId> {
+pub(super) struct Refill<I = RefillKey> {
     asked: Option<Asked<I>>,
     /// Sessions this round has given up on.
     tried: HashSet<ConnectionId>,
