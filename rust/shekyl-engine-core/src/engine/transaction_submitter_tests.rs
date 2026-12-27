@@ -74,7 +74,7 @@ fn a_consensus_refusal_carries_its_row() {
     let hash = TxHash::from_bytes([3u8; 32]);
     let refused = |row: &str| {
         let verdict = Verdict::Rejected {
-            cause: Rejection::ConsensusRule(shekyl_rpc_types::kinds::Text(row.to_owned())),
+            cause: Rejection::ConsensusRule(shekyl_rpc_types::kinds::BoundedText::new(row)),
         };
         outcome_to_result(submit_outcome_from_verdict(&verdict, hash)).expect_err("a refusal")
     };

@@ -13,13 +13,13 @@
 //! lists it.
 
 use shekyl_tor_status::{
-    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, Onion, OnionCause, OnionDirectory,
-    OnionState, Origination, Pace, Posture, Skew, TorCause, TorQuiet, TorSetting, TorState,
-    Unusable,
+    Bootstrap, Carriage, Clearnet, Connector, Fix, KeywordList, ManagedTor, Onion, OnionCause,
+    OnionDirectory, OnionState, Origination, Pace, Posture, Skew, TorCause, TorQuiet, TorSetting,
+    TorState, Unusable,
 };
 
 use crate::kinds::{Count, Duration, Integer, Signed, Size};
-use crate::schema::{Field, Schema, Shape};
+use crate::schema::{Bound, Field, Schema, Shape};
 
 fn field(name: &'static str, shape: Shape) -> Field {
     Field {
@@ -40,6 +40,16 @@ fn object(holder: &'static str, fields: Vec<Field>) -> Shape {
 
 fn nullable(shape: Shape) -> Shape {
     Shape::Nullable(Box::new(shape))
+}
+
+/// A list of keywords of one set states its set's size as its maximum.
+impl<T: shekyl_tor_status::Keyword + Schema> Schema for KeywordList<T> {
+    fn shape() -> Shape {
+        Shape::bounded(
+            crate::schema::Bound::Entries(KeywordList::<T>::MAX),
+            Shape::List(Box::new(T::shape())),
+        )
+    }
 }
 
 macro_rules! one_of {
@@ -117,7 +127,13 @@ impl Schema for TorCause {
             ("directory-unreachable", None),
             ("clock-skew", Some(nullable(Skew::shape()))),
             ("descriptor-limit", Some(Count::shape())),
-            ("exited", Some(nullable(Signed::shape()))),
+            (
+                "exited",
+                Some(nullable(Shape::bounded(
+                    Bound::range_of::<i32>(),
+                    Signed::shape(),
+                ))),
+            ),
             ("unanswered", None),
             ("launch-failed", None),
             ("install-defect", None),
@@ -181,10 +197,22 @@ impl Schema for ManagedTor {
                 field("state", TorState::shape()),
                 field("cause", nullable(TorCause::shape())),
                 field("age", Duration::shape()),
-                field("respawn_count", Count::shape()),
-                field("progress", nullable(Integer::shape())),
+                field(
+                    "respawn_count",
+                    Shape::bounded(Bound::range_of::<u32>(), Count::shape()),
+                ),
+                field(
+                    "progress",
+                    nullable(Shape::bounded(
+                        Bound::Range {
+                            least: 0,
+                            most: i128::from(shekyl_tor_status::PROGRESS_MAX),
+                        },
+                        Integer::shape(),
+                    )),
+                ),
                 field("flagged", bool::shape()),
-                field("fix", Shape::List(Box::new(Fix::shape()))),
+                field("fix", KeywordList::<Fix>::shape()),
                 field("onion", nullable(Onion::shape())),
                 field("bootstrap", nullable(Bootstrap::shape())),
                 field("carriage", Carriage::shape()),

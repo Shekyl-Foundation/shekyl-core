@@ -119,6 +119,9 @@ crate::wire_object! {
     }
 }
 
+/// `chain_spent`'s reply: one answer for each key image, in order.
+pub type SpentList = crate::kinds::Each<Spent, crate::kinds::EachKeyImage>;
+
 crate::wire_keywords! {
     /// Where a key image is spent, if anywhere.
     pub enum Spent {

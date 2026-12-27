@@ -221,7 +221,7 @@ impl NodeLayer {
                 },
             }),
             tor: tor.map(|tor| ManagedTor {
-                fix: fixes(&tor, self.source, self.connectors.clearnet_on),
+                fix: fixes(&tor, self.source, self.connectors.clearnet_on).into(),
                 ..tor
             }),
         }

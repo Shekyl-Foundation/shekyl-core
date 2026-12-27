@@ -31,7 +31,6 @@
 //! under `Rejection`, never as new top-level tags) keeps daemons on the
 //! safe side of this runtime behavior; these tests pin the runtime side.
 
-use shekyl_rpc_types::kinds::Text;
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 
@@ -174,7 +173,7 @@ fn unrecognized_never_appears_on_the_authoring_side_of_a_known_cause() {
         Rejection::StaleRoot,
         Rejection::ReferenceTooRecent,
         Rejection::ReferenceUnknown,
-        Rejection::ConsensusRule(Text("CEN-J15".to_owned())),
+        Rejection::ConsensusRule(shekyl_rpc_types::kinds::BoundedText::new("CEN-J15")),
     ];
     for cause in known {
         let json = serde_json::to_string(&cause).expect("serialize cause");
