@@ -11,6 +11,7 @@
 use shekyl_rpc_types::wire::{archival, block, tx};
 use shekyl_wire::block::MAX_BLOCK_HEADER_SIZE;
 use shekyl_wire::transaction::{weight::MAX_BLOCK_TXS, MAX_OUTPUTS, MAX_TX_SIZE};
+use shekyl_wire::varint::varint_len;
 
 /// The consensus rule id a rejection names is a `CenRow` (the submit
 /// engine names no other kind of row), and its maximum is the longest
@@ -35,10 +36,13 @@ fn a_transactions_maximums_are_the_consensus_caps() {
 /// count's varint and a hash for each other transaction.
 #[test]
 fn a_blocks_maximums_are_the_consensus_caps() {
+    let count = varint_len(u64::try_from(MAX_BLOCK_TXS).expect("fits"));
     assert_eq!(block::BLOCK_TX_MAX, MAX_BLOCK_TXS);
+    assert_eq!(block::BLOCK_HEADER_MAX, MAX_BLOCK_HEADER_SIZE);
+    assert_eq!(block::BLOCK_TX_COUNT_MAX, count);
     assert_eq!(
         block::BLOCK_BODY_MAX,
-        MAX_BLOCK_HEADER_SIZE + MAX_TX_SIZE + 9 + MAX_BLOCK_TXS * 32
+        MAX_BLOCK_HEADER_SIZE + MAX_TX_SIZE + count + MAX_BLOCK_TXS * 32
     );
 }
 

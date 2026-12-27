@@ -1,0 +1,62 @@
+# For each holder move: every fetch whose span could take it, and the matching's choice.
+lin-paced-20000    stall    UNIQUE        -> lin-paced-20000#1 candidates: lin-paced-20000#1@35.7s
+lin-paced-20000    stall    UNIQUE        -> lin-paced-20000#5 candidates: lin-paced-20000#5@41.7s
+lin-paced-10000    stall    AMBIGUOUS(2)  -> lin-paced-10000#2 candidates: lin-paced-10000#1@38.1s, lin-paced-10000#2@38.1s
+lin-paced-10000    stall    AMBIGUOUS(2)  -> lin-paced-10000#1 candidates: lin-paced-10000#1@54.7s, lin-paced-10000#2@54.7s
+lin-paced-10000    stall    UNIQUE        -> lin-paced-10000#4 candidates: lin-paced-10000#4@42.2s
+lin-paced-10000    stall    AMBIGUOUS(2)  -> lin-paced-10000#5 candidates: lin-paced-10000#4@60.7s, lin-paced-10000#5@44.7s
+lin-paced-10000    stall    UNIQUE        -> lin-paced-10000#7 candidates: lin-paced-10000#7@47.7s
+lin-paced-10000    stall    UNIQUE        -> lin-paced-10000#9 candidates: lin-paced-10000#9@39.6s
+lin-paced-10000    stall    AMBIGUOUS(2)  -> lin-paced-10000#11 candidates: lin-paced-10000#9@105.2s, lin-paced-10000#11@70.0s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#2 candidates: lin-paced-5000#0@36.1s, lin-paced-5000#2@36.1s, lin-paced-5000#1@36.1s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#0 candidates: lin-paced-5000#0@39.1s, lin-paced-5000#2@39.1s, lin-paced-5000#1@39.1s
+lin-paced-5000     stall    AMBIGUOUS(2)  -> lin-paced-5000#3 candidates: lin-paced-5000#1@599.8s, lin-paced-5000#3@46.4s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#5 candidates: lin-paced-5000#3@84.5s, lin-paced-5000#5@35.8s, lin-paced-5000#4@59.7s
+lin-paced-5000     stall    AMBIGUOUS(2)  -> lin-paced-5000#6 candidates: lin-paced-5000#4@591.2s, lin-paced-5000#6@37.7s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#8 candidates: lin-paced-5000#6@84.4s, lin-paced-5000#8@35.8s, lin-paced-5000#7@36.3s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#7 candidates: lin-paced-5000#6@99.9s, lin-paced-5000#8@51.3s, lin-paced-5000#7@51.8s
+lin-paced-5000     stall    AMBIGUOUS(3)  -> lin-paced-5000#11 candidates: lin-paced-5000#9@113.4s, lin-paced-5000#11@41.0s, lin-paced-5000#10@51.3s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns2#0 candidates: lin-slow-5000-ns1#0@145.7s, lin-slow-5000-ns2#0@145.7s, lin-slow-5000-ns3#0@145.7s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns1#0 candidates: lin-slow-5000-ns1#0@161.2s, lin-slow-5000-ns2#0@161.2s, lin-slow-5000-ns3#0@161.2s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns3#0 candidates: lin-slow-5000-ns1#0@205.4s, lin-slow-5000-ns2#0@205.4s, lin-slow-5000-ns3#0@205.4s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns1#1 candidates: lin-slow-5000-ns1#1@220.4s, lin-slow-5000-ns2#1@167.7s, lin-slow-5000-ns3#2@115.0s
+lin-slow-5000      stall    AMBIGUOUS(2)  -> lin-slow-5000-ns3#2 candidates: lin-slow-5000-ns2#1@233.9s, lin-slow-5000-ns3#2@181.2s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns1#2 candidates: lin-slow-5000-ns1#2@142.1s, lin-slow-5000-ns2#1@364.3s, lin-slow-5000-ns3#3@66.9s
+lin-slow-5000      stall    AMBIGUOUS(2)  -> lin-slow-5000-ns3#3 candidates: lin-slow-5000-ns2#1@479.1s, lin-slow-5000-ns3#3@181.8s
+lin-slow-5000      stall    AMBIGUOUS(3)  -> lin-slow-5000-ns1#3 candidates: lin-slow-5000-ns1#3@73.4s, lin-slow-5000-ns2#1@533.8s, lin-slow-5000-ns3#3@236.4s
+lin-slow-5000      overrun  UNIQUE        -> lin-slow-5000-ns2#1 candidates: lin-slow-5000-ns2#1@604.5s
+lin-slow-5000      stall    UNIQUE        -> lin-slow-5000-ns2#2 candidates: lin-slow-5000-ns2#2@154.2s
+lin-slow-5000      stall    UNIQUE        -> lin-slow-5000-ns2#3 candidates: lin-slow-5000-ns2#3@75.2s
+diag-lin-slow-5000-not-counted stall    UNIQUE        -> diag-lin-slow-5000-not-counted#0 candidates: diag-lin-slow-5000-not-counted#0@355.2s
+win-slow-10000     stall    AMBIGUOUS(2)  -> win-slow-10000-ns5#0 candidates: win-slow-10000-ns5#0@159.1s, win-slow-10000-ns6#0@159.1s
+win-slow-10000     stall    UNIQUE        -> win-slow-10000-ns6#2 candidates: win-slow-10000-ns6#2@235.6s
+win-slow-10000     stall    UNIQUE        -> win-slow-10000-ns6#3 candidates: win-slow-10000-ns6#3@119.9s
+win-slow-5000      stall    AMBIGUOUS(3)  -> win-slow-5000-ns5#0 candidates: win-slow-5000-ns4#0@87.6s, win-slow-5000-ns5#0@87.6s, win-slow-5000-ns6#0@87.6s
+win-slow-5000      stall    AMBIGUOUS(3)  -> win-slow-5000-ns4#0 candidates: win-slow-5000-ns4#0@113.3s, win-slow-5000-ns5#0@113.3s, win-slow-5000-ns6#0@113.3s
+win-slow-5000      stall    AMBIGUOUS(3)  -> win-slow-5000-ns6#0 candidates: win-slow-5000-ns4#0@178.3s, win-slow-5000-ns5#0@178.3s, win-slow-5000-ns6#0@178.3s
+win-slow-5000      stall    AMBIGUOUS(3)  -> win-slow-5000-ns4#1 candidates: win-slow-5000-ns4#1@54.5s, win-slow-5000-ns5#1@118.2s, win-slow-5000-ns6#2@52.2s
+win-slow-5000      stall    AMBIGUOUS(3)  -> win-slow-5000-ns5#1 candidates: win-slow-5000-ns4#2@298.6s, win-slow-5000-ns5#1@489.7s, win-slow-5000-ns6#2@423.8s
+win-slow-5000      overrun  UNIQUE        -> win-slow-5000-ns6#2 candidates: win-slow-5000-ns6#2@610.8s
+win-slow-5000      stall    AMBIGUOUS(2)  -> win-slow-5000-ns5#2 candidates: win-slow-5000-ns4#2@530.0s, win-slow-5000-ns5#2@146.0s
+win-slow-5000      overrun  UNIQUE        -> win-slow-5000-ns4#2 candidates: win-slow-5000-ns4#2@619.8s
+win-slow-5000      stall    AMBIGUOUS(2)  -> win-slow-5000-ns6#3 candidates: win-slow-5000-ns5#3@60.0s, win-slow-5000-ns6#3@192.0s
+win-slow-5000      stall    AMBIGUOUS(2)  -> win-slow-5000-ns5#3 candidates: win-slow-5000-ns4#3@162.5s, win-slow-5000-ns5#3@164.9s
+win-slow-5000      stall    UNIQUE        -> win-slow-5000-ns4#3 candidates: win-slow-5000-ns4#3@619.5s
+win-paced-20000    stall    UNIQUE        -> win-paced-20000#3 candidates: win-paced-20000#3@38.4s
+win-paced-20000    stall    UNIQUE        -> win-paced-20000#10 candidates: win-paced-20000#10@44.3s
+win-paced-10000    stall    UNIQUE        -> win-paced-10000#0 candidates: win-paced-10000#0@43.1s
+win-paced-10000    stall    AMBIGUOUS(2)  -> win-paced-10000#5 candidates: win-paced-10000#5@37.6s, win-paced-10000#3@41.3s
+win-paced-10000    stall    AMBIGUOUS(2)  -> win-paced-10000#3 candidates: win-paced-10000#5@38.6s, win-paced-10000#3@42.3s
+win-paced-10000    stall    AMBIGUOUS(2)  -> win-paced-10000#8 candidates: win-paced-10000#8@33.0s, win-paced-10000#6@43.8s
+win-paced-10000    stall    AMBIGUOUS(2)  -> win-paced-10000#6 candidates: win-paced-10000#8@38.0s, win-paced-10000#6@48.8s
+win-paced-10000    stall    UNIQUE        -> win-paced-10000#10 candidates: win-paced-10000#10@51.0s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#1 candidates: win-paced-5000#0@39.1s, win-paced-5000#1@39.1s, win-paced-5000#2@39.1s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#0 candidates: win-paced-5000#0@48.7s, win-paced-5000#1@48.7s, win-paced-5000#2@48.7s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#5 candidates: win-paced-5000#4@36.5s, win-paced-5000#3@37.8s, win-paced-5000#5@34.3s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#4 candidates: win-paced-5000#4@45.6s, win-paced-5000#3@46.9s, win-paced-5000#5@43.3s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#3 candidates: win-paced-5000#4@46.6s, win-paced-5000#3@47.9s, win-paced-5000#5@44.3s
+win-paced-5000     stall    AMBIGUOUS(2)  -> win-paced-5000#7 candidates: win-paced-5000#6@45.0s, win-paced-5000#7@33.6s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#8 candidates: win-paced-5000#6@49.6s, win-paced-5000#7@38.1s, win-paced-5000#8@34.3s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#6 candidates: win-paced-5000#6@61.1s, win-paced-5000#7@49.7s, win-paced-5000#8@45.9s
+win-paced-5000     stall    AMBIGUOUS(2)  -> win-paced-5000#9 candidates: win-paced-5000#7@614.6s, win-paced-5000#9@50.7s
+win-paced-5000     stall    AMBIGUOUS(3)  -> win-paced-5000#11 candidates: win-paced-5000#9@89.0s, win-paced-5000#10@50.4s, win-paced-5000#11@49.4s

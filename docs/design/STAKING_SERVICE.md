@@ -690,12 +690,13 @@ Two designs in every table: **built**, the wallet as it stakes today, and
 
 ### 4.1 Who reaches the service's keys
 
-Four adversaries, by route. Under each, what it takes from the service.
+Five adversaries, by route. Under each, what it takes from the service.
 
 | Adversary and route | What it holds | What it takes | What it cannot take |
 | --- | --- | --- | --- |
 | **A stranger, through the published onion:** a bug in the serving path or in the service's Tor | The serving half's account while it runs: the onion keypair, the receipt key and the body store (STS-Q17) | No coin. It can stop serving, which is a slash that burns bond and takes none; it can tell the custody half a lie, each of which burns bond or loses a settlement (STS-Q17's table); and it can publish the persona's onion elsewhere (§4.8) | Every key of the custody half, and so the reward pair, the funding and the persona's coin history. Anything of the Principal, of another slot, or on the exit keys |
 | **A bug in the custody half:** reached through the replies of the user's own node, the wallet's channel past its handshake, or the serving half's replies | The custody half's account while it runs: every handed-over persona key but the serving half's two, `bond_spend_sk` included | The reward pair. A funding that has arrived and is not yet posted, and a no-bond plan's coins before they are sent on (STS-F26). The persona's coin history, through its view key. It can stop serving, which is a slash that burns bond and takes none; and it can release early, which pays the exit keys | A posted bond whose record carries the wallet's hash. Anything of the Principal, of another slot, or on the exit keys |
+| **A compromised node on the same machine:** a bug in `shekyld`, reached through the network, publishing a record of its own where the custody half looks for the serving half | The node's account | Nothing, as `INPUT_GRAMMAR.md` IG-Q138 rules the record (Rick, 2026-12-26): in the serving half's own rendezvous directory, never the node's, and read only when its owner is exactly the serving half's account. Without that it would collect every persona's onion key and receipt key from the next handoff | The custody half's keys, which never cross to the serving half |
 | **Whoever runs or backs up the machine:** a copy of the disk, a backup, a snapshot | The keystore, encrypted, and whatever the platform stores of its wrapping key (STS-F25) | Nothing from a disk copy where the key is bound to a TPM the copy does not include. Everything the first two rows list where it is not: macOS, a root-only key file, and a virtual machine copied with its virtual TPM. A running copy is also a second service (§4.8) | As the second row |
 | **Anything running as the person:** it reads the wallet's channel key, a file in the person's account that is not encrypted and that the CLI, the wallet server and the graphical wallet share (STS-F23) | A session with the service under the wallet's grants | Staking state, at the status grant's detail. It can make no handoff, its own persona's or one built from another seed: a handoff without the enrolled handoff key's signature is refused. It can make no stop: a stop without the control key's signature is refused (STS-Q16), so it cannot force a slash | Any key or coin |
 | **An administrator-level compromise of the person's own machine** | Both halves, as in the first two rows, and the wallet at its next attended open | Everything. Not defended: this adversary has the wallet | Nothing |
@@ -1085,8 +1086,8 @@ its own status.
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md)): its option table, its service
   words, the three grants' names and the words the wallet uses for the
   handoff and the stop. A new binary is a new Part there, carried by this
-  lane: Part O (§36), proposed and not ruled, and amended for the two
-  binaries in a docs change of its own.
+  lane: Part O (§36), proposed and not ruled, with the two binaries'
+  tables and the link between the halves in IG-Q137 to IG-Q139.
 - **STS-Q12 — RULED 2026-12-23 — the returned bond.** STS-F10: a release
   that pays persona keys returns the bond to keys the service holds.
 
@@ -1185,8 +1186,8 @@ its own status.
   **RULED (Rick, 2026-12-26): C.** The service splits by key into a
   serving half and a custody half under two accounts, as below. §3,
   STS-Q5, STS-F9, §3's runtime directory and §8 carry it.
-  `INPUT_GRAMMAR.md` Part O's amendment, the halves' tables and words, is
-  a docs change of its own.
+  `INPUT_GRAMMAR.md` Part O carries the halves' tables and words
+  (IG-Q132, IG-Q137 to IG-Q139).
 
   **RULED (Rick, 2026-12-26): two binaries.** The custody half is
   `shekyl-stakerd` and the serving half is `shekyl-shardd` (STS-Q11). One
