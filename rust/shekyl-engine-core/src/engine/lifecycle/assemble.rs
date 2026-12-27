@@ -334,6 +334,32 @@ impl Engine<SoloSigner> {
             SessionRngCheck::for_open(),
         )?;
 
+        // `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: each slot the open derived a
+        // bundle for, the bonded slots, the lookahead and a first stake's
+        // slot, has its two claim anchors cached, from the seed still in
+        // scope. A cached slot costs nothing; a missing one costs two
+        // SLH-DSA-192s key generations. Public bytes: the claim keys' secret
+        // halves are wiped inside the derivation. A wallet that is not a
+        // staker derives no bundle and no anchor.
+        if let Some(ready) = &stake_ready {
+            let derived = ledger.staking.fill_slot_claim_anchors(
+                ready.bundles.keys().map(|slot| slot.to_raw()),
+                |slot| {
+                    shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+                        master_seed,
+                        network,
+                        slot,
+                    )
+                },
+            );
+            if derived > 0 {
+                tracing::info!(
+                    derived,
+                    "open: persona slots' claim anchors derived and cached"
+                );
+            }
+        }
+
         // Spawn only after the opens have succeeded: nothing after this
         // point fails, so no `?` drops a live actor.
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
@@ -460,11 +486,16 @@ impl Engine<SoloSigner> {
     ///
     /// # Cost
     ///
-    /// One PQ keygen per slot in the set, run synchronously here. The whole
-    /// `create` / `open_full` call is the blocking unit async callers wrap in
-    /// `spawn_blocking` (module docs), so this is off the open hot path at that
-    /// granularity; intra-call parallelism across the (small, `k`-bounded) set is
-    /// a perf follow-up, not a correctness concern. Only stakers pay it.
+    /// One PQ keygen per slot in the set, run synchronously here. That is
+    /// this function's bill. The claim anchors are not in it: after this
+    /// returns, the open derives each uncached slot's two anchors, two
+    /// SLH-DSA-SHA2-192s key generations, about 830 ms a slot on the floor
+    /// device (`PQ_OUTPUT_KEY_CUSTODY.md` §12.8). That pass dominates a
+    /// staker's open. The whole `create` / `open_full` call is the blocking
+    /// unit async callers wrap in `spawn_blocking` (module docs), so both
+    /// bills are off the open hot path at that granularity; intra-call
+    /// parallelism across the (small, `k`-bounded) set is a perf follow-up,
+    /// not a correctness concern. Only stakers pay either.
     ///
     /// # Errors
     ///
