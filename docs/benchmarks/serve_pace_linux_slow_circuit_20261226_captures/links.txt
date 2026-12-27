@@ -1,0 +1,306 @@
+# Each shaped link's two token buckets per arm, three namespaces in order; each pair is the requester host's end
+# (its egress carries the response toward the requester) then the namespace's end (toward its Tor's first relay).
+## tc-after-lin-slow-10000
+qdisc tbf 804b: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 13534806 bytes 9795 pkt (dropped 0, overlimits 25718 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804c: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 1191210 bytes 6446 pkt (dropped 0, overlimits 49 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804d: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 13727964 bytes 10037 pkt (dropped 0, overlimits 26578 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804e: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 1402387 bytes 6817 pkt (dropped 0, overlimits 166 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804f: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 13545258 bytes 9798 pkt (dropped 0, overlimits 26397 requeues 0) 
+ backlog 2342b 2p requeues 0
+qdisc tbf 8050: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 1232382 bytes 6522 pkt (dropped 0, overlimits 61 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-lin-slow-20000
+qdisc tbf 803f: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 13300476 bytes 9366 pkt (dropped 0, overlimits 24268 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8040: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 847346 bytes 5342 pkt (dropped 0, overlimits 2 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8041: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 13299822 bytes 9342 pkt (dropped 0, overlimits 24583 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8042: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 845748 bytes 5245 pkt (dropped 0, overlimits 1 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8043: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 13356854 bytes 9415 pkt (dropped 0, overlimits 25248 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8044: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 912274 bytes 5320 pkt (dropped 0, overlimits 5 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-lin-slow-5000
+qdisc tbf 8051: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 4273504 bytes 4487 pkt (dropped 0, overlimits 11013 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8052: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 1087671 bytes 4583 pkt (dropped 0, overlimits 534 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8053: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 6069012 bytes 4764 pkt (dropped 0, overlimits 12789 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8054: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 747015 bytes 4777 pkt (dropped 0, overlimits 9 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8055: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 4096490 bytes 3305 pkt (dropped 0, overlimits 8329 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8056: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 548486 bytes 3273 pkt (dropped 0, overlimits 59 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-lin-slow-ctl
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-lin-slow-10000
+qdisc tbf 804b: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804c: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804d: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804e: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 602 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804f: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 602 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8050: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 66 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-lin-slow-20000
+qdisc tbf 803f: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8040: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8041: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 602 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8042: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 66 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8043: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8044: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-lin-slow-5000
+qdisc tbf 8051: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8052: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8053: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 42 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8054: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 42 bytes 1 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8055: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8056: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-lin-slow-ctl
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-win-slow-10000
+qdisc tbf 8039: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 13523840 bytes 9782 pkt (dropped 0, overlimits 25521 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803a: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 1143282 bytes 6590 pkt (dropped 0, overlimits 34 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803b: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 12745560 bytes 13645 pkt (dropped 0, overlimits 37956 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803c: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 1267174 bytes 8789 pkt (dropped 0, overlimits 49 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803d: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 5910078 bytes 4753 pkt (dropped 0, overlimits 9739 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803e: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 598272 bytes 3068 pkt (dropped 0, overlimits 1 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-win-slow-20000
+qdisc tbf 8033: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 11430776 bytes 8222 pkt (dropped 0, overlimits 21224 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8034: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 925852 bytes 4950 pkt (dropped 0, overlimits 51 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8035: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 14361804 bytes 22666 pkt (dropped 0, overlimits 66590 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8036: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 1550728 bytes 13032 pkt (dropped 0, overlimits 63 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8037: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 13431544 bytes 9732 pkt (dropped 0, overlimits 23493 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8038: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 1035518 bytes 5731 pkt (dropped 0, overlimits 24 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-win-slow-5000
+qdisc tbf 8045: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 8030631 bytes 6653 pkt (dropped 0, overlimits 16461 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8046: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 1181758 bytes 6637 pkt (dropped 0, overlimits 185 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8047: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 6266492 bytes 5880 pkt (dropped 0, overlimits 13091 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8048: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 1234318 bytes 5832 pkt (dropped 0, overlimits 622 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8049: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 7106006 bytes 5845 pkt (dropped 0, overlimits 14647 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804a: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 923800 bytes 5630 pkt (dropped 0, overlimits 54 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-after-win-slow-ctl
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-win-slow-10000
+qdisc tbf 8039: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803a: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803b: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803c: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803d: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 803e: root refcnt 17 rate 80Kbit burst 3000b lat 1e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-win-slow-20000
+qdisc tbf 8033: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8034: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8035: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8036: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8037: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8038: root refcnt 17 rate 160Kbit burst 3000b lat 500s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-win-slow-5000
+qdisc tbf 8045: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8046: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8047: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8048: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 8049: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc tbf 804a: root refcnt 17 rate 40Kbit burst 3000b lat 2e+03s 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+## tc-before-win-slow-ctl
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc noqueue 0: root refcnt 2 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0

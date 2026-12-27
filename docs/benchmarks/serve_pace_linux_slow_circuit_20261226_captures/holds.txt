@@ -1,0 +1,221 @@
+# Whether every paced cut can be given a fetch of its own with an XOFF begun 27-31 s before it (any attribution).
+paced cuts 17; matched each to its own fetch with an XOFF 27-31 s before: 17
+paced cuts 18; matched each to its own fetch with an XOFF 27-31 s before: 18
+
+# Every fetch's XOFF holds at its requester Tor: (start s, length s or open), from the fetch's start.
+lin-paced-10000                  # 1 cut at holder (stall)    (22.1, 0.1) (24.0, 24.8) (79.0, open)
+lin-paced-10000                  # 2 cut at holder (stall)    (7.5, 95.9)
+lin-paced-10000                  # 0 whole                    (8.2, 0.7) (10.2, 61.1)
+lin-paced-10000                  # 4 cut at holder (stall)    (10.3, 0.1) (11.4, 28.1) (65.7, 29.4)
+lin-paced-10000                  # 3 whole                    (5.5, 2.4) (9.6, 71.8)
+lin-paced-10000                  # 5 cut at holder (stall)    (9.1, 1.5) (15.3, 53.2)
+lin-paced-10000                  # 6 whole                    (6.2, 1.3) (8.3, 65.9)
+lin-paced-10000                  # 7 cut at holder (stall)    (15.7, 0.9) (17.0, 44.0) (90.7, 32.7)
+lin-paced-10000                  # 8 whole                    (6.2, 2.2) (10.1, 66.6)
+lin-paced-10000                  # 9 cut at holder (stall)    (8.9, 104.2)
+lin-paced-10000                  #11 cut at holder (stall)    (15.8, 17.6) (43.0, 41.3)
+lin-paced-10000                  #10 whole                    (7.5, 0.8) (9.0, open)
+lin-paced-20000                  # 1 cut at holder (stall)    (5.5, 42.9)
+lin-paced-20000                  # 0 whole                    (8.3, 10.6) (23.5, 26.6)
+lin-paced-20000                  # 2 whole                    (7.9, 0.3) (8.7, 23.1)
+lin-paced-20000                  # 3 whole                    (8.2, 0.8) (10.0, 29.3)
+lin-paced-20000                  # 4 whole                    (5.4, 0.5) (6.4, 24.0)
+lin-paced-20000                  # 5 cut at holder (stall)    (5.1, 5.3) (11.9, 34.1)
+lin-paced-20000                  # 6 whole                    (10.1, 0.4) (11.4, 23.6) (48.8, open)
+lin-paced-20000                  # 7 whole                    (8.0, 1.2) (10.7, 30.8)
+lin-paced-20000                  # 8 whole                    (10.4, 6.2) (19.4, 25.0) (58.3, 0.6)
+lin-paced-20000                  # 9 whole                    (8.8, 6.0) (17.7, 24.9) (56.8, 0.4)
+lin-paced-20000                  #11 whole                    (5.6, 0.5) (6.9, open)
+lin-paced-20000                  #10 whole                    (6.2, 0.2) (7.3, 26.7)
+lin-paced-5000                   # 0 cut at holder (stall)    (8.5, 48.0)
+lin-paced-5000                   # 2 cut at holder (stall)    (5.5, 169.3)
+lin-paced-5000                   # 1 requester's bound        (6.4, 1.3) (8.5, 129.9)
+lin-paced-5000                   # 3 cut at holder (stall)    (8.7, 5.5) (16.6, 117.8)
+lin-paced-5000                   # 5 cut at holder (stall)    (5.2, 173.4) (180.2, open)
+lin-paced-5000                   # 4 requester's bound        (6.0, 1.8) (8.6, 147.3)
+lin-paced-5000                   # 6 cut at holder (stall)    (7.2, 172.5)
+lin-paced-5000                   # 8 cut at holder (stall)    (5.3, 168.7)
+lin-paced-5000                   # 7 cut at holder (stall)    (16.8, 2.4) (21.5, 100.2)
+lin-paced-5000                   # 9 requester's bound        (6.3, 1.8) (9.0, open)
+lin-paced-5000                   #11 cut at holder (stall)    (10.6, 172.7)
+lin-paced-5000                   #10 requester's bound        (7.3, 0.6) (8.8, open)
+lin-paced-70000                  # 0 whole                    (8.2, 2.5)
+lin-paced-70000                  # 2 whole                    (6.0, 1.9) (8.5, open)
+lin-paced-70000                  # 1 whole                    (6.9, 0.8) (8.4, open)
+lin-paced-70000                  # 3 whole                    (6.4, 0.2) (6.8, 6.2)
+lin-paced-70000                  # 5 whole                    (6.1, 16.1)
+lin-paced-70000                  # 4 whole                    (5.6, 0.1) (6.0, 5.7)
+lin-paced-70000                  # 8 whole                    (17.9, 0.5)
+lin-paced-70000                  # 7 whole                    (5.3, 16.5)
+lin-paced-70000                  # 6 whole                    (5.3, 0.3) (5.7, open)
+lin-paced-70000                  #10 whole                    (5.4, 0.1) (5.6, open)
+lin-paced-70000                  #11 whole                    (6.0, 14.4)
+lin-paced-70000                  # 9 whole                    (7.5, 3.3) (12.4, 9.0)
+lin-paced-none                   # 2 whole                    none
+lin-paced-none                   # 0 whole                    none
+lin-paced-none                   # 1 whole                    none
+lin-paced-none                   # 3 whole                    none
+lin-paced-none                   # 4 whole                    none
+lin-paced-none                   # 5 whole                    none
+lin-paced-none                   # 6 whole                    none
+lin-paced-none                   # 7 whole                    none
+lin-paced-none                   # 9 whole                    none
+lin-paced-none                   #10 whole                    none
+lin-paced-none                   # 8 whole                    none
+lin-paced-none                   #11 whole                    none
+lin-slow-10000-ns1               # 0 whole                    none
+lin-slow-10000-ns1               # 1 whole                    none
+lin-slow-10000-ns1               # 2 whole                    none
+lin-slow-10000-ns1               # 3 whole                    none
+lin-slow-10000-ns2               # 0 whole                    none
+lin-slow-10000-ns2               # 1 whole                    none
+lin-slow-10000-ns2               # 2 whole                    none
+lin-slow-10000-ns2               # 3 whole                    none
+lin-slow-10000-ns3               # 0 whole                    none
+lin-slow-10000-ns3               # 1 whole                    none
+lin-slow-10000-ns3               # 2 whole                    none
+lin-slow-10000-ns3               # 3 whole                    none
+lin-slow-20000-ns1               # 0 whole                    none
+lin-slow-20000-ns1               # 1 whole                    none
+lin-slow-20000-ns1               # 2 whole                    none
+lin-slow-20000-ns1               # 3 whole                    none
+lin-slow-20000-ns2               # 0 whole                    none
+lin-slow-20000-ns2               # 1 whole                    none
+lin-slow-20000-ns2               # 2 whole                    none
+lin-slow-20000-ns2               # 3 whole                    none
+lin-slow-20000-ns3               # 0 whole                    none
+lin-slow-20000-ns3               # 1 whole                    none
+lin-slow-20000-ns3               # 2 whole                    none
+lin-slow-20000-ns3               # 3 whole                    none
+lin-slow-5000-ns1                # 0 cut at holder (stall)    none
+lin-slow-5000-ns1                # 1 cut at holder (stall)    none
+lin-slow-5000-ns1                # 2 cut at holder (stall)    none
+lin-slow-5000-ns1                # 3 cut at holder (stall)    none
+lin-slow-5000-ns2                # 0 cut at holder (stall)    none
+lin-slow-5000-ns2                # 1 cut at holder (overrun)  none
+lin-slow-5000-ns2                # 2 cut at holder (stall)    none
+lin-slow-5000-ns2                # 3 cut at holder (stall)    none
+lin-slow-5000-ns3                # 0 cut at holder (stall)    none
+lin-slow-5000-ns3                # 1 ended in transit         none
+lin-slow-5000-ns3                # 2 cut at holder (stall)    none
+lin-slow-5000-ns3                # 3 cut at holder (stall)    none
+lin-slow-ctl-ns1                 # 0 whole                    none
+lin-slow-ctl-ns1                 # 1 whole                    none
+lin-slow-ctl-ns1                 # 2 whole                    none
+lin-slow-ctl-ns1                 # 3 whole                    none
+lin-slow-ctl-ns2                 # 0 whole                    none
+lin-slow-ctl-ns2                 # 1 whole                    none
+lin-slow-ctl-ns2                 # 2 whole                    none
+lin-slow-ctl-ns2                 # 3 whole                    none
+lin-slow-ctl-ns3                 # 0 whole                    none
+lin-slow-ctl-ns3                 # 1 whole                    none
+lin-slow-ctl-ns3                 # 2 whole                    none
+lin-slow-ctl-ns3                 # 3 whole                    none
+win-paced-10000                  # 0 cut at holder (stall)    (11.1, 1.2) (13.5, 50.1) (94.0, 14.1)
+win-paced-10000                  # 2 whole                    (6.1, 4.1) (11.3, 75.4)
+win-paced-10000                  # 1 whole                    (5.4, 1.9) (7.9, 67.7)
+win-paced-10000                  # 5 cut at holder (stall)    (7.2, 0.3) (8.1, 42.4) (78.0, 23.1)
+win-paced-10000                  # 3 cut at holder (stall)    (10.9, 0.7) (12.6, 45.8) (89.0, 22.8)
+win-paced-10000                  # 4 whole                    (6.0, 2.3) (9.2, 74.8)
+win-paced-10000                  # 8 cut at holder (stall)    (8.0, 99.7) (113.3, open)
+win-paced-10000                  # 6 cut at holder (stall)    (8.7, 4.1) (14.5, 68.1) (113.5, 4.1)
+win-paced-10000                  # 7 whole                    (5.9, 1.9) (8.7, 68.2)
+win-paced-10000                  #10 cut at holder (stall)    (5.6, 12.3) (22.3, 69.0)
+win-paced-10000                  # 9 whole                    (6.2, 1.8) (8.9, 68.2)
+win-paced-10000                  #11 whole                    (5.6, 2.3) (8.7, 75.1)
+win-paced-20000                  # 2 whole                    (14.6, 1.3) (16.7, 25.0)
+win-paced-20000                  # 1 whole                    (5.5, 0.4) (6.7, 28.2)
+win-paced-20000                  # 0 whole                    (8.6, 0.4) (14.5, 23.4)
+win-paced-20000                  # 3 cut at holder (stall)    (8.4, 42.8) (52.5, open)
+win-paced-20000                  # 5 whole                    (6.4, 0.1) (6.7, 14.2) (36.1, 23.8)
+win-paced-20000                  # 4 whole                    (10.5, 6.2) (19.7, 24.6)
+win-paced-20000                  # 6 whole                    (4.3, 0.0) (4.6, 56.5)
+win-paced-20000                  # 7 whole                    (11.0, 3.2) (16.0, 25.8) (57.0, 0.7)
+win-paced-20000                  # 8 whole                    (7.0, 0.1) (7.3, 57.8)
+win-paced-20000                  # 9 whole                    (4.6, 0.1) (4.9, 57.6)
+win-paced-20000                  #11 whole                    (5.6, 0.7) (7.4, open)
+win-paced-20000                  #10 cut at holder (stall)    (14.1, 0.2) (15.3, 15.6)
+win-paced-5000                   # 0 cut at holder (stall)    (7.0, 1.3) (10.2, 97.8) (177.5, 41.9)
+win-paced-5000                   # 1 cut at holder (stall)    (8.5, 1.1) (10.6, open)
+win-paced-5000                   # 2 requester's bound        (12.3, 4.9) (19.3, 127.1)
+win-paced-5000                   # 4 cut at holder (stall)    (13.9, 1.0) (17.0, 66.0) (138.6, 54.8)
+win-paced-5000                   # 3 cut at holder (stall)    (5.5, 2.1) (8.3, 123.7) (187.5, 29.6)
+win-paced-5000                   # 5 cut at holder (stall)    (12.1, 0.8) (13.9, 95.3) (164.5, 50.8)
+win-paced-5000                   # 6 cut at holder (stall)    (8.7, 4.8) (15.5, 109.2)
+win-paced-5000                   # 7 cut at holder (stall)    (5.9, 2.1) (8.8, 126.1) (190.3, 35.7)
+win-paced-5000                   # 8 cut at holder (stall)    (9.5, 4.9) (16.5, 122.5)
+win-paced-5000                   # 9 cut at holder (stall)    (17.1, 2.2) (21.1, 96.2)
+win-paced-5000                   #10 requester's bound        (5.3, 2.1) (8.1, 159.4)
+win-paced-5000                   #11 cut at holder (stall)    (14.6, 3.0) (19.9, 104.6) (180.3, 33.3)
+win-paced-70000                  # 1 whole                    none
+win-paced-70000                  # 0 whole                    (6.6, 2.6) (9.9, open)
+win-paced-70000                  # 2 whole                    (14.7, 1.0)
+win-paced-70000                  # 3 whole                    (4.9, 17.2)
+win-paced-70000                  # 4 whole                    (4.8, 0.1) (5.3, 5.3)
+win-paced-70000                  # 5 whole                    (5.1, 13.6)
+win-paced-70000                  # 6 whole                    (18.0, 0.6)
+win-paced-70000                  # 7 whole                    (6.3, 0.0) (6.7, 6.1)
+win-paced-70000                  # 8 whole                    (6.8, 0.1) (7.4, open)
+win-paced-70000                  # 9 whole                    (5.0, 0.2) (5.3, 7.5)
+win-paced-70000                  #11 whole                    (6.5, 3.1) (10.6, open)
+win-paced-70000                  #10 whole                    (5.3, 18.5)
+win-paced-none                   # 1 whole                    none
+win-paced-none                   # 0 whole                    none
+win-paced-none                   # 4 whole                    none
+win-paced-none                   # 5 whole                    none
+win-paced-none                   # 2 whole                    none
+win-paced-none                   # 3 whole                    none
+win-paced-none                   # 6 whole                    none
+win-paced-none                   # 7 whole                    none
+win-paced-none                   # 9 whole                    none
+win-paced-none                   # 8 whole                    none
+win-paced-none                   #10 whole                    none
+win-paced-none                   #11 whole                    none
+win-slow-10000-ns4               # 0 whole                    none
+win-slow-10000-ns4               # 1 whole                    none
+win-slow-10000-ns4               # 2 whole                    none
+win-slow-10000-ns4               # 3 whole                    none
+win-slow-10000-ns5               # 0 cut at holder (stall)    none
+win-slow-10000-ns5               # 1 whole                    none
+win-slow-10000-ns5               # 2 whole                    none
+win-slow-10000-ns5               # 3 whole                    none
+win-slow-10000-ns6               # 0 ended in transit         none
+win-slow-10000-ns6               # 1 ended in transit         none
+win-slow-10000-ns6               # 2 cut at holder (stall)    none
+win-slow-10000-ns6               # 3 cut at holder (stall)    none
+win-slow-20000-ns4               # 0 requester's bound        none
+win-slow-20000-ns4               # 1 whole                    none
+win-slow-20000-ns4               # 2 whole                    none
+win-slow-20000-ns4               # 3 whole                    none
+win-slow-20000-ns5               # 0 whole                    none
+win-slow-20000-ns5               # 1 whole                    none
+win-slow-20000-ns5               # 2 whole                    none
+win-slow-20000-ns5               # 3 whole                    none
+win-slow-20000-ns6               # 0 whole                    none
+win-slow-20000-ns6               # 1 whole                    none
+win-slow-20000-ns6               # 2 whole                    none
+win-slow-20000-ns6               # 3 whole                    none
+win-slow-5000-ns4                # 0 cut at holder (stall)    none
+win-slow-5000-ns4                # 1 cut at holder (stall)    none
+win-slow-5000-ns4                # 2 cut at holder (overrun)  none
+win-slow-5000-ns4                # 3 cut at holder (stall)    none
+win-slow-5000-ns5                # 0 cut at holder (stall)    none
+win-slow-5000-ns5                # 1 cut at holder (stall)    none
+win-slow-5000-ns5                # 2 cut at holder (stall)    none
+win-slow-5000-ns5                # 3 cut at holder (stall)    none
+win-slow-5000-ns6                # 0 cut at holder (stall)    none
+win-slow-5000-ns6                # 2 cut at holder (overrun)  none
+win-slow-5000-ns6                # 3 cut at holder (stall)    none
+win-slow-5000-ns6-r2             # 0 ended in transit         none
+win-slow-ctl-ns4                 # 0 whole                    none
+win-slow-ctl-ns4                 # 1 whole                    none
+win-slow-ctl-ns4                 # 2 whole                    none
+win-slow-ctl-ns4                 # 3 whole                    none
+win-slow-ctl-ns5                 # 0 whole                    none
+win-slow-ctl-ns5                 # 1 whole                    none
+win-slow-ctl-ns5                 # 2 whole                    none
+win-slow-ctl-ns5                 # 3 whole                    none
+win-slow-ctl-ns6                 # 0 whole                    none
+win-slow-ctl-ns6                 # 1 whole                    none
+win-slow-ctl-ns6                 # 2 whole                    none
+win-slow-ctl-ns6                 # 3 whole                    none
