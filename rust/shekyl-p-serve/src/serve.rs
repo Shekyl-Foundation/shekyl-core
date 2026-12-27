@@ -218,8 +218,8 @@ const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// slowest pace this endpoint serves, or that clock runs out on a peer that
 /// never stopped reading. That pace is a whole shard in [`WRITE_TIMEOUT`],
 /// 5,000 bytes a second, which drains 150,000 bytes in the stall bound.
-/// Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`), so the
-/// buffer is 131,072 bytes.
+/// Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`;
+/// [`SEND_BUFFER_KERNEL_SCALE`]), so on Linux the buffer is 131,072 bytes.
 ///
 /// Left alone, Linux grows the buffer to 4 MiB, more than a whole shard.
 /// The persona then has most of the body accepted at once and hears nothing
@@ -243,9 +243,12 @@ const SEND_BUFFER_KERNEL_SCALE: u32 = if cfg!(target_os = "linux") { 2 } else { 
 
 const _: () = {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
-    // `as`: a `u32` widened, in a const.
+    // The TCP listener asks for `SEND_BUFFER_BYTES` itself. This target's
+    // kernel multiplies that ask by `SEND_BUFFER_KERNEL_SCALE`.
+    // `as`: each `u32` widened, in a const.
     assert!(
-        2 * SEND_BUFFER_BYTES as u64 <= pace * WRITE_STALL_TIMEOUT.as_secs(),
+        SEND_BUFFER_KERNEL_SCALE as u64 * SEND_BUFFER_BYTES as u64
+            <= pace * WRITE_STALL_TIMEOUT.as_secs(),
         "the send buffer drains inside the stall bound at the slowest pace served"
     );
     assert!(
@@ -254,26 +257,137 @@ const _: () = {
     );
 };
 
+/// The size a socket reports for `SO_SNDBUF` once it is set.
+///
+/// This is the buffer the stall rule measures. [`AskedSendBuffer`] is the
+/// size passed to `setsockopt` so the socket reports this one, and
+/// [`Self::ask`] is that division. The serve-pace probe is the caller
+/// until the Unix-socket cutover, which passes the same ask.
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectiveSendBuffer(usize);
+
+/// The size passed to `SO_SNDBUF`.
+///
+/// Linux doubles it; every other system we ship keeps it. The only
+/// constructor is [`EffectiveSendBuffer::ask`].
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedSendBuffer(usize);
+
+/// Why a byte count is not an [`EffectiveSendBuffer`].
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectiveSendBufferError {
+    /// Zero is not a buffer.
+    Zero,
+    /// `bytes` is not a multiple of [`SEND_BUFFER_KERNEL_SCALE`].
+    NotMultiple {
+        /// The count that was refused.
+        bytes: usize,
+        /// [`SEND_BUFFER_KERNEL_SCALE`] on this target.
+        scale: usize,
+    },
+}
+
+#[cfg(any(test, feature = "bench-internals"))]
+impl std::fmt::Display for EffectiveSendBufferError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Zero => f.write_str("an effective send buffer is not zero"),
+            Self::NotMultiple { bytes, scale } => write!(
+                f,
+                "an effective send buffer is a multiple of the kernel scale {scale}, not {bytes}"
+            ),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "bench-internals"))]
+impl std::error::Error for EffectiveSendBufferError {}
+
+/// [`SEND_BUFFER_KERNEL_SCALE`] as a `usize`. It is 1 or 2.
+#[cfg(any(test, feature = "bench-internals"))]
+const fn kernel_scale() -> usize {
+    // `as`: a `u32` of 1 or 2, widened.
+    SEND_BUFFER_KERNEL_SCALE as usize
+}
+
+#[cfg(any(test, feature = "bench-internals"))]
+impl EffectiveSendBuffer {
+    /// [`SEND_BUFFER_BYTES`]: the effective buffer `SH-Q4` rules.
+    #[must_use]
+    pub fn ruled() -> Self {
+        Self::try_from(usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize"))
+            .expect("SEND_BUFFER_BYTES is a positive multiple of the kernel scale")
+    }
+
+    /// The size the socket reports.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        self.0
+    }
+
+    /// The size to pass to `SO_SNDBUF` so the socket reports `self`.
+    ///
+    /// The effective size divided by [`SEND_BUFFER_KERNEL_SCALE`]. Every
+    /// constructor refuses a size the scale does not divide, so this
+    /// division is exact.
+    #[must_use]
+    pub const fn ask(self) -> AskedSendBuffer {
+        AskedSendBuffer(self.0 / kernel_scale())
+    }
+}
+
+#[cfg(any(test, feature = "bench-internals"))]
+impl AskedSendBuffer {
+    /// The size passed to `SO_SNDBUF`.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        self.0
+    }
+}
+
+#[cfg(any(test, feature = "bench-internals"))]
+impl TryFrom<usize> for EffectiveSendBuffer {
+    type Error = EffectiveSendBufferError;
+
+    fn try_from(bytes: usize) -> Result<Self, Self::Error> {
+        let scale = kernel_scale();
+        if bytes == 0 {
+            return Err(EffectiveSendBufferError::Zero);
+        }
+        if !bytes.is_multiple_of(scale) {
+            return Err(EffectiveSendBufferError::NotMultiple { bytes, scale });
+        }
+        Ok(Self(bytes))
+    }
+}
+
 /// The size to pass to `SO_SNDBUF` so the effective buffer is
 /// [`SEND_BUFFER_BYTES`] (`SH-Q4`).
 ///
-/// Linux doubles what is asked, so the asked size is the effective size
-/// divided by [`SEND_BUFFER_KERNEL_SCALE`]. Today's TCP listener still asks
-/// for [`SEND_BUFFER_BYTES`] itself; the Unix-socket cutover is what switches
-/// it. The serve-pace probe asks for this, and reads the effective size back.
+/// [`EffectiveSendBuffer::ask`] of [`send_buffer_effective`]. Today's TCP
+/// listener still asks for [`SEND_BUFFER_BYTES`] itself; the Unix-socket
+/// cutover is what switches it to this. The serve-pace probe asks for
+/// this, or for the ask of another [`EffectiveSendBuffer`], and reads the
+/// effective size back.
 #[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[must_use]
-pub fn send_buffer_to_ask() -> usize {
-    send_buffer_effective() / usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits")
+pub fn send_buffer_to_ask() -> AskedSendBuffer {
+    send_buffer_effective().ask()
 }
 
-/// [`SEND_BUFFER_BYTES`] as a `usize`: the effective buffer `SH-Q4` rules.
+/// The effective buffer `SH-Q4` rules: [`SEND_BUFFER_BYTES`].
 #[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[must_use]
-pub fn send_buffer_effective() -> usize {
-    usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize")
+pub fn send_buffer_effective() -> EffectiveSendBuffer {
+    EffectiveSendBuffer::ruled()
 }
 
 /// Internal read/write granularity for the shard body.
@@ -1510,6 +1624,52 @@ fn render_unavailable() -> String {
 /// check.
 fn render_bad_request() -> String {
     render_head("400 Bad Request", 0)
+}
+
+#[cfg(test)]
+mod send_buffer_tests {
+    use super::{
+        EffectiveSendBuffer, EffectiveSendBufferError, SEND_BUFFER_BYTES, SEND_BUFFER_KERNEL_SCALE,
+    };
+
+    #[test]
+    fn the_ruled_ask_is_the_effective_size_divided_by_the_kernel_scale() {
+        let effective = EffectiveSendBuffer::ruled();
+        let scale = usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits");
+        assert_eq!(
+            effective.bytes(),
+            usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits")
+        );
+        assert_eq!(effective.ask().bytes() * scale, effective.bytes());
+        assert_eq!(super::send_buffer_effective(), effective);
+        assert_eq!(super::send_buffer_to_ask(), effective.ask());
+    }
+
+    #[test]
+    fn a_size_the_kernel_scale_does_not_divide_is_refused() {
+        assert_eq!(
+            EffectiveSendBuffer::try_from(0),
+            Err(EffectiveSendBufferError::Zero)
+        );
+        let scale = usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits");
+        let one_unit = EffectiveSendBuffer::try_from(scale).expect("the scale itself divides");
+        assert_eq!(one_unit.ask().bytes(), 1);
+        // Scale 1 divides every positive count, so the refusal exists only
+        // where the kernel doubles. Dropping the multiple check goes red
+        // on Linux.
+        let off_scale = EffectiveSendBuffer::try_from(scale + 1);
+        if scale == 1 {
+            assert_eq!(off_scale.expect("scale 1 divides every count").bytes(), 2);
+        } else {
+            assert_eq!(
+                off_scale,
+                Err(EffectiveSendBufferError::NotMultiple {
+                    bytes: scale + 1,
+                    scale,
+                })
+            );
+        }
+    }
 }
 
 #[cfg(test)]

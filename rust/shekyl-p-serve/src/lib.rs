@@ -135,8 +135,8 @@ pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, Sto
 #[cfg(any(test, feature = "bench-internals"))]
 pub use serve::{
     prehead_in_memory, read_and_fold_in_memory, send_buffer_effective, send_buffer_to_ask,
-    serve_accepted, serve_one_in_memory, CompletedResponse, ConnectionDone, HeadMiss,
-    InMemoryServe, ACCEPT_ERROR_BACKOFF,
+    serve_accepted, serve_one_in_memory, AskedSendBuffer, CompletedResponse, ConnectionDone,
+    EffectiveSendBuffer, EffectiveSendBufferError, HeadMiss, InMemoryServe, ACCEPT_ERROR_BACKOFF,
 };
 pub use serve::{
     PServeEndpoint, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, REQUEST_HEADER_NAME,

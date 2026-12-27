@@ -36,14 +36,12 @@
 //!
 //! The send buffer is set on each accepted socket before its first write
 //! and read back. Without `SERVE_PACE_SEND_BUFFER` it is the size `SH-Q4`
-//! rules (`SERVE_TARGET_SOCKET.md` §5.2): [`send_buffer_effective`] read
-//! back, so [`send_buffer_to_ask`] asked. `SERVE_PACE_SEND_BUFFER` names
-//! another effective size in bytes, for `BA-T64`'s choice between buffers
-//! (Rick, 2026-12-27); the size asked is derived from it by the endpoint's
-//! own ratio of effective to asked, so the kernel's doubling on Linux is
-//! the endpoint's figure, not a second one. The subject of that check is
-//! one connection accepted from the listener about to serve, dropped
-//! before the run.
+//! rules (`SERVE_TARGET_SOCKET.md` §5.2), [`send_buffer_effective`].
+//! `SERVE_PACE_SEND_BUFFER` names another effective size in bytes, for
+//! `BA-T64`'s choice between buffers. The size passed to `SO_SNDBUF` is
+//! [`EffectiveSendBuffer::ask`]: the effective size divided by the
+//! kernel's scale. The subject of that check is one connection accepted
+//! from the listener about to serve, dropped before the run.
 //!
 //! The holder's Tor is the pinned binary, checked and run as its own child,
 //! because the managed launch's owning control connection cannot name a
@@ -89,7 +87,7 @@ use crate::holder::{
 use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::serve::{
-    send_buffer_effective, send_buffer_to_ask, serve_accepted, CompletedResponse, ConnectionDone,
+    send_buffer_effective, serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer,
     ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
@@ -113,46 +111,28 @@ const CONTROL_WAIT: Duration = Duration::from_secs(60);
 /// The wait lengths `conns.tsv` counts, in milliseconds.
 const WAIT_MARKS_MS: [u128; 3] = [15_000, 20_000, 25_000];
 
-/// The send buffer each accepted socket is given.
-#[derive(Clone, Copy)]
-struct SendBuffer {
-    /// The size the socket reports once set: what is checked.
-    effective: usize,
-    /// The size passed to `SO_SNDBUF`.
-    ask: usize,
+/// `SERVE_PACE_SEND_BUFFER`, an effective size in bytes; without it, the
+/// endpoint's own.
+fn effective_send_buffer_from_env() -> EffectiveSendBuffer {
+    match std::env::var("SERVE_PACE_SEND_BUFFER") {
+        Err(std::env::VarError::NotPresent) => send_buffer_effective(),
+        Ok(text) => {
+            let bytes = text.parse::<usize>().unwrap_or_else(|_| {
+                panic!("SERVE_PACE_SEND_BUFFER is a size in bytes, not {text:?}")
+            });
+            EffectiveSendBuffer::try_from(bytes)
+                .unwrap_or_else(|err| panic!("SERVE_PACE_SEND_BUFFER {text:?}: {err}"))
+        }
+        Err(err) => panic!("SERVE_PACE_SEND_BUFFER: {err}"),
+    }
 }
 
-impl SendBuffer {
-    /// `SERVE_PACE_SEND_BUFFER`, an effective size in bytes; without it,
-    /// the endpoint's own.
-    fn from_env() -> Self {
-        let effective = match std::env::var("SERVE_PACE_SEND_BUFFER") {
-            Err(std::env::VarError::NotPresent) => send_buffer_effective(),
-            Ok(text) => text.parse::<usize>().unwrap_or_else(|_| {
-                panic!("SERVE_PACE_SEND_BUFFER is a size in bytes, not {text:?}")
-            }),
-            Err(err) => panic!("SERVE_PACE_SEND_BUFFER: {err}"),
-        };
-        // The endpoint's own pair carries the kernel's scale.
-        let scale = send_buffer_effective()
-            .checked_div(send_buffer_to_ask())
-            .expect("the endpoint asks for a send buffer");
-        assert!(
-            effective > 0 && effective.is_multiple_of(scale),
-            "SERVE_PACE_SEND_BUFFER {effective} is not a positive multiple of the kernel's scale {scale}"
-        );
-        Self {
-            effective,
-            ask: effective.checked_div(scale).expect("a nonzero scale"),
-        }
-    }
-
-    /// Ask for this buffer on `socket` and read back what it became.
-    fn set(self, socket: &impl AsFd) -> usize {
-        let sock = socket2::SockRef::from(socket);
-        sock.set_send_buffer_size(self.ask).expect("set SO_SNDBUF");
-        sock.send_buffer_size().expect("read SO_SNDBUF back")
-    }
+/// Ask for `effective` on `socket` and read back what the socket reports.
+fn apply_send_buffer(socket: &impl AsFd, effective: EffectiveSendBuffer) -> usize {
+    let sock = socket2::SockRef::from(socket);
+    sock.set_send_buffer_size(effective.ask().bytes())
+        .expect("set SO_SNDBUF");
+    sock.send_buffer_size().expect("read SO_SNDBUF back")
 }
 
 /// Which socket the onion points at.
@@ -269,7 +249,7 @@ impl Totals {
 /// What every connection shares.
 struct Shared {
     dir: PathBuf,
-    send_buffer: SendBuffer,
+    send_buffer: EffectiveSendBuffer,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: ServeCounterReader,
@@ -486,7 +466,7 @@ impl Listener {
 
     /// One accepted connection, the subject's socket: the same listener the
     /// onion will point at, sized as a served connection is, then dropped.
-    async fn read_back_send_buffer(&self, buffer: SendBuffer) -> usize {
+    async fn read_back_send_buffer(&self, effective: EffectiveSendBuffer) -> usize {
         // The dial's address is taken before `accept`, so the two borrows
         // of this listener do not overlap.
         let dial = match self {
@@ -509,10 +489,12 @@ impl Listener {
                 )
             }
         };
-        let got = buffer.set(&accepted);
+        let got = apply_send_buffer(&accepted, effective);
         assert_eq!(
-            got, buffer.effective,
-            "the accepted socket's send buffer is not the size asked for"
+            got,
+            effective.bytes(),
+            "the accepted socket reports {got} bytes of send buffer, not the effective size {}",
+            effective.bytes()
         );
         drop(client_held);
         drop(accepted);
@@ -561,7 +543,7 @@ impl Listener {
 
 async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
     let accepted_ms = now_ms();
-    let sndbuf = shared.send_buffer.set(&stream);
+    let sndbuf = apply_send_buffer(&stream, shared.send_buffer);
     let mut recording = Recording {
         inner: &mut stream,
         waits: Waits::create(&shared.dir, id),
@@ -718,7 +700,7 @@ fn serve_pace_socket_holder() {
     let tor_path = env_path("SERVE_PACE_TOR");
     let dir = env_path("SERVE_PACE_DIR");
     let target = Target::from_env();
-    let send_buffer = SendBuffer::from_env();
+    let send_buffer = effective_send_buffer_from_env();
     assert!(
         tor_path.is_file(),
         "SERVE_PACE_TOR names no file: {}",
@@ -734,7 +716,12 @@ fn serve_pace_socket_holder() {
     runtime.block_on(hold(tor, dir, target, send_buffer));
 }
 
-async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target, send_buffer: SendBuffer) {
+async fn hold(
+    tor_binary: TorBinary,
+    dir: PathBuf,
+    target: Target,
+    send_buffer: EffectiveSendBuffer,
+) {
     let body = full_shard_body();
     let bodies = BodyStore::open_ephemeral(StoreKey::from_bytes([0x22; 32])).expect("body store");
     bodies
@@ -814,7 +801,7 @@ async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target, send_buffer: 
             body.len(),
             now_ms(),
             target.name(),
-            send_buffer.ask,
+            send_buffer.ask().bytes(),
         ),
     );
     say("ready: onion uploaded, holder-info.txt written");

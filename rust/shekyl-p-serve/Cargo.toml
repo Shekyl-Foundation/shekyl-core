@@ -48,9 +48,11 @@ subtle = { version = "2", default-features = false }
 test-signer = []
 # Exposes `serve_one_in_memory`, `prehead_in_memory` and
 # `read_and_fold_in_memory`: the endpoint's own steps composed on the
-# calling thread, for the `BA-T3` instruction-count gate. Not serve paths
-# and not on the shipped graph; the loopback endpoint is the production
-# surface.
+# calling thread, for the `BA-T3` instruction-count gate. Also exposes
+# `EffectiveSendBuffer` and `AskedSendBuffer`: the serve-pace probe's
+# send-buffer pair, whose ask is the effective size divided by
+# `SEND_BUFFER_KERNEL_SCALE`. Not serve paths and not on the shipped
+# graph; the loopback endpoint is the production surface.
 bench-internals = []
 
 [dev-dependencies]

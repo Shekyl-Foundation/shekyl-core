@@ -675,12 +675,15 @@ size is inherited on each system.
 becomes the effective buffer, the size §10 item 2's buffer run selects
 (`BA-T64`); it is 64 KiB until the cutover. The size asked for is
 derived for each platform from it: half on Linux, which doubles what is
-asked (`socket(7)`, `SO_SNDBUF`). The assertion is on the effective
-size: `SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, at most 65,536
-against 150,000. The assertion's message and the "slowest pace this
-buffer is sized for" wording follow the selected size (§10 item 3). A
-test reads `SO_SNDBUF` back after binding and fails above
-`SEND_BUFFER_BYTES`.
+asked (`socket(7)`, `SO_SNDBUF`). That division is
+`EffectiveSendBuffer::ask` in `shekyl-p-serve`
+(`SEND_BUFFER_KERNEL_SCALE`): the effective size divided by the
+kernel's scale, and the only ask. The cutover passes the ask it
+returns. The assertion is on the effective size: `SEND_BUFFER_BYTES ≤
+pace × WRITE_STALL_TIMEOUT`, at most 65,536 against 150,000. The
+assertion's message and the "slowest pace this buffer is sized for"
+wording follow the selected size (§10 item 3). A test reads `SO_SNDBUF`
+back after binding and fails above `SEND_BUFFER_BYTES`.
 
 **What the buffer bounds.** Against a lab peer, not Tor: over the Unix
 socket the sender waits for room no longer than its own buffer takes to
