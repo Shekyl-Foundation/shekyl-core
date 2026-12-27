@@ -70,7 +70,7 @@ pub fn managed(status: &Status, now: u64, asleep: Asleep) -> wire::ManagedTor {
         // The fixes are advice about the host's own settings, which only the
         // host holds. The daemon's node layer fills them when it composes
         // the node's status (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8).
-        fix: Vec::new(),
+        fix: shekyl_tor_status::KeywordList::default(),
         onion: onion(status.inbound, now, asleep),
         bootstrap: status.bootstrap.map(|line| wire::Bootstrap {
             pace: match status.pace {

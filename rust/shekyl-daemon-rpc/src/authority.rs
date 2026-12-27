@@ -196,7 +196,7 @@ pub fn refusal(id: serde_json::Value, error: &RpcError) -> JsonRpcResponse {
     JsonRpcResponse::error_with_data(
         id,
         error.class.code(),
-        error.diagnostic.message.clone(),
+        error.diagnostic.wire_message(),
         serde_json::to_value(&error.diagnostic).ok(),
     )
 }

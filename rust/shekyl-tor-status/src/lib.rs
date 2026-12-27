@@ -34,6 +34,141 @@ pub use render::{
     persona_onion_sentence, render, CONTRADICTS_SENTENCE, UNKNOWN_SENTENCE,
 };
 
+/// The most bytes this crate keeps of a keyword or a state's key it does
+/// not know (Rick, 2026-12-26: a reader never stores an unknown keyword
+/// whole). Chosen: a daemon the wallet reads is its own version and never
+/// sends one, so this is a cap on what a reader keeps, not a width on the
+/// wire; every keyword this crate knows is far inside it.
+pub const UNKNOWN_TAG_MAX: usize = 64;
+
+/// What a cut tag ends with, inside [`UNKNOWN_TAG_MAX`].
+const CUT_MARK: &str = "\u{2026}";
+
+/// What a reader keeps of a keyword it does not know: the keyword, or its
+/// head cut on a character boundary and ending in `…`, never more than
+/// [`UNKNOWN_TAG_MAX`] bytes.
+#[must_use]
+pub fn unknown_tag(word: &str) -> String {
+    if word.len() <= UNKNOWN_TAG_MAX {
+        return word.to_owned();
+    }
+    let mut cut = UNKNOWN_TAG_MAX - CUT_MARK.len();
+    while !word.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let head = word.get(..cut).unwrap_or_default();
+    format!("{head}{CUT_MARK}")
+}
+
+/// A closed set of keywords: what a [`KeywordList`] holds.
+pub trait Keyword: Sized {
+    /// Every keyword this build knows.
+    const KEYWORDS: &'static [&'static str];
+
+    /// The keyword on the wire.
+    fn keyword(&self) -> &str;
+}
+
+/// A list of keywords of one set, each at most once, so never more than
+/// the set's size (Rick, 2026-12-26). Building one drops a repeat and
+/// keeps the first `T::KEYWORDS.len()` entries; serializing keeps that
+/// many; a reader refuses more.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeywordList<T>(Vec<T>);
+
+impl<T: Keyword> KeywordList<T> {
+    /// The most entries the list holds: its set's size.
+    pub const MAX: usize = T::KEYWORDS.len();
+
+    /// The entries, owned.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<T> {
+        self.0
+    }
+}
+
+impl<T> Default for KeywordList<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Keyword> From<Vec<T>> for KeywordList<T> {
+    fn from(items: Vec<T>) -> Self {
+        let mut kept: Vec<T> = Vec::new();
+        for item in items {
+            if kept.len() == Self::MAX {
+                break;
+            }
+            if !kept.iter().any(|held| held.keyword() == item.keyword()) {
+                kept.push(item);
+            }
+        }
+        Self(kept)
+    }
+}
+
+impl<T> std::ops::Deref for KeywordList<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T> IntoIterator for KeywordList<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a KeywordList<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<T: Keyword + Serialize> Serialize for KeywordList<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let kept = self.0.iter().take(Self::MAX);
+        let mut seq = serializer.serialize_seq(Some(kept.len()))?;
+        for item in kept {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
+    }
+}
+
+impl<'de, T: Keyword + Deserialize<'de>> Deserialize<'de> for KeywordList<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Within<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Keyword + Deserialize<'de>> Visitor<'de> for Within<T> {
+            type Value = KeywordList<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "a list of at most {} keywords", T::KEYWORDS.len())
+            }
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    if items.len() == T::KEYWORDS.len() {
+                        return Err(de::Error::custom(format!(
+                            "a list past its maximum of {} keywords",
+                            T::KEYWORDS.len()
+                        )));
+                    }
+                    items.push(item);
+                }
+                Ok(KeywordList(items))
+            }
+        }
+        deserializer.deserialize_seq(Within(std::marker::PhantomData))
+    }
+}
+
 /// A closed set of keywords, with an arm for a keyword this build does not
 /// know. Serialized as the keyword; a keyword not in the set decodes as
 /// `Unknown { tag }`.
@@ -73,8 +208,16 @@ macro_rules! keywords {
             fn of(word: &str) -> Self {
                 match word {
                     $($word => Self::$variant,)+
-                    other => Self::Unknown { tag: other.to_owned() },
+                    other => Self::Unknown { tag: unknown_tag(other) },
                 }
+            }
+        }
+
+        impl Keyword for $name {
+            const KEYWORDS: &'static [&'static str] = Self::KEYWORDS;
+
+            fn keyword(&self) -> &str {
+                $name::keyword(self)
             }
         }
 
@@ -272,7 +415,7 @@ where
         Some(value) => value,
         None => {
             map.next_value::<IgnoredAny>()?;
-            unknown(key)
+            unknown(unknown_tag(&key))
         }
     };
     if map.next_key::<IgnoredAny>()?.is_some() {
@@ -785,6 +928,10 @@ pub struct Bootstrap {
     pub window: u64,
 }
 
+/// The most a bootstrap percent reads: Tor's `PROGRESS=` is a percent,
+/// and a reading past it is malformed and refused where it is parsed.
+pub const PROGRESS_MAX: u8 = 100;
+
 /// The managed Tor (§23).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ManagedTor {
@@ -803,8 +950,8 @@ pub struct ManagedTor {
     pub progress: Option<u8>,
     /// The consensus does not recommend this Tor.
     pub flagged: bool,
-    /// The fixes for an install cause; empty otherwise.
-    pub fix: Vec<Fix>,
+    /// The fixes for an install cause, each at most once; empty otherwise.
+    pub fix: KeywordList<Fix>,
     /// The onion; `None` when none is offered.
     pub onion: Option<Onion>,
     /// The bootstrap's reading; `None` before the first window.

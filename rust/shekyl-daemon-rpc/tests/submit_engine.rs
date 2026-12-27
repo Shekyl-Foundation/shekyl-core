@@ -26,7 +26,7 @@ use shekyl_daemon_rpc::submit::{
 };
 use shekyl_mempool::owner::{Answer, OfferReply};
 use shekyl_mempool::{Admission, Duplicate, FreshWork, Judged};
-use shekyl_rpc_types::kinds::{Height, Text};
+use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_wire::Transaction;
@@ -581,7 +581,7 @@ fn a_chain_row_no_premise_explains_names_the_row() {
     assert_eq!(
         raced(CenRow::J15, &base_facts(), SubmitCaller::Owner),
         Verdict::Rejected {
-            cause: Rejection::ConsensusRule(Text("CEN-J15".to_owned())),
+            cause: Rejection::ConsensusRule(shekyl_rpc_types::kinds::BoundedText::new("CEN-J15")),
         }
     );
     assert_eq!(

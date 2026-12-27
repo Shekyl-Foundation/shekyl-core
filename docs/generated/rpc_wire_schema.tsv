@@ -90,10 +90,10 @@ block_show	field	block header	pow	chain	hash, when asked by pow
 block_show	field	block header	coinbase	chain	hash
 block_show	field	block header	curve_root	chain	hash
 block_show	field	block header	section_root	chain	hash
-block_show	field	block	body	chain	bytes
-block_show	field	block	tx	chain	list of object (tx), or state archived
+block_show	field	block	body	chain	bytes, at most 1009826 bytes
+block_show	field	block	tx	chain	list of (object (tx), or state archived), at most 303
 block_show	field	tx	id	chain	hash
-block_show	field	tx	body	chain	bytes
+block_show	field	tx	body	chain	bytes, at most 1000000 bytes
 block_show	field	tx	prunable_hash	chain	hash, when asked by prune
 block_show	field	tx	pqc_auth_hash	chain	hash or null, when asked by prune
 block_show	field	tx	archival_size	chain	size, when asked by prune
@@ -128,10 +128,10 @@ block_list	field	block header	pow	chain	hash, when asked by pow
 block_list	field	block header	coinbase	chain	hash
 block_list	field	block header	curve_root	chain	hash
 block_list	field	block header	section_root	chain	hash
-block_list	field	block	body	chain	bytes
-block_list	field	block	tx	chain	list of object (tx), or state archived
+block_list	field	block	body	chain	bytes, at most 1009826 bytes
+block_list	field	block	tx	chain	list of (object (tx), or state archived), at most 303
 block_list	field	tx	id	chain	hash
-block_list	field	tx	body	chain	bytes
+block_list	field	tx	body	chain	bytes, at most 1000000 bytes
 block_list	field	tx	prunable_hash	chain	hash, when asked by prune
 block_list	field	tx	pqc_auth_hash	chain	hash or null, when asked by prune
 block_list	field	tx	archival_size	chain	size, when asked by prune
@@ -148,7 +148,7 @@ tx_show	method		tx_show	chain	object (tx), or state archived
 tx_show	parameter	tx	id	chain	hash
 tx_show	parameter	tx	prune	chain	switch, optional
 tx_show	field	tx	id	chain	hash
-tx_show	field	tx	body	chain	bytes
+tx_show	field	tx	body	chain	bytes, at most 1000000 bytes
 tx_show	field	tx	prunable_hash	chain	hash, when asked by prune
 tx_show	field	tx	pqc_auth_hash	chain	hash or null, when asked by prune
 tx_show	field	tx	archival_size	chain	size, when asked by prune
@@ -156,15 +156,15 @@ tx_show	field	tx	pooled	chain	switch
 tx_show	field	tx	mined_height	chain	height or null
 tx_show	field	tx	confirmations	chain	count or null
 tx_show	field	tx	mined_time	chain	time or null
-tx_show	field	tx	output_index	chain	list of integer
+tx_show	field	tx	output_index	chain	list of integer, at most 16
 tx_show	field	tx	public	chain	switch or null
 tx_show	field	tx	id	chain	hash
 tx_show	field	tx	shard	chain	integer
-tx_list	method		tx_list	chain	list of object (tx), or state missing|archived or null
+tx_list	method		tx_list	chain	list of (object (tx), or state missing|archived or null), one for each id asked
 tx_list	parameter	tx	id	chain	list of hash
 tx_list	parameter	tx	prune	chain	switch, optional
 tx_list	field	tx	id	chain	hash
-tx_list	field	tx	body	chain	bytes
+tx_list	field	tx	body	chain	bytes, at most 1000000 bytes
 tx_list	field	tx	prunable_hash	chain	hash, when asked by prune
 tx_list	field	tx	pqc_auth_hash	chain	hash or null, when asked by prune
 tx_list	field	tx	archival_size	chain	size, when asked by prune
@@ -172,11 +172,11 @@ tx_list	field	tx	pooled	chain	switch
 tx_list	field	tx	mined_height	chain	height or null
 tx_list	field	tx	confirmations	chain	count or null
 tx_list	field	tx	mined_time	chain	time or null
-tx_list	field	tx	output_index	chain	list of integer
+tx_list	field	tx	output_index	chain	list of integer, at most 16
 tx_list	field	tx	public	chain	switch or null
 tx_list	field	tx	id	chain	hash
 tx_list	field	tx	shard	chain	integer
-chain_spent	method		chain_spent	chain	list of one-of unspent|chain|txpool
+chain_spent	method		chain_spent	chain	list of one-of unspent|chain|txpool, one for each key_image asked
 chain_spent	parameter	chain spent	key_image	chain	list of hash
 fee	method		fee	chain	object (fee)
 fee	field	fee	economy	chain	amount
@@ -237,14 +237,14 @@ shard_coverage	field	shard coverage	frozen_count	chain	count
 shard_coverage	field	shard coverage	settled_epoch	chain	integer
 shard_coverage	field	shard coverage	budget	chain	amount or null
 shard_coverage	field	shard coverage	work	chain	milli or null
-shard_coverage	field	shard coverage	shard	chain	list of object (shard)
+shard_coverage	field	shard coverage	shard	chain	list of object (shard), at most the reader's coverage_shards, together with unfinal
 shard_coverage	field	shard	id	chain	integer
 shard_coverage	field	shard	bonded_count	chain	count
 shard_coverage	field	shard	served_count	chain	count or null
 shard_coverage	field	shard	freeze_height	chain	height
 shard_coverage	field	shard	scarcity	chain	micro
 shard_coverage	field	shard	profit	chain	amount or null
-shard_coverage	field	shard coverage	unfinal	chain	list of object (shard)
+shard_coverage	field	shard coverage	unfinal	chain	list of object (shard), at most the reader's coverage_shards, together with shard
 shard_coverage	field	shard	id	chain	integer
 shard_coverage	field	shard	closing_height	chain	height
 shard_coverage	field	shard	final_height	chain	height
@@ -262,7 +262,7 @@ shard_fetch	field	shard	closing_height	chain	height
 shard_show	method		shard_show	chain	object (shard)
 shard_show	parameter	shard	id	chain	integer
 shard_show	field	shard	id	chain	integer
-shard_show	field	shard	body	chain	bytes
+shard_show	field	shard	body	chain	bytes, at most 3000000 bytes
 daemon_status	method		daemon_status	health	object (daemon)
 daemon_status	field	daemon	height	health	height
 daemon_status	field	daemon	hash	health	hash
@@ -277,7 +277,7 @@ daemon_status	field	daemon	writer	health	state live|halted
 daemon_status	field	chain writer	height	health	height
 daemon_status	field	chain writer	invariant	health	integer
 daemon_status	field	daemon	protocol_version	health	integer
-daemon_status	field	daemon	grant	health	list of one-of health|status|chain|pool|peers|submit|mining-work|mining-control|bans|node|config|enroll
+daemon_status	field	daemon	grant	health	list of one-of health|status|chain|pool|peers|submit|mining-work|mining-control|bans|node|config|enroll, at most 12
 daemon_status	field	daemon	difficulty	chain	hex128
 daemon_status	field	daemon	difficulty_cumulative	chain	hex128
 daemon_status	field	daemon	block_spacing	chain	duration
@@ -296,7 +296,7 @@ daemon_status	field	daemon	disk_free	status	size
 daemon_status	field	daemon	data_size	status	size
 daemon_status	field	daemon	randomx_cache_places	status	count
 daemon_status	field	daemon	clock_behind	status	duration or null
-daemon_status	field	daemon	revision	status	text
+daemon_status	field	daemon	revision	status	text, at most 64 bytes
 daemon_status	field	daemon	peer_outbound_count	status	count or null
 daemon_status	field	daemon	peer_inbound_count	status	count or null
 daemon_status	field	daemon	alt_count	status	count
@@ -305,7 +305,7 @@ daemon_status	field	daemon	posture	status	object (posture)
 daemon_status	field	posture	tor	status	one-of managed|operator|off
 daemon_status	field	posture	clearnet	status	one-of on|off
 daemon_status	field	daemon	origination	status	one-of address-hiding|connecting|rebuilding|clearnet-only|offline
-daemon_status	field	daemon	sync_connector	status	list of one-of clearnet|tor
+daemon_status	field	daemon	sync_connector	status	list of one-of clearnet|tor, at most 2
 daemon_status	field	daemon	tor_quiet	status	state unreached or null
 daemon_status	field	tor quiet	age	status	duration
 daemon_status	field	daemon	tor	status	object (tor) or null
@@ -314,10 +314,10 @@ daemon_status	field	tor	cause	status	state outbound-blocked|directory-unreachabl
 daemon_status	field	disk	free	status	size
 daemon_status	field	disk	needed	status	size
 daemon_status	field	tor	age	status	duration
-daemon_status	field	tor	respawn_count	status	count
-daemon_status	field	tor	progress	status	integer or null
+daemon_status	field	tor	respawn_count	status	count, at most 4294967295
+daemon_status	field	tor	progress	status	integer, at most 100 or null
 daemon_status	field	tor	flagged	status	switch
-daemon_status	field	tor	fix	status	list of one-of restore-managed|system-package|upgrade-shekyl|operator|clearnet-on|clearnet-only
+daemon_status	field	tor	fix	status	list of one-of restore-managed|system-package|upgrade-shekyl|operator|clearnet-on|clearnet-only, at most 6
 daemon_status	field	tor	onion	status	object (tor onion) or null
 daemon_status	field	tor onion	state	status	one-of publishing|reachable|unreachable
 daemon_status	field	tor onion	age	status	duration
@@ -475,9 +475,9 @@ mine_status	field	mine	height	mining-control	height or null
 mine_status	field	mine	reward	mining-control	amount or null
 mine_status	field	mine	difficulty	mining-control	hex128 or null
 mine_status	field	mine	cause	mining-control	object (diagnostic) or null
-mine_status	field	diagnostic	code	mining-control	text
-mine_status	field	diagnostic	parameter	mining-control	map to text
-mine_status	field	diagnostic	message	mining-control	text
+mine_status	field	diagnostic	code	mining-control	text, at most 64 bytes
+mine_status	field	diagnostic	parameter	mining-control	map to (text, at most 1024 bytes), at most 16, each key at most 64 bytes
+mine_status	field	diagnostic	message	mining-control	text, at most 2048 bytes
 ban_add	method		ban_add	bans	nothing
 ban_add	parameter	ban	host	bans	text
 ban_add	parameter	ban	duration	bans	duration, optional

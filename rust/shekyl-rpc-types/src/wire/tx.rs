@@ -7,7 +7,7 @@
 
 use super::shared::{Null, OrArchived, Slot};
 use crate::hash::HashHex;
-use crate::kinds::{Bytes, Count, Height, Integer, Size, Text, Time};
+use crate::kinds::{BoundedText, Bytes, Count, Height, Integer, Size, Time};
 use crate::nullable::Nullable;
 use crate::schema::{Field, Schema, Shape};
 use shekyl_units::wire::AtomicUnitsString as Amount;
@@ -32,6 +32,21 @@ crate::wire_object! {
     }
 }
 
+/// The most bytes a consensus rule's id is (`CEN-F14b`): the longest id of
+/// a consensus row the census registers. Derived; `shekyl-daemon-rpc` pins
+/// it equal to the longest of `CenRow::ALL`.
+pub const CONSENSUS_RULE_ID_MAX: usize = 8;
+
+/// The most bytes a transaction's body is: `shekyl_wire`'s `MAX_TX_SIZE`,
+/// the parse cap every transaction meets. Derived; `shekyl-daemon-rpc`
+/// pins the two equal.
+pub const TX_BODY_MAX: usize = 1_000_000;
+
+/// The most outputs a transaction has, the coinbase included:
+/// `shekyl_wire`'s `MAX_OUTPUTS`. Derived; `shekyl-daemon-rpc` pins the two
+/// equal.
+pub const TX_OUTPUT_MAX: usize = 16;
+
 crate::wire_object! {
     /// A transaction the daemon holds, on the chain or in the pool. Under
     /// `prune` the entry is the skeleton: `body` is the pruned segment,
@@ -40,7 +55,7 @@ crate::wire_object! {
     ["tx"]
     pub struct TxEntry {
         pub id: HashHex,
-        pub body: Bytes,
+        pub body [bytes TX_BODY_MAX]: Bytes,
         #[serde(default, skip_serializing_if = "crate::kinds::Asked::is_unasked")]
         pub prunable_hash [asked "prune"]: crate::kinds::Asked<HashHex>,
         /// `null` where the identity has no third operand: the coinbase.
@@ -57,7 +72,7 @@ crate::wire_object! {
         /// `null` while pooled.
         pub mined_time: Nullable<Time>,
         /// Its outputs' global indices; `[]` while pooled.
-        pub output_index: Vec<Integer>,
+        pub output_index [entries TX_OUTPUT_MAX]: Vec<Integer>,
         /// The pool's one bit (IG-Q57); `null` once mined.
         pub public: Nullable<bool>,
     }
@@ -67,7 +82,7 @@ crate::wire_object! {
 pub type TxShow = OrArchived<TxEntry>;
 
 /// `tx_list`'s reply: a slot for each id, in order (IG-Q73).
-pub type TxList = Vec<Slot<TxEntry>>;
+pub type TxList = crate::kinds::Each<Slot<TxEntry>, crate::kinds::EachId>;
 
 crate::wire_object! {
     /// A transaction handed to the daemon.
@@ -113,7 +128,7 @@ pub enum Rejection {
     /// The reference block is unknown to this daemon.
     ReferenceUnknown,
     /// A consensus row refused it against this chain: the row's id.
-    ConsensusRule(Text),
+    ConsensusRule(BoundedText<CONSENSUS_RULE_ID_MAX>),
     /// A cause this build does not know. Read-side only.
     Unrecognized,
 }
@@ -193,7 +208,7 @@ impl Schema for Rejection {
     fn shape() -> Shape {
         let mut states: Vec<(&'static str, Option<Shape>)> =
             REJECTION_KEYS.iter().map(|key| (*key, None)).collect();
-        states[6].1 = Some(Text::shape());
+        states[6].1 = Some(BoundedText::<CONSENSUS_RULE_ID_MAX>::shape());
         Shape::States(states)
     }
 }
