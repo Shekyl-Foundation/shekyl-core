@@ -12,7 +12,7 @@ use shekyl_engine_core::engine::error::{
     FeeEstimatorError, FinalityBreach, FinalityStop, RetryableRejectCause, TerminalErrorKind,
 };
 use shekyl_engine_core::engine::sync::{RescanFailure, TipRefusal};
-use shekyl_engine_core::engine::{ResendError, SubmitError};
+use shekyl_engine_core::engine::{AddressClass, ResendError, SubmitError};
 use shekyl_engine_core::CreatePaymentRequestError;
 use shekyl_engine_core::{
     CurveTreeIngestFault, IoError, KeyError, NothingToBond, OpenError, PScanStartError,
@@ -351,6 +351,25 @@ wallet_rpc_error_codes! {
     /// to survive a power cut, so nothing was sent; the reservation is kept
     /// (Rick, 2026-11-19).
     SaveOnNetworkDrive = -29134 => "SAVE_ON_NETWORK_DRIVE",
+    /// An address (a send's recipient, a proof's, a signed message's
+    /// signer) was written by an earlier Shekyl version: ask its owner for
+    /// a current one. -29135 to -29141 are the address classes
+    /// (`AddressClass`), one code each.
+    AddressEarlierVersion = -29135 => "ADDRESS_EARLIER_VERSION",
+    /// An address of another Shekyl network: check which network was meant.
+    AddressOtherNetwork = -29136 => "ADDRESS_OTHER_NETWORK",
+    /// An address changed or cut on its way here: copy it again.
+    AddressDamaged = -29137 => "ADDRESS_DAMAGED",
+    /// An address whose PQC segments are not its classical segment's: do
+    /// not pay it; get it again from its source.
+    AddressSpliced = -29138 => "ADDRESS_SPLICED",
+    /// The display form, which carries no encapsulation key: ask for the
+    /// full address.
+    AddressDisplayOnly = -29139 => "ADDRESS_DISPLAY_ONLY",
+    /// An address version this wallet does not read: update the wallet.
+    AddressLaterVersion = -29140 => "ADDRESS_LATER_VERSION",
+    /// A string whose prefix is no Shekyl network's.
+    AddressForeign = -29141 => "ADDRESS_FOREIGN",
     // -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused a
     // refresh while another scan ran. The sync leg is the wallet's only
     // scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, ruled 2026-12-16): a
@@ -1020,9 +1039,20 @@ pub enum WalletRpcError {
         /// The refusing call was a rescan whose reset had already cleared history.
         history_cleared: bool,
     },
-    /// Build: address parse / network check failed.
+    /// Build: the request cannot be paid for a reason other than how an
+    /// address string decodes (no recipient, a group address of another
+    /// network, keys no output can be built to, a `rid` the label cannot
+    /// echo).
     #[error("invalid recipient")]
     InvalidRecipient,
+    /// An address string was refused. `class` is what its holder should do,
+    /// and each class has its own code (-29135 to -29141). The message names
+    /// the class and never the address.
+    #[error("address refused: {}", address_class_keyword(*class))]
+    Address {
+        /// What the address's holder should do.
+        class: AddressClass,
+    },
     /// Build and `stake`: the balance does not cover it. The message carries
     /// no amount; `data` does.
     #[error("insufficient funds")]
@@ -1728,6 +1758,7 @@ impl WalletRpcError {
             Self::ChainUnstable => WalletRpcErrorCode::ChainUnstable,
             Self::ResyncRequired { .. } => WalletRpcErrorCode::ResyncRequired,
             Self::InvalidRecipient => WalletRpcErrorCode::InvalidRecipient,
+            Self::Address { class } => address_class_code(*class),
             Self::InsufficientFunds { .. } => WalletRpcErrorCode::InsufficientFunds,
             Self::FeeEstimationFailed => WalletRpcErrorCode::FeeEstimationFailed,
             Self::DaemonFeeUnreasonable { .. } => WalletRpcErrorCode::DaemonFeeUnreasonable,
@@ -2358,6 +2389,7 @@ impl From<SendError> for WalletRpcError {
     fn from(err: SendError) -> Self {
         match err {
             SendError::InvalidRecipient { .. } => Self::InvalidRecipient,
+            SendError::RecipientAddress(err) => Self::Address { class: err.class() },
             SendError::Fee(e) => e.into(),
             SendError::InsufficientFunds { needed, available } => Self::InsufficientFunds {
                 short: FundsShort {
@@ -2427,6 +2459,32 @@ impl From<SignFault> for WalletRpcError {
 
 /// The wallet RPC code for a channel failure. A new fault is named here.
 /// [`WalletRpcError::code`] does not grow an inner match.
+/// The code of an address class: one each, no catch-all.
+const fn address_class_code(class: AddressClass) -> WalletRpcErrorCode {
+    match class {
+        AddressClass::EarlierVersion => WalletRpcErrorCode::AddressEarlierVersion,
+        AddressClass::WrongNetwork => WalletRpcErrorCode::AddressOtherNetwork,
+        AddressClass::Damaged => WalletRpcErrorCode::AddressDamaged,
+        AddressClass::Spliced => WalletRpcErrorCode::AddressSpliced,
+        AddressClass::DisplayOnly => WalletRpcErrorCode::AddressDisplayOnly,
+        AddressClass::NewerVersion => WalletRpcErrorCode::AddressLaterVersion,
+        AddressClass::NotShekyl => WalletRpcErrorCode::AddressForeign,
+    }
+}
+
+/// The class's keyword in a refusal's message (IG-1: lowercase, `-`-joined).
+const fn address_class_keyword(class: AddressClass) -> &'static str {
+    match class {
+        AddressClass::EarlierVersion => "earlier-version",
+        AddressClass::WrongNetwork => "other-network",
+        AddressClass::Damaged => "damaged",
+        AddressClass::Spliced => "spliced",
+        AddressClass::DisplayOnly => "display-only",
+        AddressClass::NewerVersion => "later-version",
+        AddressClass::NotShekyl => "foreign",
+    }
+}
+
 const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> WalletRpcErrorCode {
     use shekyl_rpc_client::WalletChannelFault as Fault;
     match fault {

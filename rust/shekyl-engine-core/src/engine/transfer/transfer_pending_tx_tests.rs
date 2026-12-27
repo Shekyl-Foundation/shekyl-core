@@ -447,9 +447,23 @@ async fn assert_recipient_refused(pending: &TestPendingTx, request: TxRequest, r
     assert_eq!(pending.outstanding(), 0, "a refusal selects nothing");
 }
 
+async fn assert_address_refused(
+    pending: &TestPendingTx,
+    request: TxRequest,
+    class: shekyl_address::AddressClass,
+) {
+    let err = pending.build(request).await.unwrap_err();
+    assert!(
+        matches!(&err, SendError::RecipientAddress(got) if got.class() == class),
+        "expected {class:?}, got {err:?}"
+    );
+    assert_eq!(pending.outstanding(), 0, "a refusal selects nothing");
+}
+
 /// `LocalPendingTx::build` refuses a recipient before it looks at the
 /// balance. The same small synced ledger pays a real address with
-/// `InsufficientFunds` and refuses the others as `InvalidRecipient`.
+/// `InsufficientFunds`, refuses each bad address by its class, and an empty
+/// list as `InvalidRecipient`.
 ///
 /// Deleting both `check_recipients` calls (`build` and `build_select_sync`)
 /// turns the bad-address cases into `InsufficientFunds` and lets the empty
@@ -469,7 +483,7 @@ async fn build_refuses_a_bad_recipient_before_the_balance() {
 
     let mut garbage = standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC);
     garbage.recipients[0].destination = TxDestination::Address("notanaddress".into());
-    assert_recipient_refused(&pending, garbage, "recipient is not a Shekyl address").await;
+    assert_address_refused(&pending, garbage, shekyl_address::AddressClass::Damaged).await;
 
     let display = ShekylAddress::decode(&test_payment_address())
         .expect("the test address decodes")
@@ -477,18 +491,18 @@ async fn build_refuses_a_bad_recipient_before_the_balance() {
         .expect("the display form encodes");
     let mut display_req = standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC);
     display_req.recipients[0].destination = TxDestination::Address(display);
-    assert_recipient_refused(
+    assert_address_refused(
         &pending,
         display_req,
-        "recipient address cannot receive a payment",
+        shekyl_address::AddressClass::DisplayOnly,
     )
     .await;
 
     let testnet = test_pending_tx_on(Arc::clone(&ledger), Network::Testnet);
-    assert_recipient_refused(
+    assert_address_refused(
         &testnet,
         standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC),
-        "recipient address is for another network",
+        shekyl_address::AddressClass::WrongNetwork,
     )
     .await;
 

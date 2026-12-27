@@ -357,6 +357,85 @@ pub enum AddressError {
     DisplayOnly,
 }
 
+/// What an address refusal asks of the person holding the string: one
+/// class per thing they should do. [`AddressError::class`] gives every
+/// variant exactly one. The wallet RPC gives each class its own error code,
+/// and the wallets write the sentence for each; this crate names the class
+/// and nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AddressClass {
+    /// Written by an earlier Shekyl version: ask the recipient for a
+    /// current address.
+    EarlierVersion,
+    /// A Shekyl address of another network: check which network the
+    /// recipient meant.
+    WrongNetwork,
+    /// The string was changed or cut on its way here (a checksum, a length,
+    /// the segment count, the encoding): copy it again from its source.
+    Damaged,
+    /// The segments decode, but the PQC segments are not the classical
+    /// segment's (the ek-binding tag fails): do not pay it, and get the
+    /// address again from its source.
+    Spliced,
+    /// The display form, a label that names a wallet and carries no
+    /// encapsulation key: ask for the full address.
+    DisplayOnly,
+    /// A version this wallet does not read: update the wallet.
+    NewerVersion,
+    /// A prefix that is not a Shekyl network's: this is not a Shekyl
+    /// address.
+    NotShekyl,
+}
+
+impl AddressClass {
+    /// Every class, in declaration order.
+    pub const ALL: [Self; 7] = [
+        Self::EarlierVersion,
+        Self::WrongNetwork,
+        Self::Damaged,
+        Self::Spliced,
+        Self::DisplayOnly,
+        Self::NewerVersion,
+        Self::NotShekyl,
+    ];
+}
+
+impl AddressError {
+    /// The one class of this refusal. The match names every variant of
+    /// this enum and of [`EncodingError`], with no catch-all, so a new
+    /// variant does not compile until it is classed.
+    #[must_use]
+    pub const fn class(&self) -> AddressClass {
+        match self {
+            Self::EarlierVersion { .. } => AddressClass::EarlierVersion,
+            Self::NetworkMismatch { .. } => AddressClass::WrongNetwork,
+            Self::EkBindMismatch => AddressClass::Spliced,
+            Self::DisplayOnly => AddressClass::DisplayOnly,
+            Self::UnsupportedVersion { .. } => AddressClass::NewerVersion,
+            Self::UnknownHrp(_) => AddressClass::NotShekyl,
+            // A PQC segment under another prefix: segments out of order,
+            // or taken from two addresses, every checksum valid. The tag
+            // is not reached, so this is the string's form, not a splice
+            // the tag caught.
+            Self::WrongHrp { .. } | Self::BadLength { .. } | Self::BadSegmentCount(_) => {
+                AddressClass::Damaged
+            }
+            Self::Bech32m(err) => match err {
+                // A character outside the alphabet, no separator, or too
+                // short: one changed character can do it, so it is damage.
+                EncodingError::Malformed(_)
+                | EncodingError::InvalidHrp { .. }
+                | EncodingError::Checksum
+                | EncodingError::NotCanonical
+                | EncodingError::TooLong { .. }
+                // A complete address in capitals. The string is not the
+                // one the wallet wrote.
+                | EncodingError::NotLowercase => AddressClass::Damaged,
+            },
+        }
+    }
+}
+
 /// A decoded Shekyl address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShekylAddress {
@@ -1326,5 +1405,235 @@ mod tests {
             ShekylAddress::decode(&display[..display.len() - 1]),
             Err(AddressError::Bech32m(_))
         ));
+    }
+
+    /// One refusal of every variant, each [`EncodingError`] included, with
+    /// the class it must have. The match below names every variant with no
+    /// catch-all, so a new variant fails to compile here until it is added
+    /// to the list.
+    fn one_of_every_variant() -> Vec<(AddressError, AddressClass)> {
+        let list = vec![
+            (
+                AddressError::EarlierVersion {
+                    network: Network::Mainnet,
+                },
+                AddressClass::EarlierVersion,
+            ),
+            (
+                AddressError::NetworkMismatch {
+                    addr_net: Network::Testnet,
+                    expected_net: Network::Mainnet,
+                },
+                AddressClass::WrongNetwork,
+            ),
+            (AddressError::EkBindMismatch, AddressClass::Spliced),
+            (AddressError::DisplayOnly, AddressClass::DisplayOnly),
+            (
+                AddressError::UnsupportedVersion { version: 0x02 },
+                AddressClass::NewerVersion,
+            ),
+            (
+                AddressError::UnknownHrp("bc".into()),
+                AddressClass::NotShekyl,
+            ),
+            (
+                AddressError::WrongHrp {
+                    expected: "skpq".into(),
+                    got: "skpq2".into(),
+                },
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::BadLength {
+                    segment: "classical",
+                    expected: CLASSICAL_SEGMENT_LEN,
+                    got: 1,
+                },
+                AddressClass::Damaged,
+            ),
+            (AddressError::BadSegmentCount(2), AddressClass::Damaged),
+            (
+                AddressError::Bech32m(EncodingError::InvalidHrp {
+                    hrp: String::new(),
+                    reason: "empty",
+                }),
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::Bech32m(EncodingError::NotLowercase),
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::Bech32m(EncodingError::Malformed("x".into())),
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::Bech32m(EncodingError::Checksum),
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::Bech32m(EncodingError::NotCanonical),
+                AddressClass::Damaged,
+            ),
+            (
+                AddressError::Bech32m(EncodingError::TooLong {
+                    len: MAX_BECH32M_LEN + 1,
+                    max: MAX_BECH32M_LEN,
+                }),
+                AddressClass::Damaged,
+            ),
+        ];
+        for (err, _) in &list {
+            // The guard: adding a variant breaks this match.
+            match err {
+                AddressError::EarlierVersion { .. }
+                | AddressError::NetworkMismatch { .. }
+                | AddressError::EkBindMismatch
+                | AddressError::DisplayOnly
+                | AddressError::UnsupportedVersion { .. }
+                | AddressError::UnknownHrp(_)
+                | AddressError::WrongHrp { .. }
+                | AddressError::BadLength { .. }
+                | AddressError::BadSegmentCount(_) => {}
+                AddressError::Bech32m(inner) => match inner {
+                    EncodingError::InvalidHrp { .. }
+                    | EncodingError::NotLowercase
+                    | EncodingError::Malformed(_)
+                    | EncodingError::Checksum
+                    | EncodingError::NotCanonical
+                    | EncodingError::TooLong { .. } => {}
+                },
+            }
+        }
+        list
+    }
+
+    /// Every variant has exactly one class, the one the ruling gives it,
+    /// and every class is some variant's.
+    #[test]
+    fn every_address_refusal_has_its_one_class() {
+        let list = one_of_every_variant();
+        let names = |e: &AddressError| -> String {
+            let shown = format!("{e:?}");
+            shown
+                .split(|c: char| !c.is_alphanumeric())
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(":")
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (err, class) in &list {
+            assert_eq!(err.class(), *class, "{err:?}");
+            assert!(seen.insert(names(err)), "listed twice: {err:?}");
+        }
+        for class in AddressClass::ALL {
+            assert!(
+                list.iter().any(|(_, c)| *c == class),
+                "no variant is {class:?}"
+            );
+        }
+    }
+
+    /// One character changed anywhere in a full address, to another
+    /// character of the Bech32 alphabet or to one outside it, is refused
+    /// as damaged: the class never reads a typo as another network,
+    /// another version, a splice or not a Shekyl address.
+    #[test]
+    fn one_changed_character_is_refused_as_damaged() {
+        for net in Network::ALL {
+            let full = make_test_address(net).encode().unwrap();
+            let chars: Vec<char> = full.chars().collect();
+            for at in 0..chars.len() {
+                let inside = if chars[at] == 'q' { 'p' } else { 'q' };
+                for replacement in [inside, 'b'] {
+                    let mut changed = chars.clone();
+                    changed[at] = replacement;
+                    let changed: String = changed.into_iter().collect();
+                    let err = ShekylAddress::decode(&changed)
+                        .expect_err("a changed character is refused");
+                    assert_eq!(err.class(), AddressClass::Damaged, "{net} at {at}: {err:?}");
+                }
+            }
+        }
+    }
+
+    /// A full address cut short anywhere, at a segment boundary included,
+    /// is refused as damaged: never as the display form or an earlier
+    /// version.
+    #[test]
+    fn a_truncated_address_is_refused_as_damaged() {
+        for net in Network::ALL {
+            let full = make_test_address(net).encode().unwrap();
+            for len in 0..full.len() {
+                let err = ShekylAddress::decode(&full[..len])
+                    .expect_err("a truncated address is refused");
+                assert_eq!(
+                    err.class(),
+                    AddressClass::Damaged,
+                    "{net} cut to {len}: {err:?}"
+                );
+            }
+            let display = make_test_address(net).encode_classical_display().unwrap();
+            for len in 0..display.len() {
+                let err = ShekylAddress::decode(&display[..len])
+                    .expect_err("a truncated display address is refused");
+                assert_eq!(
+                    err.class(),
+                    AddressClass::Damaged,
+                    "{net} cut to {len}: {err:?}"
+                );
+            }
+        }
+    }
+
+    /// A refusal the decoder raises for a whole string has the class of
+    /// the thing the holder should do.
+    #[test]
+    fn whole_strings_take_their_class() {
+        let full = make_test_address(Network::Mainnet).encode().unwrap();
+        let display = make_test_address(Network::Mainnet)
+            .encode_classical_display()
+            .unwrap();
+        let class_of = |s: &str, net: Network| -> AddressClass {
+            PaymentAddress::decode(s, net).expect_err("refused").class()
+        };
+        assert_eq!(
+            class_of(&full, Network::Testnet),
+            AddressClass::WrongNetwork
+        );
+        assert_eq!(
+            class_of(&display, Network::Mainnet),
+            AddressClass::DisplayOnly
+        );
+        assert_eq!(
+            class_of(&full.to_ascii_uppercase(), Network::Mainnet),
+            AddressClass::Damaged
+        );
+        let old = pre_anchor_string(&make_test_address(Network::Mainnet), true);
+        assert_eq!(
+            class_of(&old, Network::Mainnet),
+            AddressClass::EarlierVersion
+        );
+        // Another chain's Bech32m string: a valid checksum, a prefix that
+        // is no Shekyl network's.
+        let foreign = shekyl_encoding::encode_blob("bc", &[0u8; 20]).unwrap();
+        assert_eq!(
+            class_of(&foreign, Network::Mainnet),
+            AddressClass::NotShekyl
+        );
+        // The PQC segments of another address under this classical one.
+        let other = ShekylAddress {
+            ml_kem_encap_key: vec![0xcd; PQC_PAYLOAD_LEN],
+            ..make_test_address(Network::Mainnet)
+        }
+        .encode()
+        .unwrap();
+        let classical = full.split(SEGMENT_SEPARATOR).next().unwrap();
+        let pqc: Vec<&str> = other.split(SEGMENT_SEPARATOR).skip(1).collect();
+        let spliced = format!(
+            "{classical}{SEGMENT_SEPARATOR}{}",
+            pqc.join(&SEGMENT_SEPARATOR.to_string())
+        );
+        assert_eq!(class_of(&spliced, Network::Mainnet), AddressClass::Spliced);
     }
 }

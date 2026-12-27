@@ -40,10 +40,10 @@ pub mod payment_uri;
 mod respell;
 
 pub use address::{
-    classical_segment_bytes, AddressError, BoundClassicalSegment, ClassicalFields, PaymentAddress,
-    ShekylAddress, ADDRESS_VERSION_V1, CLAIM_ANCHOR_LEN, CLASSICAL_BOUND_SEGMENT_LEN,
-    CLASSICAL_PAYLOAD_LEN, CLASSICAL_SEGMENT_LEN, MAX_ADDRESS_LEN, MSG_SIGN_PK_LEN,
-    PQC_PAYLOAD_LEN, SEGMENT_SEPARATOR,
+    classical_segment_bytes, AddressClass, AddressError, BoundClassicalSegment, ClassicalFields,
+    PaymentAddress, ShekylAddress, ADDRESS_VERSION_V1, CLAIM_ANCHOR_LEN,
+    CLASSICAL_BOUND_SEGMENT_LEN, CLASSICAL_PAYLOAD_LEN, CLASSICAL_SEGMENT_LEN, MAX_ADDRESS_LEN,
+    MSG_SIGN_PK_LEN, PQC_PAYLOAD_LEN, SEGMENT_SEPARATOR,
 };
 pub use multisig_address::{
     address_fingerprint, fingerprint_badge, fingerprint_hex, AddressProvenance,

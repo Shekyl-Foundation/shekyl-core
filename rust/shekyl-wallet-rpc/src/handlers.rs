@@ -404,8 +404,8 @@ mod tests {
     #[tokio::test]
     async fn check_tx_proof_is_wallet_less_and_gates_on_params_first() {
         // No wallet is open; the wallet-less check must NOT answer
-        // WalletNotOpen. With an undecodable address it refuses -29100
-        // before dialing the (unreachable) test daemon.
+        // WalletNotOpen. With an undecodable address it refuses -29137
+        // ADDRESS_DAMAGED before dialing the (unreachable) test daemon.
         let tenants = test_tenants();
         let err = dispatch(
             &tenants,
@@ -415,7 +415,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::InvalidRecipient);
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
     }
 
     /// Both note methods are routed, not RESERVED.

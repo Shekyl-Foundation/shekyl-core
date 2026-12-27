@@ -67,11 +67,13 @@ impl From<SignMessageError> for WalletRpcError {
 impl From<VerifyMessageError> for WalletRpcError {
     fn from(err: VerifyMessageError) -> Self {
         match err {
-            // Address shape is the caller's bug (`-32602`), never the
-            // proofs-surface `-29100`.
-            VerifyMessageError::InvalidAddress | VerifyMessageError::ClassicalOnly => {
-                WalletRpcError::InvalidParams(err.to_string())
-            }
+            // The signer's address takes its class's code, as a send's
+            // recipient does. The display form cannot verify: it is that
+            // class.
+            VerifyMessageError::InvalidAddress(class) => WalletRpcError::Address { class },
+            VerifyMessageError::ClassicalOnly => WalletRpcError::Address {
+                class: shekyl_engine_core::engine::AddressClass::DisplayOnly,
+            },
             VerifyMessageError::Crypto(inner) => WalletRpcError::from(inner),
         }
     }
@@ -152,15 +154,15 @@ mod tests {
     }
 
     #[test]
-    fn address_shape_errors_are_params_not_proofs_codes() {
-        for err in [
-            VerifyMessageError::InvalidAddress,
-            VerifyMessageError::ClassicalOnly,
-        ] {
-            assert_eq!(
-                WalletRpcError::from(err).code(),
-                WalletRpcErrorCode::InvalidParams
-            );
-        }
+    fn a_signer_address_refusal_takes_its_class_code() {
+        use shekyl_engine_core::engine::AddressClass;
+        assert_eq!(
+            WalletRpcError::from(VerifyMessageError::InvalidAddress(AddressClass::Spliced)).code(),
+            WalletRpcErrorCode::AddressSpliced
+        );
+        assert_eq!(
+            WalletRpcError::from(VerifyMessageError::ClassicalOnly).code(),
+            WalletRpcErrorCode::AddressDisplayOnly
+        );
     }
 }

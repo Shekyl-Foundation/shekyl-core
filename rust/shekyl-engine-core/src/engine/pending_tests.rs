@@ -558,41 +558,41 @@ fn a_group_whose_keys_cannot_be_paid_is_refused_at_the_request() {
     ));
 }
 
-/// `check_recipients` names why an address cannot be paid. The sentences
-/// for a version this wallet does not pay and for a damaged address are
-/// pinned on `recipient_reason`: public `encode` cannot emit the first,
-/// and collapsing the match would hide both behind "not a Shekyl address".
-/// Ordering against the balance is `build_refuses_a_bad_recipient_before_the_balance`.
+/// `check_recipients` refuses an address that does not decode with its own
+/// refusal, whose class is what the payer should do. Ordering against the
+/// balance is `build_refuses_a_bad_recipient_before_the_balance`.
 #[test]
 fn check_recipients_names_why_an_address_cannot_be_paid() {
-    use shekyl_address::{AddressError, ShekylAddress, PQC_PAYLOAD_LEN};
+    use shekyl_address::{AddressClass, ShekylAddress, PQC_PAYLOAD_LEN};
+
+    let class_of = |req: &TxRequest, network: Network| match req.check_recipients(network) {
+        Err(SendError::RecipientAddress(err)) => err.class(),
+        other => panic!("expected an address refusal, got {other:?}"),
+    };
 
     let mut garbage = standard_request(1_000);
     garbage.recipients[0].destination = TxDestination::Address("notanaddress".into());
-    assert!(matches!(
-        garbage.check_recipients(Network::Mainnet),
-        Err(SendError::InvalidRecipient {
-            reason: "recipient is not a Shekyl address"
-        })
-    ));
+    assert_eq!(class_of(&garbage, Network::Mainnet), AddressClass::Damaged);
+
+    let mut foreign = standard_request(1_000);
+    foreign.recipients[0].destination = TxDestination::Address(
+        shekyl_encoding::encode_blob("bc", &[0u8; 20]).expect("a foreign string encodes"),
+    );
+    assert_eq!(
+        class_of(&foreign, Network::Mainnet),
+        AddressClass::NotShekyl
+    );
 
     let mainnet = standard_request(1_000);
     assert!(mainnet.check_recipients(Network::Mainnet).is_ok());
-    assert!(matches!(
-        mainnet.check_recipients(Network::Testnet),
-        Err(SendError::InvalidRecipient {
-            reason: "recipient address is for another network"
-        })
-    ));
+    assert_eq!(
+        class_of(&mainnet, Network::Testnet),
+        AddressClass::WrongNetwork
+    );
 
     let mut upper = standard_request(1_000);
     upper.recipients[0].destination = TxDestination::Address(test_address().to_uppercase());
-    assert!(matches!(
-        upper.check_recipients(Network::Mainnet),
-        Err(SendError::InvalidRecipient {
-            reason: "recipient address must be written in lowercase"
-        })
-    ));
+    assert_eq!(class_of(&upper, Network::Mainnet), AddressClass::Damaged);
 
     let full = ShekylAddress::decode(&test_address()).expect("the test address decodes");
     let display = full
@@ -600,12 +600,10 @@ fn check_recipients_names_why_an_address_cannot_be_paid() {
         .expect("the display form encodes");
     let mut display_req = standard_request(1_000);
     display_req.recipients[0].destination = TxDestination::Address(display);
-    assert!(matches!(
-        display_req.check_recipients(Network::Mainnet),
-        Err(SendError::InvalidRecipient {
-            reason: "recipient address cannot receive a payment"
-        })
-    ));
+    assert_eq!(
+        class_of(&display_req, Network::Mainnet),
+        AddressClass::DisplayOnly
+    );
 
     let mut bob = full.clone();
     bob.ml_kem_encap_key = vec![0x11; PQC_PAYLOAD_LEN];
@@ -616,15 +614,5 @@ fn check_recipients_names_why_an_address_cannot_be_paid() {
     let mut spliced = standard_request(1_000);
     spliced.recipients[0].destination =
         TxDestination::Address(format!("{}/{}/{}", a[0], b[1], b[2]));
-    assert!(matches!(
-        spliced.check_recipients(Network::Mainnet),
-        Err(SendError::InvalidRecipient {
-            reason: "recipient address is damaged"
-        })
-    ));
-
-    assert_eq!(
-        super::recipient_reason(&AddressError::UnsupportedVersion { version: 0x02 }),
-        "recipient address uses a version this wallet does not pay"
-    );
+    assert_eq!(class_of(&spliced, Network::Mainnet), AddressClass::Spliced);
 }

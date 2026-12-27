@@ -171,8 +171,11 @@ impl From<KeyEngineError> for SignMessageError {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VerifyMessageError {
     /// The address string is not a valid Shekyl address for this network.
-    #[error("address is not a valid Shekyl address for this network")]
-    InvalidAddress,
+    /// The class is what the caller should do
+    /// ([`shekyl_address::AddressError::class`]); the refusal's detail is
+    /// logged where it is decoded.
+    #[error("address refused: {0:?}")]
+    InvalidAddress(shekyl_address::AddressClass),
     /// Classical-only display form: the bound segment (including
     /// `ek_bind_tag`) cannot be reconstructed, so there is nothing
     /// honest to verify against.
@@ -306,7 +309,7 @@ fn decode_signer_address(
 ) -> Result<ShekylAddress, VerifyMessageError> {
     let address = ShekylAddress::decode_for_network(s, network).map_err(|e| {
         tracing::warn!(detail = %e, "verify_message address decode failed");
-        VerifyMessageError::InvalidAddress
+        VerifyMessageError::InvalidAddress(e.class())
     })?;
     if !address.has_pqc_segment() {
         return Err(VerifyMessageError::ClassicalOnly);

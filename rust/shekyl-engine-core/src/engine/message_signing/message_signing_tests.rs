@@ -183,7 +183,7 @@ async fn sign_message_round_trips_through_wallet_file() {
     // a verify-failed answer.
     assert!(matches!(
         verify_message(network, "not-an-address", message, &armored),
-        Err(VerifyMessageError::InvalidAddress)
+        Err(VerifyMessageError::InvalidAddress(_))
     ));
 
     // Classical-only display form: the bound segment cannot be rebuilt.

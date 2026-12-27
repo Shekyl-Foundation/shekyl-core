@@ -23,12 +23,12 @@
 //! encoding of the same address, so raw string comparison would
 //! silently misroute direction selection. Proofs bind the full hybrid
 //! address (`network ‖ spend ‖ view ‖ ml_kem_encap_key`), so the
-//! classical-only address form is refused as `-29100` here rather than
+//! classical-only address form is refused as `-29139 ADDRESS_DISPLAY_ONLY` here rather than
 //! failing verification confusingly downstream.
 
 use serde::Deserialize;
 use serde_json::Value;
-use shekyl_address::ShekylAddress;
+use shekyl_address::{AddressClass, ShekylAddress};
 use shekyl_engine_core::engine::proofs::{self, CheckedReserveProof, CheckedTxProof};
 
 /// The longest payment-proof string, in characters: the tx proof armor's
@@ -279,20 +279,23 @@ fn parse_txid(s: &str) -> Result<[u8; 32], WalletRpcError> {
 
 /// Decode a proof-bound address against the tenant's network.
 ///
-/// Refuses the classical-only (single-segment) form: proofs bind the
-/// full hybrid address bytes and OUTBOUND verification re-encapsulates
-/// against the ML-KEM key, so an address without its PQC segment can
-/// never verify — refusing here (-29100) beats a confusing
+/// A refusal takes its address class's code (-29135 to -29141). The
+/// classical-only (single-segment) form is the display-only class: proofs
+/// bind the full hybrid address bytes and OUTBOUND verification
+/// re-encapsulates against the ML-KEM key, so an address without its PQC
+/// segment can never verify, and refusing here beats a confusing
 /// `valid: false` downstream. Parse detail is logged server-side, not
 /// echoed (the input is client-controlled).
 fn decode_proof_address(s: &str, network: Network) -> Result<ShekylAddress, WalletRpcError> {
     let address = ShekylAddress::decode_for_network(s, network).map_err(|e| {
         tracing::warn!(detail = %e, "proof address decode failed");
-        WalletRpcError::InvalidRecipient
+        WalletRpcError::Address { class: e.class() }
     })?;
     if !address.has_pqc_segment() {
         tracing::warn!("proof address lacks the PQC segment (classical-only form)");
-        return Err(WalletRpcError::InvalidRecipient);
+        return Err(WalletRpcError::Address {
+            class: AddressClass::DisplayOnly,
+        });
     }
     Ok(address)
 }
@@ -352,29 +355,35 @@ mod tests {
         let encoded = addr.encode().expect("encode");
         let err = decode_proof_address(&encoded, shekyl_address::Network::Mainnet)
             .expect_err("network mismatch");
-        assert_eq!(err.code(), WalletRpcErrorCode::InvalidRecipient);
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressOtherNetwork);
     }
 
     #[test]
     fn decode_proof_address_rejects_classical_only_form() {
-        // The single-segment classical form parses as a valid address but
-        // lacks the PQC segment proofs bind to.
+        // The display form parses as a valid address but lacks the PQC
+        // segment proofs bind to.
         let addr = test_address();
+        let display = addr.encode_classical_display().expect("display form");
+        let err = decode_proof_address(&display, shekyl_address::Network::Stagenet)
+            .expect_err("classical-only must refuse");
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDisplayOnly);
+        // A full address's first segment alone is a cut address, not the
+        // display form: it carries the tag the display form leaves out.
         let full = addr.encode().expect("encode");
-        let classical = full
+        let first = full
             .split(shekyl_address::SEGMENT_SEPARATOR)
             .next()
             .expect("classical segment");
-        let err = decode_proof_address(classical, shekyl_address::Network::Stagenet)
-            .expect_err("classical-only must refuse");
-        assert_eq!(err.code(), WalletRpcErrorCode::InvalidRecipient);
+        let err = decode_proof_address(first, shekyl_address::Network::Stagenet)
+            .expect_err("a cut address must refuse");
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
     }
 
     #[test]
     fn decode_proof_address_rejects_garbage() {
         let err = decode_proof_address("not-an-address", shekyl_address::Network::Stagenet)
             .expect_err("garbage");
-        assert_eq!(err.code(), WalletRpcErrorCode::InvalidRecipient);
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
     }
 
     // ── get_reserve_proof params surface ─────────────────────────────

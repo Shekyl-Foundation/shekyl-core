@@ -12,3 +12,11 @@
   of its members' anchors is refused. An address in the layout before the
   anchor is refused as from an earlier Shekyl version, and one of another
   network as of the wrong network. (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.3.)
+- **A refused address says what to do about it.** Every refusal of an
+  address string has one of seven classes: earlier version, another
+  network, damaged, spliced, display-only, a later version, or a prefix
+  that is no Shekyl network's. The wallet RPC answers each with its own
+  code, -29135 to -29141, on `build_pending_tx`, the transaction and
+  reserve proofs and `verify_message`; `-29100 INVALID_RECIPIENT` stays
+  for a request that cannot be paid for another reason. The wallet RPC
+  contract is 0.61.0. (`INPUT_GRAMMAR.md` §16.14, IG-Q140.)

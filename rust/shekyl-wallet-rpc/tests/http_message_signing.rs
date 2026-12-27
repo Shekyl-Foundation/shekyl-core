@@ -192,19 +192,19 @@ async fn sign_and_the_full_verify_taxonomy() {
     assert_eq!(error_code(&v), -29802);
     assert_eq!(v["error"]["data"]["scheme"], 2);
 
-    // ── Bad address with a WELL-FORMED signature: -32602 by ruling
-    // (shape-first), and the address is judged after the string — a
-    // corrupt paste above never reached this refusal.
+    // ── Bad address with a WELL-FORMED signature: its address class,
+    // -29137 ADDRESS_DAMAGED, and the address is judged after the string —
+    // a corrupt paste above never reached this refusal.
     let v = rpc(
         state.clone(),
         "verify_message",
         json!({ "address": "not-an-address", "message": "m", "signature": signature }),
     )
     .await;
-    assert_eq!(error_code(&v), -32602);
+    assert_eq!(error_code(&v), -29137);
 
     // ── Classical-only display form: valid address, wrong shape for
-    // this operation — -32602 with the full-address remedy. Built with
+    // this operation — -29139 ADDRESS_DISPLAY_ONLY. Built with
     // `encode_classical_display()` (the form users actually hold), NOT
     // by splitting the full string at the segment separator: the first
     // bech32m segment of a full address is the 81-byte BOUND payload,
@@ -224,7 +224,7 @@ async fn sign_and_the_full_verify_taxonomy() {
         json!({ "address": classical, "message": "m", "signature": signature }),
     )
     .await;
-    assert_eq!(error_code(&v), -32602);
+    assert_eq!(error_code(&v), -29139);
 }
 
 /// `verify_message` needs no wallet: a fresh tenant with nothing open

@@ -38,9 +38,17 @@ pub enum SendError {
         available: u64,
     },
 
-    /// The `TxRequest` named a destination this wallet will not pay:
-    /// not a Shekyl address, one for another network, the display-only
-    /// form, a damaged address, or a version this wallet does not pay.
+    /// A recipient address string did not decode as one this wallet pays
+    /// on its network. The refusal keeps its variant; its
+    /// [`shekyl_address::AddressError::class`] is what the payer should do,
+    /// and the wallet RPC gives each class its own code.
+    #[error("recipient address: {0}")]
+    RecipientAddress(#[source] shekyl_address::AddressError),
+
+    /// The `TxRequest` cannot be paid for a reason other than how its
+    /// address string decodes: no recipient, a group address for another
+    /// network, keys no output can be built to, or a `rid` the label
+    /// cannot echo.
     #[error("invalid recipient: {reason}")]
     InvalidRecipient {
         /// Human-readable reason. (Intentionally a `&'static str` so
