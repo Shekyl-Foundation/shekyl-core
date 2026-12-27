@@ -30,6 +30,10 @@
 //!   seed is transiently in scope at open and cached so every later open
 //!   (and the credential-less `rescan_blockchain`) has candidates without
 //!   re-paying the PQ keygen. See the field docs.
+//! * `slot_claim_anchors` — each persona slot's two **claim anchors**
+//!   (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4, §12.8): derived at open for every
+//!   slot the open derives a bundle for, and kept, since each is a function
+//!   of the seed. See the field docs.
 //! * `bond_sightings` — chain-observed bond posts from the principal
 //!   scan's bond watch (slot → first sighted height): the durable bridge
 //!   that keeps a probe-adopted bond safe from the phantom GC until the
@@ -108,18 +112,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use shekyl_crypto_pq::archival_p::SlotClaimAnchors;
 use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block: `4`, which is `3` (the bond-watch
+/// Schema version of the staking block: `5`, which is `4` (the bond-watch
 /// probe-id cache, the sighting rows and the stopped slots of 2026-12-10,
-/// `SINGLE_STAKE_ENTRY.md` SV-Q5) with each stopped slot carrying the tip
-/// its serving ended at (2026-12-23). Any field addition / removal /
-/// renaming / retyping bumps this; loads that see a different version
-/// refuse rather than migrate, so a version-3 wallet file is restored from
-/// its seed.
-pub const STAKING_BLOCK_VERSION: u32 = 4;
+/// `SINGLE_STAKE_ENTRY.md` SV-Q5, each stopped slot carrying the tip its
+/// serving ended at, 2026-12-23) with each persona slot's two claim anchors
+/// (2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). Any field addition /
+/// removal / renaming / retyping bumps this; loads that see a different
+/// version refuse rather than migrate, so a version-4 wallet file is
+/// restored from its seed.
+pub const STAKING_BLOCK_VERSION: u32 = 5;
 
 /// Archival-firewall persona bookkeeping. See module docs for scope,
 /// versioning, the hint-not-truth `bonded_slots` semantics, and the
@@ -166,6 +172,27 @@ pub struct StakingBlock {
     #[serde(default)]
     pub persona_id_cache: BTreeMap<u32, PCanonicalId>,
 
+    /// Each persona slot's two **claim anchors**, the persona destination's
+    /// and the exit keys' (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4), keyed by slot.
+    /// A cache (rule 48): each anchor is a function of the seed, so this is
+    /// never the only copy, and an empty map is filled again at the next
+    /// open. The open derives the anchors of every slot it derives a bundle
+    /// for, the bonded slots and the lookahead, that the map lacks
+    /// ([`Self::fill_slot_claim_anchors`]); a slot costs two SLH-DSA-192s
+    /// key generations, about 830 ms on the floor device, so a later open
+    /// pays only for a slot the cursor has newly reached. Rows are never
+    /// dropped: an anchor does not go stale, and a retired slot's outputs
+    /// still bind it. A slot that enters the set mid-session has no row
+    /// until the next open.
+    ///
+    /// **Staged** (rule 23): the readers are the `-v2` record that binds
+    /// the anchor of what an output pays (`OKC-Q1` slice 2) and the staking
+    /// service's handoff, which carries both anchors (its slice 7). The
+    /// slot↔anchor rows are persona history, redacted from `Debug` as the
+    /// probe-id cache is.
+    #[serde(default)]
+    pub slot_claim_anchors: BTreeMap<u32, SlotClaimAnchors>,
+
     /// Chain-observed bond-post **sightings** from the principal scan's
     /// bond watch: slot → height of the first sighted `Input::BondPost`
     /// carrying that slot's canonical id. Written at refresh/rescan merge
@@ -211,8 +238,8 @@ pub struct StakingBlock {
 }
 
 impl std::fmt::Debug for StakingBlock {
-    /// Redacts `persona_id_cache` and `bond_sightings` — slot↔id and
-    /// slot↔height rows are `P`'s history, kept off any log / error /
+    /// Redacts `persona_id_cache`, `slot_claim_anchors` and `bond_sightings`
+    /// — slot↔id, slot↔anchor and slot↔height rows are `P`'s history, kept off any log / error /
     /// `{:?}` path (the `BondPostRecord` discipline). The scalar fields
     /// stay rendered: they are the same slot ordinals the reconcile arms
     /// already log. `stopped_slots` renders its slots and not the heights
@@ -224,6 +251,7 @@ impl std::fmt::Debug for StakingBlock {
             .field("p_slot", &self.p_slot)
             .field("bonded_slots", &self.bonded_slots)
             .field("persona_id_cache", &"<redacted persona-history>")
+            .field("slot_claim_anchors", &"<redacted persona-history>")
             .field("bond_sightings", &"<redacted persona-history>")
             .field(
                 "stopped_slots",
@@ -254,7 +282,7 @@ pub struct SightingUpdate {
 impl StakingBlock {
     /// Fresh, empty staking block pinned to the current version:
     /// staking disabled, cursor at slot 0, no bonded slots, empty
-    /// probe cache, no sightings.
+    /// probe and anchor caches, no sightings.
     pub fn empty() -> Self {
         Self {
             block_version: STAKING_BLOCK_VERSION,
@@ -262,14 +290,15 @@ impl StakingBlock {
             p_slot: 0,
             bonded_slots: Vec::new(),
             persona_id_cache: BTreeMap::new(),
+            slot_claim_anchors: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
             stopped_slots: BTreeMap::new(),
         }
     }
 
     /// Construct a staking block with explicit scalar fields, pinning the
-    /// current version. The probe cache and sightings start empty (they
-    /// are scan-derived state, filled by the open path and the merge).
+    /// current version. The probe and anchor caches and the sightings start
+    /// empty (they are filled by the open path and the merge).
     pub fn new(staking_enabled: bool, p_slot: u32, bonded_slots: Vec<u32>) -> Self {
         Self {
             block_version: STAKING_BLOCK_VERSION,
@@ -277,9 +306,30 @@ impl StakingBlock {
             p_slot,
             bonded_slots,
             persona_id_cache: BTreeMap::new(),
+            slot_claim_anchors: BTreeMap::new(),
             bond_sightings: BTreeMap::new(),
             stopped_slots: BTreeMap::new(),
         }
+    }
+
+    /// Fill [`Self::slot_claim_anchors`] for `slots`. A slot already in the
+    /// map is left as it is and `derive` is not called for it; each missing
+    /// slot takes `derive(slot)`. Returns how many slots were derived.
+    pub fn fill_slot_claim_anchors(
+        &mut self,
+        slots: impl IntoIterator<Item = u32>,
+        mut derive: impl FnMut(u32) -> SlotClaimAnchors,
+    ) -> usize {
+        let mut derived = 0;
+        for slot in slots {
+            if let std::collections::btree_map::Entry::Vacant(row) =
+                self.slot_claim_anchors.entry(slot)
+            {
+                row.insert(derive(slot));
+                derived += 1;
+            }
+        }
+        derived
     }
 
     /// Record `slot`'s first sighting at `height`.
@@ -528,6 +578,15 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// A slot's two anchors from 64 bytes, read the way a stored block reads
+    /// them: no key generation, so the block's own tests stay fast. The
+    /// derivation is `shekyl-crypto-pq`'s and is held to its vectors there.
+    fn anchors(persona: [u8; 32], exit: [u8; 32]) -> SlotClaimAnchors {
+        let mut wire = persona.to_vec();
+        wire.extend_from_slice(&exit);
+        postcard::from_bytes(&wire).expect("two anchors are 64 bytes")
+    }
+
     fn populated() -> StakingBlock {
         StakingBlock {
             block_version: STAKING_BLOCK_VERSION,
@@ -539,6 +598,7 @@ mod tests {
                 (3, PCanonicalId::from_bytes([0x33; 32])),
                 (5, PCanonicalId::from_bytes([0x55; 32])),
             ]),
+            slot_claim_anchors: BTreeMap::from([(3, anchors([0xa1; 32], [0xb2; 32]))]),
             bond_sightings: BTreeMap::from([(3, BlockHeight::from_raw(987_654_321))]),
             stopped_slots: BTreeMap::from([(2, Some(BlockHeight::from_raw(123_456)))]),
         }
@@ -581,6 +641,7 @@ mod tests {
         assert_eq!(b.p_slot, 0);
         assert!(b.bonded_slots.is_empty());
         assert!(b.persona_id_cache.is_empty());
+        assert!(b.slot_claim_anchors.is_empty());
         assert!(b.bond_sightings.is_empty());
         assert!(b.stopped_slots.is_empty());
         let bytes = b.to_postcard_bytes().expect("serialize");
@@ -604,6 +665,10 @@ mod tests {
         assert!(!rendered.contains("34, 34"), "{rendered}");
         assert!(!rendered.contains("2222"), "{rendered}");
         assert!(!rendered.contains("987654321"), "{rendered}");
+        // No anchor: neither its type's rendering nor a byte of either one.
+        assert!(!rendered.contains("ClaimAnchor"), "{rendered}");
+        assert!(!rendered.contains("161, 161"), "{rendered}");
+        assert!(!rendered.contains("178, 178"), "{rendered}");
         // Scalars stay legible.
         assert!(rendered.contains("p_slot: 7"), "{rendered}");
     }
@@ -707,6 +772,31 @@ mod tests {
         assert_eq!(b.bond_sightings.get(&5), Some(&at(40)));
         assert!(!b.record_first_sighting(5, at(40)));
         assert_eq!(b.bond_sightings.get(&5), Some(&at(40)));
+    }
+
+    /// A slot already cached costs no derivation and keeps its row; each
+    /// missing slot is derived once. Red edit: drop the `Vacant` check, and
+    /// slot 3 is derived again and its row replaced.
+    #[test]
+    fn filling_the_anchor_cache_derives_only_the_missing_slots() {
+        let mut b = populated();
+        let kept = b.slot_claim_anchors[&3];
+        let mut asked = Vec::new();
+        let derived = b.fill_slot_claim_anchors([3, 7, 8, 9], |slot| {
+            asked.push(slot);
+            let byte = u8::try_from(slot).expect("a small slot");
+            anchors([byte; 32], [byte.wrapping_add(0x80); 32])
+        });
+        assert_eq!(derived, 3);
+        assert_eq!(asked, vec![7, 8, 9], "slot 3 was cached");
+        assert_eq!(b.slot_claim_anchors[&3], kept);
+        assert_eq!(
+            b.slot_claim_anchors.keys().copied().collect::<Vec<_>>(),
+            vec![3, 7, 8, 9]
+        );
+        assert_eq!(b.slot_claim_anchors[&8], anchors([8; 32], [0x88; 32]));
+        let again = b.fill_slot_claim_anchors([7, 8, 9], |_| unreachable!("all cached"));
+        assert_eq!(again, 0);
     }
 
     #[test]
@@ -880,6 +970,11 @@ mod tests {
             p_slot in any::<u32>(),
             bonded in proptest::collection::vec(any::<u32>(), 0..8),
             cache in proptest::collection::btree_map(any::<u32>(), any::<[u8; 32]>(), 0..8),
+            claim_anchors in proptest::collection::btree_map(
+                any::<u32>(),
+                (any::<[u8; 32]>(), any::<[u8; 32]>()),
+                0..8,
+            ),
             sightings in proptest::collection::btree_map(any::<u32>(), any::<u64>(), 0..8),
             stopped in proptest::collection::btree_map(
                 any::<u32>(),
@@ -895,6 +990,10 @@ mod tests {
                 persona_id_cache: cache
                     .into_iter()
                     .map(|(k, v)| (k, PCanonicalId::from_bytes(v)))
+                    .collect(),
+                slot_claim_anchors: claim_anchors
+                    .into_iter()
+                    .map(|(k, (persona, exit))| (k, anchors(persona, exit)))
                     .collect(),
                 bond_sightings: sightings
                     .into_iter()
