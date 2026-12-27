@@ -286,7 +286,7 @@ pub(crate) fn classify_rejection(cause: &Rejection) -> ClassifiedRejection {
         // Terminal with its row, which rides inside the cause (IG-Q76). A
         // row this wallet cannot carry whole takes the fail-safe disposition.
         Rejection::ConsensusRule(row) => {
-            ClassifiedRejection::Terminal(match CenRowName::parse(&row.0) {
+            ClassifiedRejection::Terminal(match CenRowName::parse(row.as_str()) {
                 Some(row) => TerminalErrorKind::ConsensusRule { row },
                 None => TerminalErrorKind::Unrecognized,
             })

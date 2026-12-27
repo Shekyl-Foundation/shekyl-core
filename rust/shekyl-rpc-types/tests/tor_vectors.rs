@@ -147,3 +147,46 @@ fn a_one_key_object_with_no_key_or_two_is_refused() {
         );
     }
 }
+
+/// **Every integer the shape allows, the reply type reads; one past, the
+/// shape refuses.** The Tor fields the daemon holds narrower than their
+/// kind (a 32-bit respawn count, a percent, an exit code) state that
+/// narrower range on the shape, so a reader sized from the shape is never
+/// handed a value the type refuses. Red edit: state `respawn_count` as a
+/// plain count and the past-the-range reply conforms.
+#[test]
+fn the_tor_integers_read_across_the_range_the_shape_states() {
+    let (_, base) = replies("known")
+        .into_iter()
+        .find(|(name, _)| name == "known/cause-exited-code")
+        .expect("the exited-code vector");
+    let with = |respawn: i128, progress: i128, code: i128| {
+        let mut reply = base.clone();
+        reply["tor"]["respawn_count"] = serde_json::json!(respawn);
+        reply["tor"]["progress"] = serde_json::json!(progress);
+        reply["tor"]["cause"] = serde_json::json!({ "exited": code });
+        reply
+    };
+    let percent = i128::from(shekyl_tor_status::PROGRESS_MAX);
+    for (respawn, progress, code) in [
+        (i128::from(u32::MAX), percent, i128::from(i32::MIN)),
+        (0, 0, i128::from(i32::MAX)),
+    ] {
+        let reply = with(respawn, progress, code);
+        conforms(&reply, &DaemonStatus::shape())
+            .unwrap_or_else(|why| panic!("{respawn}/{progress}/{code}: does not conform: {why}"));
+        serde_json::from_value::<DaemonStatus>(reply)
+            .unwrap_or_else(|error| panic!("{respawn}/{progress}/{code}: does not read: {error}"));
+    }
+    for (respawn, progress, code) in [
+        (i128::from(u32::MAX) + 1, 0, 0),
+        (0, percent + 1, 0),
+        (0, 0, i128::from(i32::MAX) + 1),
+        (0, 0, i128::from(i32::MIN) - 1),
+    ] {
+        assert!(
+            conforms(&with(respawn, progress, code), &DaemonStatus::shape()).is_err(),
+            "{respawn}/{progress}/{code}: past the range, yet conforms"
+        );
+    }
+}

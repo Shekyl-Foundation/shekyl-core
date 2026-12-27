@@ -75,6 +75,7 @@ fn collect_switches(shape: &Shape, out: &mut Vec<&'static str>) {
         | Shape::Nullable(inner)
         | Shape::Optional(inner)
         | Shape::Hidden { inner, .. }
+        | Shape::Bounded { inner, .. }
         | Shape::Map { value: inner, .. } => collect_switches(inner, out),
         Shape::Either(item, slot) => {
             collect_switches(item, out);

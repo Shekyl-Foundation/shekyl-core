@@ -17,6 +17,14 @@
 ///   turned `switch` on (RW-Q4). Its type is [`Asked<T>`](crate::kinds::Asked),
 ///   and it carries `#[serde(default, skip_serializing_if =
 ///   "Asked::is_unasked")]`.
+/// - `[bytes N]` or `[entries N]`: the field's stated maximum
+///   ([`Bound`](crate::schema::Bound)): a text's or a body's bytes, or a
+///   list's entries. For a value whose writer cannot exceed it (a body
+///   consensus caps); a text the daemon writes is a
+///   [`BoundedText`](crate::kinds::BoundedText) instead.
+/// - `[reader "count" with ["sibling", ...]]`: a list the chain fills,
+///   held to a count its reader keeps of its own state, shared with the
+///   named sibling fields ([`Bound::Reader`](crate::schema::Bound::Reader)).
 /// - `[shown POLICY]`: the field is shown only to a caller that policy
 ///   admits. Its type is [`Withheld<T>`](crate::kinds::Withheld), and it
 ///   carries `#[serde(default, skip_serializing_if =
@@ -107,6 +115,9 @@ macro_rules! wire_object {
     (@under shown $policy:expr) => { ::core::option::Option::None };
     (@under asked $switch:literal) => { ::core::option::Option::None };
     (@under optional) => { ::core::option::Option::None };
+    (@under bytes $max:expr) => { ::core::option::Option::None };
+    (@under entries $max:expr) => { ::core::option::Option::None };
+    (@under reader $count:literal with [$($with:literal),*]) => { ::core::option::Option::None };
     (@under optional $under:literal) => { ::core::option::Option::Some($under) };
     (@shape $fty:ty;) => { <$fty as $crate::schema::Schema>::shape() };
     (@shape $fty:ty; $under:literal) => { <$fty as $crate::schema::Schema>::shape() };
@@ -114,6 +125,27 @@ macro_rules! wire_object {
         $crate::schema::Shape::Optional(::std::boxed::Box::new(
             <$fty as $crate::kinds::OptionalShape>::inner_shape(),
         ))
+    };
+    (@shape $fty:ty; bytes $max:expr) => {
+        $crate::schema::Shape::bounded(
+            $crate::schema::Bound::Bytes($max),
+            <$fty as $crate::schema::Schema>::shape(),
+        )
+    };
+    (@shape $fty:ty; entries $max:expr) => {
+        $crate::schema::Shape::bounded(
+            $crate::schema::Bound::Entries($max),
+            <$fty as $crate::schema::Schema>::shape(),
+        )
+    };
+    (@shape $fty:ty; reader $count:literal with [$($with:literal),*]) => {
+        $crate::schema::Shape::bounded(
+            $crate::schema::Bound::Reader {
+                count: $count,
+                with: &[$($with),*],
+            },
+            <$fty as $crate::schema::Schema>::shape(),
+        )
     };
     (@shape $fty:ty; asked $switch:literal) => {
         $crate::schema::Shape::Asked {

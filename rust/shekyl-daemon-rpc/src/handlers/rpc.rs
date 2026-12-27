@@ -162,7 +162,7 @@ async fn answer(
         return JsonRpcResponse::error_with_data(
             id,
             METHOD_NOT_FOUND,
-            diagnostic.message.clone(),
+            diagnostic.wire_message(),
             serde_json::to_value(&diagnostic).ok(),
         );
     };
