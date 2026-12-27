@@ -695,8 +695,7 @@ impl CurveTreeHandle {
     /// Spawn the [`CurveTreeActor`] over an already-opened [`CurveTreeClient`],
     /// returning the handle.
     ///
-    /// **Runtime hosting — require-ambient.** Like
-    /// [`KeyEngineHandle::spawn`](super::key_actor::KeyEngineHandle::spawn), a
+    /// **Runtime hosting — require-ambient.** A
     /// [`CurveTreeActor`] is an async task that *requires* a Tokio runtime;
     /// `spawn` asserts an ambient runtime rather than hosting an engine-owned
     /// one (the rejected drop-panic / `shutdown_background` shape). Production

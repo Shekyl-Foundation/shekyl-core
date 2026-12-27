@@ -142,6 +142,15 @@ pub(crate) enum KeyEngineError {
     )]
     KeyActorUnavailable,
 
+    /// The wallet's prover has stopped, so a send's proofs were not made:
+    /// the wallet is closing, or the prover fail-stopped. Terminal, like
+    /// [`Self::KeyActorUnavailable`]: reopening the wallet is the remedy.
+    /// Its own variant, because it is another owner's stop.
+    #[error(
+        "prover unavailable: the wallet's prover has stopped (terminal, non-retryable; recover via wallet close + re-open)"
+    )]
+    ProverStopped,
+
     /// Dust-fold pre-prove variant selection failed (§3.8.2 F4/F8).
     #[error("insufficient funds for fee variant: shortfall {shortfall} atomic units")]
     InsufficientFunds { shortfall: u64 },

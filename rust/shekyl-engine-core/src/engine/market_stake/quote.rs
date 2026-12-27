@@ -12,7 +12,7 @@ use shekyl_archival_retention::{archival_params, HoldingsDescriptor, HoldingsKin
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_standoff::CoverBounds;
-use shekyl_types::archival::SHARD_LENGTH;
+use shekyl_types::archival::{ArchivalLength, SHARD_LENGTH};
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
@@ -23,11 +23,13 @@ use crate::engine::bond_orchestrator::{
     bond_fee_estimates, price_stake, probe_entropy, stake_layers, StakeError,
 };
 use crate::engine::curve_tree_actor::CurveTreeHandle;
+use crate::engine::daemon::reply_bounds::coverage_shards;
 use crate::engine::error::SendError;
 use crate::engine::fee_policy::ValidatedFeeEstimates;
 use crate::engine::fee_snapshot::map_daemon_engine_fee_error;
 use crate::engine::holdings_fill::node_fault;
 use crate::engine::p_lane_fee::{funding_send_fee, StakeRequirement};
+use crate::engine::pscan::start::{load_pscan_state, SealedFiles};
 use crate::engine::signer::EngineSignerKind;
 use crate::engine::stake_timing::OsRngGapAdapter;
 use crate::engine::traits::{
@@ -236,10 +238,39 @@ pub(crate) struct PreparedStake {
     pub(crate) admissible_from: Option<ChainCount>,
 }
 
-/// The node's shard list could not be read.
-fn coverage_unread(error: &shekyl_rpc_client::RpcError) -> StakeError {
+/// The node's shard list could not be read. A list longer than this
+/// wallet's scans allow is the node ahead of the wallet: sync first.
+pub(super) fn coverage_unread(error: &shekyl_rpc_client::RpcError) -> StakeError {
+    if let shekyl_rpc_client::RpcError::ReplyPastBound(_) = error {
+        return StakeError::BehindTheNode;
+    }
     let (fault, detail) = node_fault(error);
     StakeError::NodeRead { fault, detail }
+}
+
+/// The most closed shards the node may name to this wallet now (Rick,
+/// 2026-12-26; [`coverage_shards`]): from the persona scan's checked
+/// archival length and frontier, and the ledger's tip. A wallet whose
+/// persona scan has not run yet counts from the chain's start.
+pub(crate) async fn coverage_ceiling(
+    files: SealedFiles,
+    ledger: &impl LedgerEngine,
+) -> Result<u64, StakeError> {
+    let (checked, scanned) = match load_pscan_state(files)
+        .await
+        .map_err(|e| StakeError::State(format!("the persona scan could not be read: {e}")))?
+    {
+        Some(state) => (state.cursor().archival().total(), state.synced_height()),
+        None => (ArchivalLength::from_raw(0), BlockHeight::ZERO),
+    };
+    let tip = ledger.synced_height().await?;
+    coverage_shards(checked, scanned, tip).ok_or_else(|| {
+        StakeError::State(format!(
+            "the shard ceiling past checked {} bytes through height {} is past u64",
+            checked.to_raw(),
+            scanned.to_raw()
+        ))
+    })
 }
 
 /// The complete-tree holdings: every shard, none of them named.
@@ -271,14 +302,22 @@ where
         self_arc: Arc<RwLock<Self>>,
         choice: ShardChoice,
     ) -> Result<StakeQuote, StakeError> {
-        let (daemon, curve_tree) = {
+        let (daemon, curve_tree, files, ledger) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.curve_tree.clone())
+            (
+                g.daemon().clone(),
+                g.curve_tree.clone(),
+                g.sealed_files(),
+                g.ledger.clone(),
+            )
         };
+        let shards = coverage_ceiling(files, &ledger).await?;
         let pricer = StakePricer::load(&daemon, &curve_tree).await?;
         let clock = AdmissionClock::effective();
-        let chosen =
-            Self::choose_shards(&daemon, &choice, clock, |holdings| pricer.price(holdings)).await?;
+        let chosen = Self::choose_shards(&daemon, shards, &choice, clock, |holdings| {
+            pricer.price(holdings)
+        })
+        .await?;
         Ok(StakeQuote::of(&chosen, pricer.funding_fee()?, clock))
     }
 
@@ -290,10 +329,16 @@ where
         posture: PlannedPosture,
         amount: AtomicUnits,
     ) -> Result<StakeQuote, StakeError> {
-        let (daemon, curve_tree) = {
+        let (daemon, curve_tree, files, ledger) = {
             let g = self_arc.read().await;
-            (g.daemon().clone(), g.curve_tree.clone())
+            (
+                g.daemon().clone(),
+                g.curve_tree.clone(),
+                g.sealed_files(),
+                g.ledger.clone(),
+            )
         };
+        let shards = coverage_ceiling(files, &ledger).await?;
         let pricer = StakePricer::load(&daemon, &curve_tree).await?;
         let funding_fee = pricer.funding_fee()?;
         let clock = AdmissionClock::effective();
@@ -303,15 +348,16 @@ where
                     shard_ids,
                     amount: None,
                 };
-                let chosen =
-                    Self::choose_shards(&daemon, &named, clock, |holdings| pricer.price(holdings))
-                        .await?;
+                let chosen = Self::choose_shards(&daemon, shards, &named, clock, |holdings| {
+                    pricer.price(holdings)
+                })
+                .await?;
                 StakeQuote::of(&chosen, funding_fee, clock)
             }
             PlannedPosture::SupportCompleteTree => {
                 let held = counted_shards(
                     daemon
-                        .get_shard_coverage()
+                        .get_shard_coverage(shards)
                         .await
                         .map_err(|e| coverage_unread(&e))?
                         .shards
@@ -342,9 +388,12 @@ where
     }
 
     /// Turn a request into the holdings, the money and the wait it comes to.
+    /// `shards` is [`coverage_ceiling`]'s, the most closed shards the node
+    /// may name to this wallet.
     pub(crate) async fn prepare_stake(
         daemon: &D,
         curve_tree: &CurveTreeHandle,
+        shards: u64,
         request: StakeRequest,
     ) -> Result<PreparedStake, StakeError> {
         let pricer = StakePricer::load(daemon, curve_tree).await?;
@@ -367,11 +416,14 @@ where
                 })
             }
             StakeRequest::Market(choice) => {
-                let chosen =
-                    Self::choose_shards(daemon, &choice, AdmissionClock::effective(), |holdings| {
-                        pricer.price(holdings)
-                    })
-                    .await?;
+                let chosen = Self::choose_shards(
+                    daemon,
+                    shards,
+                    &choice,
+                    AdmissionClock::effective(),
+                    |holdings| pricer.price(holdings),
+                )
+                .await?;
                 Ok(PreparedStake {
                     posture: PlannedPosture::Market {
                         shard_ids: chosen.holdings.shard_ids.as_slice().to_vec(),
@@ -388,12 +440,13 @@ where
 
     async fn choose_shards(
         daemon: &D,
+        shards: u64,
         choice: &ShardChoice,
         clock: AdmissionClock,
         price: impl Fn(&HoldingsDescriptor) -> Result<StakeRequirement, StakeError>,
     ) -> Result<ChosenStake, StakeError> {
         let coverage = daemon
-            .get_shard_coverage()
+            .get_shard_coverage(shards)
             .await
             .map_err(|e| coverage_unread(&e))?;
         probe_entropy()?;

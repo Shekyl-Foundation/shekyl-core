@@ -115,7 +115,7 @@ pub(crate) enum DrainRequestError {
     NotStaker,
     /// A stake-actor call **outside** the assembly itself refused (the
     /// canonical-id projection — which folds a corrupted resident key's
-    /// encoding failure into its own error — or the handle mint);
+    /// encoding failure into its own error);
     /// assembly-time refusals arrive as [`Self::Drain`].
     #[error("stake engine: {0}")]
     Stake(#[from] StakeEngineError),
@@ -275,7 +275,7 @@ where
         // needs, and capture the wallet's own primary address (the drain
         // destination is engine-resolved, T-DS-3). A drain anchors off the
         // wallet's own synced tip (self-initiated, like a bond post).
-        let (daemon, stake, curve_tree, store, ledger, primary) = {
+        let (daemon, stake, curve_tree, store, ledger, primary, reorg_depth) = {
             let g = self_arc.read().await;
             let stake = g.stake_handle().ok_or(DrainRequestError::NotStaker)?;
             (
@@ -285,6 +285,7 @@ where
                 g.pending_store(),
                 g.ledger.clone(),
                 g.primary_address(),
+                g.file().effective_max_reorg_depth(),
             )
         };
         // One question: the tip and the hashes below it are one ledger's.
@@ -370,12 +371,10 @@ where
             ));
         }
 
-        let handle = stake.mint_handle(p_slot).await?;
-
         // Assemble through the production pipeline — the reply comes back
         // unbroadcast (CB-3); routing it is the step below, not the builder's.
         let orchestrated = orchestrate_drain(
-            handle,
+            p_slot,
             DrainCtx {
                 stake: &stake,
                 tree: &curve_tree,
@@ -387,6 +386,7 @@ where
                 fee_estimates,
                 retired,
                 chain_tip,
+                reorg_depth,
             },
             block_hash_at,
         )

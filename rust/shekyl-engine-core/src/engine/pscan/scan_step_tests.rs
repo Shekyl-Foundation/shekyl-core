@@ -572,14 +572,17 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
     .funding_outputs;
     let records: Vec<_> = found.iter().map(PFundingOutputRecord::from).collect();
     let far = BlockHeight::from_raw(1_000_000);
-    let [other, backing] = BackingSet::of_persona(&records, shekyl_types::PSlot::from_raw(0), far)
-        .designate_pair(
-            &SpentRecordsDurablyPruned::for_test(),
-            &std::collections::BTreeSet::new(),
-            far,
-        )
-        .expect("the post paid the persona its pair")
-        .into_records();
+    let [other, backing] = BackingSet::of_persona(
+        &records,
+        shekyl_types::PSlot::from_raw(0),
+        crate::engine::test_support::horizon_at(far.to_raw()),
+    )
+    .designate_pair(
+        &SpentRecordsDurablyPruned::for_test(),
+        &std::collections::BTreeSet::new(),
+    )
+    .expect("the post paid the persona its pair")
+    .into_records();
 
     assert_eq!(backing.output_key, forged.backing);
     assert_eq!(other.output_key, forged.other);

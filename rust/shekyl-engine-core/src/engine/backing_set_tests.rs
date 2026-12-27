@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::engine::emission_claim::test_fixtures::source_at_count;
-use crate::engine::test_support::funding_record;
+use crate::engine::test_support::{funding_record, horizon_at};
 use shekyl_engine_state::pscan_state::MintLineageOutput;
 
 /// A claim source gathered at the tip a designation was anchored at —
@@ -42,11 +42,8 @@ fn designate(
     tip: u64,
     reserved: &BTreeSet<GlobalOutputIndex>,
 ) -> Result<DesignatedPair, PersonaPairError> {
-    BackingSet::of_persona(records, PSlot::from_raw(0), BlockHeight::from_raw(tip)).designate_pair(
-        &SpentRecordsDurablyPruned::for_test(),
-        reserved,
-        BlockHeight::from_raw(tip),
-    )
+    BackingSet::of_persona(records, PSlot::from_raw(0), horizon_at(tip))
+        .designate_pair(&SpentRecordsDurablyPruned::for_test(), reserved)
 }
 
 /// The pair's gindexes, `(backing, other)`, through the seal's own exit.
@@ -67,7 +64,7 @@ fn only_the_personas_own_coins_enter_the_set() {
         record(3, 80, 800, MintLineageOutput::ExternalTransfer),
         record(4, 150, 900, MintLineageOutput::ExternalTransfer),
     ];
-    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(FAR_TIP));
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), horizon_at(FAR_TIP));
     let gindexes: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(
         gindexes,
@@ -86,7 +83,7 @@ fn immature_coins_count() {
         record(1, 200, 500, MintLineageOutput::BondPostChange),
         record(2, 200, 700, MintLineageOutput::ExternalTransfer),
     ];
-    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(100));
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), horizon_at(100));
     let kept: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(
         kept,
@@ -109,7 +106,7 @@ fn foreign_slot_records_never_enter_the_set() {
         // A foreign slot's NEWER eligible coin — the overlap window.
         funding_record(1, 3, 300, 700, MintLineageOutput::BondPostChange),
     ];
-    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), BlockHeight::from_raw(FAR_TIP));
+    let set = BackingSet::of_persona(&records, PSlot::from_raw(0), horizon_at(FAR_TIP));
     let gindexes: Vec<u64> = set.records().iter().map(|r| r.gindex.to_raw()).collect();
     assert_eq!(gindexes, vec![1, 2], "only the claimant slot's coins enter");
     let pair = designate(&records, FAR_TIP, &BTreeSet::new()).expect("the claimant's pair");
@@ -214,7 +211,7 @@ fn a_reserved_or_immature_pair_refuses() {
     }
     assert!(matches!(
         designate(&records, 95, &BTreeSet::new()),
-        Err(PersonaPairError::NotYetProvable { provable_at }) if provable_at == BlockHeight::from_raw(95)
+        Err(PersonaPairError::NotYetProvable { wait }) if wait > BlockCount::ZERO
     ));
 }
 
@@ -319,4 +316,32 @@ fn with_paths_pairs_by_the_mints_order_and_refuses_a_count_mismatch() {
     assert_eq!(parts.backing.path.c1[0].children()[0], [0u8; 32]);
     assert_eq!(parts.other.record.gindex.to_raw(), 1);
     assert_eq!(parts.other.path.c1[0].children()[0], [1u8; 32]);
+}
+
+/// A session that follows reorgs 25 deep designates no pair 24 blocks deep,
+/// though both coins are long in the reference's tree; at 25 deep it does
+/// (`spend readiness = max(17, depth)`). The claim, the release and the
+/// exit drain all designate through here. Red edit: check only the tree in
+/// [`BackingSet::designate_pair`].
+#[test]
+fn the_pair_waits_for_the_sessions_reorg_depth() {
+    let depth = BlockCount::from_raw(25);
+    let records = vec![
+        record(1, 90, 500, MintLineageOutput::EmissionReward),
+        record(2, 90, 600, MintLineageOutput::EmissionReward),
+    ];
+    let at = |deep: u64| {
+        let tip = BlockHeight::from_raw(90 + deep);
+        BackingSet::of_persona(
+            &records,
+            PSlot::from_raw(0),
+            SpendHorizon::anchored(tip, tip - shekyl_curve_tree::REF_ANCHOR_AGE, depth),
+        )
+        .designate_pair(&SpentRecordsDurablyPruned::for_test(), &BTreeSet::new())
+    };
+    assert!(matches!(
+        at(24),
+        Err(PersonaPairError::NotYetProvable { wait }) if wait == BlockCount::ONE
+    ));
+    assert!(at(25).is_ok());
 }

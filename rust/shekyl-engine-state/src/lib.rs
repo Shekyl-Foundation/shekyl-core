@@ -41,6 +41,7 @@ pub mod ledger_block;
 pub mod ledger_indexes;
 pub mod local_label;
 pub mod multisig_state;
+pub mod output_commitment;
 pub mod output_state;
 pub mod payment_id;
 pub mod payment_request;
@@ -78,6 +79,7 @@ pub use ledger_block::{
 pub use ledger_indexes::LedgerIndexes;
 pub use local_label::{LocalLabel, SecretStr};
 pub use multisig_state::{MultisigState, Reservation, ReserveError, MULTISIG_STATE_VERSION};
+pub use output_commitment::OutputCommitment;
 pub use output_state::{OutputStanding, OutputState, SpendHorizon};
 pub use payment_id::PaymentId;
 pub use payment_request::{

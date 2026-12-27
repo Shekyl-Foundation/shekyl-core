@@ -174,7 +174,12 @@ async fn a_genesis_output_is_spent_and_confirms() {
     let mut spendable = AtomicUnits::ZERO;
     for _ in 0..MAX_MINE_BATCHES {
         refresh(&arc).await;
-        spendable = arc.read().await.ledger_copy().balance().spendable;
+        spendable = arc
+            .read()
+            .await
+            .ledger_copy()
+            .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+            .spendable;
         if spendable > AtomicUnits::ZERO {
             break;
         }

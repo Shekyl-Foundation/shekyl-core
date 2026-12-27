@@ -43,9 +43,10 @@ use std::collections::BTreeSet;
 
 use shekyl_archival_bond_builder::{NotAPair, PersonaPair};
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
-use shekyl_curve_tree::{in_tree_at_reference, WidePath};
+use shekyl_curve_tree::WidePath;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
+use shekyl_engine_state::SpendHorizon;
+use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PSlot};
 
 use crate::engine::bond_assembly::{FundingInputContext, SpentRecordsDurablyPruned};
 use crate::engine::emission_source::EmissionClaimSource;
@@ -70,17 +71,21 @@ use crate::engine::emission_source::EmissionClaimSource;
 ///
 /// The set holds the persona's eligible coins **whatever their maturity**:
 /// that exactly two are spent is judged over all of them, and only
-/// then that both are in the tree ([`Self::designate_pair`]). Filtering by
+/// then that both are ready at the spend's horizon
+/// ([`Self::designate_pair`]): in the tree at its reference, and the
+/// session's reorg depth deep. Filtering by
 /// maturity first would hide a third, immature coin and designate a stale
 /// pair.
 pub(crate) struct BackingSet {
     /// Backing-eligible records, in the caller's order. Private on purpose —
     /// see the type docs.
     records: Vec<PFundingOutputRecord>,
-    /// The chain **tip** the set was built against (a height,
-    /// `chain_height − 1`), retained so the designation and the mint-time
-    /// same-tip check share literally the same height (GF-4b §4 item 6).
-    tip: BlockHeight,
+    /// The spend's horizon: the chain **tip** the set was built against (a
+    /// height, `chain_height − 1`), retained so the designation and the
+    /// mint-time same-tip check share literally the same height (GF-4b §4
+    /// item 6); the reference the spend proves at; and the session's reorg
+    /// depth.
+    horizon: SpendHorizon,
 }
 
 impl BackingSet {
@@ -95,19 +100,21 @@ impl BackingSet {
     /// count toward this persona's pair, and the claimant's key
     /// re-derivation would fail the pre-flight leaf gate on every attempt.
     ///
-    /// `tip` is the chain **tip** the spend is built against (a height,
-    /// `chain_height − 1` — never the block count itself).
+    /// `horizon` is the spend's: its tip is the chain **tip** the spend is
+    /// built against (a height, `chain_height − 1` — never the block count
+    /// itself), its reference the block the spend proves at, and its depth
+    /// the session's.
     ///
     /// A rung-3 record of any height is dropped without incident: the post
     /// spends only its plan's own funding, so one at the persona's address
     /// before its post is a coin somebody else sent, the same as one that
     /// arrives after (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
-    pub(crate) fn of_persona<'a, I>(records: I, p_slot: PSlot, tip: BlockHeight) -> Self
+    pub(crate) fn of_persona<'a, I>(records: I, p_slot: PSlot, horizon: SpendHorizon) -> Self
     where
         I: IntoIterator<Item = &'a PFundingOutputRecord>,
     {
         Self {
-            tip,
+            horizon,
             records: records
                 .into_iter()
                 .filter(|r| r.p_slot == p_slot && r.lineage.is_personas_own())
@@ -121,8 +128,9 @@ impl BackingSet {
     ///
     /// The persona's eligible coins must be exactly
     /// [`PERSONA_SPENDS`], none reserved by a pending transaction, and both
-    /// in the curve tree at `provable_at` (the spend's reference height:
-    /// a membership proof exists only for a leaf drained by then). Each
+    /// ready at the set's horizon ([`PFundingOutputRecord::ready`]): in the
+    /// curve tree at the spend's reference (a membership proof exists only
+    /// for a leaf drained by then) and the session's reorg depth deep. Each
     /// failure refuses by name ([`PersonaPairError`]).
     ///
     /// **The backing a claim proves: most recent — highest `gindex`**, by the
@@ -145,25 +153,28 @@ impl BackingSet {
         self,
         _pruning_landed: &SpentRecordsDurablyPruned,
         reserved: &BTreeSet<GlobalOutputIndex>,
-        provable_at: BlockHeight,
     ) -> Result<DesignatedPair, PersonaPairError> {
+        let horizon = self.horizon;
         if self.records.is_empty() {
-            return Err(PersonaPairError::NoCoins { tip: self.tip });
+            return Err(PersonaPairError::NoCoins { tip: horizon.tip() });
         }
         if self.records.iter().any(|r| reserved.contains(&r.gindex)) {
             return Err(PersonaPairError::InFlight);
         }
         let pair = PersonaPair::designate(self.records, |r| r.gindex)
             .map_err(|NotAPair { coins }| PersonaPairError::NotAPair { coins })?;
-        if ![&pair.backing, &pair.other]
-            .iter()
-            .all(|r| in_tree_at_reference(r.spendable_height, provable_at))
-        {
-            return Err(PersonaPairError::NotYetProvable { provable_at });
+        let coins = [&pair.backing, &pair.other];
+        if !coins.iter().all(|r| r.ready(horizon)) {
+            let wait = coins
+                .iter()
+                .map(|r| horizon.wait(r.height, r.spendable_height))
+                .max()
+                .unwrap_or(BlockCount::ZERO);
+            return Err(PersonaPairError::NotYetProvable { wait });
         }
         Ok(DesignatedPair {
             pair,
-            tip: self.tip,
+            tip: horizon.tip(),
         })
     }
 
@@ -213,17 +224,17 @@ pub(crate) enum PersonaPairError {
         /// How many rung-1/rung-2 coins the persona holds.
         coins: usize,
     },
-    /// The pair is not yet in the curve tree at the spend's reference
-    /// height, so no membership proof exists: the transaction that paid it
-    /// confirmed recently. Wait for maturity.
+    /// The pair is not yet ready at the spend's horizon: not in the curve
+    /// tree at its reference, so no membership proof exists, or not the
+    /// session's reorg depth deep. The transaction that paid it confirmed
+    /// recently. Wait for maturity.
     #[error(
-        "the persona's two coins are not yet spendable at reference height {}; \
-         wait for them to mature",
-        provable_at.to_raw()
+        "the persona's two coins are not yet spendable; they are in {} more blocks",
+        wait.to_raw()
     )]
     NotYetProvable {
-        /// The reference height the pair was checked against.
-        provable_at: BlockHeight,
+        /// Blocks the tip must advance until both coins are ready.
+        wait: BlockCount,
     },
 }
 

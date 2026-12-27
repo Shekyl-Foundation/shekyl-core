@@ -20,23 +20,23 @@
 //! construction* — it owns no wire-shaping decision of its own. Every leg is the
 //! **same primitive the transfer path uses**, and the whole wire record is built
 //! by the **single shared constructor**
-//! [`assemble_transfer_wire`] that
-//! [`sign_bridge::sign_tx`](super::sign_bridge) itself calls: transfer-parity is
+//! [`assemble_transfer_wire`] that a transfer's
+//! [`SendLayout::wire`](super::sign_bridge::SendLayout::wire) itself calls: transfer-parity is
 //! then a compile-time fact (one constructor, two callers), not a property a test
 //! has to re-establish.
 //!
 //! - **Wire record** is assembled by `assemble_transfer_wire` from the shared
-//!   [`SignedProofs`](shekyl_tx_builder::SignedProofs), so the `WireEncodeInput`
+//!   [`SignedProofs`], so the `WireEncodeInput`
 //!   shape cannot drift from the transfer path.
-//! - **Outputs** are built by [`BuiltSpend::build`] (the exact `sign_tx`
+//! - **Outputs** are built by [`BuiltSpend::build`] (the exact transfer
 //!   output builder), so a drain vout is bit-for-bit an ordinary transfer vout
 //!   and its two outputs sit where the key's order puts them (R-24).
 //! - **Spend inputs** come from [`prepare_funding_inputs`] (the exact bond/claim
 //!   fee-sweep leg): persona-keyed derivation, key images, strict-descending
 //!   order.
 //! - **Prefix hash / proving / PQC auth** use the plain transfer calls
-//!   ([`tx_prefix_hash_from_parts`], [`sign_transaction`],
-//!   [`phase1_payload_hashes`] + [`sign_pqc_auths`]) with **empty
+//!   ([`tx_prefix_hash_from_parts`], [`prepare_spend_proof`] and the
+//!   prover's `prove_spend`, [`phase1_payload_hashes`] + [`sign_pqc_auths`]) with **empty
 //!   `extra_inputs`** and **spend-only `pqc_auths`** — no bond `Input`, no
 //!   identity auth slot, nothing that a bond/claim carries and a transfer does
 //!   not.
@@ -64,8 +64,8 @@ use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_tx_builder::{
-    phase1_payload_hashes, sign_pqc_auths, sign_transaction, tx_prefix_hash_from_parts, OutputInfo,
-    TreeContext,
+    phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
+    OutputInfo, SignedProofs, SpendInput, SpendProofRequest, TreeContext,
 };
 use shekyl_types::GlobalOutputIndex;
 use shekyl_units::AtomicUnits;
@@ -74,13 +74,14 @@ use super::bond_assembly::{finalize_bond_tx, FundingInputContext, PBoundBytes};
 use super::p_lane_fee::{BuiltWeightFault, PricedShape};
 use super::sign_bridge::assemble_transfer_wire;
 use super::stake_engine::{
-    prepare_funding_inputs, split_across_minimum_outputs, PersonaHandle, StakeEngineError,
+    prepare_funding_inputs, split_across_minimum_outputs, PSlot, StakeEngineError,
 };
 use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
 
 use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 
-/// Why an [`assemble_drain_tx`] pipeline step refused or failed.
+/// Why a step of the drain's assembly ([`prepare_drain`], then
+/// [`finish_drain_tx`] once the prover answers) refused or failed.
 ///
 /// The value-out sibling of
 /// [`BondAssemblyError`](super::bond_assembly::BondAssemblyError) and
@@ -192,8 +193,8 @@ pub(crate) struct DrainDestination {
 /// re-derived from each record's `(ciphertext, index)` inside the handler
 /// (rule 36).
 pub(crate) struct AssembleDrain {
-    /// Operation-scoped capability proving the slot is currently held.
-    pub handle: PersonaHandle,
+    /// The persona drained. The handler refuses a slot it does not hold.
+    pub p_slot: PSlot,
     /// The coins the drain spends, with their assembled membership paths —
     /// public identity + public tree data only.
     pub funding: Vec<FundingInputContext>,
@@ -217,23 +218,46 @@ pub(crate) struct AssembledDrain {
     pub funding_gindexes: Vec<GlobalOutputIndex>,
 }
 
-/// Assemble a signed, wire-encoded, **transfer-shaped** drain from persona
-/// `keys`, the resolved principal `dest`, and the `funding` it spends.
+/// A drain's key-owner half ([`prepare_drain`]): the prover's request, and
+/// what [`finish_drain_tx`] needs once the proofs come back. The spend
+/// secrets stay in [`DrainRest`], in the actor; the request carries none.
+pub(super) struct PreparedDrain {
+    /// The proofs to make, on the prover.
+    pub(super) request: SpendProofRequest,
+    /// The rest of the drain, kept by the actor.
+    pub(super) rest: DrainRest,
+}
+
+/// What a drain keeps while it is proved.
+pub(super) struct DrainRest {
+    key_images: Vec<[u8; 32]>,
+    output_keys: Vec<[u8; 32]>,
+    view_tags: Vec<Option<u8>>,
+    tx_extra: Vec<u8>,
+    fee: u64,
+    pqc_pubkeys: Vec<Vec<u8>>,
+    /// The spends' secrets, for their PQC authorizations.
+    spend_inputs: Vec<SpendInput>,
+    funding_gindexes: Vec<GlobalOutputIndex>,
+    priced: PricedShape,
+}
+
+/// The key owner's half of a **transfer-shaped** drain from persona `keys`,
+/// the resolved principal `dest`, and the `funding` it spends: its outputs,
+/// its spends and their SAL proofs (steps 1 to 6). The membership and range
+/// proofs are the prover's; [`finish_drain_tx`] completes it. See the module
+/// doc for the composite wire-shape arm the two realize.
 ///
-/// The heavy lifting of [`AssembleDrain`]; the actor handler
-/// (`stake_engine.rs`) is the thin validate-and-delegate shell over this. See
-/// the module doc for the composite wire-shape arm this function realizes.
-///
-/// `pub(super)`: the only caller is the [`AssembleDrain`] handler in the sibling
-/// `stake_engine` module.
-pub(super) async fn assemble_drain_tx(
+/// `pub(super)`: the only caller is the [`AssembleDrain`] handler in the
+/// sibling `stake_engine` module.
+pub(super) fn prepare_drain(
     keys: &ArchivalPKeys,
     dest: &DrainDestination,
     funding: Vec<FundingInputContext>,
-    tree_ctx: TreeContext,
+    tree_ctx: &TreeContext,
     priced: PricedShape,
     network: &shekyl_network::NetworkId,
-) -> Result<AssembledDrain, StakeEngineError> {
+) -> Result<PreparedDrain, StakeEngineError> {
     let fee = priced.fee().to_raw();
     // ── Step 1: what the coins hold less the fee, split into two nonzero
     // shares, both to the principal. Every valid tx carries exactly two
@@ -292,44 +316,71 @@ pub(super) async fn assemble_drain_tx(
     // below, so the two sites cannot disagree on arity. ──
     let prefix_hash = tx_prefix_hash_from_parts(&key_images, &output_keys, &view_tags, &tx_extra);
 
-    // ── Step 6: offload proving (Bp+ + FCMP membership) to `spawn_blocking`
-    // (SP-5 pattern). SpendInputs (owned secrets) MOVE into the closure and
-    // come back for the fast inline PQC signing; the caller holds `&mut self`
-    // across the await so the mailbox cannot interleave. ──
+    // ── Step 6: the key owner's half of the proofs: each spend's SAL proof
+    // over the prefix. The membership and range proofs are the prover's. ──
     let mut spend_inputs = Vec::with_capacity(prepared.len());
     let mut pqc_pubkeys = Vec::with_capacity(prepared.len());
     for p in prepared {
         spend_inputs.push(p.spend);
         pqc_pubkeys.push(p.pqc_pubkey);
     }
-    let outputs_for_prove = output_infos.clone();
-    let tree = tree_ctx;
-    let network_id = *network;
-    let (signed, spend_inputs) = tokio::task::spawn_blocking(move || {
-        sign_transaction(
-            &network_id,
-            prefix_hash,
-            &spend_inputs,
-            &outputs_for_prove,
-            AtomicUnits::from_raw(fee),
-            &tree,
-        )
-        .map(|signed| (signed, spend_inputs))
-    })
-    .await
-    .map_err(|e| DrainAssemblyError::build("drain proving offload join", e))?
+    let request = prepare_spend_proof(
+        network,
+        prefix_hash,
+        &spend_inputs,
+        &output_infos,
+        AtomicUnits::from_raw(fee),
+        &[],
+        &[],
+        tree_ctx,
+    )
     .map_err(|e| DrainAssemblyError::build("drain proving", e))?;
+    Ok(PreparedDrain {
+        request,
+        rest: DrainRest {
+            key_images,
+            output_keys,
+            view_tags,
+            tx_extra,
+            fee,
+            pqc_pubkeys,
+            spend_inputs,
+            funding_gindexes,
+            priced,
+        },
+    })
+}
 
+/// Complete a drain from its proofs (steps 7 to 10): the wire, the spends'
+/// PQC authorizations, the P-1 mint and the weight check. `keys` is the
+/// persona's bundle, borrowed again once the proofs came back.
+pub(super) fn finish_drain_tx(
+    keys: &ArchivalPKeys,
+    rest: DrainRest,
+    signed: SignedProofs,
+    network: &shekyl_network::NetworkId,
+) -> Result<AssembledDrain, StakeEngineError> {
+    let DrainRest {
+        key_images,
+        output_keys,
+        view_tags,
+        tx_extra,
+        fee,
+        pqc_pubkeys,
+        spend_inputs,
+        funding_gindexes,
+        priced,
+    } = rest;
     // ── Step 7: assemble the wire input through the SHARED transfer-wire
     // constructor (`sign_bridge::assemble_transfer_wire`) — the exact same
-    // constructor `sign_bridge::sign_tx` uses. Empty `extra_inputs`, all-zero
+    // constructor a transfer's `SendLayout::wire` uses. Empty `extra_inputs`, all-zero
     // (confidential) `output_amounts`, one placeholder `pqc_auth` per spend (no
     // bond identity slot). Routing both paths through one constructor is what
     // makes a drain byte-shape-identical to a modal transfer *by construction*
     // (T-DS-6 ∧ T-DS-7), rather than by a hand-copied literal that could drift.
     // `signed` is MOVED in (not cloned): nothing below this point reads it, so
     // its proof buffers migrate straight into the wire — the drain never pays
-    // the copy `sign_tx` must (that path retains `signed` for its signatures).
+    // the copy a transfer must (it keeps `signed` for its signatures).
     // ──
     let mut wire = assemble_transfer_wire(
         key_images,

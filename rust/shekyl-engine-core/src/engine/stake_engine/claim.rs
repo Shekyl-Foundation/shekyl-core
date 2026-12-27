@@ -6,21 +6,23 @@
 //! AssembleEmissionClaim message handler.
 
 use kameo::message::{Context, Message};
+use kameo::reply::{DelegatedReply, ReplySender};
 
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_archival_retention::{
     emission_vin_verify_auth, emission_vin_verify_backing, ArchivalRewardEmissionVin,
     MembershipOnlyBacking, RewardCommit,
 };
+use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::multisig::SINGLE_SIG_CANONICAL_LEN;
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
 use shekyl_crypto_pq::TxKey;
 use shekyl_tx_builder::{
-    open_spend, prove_backing_membership, sign_transaction_with_terms,
-    tx_prefix_hash_from_parts_with_extra, tx_signable_for, AuthSlots, InputTerm, SpendLayout,
-    TreeContext,
+    open_spend, prepare_backing_membership, prepare_spend_proof,
+    tx_prefix_hash_from_parts_with_extra, tx_signable_for, AuthSlots, InputTerm,
+    MembershipOnlyProof, SignedProofs, SpendInput, SpendLayout, TreeContext,
 };
-use shekyl_types::{GlobalOutputIndex, SigningPayloadHash};
+use shekyl_types::{GlobalOutputIndex, SigningPayloadHash, TxSignableHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Input;
 use zeroize::Zeroizing;
@@ -34,7 +36,8 @@ use crate::engine::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, self_check_claims,
     size_claims, EmissionClaimError,
 };
-use crate::engine::p_lane_fee::{BuiltWeightFault, PLaneLeg, PLaneShape};
+use crate::engine::emission_source::EmissionClaimSource;
+use crate::engine::p_lane_fee::{BuiltWeightFault, PLaneLeg, PLaneShape, PricedShape};
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_generators::ProofLayers;
 use shekyl_tx_weight::InputCount;
@@ -43,6 +46,7 @@ use super::actor::StakeEngine;
 use super::helpers::{
     construct_vouts_to_base, derive_spend_parts, prepare_funding_inputs, ConstructedVouts,
 };
+use super::proving::{answer, prove_spend, AskingRound, Proving};
 use super::types::*;
 
 // ---------------------------------------------------------------------------
@@ -53,8 +57,7 @@ use super::types::*;
 /// the actor (`REWARD_EMISSION_VIN_PLAN.md` §8.0.2/§8.0.3, PR-3 commit 4) —
 /// the emission sibling of [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond).
 ///
-/// No [`PersistedBondTicket`](crate::engine::stake_persist::PersistedBondTicket) and
-/// no entry-seam plan: the claim consumes no funding-entry seam (the bond is
+/// No saved bond record is asked for and no entry-seam plan: the claim consumes no funding-entry seam (the bond is
 /// already on-chain), and claim-broadcast timing belongs to the cadence
 /// driver's epoch-claim leg (through the `claim_dispatch` seam,
 /// `ENGINE_CADENCE_DRIVER.md` §4), deliberately outside this builder (same
@@ -71,8 +74,8 @@ use super::types::*;
 /// tx PQC auths. The emission vin cannot be covered by the hash its own
 /// proof and auths sign over.
 pub(crate) struct AssembleEmissionClaim {
-    /// Operation-scoped capability proving the slot is currently held.
-    pub handle: PersonaHandle,
+    /// The persona claiming. The handler refuses a slot it does not hold.
+    pub p_slot: PSlot,
     /// The sealed operand set — claim source, the persona's two coins and
     /// their membership paths — mintable only through
     /// [`DesignatedPair::seal`](crate::engine::backing_set::DesignatedPair::seal)
@@ -132,17 +135,85 @@ pub(crate) struct AssembledEmissionClaim {
 }
 
 impl Message<AssembleEmissionClaim> for StakeEngine {
-    type Reply = Result<AssembledEmissionClaim, StakeEngineError>;
+    type Reply = DelegatedReply<Result<AssembledEmissionClaim, StakeEngineError>>;
 
     async fn handle(
         &mut self,
         msg: AssembleEmissionClaim,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // ── Step 1: handle validation (no ticket, no entry-seam draw —
-        // see the message doc). ─────────────────────────────────────────
-        self.validate_handle(&msg.handle)?;
-        let handle_slot = msg.handle.p_slot();
+        // The keyed half here (steps 1 to 10, and the two proofs'
+        // requests); the backing's and the spend's proofs on the prover,
+        // while the mailbox answers ([`super::proving`]); the rest when they
+        // come back ([`complete_claim`]).
+        let (delegated, reply) = ctx.reply_sender();
+        match self.claim_half(msg) {
+            Ok((p_slot, proving, rest)) => {
+                let finish = Box::new(ClaimFinish { rest, reply });
+                self.prove_then(p_slot, proving, finish, ctx.actor_ref());
+            }
+            Err(refused) => answer(reply, Err(refused)),
+        }
+        delegated
+    }
+}
+
+/// What a claim's proof round brings back: its emission vin, the backing
+/// proved and checked by the consensus verifier, and its spend's proofs.
+pub(super) struct ClaimProofs {
+    vin: ArchivalRewardEmissionVin,
+    signed: SignedProofs,
+}
+
+/// What a claim keeps in the actor while it is proved.
+pub(super) struct ClaimFinish {
+    rest: ClaimRest,
+    reply: Option<ReplySender<Result<AssembledEmissionClaim, StakeEngineError>>>,
+}
+
+/// The claim's parts that [`complete_claim`] needs.
+struct ClaimRest {
+    source: EmissionClaimSource,
+    own: PricedShape,
+    fee: u64,
+    public_reward: u64,
+    total_reward: u64,
+    settlement_epochs: Vec<u64>,
+    size_deferred: Vec<u64>,
+    reward_commits: Vec<RewardCommit>,
+    reward_position: usize,
+    output_amounts: Vec<u64>,
+    output_keys: Vec<[u8; 32]>,
+    output_count: usize,
+    view_tags: Vec<Option<u8>>,
+    tx_extra: Vec<u8>,
+    key_images: Vec<[u8; 32]>,
+    spent_gindexes: Vec<GlobalOutputIndex>,
+    pqc_pubkeys: Vec<Vec<u8>>,
+    /// The spends' secrets, for their PQC authorizations.
+    spend_inputs: Vec<SpendInput>,
+    /// The backing's combined secret, for Auth-B.
+    backing_combined: Zeroizing<[u8; 64]>,
+    backing_index: u64,
+    backing_pubkey: Vec<u8>,
+    hybrid_pk_bytes: Vec<u8>,
+    persona: shekyl_types::PCanonicalId,
+    tx_signable: TxSignableHash,
+    tree_depth: u8,
+}
+
+impl StakeEngine {
+    /// The keyed half of an emission claim: steps 1 to 10, the
+    /// backing's membership request (step 11) and the spend's (step 15),
+    /// and the round that proves them.
+    fn claim_half(
+        &self,
+        msg: AssembleEmissionClaim,
+    ) -> Result<(PSlot, AskingRound<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+        // ── Step 1: the slot is held, checked as the message arrives (no
+        // entry-seam draw — see the message doc). ───────────────────────
+        let slot = msg.p_slot;
+        let keys = self.held_keys(slot)?;
 
         // ── Step 2: unseal the operands. Consistency is the TYPE's, not
         // this handler's: `ClaimOperands` is mintable only through
@@ -151,14 +222,9 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // eligibility hold by possession.
         let ops = msg.operands.into_parts();
 
-        // ── Step 3: borrow the held bundle (never crosses the boundary).
-        // CB-2: everything below signs with material derived from this
-        // pre-derived bundle; the seed is not re-acquired anywhere.
-        let keys = self
-            .held
-            .get(&handle_slot)
-            .expect("validate_handle confirmed slot is held")
-            .keys();
+        // ── Step 3: the held bundle borrowed in step 1 never crosses the
+        // boundary. CB-2: everything below signs with material derived from
+        // this pre-derived bundle; the seed is not re-acquired anywhere.
 
         // ── Step 4: derive + size the claims leg (single-evaluator: rows
         // and rewards ride the derivation; assembly never re-runs the
@@ -336,258 +402,367 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // data, or a record not owned by this persona).
         let backing_spend = parts.into_spend_input(rec, ops.backing.path);
 
-        // ── Step 11: membership-only proof over the signable hash (CPU-
-        // bound → spawn_blocking, SP-5 pattern). The backing secrets end in
-        // this closure; Auth-B below uses only the retained combined-secret
-        // copy.
-        let tree = msg.tree_ctx.clone();
-        let membership = tokio::task::spawn_blocking(move || {
-            prove_backing_membership(&backing_spend, &tree, tx_signable)
-        })
-        .await
-        .map_err(|e| BondAssemblyError::build("membership proving offload join", e))?
-        .map_err(|e| BondAssemblyError::build("membership proving", e))?;
+        // ── Step 11: the backing's membership-only request over the signable
+        // hash. The prover makes the proof. The backing secrets end here;
+        // Auth-B uses only the retained combined-secret copy.
+        let backing_request =
+            prepare_backing_membership(&backing_spend, &msg.tree_ctx, tx_signable)
+                .map_err(|e| BondAssemblyError::build("membership proving", e))?;
+        drop(backing_spend);
 
-        // ── Step 12: the vin, with placeholder auths at canonical length
-        // (the auth digest spans every vin byte but the auth legs, the
-        // backing proof included, so the proof is in place first and the
-        // placeholders don't poison it).
+        // ── Step 12's public parts: the vin, but for its backing, which the
+        // round fills in once it is proved, with placeholder auths at
+        // canonical length (the auth digest spans every vin byte but the
+        // auth legs, the backing proof included, so the proof is in place
+        // first and the placeholders don't poison it).
         let hybrid_pk_bytes = keys
             .hybrid_sign_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("identity encoding", e))?;
         let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
-        let mut vin = ArchivalRewardEmissionVin {
-            p_pubkey: hybrid_pk_bytes.clone(),
-            holdings: claims.holdings.clone(),
-            settlement_epochs: claims.settlement_epochs.clone(),
-            work_claim: claims.work_claim,
-            backing: MembershipOnlyBacking {
-                proof: membership.proof,
-                pseudo_out: membership.pseudo_out,
-                backing_pubkey: backing_pubkey.clone(),
-                tree_depth: membership.tree_depth,
-            },
-            reward_amount_plain: claims.reward_amount_plain,
-            auth_backing: vec![0u8; SINGLE_SIG_CANONICAL_LEN],
-            auth_claim: vec![0u8; SINGLE_SIG_CANONICAL_LEN],
+        let vin_parts = (
+            hybrid_pk_bytes.clone(),
+            claims.holdings.clone(),
+            claims.settlement_epochs.clone(),
+            claims.work_claim,
+            claims.reward_amount_plain,
+            backing_pubkey.clone(),
+        );
+        let vin_with = move |membership: MembershipOnlyProof| {
+            let (
+                p_pubkey,
+                holdings,
+                settlement_epochs,
+                work_claim,
+                reward_amount_plain,
+                backing_pubkey,
+            ) = vin_parts;
+            ArchivalRewardEmissionVin {
+                p_pubkey,
+                holdings,
+                settlement_epochs,
+                work_claim,
+                backing: MembershipOnlyBacking {
+                    proof: membership.proof,
+                    pseudo_out: membership.pseudo_out,
+                    backing_pubkey,
+                    tree_depth: membership.tree_depth,
+                },
+                reward_amount_plain,
+                auth_backing: vec![0u8; SINGLE_SIG_CANONICAL_LEN],
+                auth_claim: vec![0u8; SINGLE_SIG_CANONICAL_LEN],
+            }
         };
 
-        // ── Step 13: dual auth over the role-separated binding messages
-        // (Q1). Auth-B signs with the backing's OUTPUT-DERIVED hybrid key
-        // (the proof opens the backing leaf to that key's point, verified at
-        // emission_verify.rs — NOT P's identity key); Auth-P
-        // signs with P's identity hybrid key (the daemon derives the vin's
-        // p_canonical_id from it, blockchain.cpp:3783 id-equality). Both
-        // messages start with the engine's network id (NI-F11).
-        let auth_msgs = vin
-            .auth_msgs(&self.network, &reward_commits, &tx_signable)
-            .map_err(|e| BondAssemblyError::build("auth binding message", e))?;
-        let auth_b = shekyl_crypto_pq::output::sign_emission_backing_for_output(
-            &backing_combined,
-            backing_index,
-            &auth_msgs.backing,
-        )
-        .map_err(|e| BondAssemblyError::build("backing auth signing", e))?;
-        if auth_b.hybrid_public_key != backing_pubkey {
-            // Same derivation, same inputs — divergence is a build defect.
-            debug_assert!(
-                false,
-                "Auth-B pubkey diverged from the vin's backing_pubkey"
-            );
-            return Err(BondAssemblyError::build(
-                "backing auth signing",
-                "Auth-B signer pubkey diverged from the vin's backing_pubkey",
-            )
-            .into());
-        }
-        vin.auth_backing = auth_b.signature;
-        let claim_sig = shekyl_crypto_pq::signature::sign_emission_claim(
-            &keys.hybrid_sign_sk,
-            &auth_msgs.claim,
-        )
-        .map_err(|e| BondAssemblyError::build("claim auth signing", e))?;
-        vin.auth_claim = claim_sig
-            .to_canonical_bytes()
-            .map_err(|e| BondAssemblyError::build("claim auth encoding", e))?;
-
-        // ── Step 14: the completed vin joins the prefix as an extra input.
-        let canonical_bytes = vin
-            .serialize()
-            .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?;
-        let vin_len = 1
-            + shekyl_wire::varint::varint_len(canonical_bytes.len() as u64)
-            + canonical_bytes.len();
-        let beside = shekyl_tx_weight::BesideSpend::new(
-            vin_len,
-            shekyl_wire::transaction::weight::pqc_auth_weight(),
-        )
-        .ok_or_else(|| BondAssemblyError::build("emission vin", "the vin encoded no bytes"))?;
-        let spend_layers =
-            shekyl_tx_weight::SpendLayers::new(msg.tree_ctx.tree_depth).ok_or_else(|| {
-                BondAssemblyError::build(
-                    "reference tree depth",
-                    "the reference tree has nothing to spend",
-                )
-            })?;
-        let outputs =
-            shekyl_tx_weight::NonCoinbaseOutputs::new(output_infos.len()).ok_or_else(|| {
-                BondAssemblyError::build("claim outputs", "not a non-coinbase output count")
-            })?;
-        let funding_limit = shekyl_tx_weight::max_spends_beside(outputs, spend_layers, beside);
-        if prepared.len() > funding_limit {
-            return Err(BondAssemblyError::TooManyFundingInputs {
-                count: prepared.len(),
-                max: funding_limit,
-            }
-            .into());
-        }
-        let emission_input = Input::ArchivalRewardEmission { canonical_bytes };
-        let extra_inputs = vec![emission_input];
-
-        // ── Step 15: spend-side proving (Bp+ over both vouts, the loud one
-        // included, + FCMP over the two spends) with `total_reward` as the
-        // INPUT-side cleartext term — the daemon's balance is
-        // `Σ pseudoOuts + total_reward·H = Σ out_masks + fee·H`. The
-        // build-time backing self-check (CPU-bound verify) rides the same
-        // closure.
+        // ── Step 15's request: Bp+ over both vouts, the loud one included,
+        // and FCMP over the two spends, with `total_reward` as the
+        // INPUT-side cleartext term (the daemon's balance is
+        // `Σ pseudoOuts + total_reward·H = Σ out_masks + fee·H`). J22's
+        // prefix: the signer frames the same tx_signable the backing proof
+        // and the auths are made over.
         let mut spend_inputs = Vec::with_capacity(prepared.len());
         let mut pqc_pubkeys = Vec::with_capacity(prepared.len());
         for p in prepared {
             spend_inputs.push(p.spend);
             pqc_pubkeys.push(p.pqc_pubkey);
         }
-        // `output_infos` and `vin` MOVE into the proving closure (no clones:
-        // neither is read again until the closure returns them).
-        let outputs_for_prove = output_infos;
-        let tree = msg.tree_ctx.clone();
-        let reward_term = InputTerm::new(AtomicUnits::from_raw(total_reward));
-        let network_id = self.network;
-        let (signed, spend_inputs, vin) = tokio::task::spawn_blocking(move || {
-            let signed = sign_transaction_with_terms(
-                &network_id,
-                // J22's prefix: the signer frames the same tx_signable the
-                // backing proof and the auths were made over.
-                signable_prefix,
-                &spend_inputs,
-                &outputs_for_prove,
-                AtomicUnits::from_raw(fee),
-                &[reward_term],
-                &[],
-                &tree,
-            )
-            .map_err(|e| StakeEngineError::from(BondAssemblyError::build("proving", e)))?;
-            // Step-7 self-check, backing leg: the landed consensus verifier
-            // over the assembled vin (cause-blind on refusal, CB-5).
-            if let Err(e) =
-                emission_vin_verify_backing(&vin, &tree.tree_root, tree.tree_depth, &tx_signable)
-            {
-                tracing::error!(error = %e, "emission self-check: backing verification failed");
-                return Err(StakeEngineError::EmissionClaim(
-                    EmissionClaimError::SelfCheckFailed,
-                ));
-            }
-            Ok((signed, spend_inputs, vin))
-        })
-        .await
-        .map_err(|e| BondAssemblyError::build("proving offload join", e))??;
-
-        // The auth digest bound the pre-computed reward commit; the daemon
-        // verifies against the tx's outPk (the signer's commitment). Both
-        // are z·G + amount·H over the same mask — divergence is a build
-        // defect, failed loudly before any bytes leave the builder.
-        if signed.commitments.get(reward_position) != Some(&reward_commits[0].commitment) {
-            debug_assert!(
-                false,
-                "signer reward commitment diverged from the auth-bound commit"
-            );
-            return Err(BondAssemblyError::build(
-                "reward-commit cross-check",
-                "signer commitment diverged from the auth-bound reward commit",
-            )
-            .into());
-        }
-
-        // ── Step 16–17: open the spend. Spend slots sign with output-derived
-        // keys inside `open_spend`; the emission slot (P's identity key —
-        // the daemon derives the vin's p_canonical_id from this slot's
-        // pubkey) stays open until it is signed below.
-        let open = open_spend(
-            signed,
+        let spend_request = prepare_spend_proof(
+            &self.network,
+            signable_prefix,
             &spend_inputs,
-            SpendLayout {
-                key_images,
-                extra_inputs,
+            &output_infos,
+            AtomicUnits::from_raw(fee),
+            &[InputTerm::new(AtomicUnits::from_raw(total_reward))],
+            &[],
+            &msg.tree_ctx,
+        )
+        .map_err(|e| BondAssemblyError::build("proving", e))?;
+
+        // The round: the backing proof, its check by the landed consensus
+        // verifier over the assembled vin (step 7's self-check, backing leg,
+        // cause-blind on refusal, CB-5), then the spend's proofs.
+        let (prover, asking) = self.prover.for_round();
+        let tree_root = msg.tree_ctx.tree_root;
+        let tree_depth = msg.tree_ctx.tree_depth;
+        let proving: Proving<Box<ClaimProofs>> = Box::pin(async move {
+            let membership = match prover.prove_backing(backing_request).await {
+                Ok(proved) => {
+                    proved.map_err(|e| BondAssemblyError::build("membership proving", e))?
+                }
+                Err(_stopped) => return Err(StakeEngineError::ProverStopped),
+            };
+            let vin = vin_with(membership);
+            let vin = tokio::task::spawn_blocking(move || {
+                emission_vin_verify_backing(&vin, &tree_root, tree_depth, &tx_signable)
+                    .map(|_verified| vin)
+            })
+            .await
+            .map_err(|e| BondAssemblyError::build("backing self-check join", e))?
+            .map_err(|e| {
+                tracing::error!(error = %e, "emission self-check: backing verification failed");
+                StakeEngineError::EmissionClaim(EmissionClaimError::SelfCheckFailed)
+            })?;
+            let signed = prove_spend(&prover, spend_request, |e| {
+                BondAssemblyError::build("proving", e).into()
+            })
+            .await?;
+            Ok(Box::new(ClaimProofs { vin, signed }))
+        });
+
+        Ok((
+            slot,
+            (proving, asking),
+            ClaimRest {
+                source: ops.source,
+                own,
+                fee,
+                public_reward,
+                total_reward,
+                settlement_epochs: claims.settlement_epochs,
+                size_deferred: claims.size_deferred,
+                reward_commits,
+                reward_position,
                 output_amounts,
                 output_keys,
+                output_count: output_infos.len(),
                 view_tags,
                 tx_extra,
-                fee,
-                slots: AuthSlots {
-                    spend: pqc_pubkeys,
-                    extra: vec![hybrid_pk_bytes],
-                },
+                key_images,
+                spent_gindexes,
+                pqc_pubkeys,
+                spend_inputs,
+                backing_combined,
+                backing_index,
+                backing_pubkey,
+                hybrid_pk_bytes,
+                persona,
+                tx_signable,
+                tree_depth,
             },
-            &self.network,
-        )
-        .map_err(|e| BondAssemblyError::build("open spend", e))?;
-        drop(spend_inputs); // secrets end here; nothing below needs them
+        ))
+    }
 
-        // ── Step 18: remaining self-check legs (fast; inline). Claims leg:
-        // the landed verifier's economics recompute against the paired
-        // source. Auth leg: both role signatures over the recomputed
-        // binding messages (cause-blind on refusal, CB-5).
-        self_check_claims(&ops.source, &vin, public_reward, fee)?;
-        if let Err(e) = emission_vin_verify_auth(&vin, &reward_commits, &tx_signable, &self.network)
-        {
-            tracing::error!(error = %e, "emission self-check: auth verification failed");
-            return Err(EmissionClaimError::SelfCheckFailed.into());
-        }
-
-        // The emission slot signs with P's `hybrid_sign_sk` (CB-2: derived
-        // bundle, no seed re-borrow) over the payload hash phase 1 bound
-        // to the identity key.
-        let emission_sig = {
-            let emission_payload: &SigningPayloadHash = open
-                .sole_extra_payload()
-                .map_err(|e| BondAssemblyError::build("emission slot payload", e))?;
-            HybridEd25519MlDsa
-                .sign(
-                    &keys.hybrid_sign_sk,
-                    shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-                    emission_payload.as_bytes(),
-                )
-                .map_err(|e| BondAssemblyError::build("emission pqc auth signing", e))?
-        };
-        let emission_sig_bytes = emission_sig
-            .to_canonical_bytes()
-            .map_err(|e| BondAssemblyError::build("emission pqc auth encoding", e))?;
-        let wire = open
-            .seal(vec![emission_sig_bytes])
-            .map_err(|e| BondAssemblyError::build("seal spend", e))?;
-
-        // ── Step 19: encode + mint at the P-1 site. ──────────────────────
-        let bound_tx = finalize_bond_tx(persona, &wire)?;
-
-        // ── Step 20: the built claim weighs what its fee was priced on.
-        own.confirm(bound_tx.bytes()).map_err(|fault| match fault {
-            BuiltWeightFault::Unreadable => StakeEngineError::from(BondAssemblyError::build(
-                "built claim parse",
-                "the claim's own bytes do not parse",
-            )),
-            BuiltWeightFault::Mispredicted { predicted, built } => {
-                EmissionClaimError::WeightMispredicted { predicted, built }.into()
-            }
-        })?;
-
-        Ok(AssembledEmissionClaim {
-            bound_tx,
-            spent_gindexes,
-            claimed_epochs: claims.settlement_epochs,
-            size_deferred: claims.size_deferred,
-            total_reward,
-        })
+    /// The claim's proofs are back: complete it under the persona's bundle
+    /// and answer the ask. A change to the slot ended the round before this
+    /// (`super::proving`), so the slot is still the one the claim began with.
+    pub(super) fn finish_claim(
+        &mut self,
+        slot: PSlot,
+        finish: ClaimFinish,
+        proofs: Result<Box<ClaimProofs>, StakeEngineError>,
+    ) {
+        let ClaimFinish { rest, reply } = finish;
+        let finished = proofs.and_then(|proofs| {
+            let keys = self.held_keys(slot)?;
+            complete_claim(keys, &self.network, rest, *proofs)
+        });
+        answer(reply, finished);
     }
 }
 
-// ---------------------------------------------------------------------------
+impl ClaimFinish {
+    /// Answer the ask with why the round ended.
+    pub(super) fn refuse_claim(self: Box<Self>, ended: StakeEngineError) {
+        answer(self.reply, Err(ended));
+    }
+}
+
+/// Complete an emission claim from its proofs (steps 13 to 20): the dual
+/// auth, the vin in the prefix, the spend opened and its emission slot
+/// signed, the remaining self-checks, the P-1 mint and the weight check.
+fn complete_claim(
+    keys: &ArchivalPKeys,
+    network: &shekyl_network::NetworkId,
+    rest: ClaimRest,
+    proofs: ClaimProofs,
+) -> Result<AssembledEmissionClaim, StakeEngineError> {
+    let ClaimRest {
+        source,
+        own,
+        fee,
+        public_reward,
+        total_reward,
+        settlement_epochs,
+        size_deferred,
+        reward_commits,
+        reward_position,
+        output_amounts,
+        output_keys,
+        output_count,
+        view_tags,
+        tx_extra,
+        key_images,
+        spent_gindexes,
+        pqc_pubkeys,
+        spend_inputs,
+        backing_combined,
+        backing_index,
+        backing_pubkey,
+        hybrid_pk_bytes,
+        persona,
+        tx_signable,
+        tree_depth,
+    } = rest;
+    let ClaimProofs { mut vin, signed } = proofs;
+    // ── Step 13: dual auth over the role-separated binding messages
+    // (Q1). Auth-B signs with the backing's OUTPUT-DERIVED hybrid key
+    // (the proof opens the backing leaf to that key's point, verified at
+    // emission_verify.rs — NOT P's identity key); Auth-P
+    // signs with P's identity hybrid key (the daemon derives the vin's
+    // p_canonical_id from it, blockchain.cpp:3783 id-equality). Both
+    // messages start with the engine's network id (NI-F11).
+    let auth_msgs = vin
+        .auth_msgs(network, &reward_commits, &tx_signable)
+        .map_err(|e| BondAssemblyError::build("auth binding message", e))?;
+    let auth_b = shekyl_crypto_pq::output::sign_emission_backing_for_output(
+        &backing_combined,
+        backing_index,
+        &auth_msgs.backing,
+    )
+    .map_err(|e| BondAssemblyError::build("backing auth signing", e))?;
+    if auth_b.hybrid_public_key != backing_pubkey {
+        // Same derivation, same inputs — divergence is a build defect.
+        debug_assert!(
+            false,
+            "Auth-B pubkey diverged from the vin's backing_pubkey"
+        );
+        return Err(BondAssemblyError::build(
+            "backing auth signing",
+            "Auth-B signer pubkey diverged from the vin's backing_pubkey",
+        )
+        .into());
+    }
+    vin.auth_backing = auth_b.signature;
+    let claim_sig =
+        shekyl_crypto_pq::signature::sign_emission_claim(&keys.hybrid_sign_sk, &auth_msgs.claim)
+            .map_err(|e| BondAssemblyError::build("claim auth signing", e))?;
+    vin.auth_claim = claim_sig
+        .to_canonical_bytes()
+        .map_err(|e| BondAssemblyError::build("claim auth encoding", e))?;
+
+    // ── Step 14: the completed vin joins the prefix as an extra input.
+    let canonical_bytes = vin
+        .serialize()
+        .map_err(|e| BondAssemblyError::build("emission vin encoding", e))?;
+    let vin_len =
+        1 + shekyl_wire::varint::varint_len(canonical_bytes.len() as u64) + canonical_bytes.len();
+    let beside = shekyl_tx_weight::BesideSpend::new(
+        vin_len,
+        shekyl_wire::transaction::weight::pqc_auth_weight(),
+    )
+    .ok_or_else(|| BondAssemblyError::build("emission vin", "the vin encoded no bytes"))?;
+    let spend_layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+        BondAssemblyError::build(
+            "reference tree depth",
+            "the reference tree has nothing to spend",
+        )
+    })?;
+    let outputs = shekyl_tx_weight::NonCoinbaseOutputs::new(output_count).ok_or_else(|| {
+        BondAssemblyError::build("claim outputs", "not a non-coinbase output count")
+    })?;
+    let funding_limit = shekyl_tx_weight::max_spends_beside(outputs, spend_layers, beside);
+    if spend_inputs.len() > funding_limit {
+        return Err(BondAssemblyError::TooManyFundingInputs {
+            count: spend_inputs.len(),
+            max: funding_limit,
+        }
+        .into());
+    }
+    let emission_input = Input::ArchivalRewardEmission { canonical_bytes };
+    let extra_inputs = vec![emission_input];
+
+    // The auth digest bound the pre-computed reward commit; the daemon
+    // verifies against the tx's outPk (the signer's commitment). Both
+    // are z·G + amount·H over the same mask — divergence is a build
+    // defect, failed loudly before any bytes leave the builder.
+    if signed.commitments.get(reward_position) != Some(&reward_commits[0].commitment) {
+        debug_assert!(
+            false,
+            "signer reward commitment diverged from the auth-bound commit"
+        );
+        return Err(BondAssemblyError::build(
+            "reward-commit cross-check",
+            "signer commitment diverged from the auth-bound reward commit",
+        )
+        .into());
+    }
+
+    // ── Step 16–17: open the spend. Spend slots sign with output-derived
+    // keys inside `open_spend`; the emission slot (P's identity key —
+    // the daemon derives the vin's p_canonical_id from this slot's
+    // pubkey) stays open until it is signed below.
+    let open = open_spend(
+        signed,
+        &spend_inputs,
+        SpendLayout {
+            key_images,
+            extra_inputs,
+            output_amounts,
+            output_keys,
+            view_tags,
+            tx_extra,
+            fee,
+            slots: AuthSlots {
+                spend: pqc_pubkeys,
+                extra: vec![hybrid_pk_bytes],
+            },
+        },
+        network,
+    )
+    .map_err(|e| BondAssemblyError::build("open spend", e))?;
+    drop(spend_inputs); // secrets end here; nothing below needs them
+
+    // ── Step 18: remaining self-check legs (fast; inline). Claims leg:
+    // the landed verifier's economics recompute against the paired
+    // source. Auth leg: both role signatures over the recomputed
+    // binding messages (cause-blind on refusal, CB-5).
+    self_check_claims(&source, &vin, public_reward, fee)?;
+    if let Err(e) = emission_vin_verify_auth(&vin, &reward_commits, &tx_signable, network) {
+        tracing::error!(error = %e, "emission self-check: auth verification failed");
+        return Err(EmissionClaimError::SelfCheckFailed.into());
+    }
+
+    // The emission slot signs with P's `hybrid_sign_sk` (CB-2: derived
+    // bundle, no seed re-borrow) over the payload hash phase 1 bound
+    // to the identity key.
+    let emission_sig = {
+        let emission_payload: &SigningPayloadHash = open
+            .sole_extra_payload()
+            .map_err(|e| BondAssemblyError::build("emission slot payload", e))?;
+        HybridEd25519MlDsa
+            .sign(
+                &keys.hybrid_sign_sk,
+                shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
+                emission_payload.as_bytes(),
+            )
+            .map_err(|e| BondAssemblyError::build("emission pqc auth signing", e))?
+    };
+    let emission_sig_bytes = emission_sig
+        .to_canonical_bytes()
+        .map_err(|e| BondAssemblyError::build("emission pqc auth encoding", e))?;
+    let wire = open
+        .seal(vec![emission_sig_bytes])
+        .map_err(|e| BondAssemblyError::build("seal spend", e))?;
+
+    // ── Step 19: encode + mint at the P-1 site. ──────────────────────
+    let bound_tx = finalize_bond_tx(persona, &wire)?;
+
+    // ── Step 20: the built claim weighs what its fee was priced on.
+    own.confirm(bound_tx.bytes()).map_err(|fault| match fault {
+        BuiltWeightFault::Unreadable => StakeEngineError::from(BondAssemblyError::build(
+            "built claim parse",
+            "the claim's own bytes do not parse",
+        )),
+        BuiltWeightFault::Mispredicted { predicted, built } => {
+            EmissionClaimError::WeightMispredicted { predicted, built }.into()
+        }
+    })?;
+
+    Ok(AssembledEmissionClaim {
+        bound_tx,
+        spent_gindexes,
+        claimed_epochs: settlement_epochs,
+        size_deferred,
+        total_reward,
+    })
+}

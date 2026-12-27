@@ -27,6 +27,7 @@
 //!
 
 use super::*;
+use crate::engine::traits::key::{KeyEngine, TxToSign};
 use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 use shekyl_types::{BlockHash, PrefixHash};
 use shekyl_units::AtomicUnits;

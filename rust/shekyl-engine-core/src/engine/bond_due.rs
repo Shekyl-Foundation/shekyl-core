@@ -36,8 +36,7 @@ use super::pscan::block_source::daemon_claimed_tip;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::serving::lane::ServingLane;
-use super::stake_engine::{AssembledBondPost, PersonaHandle, StakeEngineError, StakeEngineHandle};
-use super::stake_persist::PersistedBondTicket;
+use super::stake_engine::{AssembledBondPost, StakeEngineError, StakeEngineHandle};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
@@ -141,7 +140,8 @@ impl DueBlock {
         match e {
             BondAssemblyError::InsufficientFunding { .. } => Self::Wait(PlanWait::FeeAboveFunding),
             BondAssemblyError::ReferenceResyncing { .. }
-            | BondAssemblyError::OutputNotYetDrained { .. } => Self::Wait(PlanWait::WalletBehind),
+            | BondAssemblyError::OutputNotYetDrained { .. }
+            | BondAssemblyError::FundingNotYetDeep { .. } => Self::Wait(PlanWait::WalletBehind),
             BondAssemblyError::PlanFundingGone => {
                 tracing::warn!(reason = %e, "staking: a due stake was not signed");
                 Self::Wait(PlanWait::WalletBehind)
@@ -157,6 +157,7 @@ impl DueBlock {
             }
             StakeEngineError::Assembly(
                 BondAssemblyError::OutputNotYetDrained { .. }
+                | BondAssemblyError::FundingNotYetDeep { .. }
                 | BondAssemblyError::OutputNotYetRegistered { .. },
             ) => Self::Wait(PlanWait::WalletBehind),
             other => Self::assembly("bond assembly", other),
@@ -329,6 +330,14 @@ where
             Err(e) => return Err(DueBlock::from_serving_turn("begin serving", e)),
         }
         let canonical = canonical_reference(tip).ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        // The post spends its funding once it is ready at this reference
+        // under the session's reorg depth (`max(17, depth)`).
+        let top = tip.tip().ok_or(DueBlock::Wait(PlanWait::WalletBehind))?;
+        let horizon = shekyl_engine_state::SpendHorizon::anchored(
+            top,
+            canonical,
+            self_arc.read().await.file().effective_max_reorg_depth(),
+        );
 
         // The live fee snapshot, refused by name when unusable; the post is
         // priced on its own weight from it.
@@ -375,7 +384,6 @@ where
         };
         let snap = ledger.snapshot().await.map_err(closing)?;
         let tip_hash_at = move |h: BlockHeight| snap.block_hash_at(h);
-        let bonded = ledger.bonded_slots().await.map_err(closing)?;
 
         // The plan's own funding, at this block's reference.
         let witness = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
@@ -388,7 +396,7 @@ where
             self_arc.clone(),
             &store,
             &curve_tree,
-            canonical,
+            horizon,
             tip_hash_at,
             p_slot,
             filled.descriptor(),
@@ -406,25 +414,28 @@ where
         // caught below.
         let funded_through = record.height;
 
-        // The durable bond record the request wrote is the ticket's witness.
-        let ticket = PersistedBondTicket::for_recorded_slot(&bonded, p_slot)
-            .ok_or_else(|| DueBlock::assembly("bond record", "the plan's slot is not recorded"))?;
-        let handle = stake
-            .mint_handle(p_slot)
-            .await
-            .map_err(|e| DueBlock::assembly("persona handle", e))?;
-        let assembled = Self::assemble_signed_bond(
+        // The stake engine refuses a slot it does not hold, or one with no
+        // saved bond record, when the assembly arrives.
+        let assembled = match Self::assemble_signed_bond(
             &curve_tree,
             &stake,
-            handle,
-            ticket,
+            p_slot,
             filled,
             record,
             reference,
             post,
         )
         .await
-        .map_err(DueBlock::from_engine)?;
+        {
+            Ok(assembled) => assembled,
+            // The slot changed while its post was proved (retired, ended,
+            // no longer the one serving, or the engine stopping): this
+            // attempt read a state that is gone, and the next tick reads
+            // again. Not an assembly failure, so it does not count toward
+            // the plan's maximum.
+            Err(StakeEngineError::RoundEnded { .. }) => return Ok(PlanAttempt::Raced),
+            Err(e) => return Err(DueBlock::from_engine(e)),
+        };
 
         // Proving takes time too: a tip that moved since the tick would send
         // these bytes at an age above 6, so they are dropped and the next
@@ -546,8 +557,7 @@ where
     async fn assemble_signed_bond(
         curve_tree: &CurveTreeHandle,
         stake: &StakeEngineHandle,
-        handle: PersonaHandle,
-        ticket: PersistedBondTicket,
+        p_slot: PSlot,
         holdings: FilledHoldings,
         record: PFundingOutputRecord,
         reference: ReferenceBlock,
@@ -586,7 +596,7 @@ where
             .map(|(record, path)| FundingInputContext { record, path })
             .collect();
         stake
-            .assemble_bond(handle, ticket, holdings, funding, tree_ctx, post)
+            .assemble_bond(p_slot, holdings, funding, tree_ctx, post)
             .await
             .map_err(|e| {
                 let sign_fault = e.sign_fault();

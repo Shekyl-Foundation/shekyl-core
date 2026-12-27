@@ -562,6 +562,11 @@ pub(crate) trait DaemonEngine: WalletChainReader + Clone + Send + Sync + 'static
     /// picks from (`MARKET_STAKE_ENTRY.md` SL-D9). One `shard_coverage` call,
     /// so the whole list is one daemon view.
     ///
+    /// `shards` is the most closed shards this wallet's scan allows the
+    /// node to name (`reply_bounds::coverage_shards`); the reply is read
+    /// under the bound it sets, and a reply past it is
+    /// [`RpcError::ReplyPastBound`]: the node is ahead of the wallet.
+    ///
     /// # Cancellation
     ///
     /// Class **a** per §4: a read with no side effect.
@@ -575,6 +580,7 @@ pub(crate) trait DaemonEngine: WalletChainReader + Clone + Send + Sync + 'static
     /// Never panics. Per `get_fee_estimates`'s panic note.
     fn get_shard_coverage(
         &self,
+        shards: u64,
     ) -> impl std::future::Future<Output = Result<ShardCoverage, RpcError>> + Send;
 
     /// Confirm this daemon is one the wallet can use (`VC-4`), before work

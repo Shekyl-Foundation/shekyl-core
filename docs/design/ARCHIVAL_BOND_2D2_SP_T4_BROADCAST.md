@@ -323,8 +323,7 @@ post-freeze wargame (an addition *beside* the frozen five, not a reopen):
 4. **Byte↔persona pairing: checked at the choke point, not type-branded.** A
    `PBoundBytes { persona, bytes }` newtype is the enum façade's accepted input;
    the constructor-bound persona is equality-checked against it (`debug_assert`
-   loud in dev, fail-closed error in release — the `validate_handle`
-   discipline). Full per-persona type branding is **rejected for now**: the
+   loud in dev, fail-closed error in release). Full per-persona type branding is **rejected for now**: the
    persona set is dynamic, so branding costs const-generic machinery for a
    state the single-constructor path already makes unreachable. Rule-21 reopen:
    a static-persona context (or a second call-site family outside the
@@ -382,7 +381,7 @@ do not alter the frozen shape):
 
 1. **P-1 — mint-site pin.** `PBoundBytes` has exactly one constructor,
    private to the assemble/sign module (`pub(super)`-or-tighter; no public
-   `new`, no `From<(PersonaHandle, Vec<u8>)>`). It is minted at the moment
+   `new`, no `From<(PSlot, Vec<u8>)>`). It is minted at the moment
    the bytes are signed under the persona's slot keys — the one site where
    the pairing is ground truth rather than a claim. Everywhere else in the
    codebase, a `PBoundBytes` can be *held* or *moved* but never *created*,
