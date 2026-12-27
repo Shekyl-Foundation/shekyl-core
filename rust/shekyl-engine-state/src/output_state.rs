@@ -37,7 +37,7 @@
 use shekyl_types::{BlockCount, BlockHeight};
 
 use crate::send_journal_block::InFlightSpendLocks;
-use crate::transfer::{ReceivedOutput, TransferDetails};
+use crate::transfer::{ReceivedOutput, TransferDetails, SPENDABLE_AGE};
 
 /// The rule a wallet at one synced tip spends against: the tip, the
 /// reference block it anchors to, and the session's reorg depth. Built once
@@ -59,6 +59,26 @@ pub struct SpendHorizon {
     tip: BlockHeight,
     reference: Option<BlockHeight>,
     reorg_depth: BlockCount,
+    /// The depth can refuse an output the reference tree would already
+    /// spend. False when the tree's own wait is at least the depth: an
+    /// output's leaf is not in that tree until its block is
+    /// [`tree_covers`] deep, so the depth check would not change
+    /// [`Self::ready`]. The balance then keeps one eligible height and
+    /// measures the wait once, which is the walk it did before the depth
+    /// was part of the rule.
+    depth_binds: bool,
+}
+
+/// Whether `depth` can hold an output back past the reference that sits
+/// `behind` the tip. The tree admits a leaf only once its block is the
+/// spendable age deep, one block has drained it, and the reference is
+/// `behind` the tip. A depth no larger than that sum is already waited.
+fn tree_covers(depth: BlockCount, behind: BlockCount) -> bool {
+    let covers = SPENDABLE_AGE
+        .to_raw()
+        .saturating_add(BlockCount::ONE.to_raw())
+        .saturating_add(behind.to_raw());
+    depth.to_raw() <= covers
 }
 
 impl SpendHorizon {
@@ -68,11 +88,11 @@ impl SpendHorizon {
     /// reference, and nothing is spendable yet.
     #[must_use]
     pub fn at_tip(tip: BlockHeight, reorg_depth: BlockCount) -> Self {
-        Self {
+        Self::new(
             tip,
-            reference: shekyl_curve_tree::select_reference_height(tip),
+            shekyl_curve_tree::select_reference_height(tip),
             reorg_depth,
-        }
+        )
     }
 
     /// The horizon of a spend built at `tip` that anchors to `reference`,
@@ -82,10 +102,22 @@ impl SpendHorizon {
     /// [`Self::at_tip`].
     #[must_use]
     pub fn anchored(tip: BlockHeight, reference: BlockHeight, reorg_depth: BlockCount) -> Self {
+        Self::new(tip, Some(reference), reorg_depth)
+    }
+
+    /// `behind` is how far `reference` sits behind `tip`. With no reference
+    /// yet, the first one the chain anchors is [`REF_ANCHOR_AGE`] behind
+    /// the first tip that has one, and that is the gap the tree's wait uses.
+    fn new(tip: BlockHeight, reference: Option<BlockHeight>, reorg_depth: BlockCount) -> Self {
+        let behind = match reference {
+            Some(reference) => tip.saturating_sub(reference),
+            None => shekyl_curve_tree::REF_ANCHOR_AGE,
+        };
         Self {
             tip,
-            reference: Some(reference),
+            reference,
             reorg_depth,
+            depth_binds: !tree_covers(reorg_depth, behind),
         }
     }
 
@@ -110,9 +142,47 @@ impl SpendHorizon {
     #[inline]
     #[must_use]
     pub fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
-        self.reference
-            .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r))
-            && self.buried(block_height)
+        let in_tree = self
+            .reference
+            .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r));
+        // The depth is redundant exactly when the tree's wait covers it,
+        // and only for an eligible height at least the spendable age past
+        // its block, which is every height [`crate::transfer::eligible_height`]
+        // returns. Skipping the check there is the balance walk's old cost.
+        in_tree && (!self.depth_binds || self.buried(block_height))
+    }
+
+    /// The value the balance keeps for one more incoming output. When the
+    /// depth does not bind, that value is the eligible height, and the
+    /// least of them is the soonest. When it binds, the value is the
+    /// output's first ready tip, which the two waits do not let the least
+    /// eligible height stand for.
+    #[inline]
+    #[must_use]
+    pub fn sooner(
+        self,
+        least: Option<BlockHeight>,
+        block_height: BlockHeight,
+        eligible_height: BlockHeight,
+    ) -> BlockHeight {
+        let at = if self.depth_binds {
+            self.ready_at(block_height, eligible_height)
+        } else {
+            eligible_height
+        };
+        least.map_or(at, |held| held.min(at))
+    }
+
+    /// Blocks until the soonest incoming output, the `least` value
+    /// [`Self::sooner`] kept, is spendable.
+    #[inline]
+    #[must_use]
+    pub fn incoming_wait(self, least: BlockHeight) -> BlockCount {
+        if self.depth_binds {
+            self.wait_until(least)
+        } else {
+            shekyl_curve_tree::tip_blocks_until_in_tree(least, self.tip)
+        }
     }
 
     /// Blocks the tip must advance until an output received in block

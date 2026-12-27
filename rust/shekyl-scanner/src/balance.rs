@@ -131,10 +131,11 @@ impl BalanceSummary {
             AtomicUnits::ZERO,
             AtomicUnits::ZERO,
         );
-        // The soonest incoming output's first ready tip. An output waits on
-        // the later of its leaf entering the tree and its block reaching the
-        // reorg depth, so its first ready tip is taken per row, and the
-        // wait is measured once, after the walk.
+        // The soonest incoming output. While the tree's wait covers the
+        // reorg depth this is the least eligible height, and the wait is
+        // measured once after the walk. A depth raised past the tree's
+        // wait keeps each row's first ready tip instead: the later of the
+        // two waits, and the least of those.
         let mut soonest: Option<BlockHeight> = None;
         for td in transfers {
             let amount = td.amount();
@@ -143,8 +144,7 @@ impl BalanceSummary {
                 OutputState::Unspendable => unspendable = accumulate(unspendable, amount),
                 OutputState::Incoming => {
                     incoming = accumulate(incoming, amount);
-                    let at = horizon.ready_at(td.block_height, td.eligible_height);
-                    soonest = Some(soonest.map_or(at, |s| s.min(at)));
+                    soonest = Some(horizon.sooner(soonest, td.block_height, td.eligible_height));
                 }
                 OutputState::Spendable if served(horizon, td) => {
                     spendable = accumulate(spendable, amount);
@@ -156,7 +156,7 @@ impl BalanceSummary {
             spendable,
             syncing,
             incoming,
-            incoming_wait: soonest.map(|at| horizon.wait_until(at)),
+            incoming_wait: soonest.map(|least| horizon.incoming_wait(least)),
             outgoing: AtomicUnits::ZERO,
             unspendable,
         };
