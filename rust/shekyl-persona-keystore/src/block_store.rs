@@ -153,13 +153,15 @@ impl BlockStore {
     /// The store in `dir`, which must exist and be this account's alone: on
     /// Unix owned by this account with no permission for its group or
     /// others; on Windows with no principal but this account, SYSTEM and
-    /// Administrators able to remove or replace an entry of it. Making the
+    /// Administrators able to list it or remove or replace an entry of it.
+    /// Making the
     /// directory is the half's install's.
     ///
     /// # Errors
     ///
     /// [`StoreError::Directory`] when it is missing, a link, not a
-    /// directory, another account's, or another account can enter it.
+    /// directory, another account's, or another account can enter or list
+    /// it.
     pub fn open(dir: &Path) -> Result<Self, StoreError> {
         judge_directory(dir).map_err(|why| StoreError::Directory {
             dir: dir.to_path_buf(),
@@ -245,21 +247,31 @@ fn judge_directory(dir: &Path) -> Result<(), String> {
         .map_err(|fault| fault.clause(None))
 }
 
-/// Whether only this account, SYSTEM and Administrators can remove or
-/// replace an entry of `dir`: the reason it is refused, or nothing. Each
-/// block file is judged again at its read, by its handle.
+/// Whether only this account, SYSTEM and Administrators can list `dir`, or
+/// remove or replace an entry of it: the reason it is refused, or nothing.
+/// Listing is refused too, as on Unix, where no other account may enter:
+/// the names say which personas the half holds. Each block file is judged
+/// again at its read, by its handle.
 #[cfg(windows)]
 fn judge_directory(dir: &Path) -> Result<(), String> {
-    use shekyl_win_sec::dacl::{directory_write_grantees, Grantee};
+    use shekyl_win_sec::dacl::{directory_write_grantees, read_grantees, DaclError, Grantee};
     let meta = std::fs::symlink_metadata(dir).map_err(|error| error.to_string())?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err("it is not a directory".to_owned());
     }
-    let grantees = directory_write_grantees(dir).map_err(|error| error.to_string())?;
-    match grantees.into_iter().find_map(|grantee| match grantee {
-        Grantee::Permitted => None,
-        Grantee::Other(sid) => Some(sid),
-    }) {
+    let other = |grantees: Result<Vec<Grantee>, DaclError>| -> Result<Option<String>, String> {
+        Ok(grantees
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find_map(|grantee| match grantee {
+                Grantee::Permitted => None,
+                Grantee::Other(sid) => Some(sid),
+            }))
+    };
+    if let Some(sid) = other(read_grantees(dir))? {
+        return Err(format!("{sid} can list it"));
+    }
+    match other(directory_write_grantees(dir))? {
         None => Ok(()),
         Some(sid) => Err(format!("{sid} can remove or replace a file in it")),
     }

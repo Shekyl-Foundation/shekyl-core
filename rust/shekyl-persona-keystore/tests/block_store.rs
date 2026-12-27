@@ -250,26 +250,48 @@ fn a_directory_others_can_enter_is_refused() {
     }
 }
 
-/// A directory in which BUILTIN\Users may delete an entry is refused,
-/// naming that principal.
+/// BUILTIN\Users, which a Windows test grants a right on the store.
 #[cfg(windows)]
-#[test]
-fn a_directory_others_can_remove_entries_of_is_refused() {
-    const BUILTIN_USERS: &str = "S-1-5-32-545";
+const BUILTIN_USERS: &str = "S-1-5-32-545";
 
+/// The store's directory after BUILTIN\Users is granted `right` on it, and
+/// the refusal its open gives.
+#[cfg(windows)]
+fn refusal_after_granting_users(right: &str) -> String {
     let dir = store_dir();
     BlockStore::open(dir.path()).expect("the account's own directory opens");
     let status = std::process::Command::new("icacls")
         .arg(dir.path())
         .arg("/grant")
-        .arg(format!("*{BUILTIN_USERS}:(DC)"))
+        .arg(format!("*{BUILTIN_USERS}:({right})"))
         .status()
         .expect("icacls runs");
     assert!(status.success(), "icacls {status}");
     match BlockStore::open(dir.path()) {
-        Err(StoreError::Directory { why, .. }) => assert!(why.contains(BUILTIN_USERS), "{why}"),
+        Err(StoreError::Directory { why, .. }) => why,
         other => panic!("expected Directory, got {other:?}"),
     }
+}
+
+/// A directory in which BUILTIN\Users may delete an entry is refused,
+/// naming that principal.
+#[cfg(windows)]
+#[test]
+fn a_directory_others_can_remove_entries_of_is_refused() {
+    let why = refusal_after_granting_users("DC");
+    assert!(
+        why.contains(BUILTIN_USERS) && why.contains("remove"),
+        "{why}"
+    );
+}
+
+/// A directory BUILTIN\Users may list is refused, naming that principal:
+/// the names say which personas the half holds.
+#[cfg(windows)]
+#[test]
+fn a_directory_others_can_list_is_refused() {
+    let why = refusal_after_granting_users("RD");
+    assert!(why.contains(BUILTIN_USERS) && why.contains("list"), "{why}");
 }
 
 #[test]
