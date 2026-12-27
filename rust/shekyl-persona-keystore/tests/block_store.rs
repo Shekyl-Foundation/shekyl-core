@@ -10,8 +10,8 @@ use std::path::Path;
 
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_persona_handoff, PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey,
-    PersonaCustodyBlock, PersonaServingBlock, PersonaWrappingKey,
+    derive_exit_keys, derive_persona_handoff, PersonaBlockError, PersonaBlockKind,
+    PersonaBodyStoreKey, PersonaCustodyBlock, PersonaServingBlock, PersonaWrappingKey,
 };
 use shekyl_os_account::private_file::CREATING_SUFFIX;
 use shekyl_persona_keystore::{BlockStore, Removed, StoreError, StoredBlock};
@@ -38,12 +38,20 @@ fn store_dir() -> tempfile::TempDir {
 }
 
 fn sealed_custody(p_slot: u32) -> Vec<u8> {
-    let (custody, _) = derive_persona_handoff(&MASTER_SEED, NET, p_slot).expect("derive");
+    let (custody, _) = derive_persona_handoff(
+        &MASTER_SEED,
+        &derive_exit_keys(&MASTER_SEED, NET, p_slot).expect("exit keys"),
+    )
+    .expect("derive");
     custody.seal(&wrapping_key()).expect("seal")
 }
 
 fn sealed_serving(p_slot: u32) -> Vec<u8> {
-    let (_, serving) = derive_persona_handoff(&MASTER_SEED, NET, p_slot).expect("derive");
+    let (_, serving) = derive_persona_handoff(
+        &MASTER_SEED,
+        &derive_exit_keys(&MASTER_SEED, NET, p_slot).expect("exit keys"),
+    )
+    .expect("derive");
     serving.seal(&wrapping_key()).expect("seal")
 }
 
@@ -67,7 +75,11 @@ fn each_kind_is_written_read_and_opened() {
         )
         .expect("write body store");
 
-    let (custody, serving) = derive_persona_handoff(&MASTER_SEED, NET, 3).expect("derive");
+    let (custody, serving) = derive_persona_handoff(
+        &MASTER_SEED,
+        &derive_exit_keys(&MASTER_SEED, NET, 3).expect("exit keys"),
+    )
+    .expect("derive");
     let read = store
         .read(StoredBlock::Custody(3))
         .expect("read")
