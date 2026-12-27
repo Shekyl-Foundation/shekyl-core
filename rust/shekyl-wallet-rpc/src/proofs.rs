@@ -279,7 +279,7 @@ fn parse_txid(s: &str) -> Result<[u8; 32], WalletRpcError> {
 
 /// Decode a proof-bound address against the tenant's network.
 ///
-/// A refusal takes its address class's code (-29135 to -29141). The
+/// A refusal takes its address class's code (-29135 to -29142). The
 /// classical-only (single-segment) form is the display-only class: proofs
 /// bind the full hybrid address bytes and OUTBOUND verification
 /// re-encapsulates against the ML-KEM key, so an address without its PQC
@@ -376,6 +376,27 @@ mod tests {
             .expect("classical segment");
         let err = decode_proof_address(first, shekyl_address::Network::Stagenet)
             .expect_err("a cut address must refuse");
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
+    }
+
+    /// A whole address written in capitals answers -29142 ADDRESS_UPPERCASE;
+    /// one with a single letter in capitals answers -29137 ADDRESS_DAMAGED.
+    #[test]
+    fn capitals_answer_uppercase_and_mixed_case_answers_damaged() {
+        let encoded = test_address().encode().expect("encode");
+        let err = decode_proof_address(&encoded.to_uppercase(), shekyl_address::Network::Stagenet)
+            .expect_err("capitals refuse");
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressUppercase);
+        let position = encoded
+            .find(|c: char| c.is_ascii_lowercase())
+            .expect("a letter to capitalize");
+        let mut mixed = encoded.clone();
+        mixed.replace_range(
+            position..=position,
+            &encoded[position..=position].to_uppercase(),
+        );
+        let err = decode_proof_address(&mixed, shekyl_address::Network::Stagenet)
+            .expect_err("mixed case refuses");
         assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
     }
 

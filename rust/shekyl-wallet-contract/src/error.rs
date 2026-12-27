@@ -353,7 +353,7 @@ wallet_rpc_error_codes! {
     SaveOnNetworkDrive = -29134 => "SAVE_ON_NETWORK_DRIVE",
     /// An address (a send's recipient, a proof's, a signed message's
     /// signer) was written by an earlier Shekyl version: ask its owner for
-    /// a current one. -29135 to -29141 are the address classes
+    /// a current one. -29135 to -29142 are the address classes
     /// (`AddressClass`), one code each.
     AddressEarlierVersion = -29135 => "ADDRESS_EARLIER_VERSION",
     /// An address of another Shekyl network: check which network was meant.
@@ -370,6 +370,9 @@ wallet_rpc_error_codes! {
     AddressLaterVersion = -29140 => "ADDRESS_LATER_VERSION",
     /// A string whose prefix is no Shekyl network's.
     AddressForeign = -29141 => "ADDRESS_FOREIGN",
+    /// A complete address written entirely in capitals, valid once
+    /// lowercased: write it in lowercase. Mixed case is -29137.
+    AddressUppercase = -29142 => "ADDRESS_UPPERCASE",
     // -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused a
     // refresh while another scan ran. The sync leg is the wallet's only
     // scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, ruled 2026-12-16): a
@@ -1046,7 +1049,7 @@ pub enum WalletRpcError {
     #[error("invalid recipient")]
     InvalidRecipient,
     /// An address string was refused. `class` is what its holder should do,
-    /// and each class has its own code (-29135 to -29141). The message names
+    /// and each class has its own code (-29135 to -29142). The message names
     /// the class and never the address.
     #[error("address refused: {}", address_class_keyword(*class))]
     Address {
@@ -2469,6 +2472,7 @@ const fn address_class_code(class: AddressClass) -> WalletRpcErrorCode {
         AddressClass::DisplayOnly => WalletRpcErrorCode::AddressDisplayOnly,
         AddressClass::NewerVersion => WalletRpcErrorCode::AddressLaterVersion,
         AddressClass::NotShekyl => WalletRpcErrorCode::AddressForeign,
+        AddressClass::Uppercase => WalletRpcErrorCode::AddressUppercase,
     }
 }
 
@@ -2482,6 +2486,7 @@ const fn address_class_keyword(class: AddressClass) -> &'static str {
         AddressClass::DisplayOnly => "display-only",
         AddressClass::NewerVersion => "later-version",
         AddressClass::NotShekyl => "foreign",
+        AddressClass::Uppercase => "uppercase",
     }
 }
 
@@ -3661,6 +3666,32 @@ mod tests {
         .into();
         assert_eq!(err.code(), WalletRpcErrorCode::WalletFileExists);
         assert!(!err.message().contains("/tmp"), "{}", err.message());
+    }
+
+    /// Every address class answers its own code and its own keyword, so a
+    /// client can tell its user what to do from the code alone.
+    #[test]
+    fn every_address_class_has_its_own_code() {
+        let mut codes = std::collections::BTreeSet::new();
+        let mut keywords = std::collections::BTreeSet::new();
+        for class in AddressClass::ALL {
+            let err = WalletRpcError::Address { class };
+            assert!(codes.insert(err.code().as_i32()), "{class:?}");
+            assert!(keywords.insert(address_class_keyword(class)), "{class:?}");
+            assert!(
+                err.message().ends_with(address_class_keyword(class)),
+                "{}",
+                err.message()
+            );
+        }
+        assert_eq!(
+            WalletRpcError::Address {
+                class: AddressClass::Uppercase
+            }
+            .code()
+            .as_i32(),
+            -29142
+        );
     }
 
     /// A second claim of the scanner's slot is a defect, not a client's

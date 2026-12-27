@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **A group address takes the address classes when multisig has a user surface (Rick, 2026-12-27).** A refused address string answers one code per class, -29135 to -29142 (`INPUT_GRAMMAR.md` §16.14, IG-Q140). A group address is no Bech32m string and has no `AddressError`, so one for another network, or with keys no output can be built to, answers `-29100 INVALID_RECIPIENT`. When a person can enter a group address in a wallet, it takes the same classes and codes: another network is `-29136 ADDRESS_OTHER_NETWORK`, and so on for each class that applies to the group payload.
+  - Owner: crypto lane, [OKC-Q1](design/PQ_OUTPUT_KEY_CUSTODY.md) slice 2
+  - Target: pre-genesis (trigger: multisig gains a user surface)
+
 - **Derive the transaction key in the key owner and remove the stored copy (2026-12-26).** The ledger stores each send's transaction key (`TxMetaBlock.tx_keys`). Until a derivation exists, the key owner's outbound-proof operation reads it from the ledger owner inside its own handler. That read is the one wait edge in the wallet's wait graph ([`OW-R4`](design/OWNERSHIP_ROUND.md#ow-r4-every-inbox-states-its-bound-what-a-full-inbox-does-and-no-wait-cycle--ruled-2026-12-12)). Define the label, its vectors and the spec for deriving the key from the key owner's secret and the send's journal row; then delete the stored keys and the edge.
   - Owner: crypto lane, [ownership round](design/OWNERSHIP_ROUND.md) package 3 (Rick, 2026-12-25 and 2026-12-26)
   - Target: pre-genesis

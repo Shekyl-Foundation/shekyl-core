@@ -592,7 +592,7 @@ fn check_recipients_names_why_an_address_cannot_be_paid() {
 
     let mut upper = standard_request(1_000);
     upper.recipients[0].destination = TxDestination::Address(test_address().to_uppercase());
-    assert_eq!(class_of(&upper, Network::Mainnet), AddressClass::Damaged);
+    assert_eq!(class_of(&upper, Network::Mainnet), AddressClass::Uppercase);
 
     let full = ShekylAddress::decode(&test_address()).expect("the test address decodes");
     let display = full

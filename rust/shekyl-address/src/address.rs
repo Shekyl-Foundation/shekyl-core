@@ -355,6 +355,17 @@ pub enum AddressError {
     /// still accepts the form, because a label is not a payment.
     #[error("display-only address cannot receive a payment")]
     DisplayOnly,
+
+    /// A complete address written entirely in capitals: its lowercase is
+    /// an address that decodes, and a Shekyl address has one string, the
+    /// lowercase one. `network` is the lowercase's, so
+    /// [`ShekylAddress::decode_for_network`] names a wrong network first,
+    /// and `payable` whether it carries the PQC segments, so
+    /// [`PaymentAddress::decode`] names the display form first: neither
+    /// is mended by lowercasing. A string in mixed case is damaged
+    /// ([`EncodingError::NotLowercase`]).
+    #[error("address is written in capitals; a Shekyl address is written in lowercase")]
+    Uppercase { network: Network, payable: bool },
 }
 
 /// What an address refusal asks of the person holding the string: one
@@ -385,11 +396,14 @@ pub enum AddressClass {
     /// A prefix that is not a Shekyl network's: this is not a Shekyl
     /// address.
     NotShekyl,
+    /// A complete address written entirely in capitals: write it in
+    /// lowercase. Mixed case is [`AddressClass::Damaged`].
+    Uppercase,
 }
 
 impl AddressClass {
     /// Every class, in declaration order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::EarlierVersion,
         Self::WrongNetwork,
         Self::Damaged,
@@ -397,6 +411,7 @@ impl AddressClass {
         Self::DisplayOnly,
         Self::NewerVersion,
         Self::NotShekyl,
+        Self::Uppercase,
     ];
 }
 
@@ -413,6 +428,7 @@ impl AddressError {
             Self::DisplayOnly => AddressClass::DisplayOnly,
             Self::UnsupportedVersion { .. } => AddressClass::NewerVersion,
             Self::UnknownHrp(_) => AddressClass::NotShekyl,
+            Self::Uppercase { .. } => AddressClass::Uppercase,
             // A PQC segment under another prefix: segments out of order,
             // or taken from two addresses, every checksum valid. The tag
             // is not reached, so this is the string's form, not a splice
@@ -428,8 +444,9 @@ impl AddressError {
                 | EncodingError::Checksum
                 | EncodingError::NotCanonical
                 | EncodingError::TooLong { .. }
-                // A complete address in capitals. The string is not the
-                // one the wallet wrote.
+                // A segment in another case than the rest: mixed case.
+                // A complete address in capitals is `Uppercase`, raised
+                // before any segment is read.
                 | EncodingError::NotLowercase => AddressClass::Damaged,
             },
         }
@@ -710,7 +727,23 @@ impl ShekylAddress {
     ///
     /// Accepts `<classical>/<pqc_a>/<pqc_b>` (full) or `<classical>` (display-only).
     /// The network is inferred from the classical segment's HRP.
+    ///
+    /// A string written entirely in capitals is refused as its lowercase
+    /// is, or as [`AddressError::Uppercase`] when its lowercase decodes.
     pub fn decode(encoded: &str) -> Result<Self, AddressError> {
+        let has_upper = encoded.bytes().any(|b| b.is_ascii_uppercase());
+        if has_upper && !encoded.bytes().any(|b| b.is_ascii_lowercase()) {
+            let lowercase = Self::decode_lowercase(&encoded.to_ascii_lowercase())?;
+            return Err(AddressError::Uppercase {
+                network: lowercase.network,
+                payable: lowercase.has_pqc_segment(),
+            });
+        }
+        Self::decode_lowercase(encoded)
+    }
+
+    /// [`Self::decode`] on a string not written entirely in capitals.
+    fn decode_lowercase(encoded: &str) -> Result<Self, AddressError> {
         let parts: Vec<&str> = encoded.split(SEGMENT_SEPARATOR).collect();
 
         match parts.len() {
@@ -723,7 +756,9 @@ impl ShekylAddress {
     /// Decode and validate that the address belongs to the expected network.
     pub fn decode_for_network(encoded: &str, expected: Network) -> Result<Self, AddressError> {
         let addr = match Self::decode(encoded) {
-            Err(AddressError::EarlierVersion { network }) if network != expected => {
+            Err(
+                AddressError::EarlierVersion { network } | AddressError::Uppercase { network, .. },
+            ) if network != expected => {
                 return Err(AddressError::NetworkMismatch {
                     addr_net: network,
                     expected_net: expected,
@@ -838,7 +873,12 @@ impl PaymentAddress {
     /// Every error [`ShekylAddress::decode_for_network`] returns, plus
     /// [`AddressError::DisplayOnly`] for the classical display form.
     pub fn decode(encoded: &str, expected: Network) -> Result<Self, AddressError> {
-        let address = ShekylAddress::decode_for_network(encoded, expected)?;
+        let address = match ShekylAddress::decode_for_network(encoded, expected) {
+            Err(AddressError::Uppercase { payable: false, .. }) => {
+                return Err(AddressError::DisplayOnly)
+            }
+            other => other?,
+        };
         if !address.has_pqc_segment() {
             return Err(AddressError::DisplayOnly);
         }
@@ -1437,6 +1477,13 @@ mod tests {
                 AddressClass::NotShekyl,
             ),
             (
+                AddressError::Uppercase {
+                    network: Network::Mainnet,
+                    payable: true,
+                },
+                AddressClass::Uppercase,
+            ),
+            (
                 AddressError::WrongHrp {
                     expected: "skpq".into(),
                     got: "skpq2".into(),
@@ -1492,6 +1539,7 @@ mod tests {
                 | AddressError::DisplayOnly
                 | AddressError::UnsupportedVersion { .. }
                 | AddressError::UnknownHrp(_)
+                | AddressError::Uppercase { .. }
                 | AddressError::WrongHrp { .. }
                 | AddressError::BadLength { .. }
                 | AddressError::BadSegmentCount(_) => {}
@@ -1605,10 +1653,34 @@ mod tests {
             class_of(&display, Network::Mainnet),
             AddressClass::DisplayOnly
         );
+        // Entirely in capitals: its own class. One segment in capitals is
+        // mixed case, which is damage.
         assert_eq!(
             class_of(&full.to_ascii_uppercase(), Network::Mainnet),
-            AddressClass::Damaged
+            AddressClass::Uppercase
         );
+        let first = full.split(SEGMENT_SEPARATOR).next().unwrap();
+        let mixed = full.replacen(first, &first.to_ascii_uppercase(), 1);
+        assert_eq!(class_of(&mixed, Network::Mainnet), AddressClass::Damaged);
+        // Capitals do not hide what lowercasing would not mend: another
+        // network, the display form, an earlier version, damage.
+        assert_eq!(
+            class_of(&full.to_ascii_uppercase(), Network::Testnet),
+            AddressClass::WrongNetwork
+        );
+        assert_eq!(
+            class_of(&display.to_ascii_uppercase(), Network::Mainnet),
+            AddressClass::DisplayOnly
+        );
+        let old_caps =
+            pre_anchor_string(&make_test_address(Network::Mainnet), true).to_ascii_uppercase();
+        assert_eq!(
+            class_of(&old_caps, Network::Mainnet),
+            AddressClass::EarlierVersion
+        );
+        let mut cut_caps = full.to_ascii_uppercase();
+        cut_caps.pop();
+        assert_eq!(class_of(&cut_caps, Network::Mainnet), AddressClass::Damaged);
         let old = pre_anchor_string(&make_test_address(Network::Mainnet), true);
         assert_eq!(
             class_of(&old, Network::Mainnet),

@@ -209,7 +209,6 @@ pub fn format_payment_uri(
 mod tests {
     use super::*;
     use crate::{AddressError, Network, PaymentAddress, ShekylAddress};
-    use shekyl_encoding::EncodingError;
 
     /// The URI parser hands its address on as written, so the address
     /// codec's one-string rule reaches a URI: a URI carrying an
@@ -236,10 +235,7 @@ mod tests {
             let decoded = PaymentAddress::decode(&uri.address, Network::Mainnet);
             assert_eq!(decoded.is_ok(), pays);
             if !pays {
-                assert!(matches!(
-                    decoded,
-                    Err(AddressError::Bech32m(EncodingError::NotLowercase))
-                ));
+                assert!(matches!(decoded, Err(AddressError::Uppercase { .. })));
             }
         }
     }

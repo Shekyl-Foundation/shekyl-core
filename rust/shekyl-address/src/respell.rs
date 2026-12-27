@@ -103,7 +103,6 @@ mod tests {
         AddressError, PaymentAddress, ShekylAddress, FULL_SEGMENT_COUNT, SEGMENT_SEPARATOR,
     };
     use crate::{Network, MSG_SIGN_PK_LEN, PQC_PAYLOAD_LEN};
-    use shekyl_encoding::EncodingError;
 
     fn fixture(net: Network) -> ShekylAddress {
         ShekylAddress::new(
@@ -136,6 +135,9 @@ mod tests {
 
     fn assert_refused(encoded: &str, spelling: Spelling, what: &str) {
         match ShekylAddress::decode(encoded) {
+            // A whole address in capitals is its own refusal; one segment
+            // in capitals is mixed case.
+            Err(AddressError::Uppercase { .. }) if matches!(spelling, Spelling::Uppercase) => {}
             Err(AddressError::Bech32m(err)) => {
                 assert!(
                     spelling.refused_by(&err),
@@ -226,7 +228,7 @@ mod tests {
         let full = fixture(Network::Mainnet).encode().unwrap();
         assert!(matches!(
             PaymentAddress::decode(&full.to_uppercase(), Network::Mainnet),
-            Err(AddressError::Bech32m(EncodingError::NotLowercase))
+            Err(AddressError::Uppercase { .. })
         ));
         assert!(PaymentAddress::decode(&full, Network::Mainnet).is_ok());
     }
