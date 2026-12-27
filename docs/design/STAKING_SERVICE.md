@@ -11,7 +11,7 @@ and its HTTP loop), and of slice 4 the onion-key test. Nothing else is
 built.
 
 **Ground:** every code anchor below was verified at `dev` `69a77dece2`,
-except in STS-F18, STS-F21 and STS-F28, which state their own. Where a brief and
+except in STS-F18, STS-F21, STS-F28 and STS-F29, which state their own. Where a brief and
 the code disagree, the code wins, and §6 lists each place.
 
 **Identifier families:** `STS-F1…STS-Fn` (findings) and `STS-Q1…STS-Qn`
@@ -47,9 +47,9 @@ unattended open wallet. Three things follow.
    (`rust/shekyl-engine-file/src/lock.rs:250`). A graphical wallet cannot
    open the wallet the staking server has open.
 
-## 2. Findings — STS-F1 to STS-F28
+## 2. Findings — STS-F1 to STS-F29
 
-STS-F15 and STS-F16 are measurements, dated in their own lines, and
+STS-F15, STS-F16 and STS-F29 are measurements, dated in their own lines, and
 STS-F25 is read from the platforms' own documentation. Every other
 finding was read at the ground. Paths under `engine/` are in
 `rust/shekyl-engine-core/src/engine/`.
@@ -526,6 +526,35 @@ finding was read at the ground. Paths under `engine/` are in
   §2 step 4), and a persona cannot know its draws ahead: nothing about a
   block's draws is public before the producer's reveal. The service's
   own fact about passes is the stop tip (STS-F21).
+
+- **STS-F29 — what keeping a half's memory out of swap and locked
+  costs.** Measured 2026-12-27 for STS-Q7's open question on locking
+  the custody half's memory, with stand-ins for the halves: no half is
+  built yet.
+
+  - **Linux, `MemorySwapMax=0`** (Debian 13, systemd 257, cgroup v2,
+    swap on). Two transient system units with the setting, one for each
+    half, and a control unit without it, each holding 256 MB. Both
+    units read `memory.swap.max` 0 and used no swap; the control
+    swapped 187 MB under the same pressure. The cost shows only when the
+    unit itself is pressed: under `MemoryHigh=128M` the two stalled
+    while the control swapped and finished, and under `MemoryMax=128M`
+    the OOM killer ended the two while the control swapped and lived.
+    So a half with the setting and no memory limit of its own is never
+    swapped, and one that outgrows a limit is killed, not slowed.
+  - **FreeBSD 15.1.** An account's own limit is 64 KiB, and
+    `mlockall(MCL_CURRENT | MCL_FUTURE)` and `mlock` of a 64 MB set are
+    both refused. Started as rc.subr starts a service (`limits -C
+    daemon`, then `su -m` to the account), the `daemon` class gives
+    128 MB: a 64 MB set locked in 0.09 s, and a 256 MB set was refused.
+    With the limit unlimited, 0.04 s for 64 MB and 0.12 s for 256 MB.
+    `mlockall` wires more than the set: the process's resident size
+    rose to 90 MB for a 64 MB set and 345 MB for a 256 MB set. Locking
+    only the set with `mlock` took 0.01 s and 0.05 s.
+  - **macOS 27.** `mlockall` is not implemented (`ENOSYS`). `mlock` of
+    the set needs no raised limit (the limit is unlimited and the
+    user wire limit is most of memory) and took 2 ms for 64 MB and 9 ms
+    for 256 MB. On macOS a half can lock only the regions it names.
 
 ## 3. The design, as ruled
 
