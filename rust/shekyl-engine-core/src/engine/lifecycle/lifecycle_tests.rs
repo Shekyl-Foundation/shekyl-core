@@ -415,9 +415,13 @@ async fn create_and_open_build_the_bond_watch_probe_cache_unconditionally() {
 /// `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: a staker's open caches the two claim
 /// anchors of every slot it derives a bundle for (bonded slot 3, and the
 /// cursor 4 with the two after it), each the seed's derivation for that
-/// slot, and a reopen loads the saved map without deriving it again.
-/// Red edit: drop the open's fill and the map is empty. Which anchor is
-/// which is held by `kat_slot_claim_anchor_v1.rs`, against the vectors.
+/// slot. The close saves the map: the wallet file read with no open pass
+/// holds it, and a reopen loads it as it was. The file read is what tells
+/// a saved map from one the reopen derived again, since both hold the same
+/// bytes. Red edits: drop the open's fill and the map is empty; mark the
+/// field `serde(skip)` and the first assertion fails, since the engine's
+/// ledger copy is read through its encoding. Which anchor is which is held
+/// by `kat_slot_claim_anchor_v1.rs`, against the vectors.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_staker_open_caches_each_bundle_slot_s_claim_anchors() {
     let (tmp, engine) = crate::engine::test_support::staker_engine(3, 7).await;
@@ -435,8 +439,27 @@ async fn a_staker_open_caches_each_bundle_slot_s_claim_anchors() {
     assert_ne!(slot_3.persona(), slot_3.exit(), "two anchors, not one");
     engine.close(&creds).await.expect("close");
 
+    // The saved file, read without the open that would fill the cache.
+    let base = tmp.path().join("wallet");
+    {
+        let (_file, outcome) = shekyl_engine_file::WalletFile::open(
+            &base,
+            creds.password(),
+            network,
+            SafetyOverrides::none(),
+        )
+        .expect("wallet file open");
+        let shekyl_engine_file::OpenOutcome::StateLoaded(saved) = outcome else {
+            panic!("the closed wallet saved its state");
+        };
+        assert_eq!(
+            saved.staking.slot_claim_anchors, cached,
+            "the close saved the cache"
+        );
+    }
+
     let reopened = Engine::<SoloSigner>::open_full(
-        &tmp.path().join("wallet"),
+        &base,
         &creds,
         network,
         dummy_daemon(),

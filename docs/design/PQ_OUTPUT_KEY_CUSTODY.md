@@ -1187,14 +1187,16 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
   device (rule 176). A first open with an empty cache therefore costs
   about 2.5 s for the three lookahead slots and 830 ms more for each
   bonded slot; later opens cost nothing until the cursor moves, and then
-  one slot. The first-open cost is accepted (Rick, 2026-12-26). The
-  derivations are slice 6a's (`derive_slot_claim_anchors`,
-  `rust/shekyl-crypto-pq/src/archival_p_slot.rs`); the open-time pass and
-  the cache are slice 6b's: the staking block's `slot_claim_anchors`,
-  filled after the open has derived the slots' bundles
+  one slot. The first-open cost is accepted (Rick, 2026-12-26). The two
+  derivations are slice 6a's. Slice 6b pairs them
+  (`derive_slot_claim_anchors`,
+  `rust/shekyl-crypto-pq/src/archival_p_slot.rs`) and adds the open-time
+  pass and the cache: the staking block's `slot_claim_anchors`, filled
+  after the open has derived the slots' bundles
   (`rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`). A wallet
-  that is not a staker derives no bundle and caches no anchor. The slice 2
-  record and the staking service's handoff read the cache.
+  that is not a staker derives no bundle and caches no anchor. The cache's
+  readers, the slice 2 record and the staking service's handoff, are not
+  built yet.
 - **The claim keys sign nothing in v3.** When V4 designs the claim, the
   wallet derives a claim key from the seed for that signature and drops
   it, as message signing does today
