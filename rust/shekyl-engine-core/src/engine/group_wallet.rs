@@ -207,14 +207,35 @@ mod tests {
         }
     }
 
+    fn claim_seed(i: u8) -> MemberClaimSeed {
+        MemberClaimSeed::from_bytes(Zeroizing::new([0xC0 + i; 32]))
+    }
+
+    fn anchors(network: Network) -> Vec<shekyl_crypto_pq::claim_key::ClaimAnchor> {
+        (0..N)
+            .map(|i| {
+                claim_seed(i)
+                    .claim_public_keys(network)
+                    .expect("the claim keys derive")
+                    .anchor()
+            })
+            .collect()
+    }
+
+    /// The group's address, its group anchor framed over [`anchors`] as a
+    /// dealer frames it.
     fn address(network: Network, fill: u8) -> MultisigAddressPayload {
+        let (b, y) = ([fill; 32], [fill.wrapping_add(1); 32]);
+        let group =
+            shekyl_crypto_pq::claim_key::group_anchor(network, &b, &y, 2, N, &anchors(network))
+                .expect("the group anchor frames");
         MultisigAddressPayload::new(
             network,
             N,
             2,
-            [fill; 32],
-            [fill.wrapping_add(1); 32],
-            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
+            b,
+            y,
+            *group.as_bytes(),
             vec![fill; HYBRID_KEM_PUBKEY_LEN],
             (1..=N)
                 .map(|k| vec![fill + k; HYBRID_KEM_PUBKEY_LEN])
@@ -233,21 +254,12 @@ mod tests {
             HybridKemSecretKey::from_canonical_bytes(&[byte; HYBRID_KEM_SECRET_LEN])
                 .expect("a canonical KEM secret")
         };
-        let claim_seed = |i: u8| MemberClaimSeed::from_bytes(Zeroizing::new([0xC0 + i; 32]));
-        let anchors = (0..N)
-            .map(|i| {
-                claim_seed(i)
-                    .claim_public_keys(network)
-                    .expect("the claim keys derive")
-                    .anchor()
-            })
-            .collect();
         MemberHandover::new(
             address(network, fill),
             index,
             vec![[0x7A; 32]; usize::from(N)],
             publics,
-            anchors,
+            anchors(network),
             MemberSecrets {
                 b: Zeroizing::new([0x0B; 32]),
                 y_share: Zeroizing::new([0x0F; 32]),
