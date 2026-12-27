@@ -71,7 +71,7 @@ One deadline per message, fixed at admission.
 
 - It is computed from the declared length at a floor rate, plus an allowance. Bytes arriving do not extend it.
 - A second fixed deadline, also set at admission, requires something to follow the opening cell. It is a deadline, not a measure of pace.
-- Neither clock runs while this node is the one not reading (the rule the session's invoke deadline had at `ca7085028a`, `rust/shekyl-p2p-session/src/session.rs:306-315`; the session pauses the receiver's clocks for a lease, `owners.rs`).
+- Neither clock runs while this node is the one not reading (the rule the session's invoke deadline had at `ca7085028a`; the session pauses the receiver's clocks for a lease, `owners.rs`).
 - A reply uses its request's deadline. What happens to the session stays with the owner. **Amended 2026-12-06 (the §6 walk, items 6 and 7):** the session closes. **Amended 2026-12-26 (Rick, `LO-Q1`):** the reply's deadline starts when its request's last cell is cut; until then the request's send deadline holds it, and a reply that opens before that closes the session under its own kind (`ReplyBeforeAsked`, close kind 29).
 - An expired peer-started message closes the session.
 
