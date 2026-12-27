@@ -61,7 +61,9 @@ async fn spend_layers(arc: &Arc<RwLock<Engine<SoloSigner>>>) -> ProofLayers {
             .ledger
             .height()
             .expect("the wallet has scanned the chain");
-        let reference = shekyl_engine_state::SpendHorizon::at_tip(tip).reference();
+        let reference =
+            shekyl_engine_state::SpendHorizon::at_tip(tip, shekyl_engine_state::MIN_REORG_DEPTH)
+                .reference();
         (reference, engine.curve_tree.clone())
     };
     let Some(reference) = reference else {
@@ -115,7 +117,13 @@ async fn mine_until_spendable(
     for _ in 0..24 {
         daemon.generate_blocks(10).await;
         refresh(arc).await;
-        let spendable = arc.read().await.ledger_copy().balance().spendable.to_raw();
+        let spendable = arc
+            .read()
+            .await
+            .ledger_copy()
+            .balance(shekyl_engine_state::MIN_REORG_DEPTH)
+            .spendable
+            .to_raw();
         if spendable > 0 {
             return spendable;
         }

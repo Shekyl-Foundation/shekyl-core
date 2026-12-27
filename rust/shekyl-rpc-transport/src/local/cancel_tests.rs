@@ -142,7 +142,7 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
     drop(waiter);
     let dialling = target.clone();
     let outcome =
-        tokio::task::spawn_blocking(move || dialling.post_on(&before_the_dial, BODY, BOUND))
+        tokio::task::spawn_blocking(move || dialling.post_on(&before_the_dial, BODY, BOUND, None))
             .await
             .expect("the task");
     assert!(
@@ -161,7 +161,7 @@ async fn a_call_cancelled_before_it_is_sent_sends_nothing() {
         let stream = target.dial().expect("the dial");
         drop(waiter);
         let deadline = std::time::Instant::now() + BOUND;
-        super::exchange(stream, &during_the_dial, BODY, deadline, BOUND)
+        super::exchange(stream, &during_the_dial, BODY, deadline, BOUND, None)
     })
     .await
     .expect("the task");

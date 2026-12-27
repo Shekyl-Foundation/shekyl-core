@@ -183,6 +183,77 @@ impl ScannableBlock {
         }
         Some(placed)
     }
+
+    /// The block's transactions in block order, the coinbase first, each
+    /// with the chain-wide index of its first output: one scan step each
+    /// ([`Scanner::scan_transaction_with_cancel`]). A block the daemon has
+    /// not indexed yields none, as its scan recovers nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ScanError::InvalidScannableBlock`] when the listed transactions do
+    /// not match the block's hashes, or the outputs' index passes `u64`;
+    /// [`ScanError::UnsupportedProtocol`] for a block version below 1.
+    pub fn into_transactions(self) -> Result<Vec<TxToScan>, ScanError> {
+        // The archival total is the P-scan's, not the output scan's.
+        let Self {
+            block,
+            transactions,
+            first_output_index,
+            archival_cumulative: _,
+        } = self;
+        if block.transaction_hashes.len() != transactions.len() {
+            Err(ScanError::InvalidScannableBlock(
+                "scanning a ScannableBlock with more/less transactions than it should have",
+            ))?;
+        }
+        let Some(mut first_output_index) = first_output_index else {
+            return Ok(vec![]);
+        };
+        if block.header.major_version < 1 {
+            Err(ScanError::UnsupportedProtocol(block.header.major_version))?;
+        }
+        // The miner (coinbase) transaction is embedded inline in the
+        // `shekyl-wire` block and is already a `Transaction`; it scans first,
+        // paired with its hash, then the listed ones in block order.
+        let mut txs = Vec::with_capacity(transactions.len() + 1);
+        let coinbase = (block.miner_transaction.hash(), block.miner_transaction);
+        let listed = block
+            .transaction_hashes
+            .into_iter()
+            .zip(transactions)
+            .map(|(hash, tx)| (hash, tx.into_tx()));
+        for (hash, tx) in core::iter::once(coinbase).chain(listed) {
+            // Every `shekyl-wire` transaction is v3 with a confidential
+            // output set, so each advances the index by its output count.
+            // `checked_add`: a hostile daemon could serve a block whose
+            // cumulative output count overflows `u64`, which would corrupt
+            // every later `index_on_blockchain`.
+            let outputs = u64::try_from(tx.prefix.outputs.len()).map_err(|_| {
+                ScanError::InvalidScannableBlock("an output count isn't representable as a u64")
+            })?;
+            let next = first_output_index.checked_add(outputs);
+            txs.push(TxToScan {
+                first_output_index,
+                hash,
+                tx,
+            });
+            first_output_index = next.ok_or(ScanError::InvalidScannableBlock(
+                "cumulative output index isn't representable as a u64",
+            ))?;
+        }
+        Ok(txs)
+    }
+}
+
+/// One transaction of a block, with the chain-wide index of its first
+/// output: one step of a block's scan ([`ScannableBlock::into_transactions`]).
+/// Public chain data; at most [`MAX_OUTPUTS`] outputs are read from it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TxToScan {
+    first_output_index: u64,
+    hash: TxHash,
+    tx: Transaction,
 }
 
 /// Split a `shekyl-wire` `enc_amount` / `enc_label` (`[u8; 9]` = an 8-byte
@@ -237,12 +308,13 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
     }
 }
 
-/// A recovered output with all PQC secrets populated at scan time.
+/// A recovered output: the wallet output, its key image and amount.
 ///
-/// Carries the HKDF-derived secrets (ho, y, z, k_amount), combined shared secret,
-/// and key image so that `TransferDetails` can be fully populated without
-/// re-derivation. Implements `ZeroizeOnDrop` — secrets are wiped when this
-/// struct leaves scope.
+/// It keeps none of the HKDF-derived secrets (ho, y, z, k_amount) or the
+/// combined shared secret: signing re-derives them inside the key owner
+/// from the output's ciphertext, so the scan drops them when it has made
+/// the key image. Implements `ZeroizeOnDrop` for the label plaintext and
+/// the wallet output.
 ///
 /// In addition to the secret residue, the struct preserves the **public
 /// on-chain residue** of the output (per
@@ -257,11 +329,6 @@ pub(crate) fn timelock_from_unlock_time(raw: u64) -> Timelock {
 #[derive(ZeroizeOnDrop)]
 pub struct RecoveredWalletOutput {
     pub(crate) base: WalletOutput,
-    pub(crate) ho: Zeroizing<[u8; 32]>,
-    pub(crate) y: Zeroizing<[u8; 32]>,
-    pub(crate) z: Zeroizing<[u8; 32]>,
-    pub(crate) k_amount: Zeroizing<[u8; 32]>,
-    pub(crate) combined_shared_secret: Zeroizing<[u8; 64]>,
     /// Per-output key image. Public on-chain double-spend identifier;
     /// see [`KeyImage`]'s doc-comment — public derivative of a secret,
     /// the secret is the wipe-on-drop concern (the typed wrapper does
@@ -300,11 +367,6 @@ pub struct RecoveredWalletOutput {
 impl Zeroize for RecoveredWalletOutput {
     fn zeroize(&mut self) {
         self.base.zeroize();
-        self.ho.zeroize();
-        self.y.zeroize();
-        self.z.zeroize();
-        self.k_amount.zeroize();
-        self.combined_shared_secret.zeroize();
         self.label_plaintext.zeroize();
         // `self.key_image`, `self.amount`, `self.source_ciphertext`,
         // `self.view_tag`, `self.enc_amount`, `self.amount_tag` are
@@ -327,21 +389,6 @@ impl RecoveredWalletOutput {
     /// and does not copy this.
     pub fn unspendable(&self) -> Option<UnspendableReason> {
         self.leaf.own_keys_reason()
-    }
-    pub fn ho(&self) -> &[u8; 32] {
-        &self.ho
-    }
-    pub fn y(&self) -> &[u8; 32] {
-        &self.y
-    }
-    pub fn z(&self) -> &[u8; 32] {
-        &self.z
-    }
-    pub fn k_amount(&self) -> &[u8; 32] {
-        &self.k_amount
-    }
-    pub fn combined_shared_secret(&self) -> &[u8; 64] {
-        &self.combined_shared_secret
     }
     pub fn key_image(&self) -> &KeyImage {
         &self.key_image
@@ -378,11 +425,6 @@ impl RecoveredWalletOutput {
     pub fn new_for_test(base: WalletOutput, amount: u64) -> Self {
         Self {
             base,
-            ho: Zeroizing::new([0u8; 32]),
-            y: Zeroizing::new([0u8; 32]),
-            z: Zeroizing::new([0u8; 32]),
-            k_amount: Zeroizing::new([0u8; 32]),
-            combined_shared_secret: Zeroizing::new([0u8; 64]),
             key_image: KeyImage::from_canonical_bytes([0u8; 32]),
             amount: AtomicUnits::from_raw(amount),
             // Synthetic test fixtures don't exercise the engine
@@ -508,8 +550,7 @@ pub enum ScanOutcome {
 }
 
 // Manual `Debug` impl: [`Timelocked`] wraps
-// [`RecoveredWalletOutput`], which carries `Zeroizing<[u8; 32]>`
-// per-output secrets and intentionally does NOT derive `Debug`.
+// [`RecoveredWalletOutput`], which carries the label plaintext and intentionally does NOT derive `Debug`.
 // `ScanOutcome` is observability-relevant (matched in tests and
 // in producer-side coherence checks), so we surface the variant
 // discriminant + the recovered-output count without surfacing
@@ -657,11 +698,13 @@ impl Receive for SoloReceive {
         let leaf = LeafPublication::of(&derived_entry, extra.pqc_leaf_entry(o));
 
         let amount = recovered.amount;
-        let commitment = Commitment::new(
+        // The point and the amount; the mask is not kept: a spend derives
+        // it again from the output's secrets in the key owner.
+        let commitment = shekyl_engine_state::OutputCommitment::of(&Commitment::new(
             curve25519_dalek::Scalar::from_canonical_bytes(recovered.z)
                 .expect("z from wide_reduce is always canonical"),
             amount,
-        );
+        ));
 
         // --- Key image: KI = x * Hp(O) where x = ho + b ---
         // `Hp` is the *biased* hash-to-point — the canonical FCMP++ key-image
@@ -697,8 +740,6 @@ impl Receive for SoloReceive {
             },
             data: OutputData {
                 key: output_key_point,
-                key_offset: curve25519_dalek::Scalar::from_canonical_bytes(recovered.ho)
-                    .expect("ho from wide_reduce is always canonical"),
                 commitment,
             },
             metadata: Metadata {
@@ -710,11 +751,6 @@ impl Receive for SoloReceive {
 
         Ok(Some(RecoveredWalletOutput {
             base: base_output,
-            ho: Zeroizing::new(recovered.ho),
-            y: Zeroizing::new(recovered.y),
-            z: Zeroizing::new(recovered.z),
-            k_amount: Zeroizing::new(recovered.k_amount),
-            combined_shared_secret: Zeroizing::new(recovered.combined_ss),
             key_image,
             // Edge: `recovered.amount` is the raw `u64` recovered from KEM
             // decryption (also fed to the fork `Commitment::new` above,
@@ -1030,37 +1066,10 @@ impl<R: Receive> InternalScanner<R> {
         block: ScannableBlock,
         is_cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<TxScan<R::Item>, ScanError> {
-        // The archival total is the P-scan's, not the output scan's.
-        let ScannableBlock {
-            block,
-            transactions,
-            first_output_index,
-            archival_cumulative: _,
-        } = block;
-        if block.transaction_hashes.len() != transactions.len() {
-            Err(ScanError::InvalidScannableBlock(
-                "scanning a ScannableBlock with more/less transactions than it should have",
-            ))?;
-        }
-        let Some(mut first_output_index) = first_output_index else {
-            return Ok(TxScan::Completed(vec![]));
-        };
-
-        if block.header.major_version < 1 {
-            Err(ScanError::UnsupportedProtocol(block.header.major_version))?;
-        }
-
-        // The miner (coinbase) transaction is embedded inline in the
-        // `shekyl-wire` block and is already a `Transaction` — there is no
-        // pruned/not-pruned conversion (the vendored split is gone). It scans
-        // alongside the non-miner transactions, paired with its hash.
-        let mut txs_with_hashes = vec![(
-            block.miner_transaction.hash(),
-            block.miner_transaction.clone(),
-        )];
-        for (hash, tx) in block.transaction_hashes.iter().zip(transactions) {
-            txs_with_hashes.push((*hash, tx.into_tx()));
-        }
+        // One path for a whole block and a block taken one transaction at
+        // a time: the block's own checks and its output index are the
+        // split's ([`ScannableBlock::into_transactions`]).
+        let txs = block.into_transactions()?;
 
         // §5.4.9 F11-S per-tx safe-point check at the
         // between-transactions boundary. This is the F11-S
@@ -1092,7 +1101,12 @@ impl<R: Receive> InternalScanner<R> {
         // inter-tx safe-point regardless of whether the inner
         // loop runs.
         let mut res = vec![];
-        for (hash, tx) in txs_with_hashes {
+        for TxToScan {
+            first_output_index,
+            hash,
+            tx,
+        } in txs
+        {
             if is_cancelled() {
                 return Ok(TxScan::Cancelled);
             }
@@ -1111,24 +1125,6 @@ impl<R: Receive> InternalScanner<R> {
                     return Ok(TxScan::Cancelled);
                 }
             }
-
-            // Advance the global output index past this transaction's outputs.
-            // Every `shekyl-wire` transaction is v3 with a confidential output
-            // set, so the advance is unconditional — the vendored
-            // `Transaction::V3` match guard is dead (no other variant exists).
-            //
-            // Use `checked_add` (not `+=`), consistent with the per-output
-            // `global_index` computation above: a hostile/buggy daemon could
-            // serve a block whose cumulative output count overflows `u64`, which
-            // would silently wrap in release builds and corrupt every subsequent
-            // `index_on_blockchain`. Surface `InvalidScannableBlock` instead.
-            let tx_output_count = u64::try_from(tx.prefix.outputs.len())
-                .expect("couldn't convert amount of outputs (usize) to u64");
-            first_output_index = first_output_index.checked_add(tx_output_count).ok_or(
-                ScanError::InvalidScannableBlock(
-                    "cumulative output index isn't representable as a u64",
-                ),
-            )?;
         }
 
         // Note: Shekyl V3 dropped the legacy unencrypted PaymentId variant outright.
@@ -1146,9 +1142,9 @@ impl<R: Receive> InternalScanner<R> {
 /// its key MUST be checked against the local database for prior observation
 /// (burning bug protection).
 ///
-/// The scanner computes key images at scan time. All HKDF-derived secrets
-/// (ho, y, z, k_amount) are stored in the returned `RecoveredWalletOutput`
-/// to avoid re-derivation at sign time.
+/// The scanner computes key images at scan time. The HKDF-derived secrets
+/// (ho, y, z, k_amount) are dropped once the key image is made; signing
+/// re-derives them inside the key owner.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Scanner(InternalScanner<SoloReceive>);
 
@@ -1216,6 +1212,30 @@ impl Scanner {
     ) -> Result<ScanOutcome, ScanError> {
         self.0
             .scan_with_cancel(block, is_cancelled)
+            .map(ScanOutcome::from_tx_scan)
+    }
+
+    /// Scan one transaction of a block, the step a key owner takes at a
+    /// time so a signing asked meanwhile waits for one transaction, not a
+    /// block (Rick, 2026-12-26). `tx` is one of
+    /// [`ScannableBlock::into_transactions`]; its outputs are recovered as
+    /// [`Self::scan_with_cancel`] recovers them in its block, and a
+    /// transaction with more than [`MAX_OUTPUTS`] is refused before any
+    /// output is read. `is_cancelled` is read before each output, as there.
+    ///
+    /// # Errors
+    ///
+    /// The scanner's refusal of a malformed transaction.
+    pub fn scan_transaction_with_cancel(
+        &self,
+        tx: &TxToScan,
+        is_cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<ScanOutcome, ScanError> {
+        if is_cancelled() {
+            return Ok(ScanOutcome::Cancelled);
+        }
+        self.0
+            .scan_transaction_with_cancel(tx.first_output_index, tx.hash, &tx.tx, is_cancelled)
             .map(ScanOutcome::from_tx_scan)
     }
 

@@ -22,7 +22,7 @@ fn a_deadline_is_not_a_closed_connection() {
         ExchangeEnd::Failed(ChannelFault::TimedOut)
     ));
     assert!(matches!(
-        exchange_end(Some(Ok(b"ok".to_vec()))),
+        exchange_end(Some(Ok(Bounded::Within(b"ok".to_vec())))),
         ExchangeEnd::Answer(body) if body == b"ok"
     ));
 }

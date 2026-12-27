@@ -358,6 +358,76 @@ impl Session {
     }
 }
 
+/// The call the [`stating`] node answers with its two bytes.
+pub(super) fn cut_call() -> Vec<u8> {
+    br#"{"jsonrpc":"2.0","id":1,"method":"chain_height","params":{}}"#.to_vec()
+}
+
+/// A node whose reply to each call but `version` states a
+/// `Content-Length` of `stated` and sends two bytes, `{}`, then ends: at
+/// 100, a reply cut short; at 2, a whole one, the control that the two
+/// bytes reach the client. `version` is the session's own first record
+/// ([`client::Session::confirm`]); answered whole, the session is open
+/// when the caller's call arrives, and the call's reply is the cut one.
+pub(super) fn stating(stated: usize) -> impl FnOnce(axum::Router) -> axum::Router {
+    move |router| {
+        router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                let (parts, body) = request.into_parts();
+                let body = axum::body::to_bytes(body, 1 << 16)
+                    .await
+                    .expect("a request");
+                let method = serde_json::from_slice::<Value>(&body)
+                    .ok()
+                    .and_then(|call| call["method"].as_str().map(str::to_owned));
+                if method.as_deref() == Some("version") {
+                    let request = axum::extract::Request::from_parts(parts, body.into());
+                    return next.run(request).await;
+                }
+                axum::response::Response::builder()
+                    .header("content-type", "application/json")
+                    .header("content-length", stated.to_string())
+                    .body(axum::body::Body::new(TwoBytes::default()))
+                    .expect("a response")
+            },
+        ))
+    }
+}
+
+/// `{}`, then a pause, so the server writes the two bytes before the body
+/// ends, then the end. No length of its own to say, so the reply's
+/// `Content-Length` is what the node states.
+#[derive(Default)]
+struct TwoBytes {
+    sent: bool,
+    pause: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl hyper::body::Body for TwoBytes {
+    type Data = hyper::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        use std::task::Poll;
+        if !self.sent {
+            self.sent = true;
+            return Poll::Ready(Some(Ok(hyper::body::Frame::data(
+                hyper::body::Bytes::from_static(b"{}"),
+            ))));
+        }
+        let pause = self.pause.get_or_insert_with(|| {
+            Box::pin(tokio::time::sleep(std::time::Duration::from_millis(100)))
+        });
+        match std::future::Future::poll(pause.as_mut(), cx) {
+            Poll::Ready(()) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
 pub(super) fn code(reply: &Value) -> Option<&str> {
     reply["error"]["data"]["code"].as_str()
 }

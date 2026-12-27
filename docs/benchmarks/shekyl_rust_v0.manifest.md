@@ -190,13 +190,18 @@ source-of-truth for the synthetic transfer shape.
 - Predicate evaluation per transfer, in that precedence:
   - `td.spent`, `td.unspendable` and the in-flight lock lookup
     short-circuit.
-  - the reference rule: `in_tree_at_reference(td.eligible_height,
-    reference)` at the horizon's one reference block.
+  - the readiness rule (`SpendHorizon::ready`):
+    `in_tree_at_reference(td.eligible_height, reference)` at the
+    horizon's one reference block, then the block the session's reorg
+    depth deep (`td.block_height + reorg_depth <= tip`; Rick,
+    2026-12-26).
 - Accumulate per-class running totals in locals, and keep the least
-  eligible height among the incoming outputs.
-- After the walk: the wait at that least eligible height, once (the wait
-  never falls as the eligible height rises), and the in-flight sends'
-  outgoing and change. With a send in flight, one more pass first finds
+  first ready tip among the incoming outputs (`SpendHorizon::ready_at`:
+  the later of `first_tip_holding(td.eligible_height)` and
+  `td.block_height + reorg_depth`).
+- After the walk: the wait to that least ready tip, once
+  (`SpendHorizon::wait_until`), and the in-flight sends' outgoing and
+  change. With a send in flight, one more pass first finds
   the in-flight inputs a scan has spent; the empty journal skips it.
 - Return the summary.
 
@@ -210,6 +215,14 @@ source-of-truth for the synthetic transfer shape.
   "balanced classification spread" that `BM_balance_compute` in the
   C++ harness uses (`wallet2_baseline_v0.manifest.md`
   §`BM_balance_compute`).
+
+**The reorg depth's operations (#2078).** The depth comparison on each
+row in the tree and the ready tip on each incoming row are new in the
+hot loop. Instructions at N = 100 / 1,000 / 10,000: 2,090 / 17,228 /
+168,537 before, 2,473 / 20,763 / 203,571 after (+18 to +21 %, about 3.5
+instructions a row). A wait taken per incoming row, as the first build
+of the rule did, cost 4,472 / 38,746 / 381,296. The rise is gated once
+and absorbed by the rolling baseline on the next `dev` rotation.
 
 **Measurement boundary.** The inner closure is
 `BalanceSummary::compute(black_box(transfers), horizon, black_box(&journal))`
@@ -374,8 +387,8 @@ regression in one half be attributed correctly.
   (mirrors a single-tx multi-output layout, the common fan-out case).
 - For each `i ∈ [0, K)`:
   - `WalletOutput::new_for_test(tx_hash, i, global_index = 1_000+i,
-    key = unique_point(1_000+i), key_offset = ZERO,
-    commitment = Commitment::new(ONE, 1_000+i), subaddress = None)`.
+    key = unique_point(1_000+i),
+    commitment = &Commitment::new(ONE, 1_000+i), subaddress = None)`.
   - `RecoveredWalletOutput::new_for_test(wo, eligible_height =
     1_000+i)`.
 - `unique_point(seed)` is `seed · G` (Ed25519 basepoint) with `seed`
@@ -643,6 +656,11 @@ outside the measured region.
 **Known gaps.** The gate does not count the round trip to the
 ledger owner or the curve-tree serve check the owner adds to a
 balance answer.
+
+**The reorg depth's operations (#2078).** The walk gained §2's depth
+comparison and ready tip: 13,534 instructions before, 18,629 after
+(+37.6 %; 30,946 with a wait taken per incoming row). The rise is gated
+once and absorbed by the rolling baseline on the next `dev` rotation.
 
 ## 8. `engine_trait_bench_key_account_public_address` *(deferred to Stage 1 KeyEngine PR)*
 

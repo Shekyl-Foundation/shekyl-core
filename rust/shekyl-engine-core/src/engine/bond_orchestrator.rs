@@ -180,6 +180,11 @@ fn funding_refusal_detail(e: &BondAssemblyError) -> String {
              syncing; retry after the next refresh"
                 .to_owned()
         }
+        BondAssemblyError::FundingNotYetDeep { .. } => {
+            "a persona funding output is not yet deep enough in the chain to spend; \
+             wait a few blocks and retry"
+                .to_owned()
+        }
         other => other.to_string(),
     }
 }
@@ -318,6 +323,13 @@ pub enum StakeError {
     /// wallet sync, then stake again. Nothing was built.
     #[error("the wallet has not synced a block yet")]
     NotSynced,
+    /// The node names more closed shards than this wallet's scans allow
+    /// it: the node is ahead of the wallet (Rick, 2026-12-26). Its shard
+    /// list is not read past the bound the wallet's own scan sets, so the
+    /// remedy is the not-synced one: let the wallet sync, then stake again.
+    /// Nothing was built.
+    #[error("the node is ahead of this wallet: let the wallet sync, then stake again")]
+    BehindTheNode,
     /// A wallet-state read failed before anything was built (the pending
     /// seal, persona id, tree depth): funding cannot fix it, so this arm
     /// keeps its own diagnosis (rule 82's misdiagnosis guard).
@@ -500,14 +512,15 @@ where
     /// own output ([`plan_funding`] over `own`) out of the sealed records,
     /// the floor and fee it must cover (including the
     /// [`BondAssemblyError::BondFloorZero`] typed refusal), and the reference
-    /// at `reference_height` (the canonical one for the daemon-claimed tip,
-    /// BD-Q3).
+    /// at `horizon`'s (the canonical one for the daemon-claimed tip,
+    /// BD-Q3). The funding is spent only once it is ready at `horizon`:
+    /// in that reference's tree and the session's reorg depth deep.
     #[allow(clippy::too_many_arguments)] // the post's full funding surface
     pub(crate) async fn bond_funding_at(
         self_arc: Arc<RwLock<Self>>,
         store: &PendingPostStore<WalletFilePendingSealStore>,
         curve_tree: &CurveTreeHandle,
-        reference_height: BlockHeight,
+        horizon: shekyl_engine_state::SpendHorizon,
         tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
         p_slot: PSlot,
         holdings: &HoldingsDescriptor,
@@ -515,6 +528,12 @@ where
         pruning_landed: &SpentRecordsDurablyPruned,
         own: &[GlobalOutputIndex],
     ) -> Result<BondFunding, BondAssemblyError> {
+        let reference_height =
+            horizon
+                .reference()
+                .ok_or(BondAssemblyError::ReferenceResyncing {
+                    detail: "chain too short to anchor a reference",
+                })?;
         let (reference, tree_depth) =
             reference_block_at(curve_tree, reference_height, tip_hash_at).await?;
 
@@ -537,7 +556,7 @@ where
             basis.pscan().map_or(&[][..], |s| s.funding_outputs()),
             p_slot,
             own,
-            reference_height,
+            horizon,
         )?;
 
         let floor = AtomicUnits::from_raw(bond_floor(
@@ -666,7 +685,14 @@ where
             needed,
             funding_fee,
             admissible_from,
-        } = Self::prepare_stake(&services.daemon, &services.curve_tree, request).await?;
+        } = Self::prepare_stake(
+            &services.daemon,
+            &services.curve_tree,
+            crate::engine::market_stake::coverage_ceiling(services.files.clone(), &services.ledger)
+                .await?,
+            request,
+        )
+        .await?;
 
         // The whole balance, spendable yet or not: what cannot be spent yet
         // will be by the time the shards are here. The same authorization

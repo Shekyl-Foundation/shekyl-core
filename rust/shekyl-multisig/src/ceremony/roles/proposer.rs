@@ -27,7 +27,7 @@ use shekyl_curve_primitives::Commitment as Opening;
 use shekyl_fcmp::frost_sal::{
     complete, participant, read_share, SalShare, SalSignatureMachine, SalSigningParams,
 };
-use shekyl_fcmp::proof::{prove_with_sal, ProveInputLeafChunk};
+use shekyl_fcmp::proof::{prove_with_sal, ProveInputLeafChunk, SpendWitness};
 use shekyl_wire::{Ct, Transaction};
 
 use super::super::context::SigningContext;
@@ -368,7 +368,7 @@ fn prove_membership(
     let params: Vec<_> = (0..ctx.inputs.len())
         .map(|input| ctx.params(input))
         .collect();
-    let proved = prove_with_sal(
+    let proved = prove_with_sal(SpendWitness::from_sal_pairs(
         params
             .iter()
             .map(|p| p.rerandomized().input())
@@ -384,7 +384,7 @@ fn prove_membership(
             .collect::<Vec<_>>(),
         leaf_chunks,
         ctx.fcmp_layers,
-    )?;
+    )?)?;
     VerifiedMembershipProof::verify(ctx, proved.proof.data)
 }
 

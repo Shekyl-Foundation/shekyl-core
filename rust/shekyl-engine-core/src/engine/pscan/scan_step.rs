@@ -856,7 +856,7 @@ pub(crate) fn run_dual_extractor(
                     index_in_transaction: wo.index_in_transaction(),
                     gindex: shekyl_types::GlobalOutputIndex::from_raw(wo.index_on_blockchain()),
                     output_key: wo.key().compress().to_bytes(),
-                    commitment: wo.commitment().calculate().compress().to_bytes(),
+                    commitment: wo.commitment().point(),
                     ciphertext_x25519: ct.x25519,
                     ciphertext_ml_kem: ct.ml_kem.clone(),
                     amount: out.amount(),

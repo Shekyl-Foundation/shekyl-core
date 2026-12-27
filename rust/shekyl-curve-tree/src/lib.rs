@@ -71,10 +71,11 @@ pub use client::{
     OwnedRegistration, OwnershipSync, RawOutput, TxLeafInputs,
 };
 pub use reference::{
-    blocks_until_in_tree, drained_through, in_tree_at_reference, proof_expired, proof_submittable,
-    reference_block_age, select_reference_height, should_reanchor, tip_blocks_until_in_tree,
-    two_sided_reference_height, TwoSidedRefusal, DISPATCHED_PROOF_LIFE, PROOF_VALIDITY_HORIZON,
-    REBUILD_AT, REFERENCE_BLOCK_MAX_AGE, REFERENCE_BLOCK_MIN_AGE, REF_ANCHOR_AGE,
+    blocks_until_in_tree, drained_through, first_tip_holding, in_tree_at_reference, proof_expired,
+    proof_submittable, reference_block_age, select_reference_height, should_reanchor,
+    tip_blocks_until_in_tree, two_sided_reference_height, TwoSidedRefusal, DISPATCHED_PROOF_LIFE,
+    PROOF_VALIDITY_HORIZON, REBUILD_AT, REFERENCE_BLOCK_MAX_AGE, REFERENCE_BLOCK_MIN_AGE,
+    REF_ANCHOR_AGE,
 };
 pub use segment::{
     leaves_per_segment, outputs_per_node, segment_freeze_eligible, SegmentId,

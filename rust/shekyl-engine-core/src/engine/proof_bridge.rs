@@ -4,33 +4,43 @@
 // BSD-3-Clause
 
 //! Proof-generation bridge: the crypto bodies behind the [`KeyActor`](crate::engine::key_actor::KeyActor)'s
-//! inbound-tx-proof and reserve-proof messages (WI-RPC-3, Phase 2c).
+//! proof messages (WI-RPC-3, Phase 2c): the inbound tx proof, the reserve
+//! proof and the outbound tx proof.
 //!
-//! Both proof kinds sign with actor-owned key material (view secret for
-//! INBOUND tx proofs, spend secret for reserve proofs), so generation runs
-//! *inside* the key actor: the request carries only public on-chain data
-//! (stored source ciphertexts, key images, output keys) and the reply is
-//! the sealed proof blob — no scalar crosses the mailbox in either
-//! direction (rule 36 secret-locality; `STAGE_2_KEY_ENGINE_ACTOR.md` §3.2).
+//! The inbound and reserve proofs sign with actor-owned key material (view
+//! secret for INBOUND tx proofs, spend secret for reserve proofs), so
+//! generation runs *inside* the key actor: the request carries only public
+//! on-chain data (stored source ciphertexts, key images, output keys) and
+//! the reply is the sealed proof blob — no scalar crosses the mailbox in
+//! either direction (rule 36 secret-locality; `STAGE_2_KEY_ENGINE_ACTOR.md`
+//! §3.2).
 //!
-//! OUTBOUND tx proofs are deliberately **not** here: they sign with the
-//! retained per-tx secret (`TxMetaBlock.tx_keys`), which is engine-state,
-//! not actor key material — the proofs workflow calls
-//! [`shekyl_proofs::tx_proof::generate_outbound_proof`] directly.
+//! The OUTBOUND tx proof signs with the transaction's own secret key, which
+//! the ledger stores today (`TxMetaBlock.tx_keys`). It also runs inside the
+//! key actor ([`generate_outbound_proof`]): the key owner's handler asks the
+//! ledger owner for the stored key, whose answer opens it into a wiped cell
+//! and moves it to the key owner without copying the seed, and no other
+//! task holds it. The crypto lane's derivation round removes it: the key
+//! owner then derives the key from its own secret and the send's journal
+//! row, and asks the ledger nothing.
 //!
-//! These bodies are shared free functions over `&LocalKeys`: tests
-//! exercise the same body directly against a `LocalKeys::from_test_seed`
-//! fixture and through the actor mailbox.
+//! These bodies are shared free functions: tests exercise the same body
+//! directly against a `LocalKeys::from_test_seed` fixture and through the
+//! actor mailbox.
 
-use shekyl_crypto_pq::kem::HybridCiphertext;
+use shekyl_crypto_pq::kem::{HybridCiphertext, SharedSecret};
 use shekyl_crypto_pq::key_image::KeyImage;
 use shekyl_crypto_pq::output::{derive_proof_secrets, recover_combined_ss};
+use shekyl_crypto_pq::TxKey;
 use shekyl_network::NetworkId;
 use shekyl_proofs::reserve_proof::{self, ReserveOutputEntry};
-use shekyl_proofs::tx_proof;
+use shekyl_proofs::tx_proof::{self, OnChainOutput};
 
 use super::error::KeyEngineError;
+use super::ledger_owner::SendRow;
 use super::local_keys::LocalKeys;
+use super::proofs::ProofsError;
+use super::proofs_chain_facts::ChainTx;
 
 /// One owned output an INBOUND tx proof discloses: its position in the
 /// containing tx plus the stored hybrid KEM ciphertext the scan path
@@ -96,6 +106,99 @@ pub(crate) struct ReserveProofRequest {
     /// The outputs to disclose (selection — largest-first, amount-bounded
     /// or prove-all — is workflow policy, done before the request).
     pub outputs: Vec<ReserveProofOutput>,
+}
+
+/// Actor request for an OUTBOUND tx proof: "this wallet's send paid the
+/// named address". The proof signs with the send's own transaction key,
+/// which the key owner asks the ledger owner for
+/// ([`KeyEngineHandle::generate_outbound_proof`](super::key_actor::KeyEngineHandle::generate_outbound_proof)).
+pub(crate) struct OutboundProofRequest {
+    /// The id of the network the proof is valid on (the signing envelope
+    /// §2.3).
+    pub network_id: NetworkId,
+    /// The send being proven: its journal row, as the ledger owner answered.
+    pub row: SendRow,
+    /// The transaction as the daemon serves it: its outputs and its public
+    /// key.
+    pub chain: ChainTx,
+    /// Canonical address bytes of the counterparty the proof binds to.
+    pub address_bytes: Vec<u8>,
+    /// The counterparty's X25519 view public key.
+    pub recipient_x25519_pk: [u8; 32],
+    /// The counterparty's ML-KEM encapsulation key.
+    pub recipient_ml_kem_ek: Vec<u8>,
+    /// Caller-supplied challenge message sealed into the Schnorr challenge.
+    pub message: Vec<u8>,
+}
+
+/// Generate an OUTBOUND tx proof with the send's transaction key. Returns
+/// the raw `shekyl-proofs` wire blob (the workflow adds the direction byte
+/// and the armor).
+///
+/// Any 32 bytes open as a key, so the key is the transaction's only when
+/// it makes the transaction's public key: otherwise
+/// [`ProofsError::TxSecretMismatch`], and no proof is made that every
+/// verifier would refuse. A transaction with no output to the counterparty
+/// under the key is [`ProofsError::NoProvableOutputs`].
+pub(crate) fn generate_outbound_proof(
+    tx_key: &TxKey,
+    req: &OutboundProofRequest,
+) -> Result<Vec<u8>, ProofsError> {
+    if !req.chain.tx_public_key.is(tx_key.public_bytes()) {
+        return Err(ProofsError::TxSecretMismatch);
+    }
+    let recipient_outputs = discover_recipient_outputs(
+        tx_key,
+        &req.recipient_x25519_pk,
+        &req.recipient_ml_kem_ek,
+        &req.chain.outputs,
+    );
+    if recipient_outputs.is_empty() {
+        return Err(ProofsError::NoProvableOutputs(
+            "no output of the named transaction pays the given address under the retained tx key"
+                .into(),
+        ));
+    }
+    Ok(tx_proof::generate_outbound_proof_with_secrets(
+        &req.network_id,
+        tx_key,
+        &req.row.txid().to_bytes(),
+        &req.address_bytes,
+        &req.message,
+        &recipient_outputs,
+    )?)
+}
+
+/// Which outputs of `on_chain` derive to the recipient under `tx_key` —
+/// exactly the verifier's KEM re-derivation check
+/// (`verify_outbound_proof` compares the re-derived ephemeral key and
+/// ML-KEM ciphertext against chain data), run generator-side so the
+/// proof names precisely the outputs that will verify.
+///
+/// Returns `(vout_index, combined_ss)` pairs (strictly increasing by
+/// index, by construction) so generation can reuse the derived shared
+/// secrets via [`tx_proof::generate_outbound_proof_with_secrets`] instead
+/// of running the hybrid KEM a second time per output. Each returned
+/// `SharedSecret` is `ZeroizeOnDrop`; non-matching derivations drop —
+/// and wipe — inside the loop.
+pub(crate) fn discover_recipient_outputs(
+    tx_key: &TxKey,
+    recipient_x25519_pk: &[u8; 32],
+    recipient_ml_kem_ek: &[u8],
+    on_chain: &[OnChainOutput],
+) -> Vec<(u64, SharedSecret)> {
+    let mut recipient_outputs = Vec::new();
+    for (idx, out) in (0u64..).zip(on_chain) {
+        let Ok((ss, eph_pk, ml_kem_ct)) =
+            tx_key.rederive_combined_ss(recipient_x25519_pk, recipient_ml_kem_ek, idx)
+        else {
+            continue;
+        };
+        if eph_pk == out.x25519_eph_pk && ml_kem_ct == out.ml_kem_ct {
+            recipient_outputs.push((idx, ss));
+        }
+    }
+    recipient_outputs
 }
 
 /// Re-derive the per-output [`shekyl_crypto_pq::output::ProofSecrets`]

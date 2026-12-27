@@ -213,6 +213,23 @@ pub fn blocks_until_in_tree(
     }
 }
 
+/// The first tip whose reference block's tree holds a leaf maturing at
+/// `maturity_height`: the leaf enters the tree when block
+/// `maturity_height + 1` connects, and a wallet anchors to that block
+/// [`REF_ANCHOR_AGE`] blocks later. A wallet at a later tip holds it too.
+///
+/// [`tip_blocks_until_in_tree`] is this height's distance from a tip, so a
+/// caller with many leaves keeps the least of these heights and measures
+/// the distance once.
+#[inline]
+#[must_use]
+pub fn first_tip_holding(maturity_height: shekyl_types::BlockHeight) -> shekyl_types::BlockHeight {
+    /// The block that drains the leaf, then the anchor's age.
+    const AFTER_MATURITY: shekyl_types::BlockCount =
+        shekyl_types::BlockCount::from_raw(1 + REF_ANCHOR_AGE.to_raw());
+    maturity_height.saturating_add(AFTER_MATURITY)
+}
+
 /// Blocks the tip must advance from `tip` until a leaf maturing at
 /// `maturity_height` is in the tree of the reference block a wallet at that
 /// tip anchors to ([`select_reference_height`]). Zero when it already is.
@@ -413,6 +430,14 @@ mod tests {
                     BlockCount::from_raw(searched),
                     "tip {tip}, maturity {maturity}"
                 );
+                assert_eq!(
+                    first_tip_holding(m).saturating_sub(BlockHeight::from_raw(tip)),
+                    BlockCount::from_raw(searched),
+                    "first tip holding, from tip {tip}, maturity {maturity}"
+                );
+                if tip == 0 {
+                    assert_eq!(first_tip_holding(m), BlockHeight::from_raw(searched));
+                }
             }
         }
     }

@@ -11,7 +11,10 @@
 
 use super::*;
 use crate::engine::test_support::funding_record;
+use shekyl_curve_tree::REF_ANCHOR_AGE;
 use shekyl_engine_state::pscan_state::MintLineageOutput;
+use shekyl_engine_state::{SpendHorizon, MIN_REORG_DEPTH};
+use shekyl_types::{BlockCount, BlockHeight};
 
 /// A mature funding record: `funding_record` derives
 /// `spendable_height = height + SPENDABLE_AGE (10)`, so a record minted at
@@ -82,6 +85,21 @@ fn swept(
     witness: &NoExitOwed,
     reserved: &[u64],
 ) -> Result<Vec<u64>, DrainOrchestrationError> {
+    let horizon = SpendHorizon::anchored(
+        BlockHeight::from_raw(REF + 6),
+        BlockHeight::from_raw(REF),
+        MIN_REORG_DEPTH,
+    );
+    swept_at(records, witness, reserved, horizon)
+}
+
+/// [`swept`] at `horizon`.
+fn swept_at(
+    records: &[PFundingOutputRecord],
+    witness: &NoExitOwed,
+    reserved: &[u64],
+    horizon: SpendHorizon,
+) -> Result<Vec<u64>, DrainOrchestrationError> {
     let reserved = reserved
         .iter()
         .copied()
@@ -93,8 +111,7 @@ fn swept(
             records,
             shekyl_types::PSlot::from_raw(0),
             &reserved,
-            BlockHeight::from_raw(REF + 6),
-            BlockHeight::from_raw(REF),
+            horizon,
         )
         .map(|coins| coins.iter().map(|r| r.gindex.to_raw()).collect())
 }
@@ -315,5 +332,47 @@ fn orchestrate_drain_is_a_free_function_over_its_witnesss_coins() {
     assert!(
         !body.contains("scoped_records("),
         "the pipeline takes no coins past its witness"
+    );
+}
+
+/// A session that follows reorgs 25 deep drains neither the persona's pair
+/// nor an ended plan's funding while its block is 24 deep, though both are
+/// long in the reference's tree; at 25 deep it drains both
+/// (`spend readiness = max(17, depth)`). Red edits: check only the tree in
+/// [`BackingSet::designate_pair`], or in the plan-funding filter of
+/// `NoExitOwed::coins`.
+#[test]
+fn a_drain_waits_for_the_sessions_reorg_depth() {
+    let depth = BlockCount::from_raw(25);
+    let at = |deep: u64| {
+        let tip = BlockHeight::from_raw(90 + deep);
+        SpendHorizon::anchored(tip, tip - REF_ANCHOR_AGE, depth)
+    };
+    let pair = [mature(10, 40), mature(11, 60)];
+    assert!(matches!(
+        swept_at(&pair, &exited(), &[], at(24)),
+        Err(DrainOrchestrationError::Pair(
+            PersonaPairError::NotYetProvable { wait }
+        )) if wait == BlockCount::ONE
+    ));
+    assert_eq!(
+        swept_at(&pair, &exited(), &[], at(25)).expect("deep enough"),
+        [10, 11]
+    );
+
+    let ended = NoExitOwed {
+        owed: OwedCoins::PlanFunding(vec![GlobalOutputIndex::from_raw(4)]),
+        ..exited()
+    };
+    let funding = [sent_by_a_stranger(4, 500)];
+    assert!(matches!(
+        swept_at(&funding, &ended, &[], at(24)),
+        Err(DrainOrchestrationError::Plan(
+            DrainError::SweepNothingSpendable
+        ))
+    ));
+    assert_eq!(
+        swept_at(&funding, &ended, &[], at(25)).expect("deep enough"),
+        [4]
     );
 }

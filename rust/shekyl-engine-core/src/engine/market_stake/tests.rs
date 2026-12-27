@@ -537,3 +537,21 @@ fn no_type_that_holds_the_set_prints_it() {
         assert!(!said.contains("61423"), "{said}");
     }
 }
+
+/// A shard list longer than this wallet's scans allow is the node ahead of
+/// the wallet, whose remedy is to sync first; any other read failure is the
+/// node's. Red edit: drop the `ReplyPastBound` arm, and the long list
+/// answers as a node fault.
+#[test]
+fn a_shard_list_past_the_wallet_s_ceiling_asks_the_wallet_to_sync() {
+    use shekyl_rpc_client::{ReplyBound, RpcError};
+    let past = ReplyBound::bytes(1).exceeded();
+    assert!(matches!(
+        super::quote::coverage_unread(&past),
+        StakeError::BehindTheNode
+    ));
+    assert!(matches!(
+        super::quote::coverage_unread(&RpcError::ConnectionError("down".into())),
+        StakeError::NodeRead { .. }
+    ));
+}

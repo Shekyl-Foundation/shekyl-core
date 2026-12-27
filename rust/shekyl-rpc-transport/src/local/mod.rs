@@ -71,7 +71,8 @@ use shekyl_rpc_rendezvous::{
 use shekyl_rpc_types::endpoint::JSON_RPC_PATH;
 use zeroize::Zeroizing;
 
-use crate::JsonRpcError;
+use crate::reply_bound::Bounded;
+use crate::{JsonRpcError, ReplyBound};
 
 #[cfg(test)]
 mod cancel_tests;
@@ -515,21 +516,28 @@ impl LocalTarget {
     /// [`LocalFault`], from the dial or the exchange; a call the deadline
     /// ends is [`LocalFault::Unreachable`].
     pub fn post(&self, body: &[u8], within: Duration) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
-        self.post_on(&line::Line::uncut(), body, within)
+        match self.post_on(&line::Line::uncut(), body, within, None)? {
+            Bounded::Within(reply) => Ok(reply),
+            // No bound was asked, and a reply read with none is never over
+            // one; the arm is the type's, not a path.
+            Bounded::Over(bound) => Err(LocalFault::Unreachable(bound.exceeded().to_string())),
+        }
     }
 
     /// [`Self::post`] on a line its waiter can cut: nothing is sent once it
-    /// is, and an exchange under way ends with it.
+    /// is, and an exchange under way ends with it. A reply past `bound` is
+    /// read no further.
     fn post_on(
         &self,
         line: &line::Line,
         body: &[u8],
         within: Duration,
-    ) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+        bound: Option<ReplyBound>,
+    ) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
         let deadline = Instant::now() + within;
         line.held().map_err(hung_up)?;
         let stream = self.dial_by(Some(deadline))?;
-        exchange(stream, line, body, deadline, within)
+        exchange(stream, line, body, deadline, within, bound)
     }
 
     /// One call of method `M`, the same envelope and checks a channel call
@@ -709,13 +717,14 @@ fn exchange(
     body: &[u8],
     deadline: Instant,
     within: Duration,
-) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
     let cut = stream
         .try_clone()
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
     let under_way = line.open(cut).map_err(hung_up)?;
     let mut stream = Deadlined { stream, deadline };
-    let reply = post_over(&mut stream, body).map_err(|e| {
+    let reply = post_over_within(&mut stream, body, bound).map_err(|e| {
         if Instant::now() >= deadline {
             no_reply(within)
         } else {
@@ -799,7 +808,8 @@ fn exchange(
     body: &[u8],
     deadline: Instant,
     within: Duration,
-) -> Result<Zeroizing<Vec<u8>>, LocalFault> {
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault> {
     use std::sync::mpsc::RecvTimeoutError;
 
     /// How often a stopped call cancels the thread's I/O again.
@@ -819,7 +829,7 @@ fn exchange(
             // Said on the way out too, so a thread that panicked is heard:
             // the line's own sender keeps the channel open.
             let ended = Ended(send);
-            let reply = post_over(&mut stream, &body);
+            let reply = post_over_within(&mut stream, &body, bound);
             drop(ended.0.send(Event::Reply(reply)));
         })
         .map_err(|e| LocalFault::Unreachable(e.to_string()))?;
@@ -904,7 +914,7 @@ impl Write for Stoppable {
 #[derive(Debug)]
 enum Event {
     /// The exchange ended, with the reply or the failure.
-    Reply(Result<Zeroizing<Vec<u8>>, String>),
+    Reply(Result<Bounded<Zeroizing<Vec<u8>>>, String>),
     /// The thread ended.
     Ended,
     /// The line was cut.
@@ -936,6 +946,58 @@ pub fn post_over<S: Read + Write>(
     stream: &mut S,
     payload: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, String> {
+    write_request(stream, payload)?;
+    let mut raw = Zeroizing::new(Vec::new());
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read response: {e}"))?;
+    http_body(&raw)
+}
+
+/// [`post_over`] under `bound`: the read stops once the reply passes what
+/// a body of that bound can come to with its head and framing
+/// ([`crate::reply_bound::framed`]), and a decoded body past the bound is
+/// [`Bounded::Over`]. With no bound it is [`post_over`].
+fn post_over_within<S: Read + Write>(
+    stream: &mut S,
+    payload: &[u8],
+    bound: Option<ReplyBound>,
+) -> Result<Bounded<Zeroizing<Vec<u8>>>, String> {
+    let Some(bound) = bound else {
+        return post_over(stream, payload).map(Bounded::Within);
+    };
+    write_request(stream, payload)?;
+    let framed = crate::reply_bound::framed(bound);
+    // One byte past the limit tells a reply that reached it from one that
+    // passed it.
+    let read_at_most = u64::try_from(framed)
+        .ok()
+        .and_then(|limit| limit.checked_add(1))
+        .unwrap_or(u64::MAX);
+    let mut raw = Zeroizing::new(Vec::new());
+    Read::by_ref(stream)
+        .take(read_at_most)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read response: {e}"))?;
+    if raw.len() > framed {
+        return Ok(Bounded::Over(bound));
+    }
+    // A reply that states a length past the bound is past it, however much
+    // of it was sent: the channel's reader refuses it the same way, before
+    // the body.
+    let (head, _) = head_and_body(&raw)?;
+    if content_length(head)?.is_some_and(|stated| stated > bound.get()) {
+        return Ok(Bounded::Over(bound));
+    }
+    let body = http_body(&raw)?;
+    if body.len() > bound.get() {
+        return Ok(Bounded::Over(bound));
+    }
+    Ok(Bounded::Within(body))
+}
+
+/// Write one `Connection: close` request for the JSON-RPC path.
+fn write_request<S: Write>(stream: &mut S, payload: &[u8]) -> Result<(), String> {
     let request = format!(
         "POST {JSON_RPC_PATH} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -944,28 +1006,24 @@ pub fn post_over<S: Read + Write>(
     stream
         .write_all(request.as_bytes())
         .and_then(|()| stream.write_all(payload))
-        .map_err(|e| format!("write request: {e}"))?;
-    let mut raw = Zeroizing::new(Vec::new());
-    stream
-        .read_to_end(&mut raw)
-        .map_err(|e| format!("read response: {e}"))?;
-    http_body(&raw)
+        .map_err(|e| format!("write request: {e}"))
 }
 
 /// The body of an HTTP/1.1 reply read to its end: a 200's body, de-chunked
 /// when it is chunked. Bytes until reassembled, so a multibyte character
 /// across a chunk boundary survives.
 ///
+/// A body with a `Content-Length` is exactly that long (RFC 9112 §6.3): a
+/// shorter one is a reply cut off, and a longer one is not this reply's,
+/// and neither is read as the reply. Two lengths that disagree, or a length
+/// beside a chunked encoding, are no reply either.
+///
 /// # Errors
 ///
-/// Not an HTTP reply, a status other than 200, or a broken chunk.
+/// Not an HTTP reply, a status other than 200, a body whose length is not
+/// its `Content-Length`, or a broken chunk.
 pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let sep = raw
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| "truncated HTTP response".to_owned())?;
-    let head = std::str::from_utf8(&raw[..sep]).map_err(|_| "non-UTF-8 HTTP header".to_owned())?;
-    let body = &raw[sep + 4..];
+    let (head, body) = head_and_body(raw)?;
     let status_line = head.lines().next().unwrap_or("");
     let status = status_line
         .split_whitespace()
@@ -979,12 +1037,52 @@ pub fn http_body(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         let lower = line.to_ascii_lowercase();
         lower.starts_with("transfer-encoding:") && lower.contains("chunked")
     });
-    if chunked {
-        decode_chunked(body)
-    } else {
-        // `Connection: close`: the body runs to the end.
-        Ok(Zeroizing::new(body.to_vec()))
+    let length = content_length(head)?;
+    match (chunked, length) {
+        (true, Some(_)) => Err("a reply with both a Content-Length and a chunked body".to_owned()),
+        (true, None) => decode_chunked(body),
+        (false, Some(length)) if body.len() != length => Err(format!(
+            "the reply's body is {} bytes, not its Content-Length of {length}",
+            body.len()
+        )),
+        // `Connection: close` with no length: the body runs to the end.
+        (false, _) => Ok(Zeroizing::new(body.to_vec())),
     }
+}
+
+/// An HTTP reply's head, as text, and the bytes after it.
+fn head_and_body(raw: &[u8]) -> Result<(&str, &[u8]), String> {
+    let sep = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "truncated HTTP response".to_owned())?;
+    let head = std::str::from_utf8(&raw[..sep]).map_err(|_| "non-UTF-8 HTTP header".to_owned())?;
+    Ok((head, &raw[sep + 4..]))
+}
+
+/// The reply's `Content-Length`, if it states one. Repeated, every copy
+/// must agree.
+fn content_length(head: &str) -> Result<Option<usize>, String> {
+    let mut length = None;
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        let value = value.trim();
+        let parsed = value
+            .parse::<usize>()
+            .map_err(|_| format!("bad Content-Length: {value:?}"))?;
+        match length {
+            Some(seen) if seen != parsed => {
+                return Err(format!("two Content-Lengths, {seen} and {parsed}"))
+            }
+            _ => length = Some(parsed),
+        }
+    }
+    Ok(length)
 }
 
 /// Decode a chunked body, byte for byte.
@@ -1072,6 +1170,9 @@ pub struct LocalRpc {
     target: Arc<LocalTarget>,
     within: Duration,
     refused: latch::Latch,
+    /// The most a reply may hold ([`Self::reply_bounded`]); `None` reads a
+    /// reply to its end.
+    reply_bound: Option<ReplyBound>,
 }
 
 /// The one clearer of a [`LocalRpc`]'s latch, made with it by
@@ -1125,6 +1226,7 @@ impl LocalRpc {
             target: Arc::new(target),
             within,
             refused: latch::Latch::default(),
+            reply_bound: None,
         }
     }
 
@@ -1175,9 +1277,18 @@ impl LocalRpc {
     #[must_use]
     pub fn bounded(&self, within: Duration) -> Self {
         Self {
-            target: Arc::clone(&self.target),
             within,
-            refused: self.refused.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// This client with each later call's reply bounded by `bound`
+    /// ([`ReplyBound`]): the same target, deadline and latched refusal.
+    #[must_use]
+    pub(crate) fn reply_bounded(&self, bound: ReplyBound) -> Self {
+        Self {
+            reply_bound: Some(bound),
+            ..self.clone()
         }
     }
 
@@ -1194,10 +1305,11 @@ impl Rpc for LocalRpc {
     fn post(&self, body: Vec<u8>) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
         let target = Arc::clone(&self.target);
         let within = self.within;
+        let bound = self.reply_bound;
         let refused = self.refused.clone();
         async move {
             let ticket = refused.begin_meeting().map_err(rpc_error)?;
-            let joined = line::drive(move |line| target.post_on(&line, &body, within)).await;
+            let joined = line::drive(move |line| target.post_on(&line, &body, within, bound)).await;
             let dialled = match joined {
                 Ok(dialled) => dialled,
                 Err(e) => {
@@ -1211,9 +1323,29 @@ impl Rpc for LocalRpc {
             };
             let verdict = concluded(DialKind::Meeting, &dialled);
             refused.finish(ticket, &verdict);
-            dialled.map(|reply| reply.to_vec()).map_err(rpc_error)
+            answered(dialled)
         }
     }
+
+    /// The reply is read no further than `bound`
+    /// ([`Self::reply_bounded`]).
+    fn post_bounded(
+        &self,
+        body: Vec<u8>,
+        bound: ReplyBound,
+    ) -> impl Send + Future<Output = Result<Vec<u8>, RpcError>> {
+        let bounded = self.reply_bounded(bound);
+        async move { bounded.post(body).await }
+    }
+}
+
+/// A call on the owner's leg, as the wallet reads it: the reply, the
+/// daemon's over-long reply ([`ReplyBound::exceeded`]), or the fault.
+fn answered(dialled: Result<Bounded<Zeroizing<Vec<u8>>>, LocalFault>) -> Result<Vec<u8>, RpcError> {
+    dialled
+        .map_err(rpc_error)?
+        .answer()
+        .map(|reply| reply.to_vec())
 }
 
 /// How a call on the owner's leg ended, for a client whose door is still
@@ -1257,8 +1389,9 @@ impl LocalRpc {
         };
         let target = Arc::clone(&self.target);
         let within = self.within;
+        let bound = self.reply_bound;
         let joined = line::drive(move |line| {
-            let dialled = target.post_on(&line, &body, within);
+            let dialled = target.post_on(&line, &body, within, bound);
             let found = match &dialled {
                 Err(LocalFault::Service { .. }) => Some(crate::target::service_leg(&target)),
                 _ => None,
@@ -1278,7 +1411,7 @@ impl LocalRpc {
         let Some(found) = found else {
             let verdict = concluded(DialKind::Meeting, &dialled);
             self.refused.finish(ticket, &verdict);
-            return UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error));
+            return UntilService::Owner(answered(dialled));
         };
         match found {
             Ok(Some((leg, bundle))) => {
@@ -1292,11 +1425,11 @@ impl LocalRpc {
             Err(crate::ResolveFault::Service(_)) => {
                 let verdict = concluded(DialKind::Meeting, &dialled);
                 self.refused.finish(ticket, &verdict);
-                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+                UntilService::Owner(answered(dialled))
             }
             Ok(None) => {
                 self.refused.finish(ticket, &latch::Verdict::Spend);
-                UntilService::Owner(dialled.map(|reply| reply.to_vec()).map_err(rpc_error))
+                UntilService::Owner(answered(dialled))
             }
             Err(fault) => {
                 self.refused.finish(ticket, &latch::Verdict::Spend);
@@ -1369,6 +1502,42 @@ mod tests {
         let raw =
             b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
         assert_eq!(http_body(raw).unwrap().as_slice(), b"{}");
+    }
+
+    /// **A body shorter than its `Content-Length` is refused** on the
+    /// owner's leg, as is one longer, two lengths that disagree, and a
+    /// length beside a chunked body. Red edit: in `http_body`, return the
+    /// body whatever its `Content-Length`.
+    #[test]
+    fn a_body_that_is_not_its_content_length_is_refused() {
+        let head = |length: &str| {
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{length}\r\n\r\n")
+        };
+        for (what, raw) in [
+            ("short", format!("{}{{}}", head("Content-Length: 100"))),
+            ("long", format!("{}{{}}{{}}", head("Content-Length: 2"))),
+            (
+                "two lengths",
+                format!("{}{{}}", head("Content-Length: 2\r\nContent-Length: 3")),
+            ),
+            (
+                "length and chunked",
+                format!(
+                    "{}2\r\n{{}}\r\n0\r\n\r\n",
+                    head("Content-Length: 2\r\nTransfer-Encoding: chunked")
+                ),
+            ),
+        ] {
+            let refused = http_body(raw.as_bytes());
+            assert!(refused.is_err(), "{what}: {refused:?}");
+        }
+        let agreed = head("Content-Length: 2\r\ncontent-length: 2");
+        assert_eq!(
+            http_body(format!("{agreed}{{}}").as_bytes())
+                .unwrap()
+                .as_slice(),
+            b"{}"
+        );
     }
 
     #[test]

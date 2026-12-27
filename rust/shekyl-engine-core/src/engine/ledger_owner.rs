@@ -28,7 +28,7 @@
 //!
 //! # Its thread and its longest step
 //!
-//! The owner runs on [`LedgerHome`], a one-worker runtime of its own
+//! The owner runs on an `OwnerHome`, a one-worker runtime of its own
 //! (`OW-R3`): its saves are blocking work. A reader waits behind the owner's
 //! queue, so the owner's longest step is the longest a read can wait
 //! (`OW-R2`). On the floor device (a Raspberry Pi 4, its wallet file on the
@@ -44,7 +44,6 @@
 //! never waits on, so the wait cannot close a cycle.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -53,67 +52,17 @@ use kameo::error::{ActorStopReason, Infallible, PanicError, SendError};
 use kameo::message::Message;
 use shekyl_engine_file::StateWrite;
 use shekyl_engine_state::{InFlightSpendLocks, ReceivedOutput, SendRecord, WalletLedger};
-use shekyl_runtime::{runtime_with_thread_hooks, Pool, RuntimeBudget, ThreadHooks, ThreadName};
 use shekyl_scanner::BalanceSummary;
 use shekyl_types::{BlockHeight, PCanonicalId};
 
 use super::dispatch_durability::LedgerCommit;
 use super::error::PersistenceError;
 use super::local_ledger::LedgerState;
+use super::owner_home::OwnerHome;
 use super::pscan::start::SealedFiles;
 
 /// OS thread name and ledger label of the ledger owner's runtime.
 const LEDGER_THREAD_NAME: &str = "sk-ledger";
-
-/// One worker: the actor loop is one task, and its saves run on it.
-const LEDGER_WORKERS: usize = 1;
-
-/// One blocking thread, the least a runtime takes. The owner blocks only on
-/// its own worker; a merge's write runs on the caller's side, off the owner
-/// ([`MergeSeal`]).
-const LEDGER_BLOCKING: usize = 1;
-
-const LEDGER_WORKER_THREADS: NonZeroUsize = match NonZeroUsize::new(LEDGER_WORKERS) {
-    Some(count) => count,
-    None => panic!("LEDGER_WORKERS is zero"),
-};
-
-const LEDGER_BLOCKING_THREADS: NonZeroUsize = match NonZeroUsize::new(LEDGER_BLOCKING) {
-    Some(count) => count,
-    None => panic!("LEDGER_BLOCKING is zero"),
-};
-
-/// The owner's runtime. Drop stops it without waiting, which is safe from
-/// an async task (`Pool::shutdown_background`).
-struct LedgerHome {
-    pool: Option<Pool>,
-}
-
-impl LedgerHome {
-    fn start() -> Self {
-        let name = ThreadName::new(LEDGER_THREAD_NAME)
-            .unwrap_or_else(|error| panic!("ledger thread name: {error}"));
-        let budget = RuntimeBudget {
-            workers: LEDGER_WORKER_THREADS,
-            blocking: LEDGER_BLOCKING_THREADS,
-        };
-        let pool = runtime_with_thread_hooks(budget, &name, ThreadHooks::pair(|| {}, || {}))
-            .unwrap_or_else(|error| panic!("the wallet ledger runtime could not start: {error}"));
-        Self { pool: Some(pool) }
-    }
-
-    fn runtime(&self) -> &tokio::runtime::Runtime {
-        self.pool.as_ref().expect("the pool is present until drop")
-    }
-}
-
-impl Drop for LedgerHome {
-    fn drop(&mut self) {
-        if let Some(pool) = self.pool.take() {
-            pool.shutdown_background();
-        }
-    }
-}
 
 /// The ledger owner has stopped, so nothing was read or changed: the wallet
 /// closed, and this handle outlived it. (An owner that fails mid-change
@@ -288,6 +237,13 @@ pub(crate) type MergeSeal = Result<SealedLedger, PersistenceError>;
 pub(crate) type Answer<T> = Result<T, Infallible>;
 
 /// The owning actor.
+///
+/// It holds no handle to any other owner, the key owner's included, so it
+/// waits on none, and an owner that waits on it closes no cycle
+/// (`OWNERSHIP_ROUND.md` `OW-R4`). One owner waits on it in a handler: the
+/// key owner's transaction-key operation reads the send's stored key
+/// ([`LedgerHandle::stored_tx_key`]), an interim edge the crypto lane's
+/// derivation round removes.
 pub(crate) struct LedgerActor {
     pub(super) state: LedgerState,
     pub(super) store: Box<dyn LedgerStore>,
@@ -332,14 +288,14 @@ impl Actor for LedgerActor {
 pub struct LedgerHandle {
     actor: ActorRef<LedgerActor>,
     /// Keeps the owner's runtime alive for as long as a handle does.
-    home: Arc<LedgerHome>,
+    home: Arc<OwnerHome>,
 }
 
 impl LedgerHandle {
     /// Spawn the owner over the wallet's opened state, on its own runtime,
     /// saving through `store`.
     pub(crate) fn spawn(state: LedgerState, store: Box<dyn LedgerStore>) -> Self {
-        let home = LedgerHome::start();
+        let home = OwnerHome::start(LEDGER_THREAD_NAME);
         let (started, owner) = std::sync::mpsc::sync_channel(1);
         home.runtime().spawn(async move {
             started
@@ -410,16 +366,17 @@ impl LedgerActor {
 
 #[path = "ledger_messages.rs"]
 mod messages;
+pub(crate) use messages::SendRow;
 
 /// The owner's test hooks.
 #[cfg(any(test, feature = "test-helpers"))]
 #[path = "ledger_owner_test_hooks.rs"]
 mod test_hooks;
-#[cfg(any(test, feature = "test-helpers"))]
-#[allow(unused_imports, reason = "each test target reads a subset")]
-pub(crate) use test_hooks::StateCopy;
 #[cfg(test)]
 use test_hooks::WithState;
+#[cfg(any(test, feature = "test-helpers"))]
+#[allow(unused_imports, reason = "each test target reads a subset")]
+pub(crate) use test_hooks::{LedgerHold, StateCopy};
 
 #[cfg(test)]
 #[path = "ledger_owner_tests.rs"]
