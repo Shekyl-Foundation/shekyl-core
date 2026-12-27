@@ -539,11 +539,8 @@ pub fn classify(
     fresh: Option<&SubmitFacts>,
     caller: SubmitCaller,
 ) -> (Result<Verdict, NoVerdict>, bool) {
-    if admitted(answer) {
-        return (Ok(Verdict::Accepted), true);
-    }
     let verdict = match answer {
-        Answer::Settled(Admission::Admitted { .. }) => Ok(Verdict::Accepted),
+        Answer::Settled(Admission::Admitted { .. }) => return (Ok(Verdict::Accepted), true),
         Answer::Settled(Admission::PoolFull) => Ok(rejected(Rejection::FeeTooLow)),
         Answer::Settled(Admission::Duplicate(Duplicate::OnChain)) => fresh
             .and_then(|fresh| fresh.in_chain)
