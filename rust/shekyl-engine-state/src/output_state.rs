@@ -47,7 +47,7 @@ use crate::transfer::{ReceivedOutput, TransferDetails, SPENDABLE_AGE};
 /// An output is ready when its leaf is in the reference block's tree and
 /// its block is the session's reorg depth deep. The tree alone makes an
 /// output wait until its block is
-/// [`SPENDABLE_AGE`](crate::SPENDABLE_AGE) + 1 +
+/// [`SPENDABLE_AGE`] + 1 +
 /// [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) = 17 blocks deep,
 /// deeper than the default depth
 /// ([`MIN_REORG_DEPTH`](crate::MIN_REORG_DEPTH)), so the depth binds only
@@ -106,7 +106,7 @@ impl SpendHorizon {
     }
 
     /// `behind` is how far `reference` sits behind `tip`. With no reference
-    /// yet, the first one the chain anchors is [`REF_ANCHOR_AGE`] behind
+    /// yet, the first one the chain anchors is [`REF_ANCHOR_AGE`](shekyl_curve_tree::REF_ANCHOR_AGE) behind
     /// the first tip that has one, and that is the gap the tree's wait uses.
     fn new(tip: BlockHeight, reference: Option<BlockHeight>, reorg_depth: BlockCount) -> Self {
         let behind = match reference {

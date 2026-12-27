@@ -35,7 +35,7 @@ pub struct MembershipOnlyProof {
 /// The thin boundary over `shekyl_fcmp::proof::prove_membership_only`: this
 /// crate is engine-core's single production route into the FCMP++ prover
 /// (`shekyl-fcmp` is not a direct production dependency of engine-core), so the
-/// membership-only leg enters here alongside [`sign_transaction_with_terms`].
+/// membership-only leg enters here alongside [`sign_transaction_with_terms`](crate::sign_transaction_with_terms).
 ///
 /// The `SpendInput → ProveInput` conversion is the same as the full-path
 /// signer's step 6, except `pseudo_out_blind` is zero: the membership-only

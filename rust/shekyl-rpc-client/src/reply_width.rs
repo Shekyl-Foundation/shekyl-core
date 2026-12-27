@@ -13,9 +13,9 @@
 //! reader cannot bound that reply, and [`largest_json`] answers `None`.
 //!
 //! Two maxima are not on the shape, and [`Width`] carries them. A list
-//! with one entry per request item ([`Bound::Each`](shekyl_rpc_types::schema::Bound::Each)),
+//! with one entry per request item ([`Bound::Each`]),
 //! or a list whose length the reader counts
-//! ([`Bound::Reader`](shekyl_rpc_types::schema::Bound::Reader)), takes its
+//! ([`Bound::Reader`]), takes its
 //! count from [`Width::each`]. A `bytes` field whose honest length is
 //! below the shape's maximum takes that length from [`Width::bytes`].
 //! Sibling lists that share one reader count are one budget: every entry

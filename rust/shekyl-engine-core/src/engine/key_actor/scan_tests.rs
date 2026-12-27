@@ -7,6 +7,8 @@
 //! meanwhile waits for one transaction, and a refused or dropped step
 //! leaves the owner running.
 
+#![cfg(test)]
+
 use super::tests::{make_blob, one_batch, positions, HoldOwner, TEST_SEED};
 use super::*;
 use shekyl_crypto_pq::account::AllKeysBlob;
