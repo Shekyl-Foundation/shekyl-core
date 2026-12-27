@@ -1,0 +1,56 @@
+== lin-slow-7000: 12 fetches: cut at holder (stall) 2, whole 10
+   holder deltas stall +2 overrun +0; joined stall 2 overrun 0: JOIN MATCHES
+  lin-slow-7000-ns1             0 whole                      whole                        bytes 3,002,957 end  500.3 s gap  12.9 s     6002 B/s xoff 0 
+  lin-slow-7000-ns1             1 whole                      whole                        bytes 3,002,957 end  508.6 s gap   8.2 s     5905 B/s xoff 0 
+  lin-slow-7000-ns1             2 cut at holder (stall)      Stall(Truncated { declared:  bytes 1,732,834 end  343.4 s gap  11.5 s     5048 B/s xoff 0 holder stall at 299.7 s | tor closed 343.4 s REASON=END REMOTE_REASON=DONE
+  lin-slow-7000-ns1             3 whole                      whole                        bytes 3,002,957 end  502.8 s gap  15.9 s     5972 B/s xoff 0 
+  lin-slow-7000-ns2             0 whole                      whole                        bytes 3,002,957 end  493.7 s gap  14.2 s     6082 B/s xoff 0 
+  lin-slow-7000-ns2             1 whole                      whole                        bytes 3,002,957 end  492.5 s gap  15.0 s     6098 B/s xoff 0 
+  lin-slow-7000-ns2             2 whole                      whole                        bytes 3,002,957 end  496.1 s gap  14.7 s     6053 B/s xoff 0 
+  lin-slow-7000-ns2             3 whole                      whole                        bytes 3,002,957 end  491.9 s gap  15.0 s     6105 B/s xoff 0 
+  lin-slow-7000-ns3             0 cut at holder (stall)      Stall(BodyTimeout)           bytes 2,338,562 end  443.4 s gap   7.6 s     5657 B/s xoff 0 holder stall at 417.6 s | tor closed 443.4 s REASON=DONE
+  lin-slow-7000-ns3             1 whole                      whole                        bytes 3,002,957 end  533.5 s gap  24.9 s     5629 B/s xoff 0 
+  lin-slow-7000-ns3             2 whole                      whole                        bytes 3,002,957 end  545.9 s gap   9.8 s     5501 B/s xoff 0 
+  lin-slow-7000-ns3             3 whole                      whole                        bytes 3,002,957 end  503.4 s gap  10.5 s     5965 B/s xoff 0 
+== lin-slow-ctl: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  lin-slow-ctl-ns1              0 whole                      whole                        bytes 3,002,957 end   25.9 s gap   1.1 s   115949 B/s xoff 0 
+  lin-slow-ctl-ns1              1 whole                      whole                        bytes 3,002,957 end    9.0 s gap   0.3 s   335488 B/s xoff 0 
+  lin-slow-ctl-ns1              2 whole                      whole                        bytes 3,002,957 end   16.4 s gap   0.2 s   183544 B/s xoff 0 
+  lin-slow-ctl-ns1              3 whole                      whole                        bytes 3,002,957 end   11.7 s gap   0.1 s   257765 B/s xoff 0 
+  lin-slow-ctl-ns2              0 whole                      whole                        bytes 3,002,957 end   10.8 s gap   0.2 s   278904 B/s xoff 0 
+  lin-slow-ctl-ns2              1 whole                      whole                        bytes 3,002,957 end   11.2 s gap   0.1 s   268433 B/s xoff 0 
+  lin-slow-ctl-ns2              2 whole                      whole                        bytes 3,002,957 end   16.4 s gap   0.8 s   183364 B/s xoff 0 
+  lin-slow-ctl-ns2              3 whole                      whole                        bytes 3,002,957 end    6.9 s gap   0.3 s   436730 B/s xoff 0 
+  lin-slow-ctl-ns3              0 whole                      whole                        bytes 3,002,957 end   25.7 s gap   0.6 s   117038 B/s xoff 0 
+  lin-slow-ctl-ns3              1 whole                      whole                        bytes 3,002,957 end    9.9 s gap   0.2 s   304529 B/s xoff 0 
+  lin-slow-ctl-ns3              2 whole                      whole                        bytes 3,002,957 end   14.4 s gap   0.2 s   207831 B/s xoff 0 
+  lin-slow-ctl-ns3              3 whole                      whole                        bytes 3,002,957 end   42.7 s gap   7.0 s    70324 B/s xoff 0 
+== win-slow-7000: 12 fetches: cut at holder (stall) 2, whole 10
+   holder deltas stall +2 overrun +0; joined stall 2 overrun 0: JOIN MATCHES
+  win-slow-7000-ns4             0 whole                      whole                        bytes 3,002,957 end  519.6 s gap  29.0 s     5779 B/s xoff 0 
+  win-slow-7000-ns4             1 whole                      whole                        bytes 3,002,957 end  502.4 s gap  11.1 s     5977 B/s xoff 0 
+  win-slow-7000-ns4             2 cut at holder (stall)      Stall(Truncated { declared:  bytes   852,066 end  150.3 s gap  17.0 s     5669 B/s xoff 0 holder stall at 91.4 s | tor closed 150.3 s REASON=END REMOTE_REASON=DONE
+  win-slow-7000-ns4             3 whole                      whole                        bytes 3,002,957 end  542.3 s gap  11.3 s     5539 B/s xoff 0 
+  win-slow-7000-ns5             0 whole                      whole                        bytes 3,002,957 end  500.9 s gap  12.8 s     5996 B/s xoff 0 
+  win-slow-7000-ns5             1 cut at holder (stall)      Stall(Truncated { declared:  bytes   786,530 end  162.1 s gap  17.8 s     4851 B/s xoff 0 holder stall at 85.7 s | tor closed 162.2 s REASON=END REMOTE_REASON=DONE
+  win-slow-7000-ns5             2 whole                      whole                        bytes 3,002,957 end  499.2 s gap  12.9 s     6016 B/s xoff 0 
+  win-slow-7000-ns5             3 whole                      whole                        bytes 3,002,957 end  494.1 s gap  10.5 s     6078 B/s xoff 0 
+  win-slow-7000-ns6             0 whole                      whole                        bytes 3,002,957 end  492.3 s gap   0.7 s     6099 B/s xoff 0 
+  win-slow-7000-ns6             1 whole                      whole                        bytes 3,002,957 end  500.6 s gap   8.4 s     5999 B/s xoff 0 
+  win-slow-7000-ns6             2 whole                      whole                        bytes 3,002,957 end  500.1 s gap   1.0 s     6005 B/s xoff 0 
+  win-slow-7000-ns6             3 whole                      whole                        bytes 3,002,957 end  507.8 s gap  10.6 s     5914 B/s xoff 0 
+== win-slow-ctl: 12 fetches: whole 12
+   holder deltas stall +0 overrun +0; joined stall 0 overrun 0: JOIN MATCHES
+  win-slow-ctl-ns4              0 whole                      whole                        bytes 3,002,957 end   71.5 s gap  16.1 s    42054 B/s xoff 0 
+  win-slow-ctl-ns4              1 whole                      whole                        bytes 3,002,957 end   11.6 s gap   0.3 s   259547 B/s xoff 0 
+  win-slow-ctl-ns4              2 whole                      whole                        bytes 3,002,957 end   28.4 s gap   0.2 s   106454 B/s xoff 0 
+  win-slow-ctl-ns4              3 whole                      whole                        bytes 3,002,957 end   66.7 s gap   0.8 s    45048 B/s xoff 0 
+  win-slow-ctl-ns5              0 whole                      whole                        bytes 3,002,957 end   10.6 s gap   0.3 s   287750 B/s xoff 0 
+  win-slow-ctl-ns5              1 whole                      whole                        bytes 3,002,957 end   10.0 s gap   0.2 s   300747 B/s xoff 0 
+  win-slow-ctl-ns5              2 whole                      whole                        bytes 3,002,957 end    5.9 s gap   0.2 s   505208 B/s xoff 0 
+  win-slow-ctl-ns5              3 whole                      whole                        bytes 3,002,957 end   11.9 s gap   0.5 s   255985 B/s xoff 0 
+  win-slow-ctl-ns6              0 whole                      whole                        bytes 3,002,957 end    9.8 s gap   0.2 s   306925 B/s xoff 0 
+  win-slow-ctl-ns6              1 whole                      whole                        bytes 3,002,957 end    6.5 s gap   0.2 s   460364 B/s xoff 0 
+  win-slow-ctl-ns6              2 whole                      whole                        bytes 3,002,957 end   12.3 s gap   0.3 s   244959 B/s xoff 0 
+  win-slow-ctl-ns6              3 whole                      whole                        bytes 3,002,957 end   58.0 s gap   1.1 s    51769 B/s xoff 0 

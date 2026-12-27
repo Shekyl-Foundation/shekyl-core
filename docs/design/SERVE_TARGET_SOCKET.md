@@ -368,17 +368,16 @@ Rick.
    one is ruled and built.
 6. **Windows serving is not held** (Rick, 2026-12-24, on the review of
    requester progress; it amends this item's "held until requester
-   progress is built"). Over TCP a Windows host cuts readers below about
-   70,000 bytes a second, challenges included, with the 30 s stall rule
-   unchanged. That is a known limit until requester progress is built,
-   which aims for alpha.14, gated on its pre-flight (Rick, 2026-12-25,
-   `REQUESTER_PROGRESS.md` `RQP-Q3`); if it misses, the release notes
-   carry the limit.
+   progress is built"). It serves over TCP with the 30 s stall rule
+   unchanged until requester progress is built. That round does not
+   gate alpha.14, and no Windows limit goes in alpha.14's release notes
+   (Rick, 2026-12-26, `REQUESTER_PROGRESS.md` `RQP-Q3`).
 
-The 70,000 is derived from the measurement, not measured as a pace: one
-refill took 2,097,152 bytes, and a peer must read that inside the 30 s
-stall bound, which is 69,905 bytes a second. The pace actually cut was
-measured at 5,000 bytes a second alone.
+Against a lab peer, not Tor, one refill over TCP loopback took 2,097,152
+bytes, and a peer reading the socket directly must take that inside the
+30 s stall bound: 69,905 bytes a second. That figure does not carry
+through Tor. What the stall rule does through Tor is `RQP-Q3`'s reading
+and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
 
 **`SH-14`, what the build owes — PROPOSED.** The ruling names the
 mechanism; these are its conditions as this round reads them:
@@ -649,7 +648,10 @@ that uses them today does. The endpoint binds once at start.
 ### 5.1 The rule is unchanged
 
 `WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. The
-slowest pace served stays 5,000 bytes a second.
+slowest pace this buffer is sized for stays 5,000 bytes a second, a
+whole shard in 600 s (§5.2). That pace was measured against a lab peer
+reading the socket directly. What the stall rule serves through Tor is
+the floor in `REQUESTER_PROGRESS.md` §8 item 1.
 
 ### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`)
 
@@ -667,12 +669,15 @@ it: half on Linux, which doubles what is asked (`socket(7)`,
 150,000. A test reads `SO_SNDBUF` back after binding and fails above
 `SEND_BUFFER_BYTES`.
 
-**What the buffer bounds.** Over the Unix socket the sender waits for
-room no longer than its own buffer takes to be read: 65,536 bytes at
-5,000 a second, about 13 s, on every system. Measured at that effective
-size: 11.9 s on macOS and 13.2 s on Windows. Linux was measured at
-131,072, 26.2 s, before this ruling; the build's test is what holds it
-at the new size.
+**What the buffer bounds.** Against a lab peer, not Tor: over the Unix
+socket the sender waits for room no longer than its own buffer takes to
+be read, 65,536 bytes at 5,000 a second, about 13 s, on every system.
+Measured at that effective size: 11.9 s on macOS and 13.2 s on Windows.
+Linux was measured at 131,072, 26.2 s, before this ruling; the build's
+test is what holds it at the new size. Through Tor the peer is the
+holder's own Tor, and it does not read like that peer (BA-T61's
+diagnostic fetch, `REQUESTER_PROGRESS.md` §8 item 1). The cutover's
+pre-flight repeats that fetch over the Unix socket (§10 item 2).
 
 **The comment's limits are restated.** "What it does not bound" in
 `SEND_BUFFER_BYTES`'s comment (the peer's receive buffer) no longer
@@ -868,7 +873,12 @@ All ruled by Rick on 2026-12-23, on the pull request.
      §4.3's bound and its characters. Named there in §3, under "Its
      runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
      all three hold only the bytes §4.1 allows and the longest path is
-     69 bytes. The constant assertion lands with the constants.
+     69 bytes. The constant assertion lands with the constants;
+   - BA-T61's diagnostic fetch repeated over the Unix socket (Rick,
+     2026-12-26): one fetch on a Linux holder through the pinned Tor,
+     the requester's link at 5,000 bytes a second, the holder's socket
+     to its Tor sampled twice a second, to show that the wait for the
+     probe of a closed window is gone.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
