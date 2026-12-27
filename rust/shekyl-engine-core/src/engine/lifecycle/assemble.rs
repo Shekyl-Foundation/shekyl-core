@@ -486,11 +486,16 @@ impl Engine<SoloSigner> {
     ///
     /// # Cost
     ///
-    /// One PQ keygen per slot in the set, run synchronously here. The whole
-    /// `create` / `open_full` call is the blocking unit async callers wrap in
-    /// `spawn_blocking` (module docs), so this is off the open hot path at that
-    /// granularity; intra-call parallelism across the (small, `k`-bounded) set is
-    /// a perf follow-up, not a correctness concern. Only stakers pay it.
+    /// One PQ keygen per slot in the set, run synchronously here. That is
+    /// this function's bill. The claim anchors are not in it: after this
+    /// returns, the open derives each uncached slot's two anchors, two
+    /// SLH-DSA-SHA2-192s key generations, about 830 ms a slot on the floor
+    /// device (`PQ_OUTPUT_KEY_CUSTODY.md` §12.8). That pass dominates a
+    /// staker's open. The whole `create` / `open_full` call is the blocking
+    /// unit async callers wrap in `spawn_blocking` (module docs), so both
+    /// bills are off the open hot path at that granularity; intra-call
+    /// parallelism across the (small, `k`-bounded) set is a perf follow-up,
+    /// not a correctness concern. Only stakers pay either.
     ///
     /// # Errors
     ///
