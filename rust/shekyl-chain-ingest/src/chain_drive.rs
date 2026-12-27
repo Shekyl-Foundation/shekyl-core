@@ -36,7 +36,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_retention::FAILURE_WINDOW_M;
 use shekyl_chain_store::archival_snapshot::{ArchivalSnapshot, SnapshotFamily};
-use shekyl_chain_store::codec::{PropertyCell, UndoLogFloorCell};
+use shekyl_chain_store::codec::{
+    Canonical, FiledMark, PropertyCell, QueuedBundle, UndoLogFloorCell,
+};
 use shekyl_chain_store::store::RawRows;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::TxKey;
@@ -73,16 +75,27 @@ const RETIRED_AT_A_BOUNDARY: &[&str] = &[
     "archival_r_market",
 ];
 
-/// The archival families those tables carry.
 /// Tables a connect sweeps for good, at every height: the bodies of the
 /// block that has just passed the undo retention (SI-41's main-chain
 /// holder, `bundle_holders.rs`), and the own-bundle marks no legal pop
 /// can bring back into their window (the connector's upkeep). Neither is
 /// chain state, and a legal reorg from any later tip cannot reach what
 /// was swept, so a pop does not restore it: [`pop_keeps_the_prune`] at
-/// every pop, not only at a boundary's.
-const SWEPT_AT_A_CONNECT: &[&str] = &["archival_bundle_body", "archival_bundle_filed"];
+/// every pop, not only at a boundary's. The marks are held to
+/// [`marks_after`] instead, which is that prune and one more step.
+const SWEPT_AT_A_CONNECT: &[&str] = &[BUNDLE_BODY, BUNDLE_FILED];
 
+/// The bundle bodies (`bundle_queue.rs`).
+const BUNDLE_BODY: &str = "archival_bundle_body";
+
+/// This node's own-bundle marks (`bundle_queue.rs`, "This node's own
+/// bundles"): each a bundle's hash and the residence of the queue it is in.
+const BUNDLE_FILED: &str = "archival_bundle_filed";
+
+/// The bundle queue, which a pop returns the popped block's bundles to.
+const BUNDLE_QUEUE: &str = "archival_bundle_queue";
+
+/// The archival families those tables carry.
 const FAMILIES_RETIRED_AT_A_BOUNDARY: &[SnapshotFamily] = &[
     SnapshotFamily::SigmaWork,
     SnapshotFamily::Budget,
@@ -288,14 +301,85 @@ fn indexed(rows: &RawRows) -> BTreeMap<Vec<u8>, Vec<u8>> {
     rows.iter().cloned().collect()
 }
 
+/// `table`'s rows in `tip`, by key; none when the file has no such table.
+fn rows_of(tip: &Tip, table: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    tip.rows.get(table).map(indexed).unwrap_or_default()
+}
+
+/// The own-bundle marks a pop moved to their next residence
+/// (`WriteBatch::note_bundle_returned`): the pop put an entry for `h` back
+/// in the queue (the popped store holds it and the connected one does not),
+/// and the mark for `h` names that entry's bundle. A mark for another
+/// bundle, or for a height the pop returned nothing to, stays as it was.
+///
+/// The two keys are one height: the queue and the marks are both keyed by
+/// `h` as a `u64`.
+fn returned_marks(connected: &Tip, popped: &Tip) -> BTreeSet<Vec<u8>> {
+    let queued = rows_of(connected, BUNDLE_QUEUE);
+    let marks = rows_of(connected, BUNDLE_FILED);
+    rows_of(popped, BUNDLE_QUEUE)
+        .into_iter()
+        .filter(|(h, _)| !queued.contains_key(h))
+        .filter(|(h, entry)| {
+            let entry = QueuedBundle::decode(entry).expect("a queue row decodes");
+            marks.get(h).is_some_and(|mark| {
+                let mark = FiledMark::decode(mark).expect("a mark decodes");
+                mark.hash.as_bytes() == entry.reference.prunable_hash()
+            })
+        })
+        .map(|(h, _)| h)
+        .collect()
+}
+
+/// The marks a store holds after a step: `before`, with each mark in
+/// `returned` at its next residence. A pop's `before` is the prune of
+/// [`pop_keeps_the_prune`], the keys the parent and the connect share at
+/// the connect's values; a reconnect's is the connected store's marks.
+///
+/// The residence is how the relay tells a bundle a pop returned from the
+/// residence it already sent (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5,
+/// "Resend"), so a pop does not restore it: a pop that left a returned
+/// mark at its old residence fails here, and so does one that moved a
+/// mark the pop did not return.
+fn marks_after(
+    before: BTreeMap<Vec<u8>, Vec<u8>>,
+    returned: &BTreeSet<Vec<u8>>,
+) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    before
+        .into_iter()
+        .map(|(h, mark)| {
+            if !returned.contains(&h) {
+                return (h, mark);
+            }
+            let mark = FiledMark::decode(&mark).expect("a mark decodes");
+            let next = FiledMark {
+                hash: mark.hash,
+                residence: mark
+                    .residence
+                    .next()
+                    .expect("a drive returns a bundle far fewer than 2^64 times"),
+            };
+            (h, next.encode())
+        })
+        .collect()
+}
+
 /// `got` is the store `parent` describes. With `connected`, `got` is the
 /// store after a pop of the block that wrote `connected`, which ran a
 /// boundary: retired tables and families satisfy [`pop_keeps_the_prune`],
 /// and everything else is equal. With `swept`, `got` is the store after a
 /// pop of the block that wrote `swept`: the tables a connect sweeps satisfy
 /// [`pop_keeps_the_prune`] against it. Without either, every read is equal
-/// — a reconnect.
-fn assert_same(step: &str, parent: &Tip, got: &Tip, connected: Option<&Tip>, swept: Option<&Tip>) {
+/// — a reconnect. Either way the own-bundle marks are [`marks_after`] with
+/// `returned`, the marks the pop moved (empty when no pop returned one).
+fn assert_same(
+    step: &str,
+    parent: &Tip,
+    got: &Tip,
+    connected: Option<&Tip>,
+    swept: Option<&Tip>,
+    returned: &BTreeSet<Vec<u8>>,
+) {
     assert_eq!(got.height, parent.height, "{step}: the tip");
     let families: Vec<_> = SnapshotFamily::ALL
         .into_iter()
@@ -323,6 +407,19 @@ fn assert_same(step: &str, parent: &Tip, got: &Tip, connected: Option<&Tip>, swe
         .filter(|table| {
             let want = parent.rows.get(table).unwrap_or(&none);
             let have = got.rows.get(table).unwrap_or(&none);
+            if *table == BUNDLE_FILED {
+                let before = match swept {
+                    Some(swept) => {
+                        let swept = rows_of(swept, BUNDLE_FILED);
+                        indexed(want)
+                            .into_keys()
+                            .filter_map(|h| swept.get(&h).map(|mark| (h, mark.clone())))
+                            .collect()
+                    }
+                    None => indexed(want),
+                };
+                return indexed(have) != marks_after(before, returned);
+            }
             if let Some(swept) = swept.filter(|_| SWEPT_AT_A_CONNECT.contains(table)) {
                 return !pop_keeps_the_prune(
                     &indexed(want),
@@ -554,6 +651,7 @@ impl Driven {
             block.height
         );
         let popped = tip_of(&self.scenario).await;
+        let returned = returned_marks(&connected, &popped);
         {
             let parent = match &self.recording {
                 Recording::RoundTrip(ledger) => &ledger.parent,
@@ -565,6 +663,7 @@ impl Driven {
                 &popped,
                 is_pruning_boundary(block.height, schedule).then_some(&connected),
                 Some(&connected),
+                &returned,
             );
         }
         let (again, readmitted) = self
@@ -586,12 +685,15 @@ impl Driven {
         assert_eq!(again.hash, block.hash, "the same block");
         assert_eq!(again.archival, block.archival, "the same delta");
         let reconnected = tip_of(&self.scenario).await;
+        // The reconnect is the connected store but for the marks the pop
+        // moved: a residence a pop moved does not move back.
         assert_same(
             &format!("reconnecting block {}", block.height),
             &connected,
             &reconnected,
             None,
             None,
+            &returned,
         );
         let close_slot = again
             .archival
@@ -603,7 +705,7 @@ impl Driven {
             }
             ledger.trips += 1;
             ledger.boundaries += u64::from(is_pruning_boundary(again.height, schedule));
-            ledger.parent = connected;
+            ledger.parent = reconnected;
         }
         self.chain.push(again.clone());
         Ok((again, readmitted))
