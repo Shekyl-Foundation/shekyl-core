@@ -318,6 +318,7 @@ impl Draws {
         let client = client_through(endpoint.addr(), proving_timeouts()).await;
         let receipt_key = derive_archival_p_keys(&normalize_seed(seed), Network::Regtest, SLOT)
             .expect("derive persona keys")
+            .serving
             .receipt_sign_pk;
         let anchor = top
             .checked_sub_count(depth)

@@ -119,9 +119,9 @@ impl Recipient {
     #[must_use]
     pub fn persona(keys: &ArchivalPKeys) -> Self {
         Self {
-            spend_public: *keys.spend_pk.as_canonical_bytes(),
-            x25519_pk: keys.x25519_pk,
-            ml_kem_ek: keys.ml_kem_ek.to_vec(),
+            spend_public: *keys.custody.spend_pk.as_canonical_bytes(),
+            x25519_pk: keys.custody.x25519_pk,
+            ml_kem_ek: keys.custody.ml_kem_ek.to_vec(),
         }
     }
 }
@@ -157,10 +157,10 @@ impl Owner<'_> {
     #[must_use]
     pub fn persona(keys: &ArchivalPKeys) -> Owner<'_> {
         Owner {
-            x25519_sk: keys.view_sk.as_canonical_bytes(),
-            ml_kem_dk: keys.ml_kem_dk.as_canonical_bytes(),
-            spend_public: keys.spend_pk.as_canonical_bytes(),
-            spend_secret: keys.spend_sk.as_canonical_bytes(),
+            x25519_sk: keys.custody.view_sk.as_canonical_bytes(),
+            ml_kem_dk: keys.custody.ml_kem_dk.as_canonical_bytes(),
+            spend_public: keys.custody.spend_pk.as_canonical_bytes(),
+            spend_secret: keys.custody.spend_sk.as_canonical_bytes(),
         }
     }
 }

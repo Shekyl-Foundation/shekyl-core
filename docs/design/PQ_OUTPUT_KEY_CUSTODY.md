@@ -376,7 +376,7 @@ Genesis only has to put the anchor in the record.
   keys under dealer mode (`OKC-Q3`).
 - **A persona's payment destination, and the staking service's exit
   keys.** Neither is an address
-  (`rust/shekyl-crypto-pq/src/archival_p.rs:589-603`). Each gains an
+  (`rust/shekyl-crypto-pq/src/archival_p.rs:526-540`). Each gains an
   anchor from a claim key derived beside the persona's other keys. The
   staking service's handoff bundle carries the anchor, never the key.
 - **Coinbase and genesis.** Paid to an address or a recipients row, so

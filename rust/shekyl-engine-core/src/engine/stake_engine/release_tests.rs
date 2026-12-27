@@ -603,6 +603,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
 
     let keys = derive_bundle(slot);
     let bond_spend_pk = keys
+        .custody
         .bond_spend_pk
         .to_canonical_bytes()
         .expect("bond_spend_pk encodes");
