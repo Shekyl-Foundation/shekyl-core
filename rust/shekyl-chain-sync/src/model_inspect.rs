@@ -14,26 +14,36 @@ use std::time::Instant;
 
 use shekyl_chain_rules::HeaderView;
 use shekyl_draw_rng::RelayRng;
-use shekyl_levin::REQUESTS_IN_FLIGHT_BODIES;
+use shekyl_levin::{REQUESTS_IN_FLIGHT_BODIES, REQUESTS_IN_FLIGHT_HEADERS};
 
 use crate::branch::BranchView;
 use crate::claim::PeerClaim;
 use crate::model::{ClaimError, Command, CommandTables, Event, Sync};
 use crate::tree::Star;
 
-/// The command tables of sessions whose every body request was sent when
-/// the model asked for it: the places taken on each, as an event leaves
-/// them. A place is taken while a request is out, and is free once its
-/// answer has arrived or the owner has said it was never sent. A session
-/// has room below its table's figure ([`REQUESTS_IN_FLIGHT_BODIES`]).
+/// The command tables of sessions whose every request was sent when the
+/// model asked for it, and whose header places the link frees when the
+/// model does: the places taken on each, as an event leaves them. A
+/// place is taken while a request is out, and is free once its answer
+/// has arrived or the owner has said it was never sent. A session has
+/// room below its table's figures ([`REQUESTS_IN_FLIGHT_BODIES`],
+/// [`REQUESTS_IN_FLIGHT_HEADERS`]).
 ///
 /// For the tests that are not about the table. A test about it passes its
 /// own to [`Sync::handle`].
-pub(crate) struct SpansOut<K>(BTreeMap<K, usize>);
+pub(crate) struct SpansOut<K> {
+    bodies: BTreeMap<K, usize>,
+    headers: BTreeMap<K, usize>,
+}
 
 impl<K: Ord> CommandTables<K> for SpansOut<K> {
     fn has_room_for_bodies(&self, session: K) -> bool {
-        self.0.get(&session).copied().unwrap_or_default() < REQUESTS_IN_FLIGHT_BODIES
+        self.bodies.get(&session).copied().unwrap_or_default() < REQUESTS_IN_FLIGHT_BODIES
+    }
+
+    fn header_places(&self, session: K) -> usize {
+        REQUESTS_IN_FLIGHT_HEADERS
+            .saturating_sub(self.headers.get(&session).copied().unwrap_or_default())
     }
 }
 
@@ -49,7 +59,7 @@ impl<K: Copy + Ord + std::hash::Hash + std::fmt::Debug> SpansOut<K> {
             .peers
             .get(&session)
             .is_some_and(|peer| peer.spans.get(request).is_some());
-        if let (true, Some(taken)) = (out, self.0.get_mut(&session)) {
+        if let (true, Some(taken)) = (out, self.bodies.get_mut(&session)) {
             *taken = taken.saturating_sub(1);
         }
     }
@@ -108,12 +118,23 @@ where
     }
 
     fn spans_out(&self) -> SpansOut<K> {
-        SpansOut(
-            self.peers
+        let extending = self.header_request.as_ref().map(|place| *place.session());
+        SpansOut {
+            bodies: self
+                .peers
                 .iter()
                 .map(|(session, peer)| (*session, peer.spans.len()))
                 .collect(),
-        )
+            headers: self
+                .peers
+                .iter()
+                .map(|(session, peer)| {
+                    let held = usize::from(peer.follow_up.is_some())
+                        + usize::from(extending == Some(*session));
+                    (*session, held)
+                })
+                .collect(),
+        }
     }
 
     /// The id of the one body span out on `session`.

@@ -42,8 +42,8 @@ use shekyl_levin::{
 use shekyl_miner::{FoundBlocks, JobBoard};
 use shekyl_p2p_session::{
     AdvertisedTip, Asked, CoreSyncData, DialAim, DialOutcome, Endpoint, Established, Intervals,
-    Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RequestId,
-    SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
+    Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RelayPlace,
+    RelayPlaces, Reply, RequestPlace, SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, OwnerHandle, Tick};
@@ -77,10 +77,22 @@ impl Record {
     }
 }
 
-/// The peers and relay owners, and the probe sink: a recorder.
+/// The keys the harness node's owners ask with: chain sync's own, and
+/// none for the recorder, which asks nothing.
+struct HarnessAsks;
+
+impl shekyl_p2p_session::Asks for HarnessAsks {
+    type Sync = shekyl_chain_sync_runtime::owner::SyncKey;
+    type Relay = ();
+}
+
+/// The peers and relay owners, and the probe sink: a recorder. It holds
+/// the relay's places on each session and spends none: a place dropped
+/// on a live session closes it.
 #[derive(Default)]
 struct Recorder {
     record: Mutex<Record>,
+    places: Mutex<std::collections::HashMap<SocketId, RelayPlaces<()>>>,
 }
 
 impl Recorder {
@@ -103,6 +115,8 @@ impl PeerOwner for Recorder {
 }
 
 impl RelayOwner for Recorder {
+    type Ask = ();
+
     fn new_transactions(&self, session: &Established, _batch: NewTransactions, taken: Taken) {
         self.record().transactions.push(session.id());
         drop(taken);
@@ -115,19 +129,49 @@ impl RelayOwner for Recorder {
         &self,
         _session: &Established,
         _request: GetTxpoolComplement,
-        _asked: Asked,
+        asked: Asked,
         taken: Taken,
     ) {
+        // An empty pool: a 2010 left unanswered would close the session.
+        let empty = Reply::TxpoolComplement(ResponseTxpoolComplement {
+            txs: Vec::new(),
+            more: false,
+        })
+        .encode()
+        .expect("an empty 2018 encodes");
+        let _closed = asked.reply(&empty);
         drop(taken);
     }
     fn txpool_refill(
         &self,
         _session: &Established,
-        _request: RequestId,
+        _key: (),
+        _place: RequestPlace<shekyl_p2p_session::Complement, ()>,
         _reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
         drop(taken);
+    }
+    fn on_established(&self, session: &Established, places: RelayPlaces<()>) {
+        self.places
+            .lock()
+            .expect("places")
+            .insert(session.id(), places);
+    }
+    fn returned(&self, session: &Established, place: RelayPlace) {
+        let mut held = self.places.lock().expect("places");
+        let Some(places) = held.get_mut(&session.id()) else {
+            return;
+        };
+        match place {
+            RelayPlace::Fluff(place, _) => places.fluff.push(place),
+            RelayPlace::Stem { places: back, .. } => places.stems.extend(back),
+            RelayPlace::Window { token, .. } => places.window = token,
+        }
+    }
+    fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {
+        let gone = self.places.lock().expect("places").remove(&facts.id);
+        drop(gone);
     }
 }
 
@@ -403,10 +447,10 @@ impl Node {
                     timed_sync_jitter: Duration::from_secs(1),
                 },
             },
-            owners: Owners {
+            owners: Owners::<HarnessAsks> {
                 peers: Arc::clone(&recorder) as Arc<dyn PeerOwner>,
                 sync: Arc::new(sync_port),
-                relay: Arc::clone(&recorder) as Arc<dyn RelayOwner>,
+                relay: Arc::clone(&recorder) as Arc<dyn RelayOwner<Ask = ()>>,
                 probes: Some(Arc::clone(&recorder) as Arc<dyn ProbeSink>),
                 sessions: None,
                 established: None,

@@ -189,7 +189,7 @@ impl Persona {
     #[must_use]
     pub fn identity_signature(&self, payload: &SigningPayloadHash) -> Vec<u8> {
         self.draw.sign(
-            &self.keys.hybrid_sign_sk,
+            &self.keys.custody.hybrid_sign_sk,
             SCHEME_DOMAIN_PQC_AUTH_TX,
             payload.as_bytes(),
         )
@@ -232,7 +232,7 @@ impl Persona {
             None,
             Some(built.credit_term()),
             built.vin().hybrid_public_key.clone(),
-            &self.keys.hybrid_sign_sk,
+            &self.keys.custody.hybrid_sign_sk,
         )
         .drawing(&self.draw)
     }
@@ -251,7 +251,7 @@ impl Persona {
             Some(built.debit_term()),
             None,
             self.bond_spend(),
-            &self.keys.bond_spend_sk,
+            &self.keys.custody.bond_spend_sk,
         )
         .drawing(&self.draw)
         .paying_exit(&self.release_seed, Recipient::exit(&self.exit))
@@ -297,7 +297,7 @@ impl Persona {
             None,
             None,
             self.identity(),
-            &self.keys.hybrid_sign_sk,
+            &self.keys.custody.hybrid_sign_sk,
         )
         .drawing(&self.draw)
     }
@@ -336,7 +336,7 @@ impl Persona {
             debit,
             credit,
             self.identity(),
-            &self.keys.hybrid_sign_sk,
+            &self.keys.custody.hybrid_sign_sk,
         )
         .drawing(&self.draw)
     }

@@ -25,7 +25,7 @@ use std::cell::{Cell, RefCell};
 use std::thread;
 use std::time::Duration;
 
-use shekyl_link::PLACES_A_COMMAND;
+use shekyl_link::PLACES_A_NOTICE;
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::Command;
 use shekyl_relay::{embargo_fire_wait_secs, transit_ms, ConnectorId, WINDOW};
@@ -232,16 +232,15 @@ fn a_stem_notice_stays_open_while_a_fluff_notice_goes_whole() {
 }
 
 /// **A stem whose session closes under it waits, and moves to the other
-/// stem at its timer** (the carrier's discard). A stem of five windows is
-/// one window in when its successor's session closes. The lane reports it
-/// not sent and picks no successor for it: nothing of it reaches another
-/// peer, and it is not shown. When its embargo fires it is re-stemmed to
-/// the other stem, and reaches that peer whole, as a stem.
+/// stem at its timer.** A stem of five windows is one window in when its
+/// successor's session closes. The close is its verdict, not sent: the
+/// lane is freed and picks no successor for it, nothing of it reaches
+/// another peer, and it is not shown. When its embargo fires it is
+/// re-stemmed to the other stem, and reaches that peer whole, as a stem.
 ///
-/// What edit reds this: fluff in `apply_verdict` when the lane reports a
-/// stem not sent (it is shown before its timer); or start the message
-/// again on the channel's next peer in `NoiseQueues::closed` (it reaches a
-/// peer before its timer).
+/// What edit reds this: fluff in `Actor::lost` (it is shown before its
+/// timer); or skip `session_ended` at the close (the stem stays committed
+/// to the closed session, and its timer moves nothing).
 #[test]
 fn a_stem_whose_session_closes_waits_and_moves_to_the_other_stem_at_its_timer() {
     let rig = carrier_rig_from(Build { ..Build::default() });
@@ -576,12 +575,13 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
 /// **A stem its session refuses is unsent: it is not sent elsewhere and is
 /// not fluffed, it waits, then takes the timer's path.** (The carrier is
 /// off here.) The successor stops taking bytes. Its session then holds one
-/// stem notice in the connector's queue and two in its scheduler, one open
-/// and one waiting, which is every place the command has; the next stem
-/// is refused at the door, and the session stays open. The refused stem is
-/// not shown and no other peer is tried: it is under one embargo. At its
-/// timer it goes to the other stem; if that session has no place either,
-/// it waits again and its next timer shows it.
+/// stem notice in the connector's queue, cut and finished, and two in its
+/// scheduler, cut into nothing and not yet sent, which is both of the
+/// command's places; the next stem finds no place, and the session stays
+/// open. The stem with no place is not shown and no other peer is tried:
+/// it is under one embargo. At its timer it goes to the other stem; if
+/// that session has no place either, it waits again and its next timer
+/// shows it.
 ///
 /// What edit reds this: fluff in `not_sent` (it is shown before its
 /// timer); try the refreshed stem map's successor at the door in
@@ -603,16 +603,28 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
         other => panic!("one stem to one successor, read {other:?}"),
     };
 
-    // The successor takes no more bytes. Three stems fill the command's
-    // places on its session; the fourth has none.
+    // The successor takes no more bytes. One stem is cut into the
+    // connector's queue and finishes there; the next two wait in the
+    // session's two places, out and not yet sent; the fourth has none.
     successor.stall(true);
-    let held = u8::try_from(PLACES_A_COMMAND).expect("small") + 1;
-    for tag in 2..=1 + held {
+    sender.inject_blocking(new_transactions(vec![blob(2)], false));
+    support::wait_until("the stem was cut into the queue", || {
+        rig.relay.snapshot().stem_in_flight == 2
+    });
+    let held = u8::try_from(PLACES_A_NOTICE).expect("small") + 1;
+    for tag in 3..=1 + held {
         sender.inject_blocking(new_transactions(vec![blob(tag)], false));
-        support::wait_until("the stem was taken", || {
-            rig.relay.snapshot().stem_in_flight == usize::from(tag)
-        });
     }
+    support::wait_until("the blobs were admitted", || {
+        rig.pool.admits().len() == usize::from(1 + held)
+    });
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.relay.snapshot().stem_in_flight,
+        2 + PLACES_A_NOTICE,
+        "the two in the session's places are out, not yet sent, each \
+         watched from its hand-over"
+    );
     let refused = blob(2 + held);
     let tx = id_of(&refused);
     sender.inject_blocking(new_transactions(vec![refused.clone()], false));
@@ -623,8 +635,8 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     assert!(rig.pool.shown().is_empty(), "refused is not fluffed");
     assert_eq!(
         rig.relay.snapshot().stem_in_flight,
-        usize::from(2 + held),
-        "it waits"
+        3 + PLACES_A_NOTICE,
+        "it waits under its embargo"
     );
     assert!(rig.quiet(&mut other), "no other peer was tried at the door");
     assert!(
@@ -645,8 +657,8 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     assert_eq!(sent, placed, "the session sent what it took, in order");
 
     // Its timer moves it on as a stem. The stems the successor took
-    // reach their timers with it, and the other stem's session has a
-    // place for three of the five, in the zone's order. With a place the
+    // reach their timers with it, and the other stem's session has its
+    // command's two places for them, in the zone's order. With a place the
     // other stem reads it as a stem. Without one it waits again, unsent
     // and unshown, and its next timer shows it.
     rig.advance(one_embargo());
@@ -667,7 +679,7 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
     if !read_as_stem {
         assert_eq!(
             moved[0].len(),
-            usize::from(held),
+            PLACES_A_NOTICE,
             "the other stem's session was full: {:?}",
             moved[0]
         );

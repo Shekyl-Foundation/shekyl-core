@@ -69,6 +69,18 @@ impl<T: Copy> CommandRow<T> {
             Kind::Reply => None,
         }
     }
+
+    /// The places a sender has for messages of this command this node
+    /// starts: [`PLACES_A_NOTICE`] for a notice, a request's in-flight
+    /// figure for a request (a request's place is its entitlement, and
+    /// returns with the answer: Rick, 2026-12-26), none for a reply.
+    const fn started_room(&self) -> usize {
+        match self.kind {
+            Kind::Notice(_) => PLACES_A_NOTICE,
+            Kind::Request { in_flight, .. } => in_flight,
+            Kind::Reply => 0,
+        }
+    }
 }
 
 impl Cap {
@@ -79,11 +91,13 @@ impl Cap {
     }
 }
 
-/// The messages of one command a sender holds at most: one open, and one
-/// waiting for it to end. A peer admits one unfinished message a command
-/// (`LINK_LAYER_LAYOUT.md` §5, transition 6), so a second cannot open
-/// beside the first, and a third is refused until one has left.
-pub const PLACES_A_COMMAND: usize = 2;
+/// The messages of one notice command a sender holds at most: one open, and
+/// one waiting for it to end. A peer admits one unfinished message a
+/// command (`LINK_LAYER_LAYOUT.md` §5, transition 6), so a second cannot
+/// open beside the first. A notice's place returns when its last cell is
+/// cut. A request command has its in-flight figure instead
+/// ([`Kind::Request`]): its place is its entitlement.
+pub const PLACES_A_NOTICE: usize = 2;
 
 /// The closed command set.
 #[derive(Clone, Copy, Debug)]
@@ -178,6 +192,17 @@ impl<T: Copy> CommandTable<T> {
         false
     }
 
+    /// `command` as a request of this table, or `None` when it asks for
+    /// nothing. The session names each of its requests once, in a
+    /// constant, so a command that asks for nothing is never sent as one.
+    #[must_use]
+    pub const fn request(&self, command: Command) -> Option<Request> {
+        match self.answer_to(command) {
+            Some(answer) => Some(Request { command, answer }),
+            None => None,
+        }
+    }
+
     /// The command that answers `request`, or `None` when `request` is not
     /// a request of this table.
     #[must_use]
@@ -252,23 +277,41 @@ impl<T: Copy> CommandTable<T> {
 
     /// The places one session's sender has, by class (`WSZ-7`): for each
     /// command, in the table's order, the places for messages this node
-    /// starts ([`PLACES_A_COMMAND`], or none for a command that is only a
-    /// reply), then the places for the replies of it this node may owe
-    /// ([`Self::owed`]). They sum to [`Self::send_room`], and
-    /// [`Self::class`] numbers them.
+    /// starts ([`PLACES_A_NOTICE`] for a notice, the in-flight figure for a
+    /// request, none for a command that is only a reply), then the places
+    /// for the replies of it this node may owe ([`Self::owed`]). They sum
+    /// to [`Self::send_room`], and [`Self::class`] numbers them.
     #[must_use]
     pub fn rooms(&self) -> Vec<usize> {
         self.rows
             .iter()
-            .flat_map(|row| {
-                let started = if row.starts().is_some() {
-                    PLACES_A_COMMAND
-                } else {
-                    0
-                };
-                [started, self.owed(row.command)]
-            })
+            .flat_map(|row| [row.started_room(), self.owed(row.command)])
             .collect()
+    }
+
+    /// How many notice commands the table has: commands a peer starts that
+    /// ask for nothing.
+    #[must_use]
+    pub const fn notices(&self) -> usize {
+        let mut notices = 0;
+        let mut i = 0;
+        while i < self.rows.len() {
+            if matches!(self.rows[i].kind, Kind::Notice(_)) {
+                notices += 1;
+            }
+            i += 1;
+        }
+        notices
+    }
+
+    /// The places for messages of `command` this node starts, or `None`
+    /// for a command outside the table.
+    #[must_use]
+    pub const fn started_room(&self, command: Command) -> Option<usize> {
+        match self.position(command) {
+            Some(at) => Some(self.rows[at].started_room()),
+            None => None,
+        }
     }
 
     /// The class of the place a message of `command` takes in a sender
@@ -285,17 +328,16 @@ impl<T: Copy> CommandTable<T> {
     }
 
     /// The messages one session's sender holds at most (`WSZ-7`):
-    /// [`PLACES_A_COMMAND`] for each command this node may start, the
-    /// handshake included, and one for each reply it may owe.
+    /// [`PLACES_A_NOTICE`] for each notice, each request command's
+    /// in-flight figure, the handshake's included, and one for each reply
+    /// this node may owe.
     #[must_use]
     pub const fn send_room(&self) -> usize {
         let mut room = 0;
         let mut i = 0;
         while i < self.rows.len() {
             let row = &self.rows[i];
-            if row.starts().is_some() {
-                room += PLACES_A_COMMAND;
-            }
+            room += row.started_room();
             if let Kind::Request { in_flight, .. } = row.kind {
                 room += in_flight;
             }
@@ -355,6 +397,28 @@ impl<T: Copy> CommandTable<T> {
             r: self.r(),
             commands,
         }
+    }
+}
+
+/// A request command of a [`CommandTable`], with the command that answers
+/// it. Only the table makes one ([`CommandTable::request`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    command: Command,
+    answer: Command,
+}
+
+impl Request {
+    /// The request's command.
+    #[must_use]
+    pub const fn command(self) -> Command {
+        self.command
+    }
+
+    /// The command of its answer.
+    #[must_use]
+    pub const fn answer(self) -> Command {
+        self.answer
     }
 }
 
@@ -437,26 +501,23 @@ impl CapsInForce {
     }
 
     /// The most payload bytes a sender holds of the messages this node
-    /// starts (`WSZ-7`): [`PLACES_A_COMMAND`] messages of each command it
-    /// may start, the handshake among them, each at its cap in force. The
+    /// starts (`WSZ-7`): each command's started places
+    /// ([`PLACES_A_NOTICE`] for a notice, the in-flight figure for a
+    /// request, the handshake among them), each at its cap in force. The
     /// replies it owes are beside this, each at the size its request
     /// entitled.
     #[must_use]
     pub fn started_bound(&self) -> u64 {
-        let places = u64::try_from(PLACES_A_COMMAND).unwrap_or(u64::MAX);
         self.commands
             .iter()
-            .filter_map(|row| row.cap)
-            .map(|cap| u64::from(cap.largest().get()).saturating_mul(places))
+            .filter_map(|row| {
+                let places = row.asks.map_or(PLACES_A_NOTICE, |asks| asks.in_flight);
+                Some(
+                    u64::from(row.cap?.largest().get())
+                        .saturating_mul(u64::try_from(places).unwrap_or(u64::MAX)),
+                )
+            })
             .fold(0, u64::saturating_add)
-    }
-
-    /// What `request` asks for, or `None` when it is not a request.
-    pub(crate) fn asks(&self, request: Command) -> Option<Asks> {
-        self.commands
-            .iter()
-            .find(|row| row.command == request)
-            .and_then(|row| row.asks)
     }
 
     /// The one command admitted before the handshake completes.

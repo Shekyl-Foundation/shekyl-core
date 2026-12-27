@@ -15,13 +15,15 @@ use shekyl_levin::{
     Command, GetTxpoolComplement, NewTransactions, PortableMap, ResponseTxpoolComplement,
     StemTransaction,
 };
-use shekyl_link::{Close, Message, MessageId};
+use std::sync::Arc;
+
+use shekyl_link::{Close, Message};
 use shekyl_transport_layer::{ConnectorId, DialEnd};
 
-use crate::handle::{Asked, RequestId, SessionHandle};
+use crate::door::Door;
+use crate::handle::Asked;
 use crate::handshake;
-use crate::link::Owed;
-use crate::link::Refused;
+use crate::link::{Owed, Refused};
 use crate::owners::SyncInbound;
 
 /// Whose form a session's close judges.
@@ -61,8 +63,11 @@ pub(crate) const fn form_end(phase: Phase, connector: ConnectorId) -> DialEnd {
 ///   address dropped where the connector authenticates its destination.
 ///
 /// A reply that did not come in time is the late reply's end
-/// (`handshake::reply_late`). Every other close is the peer breaking the
-/// session's form ([`form_end`]).
+/// (`handshake::reply_late`). A request past the command table and a reply
+/// before its request was sent each close under a kind of their own
+/// (`handshake::request_past_table`, `handshake::reply_before_asked`).
+/// Every other close is the peer breaking the session's form
+/// ([`form_end`]).
 pub(crate) const fn refused_end(phase: Phase, connector: ConnectorId, refused: Refused) -> DialEnd {
     match refused {
         Refused::NotThisWire => match phase {
@@ -71,6 +76,7 @@ pub(crate) const fn refused_end(phase: Phase, connector: ConnectorId, refused: R
         },
         Refused::Link(Close::ReplyLate { .. }) => handshake::reply_late(),
         Refused::PastTable(_) => handshake::request_past_table(),
+        Refused::Link(Close::ReplyBeforeAsked { .. }) => handshake::reply_before_asked(),
         Refused::Link(_) => form_end(phase, connector),
     }
 }
@@ -84,23 +90,21 @@ pub(crate) const fn opens(phase: Phase, command: Command, reply: bool) -> bool {
     )
 }
 
-/// Where a message on an established session goes.
+/// Where a message the peer started on an established session goes. A
+/// reply goes to the key its request was registered with, not through
+/// here.
 #[derive(Debug)]
-pub(crate) enum Route {
+pub(crate) enum Route<K> {
     /// 1002, the peer's request: the session answers it itself.
     TimedSyncRequest(Owed, Vec<u8>),
-    /// 1002, the reply to this session's own.
-    TimedSyncReply(MessageId, Vec<u8>),
     /// 2002, decoded: the relay owner's.
     Fluff(NewTransactions),
     /// 2019, decoded: the relay owner's.
     Stem(StemTransaction),
     /// 2010, decoded: the relay owner's.
     Complement(GetTxpoolComplement, Asked),
-    /// 2018, decoded: the relay owner's.
-    Refill(RequestId, ResponseTxpoolComplement),
     /// One of the sync owner's commands.
-    Sync(SyncInbound),
+    Sync(SyncInbound<K>),
 }
 
 /// Why a message goes nowhere. Either closes the session as a form
@@ -115,35 +119,40 @@ pub(crate) enum Unrouted {
     OffTable,
 }
 
-/// The dispatch table (brief §7.2), by command and by whether the message
-/// is a reply. The link layer has already refused a command outside the
-/// table, a reply-only command a peer started, a second handshake, and a
-/// reply that names no request this node sent or is not that request's
-/// answer (`LINK_LAYER_LAYOUT.md` §5, transitions 4, 9 and 10). The last
-/// arm is what those leave.
+/// A 2018, the answer to the relay's 2010, decoded for the relay.
+///
+/// # Errors
+///
+/// [`Unrouted::Payload`]: it did not decode, and the session closes as a
+/// form failure.
+pub(crate) fn decode_refill(payload: &[u8]) -> Result<ResponseTxpoolComplement, Unrouted> {
+    ResponseTxpoolComplement::load(payload).map_err(|_| Unrouted::Payload)
+}
+
+/// The dispatch table (brief §7.2) for a message the peer started. The
+/// link layer has already refused a command outside the table, a
+/// reply-only command a peer started and a second handshake
+/// (`LINK_LAYER_LAYOUT.md` §5, transitions 4 and 9), and delivers a reply
+/// with its request's key instead. The last arm is what those leave.
 ///
 /// # Errors
 ///
 /// [`Unrouted`]: the session closes.
-pub(crate) fn route(
+pub(crate) fn route<K>(
     command: Command,
     message: Message,
     owed: Option<Owed>,
-    session: &SessionHandle,
-) -> Result<Route, Unrouted> {
+    door: &Arc<dyn Door>,
+) -> Result<Route<K>, Unrouted> {
     let reply = message.reply;
-    let request = RequestId::of(message.id);
     // A request was delivered with its reply's place (`link::read`). One
     // without is a message the table does not call a request.
     let mut owed = owed;
     let mut place = || owed.take().ok_or(Unrouted::OffTable);
-    let mut asked = || Ok(Asked::new(command, place()?, session.clone()));
+    let mut asked = || Ok(Asked::new(command, place()?, Arc::clone(door)));
     let sync = match (command, reply) {
         (Command::TimedSync, false) => {
             return Ok(Route::TimedSyncRequest(place()?, message.payload));
-        }
-        (Command::TimedSync, true) => {
-            return Ok(Route::TimedSyncReply(message.id, message.payload));
         }
         (Command::NewTransactions, false) => {
             return NewTransactions::load(&message.payload)
@@ -160,39 +169,19 @@ pub(crate) fn route(
                 GetTxpoolComplement::load(&message.payload).map_err(|_| Unrouted::Payload)?;
             return Ok(Route::Complement(pool, asked()?));
         }
-        (Command::ResponseTxpoolComplement, true) => {
-            return ResponseTxpoolComplement::load(&message.payload)
-                .map(|batch| Route::Refill(request, batch))
-                .map_err(|_| Unrouted::Payload);
-        }
         (Command::NewCompactBlock, false) => SyncInbound::NewCompactBlock(message.payload),
-        (Command::NewCompactBlock, true) => SyncInbound::MissingTxs(request, message.payload),
         (Command::RequestCompactMissingTx, false) => {
             SyncInbound::RequestCompactMissingTx(asked()?, message.payload)
         }
         (Command::RequestHeaders, false) => SyncInbound::RequestHeaders(asked()?, message.payload),
-        (Command::ResponseHeaders, true) => SyncInbound::ResponseHeaders(request, message.payload),
         (Command::RequestBodies, false) => SyncInbound::RequestBodies(asked()?, message.payload),
-        (Command::ResponseBodies, true) => SyncInbound::ResponseBodies(request, message.payload),
         (Command::NewBundle, false) => SyncInbound::NewBundle(message.payload),
         (Command::RequestBundleBodies, false) => {
             SyncInbound::RequestBundleBodies(asked()?, message.payload)
         }
-        (Command::ResponseBundleBodies, true) => {
-            SyncInbound::ResponseBundleBodies(request, message.payload)
-        }
-        (
-            Command::Handshake
-            | Command::NewTransactions
-            | Command::StemTransaction
-            | Command::GetTxpoolComplement
-            | Command::RequestCompactMissingTx
-            | Command::RequestHeaders
-            | Command::RequestBodies
-            | Command::NewBundle
-            | Command::RequestBundleBodies,
-            true,
-        )
+        // A reply is delivered with its request's key (`link::read`), and
+        // never reaches the table.
+        (_, true)
         | (
             Command::Handshake
             | Command::ResponseTxpoolComplement

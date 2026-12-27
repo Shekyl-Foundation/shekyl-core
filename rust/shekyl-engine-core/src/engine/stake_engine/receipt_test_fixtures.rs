@@ -51,7 +51,7 @@ pub(crate) fn transcript() -> shekyl_archival_retention::PassTranscript {
 /// actor's bundles came from. The actor is not asked: it has no message
 /// that gives the key out, and none is added for a test.
 pub(crate) fn receipt_pk(slot: u32) -> FnDsaHybridPublicKey {
-    derive_bundle(slot).receipt_sign_pk.clone()
+    derive_bundle(slot).serving.receipt_sign_pk.clone()
 }
 
 pub(crate) fn slot(raw: u32) -> PSlot {
@@ -84,6 +84,9 @@ pub(crate) async fn is_built(stake: &StakeEngineHandle, raw: u32) -> Option<bool
 /// `test-signer` edge the loopback tests already use.
 pub(crate) fn bundle_with_a_corrupted_receipt_key(raw: u32) -> ArchivalPKeys {
     let mut bundle = derive_bundle(raw);
-    bundle.receipt_sign_sk.corrupt_fn_dsa_half_for_tests();
+    bundle
+        .serving
+        .receipt_sign_sk
+        .corrupt_fn_dsa_half_for_tests();
     bundle
 }

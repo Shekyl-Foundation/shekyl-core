@@ -3,8 +3,9 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The send side: a refusal closes nothing, and a message that does not
-//! leave within its deadline closes the session (`WSZ-5`, `WSZ-7`).
+//! The send side: a notice not taken closes nothing, and a message that
+//! does not leave within its deadline closes the session (`WSZ-5`,
+//! `WSZ-7`).
 
 use std::time::Duration;
 
@@ -15,23 +16,36 @@ use crate::common::{
 use crate::session_test;
 use shekyl_levin::REQUESTS_IN_FLIGHT_HEADERS;
 use shekyl_levin::{BlockCompleteEntry, NewCompactBlock, NewTransactions};
-use shekyl_link::{cells_for, total_deadline, Declared, PLACES_A_COMMAND};
+use shekyl_link::{cells_for, total_deadline, Declared, PLACES_A_NOTICE};
 use shekyl_p2p_session::{
-    Asked, CloseKind, Command, Intervals, Notice, Reply, SendRefused, SyncInbound,
+    Asked, CloseKind, Command, CompactBlock, Encoded, Fluff, Handed, Intervals, Reply, SocketId,
 };
 
+use crate::common::Inbound;
+
 /// A fluff notice (2002) carrying one transaction of `bytes` bytes.
-fn notice(bytes: usize, tag: u8) -> Notice {
-    Notice::NewTransactions(NewTransactions {
-        txs: vec![vec![tag; bytes]],
-        padding: Vec::new(),
-    })
+fn notice(bytes: usize, tag: u8) -> Encoded<Fluff> {
+    crate::common::fluff(vec![vec![tag; bytes]])
+}
+
+/// Send `notice` in one of session `id`'s fluff places.
+fn send<C: shekyl_timing_engine::Clock + Clone + Send + Sync + 'static>(
+    rig: &Rig<C>,
+    id: SocketId,
+    notice: &Encoded<Fluff>,
+) {
+    rig.take(id, |p| p.fluff.pop()).send(notice);
+}
+
+/// Send `block` in one of session `id`'s compact-block places.
+fn announce(rig: &Rig, id: SocketId, block: &Encoded<CompactBlock>) {
+    rig.take(id, |p| p.compact_blocks.pop()).send(block);
 }
 
 /// How long `notice` has to leave, from its hand-over, and its encoded
 /// length.
-fn send_deadline(notice: &Notice) -> (Duration, usize) {
-    let len = notice.encode().expect("encodes").len();
+fn send_deadline(notice: &Encoded<Fluff>) -> (Duration, usize) {
+    let len = notice.len();
     let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
     let declared = Declared::new(u32::try_from(len).expect("small"));
     (total_deadline(declared, turns), len)
@@ -48,51 +62,57 @@ fn no_sync() -> Settings {
     }
 }
 
-// A notice past its command's places is refused by name, and nothing
-// closes: the far side takes no bytes, one notice is the cell in the
-// connector's queue, the scheduler holds one open and one waiting, and the
-// fourth has no place. When the far side takes bytes again, the three that
-// were taken arrive in order and the next send is taken.
+// A notice's places are its room: with every 2002 place out, the owner
+// has nothing to send another in, and nothing closes. The far side takes
+// no bytes. A notice's place comes back when its last cell is cut, and the
+// queue takes a unit its writer has not, so the owner sends while it has a
+// place until none comes back. When the far side takes bytes again, the
+// notices arrive in order, the places come back "sent", and the next
+// notice goes out.
 //
-// Red edit: in `LinkState::start`, take a message when one of its command
-// waits already; or in `SessionHandle::send_encoded`, close on a refusal.
-session_test!(
-    a_notice_past_its_places_is_refused_and_nothing_closes,
-    async {
-        let mut rig = Rig::new(Settings::default());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(41));
-        let session = rig.establish_inbound(&mut wire).await;
-        // The handshake reply's cell has left; its interval passes.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        wire.stall(true);
-        for tag in 0..=u8::try_from(PLACES_A_COMMAND).expect("small") {
-            session.send(&notice(8, tag)).expect("a place");
+// Red edit: in `LinkState::finished`, do not give a notice's place back.
+// The places never come back.
+session_test!(a_notice_waits_for_a_place_and_nothing_closes, async {
+    let mut rig = Rig::new(Settings::default());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(41));
+    let session = rig.establish_inbound(&mut wire).await;
+    let id = session.id();
+    // The handshake reply's cell has left; its interval passes.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    wire.stall(true);
+    assert_eq!(rig.count(id, |p| p.fluff.len()), PLACES_A_NOTICE);
+    let mut sent = 0u8;
+    let mut settled = false;
+    // The stalled queue fills within a few rounds.
+    for _round in 0..8 {
+        while rig.count(id, |p| p.fluff.len()) > 0 {
+            send(&rig, id, &notice(8, sent));
+            sent += 1;
         }
-        let refused = session.send(&notice(8, 9)).expect_err("no place");
-        assert!(
-            matches!(
-                refused,
-                SendRefused::Full {
-                    command: Command::NewTransactions,
-                    held: PLACES_A_COMMAND
-                }
-            ),
-            "{refused:?}"
-        );
-        assert_eq!(rig.layer.len(), 1, "a refusal closes nobody");
-
-        wire.stall(false);
-        for tag in 0..=u8::try_from(PLACES_A_COMMAND).expect("small") {
-            let heard = wire.read().await;
-            let batch = <NewTransactions as shekyl_levin::PortableMap>::load(&heard.payload)
-                .expect("decodes");
-            assert_eq!(batch.txs, vec![vec![tag; 8]], "in the order taken");
+        assert!(rig.no_close().await);
+        if rig.count(id, |p| p.fluff.len()) == 0 {
+            settled = true;
+            break;
         }
-        session.send(&notice(8, 9)).expect("a place again");
-        assert_eq!(wire.read().await.command, Command::NewTransactions);
-        assert_eq!(rig.layer.len(), 1);
     }
-);
+    assert!(settled, "places kept coming back with the far side stalled");
+    assert!(usize::from(sent) >= PLACES_A_NOTICE);
+    assert_eq!(rig.layer.len(), 1, "nothing closes");
+
+    wire.stall(false);
+    for tag in 0..sent {
+        let heard = wire.read().await;
+        let batch =
+            <NewTransactions as shekyl_levin::PortableMap>::load(&heard.payload).expect("decodes");
+        assert_eq!(batch.txs, vec![vec![tag; 8]], "in the order taken");
+    }
+    while rig.count(id, |p| p.fluff.len()) < PLACES_A_NOTICE {
+        assert_eq!(rig.returned(Command::NewTransactions).await, Handed::Sent);
+    }
+    send(&rig, id, &notice(8, sent));
+    assert_eq!(wire.read().await.command, Command::NewTransactions);
+    assert_eq!(rig.layer.len(), 1);
+});
 
 // A peer that takes no bytes: the session closes when the message's total
 // deadline has passed since its hand-over, and not a second before
@@ -111,9 +131,11 @@ session_test!(
         wire.stall(true);
         let notice = notice(8, 1);
         let (deadline, _) = send_deadline(&notice);
-        session.send(&notice).expect("taken");
+        send(&rig, session.id(), &notice);
+        // The session took it: its one cell is cut, for the writer.
+        assert_eq!(rig.returned(Command::NewTransactions).await, Handed::Sent);
         rig.step(second_before(deadline));
-        assert!(rig.no_event().await, "not late yet");
+        assert!(rig.no_close().await, "not late yet");
         assert_eq!(rig.layer.len(), 1);
         rig.step(Duration::from_secs(2));
         let (facts, end) = rig.closed(wire.id).await;
@@ -148,7 +170,9 @@ session_test!(
         wire.stall(true);
         let notice = notice(20_000, 3);
         let (deadline, len) = send_deadline(&notice);
-        session.send(&notice).expect("taken");
+        send(&rig, session.id(), &notice);
+        // The session serves the hand-over before the clock moves.
+        assert!(rig.no_close().await);
 
         let mut elapsed = Duration::ZERO;
         let mut answered = 0;
@@ -202,15 +226,17 @@ session_test!(bytes_held_by_this_nodes_own_limiter_are_not_late, async {
     assert!(rig.no_event().await);
     let notice = notice(8, 1);
     let (deadline, _) = send_deadline(&notice);
-    session.send(&notice).expect("taken");
+    send(&rig, session.id(), &notice);
+    // The session serves the hand-over before the clock moves.
+    assert!(rig.no_close().await);
     rig.step(deadline * 3);
-    assert!(rig.no_event().await, "the limiter's wait is not the peer's");
+    assert!(rig.no_close().await, "the limiter's wait is not the peer's");
     assert_eq!(rig.layer.len(), 1);
 
     wire.limit(false);
-    assert!(rig.no_event().await);
+    assert!(rig.no_close().await);
     rig.step(second_before(deadline));
-    assert!(rig.no_event().await, "the whole deadline is still ahead");
+    assert!(rig.no_close().await, "the whole deadline is still ahead");
     rig.step(Duration::from_secs(2));
     let (_, end) = rig.closed(wire.id).await;
     assert_eq!(kind(end), CloseKind::SendStalled);
@@ -235,21 +261,10 @@ session_test!(
         let (mut wire, _gap) = rig.accept(inbound_clearnet(45));
         let session = rig.establish_inbound(&mut wire).await;
 
-        let block = Notice::NewCompactBlock(NewCompactBlock {
-            b: BlockCompleteEntry {
-                pruned: false,
-                block: vec![7; LARGE],
-                block_weight: 0,
-                txs: Vec::new(),
-                bundle_references: Vec::new(),
-            },
-            current_blockchain_height: 1,
-        });
-        session.send(&block).expect("taken");
+        announce(&rig, session.id(), &block(LARGE));
         let (id, cells) = request_headers();
         wire.inject(cells).await;
-        let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await
-        else {
+        let Event::Sync(_, _, taken, Inbound::Asked(asked, _)) = rig.delivered().await else {
             panic!("2011 to the sync owner");
         };
         let answer = Reply::Headers(shekyl_levin::ResponseHeaders {
@@ -267,7 +282,7 @@ session_test!(
         let before = wire.pushes().len();
         assert!(before >= 2, "cells of both have left: {before}");
 
-        session.send(&notice(8, 1)).expect("taken");
+        send(&rig, session.id(), &notice(8, 1));
         let heard = wire.read().await;
         assert_eq!(
             heard.command,
@@ -301,8 +316,8 @@ session_test!(
 );
 
 /// A block announcement whose block blob is `bytes` long.
-fn block(bytes: usize) -> Notice {
-    Notice::NewCompactBlock(NewCompactBlock {
+fn block(bytes: usize) -> Encoded<CompactBlock> {
+    Encoded::encode(&NewCompactBlock {
         b: BlockCompleteEntry {
             pruned: false,
             block: vec![7; bytes],
@@ -312,6 +327,7 @@ fn block(bytes: usize) -> Notice {
         },
         current_blockchain_height: 1,
     })
+    .expect("encodes")
 }
 
 /// How long a block announcement of `bytes` takes from its hand-over to
@@ -325,11 +341,10 @@ async fn hop(bytes: usize, busy: bool, port: u8) -> Duration {
     // The handshake reply's cells have left and the link is idle again.
     tokio::time::sleep(Duration::from_secs(2)).await;
     if busy {
-        session.send(&notice(900_000, 1)).expect("taken");
+        send(&rig, session.id(), &notice(900_000, 1));
         let (_, cells) = request_headers();
         wire.inject(cells).await;
-        let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await
-        else {
+        let Event::Sync(_, _, taken, Inbound::Asked(asked, _)) = rig.delivered().await else {
             panic!("2011 to the sync owner");
         };
         let answer = Reply::Headers(shekyl_levin::ResponseHeaders {
@@ -345,7 +360,7 @@ async fn hop(bytes: usize, busy: bool, port: u8) -> Duration {
     }
     let block = block(bytes);
     let from = std::time::Instant::now();
-    session.send(&block).expect("taken");
+    announce(&rig, session.id(), &block);
     loop {
         if wire
             .read_now()
@@ -403,6 +418,115 @@ session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
     }
 });
 
+/// Load `session` as [`hop`]'s busy link is loaded: a 900 kB fluff notice
+/// and a 2 MB header reply handed over, still leaving.
+async fn load(
+    rig: &mut Rig,
+    wire: &mut crate::common::Wire,
+    session: &shekyl_p2p_session::Established,
+) {
+    send(rig, session.id(), &notice(900_000, 1));
+    let (asked, _) = asked_for_headers(rig, wire).await;
+    asked.reply(&headers_reply(2_000_000)).expect("taken");
+}
+
+/// The median, the 99th percentile and the largest of `took`, in
+/// microseconds.
+fn spread(mut took: Vec<Duration>) -> (u128, u128, u128) {
+    took.sort();
+    let at = |q: usize| took[(took.len() * q / 100).min(took.len() - 1)].as_micros();
+    (at(50), at(99), took.last().expect("a reading").as_micros())
+}
+
+/// How long until `seen` holds on what the far side has read, polling.
+async fn until(
+    wire: &mut crate::common::Wire,
+    from: std::time::Instant,
+    mut seen: impl FnMut(&mut crate::common::Wire, &[shekyl_p2p_session::harness::Heard]) -> bool,
+) -> Duration {
+    let mut heard = Vec::new();
+    loop {
+        heard.extend(wire.read_now());
+        if seen(wire, &heard) {
+            return from.elapsed();
+        }
+        assert!(from.elapsed() < Duration::from_secs(5), "never arrived");
+        tokio::task::yield_now().await;
+    }
+}
+
+// The session's own delay, read in the in-memory harness before and after
+// the session became an owner (`SESSION_OWNER_ROUND.md` §5): from a
+// block announcement's hand-over to its first cell on the wire, and from a
+// carrier's tick to its window on the wire, on an idle link and on a busy
+// one (`hop`'s load). The spread is printed and is a reading, not a pass
+// mark; what is asserted is only that each arrives within a second.
+//
+// Red edit: in `LinkState::window`, cut the window and do not push it (the
+// window never arrives), or in `Task::serve_inbox`, take a notice's
+// hand-over and drop it (its first cell never arrives).
+session_test!(
+    a_hand_over_and_a_window_reach_the_wire_in_these_times,
+    async {
+        const READINGS: usize = 20;
+        let mut port = 80;
+        for busy in [false, true] {
+            port += 1;
+            let mut rig = Rig::new(no_sync());
+            let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
+            let session = rig.establish_inbound(&mut wire).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if busy {
+                load(&mut rig, &mut wire, &session).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let mut first = Vec::with_capacity(READINGS);
+            let mut windows = Vec::with_capacity(READINGS);
+            let id = session.id();
+            let announcement = block(4_000);
+            for _ in 0..READINGS {
+                let from = std::time::Instant::now();
+                announce(&rig, id, &announcement);
+                first.push(
+                    until(&mut wire, from, |wire, heard| {
+                        heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                            || wire.unfinished().contains(&Command::NewCompactBlock)
+                    })
+                    .await,
+                );
+                until(&mut wire, from, |_, heard| {
+                    heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                })
+                .await;
+                assert_eq!(rig.returned(Command::NewCompactBlock).await, Handed::Sent);
+                let pushed = wire.pushes().len();
+                let token = rig.take(id, |p| p.window.take());
+                let from = std::time::Instant::now();
+                token.send(None);
+                windows.push(
+                    until(&mut wire, from, |wire, _| {
+                        wire.pushes()[pushed..].contains(&shekyl_link::WINDOW_LEN)
+                    })
+                    .await,
+                );
+                assert!(rig.window_back().await, "the window was cut");
+            }
+            let link = if busy { "busy" } else { "idle" };
+            for (what, took) in [
+                ("hand-over to first cell", first),
+                ("tick to window", windows),
+            ] {
+                assert!(
+                    took.iter().all(|t| *t < Duration::from_secs(1)),
+                    "{what}: {took:?}"
+                );
+                let (median, p99, most) = spread(took);
+                println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
+            }
+        }
+    }
+);
+
 /// A header reply of `bytes` bytes of blob.
 fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {
     Reply::Headers(shekyl_levin::ResponseHeaders {
@@ -419,7 +543,7 @@ fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {
 async fn asked_for_headers(rig: &mut Rig, wire: &mut crate::common::Wire) -> (Asked, u32) {
     let (id, cells) = request_headers();
     wire.inject(cells).await;
-    let Event::Sync(_, _, taken, SyncInbound::RequestHeaders(asked, _)) = rig.event().await else {
+    let Event::Sync(_, _, taken, Inbound::Asked(asked, _)) = rig.delivered().await else {
         panic!("2011 to the sync owner");
     };
     drop(taken);
@@ -456,7 +580,7 @@ session_test!(a_request_past_the_table_closes_the_session, async {
 // as this node's own close: the peer's request can no longer be answered,
 // so the session ends here and not at the peer's deadline.
 //
-// Red edit: in `Unanswered`'s `Drop`, do nothing. The session stays open
+// Red edit: in `Asked`'s `Drop`, do nothing. The session stays open
 // and no close is told.
 session_test!(an_owner_that_drops_a_request_closes_the_session, async {
     let mut rig = Rig::new(no_sync());
@@ -515,25 +639,28 @@ session_test!(a_peer_at_the_tables_capacity_is_answered_in_full, async {
 
 // Every message is held to its cap at hand-over, a command whose cap
 // follows the tip at the cap in force: a block announcement a byte over
-// this session's compact-block cap is refused to its caller, by the cap,
-// and nothing is held of it.
+// this session's compact-block cap is not taken. Its place comes back
+// marked "not taken", nothing of it is sent, and the session stays open
+// (Rick, 2026-12-26, `LO-2`).
 //
-// Red edit: in `LinkState::placed`, take the message under the largest
-// length a message can declare in place of its cap in force.
-session_test!(a_message_over_its_cap_in_force_is_not_taken, async {
+// Red edit: in `Task::serve_inbox`, close the session when a notice is not
+// taken. The session closes.
+session_test!(a_notice_over_its_cap_in_force_comes_back_not_taken, async {
     let mut rig = Rig::new(no_sync());
     let (mut wire, _gap) = rig.accept(inbound_clearnet(49));
     let session = rig.establish_inbound(&mut wire).await;
     let cap =
         usize::try_from(shekyl_levin::TipCaps::of_empty_sections().compact_block).expect("small");
-    let refused = session.send(&block(cap)).expect_err("over the cap");
-    assert!(
-        matches!(
-            refused,
-            SendRefused::Encoding(shekyl_levin::PayloadError::OverCap { max, .. }) if max == cap
-        ),
-        "{refused:?}"
+    let over = block(cap);
+    assert!(over.len() > cap, "the announcement is over the cap");
+    announce(&rig, session.id(), &over);
+    assert_eq!(
+        rig.returned(Command::NewCompactBlock).await,
+        Handed::NotTaken
     );
-    assert!(rig.no_event().await);
-    assert_eq!(rig.layer.len(), 1, "a refusal closes nothing");
+    assert!(wire.is_quiet().await, "nothing of it was sent");
+    assert_eq!(rig.layer.len(), 1, "the session stays open");
+    // The place sends again.
+    announce(&rig, session.id(), &block(4_000));
+    assert_eq!(wire.read().await.command, Command::NewCompactBlock);
 });

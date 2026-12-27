@@ -186,21 +186,25 @@ fn join_market_commits_the_personas_receipt_key() {
         .expect("the post commits a receipt key");
     assert_eq!(
         committed.as_bytes()[..],
-        keys.receipt_sign_pk.to_canonical_bytes()[..]
+        keys.serving.receipt_sign_pk.to_canonical_bytes()[..]
     );
     assert_eq!(
         FnDsaHybridPublicKey::from_receipt_sign_pk(committed).expect("admission's parse"),
-        keys.receipt_sign_pk
+        keys.serving.receipt_sign_pk
     );
     assert_eq!(
         vin.bond_spend_pk().expect("a JoinMarket commits one"),
-        keys.bond_spend_pk
+        keys.custody
+            .bond_spend_pk
             .to_canonical_bytes()
             .expect("encode bond_spend_pk")
     );
     // Another slot's persona commits another key: the post's is this one's.
     let other = derive_archival_p_keys(&MASTER, Network::Mainnet, 1).expect("derive P keys");
-    assert_ne!(*committed, other.receipt_sign_pk.to_receipt_sign_pk());
+    assert_ne!(
+        *committed,
+        other.serving.receipt_sign_pk.to_receipt_sign_pk()
+    );
 
     verify_join_market_bond_post(vin, false).expect("the post verifies as a JoinMarket");
 

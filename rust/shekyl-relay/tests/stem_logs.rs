@@ -42,12 +42,13 @@ fn one_at_a_time() -> MutexGuard<'static, ()> {
 }
 
 /// **A stem's transactions and successor are never logged.** A stem goes to
-/// its successor, then the successor's writer fails and a second stem is
-/// not sent; every event at TRACE is captured. No line names either
+/// its successor, then the successor's writer fails, its connector ends
+/// the session, and a second stem is not sent; every event at TRACE is
+/// captured. No line names either
 /// transaction, and no line about a stem names the successor (a fluff may
 /// name the peers it reaches). The test first sees the stem's own event, so
 /// an empty log cannot pass. Red edits: put `peer = ?stem.peer` on "a stem
-/// was written" or on "a stem was not sent", or `tx = ?stem.tx` on either,
+/// was sent" or on "a stem was not sent", or `tx = ?stem.tx` on either,
 /// and this fails.
 #[test]
 fn the_log_never_names_a_stems_transactions_or_its_successor() {
@@ -61,15 +62,19 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
     let batch = rig.read_batch(&mut successor);
     assert!(!batch.fluff, "fixture: a stem epoch, routed");
 
-    successor.writer_fails(DialEnd::new(
+    let failed = DialEnd::new(
         DialFailure::local(Retry::Again, Reached::StreamOpened),
         CloseCause::new(CloseKind::IoError),
-    ));
+    );
+    // A connector whose write failed closes the outbound queue, then seals
+    // the inbound end.
+    successor.writer_fails(failed);
     sender.inject_blocking(new_transactions(vec![blob(2)], false));
-    // The second stem either meets the session as it closes and is not
-    // sent, or is planned after the close with no successor left and
-    // fluffs. Each writes a last record, and nothing earlier in this test
-    // writes any of them after `from`.
+    successor.connector_ends(failed);
+    // The second stem is handed to the session and not sent, cut into
+    // nothing once the queue is closed, or is planned after the close with
+    // no successor left and fluffs. Each writes a last record, and nothing
+    // earlier in this test writes any of them after `from`.
     support::wait_until("the capture saw the second stem's last record", || {
         let ours = String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
         ours.contains("a stem was not sent")
@@ -79,7 +84,7 @@ fn the_log_never_names_a_stems_transactions_or_its_successor() {
 
     let text = String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8");
     assert!(
-        text.contains("a stem was written"),
+        text.contains("a stem was sent"),
         "the capture saw the stem's own event:\n{text}"
     );
     for tag in [1, 2] {
@@ -104,13 +109,13 @@ fn text(log: &Mutex<Vec<u8>>) -> String {
     String::from_utf8(log.lock().expect("the log").clone()).expect("UTF-8")
 }
 
-/// **A stem that waits for its lane, the carrier's verdict on it, and the
+/// **A stem that waits for its lane, the session's verdict on it, and the
 /// embargo's reshape stem are logged without their transactions or
 /// successors too.** A stem to a covered session waits and is then carried
 /// by its lane; a stem whose embargo fires with no re-arrival is re-stemmed
 /// to the alternate successor. The test first sees each event. Red edits:
-/// put `tx = ?stem.tx` on "a stem was not sent" or on the carrier's sent
-/// line, or `peer = ?stem.peer` on "a stem was written", and this fails.
+/// put `tx = ?stem.tx` on "a stem was not sent", or `peer = ?stem.peer` on
+/// "a stem was sent", and this fails.
 #[test]
 fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
     let _serial = one_at_a_time();
@@ -129,9 +134,7 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
         .collect();
     sender.inject_blocking(new_transactions(vec![blob(7)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
-    rig.drive(STEP, 60, || {
-        since(from).contains("the carrier sent a stem's last window")
-    });
+    rig.drive(STEP, 60, || since(from).contains("a stem was sent"));
     drop((sender, first, second));
 
     let rig = Rig::build(Build::default());
@@ -147,7 +150,7 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
     sender.inject_blocking(new_transactions(vec![blob(8)], false));
     support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
     // Drain whichever successor took the stem, then let the embargo fire:
-    // the reshape is the second "a stem was written" of this rig.
+    // the reshape is the second "a stem was sent" of this rig.
     thread::sleep(SETTLE);
     drop(rig.batches(&mut one));
     drop(rig.batches(&mut two));
@@ -155,14 +158,14 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
         shekyl_relay::embargo_fire_wait_secs(),
     )));
     support::wait_until("the capture saw the reshape", || {
-        since(reshape_from).matches("a stem was written").count() == 2
+        since(reshape_from).matches("a stem was sent").count() == 2
     });
     drop(sender);
 
     let text = text(&log);
     for line in [
         "a stem was not sent; it waits under its embargo",
-        "the carrier sent a stem's last window",
+        "a stem was sent",
     ] {
         assert!(text.contains(line), "the capture saw {line:?}:\n{text}");
     }
@@ -181,4 +184,75 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
             );
         }
     }
+}
+
+/// The channels named by the lines in `text` that carry `message`.
+fn channels_of(text: &str, message: &str) -> std::collections::BTreeSet<String> {
+    text.lines()
+        .filter(|line| line.contains(message))
+        .filter_map(|line| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix("channel="))
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// **A window line says what the session did with the window** (Rick,
+/// 2026-12-26, #2088 review item 2). Two covered sessions' writers stall
+/// before the first window: each session cuts its first window into the
+/// connector's queue, which the writer never takes, and refuses every
+/// window after. Once both channels have refused one, the drive goes on:
+/// it writes refused lines, and no "written" line. Each written line the
+/// first windows gave carries its instant.
+///
+/// What edit reds this: write "a carrier window was written" when the
+/// token is spent (`Wire::spend`), not from the window's outcome: every
+/// tick of a stalled writer then writes one.
+#[test]
+fn a_stalled_writer_writes_no_written_line() {
+    const WRITTEN: &str = "a carrier window was written";
+    const REFUSED: &str = "a carrier window was refused";
+    let _serial = one_at_a_time();
+    let log = captured();
+    let start = log.lock().expect("the log").len();
+    let since =
+        |from: usize| String::from_utf8_lossy(&log.lock().expect("the log")[from..]).into_owned();
+
+    let rig = carrier_rig();
+    let first = rig.outbound(1);
+    let second = rig.outbound(2);
+    first.stall(true);
+    second.stall(true);
+    let both = rig.drive(STEP, 60, || channels_of(&since(start), REFUSED).len() >= 2);
+    assert!(
+        both,
+        "both stalled sessions refused a window:\n{}",
+        since(start)
+    );
+    let cut = since(start);
+    assert!(
+        cut.lines()
+            .filter(|line| line.contains(WRITTEN))
+            .all(|line| line.contains("at_ns=")),
+        "a written line carries its instant:\n{cut}"
+    );
+    assert!(cut.contains(WRITTEN), "the first windows were cut:\n{cut}");
+
+    let from = log.lock().expect("the log").len();
+    rig.drive(STEP, 20, || false);
+    let stalled = since(from);
+    assert!(
+        stalled
+            .lines()
+            .filter(|line| line.contains(REFUSED))
+            .count()
+            >= 2,
+        "the stalled drive refused windows:\n{stalled}"
+    );
+    assert!(
+        !stalled.contains(WRITTEN),
+        "a stalled writer's window was logged as written:\n{stalled}"
+    );
+    drop((first, second));
 }

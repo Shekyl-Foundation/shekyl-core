@@ -5,7 +5,6 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
 
 use super::*;
 use crate::{ConnectorId, Driver, Effect, Relay};
@@ -40,53 +39,63 @@ enum Took {
     },
 }
 
-/// What the sessions saw, shared with the flights so a dropped one can say
-/// it was abandoned.
+/// The session's verdict on a message, as the double gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Its last window went out on `peer`'s session.
+    Finished { label: u8, peer: ConnectionId },
+    /// It was given up before its last window.
+    NotSent { label: u8 },
+}
+
+/// What the sessions saw.
 #[derive(Debug, Default)]
 struct Seen {
     /// Every window a session took, in order.
     windows: Vec<(ConnectionId, Took)>,
     /// The ids messages were opened under, in order, with their peer.
     opened: Vec<(u32, ConnectionId, u8)>,
-    /// The ids of messages dropped unfinished after their first window.
+    /// The ids of messages given up unfinished after their first window.
     abandoned: Vec<u32>,
-    /// Sessions that take no window.
+    /// Sessions whose window is not back.
     refusing: HashSet<ConnectionId>,
     /// Sessions with a message open: a session holds one.
     open: HashSet<ConnectionId>,
     /// How often a lane asked for a message for a session that had one
     /// open. The session would refuse; a lane never asks.
     asked_while_open: usize,
+    /// Verdicts given and not yet read, with the token each names.
+    verdicts: Vec<(CarrierToken, Verdict)>,
+    /// Every verdict given, in order.
+    given: Vec<Verdict>,
 }
 
-/// A message open on one session.
+/// What a session holds of one message.
 #[derive(Debug)]
-struct Flight {
+struct Carrying {
     id: u32,
     peer: ConnectionId,
     label: u8,
     left: usize,
     sent: usize,
-    seen: Rc<RefCell<Seen>>,
 }
 
-impl Drop for Flight {
-    fn drop(&mut self) {
-        let mut seen = self.seen.borrow_mut();
-        seen.open.remove(&self.peer);
-        if self.sent > 0 && self.left > 0 {
-            seen.abandoned.push(self.id);
-        }
-    }
+/// A message handed to one session: the lane's handle on it.
+#[derive(Debug)]
+struct Flight {
+    id: u32,
 }
 
 /// The sessions and the stems waiting for each, as a record. The waiting
-/// lists stand for the zone's: a lane takes the oldest for its peer.
+/// lists stand for the zone's: a lane takes the oldest for its peer. A
+/// session gives its verdict as the real one does: "finished" when the
+/// last window goes out, "not sent" when the message is given up first.
 #[derive(Debug, Default)]
 struct Record {
     next_id: u32,
     waiting: HashMap<ConnectionId, VecDeque<Msg>>,
-    seen: Rc<RefCell<Seen>>,
+    carrying: HashMap<u32, Carrying>,
+    seen: RefCell<Seen>,
 }
 
 impl Record {
@@ -143,6 +152,23 @@ impl Record {
     fn abandoned(&self) -> Vec<u32> {
         self.seen.borrow().abandoned.clone()
     }
+
+    /// Every verdict the sessions gave, in order.
+    fn given(&self) -> Vec<Verdict> {
+        self.seen.borrow().given.clone()
+    }
+
+    /// The session `peer` is gone: what it held of a message ends with it.
+    fn close(&mut self, peer: ConnectionId) {
+        self.carrying.retain(|_, carrying| carrying.peer != peer);
+        self.seen.borrow_mut().open.remove(&peer);
+    }
+
+    fn give(&mut self, id: u32, verdict: Verdict) {
+        let mut seen = self.seen.borrow_mut();
+        seen.verdicts.push((CarrierToken(u64::from(id)), verdict));
+        seen.given.push(verdict);
+    }
 }
 
 impl CarrierLink for Record {
@@ -161,35 +187,47 @@ impl CarrierLink for Record {
         seen.open.insert(peer);
         self.waiting.get_mut(&peer)?.pop_front();
         self.next_id += 1;
-        seen.opened.push((self.next_id, peer, message.label));
-        let flight = Flight {
-            id: self.next_id,
-            peer,
-            label: message.label,
-            left: message.windows,
-            sent: 0,
-            seen: Rc::clone(&self.seen),
-        };
-        Some((flight, CarrierToken(u64::from(message.label))))
+        let id = self.next_id;
+        seen.opened.push((id, peer, message.label));
+        self.carrying.insert(
+            id,
+            Carrying {
+                id,
+                peer,
+                label: message.label,
+                left: message.windows,
+                sent: 0,
+            },
+        );
+        Some((Flight { id }, CarrierToken(u64::from(id))))
     }
 
-    fn send_next(&mut self, flight: &mut Flight) -> Result<bool, Unsent> {
-        let mut seen = self.seen.borrow_mut();
-        if seen.refusing.contains(&flight.peer) {
+    fn send_next(&mut self, peer: ConnectionId, flight: &Flight) -> Result<(), Unsent> {
+        if self.seen.borrow().refusing.contains(&peer) {
             return Err(Unsent);
         }
-        flight.left -= 1;
-        flight.sent += 1;
-        let last = flight.left == 0;
-        seen.windows.push((
-            flight.peer,
-            Took::Piece {
-                id: flight.id,
-                label: flight.label,
-                last,
-            },
-        ));
-        Ok(last)
+        let Some(carrying) = self.carrying.get_mut(&flight.id) else {
+            // Its last cell was cut: the window is dummies.
+            self.seen.borrow_mut().windows.push((peer, Took::Dummy));
+            return Ok(());
+        };
+        assert_eq!(carrying.peer, peer, "a flight's windows go to its session");
+        carrying.left -= 1;
+        carrying.sent += 1;
+        let last = carrying.left == 0;
+        let piece = Took::Piece {
+            id: carrying.id,
+            label: carrying.label,
+            last,
+        };
+        let label = carrying.label;
+        self.seen.borrow_mut().windows.push((peer, piece));
+        if last {
+            self.carrying.remove(&flight.id);
+            self.seen.borrow_mut().open.remove(&peer);
+            self.give(flight.id, Verdict::Finished { label, peer });
+        }
+        Ok(())
     }
 
     fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent> {
@@ -200,6 +238,27 @@ impl CarrierLink for Record {
         seen.windows.push((peer, Took::Dummy));
         Ok(())
     }
+
+    fn give_up(&mut self, flight: Flight) {
+        // A message whose last window went out has its verdict already:
+        // the give-up answers nothing.
+        let Some(carrying) = self.carrying.remove(&flight.id) else {
+            return;
+        };
+        {
+            let mut seen = self.seen.borrow_mut();
+            seen.open.remove(&carrying.peer);
+            if carrying.sent > 0 {
+                seen.abandoned.push(carrying.id);
+            }
+        }
+        self.give(
+            flight.id,
+            Verdict::NotSent {
+                label: carrying.label,
+            },
+        );
+    }
 }
 
 type Queues = NoiseQueues<Flight>;
@@ -208,15 +267,22 @@ fn queues(channels: usize) -> Queues {
     NoiseQueues::new(channels)
 }
 
-fn sent(label: u8, peer: ConnectionId) -> CarrierOutcome {
-    CarrierOutcome::Sent {
-        token: CarrierToken(u64::from(label)),
-        peer,
+/// One scheduled tick of `channel`, then the session's verdicts reach the
+/// lanes, as the owner hands them on between ticks.
+fn tick(q: &mut Queues, channel: usize, slot: Option<ConnectionId>, link: &mut Record) {
+    q.due(channel, slot, link);
+    let verdicts = std::mem::take(&mut link.seen.borrow_mut().verdicts);
+    for (token, _) in verdicts {
+        q.settled(token);
     }
 }
 
-fn discarded(label: u8) -> CarrierOutcome {
-    CarrierOutcome::Discarded(CarrierToken(u64::from(label)))
+fn sent(label: u8, peer: ConnectionId) -> Verdict {
+    Verdict::Finished { label, peer }
+}
+
+fn not_sent(label: u8) -> Verdict {
+    Verdict::NotSent { label }
 }
 
 fn piece(id: u32, label: u8, last: bool) -> Took {
@@ -229,11 +295,11 @@ fn piece(id: u32, label: u8, last: bool) -> Took {
 fn a_bound_channel_sends_one_window_at_every_tick() {
     let mut q = queues(1);
     let mut link = Record::default();
-    q.due(0, Some(id(1)), &mut link);
+    tick(&mut q, 0, Some(id(1)), &mut link);
     assert_eq!(link.to(id(1)), vec![Took::Dummy]);
     link.wait(id(1), 7, 2);
     for _ in 0..3 {
-        q.due(0, Some(id(1)), &mut link);
+        tick(&mut q, 0, Some(id(1)), &mut link);
     }
     assert_eq!(
         link.to(id(1)),
@@ -246,21 +312,45 @@ fn a_bound_channel_sends_one_window_at_every_tick() {
     );
 }
 
-/// A message is reported sent when its last window goes out, and not
-/// before. A dummy resolves nothing.
+/// A lane holds its message until the session's verdict, and no longer:
+/// a message the session has not yet finished keeps the lane, and the
+/// lane is free at the tick after the verdict. Windows spent on a message
+/// whose last cell is cut are dummies.
+///
+/// Red edit: make `settled` free nothing. The lane then keeps the finished
+/// message and never opens the next.
 #[test]
-fn a_message_reports_sent_only_when_its_last_window_goes_out() {
+fn a_lane_is_freed_by_the_sessions_verdict_and_not_before() {
+    let peer = id(1);
     let mut q = queues(1);
     let mut link = Record::default();
-    link.wait(id(1), 7, 3);
+    link.wait(peer, 7, 3);
+    link.wait(peer, 8, 1);
     for _ in 0..2 {
-        q.due(0, Some(id(1)), &mut link);
-        assert!(q.take_resolved().is_empty(), "a message is not sent yet");
+        tick(&mut q, 0, Some(peer), &mut link);
+        assert!(link.given().is_empty(), "a message is not finished yet");
     }
-    q.due(0, Some(id(1)), &mut link);
-    assert_eq!(q.take_resolved(), vec![sent(7, id(1))]);
-    q.due(0, Some(id(1)), &mut link);
-    assert!(q.take_resolved().is_empty(), "a dummy resolves nothing");
+    // The last window and the verdict: the lane does not wait on a lost
+    // one, but here the double's session answers before the next tick.
+    q.due(0, Some(peer), &mut link);
+    q.due(0, Some(peer), &mut link);
+    assert_eq!(link.given(), vec![sent(7, peer)]);
+    assert_eq!(
+        link.to(peer).last(),
+        Some(&Took::Dummy),
+        "a finished message held by its lane sends dummies"
+    );
+    assert_eq!(link.waiting_for(peer), vec![8], "the lane is still held");
+    let verdicts = std::mem::take(&mut link.seen.borrow_mut().verdicts);
+    for (token, _) in verdicts {
+        assert!(q.settled(token), "the lane held the message");
+    }
+    tick(&mut q, 0, Some(peer), &mut link);
+    assert_eq!(
+        link.pieces(peer, 8),
+        vec![(2, true)],
+        "freed, it opens the next"
+    );
 }
 
 /// A lane holds one message: the one in flight. The next one waiting for
@@ -278,17 +368,17 @@ fn a_lane_takes_the_next_message_only_when_its_flight_is_finished() {
     link.wait(peer, 7, 2);
     link.wait(peer, 8, 1);
     link.wait(peer, 9, 1);
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     assert_eq!(link.waiting_for(peer), vec![8, 9], "one message taken");
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     assert_eq!(link.waiting_for(peer), vec![8, 9], "still one");
     assert_eq!(
         link.seen.borrow().asked_while_open,
         0,
         "a lane with a flight asks for nothing"
     );
-    q.due(0, Some(peer), &mut link);
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     assert_eq!(
         link.to(peer),
         vec![
@@ -300,7 +390,7 @@ fn a_lane_takes_the_next_message_only_when_its_flight_is_finished() {
         "in the order they waited"
     );
     assert_eq!(
-        q.take_resolved(),
+        link.given(),
         vec![sent(7, peer), sent(8, peer), sent(9, peer)]
     );
 }
@@ -321,11 +411,11 @@ fn a_rebind_takes_effect_after_the_grace_and_the_message_finishes_where_it_start
     let mut q = queues(1);
     let mut link = Record::default();
     link.wait(old, 7, LONGEST_RUN);
-    q.due(0, Some(old), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
     let before = link.to(old).len();
 
     for _ in 0..REBIND_GRACE {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(
         link.to(old).len() - before,
@@ -337,11 +427,11 @@ fn a_rebind_takes_effect_after_the_grace_and_the_message_finishes_where_it_start
     assert_eq!(pieces.len(), LONGEST_RUN, "the message is whole there");
     assert!(pieces.iter().all(|(id, _)| *id == 1), "under one id");
     assert_eq!(pieces.last(), Some(&(1, true)));
-    assert_eq!(q.take_resolved(), vec![sent(7, old)]);
+    assert_eq!(link.given(), vec![sent(7, old)]);
     assert!(link.abandoned().is_empty());
 
     for _ in 0..3 {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(
         link.to(old).len() - before,
@@ -366,9 +456,9 @@ fn an_idle_channel_takes_the_same_grace() {
     let (old, new) = (id(1), id(2));
     let mut q = queues(1);
     let mut link = Record::default();
-    q.due(0, Some(old), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
     for _ in 0..REBIND_GRACE + 2 {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(link.to(old), vec![Took::Dummy; 1 + REBIND_GRACE]);
     assert_eq!(link.to(new), vec![Took::Dummy; 2]);
@@ -385,13 +475,13 @@ fn no_message_starts_during_the_grace() {
     let (old, new) = (id(1), id(2));
     let mut q = queues(1);
     let mut link = Record::default();
-    q.due(0, Some(old), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
     link.wait(old, 6, 1);
     link.wait(new, 7, 2);
-    q.due(0, Some(new), &mut link);
+    tick(&mut q, 0, Some(new), &mut link);
     link.wait(new, 8, 1);
     for _ in 1..REBIND_GRACE {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(
         link.to(old),
@@ -399,13 +489,13 @@ fn no_message_starts_during_the_grace() {
         "dummies fill the grace"
     );
     assert_eq!(link.waiting_for(old), vec![6], "it never started");
-    assert!(q.take_resolved().is_empty());
+    assert!(link.given().is_empty());
     for _ in 0..3 {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(link.pieces(new, 7), vec![(1, false), (1, true)]);
     assert_eq!(link.pieces(new, 8), vec![(2, true)]);
-    assert_eq!(q.take_resolved(), vec![sent(7, new), sent(8, new)]);
+    assert_eq!(link.given(), vec![sent(7, new), sent(8, new)]);
 }
 
 /// A slot that names no peer takes the same grace: the message in flight
@@ -421,20 +511,20 @@ fn a_slot_with_no_peer_takes_the_same_grace() {
     let mut link = Record::default();
     link.wait(old, 7, 3);
     link.wait(old, 8, 1);
-    q.due(0, Some(old), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
     let before = link.to(old).len();
     for _ in 0..REBIND_GRACE {
-        q.due(0, None, &mut link);
+        tick(&mut q, 0, None, &mut link);
     }
     assert_eq!(link.to(old).len() - before, REBIND_GRACE);
     assert_eq!(
-        q.take_resolved(),
+        link.given(),
         vec![sent(7, old)],
         "the message in flight finished"
     );
     assert_eq!(link.waiting_for(old), vec![8], "the next never started");
     assert!(link.abandoned().is_empty());
-    q.due(0, None, &mut link);
+    tick(&mut q, 0, None, &mut link);
     assert_eq!(link.to(old).len() - before, REBIND_GRACE, "then nothing");
 }
 
@@ -449,20 +539,20 @@ fn a_refused_window_is_offered_again_under_the_same_id() {
     let mut q = queues(1);
     let mut link = Record::default();
     link.wait(peer, 7, 3);
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     link.refuse(peer);
-    q.due(0, Some(peer), &mut link);
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     assert_eq!(link.pieces(peer, 7), vec![(1, false)], "nothing moved");
     link.accept(peer);
-    q.due(0, Some(peer), &mut link);
-    q.due(0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
+    tick(&mut q, 0, Some(peer), &mut link);
     assert_eq!(
         link.pieces(peer, 7),
         vec![(1, false), (1, false), (1, true)]
     );
     assert_eq!(link.seen.borrow().opened.len(), 1, "opened once");
-    assert_eq!(q.take_resolved(), vec![sent(7, peer)]);
+    assert_eq!(link.given(), vec![sent(7, peer)]);
 }
 
 /// A session that takes no window does not lose what waits for it: the
@@ -480,39 +570,40 @@ fn a_session_that_refuses_the_open_leaves_the_message_waiting() {
     link.refuse(peer);
     link.wait(peer, 7, 1);
     for _ in 0..3 {
-        q.due(0, Some(peer), &mut link);
+        tick(&mut q, 0, Some(peer), &mut link);
     }
     assert_eq!(link.waiting_for(peer), vec![7]);
-    assert!(q.take_resolved().is_empty());
+    assert!(link.given().is_empty());
     link.accept(peer);
-    q.due(0, Some(peer), &mut link);
-    assert_eq!(q.take_resolved(), vec![sent(7, peer)]);
+    tick(&mut q, 0, Some(peer), &mut link);
+    assert_eq!(link.given(), vec![sent(7, peer)]);
 }
 
-/// A message whose session is gone is reported not sent, once, and the
-/// lane says nothing about what becomes of it. No grace runs for a session
-/// that is not there: the channel takes its slot's peer at the next tick.
+/// A closed session frees its lane at once, and the lane says nothing of
+/// the message it held there: the session's end is the owner's to hear,
+/// and no window or give-up goes to a session that is not there. No grace
+/// runs for it either: the channel takes its slot's peer at the next tick.
 ///
 /// Red edit: keep the binding in `closed`. The channel then spends a grace
-/// on the closed session before it takes the new peer. Second red edit:
-/// drop the report in `release`. The token is then never resolved.
+/// on the closed session before it takes the new peer.
 #[test]
-fn a_message_whose_session_is_gone_is_reported_not_sent() {
+fn a_closed_session_frees_its_lane_at_once() {
     let (gone, next) = (id(1), id(2));
     let mut q = queues(1);
     let mut link = Record::default();
     link.wait(gone, 7, 3);
-    q.due(0, Some(gone), &mut link);
+    tick(&mut q, 0, Some(gone), &mut link);
+    link.close(gone);
     q.closed(gone);
-    assert_eq!(q.take_resolved(), vec![discarded(7)]);
-    assert!(q.take_resolved().is_empty(), "delivered once");
-    q.due(0, Some(next), &mut link);
+    assert!(link.given().is_empty(), "the lane gave no verdict");
+    tick(&mut q, 0, Some(next), &mut link);
     assert_eq!(link.to(gone).len(), 1, "nothing more to the closed session");
     assert_eq!(link.to(next), vec![Took::Dummy], "the new peer at once");
     assert!(
         link.pieces(next, 7).is_empty(),
         "the lane does not pick a successor for it"
     );
+    assert!(link.given().is_empty(), "and gave nothing up");
 }
 
 /// The grace counts scheduled ticks, not sends. A session that refuses
@@ -528,15 +619,54 @@ fn the_grace_counts_scheduled_ticks_not_sends() {
     let mut q = queues(1);
     let mut link = Record::default();
     link.wait(old, 7, 2);
-    q.due(0, Some(old), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
     link.refuse(old);
     for _ in 0..REBIND_GRACE {
-        q.due(0, Some(new), &mut link);
+        tick(&mut q, 0, Some(new), &mut link);
     }
     assert_eq!(link.to(old).len(), 1, "it took nothing during its grace");
     assert_eq!(link.abandoned(), vec![1], "unfinished when the grace ended");
-    assert_eq!(q.take_resolved(), vec![discarded(7)]);
-    q.due(0, Some(new), &mut link);
+    assert_eq!(link.given(), vec![not_sent(7)]);
+    tick(&mut q, 0, Some(new), &mut link);
+    assert_eq!(link.to(new), vec![Took::Dummy]);
+}
+
+/// The case `LO-5` names: a stem whose last window is the grace's last
+/// window. The tick sends that window and ends the grace in one step, and
+/// the lane gives the stem up after the window, so the session's verdict
+/// is "finished" on the peer it started on. The lane never judges it not
+/// sent, and nothing of it goes to the slot's new peer.
+///
+/// Red edit: in `due`, release before the window on the grace's last tick.
+/// The last window is then never sent and the session says "not sent".
+#[test]
+fn a_stem_whose_last_window_is_the_graces_last_is_finished_where_it_started() {
+    let (old, new) = (id(1), id(2));
+    let mut q = queues(1);
+    let mut link = Record::default();
+    link.wait(old, 7, LONGEST_RUN);
+    tick(&mut q, 0, Some(old), &mut link);
+    // One window of the grace is not taken, so the stem's last window
+    // falls on the grace's last.
+    link.refuse(old);
+    tick(&mut q, 0, Some(new), &mut link);
+    link.accept(old);
+    for _ in 1..REBIND_GRACE {
+        tick(&mut q, 0, Some(new), &mut link);
+    }
+    assert_eq!(
+        link.pieces(old, 7).len(),
+        LONGEST_RUN,
+        "whole on its session"
+    );
+    assert_eq!(link.pieces(old, 7).last(), Some(&(1, true)));
+    assert_eq!(link.given(), vec![sent(7, old)], "finished, not given up");
+    assert!(link.abandoned().is_empty());
+    tick(&mut q, 0, Some(new), &mut link);
+    assert!(
+        link.pieces(new, 7).is_empty(),
+        "nothing of it to the new peer"
+    );
     assert_eq!(link.to(new), vec![Took::Dummy]);
 }
 
@@ -550,12 +680,12 @@ fn a_slot_that_moves_again_during_the_grace_starts_no_second_grace() {
     let (old, second, third) = (id(1), id(2), id(3));
     let mut q = queues(1);
     let mut link = Record::default();
-    q.due(0, Some(old), &mut link);
-    for tick in 0..REBIND_GRACE {
-        let slot = if tick < 3 { second } else { third };
-        q.due(0, Some(slot), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
+    for at in 0..REBIND_GRACE {
+        let slot = if at < 3 { second } else { third };
+        tick(&mut q, 0, Some(slot), &mut link);
     }
-    q.due(0, Some(third), &mut link);
+    tick(&mut q, 0, Some(third), &mut link);
     assert_eq!(link.to(old).len(), 1 + REBIND_GRACE);
     assert!(link.to(second).is_empty());
     assert_eq!(link.to(third), vec![Took::Dummy]);
@@ -569,10 +699,10 @@ fn a_slot_that_returns_during_the_grace_leaves_no_gap() {
     let (old, other) = (id(1), id(2));
     let mut q = queues(1);
     let mut link = Record::default();
-    q.due(0, Some(old), &mut link);
-    q.due(0, Some(other), &mut link);
+    tick(&mut q, 0, Some(old), &mut link);
+    tick(&mut q, 0, Some(other), &mut link);
     for _ in 0..REBIND_GRACE + 2 {
-        q.due(0, Some(old), &mut link);
+        tick(&mut q, 0, Some(old), &mut link);
     }
     assert_eq!(link.to(old).len(), 1 + 1 + REBIND_GRACE + 2);
     assert!(link.to(other).is_empty());
@@ -586,9 +716,9 @@ fn a_completion_names_the_peer_the_message_went_to() {
     let mut q = queues(1);
     let mut link = Record::default();
     link.wait(old, 7, 2);
-    q.due(0, Some(old), &mut link);
-    q.due(0, Some(new), &mut link);
-    assert_eq!(q.take_resolved(), vec![sent(7, old)]);
+    tick(&mut q, 0, Some(old), &mut link);
+    tick(&mut q, 0, Some(new), &mut link);
+    assert_eq!(link.given(), vec![sent(7, old)]);
 }
 
 /// A channel with no peer, whose slot names none, sends nothing and takes
@@ -598,17 +728,13 @@ fn a_channel_with_no_peer_takes_nothing() {
     let mut q = queues(2);
     let mut link = Record::default();
     link.wait(id(1), 7, 2);
-    q.due(0, None, &mut link);
-    assert!(q.take_resolved().is_empty());
+    tick(&mut q, 0, None, &mut link);
+    assert!(link.given().is_empty());
     assert!(link.seen.borrow().windows.is_empty(), "nothing was sent");
     assert_eq!(link.waiting_for(id(1)), vec![7]);
-    q.due(1, Some(id(1)), &mut link);
-    q.due(1, Some(id(1)), &mut link);
-    assert_eq!(
-        q.take_resolved(),
-        vec![sent(7, id(1))],
-        "channel 1 is its own"
-    );
+    tick(&mut q, 1, Some(id(1)), &mut link);
+    tick(&mut q, 1, Some(id(1)), &mut link);
+    assert_eq!(link.given(), vec![sent(7, id(1))], "channel 1 is its own");
 }
 
 /// Width two (D.2): two stems to two successors are open at once, one on
@@ -624,16 +750,16 @@ fn two_lanes_carry_two_stems_at_once_and_both_arrive_whole() {
     let mut link = Record::default();
     link.wait(first, 7, 3);
     link.wait(second, 8, 3);
-    q.due(0, Some(first), &mut link);
-    q.due(1, Some(second), &mut link);
+    tick(&mut q, 0, Some(first), &mut link);
+    tick(&mut q, 1, Some(second), &mut link);
     assert_eq!(
         link.seen.borrow().open.len(),
         2,
         "both are open at once, one on each session"
     );
     for _ in 0..2 {
-        q.due(0, Some(first), &mut link);
-        q.due(1, Some(second), &mut link);
+        tick(&mut q, 0, Some(first), &mut link);
+        tick(&mut q, 1, Some(second), &mut link);
     }
     assert_eq!(
         link.to(first),
@@ -643,7 +769,7 @@ fn two_lanes_carry_two_stems_at_once_and_both_arrive_whole() {
         link.to(second),
         vec![piece(2, 8, false), piece(2, 8, false), piece(2, 8, true)]
     );
-    assert_eq!(q.take_resolved(), vec![sent(7, first), sent(8, second)]);
+    assert_eq!(link.given(), vec![sent(7, first), sent(8, second)]);
 }
 
 /// The lanes are independent (D.2): one lane's successor takes nothing,
@@ -661,11 +787,11 @@ fn a_stalled_lane_does_not_hold_the_other() {
     link.wait(stalled, 9, 1);
     link.wait(live, 8, 2);
     link.wait(live, 10, 1);
-    q.due(0, Some(stalled), &mut link);
+    tick(&mut q, 0, Some(stalled), &mut link);
     link.refuse(stalled);
     for _ in 0..4 {
-        q.due(0, Some(stalled), &mut link);
-        q.due(1, Some(live), &mut link);
+        tick(&mut q, 0, Some(stalled), &mut link);
+        tick(&mut q, 1, Some(live), &mut link);
     }
     assert_eq!(link.pieces(stalled, 7), vec![(1, false)], "it is stuck");
     assert_eq!(link.waiting_for(stalled), vec![9], "and so is its queue");
@@ -679,7 +805,7 @@ fn a_stalled_lane_does_not_hold_the_other() {
         ],
         "the other lane sent a window at every tick"
     );
-    assert_eq!(q.take_resolved(), vec![sent(8, live), sent(10, live)]);
+    assert_eq!(link.given(), vec![sent(8, live), sent(10, live)]);
 }
 
 /// The grace is a channel's own (D.2). An epoch roll moves both slots at
@@ -697,16 +823,16 @@ fn both_channels_in_grace_count_their_own_windows() {
     let mut link = Record::default();
     link.wait(old0, 7, LONGEST_RUN);
     link.wait(old1, 8, LONGEST_RUN);
-    q.due(0, Some(old0), &mut link);
-    q.due(1, Some(old1), &mut link);
+    tick(&mut q, 0, Some(old0), &mut link);
+    tick(&mut q, 1, Some(old1), &mut link);
     link.wait(new0, 9, 1);
     link.wait(new1, 10, 1);
     // The roll: both slots move. Channel 0 ticks twice for each tick of
     // channel 1.
-    for tick in 0..2 * REBIND_GRACE {
-        q.due(0, Some(new0), &mut link);
-        if tick % 2 == 1 {
-            q.due(1, Some(new1), &mut link);
+    for at in 0..2 * REBIND_GRACE {
+        tick(&mut q, 0, Some(new0), &mut link);
+        if at % 2 == 1 {
+            tick(&mut q, 1, Some(new1), &mut link);
         }
     }
     assert_eq!(
@@ -731,7 +857,7 @@ fn both_channels_in_grace_count_their_own_windows() {
         link.to(new1).is_empty(),
         "channel 1 was still in its grace then"
     );
-    q.due(1, Some(new1), &mut link);
+    tick(&mut q, 1, Some(new1), &mut link);
     assert_eq!(link.to(new1), vec![piece(4, 10, true)]);
     assert!(link.abandoned().is_empty());
 }
@@ -760,7 +886,7 @@ fn noise_cadence(
     polls: usize,
     waiting: u8,
     queues: &mut Queues,
-) -> Vec<(u64, usize, bool)> {
+) -> (Vec<(u64, usize, bool)>, Vec<Verdict>) {
     let mut rng = SplitMix64::new(seed);
     let zone = Relay::new(
         DandelionParams::inherited(),
@@ -799,18 +925,18 @@ fn noise_cadence(
         for effect in driver.poll(now, &mut rng) {
             match effect {
                 Effect::NoiseSend { channel, peer } => {
-                    queues.due(channel, Some(peer), &mut link);
+                    tick(queues, channel, Some(peer), &mut link);
                     out.push((now, channel, true));
                 }
                 Effect::NoiseUnbind { channel } => {
-                    queues.due(channel, None, &mut link);
+                    tick(queues, channel, None, &mut link);
                     out.push((now, channel, false));
                 }
                 Effect::Fluff { .. } | Effect::Stem { .. } | Effect::Published { .. } => {}
             }
         }
     }
-    out
+    (out, link.given())
 }
 
 /// **CV-4 (§20.2): the carrier's cadence must not depend on queue depth.**
@@ -826,15 +952,15 @@ fn cv4_the_cadence_does_not_depend_on_queue_depth() {
 
     let mut empty = queues(2);
     let mut full = queues(2);
-    let with_empty = noise_cadence(SEED, POLLS, 0, &mut empty);
-    let with_full = noise_cadence(SEED, POLLS, 8, &mut full);
+    let (with_empty, none) = noise_cadence(SEED, POLLS, 0, &mut empty);
+    let (with_full, finished) = noise_cadence(SEED, POLLS, 8, &mut full);
 
     assert!(!with_empty.is_empty(), "no ticks: the cadence is vacuous");
     assert!(
-        !full.take_resolved().is_empty(),
+        !finished.is_empty(),
         "the lanes sent real messages on those ticks"
     );
-    assert!(empty.take_resolved().is_empty());
+    assert!(none.is_empty());
     assert_eq!(
         with_empty, with_full,
         "the cadence differs between idle lanes and busy ones: the schedule \
@@ -847,8 +973,8 @@ fn cv4_the_cadence_does_not_depend_on_queue_depth() {
 fn cv4_the_comparison_can_distinguish_cadences() {
     let mut qa = queues(2);
     let mut qb = queues(2);
-    let a = noise_cadence(0xA1, 40, 0, &mut qa);
-    let b = noise_cadence(0xB2, 40, 0, &mut qb);
+    let (a, _) = noise_cadence(0xA1, 40, 0, &mut qa);
+    let (b, _) = noise_cadence(0xB2, 40, 0, &mut qb);
     assert!(!a.is_empty() && !b.is_empty());
     assert_ne!(
         a, b,

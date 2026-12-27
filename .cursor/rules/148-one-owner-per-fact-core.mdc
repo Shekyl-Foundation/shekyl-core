@@ -5,6 +5,8 @@ globs:
   - rust/shekyl-engine-file/**
   - rust/shekyl-chain-store/**
   - rust/shekyl-peerlist/**
+  - rust/shekyl-crypto-pq/schemas/**
+  - rust/shekyl-crypto-pq/src/archival_p_seal.rs
   - scripts/ci/check_fact_inventory.py
 scope: core
 ---
@@ -148,6 +150,19 @@ store's own (`engine_local`).
 | --- | --- | --- | --- | --- |
 | `peerlist/address_file` | record | daemon | Which peers this node has met, written every thirty minutes and at stop. No other party is the authority for that. A file of another version is dropped whole. Lost: the node starts from the compiled seeds until its lists refill, which narrows who it first meets; a network with no compiled seeds starts with no peers |  |
 
+## The staking service: the keystore blocks
+
+Each half of the staking service keeps its blocks sealed under its own
+wrapping key (`STAKING_SERVICE.md` STS-Q17, STS-Q18). `shekyl-crypto-pq`
+seals and opens them; the keystore crate writes the files. A persona's
+blocks go when the persona ends.
+
+| Subject | Kind | Owner | Stamp, or why the chain cannot supply it and what its loss costs | Breach, and the lane that owns it |
+| --- | --- | --- | --- | --- |
+| `crypto-pq/persona_custody_block` | secret | staking custody half | One persona's custody seeds and the public half of each key they rebuild, with the serving half's receipt and onion public keys, which the bond post needs. Lost: the custody half cannot act for that persona until the wallet hands it over again |  |
+| `crypto-pq/persona_serving_block` | secret | staking serving half | One persona's onion and receipt seeds and the public half of each key they rebuild. Lost: the serving half cannot serve for that persona until the custody half passes it on again |  |
+| `crypto-pq/persona_body_store_block` | secret | staking serving half | The key the serving half's body store is encrypted under: 32 random bytes, no slot. Lost: the stored bodies cannot be read and are fetched again |  |
+
 ## Files no snapshot pins
 
 Listed by hand. The gate below does not find these: a file a program
@@ -184,8 +199,8 @@ its row here.
 [`scripts/ci/check_fact_inventory.py`](../../scripts/ci/check_fact_inventory.py)
 reads the subjects from the schema snapshots of rule
 [`142-serialization-policy`](142-serialization-policy.mdc): each
-`.snap` under `rust/shekyl-engine-state/schemas/` and
-`rust/shekyl-peerlist/schemas/`, each table in the chain store's
+`.snap` under `rust/shekyl-engine-state/schemas/`,
+`rust/shekyl-peerlist/schemas/` and `rust/shekyl-crypto-pq/schemas/`, each table in the chain store's
 `tables.snap` and each cell in its `properties.snap`. It fails when a
 subject has no row here or two, when a row names a subject no snapshot
 holds, when a kind is not one this rule defines, when a record has no

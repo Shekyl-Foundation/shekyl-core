@@ -90,12 +90,12 @@ async fn persona_payment_destination_names_the_asked_slot() {
         .expect("a held persona hands over a payment destination");
     assert_eq!(
         destination.spend_pk().as_canonical_bytes(),
-        derive_bundle(b).spend_pk.as_canonical_bytes(),
+        derive_bundle(b).custody.spend_pk.as_canonical_bytes(),
         "the funding goes to the asked slot"
     );
     assert_ne!(
         destination.spend_pk().as_canonical_bytes(),
-        derive_bundle(a).spend_pk.as_canonical_bytes(),
+        derive_bundle(a).custody.spend_pk.as_canonical_bytes(),
         "never to the active slot"
     );
 }
@@ -140,8 +140,8 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     // P's dual-scan (secret bundle via the test oracle) recovers it.
     let keys = derive_bundle(slot);
     let recovered = scan_output_recover(
-        keys.view_sk.as_canonical_bytes(),
-        keys.ml_kem_dk.as_canonical_bytes(),
+        keys.custody.view_sk.as_canonical_bytes(),
+        keys.custody.ml_kem_dk.as_canonical_bytes(),
         &constructed.kem_ciphertext_x25519,
         &constructed.kem_ciphertext_ml_kem,
         &constructed.output_key,
@@ -161,7 +161,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     );
     assert_eq!(
         &recovered.recovered_spend_key,
-        keys.spend_pk.as_canonical_bytes(),
+        keys.custody.spend_pk.as_canonical_bytes(),
         "the output is owned by P (the handed-over spend key is P's)"
     );
 }
@@ -193,9 +193,9 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &keys.x25519_pk,
-            &keys.ml_kem_ek,
-            keys.spend_pk.as_canonical_bytes(),
+            &keys.custody.x25519_pk,
+            &keys.custody.ml_kem_ek,
+            keys.custody.spend_pk.as_canonical_bytes(),
             50_000u64.wrapping_add(output_index),
         )
         .expect("construct_output succeeds for a P-paid synthetic output");
@@ -207,8 +207,8 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
         // Oracle: the scanner-side chain, hand-composed (x = ho + b,
         // no claim offset — P outputs are paid to the base spend key).
         let recovered = scan_output_recover(
-            keys.view_sk.as_canonical_bytes(),
-            keys.ml_kem_dk.as_canonical_bytes(),
+            keys.custody.view_sk.as_canonical_bytes(),
+            keys.custody.ml_kem_dk.as_canonical_bytes(),
             &constructed.kem_ciphertext_x25519,
             &constructed.kem_ciphertext_ml_kem,
             &constructed.output_key,
@@ -223,7 +223,7 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
         .expect("scan_output_recover claims the P-paid output");
         let ho: Scalar =
             Option::from(Scalar::from_canonical_bytes(recovered.ho)).expect("ho canonical");
-        let b: Scalar = Scalar::from_bytes_mod_order(*keys.spend_sk.as_canonical_bytes());
+        let b: Scalar = Scalar::from_bytes_mod_order(*keys.custody.spend_sk.as_canonical_bytes());
         let oracle_x = (ho + b).to_bytes();
 
         // Assemble-time chain under test.
@@ -1071,10 +1071,15 @@ fn canonical_id(slot: u32) -> PCanonicalId {
 fn block_funding(slot: u32) -> ScannableBlock {
     let p = derive_bundle(slot);
     let kem = HybridKemPublicKey {
-        x25519: p.x25519_pk,
-        ml_kem: p.ml_kem_ek.to_vec(),
+        x25519: p.custody.x25519_pk,
+        ml_kem: p.custody.ml_kem_ek.to_vec(),
     };
-    scannable_block_for_recipient(1, &kem, p.spend_pk.as_canonical_bytes(), &fresh_tx_key())
+    scannable_block_for_recipient(
+        1,
+        &kem,
+        p.custody.spend_pk.as_canonical_bytes(),
+        &fresh_tx_key(),
+    )
 }
 
 /// Append a JoinMarket bond-post for persona `slot` to a block's first tx.
@@ -1560,6 +1565,7 @@ mod emission_claim_assembly {
         // (3) Id-equality: vin p_pubkey derives the claimant id...
         let expected_id = p_canonical_id_from_hybrid_pubkey(
             &keys
+                .custody
                 .hybrid_sign_pk
                 .to_canonical_bytes()
                 .expect("identity encodes"),
@@ -1921,9 +1927,9 @@ mod drain_assembly_shape {
         // key), so the payment vout is genuinely NOT a P-space output.
         let principal = derive_bundle(9);
         let dest = DrainDestination {
-            spend_pk: *principal.spend_pk.as_canonical_bytes(),
-            x25519_pk: principal.x25519_pk,
-            ml_kem_ek: principal.ml_kem_ek.to_vec(),
+            spend_pk: *principal.custody.spend_pk.as_canonical_bytes(),
+            x25519_pk: principal.custody.x25519_pk,
+            ml_kem_ek: principal.custody.ml_kem_ek.to_vec(),
         };
         (funding, tree_ctx, dest, 1_000_000)
     }
@@ -1997,6 +2003,7 @@ mod drain_assembly_shape {
             "one auth per spend — no extra identity slot"
         );
         let p_identity = derive_bundle(0)
+            .custody
             .hybrid_sign_pk
             .to_canonical_bytes()
             .expect("identity encodes");

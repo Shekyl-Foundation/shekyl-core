@@ -229,18 +229,12 @@ session_test!(
 /// An owner's 2013 whose answer may be `answer_cap` bytes, sent and read
 /// off the wire: how long the link gives its reply.
 async fn owners_request(
-    session: &shekyl_p2p_session::Established,
+    rig: &Rig<shekyl_timing_engine::ManualClock>,
     wire: &mut crate::common::Wire,
     answer_cap: u64,
 ) -> Duration {
-    session
-        .request(&shekyl_p2p_session::Request::Bodies {
-            request: shekyl_levin::RequestBodies {
-                hashes: vec![[1; 32]],
-            },
-            answer_cap,
-        })
-        .expect("queued");
+    rig.take(wire.id, |p| p.bodies.pop())
+        .ask(&crate::common::bodies(1, answer_cap), 1);
     assert_eq!(wire.read().await.command, Command::RequestBodies);
     let turns = shekyl_levin::TipCaps::of_empty_sections().on_link().turns();
     shekyl_link::total_deadline(shekyl_link::Cap::of_bytes(answer_cap).largest(), turns)
@@ -249,9 +243,11 @@ async fn owners_request(
 // The same deadline closes for a request an owner sent: the owner has no
 // clock of its own on the reply. Nothing else wakes the session between
 // the request and its deadline: its own 1002 is drawn an hour out. So the
-// deadline is armed because the handle told the task of it, or not at all.
+// deadline is armed because the task served the request from its inbox,
+// or not at all.
 //
-// Red edit: in `SessionHandle::request`, do not ring `rearm`.
+// Red edit: in `Task::read_loop`, do not arm the link after serving the
+// inbox. The reply deadline is never armed.
 session_test!(
     an_owners_request_unanswered_closes_at_its_reply_deadline,
     async {
@@ -263,11 +259,11 @@ session_test!(
             ..Settings::default()
         });
         let (mut wire, _gap) = rig.accept(inbound_clearnet(36));
-        let session = rig.establish_inbound(&mut wire).await;
+        let _session = rig.establish_inbound(&mut wire).await;
         // The handshake reply's cell has just left; a second on, the
         // scheduler is idle and the request's cell leaves at once.
         rig.step(Duration::from_secs(1));
-        let deadline = owners_request(&session, &mut wire, 100_000).await;
+        let deadline = owners_request(&rig, &mut wire, 100_000).await;
         rig.step(crate::common::second_before(deadline));
         assert!(rig.no_event().await, "not late yet");
         rig.step(Duration::from_secs(2));
@@ -303,11 +299,11 @@ session_test!(
             ..Settings::default()
         });
         let (mut wire, _gap) = rig.accept(inbound_clearnet(38));
-        let session = rig.establish_inbound(&mut wire).await;
+        let _session = rig.establish_inbound(&mut wire).await;
         // The handshake reply's cell has just left; a second on, the
         // scheduler is idle and the request's cell leaves at once.
         rig.step(Duration::from_secs(1));
-        let deadline = owners_request(&session, &mut wire, 100_000).await;
+        let deadline = owners_request(&rig, &mut wire, 100_000).await;
 
         // Five seconds of the deadline run before the lease is taken.
         let ran = Duration::from_secs(5);
@@ -356,11 +352,11 @@ session_test!(
     async {
         let mut rig = Rig::manual(Settings::default());
         let (mut wire, _gap) = rig.accept(inbound_clearnet(37));
-        let session = rig.establish_inbound(&mut wire).await;
+        let _session = rig.establish_inbound(&mut wire).await;
         // The handshake reply's cell has just left; a second on, the
         // scheduler is idle and the request's cell leaves at once.
         rig.step(Duration::from_secs(1));
-        let deadline = owners_request(&session, &mut wire, 100_000).await;
+        let deadline = owners_request(&rig, &mut wire, 100_000).await;
         wire.inject(new_transactions(1)).await;
         let Event::Relay(_, 1, taken) = rig.event().await else {
             panic!("2002 to the relay owner");

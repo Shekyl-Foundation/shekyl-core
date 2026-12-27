@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use shekyl_transport_layer::{CloseCause, DialEnd};
 use tokio::sync::mpsc;
 
-use crate::queue::{ByteQueue, Lane, PushError, QueueRoom};
+use crate::queue::{ByteQueue, Lane, LinkHalf, PushError, QueueRoom};
 
 /// The sender the connector's reader uses, and the end that closes it.
 ///
@@ -82,6 +82,13 @@ impl SendHalf {
     #[must_use]
     pub fn fits(&self, lane: Lane, n: usize) -> bool {
         self.queue.fits(lane, n)
+    }
+
+    /// This half, for a link session whose sender made `key`: the queue
+    /// keeps the key, so only it opens the sender's units.
+    #[must_use]
+    pub fn link(self, key: shekyl_link::QueueKey) -> LinkHalf {
+        LinkHalf::new(self.queue, key)
     }
 
     /// Whether the queue is closed: no send is taken any more.

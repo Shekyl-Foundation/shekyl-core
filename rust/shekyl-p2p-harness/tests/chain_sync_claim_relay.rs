@@ -116,6 +116,67 @@ async fn a_connected_announcement_is_relayed_to_every_other_session() {
     held.stop().await;
 }
 
+/// A session holds `PLACES_A_NOTICE` places for 2008s, and each comes back
+/// to the owner once its notice is taken (`LO-1`, `LO-2`): three blocks
+/// announced in turn are each relayed to every other session, the third in
+/// a place the first gave back. Red edit: the owner drops a returned
+/// compact-block place instead of keeping it; the third relay finds no
+/// place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn more_blocks_than_a_sessions_places_are_each_relayed_in_a_returned_place() {
+    const BLOCKS: u64 = 3;
+    logs();
+    let (corpus, steps) = spend();
+    let held = source("relay-many-src", &corpus, &steps).await;
+    let (count, _, _) = held.tip().expect("a chain");
+    let behind = usize::try_from(BLOCKS).expect("small");
+    let mut node = Node::start(
+        "relay-many",
+        corpus.rules(),
+        &steps[..steps.len() - behind],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let (_, work, top) = node.chain.tip().expect("a chain");
+    let mut seen = Vec::new();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let (peer, asked) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
+        seen.push(asked);
+        ids.push(
+            node.connect(Box::new(peer), Some(claim(count - BLOCKS, work, top)))
+                .await,
+        );
+    }
+    assert!(
+        node.wait(LIMIT, |node| node.state() == SyncState::Synced)
+            .await,
+        "state {:?}",
+        node.state()
+    );
+    for relayed in 1..=BLOCKS {
+        let height = count - BLOCKS + relayed - 1;
+        assert!(node.inject(ids[0], announcement(&held.store, height)).await);
+        assert!(
+            node.wait(LIMIT, |node| node.count() == height + 1).await,
+            "the announcement of {height} did not connect"
+        );
+        let want = usize::try_from(relayed).expect("small");
+        assert!(
+            node.wait(LIMIT, |_| seen[1].announced() == want
+                && seen[2].announced() == want)
+                .await,
+            "relayed {:?}, {want} wanted",
+            seen.iter().map(|seen| seen.announced()).collect::<Vec<_>>()
+        );
+    }
+    node.stop().await;
+    held.stop().await;
+}
+
 /// A synced node that fetches the next block by sync relays it once it
 /// connects, to every established session but the one that supplied it
 /// (CS-Q2 step 7, amended 2026-10-24). Two peers hold the node's own tip;

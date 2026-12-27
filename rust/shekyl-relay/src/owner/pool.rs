@@ -68,6 +68,15 @@ pub enum Arrival {
 /// Where one offer's answer goes. Called once, on the pool's thread.
 pub type Answered = Box<dyn FnOnce(Admit) + Send>;
 
+/// The pool's answer to a 2010, not yet made: called, it gives the
+/// transactions the pool showed that the asker lacks, serialized. The
+/// caller makes it where the work belongs, off the pool's thread.
+pub type MakeComplement = Box<dyn FnOnce() -> Vec<Vec<u8>> + Send>;
+
+/// Where a 2010's answer goes (`LO-4`). Called once, on the pool's thread
+/// or the caller's: it must be quick and must not block.
+pub type ComplementAnswer = Box<dyn FnOnce(MakeComplement) + Send>;
+
 /// One session's door to the pool.
 pub trait SessionPool: Send + Sync {
     /// Offer a received blob. Its answer goes to `answered`: at once, on
@@ -95,9 +104,11 @@ pub trait PoolDoor: Send + Sync {
     /// follower may rebuild its job.
     fn shown(&self, tx: &TxId);
 
-    /// The transactions the pool shows whose ids are not in `known`,
-    /// serialized: what a 2010 is answered from.
-    fn complement(&self, known: &[TxId]) -> Vec<Vec<u8>>;
+    /// The transactions the pool shows whose ids are not in `known`: what a
+    /// 2010 is answered from. Nothing waits on it (`LO-4`): `answer` is
+    /// called once, later, with the read, and with an empty one if the pool
+    /// has stopped.
+    fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer);
 
     /// The ids of the transactions the pool shows: what this node's own
     /// 2010 names, so the answer is only what it lacks.

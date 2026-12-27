@@ -5,6 +5,7 @@
 
 use super::label::{family_avoids_principal_labels, family_is_prefix_free, PRINCIPAL_LABELS};
 use super::*;
+use crate::fn_dsa_hybrid::HybridEd25519FnDsa;
 
 const MASTER: [u8; MASTER_SEED_BYTES] = [0x33u8; MASTER_SEED_BYTES];
 
@@ -38,16 +39,16 @@ fn derivation_is_deterministic() {
     let a = keys();
     let b = keys();
     assert_eq!(
-        a.hybrid_sign_pk.to_canonical_bytes().unwrap(),
-        b.hybrid_sign_pk.to_canonical_bytes().unwrap()
+        a.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+        b.custody.hybrid_sign_pk.to_canonical_bytes().unwrap()
     );
     assert_eq!(
-        a.bond_spend_pk.to_canonical_bytes().unwrap(),
-        b.bond_spend_pk.to_canonical_bytes().unwrap()
+        a.custody.bond_spend_pk.to_canonical_bytes().unwrap(),
+        b.custody.bond_spend_pk.to_canonical_bytes().unwrap()
     );
     assert_eq!(
-        a.spend_pk.as_canonical_bytes(),
-        b.spend_pk.as_canonical_bytes()
+        a.custody.spend_pk.as_canonical_bytes(),
+        b.custody.spend_pk.as_canonical_bytes()
     );
 }
 
@@ -56,7 +57,7 @@ fn hybrid_bond_id_is_the_identity_key() {
     let k = keys();
     assert_eq!(
         k.hybrid_bond_id().to_canonical_bytes().unwrap(),
-        k.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+        k.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
         "hybrid_bond_id must equal hybrid_sign_pk (§9.4)"
     );
 }
@@ -68,18 +69,18 @@ fn hybrid_bond_id_is_the_identity_key() {
 fn identity_debit_and_address_keys_are_independent() {
     let k = keys();
     assert_ne!(
-        k.hybrid_sign_pk.ed25519, k.bond_spend_pk.ed25519,
+        k.custody.hybrid_sign_pk.ed25519, k.custody.bond_spend_pk.ed25519,
         "identity and bond-spend Ed25519 halves must differ"
     );
     assert_ne!(
-        k.hybrid_sign_pk.ml_dsa, k.bond_spend_pk.ml_dsa,
+        k.custody.hybrid_sign_pk.ml_dsa, k.custody.bond_spend_pk.ml_dsa,
         "identity and bond-spend ML-DSA halves must differ"
     );
     // The identity Ed25519 half is a dedicated seed, NOT the address spend
     // pubkey — the privacy property the §9.3 resolution establishes.
     assert_ne!(
-        &k.hybrid_sign_pk.ed25519,
-        k.spend_pk.as_canonical_bytes(),
+        &k.custody.hybrid_sign_pk.ed25519,
+        k.custody.spend_pk.as_canonical_bytes(),
         "identity Ed25519 must not equal the address spend pubkey (privacy)"
     );
 }
@@ -128,12 +129,12 @@ fn distinct_slots_yield_distinct_personas() {
     let k0 = derive_archival_p_keys(&MASTER, Network::Mainnet, 0).unwrap();
     let k1 = derive_archival_p_keys(&MASTER, Network::Mainnet, 1).unwrap();
     assert_ne!(
-        k0.hybrid_sign_pk.to_canonical_bytes().unwrap(),
-        k1.hybrid_sign_pk.to_canonical_bytes().unwrap()
+        k0.custody.hybrid_sign_pk.to_canonical_bytes().unwrap(),
+        k1.custody.hybrid_sign_pk.to_canonical_bytes().unwrap()
     );
     assert_ne!(
-        k0.spend_pk.as_canonical_bytes(),
-        k1.spend_pk.as_canonical_bytes()
+        k0.custody.spend_pk.as_canonical_bytes(),
+        k1.custody.spend_pk.as_canonical_bytes()
     );
 }
 
@@ -147,15 +148,22 @@ fn receipt_key_recovers_from_the_seed() {
 
     let before = keys();
     let after = keys();
-    assert_eq!(before.receipt_sign_pk, after.receipt_sign_pk);
+    assert_eq!(
+        before.serving.receipt_sign_pk,
+        after.serving.receipt_sign_pk
+    );
 
     let transcript = [0x5a_u8; 112];
     let receipt = HybridEd25519FnDsa
-        .sign(&before.receipt_sign_sk, SCHEME_DOMAIN_RECEIPT, &transcript)
+        .sign(
+            &before.serving.receipt_sign_sk,
+            SCHEME_DOMAIN_RECEIPT,
+            &transcript,
+        )
         .expect("the receipt key signs");
     HybridEd25519FnDsa
         .verify(
-            &after.receipt_sign_pk,
+            &after.serving.receipt_sign_pk,
             SCHEME_DOMAIN_RECEIPT,
             &transcript,
             &receipt,
@@ -167,7 +175,7 @@ fn receipt_key_recovers_from_the_seed() {
     let (composed, _) =
         HybridEd25519FnDsa::keypair_from_seeds(&ed, &fn_dsa).expect("seeded keygen");
     assert_eq!(
-        composed, before.receipt_sign_pk,
+        composed, before.serving.receipt_sign_pk,
         "the bundle's receipt key is the two labelled seeds through seeded keygen"
     );
 }
@@ -188,7 +196,7 @@ fn receipt_key_is_scoped_to_slot_and_network() {
         ("seed", &other_seed),
     ] {
         assert_ne!(
-            here.receipt_sign_pk, other.receipt_sign_pk,
+            here.serving.receipt_sign_pk, other.serving.receipt_sign_pk,
             "a different {what} must give a different receipt key"
         );
     }
@@ -233,9 +241,9 @@ fn receipt_key_shares_no_seed_with_its_siblings() {
     let receipt_ed_pk = SigningKey::from_bytes(&receipt_ed)
         .verifying_key()
         .to_bytes();
-    assert_ne!(receipt_ed_pk, k.hybrid_sign_pk.ed25519);
-    assert_ne!(receipt_ed_pk, k.bond_spend_pk.ed25519);
-    assert_ne!(&receipt_ed_pk, k.spend_pk.as_canonical_bytes());
+    assert_ne!(receipt_ed_pk, k.custody.hybrid_sign_pk.ed25519);
+    assert_ne!(receipt_ed_pk, k.custody.bond_spend_pk.ed25519);
+    assert_ne!(&receipt_ed_pk, k.custody.spend_pk.as_canonical_bytes());
 }
 
 /// The family is one list. A label outside it is not expanded, and no row is

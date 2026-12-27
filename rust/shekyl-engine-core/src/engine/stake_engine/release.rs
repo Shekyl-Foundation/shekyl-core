@@ -458,6 +458,7 @@ impl StakeEngine {
         // host could do, which is why consensus refuses it. The shared tail
         // does not choose the key; this call site names it (`BondSlotKey::BondSpend`).
         let bond_auth_pk = keys
+            .custody
             .bond_spend_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;

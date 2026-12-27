@@ -39,10 +39,10 @@ mod rng;
 mod snapshot;
 
 pub use actor::{
-    connection_id, start, RelayConfig, RelayHandle, RelayParts, RelayStartError, Started,
-    VerdictSink,
+    connection_id, start, RefillKey, RelayConfig, RelayHandle, RelayParts, RelayStartError,
+    Started, VerdictSink,
 };
-pub use pool::{Admit, Answered, Arrival, PoolDoor, SessionPool};
+pub use pool::{Admit, Answered, Arrival, ComplementAnswer, MakeComplement, PoolDoor, SessionPool};
 pub use port::Port;
 pub use rng::SecureRelayRng;
 pub use snapshot::RelaySnapshot;

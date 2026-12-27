@@ -1392,7 +1392,12 @@ its own status.
   The kind decides whether a slot follows, so there is no zero standing
   in for "no slot" (rule 43). It is made from the operating system's
   random source and sealed in `shekyl-crypto-pq`. What uses it once
-  opened is the serving half's code.
+  opened is the serving half's code: it passes the key's bytes
+  (`PersonaBodyStoreKey::key_bytes`) to `shekyl_p_store::derive_store_key`,
+  which derives the store's own key under its registered label
+  (`shekyl/p-store-aead-v1`), as the wallet's body store does from its file
+  key. **STAGED** (rule 23): `key_bytes` has no caller until the serving
+  half's start, slice 5 of §8, which is that consumer.
 
   **Sealing.** `shekyl-crypto-pq` seals and opens every block. The
   seeds leave that crate in two forms only, both its own: the sealed
@@ -1454,9 +1459,13 @@ its own status.
     their method calls.
   - The seed types, the wrapping key and the opened body-store key are
     wiped on drop, not `Clone`, show no bytes in `Debug`, and have no
-    accessor that yields a seed. They lock their pages and keep them out
-    of a core dump, as the crate's other long-lived secret types do
-    (rule 135).
+    accessor that yields a seed. Each seed sits at one heap address
+    (`HeapSecret`), as the crate's FN-DSA secret does, so a move copies
+    no seed. Rule 135 has the crate's long-lived secret types lock their
+    pages and keep them out of a core dump; none does yet, and these
+    types join the ones the secrets-storage work locks
+    (`docs/FOLLOWUPS.md`, the row on rule 35's OS-level section). Each
+    half's process is not dumpable meanwhile (STS-Q7).
   - Each seed set has two forms, and `shekyl-crypto-pq` writes and reads
     both. The sealed form is the one at rest. The handoff form is the
     seed set's fixed-width bytes with the same header, written into a
@@ -1645,7 +1654,14 @@ first:
   that only the recipient holds. The exit keys gain such an anchor, and
   so does the persona destination, and the handoff carries both anchors,
   never the claim keys
-  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). The `0x07`
+  ([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.4). In
+  `shekyl-crypto-pq` the wallet makes them with
+  `derive_persona_claim_public_keys` and `derive_exit_claim_public_keys`,
+  each a `ClaimPublicKeys` whose `anchor()` is the `ClaimAnchor` handed
+  over. The custody half reads one with
+  `ClaimAnchor::from_wire_unverified`: an anchor is not a key and proves
+  nothing by itself, and the anchors arrive under the handoff key's
+  signature, which is what the half checks. The `0x07`
   entry stays 64 bytes, and the hash covers its leaf point alone
   (above). The anchor closes
   the gap where it matters: a claim on an exit output must also sign

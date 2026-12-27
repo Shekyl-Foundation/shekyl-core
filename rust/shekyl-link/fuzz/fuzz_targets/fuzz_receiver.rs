@@ -25,10 +25,11 @@
 //!   releases exactly that, whatever padding its last cell carried; a cell
 //!   is refused for carrying more than its message owes only when it is
 //!   not the last;
-//! - a request is taken exactly when its command has room in the table
-//!   and its id is free, so no command ever has more awaiting replies than
-//!   its own figure, and one at its figure takes nothing from another;
-//! - a withdrawn request gives back exactly what it was charged;
+//! - a request is registered only with a place of its command, which a
+//!   sender made, and a fresh id, so no command ever has more awaiting
+//!   replies than its own figure; it is charged exactly its entitlement;
+//! - a reply opens only once its request has left; it brings back the key
+//!   it was registered with and the place it was sent with;
 //! - a close releases everything but what an owner still holds, and a
 //!   closed session answers its first cause for good.
 
@@ -40,7 +41,7 @@ use std::time::Duration;
 use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Charge, Close, Command, CommandRow, CommandTable, Declared,
-    Entitlement, Event, Flags, Kind, MessageId, Received, Receiver, RequestRefused,
+    Entitlement, Event, Flags, Ids, Kind, MessageId, Place, Received, Receiver, Sender,
     CELL_HEADER_LEN,
 };
 
@@ -120,7 +121,7 @@ impl<'a> Script<'a> {
     /// for an opening cell a small command and a declared length.
     fn cell(&mut self) -> Option<Vec<u8>> {
         let flags = self.byte()?;
-        let id = u32::from(self.byte()? % 4);
+        let id = u32::from(self.byte()? % 16);
         let payload = usize::from(self.short()? % 1_024);
         let mut body = Vec::new();
         if flags & 1 != 0 {
@@ -138,7 +139,13 @@ impl<'a> Script<'a> {
 }
 
 struct Rig {
-    receiver: Receiver,
+    receiver: Receiver<u32>,
+    ids: Ids,
+    /// The started places of each request command, from a sender made with
+    /// the table's rooms: what a request is registered with.
+    places: BTreeMap<u16, Vec<Place>>,
+    /// Registered requests whose last cell is not cut: their places.
+    leaving: BTreeMap<u32, Place>,
     now: Duration,
     /// The largest share in force since the peer's account was last empty.
     bound: u64,
@@ -182,6 +189,11 @@ impl Rig {
         self.asked.clear();
     }
 
+    /// The request command `command`'s places, back from an answer.
+    fn back(&mut self, command: Command, place: Place) {
+        self.places.entry(command.get()).or_default().push(place);
+    }
+
     /// How many requests of `command` await replies.
     fn awaiting(&self, command: Command) -> usize {
         self.asked
@@ -201,25 +213,40 @@ impl Rig {
             let before = self.receiver.charged();
             match self.receiver.receive(self.now, stream) {
                 Ok(Received::Incomplete) => return,
-                Ok(Received::Cell { event, consumed }) => {
+                Ok(Received::Cell { event, rest }) => {
                     assert!(self.closed.is_none());
-                    assert!(consumed >= CELL_HEADER_LEN && consumed <= stream.len());
+                    assert!(stream.len() - rest.len() >= CELL_HEADER_LEN);
                     let after = self.receiver.charged();
                     assert!(after.requested <= before.requested);
                     match event {
                         Event::Dropped | Event::Appended => assert_eq!(after, before),
                         Event::Admitted => {}
                         Event::Delivered(message, charge) => {
+                            assert!(!message.reply);
                             assert_eq!(message.payload.len(), charge.declared().get() as usize);
-                            if message.reply {
-                                assert!(self.asked.remove(&message.id.get()).is_some());
-                            }
-                            self.held.push((message.reply, charge));
+                            self.held.push((false, charge));
+                            self.check();
+                            return;
+                        }
+                        Event::Answered {
+                            message,
+                            charge,
+                            key,
+                            place,
+                        } => {
+                            assert!(message.reply);
+                            assert_eq!(key, message.id.get(), "the key it was registered with");
+                            assert_eq!(message.payload.len(), charge.declared().get() as usize);
+                            let (request, _) =
+                                self.asked.remove(&key).expect("a registered request");
+                            assert_eq!(TABLE.class(request, false), Some(place.class()));
+                            self.back(request, place);
+                            self.held.push((true, charge));
                             self.check();
                             return;
                         }
                     }
-                    stream = &stream[consumed..];
+                    stream = rest;
                 }
                 Err(cause) => {
                     // Padding is a last cell's alone: only a cell without
@@ -246,60 +273,40 @@ impl Rig {
                 self.feed(script.take(length));
             }
             160..=177 => {
-                // More ids than the table has places, so each command's
-                // room is reached; a cell's id is under 4, so its replies
-                // are too. Command 1 is a notice: not a request.
-                let raw = u32::from(script.byte()? % 8);
-                let id = MessageId::new(raw);
-                let request = Command::new([0, 3, 5, 1][usize::from(script.byte()? % 4)]);
+                // A request is registered with one of its command's places
+                // and a fresh id; a command with none left sends nothing.
+                let request = Command::new([0, 3, 5][usize::from(script.byte()? % 3)]);
                 let entitled = u32::from(script.short()?);
+                let Some(place) = self.places.get_mut(&request.get()).and_then(Vec::pop) else {
+                    return Some(());
+                };
+                let Some(fresh) = self.ids.mint() else {
+                    return Some(());
+                };
                 let before = self.receiver.charged().requested;
-                let sent = self.receiver.request_sent(
-                    id,
-                    Entitlement {
-                        request,
-                        entitled: cap(entitled),
-                    },
-                    self.now,
-                );
+                let entitlement = Entitlement {
+                    request: TABLE.request(request).expect("a request"),
+                    entitled: cap(entitled),
+                };
+                let raw = fresh.id().get();
+                let id = self.receiver.register(fresh, entitlement, raw);
+                assert_eq!(id.get(), raw);
                 let charged = self.receiver.charged().requested - before;
-                let taken = sent.is_ok() && self.closed.is_none();
-                assert_eq!(charged, if taken { u64::from(entitled) } else { 0 });
                 if self.closed.is_none() {
-                    let room = TABLE.in_flight(request);
-                    let expected = match room {
-                        None => Err(RequestRefused::NotARequest { command: request }),
-                        Some(_) if self.asked.contains_key(&raw) => {
-                            Err(RequestRefused::IdInUse { id })
-                        }
-                        Some(in_flight) if self.awaiting(request) >= in_flight => {
-                            Err(RequestRefused::Full {
-                                command: request,
-                                in_flight,
-                            })
-                        }
-                        Some(_) => Ok(()),
-                    };
-                    assert_eq!(sent, expected);
-                    if sent.is_ok() {
-                        self.asked.insert(raw, (request, entitled));
-                    }
-                    let has_room = room.is_some_and(|room| self.awaiting(request) < room);
-                    assert_eq!(self.receiver.has_room(request), has_room);
+                    assert_eq!(charged, u64::from(entitled));
+                    assert!(self.asked.insert(raw, (request, entitled)).is_none());
+                    self.leaving.insert(raw, place);
+                    assert!(Some(self.awaiting(request)) <= TABLE.in_flight(request));
                 } else {
-                    assert_eq!(sent, Ok(()), "a closed session takes it and forgets it");
+                    assert_eq!(charged, 0, "a closed session takes it and forgets it");
                 }
             }
             178..=183 => {
-                let raw = u32::from(script.byte()? % 8);
-                let before = self.receiver.charged().requested;
-                if self.receiver.withdraw(MessageId::new(raw)) {
-                    // Only a request whose reply has not opened is withdrawn.
-                    let (_, entitled) = self.asked.remove(&raw).expect("it was taken");
-                    let released = before - self.receiver.charged().requested;
-                    assert_eq!(released, u64::from(entitled));
-                } else {
-                    assert_eq!(self.receiver.charged().requested, before);
+                // A leaving request's last cell is cut.
+                let which = usize::from(script.byte()?);
+                if let Some(&raw) = self.leaving.keys().nth(which % self.leaving.len().max(1)) {
+                    let place = self.leaving.remove(&raw).expect("listed");
+                    self.receiver.left(MessageId::new(raw), place, self.now);
                 }
             }
             184..=199 => self.receiver.establish(),
@@ -345,8 +352,30 @@ impl Rig {
 fuzz_target!(|data: &[u8]| {
     let now = Duration::from_secs(1);
     let caps = caps(3_000);
+    let opened = Sender::open(caps.turns(), &TABLE.rooms(), now);
+    let mut places: BTreeMap<u16, Vec<Place>> = BTreeMap::new();
+    for request in [0, 3, 5].map(Command::new) {
+        let class = TABLE.class(request, false).expect("in the table");
+        let pool = opened.places[class.index()].len();
+        assert_eq!(
+            Some(pool),
+            TABLE.in_flight(request),
+            "a request's room is its in-flight figure"
+        );
+    }
+    for (class, pool) in opened.places.into_iter().enumerate() {
+        for request in [0, 3, 5].map(Command::new) {
+            if TABLE.class(request, false).map(|c| c.index()) == Some(class) {
+                places.insert(request.get(), pool);
+                break;
+            }
+        }
+    }
     let mut rig = Rig {
         bound: caps.before_handshake().bytes(),
+        ids: Ids::default(),
+        places,
+        leaving: BTreeMap::new(),
         receiver: Receiver::new(caps, now),
         now,
         held: Vec::new(),

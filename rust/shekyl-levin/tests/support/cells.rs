@@ -74,7 +74,8 @@ impl FarSide {
             let (consumed, done) = match decode(&self.bytes) {
                 Ok(Decoded::Incomplete) => return Ok(None),
                 Err(e) => return Err(format!("a cell that does not decode: {e:?}")),
-                Ok(Decoded::Cell { cell, consumed }) => {
+                Ok(Decoded::Cell { cell, rest }) => {
+                    let consumed = self.bytes.len() - rest.len();
                     let header = cell.header();
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
                     let last = header.flags().contains(Flags::LAST);

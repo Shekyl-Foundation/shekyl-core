@@ -13,7 +13,7 @@
 use std::sync::{Arc, Mutex};
 
 use shekyl_levin::{GetTxpoolComplement, ResponseTxpoolComplement};
-use shekyl_p2p_session::{CloseCause, CloseKind, Established, Request, RequestId};
+use shekyl_p2p_session::{Asking, CloseCause, CloseKind, Complement, Established};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 use tokio::sync::mpsc;
@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use super::super::pool::{Admit, Arrival};
 use super::super::port::lock;
 use super::refill::Next;
-use super::{connection_id, Actor, Cmd};
+use super::{connection_id, Actor, Cmd, RefillKey};
 use crate::stem_watch::TxId;
 
 /// One refill batch with the pool: what its answers have said so far.
@@ -77,49 +77,47 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// Ask `id` for the transactions it shows that this node lacks. `false`
     /// when the request could not be sent, and `id` is out of the round.
     fn ask_refill(&mut self, id: ConnectionId) -> bool {
-        let Some(session) = self.sessions.get(&id).cloned() else {
-            self.refill.unsendable(id);
-            return false;
-        };
         let hashes = self
             .pool
             .shown_ids()
             .iter()
             .map(|tx| *tx.as_bytes())
             .collect();
-        // The session's request table holds one 2010 a session. A request
-        // it has no room for, or cannot queue, puts the session out of the
+        let request = Asking::<Complement>::encode(&GetTxpoolComplement { hashes });
+        // The session has one 2010 place. A session whose place is out, or
+        // a request that does not encode, puts the session out of the
         // round.
-        let request = Request::TxpoolComplement(GetTxpoolComplement { hashes });
-        match session.request(&request) {
-            Ok(request) => {
-                self.refill.asked(id, request);
-                tracing::debug!(id = ?session.id(), %request, "asked a session for a pool refill");
-                true
-            }
-            Err(refused) => {
-                tracing::debug!(id = ?session.id(), %refused, "a pool refill request was not sent");
-                self.refill.unsendable(id);
-                false
-            }
-        }
+        let place = self
+            .sessions
+            .get_mut(&id)
+            .and_then(|seat| seat.complement.pop());
+        let (Some(place), Ok(request)) = (place, request) else {
+            tracing::debug!("a pool refill request was not sent");
+            self.refill.unsendable(id);
+            return false;
+        };
+        self.refill_keys = self.refill_keys.wrapping_add(1);
+        let key = RefillKey(self.refill_keys);
+        tracing::debug!(id = ?place.session(), "asked a session for a pool refill");
+        place.ask(&request, key);
+        self.refill.asked(id, key);
+        true
     }
 
-    /// A 2018, the reply to the 2010 this node sent as `request`. One
+    /// A 2018, the reply to the 2010 this node sent under `key`. One
     /// whose request this round gave up is dropped, with no fault to the
     /// peer. An accepted answer's transactions are offered through that
     /// session's door as a refill: admitted shown, and never relayed again.
     pub(super) fn on_refill(
         &mut self,
         session: &Established,
-        request: RequestId,
+        key: RefillKey,
         reply: ResponseTxpoolComplement,
     ) {
         let id = connection_id(session.id());
-        if !self.refill.answer(id, request) {
+        if !self.refill.answer(id, key) {
             tracing::debug!(
                 id = ?session.id(),
-                %request,
                 "a pool refill answered a request this node gave up; dropped"
             );
             return;

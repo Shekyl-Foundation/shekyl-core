@@ -24,7 +24,7 @@ use crate::branch::{BranchView, Pending};
 use crate::model::{
     AheadOfClock, CloseCause, Command, HashClass, Job, ProveItem, Proved, Spent, Sync,
 };
-use crate::peer::{HeaderPlace, HeaderRequest, Run};
+use crate::peer::{FollowFrom, HeaderPlace, HeaderRequest, Run};
 
 pub(crate) mod awaiting;
 mod bodies;
@@ -360,7 +360,7 @@ where
         });
     }
 
-    fn finish_run(&mut self, session: K, more: bool, now: Instant, out: &mut Vec<Command<K>>) {
+    fn finish_run(&mut self, session: K, more: bool) {
         if !more {
             return;
         }
@@ -371,46 +371,56 @@ where
         let Some((height, hash)) = tip else {
             return;
         };
-        self.follow_up(session, (height, hash), now, out);
+        self.follow_up(session, (height, hash));
     }
 
-    /// This session's own header follow-up from one point: the run's next
-    /// locator, a relocate, or the ancestors of an announcement. It does
-    /// not take the extending slot.
-    pub(crate) fn follow_up(
-        &mut self,
-        session: K,
-        point: (BlockHeight, BlockHash),
-        now: Instant,
-        out: &mut Vec<Command<K>>,
-    ) {
+    /// This session's own header follow-up from one point is wanted: the
+    /// run's next locator, a relocate, or an evidence parent. It does not
+    /// take the extending slot. It is planned at the end of the call
+    /// ([`Self::plan_follow_ups`]), on a session whose table has a 2011
+    /// place, and a later want in the same call replaces it.
+    pub(crate) fn follow_up(&mut self, session: K, point: (BlockHeight, BlockHash)) {
         if !self.requests() {
             return;
         }
         let Some(state) = self.peers.get_mut(&session) else {
             return;
         };
-        if state.follow_up.is_some() {
-            // The link still holds this place. Remember the point and ask
-            // it when the place comes free.
-            HeaderPlace::withdraw(&mut state.follow_up);
-            state.follow_next = Some(point);
-            return;
-        }
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        let request = HeaderRequest::new(session, id, vec![point], now, state.transit);
-        let deadline = request.deadline;
-        state.follow_up = Some(HeaderPlace::Wanted(request));
-        state.follow_next = None;
-        out.push(Command::RequestHeaders {
+        // A follow-up out on the link keeps its place until the link
+        // releases it; its answer is no longer judged.
+        HeaderPlace::withdraw(&mut state.follow_up);
+        state.follow_next = Some(FollowFrom::Point(point.0, point.1));
+    }
+
+    /// Send the follow-up from `point` on `session`, whose model place is
+    /// free and whose table has a 2011 place.
+    pub(crate) fn follow_from(
+        &mut self,
+        room: &mut crate::model::HeaderRoom<K>,
+        session: K,
+        point: (BlockHeight, BlockHash),
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        let (id, deadline, block_ids) = {
+            let Some(state) = self.peers.get_mut(&session) else {
+                return;
+            };
+            let id = self.next_id;
+            self.next_id = self.next_id.saturating_add(1);
+            let request = HeaderRequest::new(session, id, vec![point], now, state.transit);
+            let deadline = request.deadline;
+            state.follow_up = Some(HeaderPlace::Wanted(request));
+            state.follow_next = None;
+            (id, deadline, vec![*point.1.as_bytes()])
+        };
+        room.commit(
             session,
             id,
             deadline,
-            request: shekyl_levin::RequestHeaders {
-                block_ids: vec![*point.1.as_bytes()],
-            },
-        });
+            shekyl_levin::RequestHeaders { block_ids },
+            out,
+        );
     }
 
     pub(crate) fn release_session(&mut self, session: K) {
@@ -576,7 +586,7 @@ where
         self.tree.judged(hash)
     }
 
-    fn locate(&mut self, session: K, at: BlockHash, now: Instant, out: &mut Vec<Command<K>>) {
+    fn locate(&mut self, session: K, at: BlockHash) {
         if at == BlockHash::NULL {
             return;
         }
@@ -596,7 +606,7 @@ where
                     .and_then(|local| local.height)
             })
             .unwrap_or(BlockHeight::ZERO);
-        self.follow_up(session, (height, at), now, out);
+        self.follow_up(session, (height, at));
     }
 }
 
