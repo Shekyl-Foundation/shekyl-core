@@ -250,6 +250,28 @@ fn a_directory_others_can_enter_is_refused() {
     }
 }
 
+/// A directory in which BUILTIN\Users may delete an entry is refused,
+/// naming that principal.
+#[cfg(windows)]
+#[test]
+fn a_directory_others_can_remove_entries_of_is_refused() {
+    const BUILTIN_USERS: &str = "S-1-5-32-545";
+
+    let dir = store_dir();
+    BlockStore::open(dir.path()).expect("the account's own directory opens");
+    let status = std::process::Command::new("icacls")
+        .arg(dir.path())
+        .arg("/grant")
+        .arg(format!("*{BUILTIN_USERS}:(DC)"))
+        .status()
+        .expect("icacls runs");
+    assert!(status.success(), "icacls {status}");
+    match BlockStore::open(dir.path()) {
+        Err(StoreError::Directory { why, .. }) => assert!(why.contains(BUILTIN_USERS), "{why}"),
+        other => panic!("expected Directory, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_missing_directory_is_refused() {
     let dir = store_dir();
