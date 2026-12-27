@@ -13,15 +13,28 @@
 //! connected before [`Driven::round_trip_from_here`], so the fill is not
 //! round-tripped.
 //!
-//! The pop equals its parent, except on a pruning boundary and only in the
-//! tables and archival families the boundary batch retires. There the pop
-//! is the keys the parent and the connect share, at the connect's value:
-//! a row the connect deleted stays deleted, a row the connect rewrote keeps
-//! the rewrite, and a row the connect added is gone. A pop that restores a
-//! pruned row fails that predicate even when it equals the parent, which
-//! is why a retired family is checked whether or not the snapshot diff
-//! reports it. The reconnect is compared exactly, digest included, at
-//! every block.
+//! The pop equals its parent, except where a connect wrote something a pop
+//! must not put back. Which exception applies is [`PopKind`]: one rule per
+//! table, chosen once.
+//!
+//! On a pruning boundary the retired tables and archival families keep the
+//! prune ([`shared_rows`]): the keys the parent and the connect share, at
+//! the connect's value. A row the connect deleted stays deleted, a row the
+//! connect rewrote keeps the rewrite, and a row the connect added is gone.
+//! A pop that restores a pruned row fails that predicate even when it
+//! equals the parent, which is why a retired family is checked whether or
+//! not the snapshot diff reports it.
+//!
+//! A connect also sweeps, at every height, the bundle bodies past the undo
+//! retention. Those keep the same prune on every pop.
+//!
+//! The own-bundle marks are their own rule ([`pop_keeps_the_marks`]). The
+//! sweep is the prune, and then the pop does what `pop.rs` writes itself:
+//! it drops the mark at the popped height, and it advances the residence
+//! of each own bundle it returned to the queue. The reconnect keeps both
+//! writes. A residence a pop advanced does not move back, and a mark the
+//! pop dropped does not reappear. Every other table, and the digest,
+//! compare exactly on a reconnect.
 //!
 //! The `properties` table is not a retired table: it holds chain-state
 //! cells (`total_burned`, `archival_last_slash_epoch`) that a pop restores
@@ -75,15 +88,12 @@ const RETIRED_AT_A_BOUNDARY: &[&str] = &[
     "archival_r_market",
 ];
 
-/// Tables a connect sweeps for good, at every height: the bodies of the
-/// block that has just passed the undo retention (SI-41's main-chain
-/// holder, `bundle_holders.rs`), and the own-bundle marks no legal pop
-/// can bring back into their window (the connector's upkeep). Neither is
-/// chain state, and a legal reorg from any later tip cannot reach what
-/// was swept, so a pop does not restore it: [`pop_keeps_the_prune`] at
-/// every pop, not only at a boundary's. The marks are held to
-/// [`marks_after`] instead, which is that prune and one more step.
-const SWEPT_AT_A_CONNECT: &[&str] = &[BUNDLE_BODY, BUNDLE_FILED];
+/// Bundle bodies a connect releases once their block passes the undo
+/// retention (`bundle_holders.rs`). Not chain state, so every pop keeps
+/// the prune ([`pop_keeps_the_prune`]), not only a boundary's. The
+/// own-bundle marks are not in this list: a pop writes them itself
+/// ([`PopKind::Marks`]).
+const SWEPT_AT_A_CONNECT: &[&str] = &[BUNDLE_BODY];
 
 /// The bundle bodies (`bundle_queue.rs`).
 const BUNDLE_BODY: &str = "archival_bundle_body";
@@ -117,25 +127,27 @@ pub fn is_pruning_boundary(height: BlockHeight, schedule: SettlementSchedule) ->
     h.is_multiple_of(seb) && h >= 2 * seb
 }
 
-/// The pop of a retired table: the keys `parent` and `connected` share,
+/// One table as stored bytes, keyed for lookup.
+type RowMap = BTreeMap<Vec<u8>, Vec<u8>>;
+
+/// The rows a pruned table keeps: keys `parent` and `connected` share,
 /// each at `connected`'s value.
 ///
 /// A key only the connect added is absent. A key the connect deleted is
-/// absent. A key the connect rewrote keeps the rewrite. Restoring the
-/// parent's value, or dropping a key the connect left alone, fails.
-fn pop_keeps_the_prune(
-    parent: &BTreeMap<Vec<u8>, Vec<u8>>,
-    pop: &BTreeMap<Vec<u8>, Vec<u8>>,
-    connected: &BTreeMap<Vec<u8>, Vec<u8>>,
-) -> bool {
-    let shared = parent
+/// absent. A key the connect rewrote keeps the rewrite.
+fn shared_rows(parent: &RowMap, connected: &RowMap) -> RowMap {
+    parent
         .keys()
-        .filter(|key| connected.contains_key(*key))
-        .count();
-    pop.len() == shared
-        && pop
-            .iter()
-            .all(|(key, value)| parent.contains_key(key) && connected.get(key) == Some(value))
+        .filter_map(|key| connected.get(key).map(|value| (key.clone(), value.clone())))
+        .collect()
+}
+
+/// The pop of a retired or swept table ([`shared_rows`]).
+///
+/// Restoring the parent's value, or dropping a key the connect left
+/// alone, fails.
+fn pop_keeps_the_prune(parent: &RowMap, pop: &RowMap, connected: &RowMap) -> bool {
+    pop == &shared_rows(parent, connected)
 }
 
 /// The table that holds the store's property cells.
@@ -147,20 +159,121 @@ const PROPERTIES: &str = "properties";
 ///
 /// A pop that restores the floor fails, and so does a pop that keeps a
 /// chain-state cell the connect rewrote.
-fn pop_keeps_the_floor(
-    parent: &BTreeMap<Vec<u8>, Vec<u8>>,
-    pop: &BTreeMap<Vec<u8>, Vec<u8>>,
-    connected: &BTreeMap<Vec<u8>, Vec<u8>>,
-) -> bool {
+fn pop_keeps_the_floor(parent: &RowMap, pop: &RowMap, connected: &RowMap) -> bool {
     let floor = UndoLogFloorCell::KEY.as_bytes();
-    let others = |cells: &BTreeMap<Vec<u8>, Vec<u8>>| {
+    let others = |cells: &RowMap| {
         cells
             .iter()
             .filter(|(key, _)| key.as_slice() != floor)
             .map(|(key, value)| (key.clone(), value.clone()))
-            .collect::<BTreeMap<_, _>>()
+            .collect::<RowMap>()
     };
     pop.get(floor) == connected.get(floor) && others(pop) == others(parent)
+}
+
+/// What a pop writes into the own-bundle marks, after the sweep.
+///
+/// `popped_height` is the block being popped: `forget_filed` drops its
+/// mark (`pop.rs`). `returned` are the heights whose own bundle came back
+/// to the queue: `note_bundle_returned` advances those residences. The
+/// drop is applied first, so a height in both is gone. Both writes survive
+/// the reconnect.
+struct MarkWrites {
+    popped_height: BlockHeight,
+    returned: BTreeSet<BlockHeight>,
+}
+
+/// The redb key of a bundle table row at `height`.
+///
+/// The queue and the marks are `TableDefinition<u64, _>` keyed by
+/// `BlockHeight::to_raw` (`bundle_queue.rs`). The stored bytes are redb's
+/// `u64` encoding, so the oracle does not write an endianness of its own.
+fn height_key(height: BlockHeight) -> [u8; 8] {
+    let raw = height.to_raw();
+    <u64 as redb::Value>::as_bytes(&raw)
+}
+
+/// The block a mark or queue key names.
+///
+/// # Panics
+///
+/// If `key` is not the eight bytes [`height_key`] writes. A stored key is.
+fn height_of(key: &[u8]) -> BlockHeight {
+    assert_eq!(key.len(), 8, "a bundle table's key is eight bytes");
+    BlockHeight::from_raw(<u64 as redb::Value>::from_bytes(key))
+}
+
+/// `before`, then the pop's own mark writes ([`MarkWrites`]).
+///
+/// A returned height with no row is not invented: `note_bundle_returned`
+/// leaves a missing mark as it stands. The popped height is removed before
+/// any residence advances.
+fn marks_kept(mut before: RowMap, writes: &MarkWrites) -> RowMap {
+    before.remove(height_key(writes.popped_height).as_slice());
+    for at in &writes.returned {
+        let key = height_key(*at);
+        let Some(row) = before.get(key.as_slice()).cloned() else {
+            continue;
+        };
+        let mark = FiledMark::decode(&row).expect("a mark decodes");
+        let advanced = FiledMark {
+            hash: mark.hash,
+            residence: mark
+                .residence
+                .next()
+                .expect("a bundle cannot return to the queue 2^64 times"),
+        };
+        before.insert(key.to_vec(), advanced.encode());
+    }
+    before
+}
+
+/// The pop of the own-bundle marks.
+///
+/// The baseline is the prune when `swept` is the connect that swept, and
+/// the marks as they stood when it is not (a reconnect). [`marks_kept`]
+/// then applies the pop's writes. With nothing returned and no row at the
+/// popped height, that baseline is the answer: the same map as
+/// [`pop_keeps_the_prune`] on a pop, and the parent on a reconnect.
+///
+/// A returned mark left at its old residence fails, and so does a mark the
+/// pop did not return that moved, a swept mark the pop restored, and the
+/// popped height's mark kept.
+fn pop_keeps_the_marks(
+    parent: &RowMap,
+    got: &RowMap,
+    swept: Option<&RowMap>,
+    writes: &MarkWrites,
+) -> bool {
+    let before = match swept {
+        Some(connected) => shared_rows(parent, connected),
+        None => parent.clone(),
+    };
+    got == &marks_kept(before, writes)
+}
+
+/// Heights whose queue row the pop put back, and whose connected mark
+/// names that row's bundle.
+///
+/// A row in both queues was not returned. A different hash, or no mark,
+/// is a bundle that is not this node's. The popped block's own entry is
+/// unqueued before the section returns, so it is absent here;
+/// [`MarkWrites::popped_height`] drops that mark.
+fn returned_heights(
+    connected_queue: &RowMap,
+    connected_marks: &RowMap,
+    popped_queue: &RowMap,
+) -> BTreeSet<BlockHeight> {
+    popped_queue
+        .iter()
+        .filter(|(key, _)| !connected_queue.contains_key(key.as_slice()))
+        .filter_map(|(key, entry)| {
+            let queued = QueuedBundle::decode(entry).expect("a queue row decodes");
+            let stored = connected_marks.get(key.as_slice())?;
+            let mark = FiledMark::decode(stored).expect("a mark decodes");
+            (mark.hash.as_bytes() == queued.reference.prunable_hash()).then(|| height_of(key))
+        })
+        .collect()
 }
 
 /// What an emission claim is priced from. The terms stay with the caller:
@@ -297,88 +410,80 @@ async fn tip_of(scenario: &Scenario<FreeHash>) -> Tip {
     }
 }
 
-fn indexed(rows: &RawRows) -> BTreeMap<Vec<u8>, Vec<u8>> {
+fn indexed(rows: &RawRows) -> RowMap {
     rows.iter().cloned().collect()
 }
 
 /// `table`'s rows in `tip`, by key; none when the file has no such table.
-fn rows_of(tip: &Tip, table: &str) -> BTreeMap<Vec<u8>, Vec<u8>> {
+fn rows_of(tip: &Tip, table: &str) -> RowMap {
     tip.rows.get(table).map(indexed).unwrap_or_default()
 }
 
-/// The own-bundle marks a pop moved to their next residence
-/// (`WriteBatch::note_bundle_returned`): the pop put an entry for `h` back
-/// in the queue (the popped store holds it and the connected one does not),
-/// and the mark for `h` names that entry's bundle. A mark for another
-/// bundle, or for a height the pop returned nothing to, stays as it was.
-///
-/// The two keys are one height: the queue and the marks are both keyed by
-/// `h` as a `u64`.
-fn returned_marks(connected: &Tip, popped: &Tip) -> BTreeSet<Vec<u8>> {
-    let queued = rows_of(connected, BUNDLE_QUEUE);
-    let marks = rows_of(connected, BUNDLE_FILED);
-    rows_of(popped, BUNDLE_QUEUE)
-        .into_iter()
-        .filter(|(h, _)| !queued.contains_key(h))
-        .filter(|(h, entry)| {
-            let entry = QueuedBundle::decode(entry).expect("a queue row decodes");
-            marks.get(h).is_some_and(|mark| {
-                let mark = FiledMark::decode(mark).expect("a mark decodes");
-                mark.hash.as_bytes() == entry.reference.prunable_hash()
-            })
-        })
-        .map(|(h, _)| h)
-        .collect()
+/// Heights a pop returned to the queue whose mark names that bundle
+/// ([`returned_heights`]).
+fn returned_marks(connected: &Tip, popped: &Tip) -> BTreeSet<BlockHeight> {
+    returned_heights(
+        &rows_of(connected, BUNDLE_QUEUE),
+        &rows_of(connected, BUNDLE_FILED),
+        &rows_of(popped, BUNDLE_QUEUE),
+    )
 }
 
-/// The marks a store holds after a step: `before`, with each mark in
-/// `returned` at its next residence. A pop's `before` is the prune of
-/// [`pop_keeps_the_prune`], the keys the parent and the connect share at
-/// the connect's values; a reconnect's is the connected store's marks.
-///
-/// The residence is how the relay tells a bundle a pop returned from the
-/// residence it already sent (`ARCHIVAL_SERVE_CREDIT_SPEC.md` §7.5,
-/// "Resend"), so a pop does not restore it: a pop that left a returned
-/// mark at its old residence fails here, and so does one that moved a
-/// mark the pop did not return.
-fn marks_after(
-    before: BTreeMap<Vec<u8>, Vec<u8>>,
-    returned: &BTreeSet<Vec<u8>>,
-) -> BTreeMap<Vec<u8>, Vec<u8>> {
-    before
-        .into_iter()
-        .map(|(h, mark)| {
-            if !returned.contains(&h) {
-                return (h, mark);
-            }
-            let mark = FiledMark::decode(&mark).expect("a mark decodes");
-            let next = FiledMark {
-                hash: mark.hash,
-                residence: mark
-                    .residence
-                    .next()
-                    .expect("a drive returns a bundle far fewer than 2^64 times"),
-            };
-            (h, next.encode())
-        })
-        .collect()
+/// Which connect a prune reads. On a boundary pop the two are the same
+/// tip; on any other pop only the sweep is present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PruneFrom {
+    /// Bodies a connect released. Passed to [`assert_same`] as `swept`.
+    Swept,
+    /// Rows a boundary retired. Passed to [`assert_same`] as `connected`.
+    Connected,
 }
 
-/// `got` is the store `parent` describes. With `connected`, `got` is the
-/// store after a pop of the block that wrote `connected`, which ran a
-/// boundary: retired tables and families satisfy [`pop_keeps_the_prune`],
-/// and everything else is equal. With `swept`, `got` is the store after a
-/// pop of the block that wrote `swept`: the tables a connect sweeps satisfy
-/// [`pop_keeps_the_prune`] against it. Without either, every read is equal
-/// — a reconnect. Either way the own-bundle marks are [`marks_after`] with
-/// `returned`, the marks the pop moved (empty when no pop returned one).
+/// How a pop is allowed to differ from its parent in one table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopKind {
+    /// Byte for byte the parent.
+    Exact,
+    /// [`pop_keeps_the_prune`], against [`PruneFrom`].
+    Prune(PruneFrom),
+    /// [`pop_keeps_the_floor`].
+    Floor,
+    /// [`pop_keeps_the_marks`].
+    Marks,
+}
+
+/// The rule for `table`.
+///
+/// `boundary` is a pruning-boundary pop. `sweeping` is any pop: a connect
+/// swept bodies at every height. A reconnect is neither. Marks are first,
+/// so the filed table stays this rule even if a list also names it.
+fn pop_kind(table: &str, boundary: bool, sweeping: bool) -> PopKind {
+    if table == BUNDLE_FILED {
+        PopKind::Marks
+    } else if boundary && table == PROPERTIES {
+        PopKind::Floor
+    } else if sweeping && SWEPT_AT_A_CONNECT.contains(&table) {
+        PopKind::Prune(PruneFrom::Swept)
+    } else if boundary && RETIRED_AT_A_BOUNDARY.contains(&table) {
+        PopKind::Prune(PruneFrom::Connected)
+    } else {
+        PopKind::Exact
+    }
+}
+
+/// `got` is the store `parent` describes.
+///
+/// [`pop_kind`] chooses the rule. A boundary pop passes the connect as
+/// `connected` and, like every pop, as `swept`. A reconnect passes neither:
+/// every table but the marks compares exactly, and the marks keep the
+/// pop's writes (`writes`).
 fn assert_same(
     step: &str,
     parent: &Tip,
     got: &Tip,
     connected: Option<&Tip>,
     swept: Option<&Tip>,
-    returned: &BTreeSet<Vec<u8>>,
+    writes: &MarkWrites,
 ) {
     assert_eq!(got.height, parent.height, "{step}: the tip");
     let families: Vec<_> = SnapshotFamily::ALL
@@ -407,40 +512,31 @@ fn assert_same(
         .filter(|table| {
             let want = parent.rows.get(table).unwrap_or(&none);
             let have = got.rows.get(table).unwrap_or(&none);
-            if *table == BUNDLE_FILED {
-                let before = match swept {
-                    Some(swept) => {
-                        let swept = rows_of(swept, BUNDLE_FILED);
-                        indexed(want)
-                            .into_keys()
-                            .filter_map(|h| swept.get(&h).map(|mark| (h, mark.clone())))
-                            .collect()
-                    }
-                    None => indexed(want),
-                };
-                return indexed(have) != marks_after(before, returned);
+            let rows_at = |tip: &Tip| indexed(tip.rows.get(table).unwrap_or(&none));
+            match pop_kind(table, connected.is_some(), swept.is_some()) {
+                PopKind::Exact => want != have,
+                PopKind::Prune(from) => {
+                    let source = match from {
+                        PruneFrom::Swept => swept,
+                        PruneFrom::Connected => connected,
+                    };
+                    let source = source.expect("a prune names the connect it came from");
+                    !pop_keeps_the_prune(&indexed(want), &indexed(have), &rows_at(source))
+                }
+                PopKind::Floor => {
+                    let connected = connected.expect("a floor is a boundary's");
+                    !pop_keeps_the_floor(&indexed(want), &indexed(have), &rows_at(connected))
+                }
+                PopKind::Marks => {
+                    let swept_marks = swept.map(|tip| rows_of(tip, BUNDLE_FILED));
+                    !pop_keeps_the_marks(
+                        &indexed(want),
+                        &indexed(have),
+                        swept_marks.as_ref(),
+                        writes,
+                    )
+                }
             }
-            if let Some(swept) = swept.filter(|_| SWEPT_AT_A_CONNECT.contains(table)) {
-                return !pop_keeps_the_prune(
-                    &indexed(want),
-                    &indexed(have),
-                    &indexed(swept.rows.get(table).unwrap_or(&none)),
-                );
-            }
-            let kept = match connected {
-                Some(connected) if RETIRED_AT_A_BOUNDARY.contains(table) => pop_keeps_the_prune(
-                    &indexed(want),
-                    &indexed(have),
-                    &indexed(connected.rows.get(table).unwrap_or(&none)),
-                ),
-                Some(connected) if *table == PROPERTIES => pop_keeps_the_floor(
-                    &indexed(want),
-                    &indexed(have),
-                    &indexed(connected.rows.get(table).unwrap_or(&none)),
-                ),
-                _ => want == have,
-            };
-            !kept
         })
         .collect();
     // On a boundary pop the parent-to-pop difference alone can show only
@@ -651,7 +747,10 @@ impl Driven {
             block.height
         );
         let popped = tip_of(&self.scenario).await;
-        let returned = returned_marks(&connected, &popped);
+        let writes = MarkWrites {
+            popped_height: block.height,
+            returned: returned_marks(&connected, &popped),
+        };
         {
             let parent = match &self.recording {
                 Recording::RoundTrip(ledger) => &ledger.parent,
@@ -663,7 +762,7 @@ impl Driven {
                 &popped,
                 is_pruning_boundary(block.height, schedule).then_some(&connected),
                 Some(&connected),
-                &returned,
+                &writes,
             );
         }
         let (again, readmitted) = self
@@ -685,15 +784,16 @@ impl Driven {
         assert_eq!(again.hash, block.hash, "the same block");
         assert_eq!(again.archival, block.archival, "the same delta");
         let reconnected = tip_of(&self.scenario).await;
-        // The reconnect is the connected store but for the marks the pop
-        // moved: a residence a pop moved does not move back.
+        // The reconnect keeps the pop's mark writes: a residence the pop
+        // advanced stays advanced, and the mark at the popped height
+        // stays gone.
         assert_same(
             &format!("reconnecting block {}", block.height),
             &connected,
             &reconnected,
             None,
             None,
-            &returned,
+            &writes,
         );
         let close_slot = again
             .archival
@@ -866,5 +966,256 @@ fn a_boundary_pop_keeps_the_floor_and_restores_the_chain_state_cells() {
     assert!(
         !pop_keeps_the_floor(&first, &first, &created),
         "dropping the created floor fails"
+    );
+}
+
+/// A pop drops the mark at its own height and advances a returned
+/// residence. Red edits: leave the returned mark, advance a mark the pop
+/// did not return, keep the popped height's mark, restore a swept mark.
+#[test]
+fn a_pop_drops_its_own_mark_and_advances_a_returned_residence() {
+    use shekyl_chain_store::codec::BundleResidence;
+    use shekyl_types::PrunableHash;
+
+    let returned_at = BlockHeight::from_raw(10);
+    let held = BlockHeight::from_raw(11);
+    let swept_away = BlockHeight::from_raw(12);
+    let connect_only = BlockHeight::from_raw(13);
+    let popped = BlockHeight::from_raw(20);
+    let missing = BlockHeight::from_raw(30);
+    const RETURNED: [u8; 32] = [0x11; 32];
+    const HELD: [u8; 32] = [0x22; 32];
+    const SWEPT: [u8; 32] = [0x33; 32];
+    const ADDED: [u8; 32] = [0x44; 32];
+    const OWN: [u8; 32] = [0x55; 32];
+    let first = BundleResidence::FIRST;
+    let next = first.next().expect("the first residence has a next");
+    let mark = |hash: [u8; 32], residence: BundleResidence| {
+        FiledMark {
+            hash: PrunableHash::from_bytes(hash),
+            residence,
+        }
+        .encode()
+    };
+    let row = |at: BlockHeight, hash: [u8; 32], residence: BundleResidence| {
+        (height_key(at).to_vec(), mark(hash, residence))
+    };
+    let parent = RowMap::from([
+        row(returned_at, RETURNED, first),
+        row(held, HELD, first),
+        row(swept_away, SWEPT, first),
+        row(popped, OWN, first),
+    ]);
+    let connected = RowMap::from([
+        row(returned_at, RETURNED, first),
+        row(held, HELD, first),
+        row(connect_only, ADDED, first),
+        row(popped, OWN, first),
+    ]);
+    let writes = MarkWrites {
+        popped_height: popped,
+        returned: BTreeSet::from([returned_at]),
+    };
+    let advanced = RowMap::from([row(returned_at, RETURNED, next), row(held, HELD, first)]);
+    assert!(pop_keeps_the_marks(
+        &parent,
+        &advanced,
+        Some(&connected),
+        &writes
+    ));
+
+    let mut stale = advanced.clone();
+    stale.insert(height_key(returned_at).to_vec(), mark(RETURNED, first));
+    assert!(
+        !pop_keeps_the_marks(&parent, &stale, Some(&connected), &writes),
+        "a returned mark left at its old residence fails"
+    );
+    let mut moved = advanced.clone();
+    moved.insert(height_key(held).to_vec(), mark(HELD, next));
+    assert!(
+        !pop_keeps_the_marks(&parent, &moved, Some(&connected), &writes),
+        "a mark the pop did not return stays"
+    );
+    let mut kept_own = advanced.clone();
+    kept_own.insert(height_key(popped).to_vec(), mark(OWN, first));
+    assert!(
+        !pop_keeps_the_marks(&parent, &kept_own, Some(&connected), &writes),
+        "the popped height's mark is gone"
+    );
+    let mut restored = advanced.clone();
+    restored.insert(height_key(swept_away).to_vec(), mark(SWEPT, first));
+    assert!(
+        !pop_keeps_the_marks(&parent, &restored, Some(&connected), &writes),
+        "a swept mark stays swept"
+    );
+
+    let stayed = RowMap::from([
+        row(returned_at, RETURNED, next),
+        row(held, HELD, first),
+        row(connect_only, ADDED, first),
+    ]);
+    assert!(pop_keeps_the_marks(&connected, &stayed, None, &writes));
+    let mut rewound = stayed.clone();
+    rewound.insert(height_key(returned_at).to_vec(), mark(RETURNED, first));
+    assert!(
+        !pop_keeps_the_marks(&connected, &rewound, None, &writes),
+        "a reconnect does not rewind a residence"
+    );
+    let mut reappeared = stayed.clone();
+    reappeared.insert(height_key(popped).to_vec(), mark(OWN, first));
+    assert!(
+        !pop_keeps_the_marks(&connected, &reappeared, None, &writes),
+        "a reconnect does not restore the dropped mark"
+    );
+
+    let quiet = MarkWrites {
+        popped_height: missing,
+        returned: BTreeSet::new(),
+    };
+    let shared = shared_rows(&parent, &connected);
+    assert!(pop_keeps_the_marks(
+        &parent,
+        &shared,
+        Some(&connected),
+        &quiet
+    ));
+    assert!(pop_keeps_the_prune(&parent, &shared, &connected));
+    let dropping = MarkWrites {
+        popped_height: popped,
+        returned: BTreeSet::new(),
+    };
+    assert!(
+        !pop_keeps_the_marks(&parent, &shared, Some(&connected), &dropping),
+        "a row at the popped height is not the prune"
+    );
+
+    let nowhere = MarkWrites {
+        popped_height: missing,
+        returned: BTreeSet::from([missing]),
+    };
+    assert!(pop_keeps_the_marks(
+        &parent,
+        &shared,
+        Some(&connected),
+        &nowhere
+    ));
+    let mut invented = shared.clone();
+    invented.insert(height_key(missing).to_vec(), mark(RETURNED, next));
+    assert!(
+        !pop_keeps_the_marks(&parent, &invented, Some(&connected), &nowhere),
+        "a returned height with no mark grows no row"
+    );
+
+    let both = MarkWrites {
+        popped_height: popped,
+        returned: BTreeSet::from([popped, returned_at]),
+    };
+    let mut dropped = shared.clone();
+    dropped.remove(height_key(popped).as_slice());
+    dropped.insert(height_key(returned_at).to_vec(), mark(RETURNED, next));
+    assert!(pop_keeps_the_marks(
+        &parent,
+        &dropped,
+        Some(&connected),
+        &both
+    ));
+    let mut bumped = dropped.clone();
+    bumped.insert(height_key(popped).to_vec(), mark(OWN, next));
+    assert!(
+        !pop_keeps_the_marks(&parent, &bumped, Some(&connected), &both),
+        "a height the pop both drops and returns is dropped"
+    );
+}
+
+/// The mark table is its own rule, and a height key is the store's key.
+#[test]
+fn a_mark_is_not_a_swept_body_and_its_key_is_the_stores() {
+    use shekyl_archival_retention::{BundleKept, BundleRef, PassBitmap, BUNDLE_SEED_LEN};
+    use shekyl_chain_store::codec::BundleResidence;
+    use shekyl_types::{BlockHash, PrunableHash};
+
+    assert!(!SWEPT_AT_A_CONNECT.contains(&BUNDLE_FILED));
+    assert!(!RETIRED_AT_A_BOUNDARY.contains(&PROPERTIES));
+    assert!(SWEPT_AT_A_CONNECT
+        .iter()
+        .all(|table| !RETIRED_AT_A_BOUNDARY.contains(table)));
+    assert_eq!(
+        pop_kind(BUNDLE_FILED, false, false),
+        PopKind::Marks,
+        "a reconnect still writes marks"
+    );
+    assert_eq!(pop_kind(BUNDLE_FILED, true, true), PopKind::Marks);
+    assert_eq!(
+        pop_kind(BUNDLE_BODY, false, true),
+        PopKind::Prune(PruneFrom::Swept)
+    );
+    assert_eq!(pop_kind(BUNDLE_BODY, false, false), PopKind::Exact);
+    assert_eq!(pop_kind(BUNDLE_BODY, true, false), PopKind::Exact);
+    assert_eq!(
+        pop_kind(PROPERTIES, true, true),
+        PopKind::Floor,
+        "the floor is a boundary's, ahead of any sweep"
+    );
+    assert_eq!(pop_kind(PROPERTIES, false, true), PopKind::Exact);
+    let retired = RETIRED_AT_A_BOUNDARY[0];
+    assert_eq!(
+        pop_kind(retired, true, false),
+        PopKind::Prune(PruneFrom::Connected)
+    );
+    assert_eq!(pop_kind(retired, false, true), PopKind::Exact);
+
+    let at = BlockHeight::from_raw(0x0102);
+    let key = height_key(at);
+    let raw = at.to_raw();
+    assert_eq!(key, <u64 as redb::Value>::as_bytes(&raw));
+    assert_eq!(key, raw.to_le_bytes());
+    assert_eq!(height_of(&key), at);
+
+    let own = [0x11; 32];
+    let other = [0x66; 32];
+    let returned_at = BlockHeight::from_raw(10);
+    let held = BlockHeight::from_raw(11);
+    let queued = |at: BlockHeight, hash: [u8; 32]| {
+        let reference = BundleRef::new(
+            BundleKept {
+                h: at,
+                seed: [0; BUNDLE_SEED_LEN],
+                passes: PassBitmap::none(),
+                support: PassBitmap::none(),
+            },
+            hash,
+        );
+        let row = QueuedBundle {
+            reference,
+            tip_height: at,
+            tip_hash: BlockHash::from_bytes([0; 32]),
+        };
+        (height_key(at).to_vec(), row.encode())
+    };
+    let marked = |at: BlockHeight, hash: [u8; 32]| {
+        (
+            height_key(at).to_vec(),
+            FiledMark {
+                hash: PrunableHash::from_bytes(hash),
+                residence: BundleResidence::FIRST,
+            }
+            .encode(),
+        )
+    };
+    let connected_queue = RowMap::from([queued(held, own)]);
+    let popped_queue = RowMap::from([queued(returned_at, own), queued(held, own)]);
+    let marks = RowMap::from([marked(returned_at, own), marked(held, own)]);
+    assert_eq!(
+        returned_heights(&connected_queue, &marks, &popped_queue),
+        BTreeSet::from([returned_at])
+    );
+    let mismatched = RowMap::from([queued(returned_at, other)]);
+    assert!(returned_heights(&RowMap::new(), &marks, &mismatched).is_empty());
+    let unmarked = BlockHeight::from_raw(12);
+    let no_mark = RowMap::from([queued(unmarked, own)]);
+    assert!(returned_heights(&RowMap::new(), &marks, &no_mark).is_empty());
+    assert!(
+        returned_heights(&popped_queue, &marks, &popped_queue).is_empty(),
+        "a row both queues hold was not returned"
     );
 }
