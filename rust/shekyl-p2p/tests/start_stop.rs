@@ -53,7 +53,7 @@ impl SyncOwner for NoSync {
         };
         match place {
             SyncPlace::CompactBlock(place, _) => places.compact_blocks.push(place),
-            SyncPlace::Bundle(place, _) => places.bundles.push(place),
+            SyncPlace::Bundle(place, ..) => places.bundles.push(place),
         }
     }
     fn on_closed(&self, facts: &SessionFacts, _: DialEnd) {

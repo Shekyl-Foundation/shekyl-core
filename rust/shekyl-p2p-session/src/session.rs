@@ -45,7 +45,8 @@ use shekyl_transport_layer::{ConnectorId, DialEnd, SocketId, StreamEnd};
 use tokio::sync::{mpsc, oneshot, Notify};
 
 use crate::door::{
-    Ask, AskHand, Asks, Door, Hand, Inbox, KeyDoor, Own, RelayDoor, SessionDoor, StemKey, SyncDoor,
+    Ask, AskHand, Asks, Door, Hand, Inbox, KeyDoor, NoticeKey, Own, RelayDoor, SessionDoor,
+    StemKey, SyncDoor,
 };
 use crate::handle::{Control, Established};
 use crate::handshake;
@@ -547,21 +548,21 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                 place,
                 command,
                 payload,
-                stem,
+                key,
             } => {
                 let under = under::in_force(command);
-                match self.link.start(now, place, command, payload, under, stem) {
+                match self.link.start(now, place, command, payload, under, key) {
                     Ok(()) => {}
                     Err((Untaken::IdsSpent, _)) => self.untaken(Untaken::IdsSpent),
                     Err((untaken, place)) => {
                         // A stem's line does not name its session: that is
                         // the stem's successor (`RPC_CHANNEL.md` §6.4).
-                        if stem.is_some() {
+                        if matches!(key, NoticeKey::Stem(_)) {
                             tracing::debug!(?untaken, "a stem over its cap was not taken");
                         } else {
                             tracing::debug!(id = ?self.id, ?command, ?untaken, "a notice over its cap was not taken");
                         }
-                        self.not_taken(command, place, stem);
+                        self.not_taken(command, place, key);
                     }
                 }
             }
@@ -640,13 +641,13 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
     }
 
     /// A notice over its cap, back to its owner "not taken".
-    fn not_taken(&mut self, command: Command, place: Place, stem: Option<StemKey>) {
+    fn not_taken(&mut self, command: Command, place: Place, key: NoticeKey) {
         let State::Established(session) = &self.state else {
             return;
         };
         let (sync, relay) = (&self.owners.sync, &self.owners.relay);
-        match (command, stem) {
-            (_, Some(key)) => {
+        match (command, key) {
+            (_, NoticeKey::Stem(key)) => {
                 let places = vec![NoticePlace::new(place, self.relay_door())];
                 relay.returned(
                     session,
@@ -657,22 +658,27 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                     },
                 );
             }
-            (Command::NewTransactions, None) => relay.returned(
+            (_, NoticeKey::Bundle(key)) => sync.returned(
+                session,
+                SyncPlace::Bundle(
+                    NoticePlace::new(place, self.sync_door()),
+                    Handed::NotTaken,
+                    key,
+                ),
+            ),
+            (Command::NewTransactions, NoticeKey::Plain) => relay.returned(
                 session,
                 RelayPlace::Fluff(NoticePlace::new(place, self.relay_door()), Handed::NotTaken),
             ),
-            (Command::NewCompactBlock, None) => sync.returned(
+            (Command::NewCompactBlock, NoticeKey::Plain) => sync.returned(
                 session,
                 SyncPlace::CompactBlock(
                     NoticePlace::new(place, self.sync_door()),
                     Handed::NotTaken,
                 ),
             ),
-            (Command::NewBundle, None) => sync.returned(
-                session,
-                SyncPlace::Bundle(NoticePlace::new(place, self.sync_door()), Handed::NotTaken),
-            ),
-            // No other notice has an owner's place.
+            // A 2015 is handed over with its key, and no other notice
+            // has an owner's place.
             _ => {}
         }
     }
@@ -697,13 +703,21 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
                             Handed::Sent,
                         ),
                     ),
-                    Command::NewBundle => sync.returned(
-                        session,
-                        SyncPlace::Bundle(NoticePlace::new(place, self.sync_door()), Handed::Sent),
-                    ),
-                    // A stem comes back with its key, and nothing else
-                    // this node starts is a notice.
+                    // A stem and a 2015 come back with their keys, and
+                    // nothing else this node starts is a notice.
                     _ => {}
+                }
+            }
+            Back::Bundle { key, place } => {
+                if let State::Established(session) = &self.state {
+                    self.owners.sync.returned(
+                        session,
+                        SyncPlace::Bundle(
+                            NoticePlace::new(place, self.sync_door()),
+                            Handed::Sent,
+                            key,
+                        ),
+                    );
                 }
             }
             Back::Stem {

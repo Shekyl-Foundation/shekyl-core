@@ -32,7 +32,7 @@ use shekyl_link::Place;
 use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::SocketId;
 
-use crate::door::{AskHand, Door, Hand, KeyDoor, StemKey};
+use crate::door::{AskHand, BundleKey, Door, Hand, KeyDoor, NoticeKey, StemKey};
 use crate::link::{request_of, under, Under};
 
 /// A payload within its command's fixed cap, or the refusal. The four
@@ -343,22 +343,42 @@ impl<C: NoticeKind> NoticePlace<C> {
         self.door.id()
     }
 
-    /// Hand the session `notice`. The place comes back when its last cell
-    /// is cut, or marked "not taken" when the notice is over the cap in
-    /// force for its command, which for 2008 and 2015 follows the tip.
-    pub fn send(mut self, notice: &Encoded<C>) {
-        self.hand(notice, None);
-    }
-
-    fn hand(&mut self, notice: &Encoded<C>, stem: Option<StemKey>) {
+    fn hand(&mut self, notice: &Encoded<C>, key: NoticeKey) {
         if let Some(place) = self.place.take() {
             self.door.hand(Hand::Notice {
                 place,
                 command: C::COMMAND,
                 payload: Arc::clone(&notice.payload),
-                stem,
+                key,
             });
         }
+    }
+}
+
+/// A notice whose owner needs only its place back: 2002 and 2008. A stem
+/// and a 2015 are handed over with a key ([`NoticePlace::send_stem`],
+/// [`NoticePlace::send_bundle`]).
+pub trait PlainNotice: NoticeKind {}
+
+impl PlainNotice for Fluff {}
+impl PlainNotice for CompactBlock {}
+
+impl<C: PlainNotice> NoticePlace<C> {
+    /// Hand the session `notice`. The place comes back when its last cell
+    /// is cut, or marked "not taken" when the notice is over the cap in
+    /// force for its command, which for 2008 follows the tip.
+    pub fn send(mut self, notice: &Encoded<C>) {
+        self.hand(notice, NoticeKey::Plain);
+    }
+}
+
+impl NoticePlace<Bundle> {
+    /// Hand the session the 2015 `notice`, known by `key`. The place comes
+    /// back with the key when its last cell is cut, or marked "not taken"
+    /// when the notice is over the cap in force, which follows the tip:
+    /// the owner learns which bundle the place carried.
+    pub fn send_bundle(mut self, notice: &Encoded<Bundle>, key: BundleKey) {
+        self.hand(notice, NoticeKey::Bundle(key));
     }
 }
 
@@ -366,7 +386,7 @@ impl NoticePlace<Stem> {
     /// Hand the session the stem `notice`, known by `key`: its verdict
     /// comes back with the place.
     pub fn send_stem(mut self, notice: &Encoded<Stem>, key: StemKey) {
-        self.hand(notice, Some(key));
+        self.hand(notice, NoticeKey::Stem(key));
     }
 
     /// Hand the session the stem `notice`, known by `key`, for the carrier
@@ -621,8 +641,8 @@ pub struct RelayPlaces<K> {
 pub enum SyncPlace {
     /// A 2008's.
     CompactBlock(NoticePlace<CompactBlock>, Handed),
-    /// A 2015's.
-    Bundle(NoticePlace<Bundle>, Handed),
+    /// A 2015's, with the key it was handed over with.
+    Bundle(NoticePlace<Bundle>, Handed, BundleKey),
 }
 
 /// A notice place back to the relay.

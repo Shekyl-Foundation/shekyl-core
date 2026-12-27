@@ -110,7 +110,7 @@ use shekyl_levin::{
     RequestCompactMissingTx, RequestHeaders,
 };
 use shekyl_p2p_session::{
-    Answered, Asked, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk,
+    Answered, Asked, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk, BundleKey,
     ClaimCarrier, CloseCause, CloseKind, CompactBlock, Encoded, EncodedReply, Established, Handed,
     Headers, MissingTxs, NoticeKind, Reply as Answer, RequestKind, RequestPlace, SocketId,
     SyncInbound, SyncPlace, SyncPlaces, Taken,
@@ -806,10 +806,11 @@ struct SentResidence {
 ///   any pop that could return it. A returned bundle is the same hash, so
 ///   it is never fanned out a second time.
 ///
-/// - A session that returns a 2015's place "not taken" forgets what it has
-///   been sent. The place does not say which bundle it carried, and the
-///   session was not sent it: the next claim of a dialed session sends
-///   what it lacks again, and a duplicate is only bytes.
+/// - Every 2015 is handed over with a key this record mints, and its place
+///   comes back with that key. A place that comes back "not taken" takes
+///   from its session's record only the bundle it carried: the session was
+///   not sent that one, and the next claim of a dialed session sends it
+///   again.
 ///
 /// After a restart the session sets are empty, so each dialed session is
 /// sent the own open bundles once more. The fan-out record is filled from
@@ -819,6 +820,12 @@ struct OwnSent {
     one_shot: OneShot,
     /// Sent on each session, by either path.
     on: HashMap<Session, BTreeSet<SentResidence>>,
+    /// The own bundles out on a session, by the key their 2015 went
+    /// under, until the place comes back. At most a session's 2015
+    /// places each.
+    out: HashMap<BundleKey, (Session, SentResidence)>,
+    /// The next 2015's key. A key is never reused.
+    next: u64,
 }
 
 impl Default for OwnSent {
@@ -826,6 +833,8 @@ impl Default for OwnSent {
         Self {
             one_shot: OneShot::Unread,
             on: HashMap::new(),
+            out: HashMap::new(),
+            next: 0,
         }
     }
 }
@@ -861,13 +870,32 @@ impl OwnSent {
         }
     }
 
-    /// A 2015's place came back on `session`. One not taken was not sent,
-    /// and the place does not say which bundle it carried: the session
-    /// forgets every own bundle it was recorded as sent (the type's docs).
-    fn returned(&mut self, session: Session, handed: Handed) {
-        if handed == Handed::NotTaken {
-            self.on.remove(&session);
+    /// The key the next 2015 goes under, own or relayed.
+    fn key(&mut self) -> BundleKey {
+        let key = BundleKey::new(self.next);
+        self.next = self.next.saturating_add(1);
+        key
+    }
+
+    /// The 2015 under `key` came back on `session`. One not taken was not
+    /// sent: when it carried an own bundle, the session forgets that
+    /// bundle alone (the type's docs). A relayed bundle's key names
+    /// nothing here.
+    fn returned(&mut self, session: Session, handed: Handed, key: BundleKey) {
+        let Some((on, sent)) = self.out.remove(&key) else {
+            return;
+        };
+        if handed == Handed::NotTaken && on == session {
+            if let Some(record) = self.on.get_mut(&session) {
+                record.remove(&sent);
+            }
         }
+    }
+
+    /// `session` closed: its record and its bundles out go.
+    fn closed(&mut self, session: Session) {
+        self.on.remove(&session);
+        self.out.retain(|_, (on, _)| *on != session);
     }
 
     /// Whether `session` has been sent `mark`'s hash at `mark`'s residence.
@@ -901,12 +929,14 @@ impl OwnSent {
         sent.insert(hash);
     }
 
-    /// `session` took `mark`.
-    fn record(&mut self, session: Session, mark: &FiledMark) {
-        self.on.entry(session).or_default().insert(SentResidence {
+    /// `session` took `mark`, in the 2015 under `key`.
+    fn record(&mut self, session: Session, mark: &FiledMark, key: BundleKey) {
+        let sent = SentResidence {
             hash: mark.hash,
             residence: mark.residence,
-        });
+        };
+        self.on.entry(session).or_default().insert(sent);
+        self.out.insert(key, (session, sent));
     }
 }
 
@@ -1381,11 +1411,11 @@ where
                 }
                 handed
             }
-            SyncPlace::Bundle(place, handed) => {
+            SyncPlace::Bundle(place, handed, key) => {
                 if let Some(seat) = self.sessions.get_mut(&session) {
                     seat.places.bundles.push(place);
                 }
-                self.own.returned(session, handed);
+                self.own.returned(session, handed, key);
                 handed
             }
         };
@@ -1450,7 +1480,7 @@ where
                 }
                 self.transit.forget_session(session);
                 self.serving.remove(&session);
-                self.own.on.remove(&session);
+                self.own.closed(session);
                 self.door.session_closed(SessionId(session.socket().get()));
                 self.event(Event::SessionClosed { session });
             }
@@ -1975,23 +2005,33 @@ where
             }
         };
         let rules = self.sync.rules_at(bundle.entry.h);
-        let own = &self.own;
+        let own = &mut self.own;
         let sync = &self.sync;
+        let unsent: Vec<Session> = self
+            .sessions
+            .keys()
+            .copied()
+            .filter(|session| {
+                only.is_none_or(|one| one == *session) && !own.has(*session, &bundle.mark)
+            })
+            .collect();
         let sent = relay::fan_out(
             self.sessions
                 .iter_mut()
-                .filter(|(session, _)| {
-                    only.is_none_or(|one| one == **session) && !own.has(**session, &bundle.mark)
-                })
+                .filter(|(session, _)| unsent.contains(session))
                 .map(|(session, seat)| (session, &mut seat.places.bundles)),
             None,
-            &encoded,
             relay::Relayed::Bundle(bundle.entry.h),
             &rules,
             |session| sync.claimed_count(session),
+            |place| {
+                let key = own.key();
+                place.send_bundle(&encoded, key);
+                key
+            },
         );
-        for session in sent {
-            self.own.record(session, &bundle.mark);
+        for (session, key) in sent {
+            self.own.record(session, &bundle.mark, key);
         }
         true
     }
@@ -2091,15 +2131,16 @@ where
                 Ok(BundleOffered::Queued { .. }) => {
                     if let Some(encoded) = relay {
                         let sync = &self.sync;
+                        let own = &mut self.own;
                         relay::fan_out(
                             self.sessions
                                 .iter_mut()
                                 .map(|(session, seat)| (session, &mut seat.places.bundles)),
                             Some(session),
-                            &encoded,
                             relay::Relayed::Bundle(h),
                             &sync.rules_at(h),
                             |session| sync.claimed_count(session),
+                            |place| place.send_bundle(&encoded, own.key()),
                         );
                     }
                 }
@@ -2208,10 +2249,10 @@ where
                 .iter_mut()
                 .map(|(session, seat)| (session, &mut seat.places.compact_blocks)),
             from,
-            &encoded,
             relay::Relayed::Block(height),
             &sync.rules_at(height),
             |session| sync.claimed_count(session),
+            |place| place.send(&encoded),
         );
     }
 

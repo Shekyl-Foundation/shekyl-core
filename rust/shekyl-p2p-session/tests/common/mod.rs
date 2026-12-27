@@ -282,7 +282,7 @@ impl SyncOwner for Recorder {
                 held.compact_blocks.push(place);
                 (Command::NewCompactBlock, handed)
             }
-            SyncPlace::Bundle(place, handed) => {
+            SyncPlace::Bundle(place, handed, _) => {
                 held.bundles.push(place);
                 (Command::NewBundle, handed)
             }

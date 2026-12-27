@@ -60,6 +60,37 @@ impl StemKey {
     }
 }
 
+/// The key chain sync knows a 2015 by: given with the bundle, and back
+/// with its place, sent or "not taken", so the owner learns which bundle
+/// a place carried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BundleKey(u64);
+
+impl BundleKey {
+    /// The key numbered `key`.
+    #[must_use]
+    pub const fn new(key: u64) -> Self {
+        Self(key)
+    }
+
+    /// Its number.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// The key a notice is handed over with, when its owner knows it by one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoticeKey {
+    /// A 2002 or a 2008: its owner needs only the place back.
+    Plain,
+    /// A stem: its verdict comes back by it.
+    Stem(StemKey),
+    /// A 2015: its place comes back by it.
+    Bundle(BundleKey),
+}
+
 /// The session's own requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Own {
@@ -81,12 +112,13 @@ pub(crate) enum Ask<A: Asks> {
 /// One message an owner posts, beside a request.
 #[derive(Debug)]
 pub(crate) enum Hand {
-    /// A notice of `command` in `place`; a stem carries its key.
+    /// A notice of `command` in `place`, with the key its owner knows it
+    /// by.
     Notice {
         place: Place,
         command: Command,
         payload: Arc<[u8]>,
-        stem: Option<StemKey>,
+        key: NoticeKey,
     },
     /// A stem for the carrier to send by windows, in both of 2019's places.
     Carry {

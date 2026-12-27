@@ -596,15 +596,18 @@ fn a_stall_names_the_branch_whose_cap_does_not_read() {
     );
 }
 
-/// A 2015 a session returns "not taken" was not sent, and its place does
-/// not say which bundle it carried: the session forgets every own bundle
-/// it was recorded as sent, so its next claim sends what it lacks again. A
-/// 2015 sent leaves the record as it was.
+/// A 2015 a session returns "not taken" was not sent, and its place comes
+/// back with the key it was handed over with: the session forgets that
+/// bundle alone, so its next claim sends it again, and keeps the others it
+/// was sent (Rick, 2026-12-26, #2088 review item 4). A 2015 sent leaves
+/// the record as it was, and a key that names no own bundle changes
+/// nothing.
 ///
-/// Red edit: in `OwnSent::returned`, forget nothing. The session then
-/// still reads as sent the bundle it never had.
+/// Red edit: in `OwnSent::returned`, forget the whole session's record on
+/// "not taken". The other bundle, which the session was sent, then reads
+/// as unsent.
 #[test]
-fn a_bundle_not_taken_leaves_its_session_unrecorded() {
+fn a_bundle_not_taken_leaves_only_that_bundle_unrecorded() {
     use shekyl_chain_store::codec::{BundleResidence, FiledMark};
     use shekyl_p2p_session::{Handed, SocketId};
     use shekyl_types::PrunableHash;
@@ -612,18 +615,33 @@ fn a_bundle_not_taken_leaves_its_session_unrecorded() {
     use super::OwnSent;
     use crate::session::Session;
 
-    let mark = FiledMark {
-        hash: PrunableHash::from_bytes([7; 32]),
+    let mark = |byte| FiledMark {
+        hash: PrunableHash::from_bytes([byte; 32]),
         residence: BundleResidence::FIRST,
     };
+    let (first, second) = (mark(7), mark(8));
     let session = Session::new(SocketId::from_ffi(3).expect("an id"));
     let other = Session::new(SocketId::from_ffi(4).expect("an id"));
     let mut own = OwnSent::default();
-    own.record(session, &mark);
-    own.record(other, &mark);
-    own.returned(session, Handed::Sent);
-    assert!(own.has(session, &mark), "a 2015 sent is kept");
-    own.returned(session, Handed::NotTaken);
-    assert!(!own.has(session, &mark), "the session was not sent it");
-    assert!(own.has(other, &mark), "another session keeps its record");
+    let keys = [own.key(), own.key(), own.key(), own.key()];
+    assert!(
+        keys.windows(2).all(|pair| pair[0] != pair[1]),
+        "each 2015 has its own key"
+    );
+    let [first_key, second_key, other_key, relayed_key] = keys;
+    own.record(session, &first, first_key);
+    own.record(session, &second, second_key);
+    own.record(other, &first, other_key);
+
+    own.returned(session, Handed::Sent, second_key);
+    assert!(own.has(session, &second), "a 2015 sent is kept");
+    own.returned(session, Handed::NotTaken, relayed_key);
+    assert!(
+        own.has(session, &first) && own.has(session, &second),
+        "a relayed bundle's key names nothing"
+    );
+    own.returned(session, Handed::NotTaken, first_key);
+    assert!(!own.has(session, &first), "the session was not sent it");
+    assert!(own.has(session, &second), "the bundle it was sent is kept");
+    assert!(own.has(other, &first), "another session keeps its record");
 }

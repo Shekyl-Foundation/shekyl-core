@@ -52,7 +52,7 @@ mod timing;
 
 pub use board::{Board, Row};
 pub use dial::{Channel, ConnectFuture, Dial};
-pub use door::{Asks, StemKey, SESSION_INBOX};
+pub use door::{Asks, BundleKey, StemKey, SESSION_INBOX};
 pub use endpoint::Endpoint;
 pub use handle::{Asked, EncodedReply, Established, Reply, SendRefused, SessionHandle};
 pub use layer::{
@@ -67,8 +67,8 @@ pub use owners::{
 pub use place::{
     AnswerBound, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk, Carried,
     CompactBlock, Complement, Encoded, Fluff, Handed, Headers, MissingTxs, NoticeKind, NoticePlace,
-    RelayPlace, RelayPlaces, RequestKind, RequestPlace, Stem, StemVerdict, SyncPlace, SyncPlaces,
-    WindowOutcome, WindowToken,
+    PlainNotice, RelayPlace, RelayPlaces, RequestKind, RequestPlace, Stem, StemVerdict, SyncPlace,
+    SyncPlaces, WindowOutcome, WindowToken,
 };
 pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
 

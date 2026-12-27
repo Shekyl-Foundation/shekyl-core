@@ -56,7 +56,7 @@ use shekyl_link::{
 };
 use shekyl_timing_engine::Tick;
 
-use crate::door::StemKey;
+use crate::door::{BundleKey, NoticeKey, StemKey};
 use crate::place::WindowOutcome;
 
 /// The engine's tick as the link layer's time: both count nanoseconds.
@@ -171,11 +171,8 @@ pub(crate) const fn request_of(command: Command) -> Request {
 /// What a message this node started is, while the scheduler holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Out {
-    /// A notice, and for a stem the key its owner knows it by.
-    Notice {
-        command: Command,
-        stem: Option<StemKey>,
-    },
+    /// A notice, and the key its owner knows it by.
+    Notice { command: Command, key: NoticeKey },
     /// A request: its place waits in the receive side for the answer.
     Request,
     /// A stem a carrier sends by windows.
@@ -226,6 +223,8 @@ pub(crate) enum Untaken {
 pub(crate) enum Back {
     /// A notice's last cell was cut: its place returns.
     Notice { command: Command, place: Place },
+    /// A 2015's last cell was cut: its place returns with its key.
+    Bundle { key: BundleKey, place: Place },
     /// A stem's last cell was cut at `at`, by the pace or by a window:
     /// its place returns, and both for a carried one.
     Stem {
@@ -414,7 +413,7 @@ impl<K> LinkState<K> {
         command: Command,
         payload: Arc<[u8]>,
         under: Under,
-        stem: Option<StemKey>,
+        key: NoticeKey,
     ) -> Result<(), (Untaken, Place)> {
         let Some(fresh) = self.ids.mint() else {
             return Err((Untaken::IdsSpent, place));
@@ -422,7 +421,7 @@ impl<K> LinkState<K> {
         let id = fresh.spend();
         match self.placed(id, false, command, payload, under) {
             Ok(message) => {
-                self.hold(now, place, command, message, Out::Notice { command, stem });
+                self.hold(now, place, command, message, Out::Notice { command, key });
                 Ok(())
             }
             Err(untaken) => Err((untaken, place)),
@@ -632,13 +631,18 @@ impl<K> LinkState<K> {
             Some(Out::Request) => self.receiver.left(name.id, first, now),
             Some(Out::Notice {
                 command,
-                stem: None,
+                key: NoticeKey::Plain,
             }) => back.push(Back::Notice {
                 command,
                 place: first,
             }),
             Some(Out::Notice {
-                stem: Some(key), ..
+                key: NoticeKey::Bundle(key),
+                ..
+            }) => back.push(Back::Bundle { key, place: first }),
+            Some(Out::Notice {
+                key: NoticeKey::Stem(key),
+                ..
             }) => back.push(Back::Stem {
                 key,
                 at: now,
@@ -956,7 +960,14 @@ mod tests {
         for (command, places) in std::mem::take(&mut places) {
             for place in places {
                 state
-                    .start(now, place, command, byte(), Under::Bound(1), None)
+                    .start(
+                        now,
+                        place,
+                        command,
+                        byte(),
+                        Under::Bound(1),
+                        NoticeKey::Plain,
+                    )
                     .expect("a command's own place");
             }
         }
@@ -1008,7 +1019,7 @@ mod tests {
                         Command::NewTransactions,
                         byte(),
                         Under::Bound(1),
-                        None,
+                        NoticeKey::Plain,
                     ) {
                         panic!("a place is taken: {untaken:?}");
                     }
@@ -1051,7 +1062,7 @@ mod tests {
                 Command::NewTransactions,
                 byte(),
                 Under::Bound(1),
-                None,
+                NoticeKey::Plain,
             )
             .map_err(|(untaken, _)| untaken)
             .expect("taken");
@@ -1085,7 +1096,7 @@ mod tests {
                 Command::NewTransactions,
                 byte(),
                 Under::Bound(1),
-                None,
+                NoticeKey::Plain,
             )
             .map_err(|(untaken, _)| untaken)
             .expect("taken");
