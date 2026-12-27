@@ -283,6 +283,8 @@ it, as now (`handle.rs:404-427`).
 
 One residue stays for package 8: the relay's port still takes the relay's
 `Held` and `Doors` locks on the session's task through `dispatch`.
+**Changed 2026-12-27 (package 8):** both locks are gone; the session's
+task posts to the relay task and takes nothing of the relay's (#2113).
 
 ### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26**
 
@@ -488,6 +490,9 @@ Where the code contradicted this document, and what was built instead.
   complement this node answers. The refill this node asks for names the
   pool's shown ids, which the relay actor reads with a blocking call
   (`PoolDoor::shown_ids`), on its own task, not a session's.
+  **Changed 2026-12-27 (package 8):** the read comes back to the relay
+  task as a message (`PoolDoor::shown_then`), and `shown_ids` is gone
+  (#2113).
 - **The embargo drawn at the verdict's instant.** The relay's graph draws
   a stem's embargo from the instant it is given (`commit_stem`), and the
   actor gives it the instant the verdict carries. No test holds the

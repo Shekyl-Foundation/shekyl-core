@@ -49,6 +49,12 @@ pub struct Names {
     pub rows: Vec<Name>,
     /// Types whose listed names are not the ones serde reads.
     pub faults: Vec<String>,
+    /// The keywords reachable from the type, each once, in the order they
+    /// are reached: the words of every keyword set a field holds
+    /// ([`Names::keywords_of`]) and every internally tagged enum's
+    /// discriminants ([`Names::prove_tag`]). `INPUT_GRAMMAR.md` §16.14
+    /// holds each to lower-case and hyphenated.
+    pub keywords: Vec<String>,
     /// Tags an internally tagged enum publishes, in the order they are reached.
     ///
     /// The probe returns at `deserialize_any`, before serde names the tag.
@@ -70,6 +76,31 @@ impl Names {
         let row = Name { holder, name };
         if !self.rows.contains(&row) {
             self.rows.push(row);
+        }
+    }
+
+    /// Add one keyword.
+    pub fn keyword(&mut self, word: &str) {
+        if !self.keywords.iter().any(|known| known == word) {
+            self.keywords.push(word.to_owned());
+        }
+    }
+
+    /// Add the words of the keyword set `T`: the spellings serde reads its
+    /// variants by, which are the ones it writes. `T` must be an enum serde
+    /// reads by its variant names; anything else is a fault, so a type
+    /// declared a keyword set cannot publish nothing.
+    pub fn keywords_of<T: for<'de> Deserialize<'de>>(&mut self) {
+        match serde_variants::<T>() {
+            Some(words) if !words.is_empty() => {
+                for word in words {
+                    self.keyword(word);
+                }
+            }
+            _ => self.faults.push(format!(
+                "{}: declared a keyword set, and serde does not read it as an enum",
+                std::any::type_name::<T>()
+            )),
         }
     }
 
@@ -164,6 +195,10 @@ impl Names {
                 )),
             }
         }
+        // Each discriminant is a keyword: the value a reader branches on.
+        for discriminant in discriminants {
+            self.keyword(discriminant);
+        }
     }
 
     /// Hold an externally tagged enum's variant field lists equal to the
@@ -222,6 +257,14 @@ impl Names {
                 self.name(holder, name);
             }
         }
+        // An externally tagged enum's variant names are its keywords: a unit
+        // variant is written as its name, and any other as the one key a
+        // reader branches on.
+        if let Some(variants) = serde_variants::<T>() {
+            for variant in variants {
+                self.keyword(variant);
+            }
+        }
     }
 
     /// Hold `value`'s top-level keys equal to the names serde reads `T` by,
@@ -278,12 +321,12 @@ impl Names {
 
 /// A type whose names on the wire are known.
 pub trait WireNames {
-    /// Add the names this type puts on the wire. A scalar or a keyword has
+    /// Add the names and keywords this type puts on the wire. A scalar has
     /// none.
     fn collect(_names: &mut Names) {}
 }
 
-/// The type is a value with no names of its own: a scalar, or one keyword.
+/// The type is a value with no names or keywords of its own: a scalar.
 #[macro_export]
 macro_rules! wire_values {
     ($($value:ty),* $(,)?) => {
@@ -291,22 +334,31 @@ macro_rules! wire_values {
     };
 }
 
-wire_values!(
-    (),
-    bool,
-    u32,
-    u64,
-    i64,
-    String,
-    AtomicUnitsString,
+wire_values!((), bool, u32, u64, i64, String, AtomicUnitsString);
+
+/// The type is a keyword set: an enum of unit variants that serde writes as
+/// their names. It publishes those names as keywords
+/// ([`Names::keywords_of`]), and the walk gate holds each to lower-case and
+/// hyphenated (`INPUT_GRAMMAR.md` §16.14).
+#[macro_export]
+macro_rules! wire_keywords {
+    ($($set:ty),* $(,)?) => {
+        $(impl $crate::names::WireNames for $set {
+            fn collect(names: &mut $crate::names::Names) {
+                names.keywords_of::<Self>();
+            }
+        })*
+    };
+}
+
+// `FeePriority` (`economy`, `standard`, `high`): the engine already
+// re-exports it, so this crate does not depend on `shekyl-economics` for it.
+wire_keywords!(
     crate::stake_request::StakePosture,
     crate::transfer_state::TransferState,
+    shekyl_engine_core::FeePriority,
+    shekyl_rpc_client::Network,
 );
-
-// A keyword (`economy`, `standard`, `high`). The engine already re-exports
-// it, so this crate does not depend on `shekyl-economics` to say a tier has
-// no fields.
-impl WireNames for shekyl_engine_core::FeePriority {}
 
 impl<T: WireNames> WireNames for Option<T> {
     fn collect(names: &mut Names) {
@@ -517,6 +569,43 @@ impl<'de> Deserializer<'de> for FieldList<'_> {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map enum identifier ignored_any
+    }
+}
+
+/// The variant names serde reads the enum `T` by, or `None` when it does
+/// not read `T` as an enum. For a unit-variant enum these are its keywords.
+fn serde_variants<T: for<'de> Deserialize<'de>>() -> Option<&'static [&'static str]> {
+    let mut variants = None;
+    // The read stops at the first call, which is the one that names the
+    // variants, so its error says nothing.
+    drop(T::deserialize(VariantList(&mut variants)));
+    variants
+}
+
+/// A deserializer that records the variant list it is asked for and stops.
+struct VariantList<'a>(&'a mut Option<&'static [&'static str]>);
+
+impl<'de> Deserializer<'de> for VariantList<'_> {
+    type Error = Error;
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        variants: &'static [&'static str],
+        _visitor: V,
+    ) -> Result<V::Value, Error> {
+        *self.0 = Some(variants);
+        Err(serde::de::Error::custom("only the variant list is read"))
+    }
+
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Error> {
+        Err(serde::de::Error::custom("not an enum"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct identifier ignored_any
     }
 }
 

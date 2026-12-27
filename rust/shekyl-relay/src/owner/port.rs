@@ -6,29 +6,26 @@
 //! The owner's seat: the session layer's `RelayOwner`, called from each
 //! session's own task.
 //!
-//! **Each session offers through a pool door of its own** ([`SessionPool`]),
-//! made when the session is established and dropped when it closes, so what
-//! a session sends is charged to that session alone and its waiting offers
-//! leave with it. A fluff notice (2002) is offered blob by blob and a stem
-//! notice (2019) is its one transaction; which it was comes from the
-//! command, and neither carries a flag. The pool answers each later, on
-//! its own thread, and the batch's arrival goes to the task once every
-//! answer is in. While the node is synchronised the session's `Taken` is
-//! held until then: one batch per session with the pool, the backpressure
-//! the brief names (§2 rule 6). A blob that is not a transaction closes
-//! the session.
+//! **The port holds no relay state** (`OWNERSHIP_ROUND.md` package 8).
+//! What it is told goes to the relay task as a [`Cmd`], and the task alone
+//! holds each session's pool door, each batch with the pool, and the
+//! permits those batches hold. The port judges only what the frame itself
+//! says: a fluff notice (2002) that repeats a blob closes its session.
 //!
-//! **The pool, not the relay, holds what arrives while the node is behind**:
-//! its relayed lane waits while the node is not synchronised, each session
-//! within its own bound, and judges once the node is synchronised again.
-//! **The permit is not kept while the node is behind**: the block the node
-//! is waiting for may be the next frame on this very session, and a session
-//! that could not read it would never let the node catch up. A batch that
-//! arrives while the node is behind gives its permit back at once, and the
-//! task gives back every held permit when the node falls behind ([`Held`]).
-//! Whether the node is behind is read under that list's lock
-//! ([`hold_unless_behind`]), so a batch is never left holding a permit
-//! the task has already swept for.
+//! **Each session has a pool door of its own, made on its task when it is
+//! established.** The door goes to the relay task, which drops it when the
+//! session closes, so its waiting offers leave with it. The intake stays
+//! with the session's task ([`RelayOwner::Intake`]), and **the per-session
+//! byte charge is taken there**: each blob of a 2002, a 2019 or a 2018 is
+//! charged to the session's own bound by its length, then parsed and
+//! hashed, on the session's own task, before the relay task sees it. A blob
+//! past the bound is not parsed (F-A). The relay task never parses a
+//! peer's bytes. A fluff notice is taken blob by blob and a stem notice is
+//! its one transaction; which it was comes from the command, and neither
+//! carries a flag. The session's `Taken` goes to the task with the batch,
+//! and while the node is synchronised it is held until the pool has
+//! answered: one batch per session, the backpressure the brief names (§2
+//! rule 6).
 //!
 //! A 2010 is answered with one 2018, as the reply to that request: the
 //! transactions the pool shows that the asker lacks, as many as one answer
@@ -36,12 +33,11 @@
 //! pool** (`LO-4`): the question goes to the pool, its answer is made into
 //! the reply on the runtime, and the reply goes back through the request's
 //! `Asked`. Its `Taken` is held until the answer is queued. A 2018 goes to
-//! the task with the key of the request it answers and that request's
-//! place ([`Cmd::Refill`]). Everything that touches relay state goes to
-//! the task as a [`Cmd`].
+//! the task, charged and parsed, with the key of the request it answers and
+//! that request's place ([`Cmd::Refill`]).
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, ResponseTxpoolComplement, ResponseTxpoolComplementSize,
@@ -51,152 +47,16 @@ use shekyl_p2p_session::{
     Asked, CloseCause, CloseKind, Complement, DialEnd, Established, RelayOwner, RelayPlace,
     RelayPlaces, Reply, RequestPlace, SessionFacts, Taken,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
-use super::actor::{connection_id, Cmd, RefillKey};
-use super::pool::{Admit, Arrival, MakeComplement, PoolDoor, SessionPool};
-use crate::graph::{NodeSync, TxBlob};
+use super::actor::{Cmd, Received, RefillKey};
+use super::pool::{Arrival, Intake, MakeComplement, PoolDoor};
 use crate::stem_watch::TxId;
-
-/// Every established session's pool door, by its socket id's number. The
-/// port offers through them; the task offers a refill through them.
-pub(super) type Doors = Arc<Mutex<HashMap<u64, Arc<dyn SessionPool>>>>;
-
-/// The batches holding their session's permit while the pool answers. The
-/// task gives every permit back when the node falls behind.
-pub(super) type Held = Arc<Mutex<Vec<Weak<Mutex<Batch>>>>>;
-
-/// Give back every permit a batch holds: the node fell behind, and the pool
-/// answers nothing until it is synchronised again.
-pub(super) fn release_held(held: &Held) {
-    for batch in lock(held).drain(..) {
-        if let Some(batch) = batch.upgrade() {
-            drop(lock(&batch).taken.take());
-        }
-    }
-}
-
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Decide whether a batch holds its session's permit, and list it if it
-/// does. `make` builds the batch from the permit it keeps: the one given
-/// while the node is synchronised, none while it is behind.
-///
-/// **`behind` is read under the list's lock.** The task sweeps the list
-/// when the node falls behind ([`release_held`]), after the sync watch has
-/// turned. Read outside the lock, a batch could see "synchronised", lose
-/// the race to that sweep, and then list itself holding a permit nothing
-/// sweeps again: its session would not read the block the node waits for.
-/// Under the lock, either the sweep comes after the batch is listed and
-/// takes its permit, or it came before and the watch already reads behind.
-fn hold_unless_behind<T, P>(
-    held: &Mutex<Vec<Weak<Mutex<T>>>>,
-    behind: impl FnOnce() -> bool,
-    taken: P,
-    make: impl FnOnce(Option<P>) -> T,
-) -> Arc<Mutex<T>> {
-    let mut held = lock(held);
-    if behind() {
-        // Behind, the permit goes back at once: the block the node waits
-        // for may be this session's next frame.
-        drop(taken);
-        return Arc::new(Mutex::new(make(None)));
-    }
-    let state = Arc::new(Mutex::new(make(Some(taken))));
-    held.retain(|batch| batch.strong_count() > 0);
-    held.push(Arc::downgrade(&state));
-    state
-}
-
-/// One batch with the pool: what its answers have said so far.
-pub(super) struct Batch {
-    session: Established,
-    arrival: Arrival,
-    remaining: usize,
-    parsed: Vec<TxId>,
-    stem: Vec<(TxId, TxBlob)>,
-    fluffed: Vec<(TxId, TxBlob)>,
-    severs: bool,
-    taken: Option<Taken>,
-    inbox: mpsc::UnboundedSender<Cmd>,
-}
-
-impl Batch {
-    /// One answer in. The last one sends the arrival to the task, and
-    /// closes the session if a blob was not a transaction.
-    fn answered(&mut self, admit: Admit, blob: TxBlob) {
-        let id = self.session.id();
-        match admit {
-            Admit::Admitted(tx) => {
-                self.parsed.push(tx);
-                match self.arrival {
-                    Arrival::Stem => self.stem.push((tx, blob)),
-                    Arrival::Fluff | Arrival::Refill => self.fluffed.push((tx, blob)),
-                }
-            }
-            Admit::Held(tx) | Admit::RefusedState(tx) => self.parsed.push(tx),
-            Admit::RefusedForm => self.severs = true,
-            Admit::Ignored => {
-                tracing::debug!(
-                    ?id,
-                    "a received transaction was past the session's bound; ignored"
-                );
-            }
-            Admit::Dropped => {
-                tracing::debug!(
-                    ?id,
-                    "a received transaction was dropped unjudged: its session closed, or sent a malformed one"
-                );
-            }
-            Admit::Fault => {
-                tracing::error!(?id, "the pool could not judge a received transaction");
-            }
-        }
-        self.remaining = self.remaining.saturating_sub(1);
-        if self.remaining > 0 {
-            return;
-        }
-        if self.severs {
-            tracing::debug!(
-                ?id,
-                "a received transaction was malformed; closing the session"
-            );
-            self.session
-                .close(CloseCause::new(CloseKind::SessionRefused));
-        }
-        let taken = self.taken.take();
-        if self.parsed.is_empty() {
-            drop(taken);
-            return;
-        }
-        let admitted = self.stem.len() + self.fluffed.len();
-        tracing::debug!(
-            ?id,
-            arrival = ?self.arrival,
-            admitted,
-            known = self.parsed.len() - admitted,
-            txs = TxId::measured_list(&self.parsed).as_deref(),
-            "transactions received"
-        );
-        let _gone = self.inbox.send(Cmd::Arrived {
-            source: connection_id(id),
-            parsed: std::mem::take(&mut self.parsed),
-            stem: std::mem::take(&mut self.stem),
-            fluff: std::mem::take(&mut self.fluffed),
-            taken,
-        });
-    }
-}
 
 /// The relay owner as the session layer holds it (`Owners::relay`).
 pub struct Port {
     inbox: mpsc::UnboundedSender<Cmd>,
     pool: Arc<dyn PoolDoor>,
-    doors: Doors,
-    node_sync: watch::Receiver<NodeSync>,
-    held: Held,
     /// Where a pool answer is made into its reply: neither the pool's
     /// thread nor the asking session's task.
     runtime: tokio::runtime::Handle,
@@ -204,9 +64,7 @@ pub struct Port {
 
 impl std::fmt::Debug for Port {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Port")
-            .field("sessions", &lock(&self.doors).len())
-            .finish_non_exhaustive()
+        f.debug_struct("Port").finish_non_exhaustive()
     }
 }
 
@@ -214,65 +72,49 @@ impl Port {
     pub(super) fn new(
         inbox: mpsc::UnboundedSender<Cmd>,
         pool: Arc<dyn PoolDoor>,
-        doors: Doors,
-        node_sync: watch::Receiver<NodeSync>,
-        held: Held,
         runtime: tokio::runtime::Handle,
     ) -> Self {
         Self {
             inbox,
             pool,
-            doors,
-            node_sync,
-            held,
             runtime,
         }
     }
 
     fn post(&self, cmd: Cmd) {
         // The task has ended: the daemon is stopping on that end, and the
-        // session layer closes with it.
+        // session layer closes with it. The command drops, and a permit it
+        // carries with it.
         let _gone = self.inbox.send(cmd);
     }
 
-    /// Offer what one notice carried to the pool through its session's
-    /// door: a fluff notice's batch, or a stem notice's one transaction.
-    fn admit(&self, session: &Established, blobs: Vec<Vec<u8>>, arrival: Arrival, taken: Taken) {
-        let id = session.id();
+    /// Charge and parse what one notice carried, on the session's task,
+    /// and hand it to the relay task with the permit its delivery took:
+    /// the task offers it through the session's door.
+    fn offer(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        blobs: Vec<Vec<u8>>,
+        arrival: Arrival,
+        taken: Taken,
+    ) {
         if blobs.is_empty() {
             return;
         }
-        let Some(door) = lock(&self.doors).get(&id.get()).cloned() else {
-            // Established before any of its frames reach this owner.
-            tracing::debug!(?id, "a batch from a session with no pool door");
-            return;
-        };
-        let state = hold_unless_behind(
-            &self.held,
-            || *self.node_sync.borrow() == NodeSync::Unsynchronised,
+        let received: Vec<Received> = blobs
+            .into_iter()
+            .map(|blob| {
+                let charged = intake.take(&blob)?;
+                Ok((charged, blob.into()))
+            })
+            .collect();
+        self.post(Cmd::Offer {
+            session: session.clone(),
+            received,
+            arrival,
             taken,
-            |taken| Batch {
-                session: session.clone(),
-                arrival,
-                remaining: blobs.len(),
-                parsed: Vec::new(),
-                stem: Vec::new(),
-                fluffed: Vec::new(),
-                severs: false,
-                taken,
-                inbox: self.inbox.clone(),
-            },
-        );
-        for blob in blobs {
-            let relayed: TxBlob = blob.into();
-            let lent = Arc::clone(&relayed);
-            let state = Arc::clone(&state);
-            door.offer(
-                &lent,
-                arrival,
-                Box::new(move |admit| lock(&state).answered(admit, relayed)),
-            );
-        }
+        });
     }
 }
 
@@ -334,8 +176,15 @@ fn answer_complement(session: &Established, made: MakeComplement, asked: Asked, 
 
 impl RelayOwner for Port {
     type Ask = RefillKey;
+    type Intake = Intake;
 
-    fn new_transactions(&self, session: &Established, batch: NewTransactions, taken: Taken) {
+    fn new_transactions(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        batch: NewTransactions,
+        taken: Taken,
+    ) {
         let id = session.id();
         // A blob repeated in one batch is the peer's fault, and offering it
         // twice would cost the pool twice.
@@ -349,11 +198,17 @@ impl RelayOwner for Port {
             return;
         }
         drop(seen);
-        self.admit(session, batch.txs, Arrival::Fluff, taken);
+        self.offer(session, intake, batch.txs, Arrival::Fluff, taken);
     }
 
-    fn stem_transaction(&self, session: &Established, stem: StemTransaction, taken: Taken) {
-        self.admit(session, vec![stem.tx], Arrival::Stem, taken);
+    fn stem_transaction(
+        &self,
+        session: &Established,
+        intake: &Intake,
+        stem: StemTransaction,
+        taken: Taken,
+    ) {
+        self.offer(session, intake, vec![stem.tx], Arrival::Stem, taken);
     }
 
     fn txpool_complement(
@@ -382,24 +237,27 @@ impl RelayOwner for Port {
     fn txpool_refill(
         &self,
         session: &Established,
+        intake: &Intake,
         key: RefillKey,
         place: RequestPlace<Complement, RefillKey>,
         reply: ResponseTxpoolComplement,
         taken: Taken,
     ) {
+        let received = reply.txs.iter().map(|blob| intake.take(blob)).collect();
         self.post(Cmd::Refill {
             session: session.clone(),
             key,
             place,
-            reply,
+            received,
+            more: reply.more,
             taken,
         });
     }
 
-    fn on_established(&self, session: &Established, places: RelayPlaces<RefillKey>) {
-        let door = self.pool.session(session.id());
-        lock(&self.doors).insert(session.id().get(), door);
-        self.post(Cmd::Established(session.clone(), places));
+    fn on_established(&self, session: &Established, places: RelayPlaces<RefillKey>) -> Intake {
+        let (door, intake) = self.pool.session(session.id());
+        self.post(Cmd::Established(session.clone(), places, door));
+        intake
     }
 
     fn returned(&self, session: &Established, place: RelayPlace) {
@@ -407,8 +265,6 @@ impl RelayOwner for Port {
     }
 
     fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {
-        // The door's drop takes the session's waiting offers with it.
-        lock(&self.doors).remove(&facts.id.get());
         self.post(Cmd::Closed(facts.id));
     }
 }
@@ -421,36 +277,7 @@ mod tests {
     };
     use shekyl_wire::transaction::MAX_TX_SIZE;
 
-    use std::sync::{Mutex, Weak};
-
-    use super::{first_batch, hold_unless_behind, lock};
-
-    /// The hold race. Whether the node is behind is read while the hold
-    /// list is locked, so the task's sweep of that list cannot fall
-    /// between the read and the batch listing itself. A batch that reads
-    /// "synchronised" keeps its permit and is listed; one that reads
-    /// "behind" gives the permit back and is not.
-    ///
-    /// Red edit: call `behind()` before `lock(held)` in
-    /// `hold_unless_behind`. The list is then free when the flag is read.
-    #[test]
-    fn whether_the_node_is_behind_is_read_under_the_hold_lists_lock() {
-        let held: Mutex<Vec<Weak<Mutex<Option<u8>>>>> = Mutex::new(Vec::new());
-        let synchronised = || {
-            assert!(
-                held.try_lock().is_err(),
-                "the flag is read with the hold list locked"
-            );
-            false
-        };
-        let kept = hold_unless_behind(&held, synchronised, 7u8, |permit| permit);
-        assert_eq!(*lock(&kept), Some(7), "synchronised: the permit is kept");
-        assert_eq!(lock(&held).len(), 1, "and the batch is listed");
-
-        let given_back = hold_unless_behind(&held, || true, 8u8, |permit| permit);
-        assert_eq!(*lock(&given_back), None, "behind: the permit goes back");
-        assert_eq!(lock(&held).len(), 1, "and the batch is not listed");
-    }
+    use super::first_batch;
 
     fn stored_len(txs: &[Vec<u8>], more: bool) -> u64 {
         let answer = ResponseTxpoolComplement {

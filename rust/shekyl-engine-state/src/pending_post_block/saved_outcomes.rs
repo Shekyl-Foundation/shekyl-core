@@ -22,7 +22,7 @@ pub const STAKING_OUTCOMES_VERSION: u32 = 1;
 pub const STAKING_OUTCOMES_BLOCK: &str = "staking_outcomes";
 
 /// How staking records ended. A `(kind, persona)` has one entry, except
-/// `spent_elsewhere`: that integrity signal stays when a later seal or a
+/// `spent-elsewhere`: that integrity signal stays when a later seal or a
 /// later ending of the same pair is written, and only an acknowledgement
 /// removes it. The two can therefore sit side by side.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]

@@ -163,7 +163,7 @@ async fn payment_request_create_list_uri_round_trip_and_persistence() {
     assert_eq!(parsed["result"]["expiry"], 2_000_000_000);
 
     // ALL and PENDING contain it; MATCHED does not (nothing paid it).
-    for filter in ["ALL", "PENDING"] {
+    for filter in ["all", "pending"] {
         let listed = rpc(
             state.clone(),
             "list_payment_requests",
@@ -176,13 +176,13 @@ async fn payment_request_create_list_uri_round_trip_and_persistence() {
         assert_eq!(reqs[0]["id"], id);
         assert_eq!(reqs[0]["amount"], "12345");
         assert_eq!(reqs[0]["label"], "invoice-7");
-        assert_eq!(reqs[0]["state"], "PENDING");
+        assert_eq!(reqs[0]["state"], "pending");
         assert!(reqs[0]["matched_tx_hash"].is_null());
     }
     let matched = rpc(
         state.clone(),
         "list_payment_requests",
-        json!({ "filter": "MATCHED" }),
+        json!({ "filter": "matched" }),
     )
     .await;
     assert_eq!(

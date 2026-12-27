@@ -30,17 +30,6 @@ pub enum FinalityBreach {
     RecordEnded,
 }
 
-impl FinalityBreach {
-    /// Wire spelling of [`Self`], stable for `error.data.breach`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Measured => "measured",
-            Self::RecordEnded => "record_ended",
-        }
-    }
-}
-
 impl fmt::Display for FinalityBreach {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

@@ -19,11 +19,12 @@ use shekyl_units::AtomicUnits;
 
 use crate::error::WalletRpcError;
 use crate::types::{
-    BuildPendingTxResult, GetBalanceResult, ReceiveAttributionKind, ReceiveAttributionView,
-    RefreshResult, RescanBlockchainResult, ShardAlarmCauseView, ShardAlarmResult, ShardAlarmView,
-    ShardCheckView, ShardRefillView, SubmitPendingTxResult, SubmitVerdictView, TransferDirection,
-    TransferState, TransferView, TxAlarmCause, TxAlarmView,
+    BuildPendingTxResult, DisputeReasonWord, GetBalanceResult, ReceiveAttributionKind,
+    ReceiveAttributionView, RefreshResult, RescanBlockchainResult, ShardAlarmCauseView,
+    ShardAlarmResult, ShardAlarmView, ShardCheckView, ShardRefillView, SubmitPendingTxResult,
+    SubmitVerdictView, TransferDirection, TransferState, TransferView, TxAlarmCause, TxAlarmView,
 };
+use shekyl_wallet_contract::wire_words::UnspendableReasonWord;
 
 /// Serialize the engine's one-glance balance ([`BalanceView`]) as the
 /// contract's `get_balance` result. Pure wire shaping: the ledger's legs,
@@ -64,7 +65,7 @@ pub use shekyl_wallet_contract::transfer_id::{
 /// Shared by [`transfer_view`] and the `get_transfers` filter so both agree on
 /// how a row maps to [`TransferState`] without re-projecting the whole row.
 /// `spend_locks` is the journal-derived lock map (PR-SJ-1b): a locked,
-/// unspent receive row is a spend in flight, so it reads `PENDING`.
+/// unspent receive row is a spend in flight, so it reads `pending`.
 pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> TransferState {
     // The list has no horizon: confirmed is on chain, spendable or not.
     // The standing's precedence is the classifier's, so an unspendable row
@@ -79,8 +80,8 @@ pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> 
 
 /// Wire string for a row's received-but-unspendable reason
 /// (`TransferView::unspendable_reason`); `None` for a spendable row.
-pub fn unspendable_reason_string(td: &ReceivedOutput) -> Option<String> {
-    td.unspendable.map(|reason| reason.rpc_name().to_owned())
+pub fn unspendable_reason_word(td: &ReceivedOutput) -> Option<UnspendableReasonWord> {
+    td.unspendable.map(UnspendableReasonWord::from)
 }
 
 /// Project ledger receive-attribution to the RPC view (no cleartext labels).
@@ -114,16 +115,16 @@ pub fn attribution_view(attr: &ReceiveAttribution) -> ReceiveAttributionView {
             kind: ReceiveAttributionKind::Disputed,
             request_id: None,
             echoed_label_hash: None,
-            dispute_reason: Some(dispute_reason_string(reason)),
+            dispute_reason: Some(dispute_reason_word(reason)),
         },
     }
 }
 
-fn dispute_reason_string(reason: &DisputeReason) -> String {
+fn dispute_reason_word(reason: &DisputeReason) -> DisputeReasonWord {
     match reason {
-        DisputeReason::WrongLabel => "WrongLabel".to_owned(),
-        DisputeReason::WrongAmount => "WrongAmount".to_owned(),
-        DisputeReason::Other(s) => format!("Other({s})"),
+        DisputeReason::WrongLabel => DisputeReasonWord::WrongLabel,
+        DisputeReason::WrongAmount => DisputeReasonWord::WrongAmount,
+        DisputeReason::Other(_) => DisputeReasonWord::Other,
     }
 }
 
@@ -167,7 +168,7 @@ pub fn transfer_view(
         spent_height: td
             .spent_height
             .map(|h| i64::try_from(h.to_raw()).unwrap_or(i64::MAX)),
-        unspendable_reason: unspendable_reason_string(td),
+        unspendable_reason: unspendable_reason_word(td),
         // Receive-side row, so attribution is always meaningful here.
         attribution: Some(attribution_view(&td.receive_attribution)),
         // Per-txid note (SJ-DQ-7); shared across both directions of a txid.
@@ -446,20 +447,20 @@ mod tests {
             crate::types::ReceiveAttributionFilter::Matched
         ));
 
-        // Disputed renders every DisputeReason arm, including the free-form
-        // one whose payload reaches the wire.
+        // Disputed renders every DisputeReason arm. The free-form one is the
+        // keyword `other`: the owner's own words stay in the wallet.
         for (reason, expected) in [
-            (DisputeReason::WrongLabel, "WrongLabel"),
-            (DisputeReason::WrongAmount, "WrongAmount"),
-            (
-                DisputeReason::Other("paid twice".to_owned()),
-                "Other(paid twice)",
-            ),
+            (DisputeReason::WrongLabel, "wrong-label"),
+            (DisputeReason::WrongAmount, "wrong-amount"),
+            (DisputeReason::Other("paid twice".to_owned()), "other"),
         ] {
             let disputed = ReceiveAttribution::Disputed { reason };
             let view = attribution_view(&disputed);
             assert_eq!(view.kind, ReceiveAttributionKind::Disputed);
-            assert_eq!(view.dispute_reason.as_deref(), Some(expected));
+            assert_eq!(
+                view.dispute_reason.map(DisputeReasonWord::as_str),
+                Some(expected)
+            );
             assert_eq!(view.request_id, None);
             assert!(attribution_matches(
                 &disputed,
@@ -473,13 +474,13 @@ mod tests {
 
         // Wire pins for the two kinds the filter newly distinguishes.
         let json = serde_json::to_value(attribution_view(&manual)).expect("serialize");
-        assert_eq!(json["kind"], "MANUAL_MATCH");
+        assert_eq!(json["kind"], "manual-match");
         let json = serde_json::to_value(attribution_view(&ReceiveAttribution::Disputed {
             reason: DisputeReason::WrongAmount,
         }))
         .expect("serialize");
-        assert_eq!(json["kind"], "DISPUTED");
-        assert_eq!(json["dispute_reason"], "WrongAmount");
+        assert_eq!(json["kind"], "disputed");
+        assert_eq!(json["dispute_reason"], "wrong-amount");
     }
 
     #[test]
@@ -683,8 +684,8 @@ mod tests {
     }
 
     /// `PL-D3` §6.2 (rule 82): a received-but-unspendable row projects as
-    /// `UNSPENDABLE` with its reason and the sender's transaction hash, and
-    /// the verdict outranks both the in-flight lock and `CONFIRMED`.
+    /// `unspendable` with its reason and the sender's transaction hash, and
+    /// the verdict outranks both the in-flight lock and `confirmed`.
     #[test]
     fn unspendable_row_projects_state_reason_and_sender() {
         use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
@@ -706,16 +707,16 @@ mod tests {
                 .received();
         let no_locks = SendJournalBlock::empty().spend_locks();
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Confirmed);
-        assert_eq!(unspendable_reason_string(&td), None);
+        assert_eq!(unspendable_reason_word(&td), None);
 
         td.unspendable = Some(UnspendableReason::PqcLeafMismatch);
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Unspendable);
         let view = transfer_view(&td, &no_locks, &std::collections::BTreeMap::new());
         assert_eq!(view.state, TransferState::Unspendable);
-        assert_eq!(view.state.as_str(), "UNSPENDABLE");
+        assert_eq!(view.state.as_str(), "unspendable");
         assert_eq!(
-            view.unspendable_reason.as_deref(),
-            Some("PQC_LEAF_MISMATCH")
+            view.unspendable_reason.map(UnspendableReasonWord::as_str),
+            Some("pqc-leaf-mismatch")
         );
         assert_eq!(
             view.tx_hash,
@@ -725,8 +726,8 @@ mod tests {
 
         td.unspendable = Some(UnspendableReason::PqcLeafEntryAbsent);
         assert_eq!(
-            unspendable_reason_string(&td).as_deref(),
-            Some("PQC_LEAF_ENTRY_ABSENT")
+            unspendable_reason_word(&td).map(UnspendableReasonWord::as_str),
+            Some("pqc-leaf-entry-absent")
         );
     }
 
@@ -862,10 +863,10 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(TransferState::Abandoned).expect("serialize"),
-            serde_json::json!("ABANDONED")
+            serde_json::json!("abandoned")
         );
-        assert_eq!(TransferState::Abandoned.as_str(), "ABANDONED");
-        assert_eq!(TransferState::Dropped.as_str(), "DROPPED");
+        assert_eq!(TransferState::Abandoned.as_str(), "abandoned");
+        assert_eq!(TransferState::Dropped.as_str(), "dropped");
         // UNWATCHED is its own value: read as DROPPED it would say a
         // payment was not made that may have been.
         assert_eq!(
@@ -876,9 +877,9 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(TransferState::Unwatched).expect("serialize"),
-            serde_json::json!("UNWATCHED")
+            serde_json::json!("unwatched")
         );
-        assert_eq!(TransferState::Unwatched.as_str(), "UNWATCHED");
+        assert_eq!(TransferState::Unwatched.as_str(), "unwatched");
     }
 
     /// Only a refresh-observed confirmation yields a height. The
@@ -950,8 +951,8 @@ mod tests {
         // send that was never mined serializes no `block_height` key at
         // all rather than a plausible-looking height (rule 82).
         let json = serde_json::to_value(&failed).expect("serialize");
-        assert_eq!(json["state"], "FAILED");
-        assert_eq!(json["direction"], "OUTGOING");
+        assert_eq!(json["state"], "failed");
+        assert_eq!(json["direction"], "outgoing");
         assert!(
             json.get("block_height").is_none(),
             "unmined send must not carry a block_height: {json}"
@@ -961,7 +962,7 @@ mod tests {
             outgoing_transfer_view(&txid, &sample_send_record(SendState::PresumedDead), &empty)
                 .expect("project");
         let json = serde_json::to_value(&dropped).expect("serialize");
-        assert_eq!(json["state"], "DROPPED");
+        assert_eq!(json["state"], "dropped");
 
         // A send the wallet stopped watching may be in a block, but the
         // wallet holds no height for it, so it reports none.
@@ -974,7 +975,7 @@ mod tests {
         )
         .expect("project");
         let json = serde_json::to_value(&unwatched).expect("serialize");
-        assert_eq!(json["state"], "UNWATCHED");
+        assert_eq!(json["state"], "unwatched");
         assert!(json.get("block_height").is_none(), "{json}");
     }
 

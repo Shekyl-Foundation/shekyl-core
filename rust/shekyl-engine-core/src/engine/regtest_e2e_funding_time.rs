@@ -72,7 +72,7 @@ fn request(amount: &str) -> Value {
     json!({
         "amount": amount,
         "password": PASSWORD,
-        "posture": "support_complete_tree",
+        "posture": "support-complete-tree",
         "acknowledge_non_earning_unbounded": true,
     })
 }

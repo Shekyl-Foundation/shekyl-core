@@ -26,7 +26,7 @@ use crate::project::{
 };
 use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
-    capability_mode_str, GetHeightResult, GetPrimaryAddressResult, GetTransferByIdResult,
+    CapabilityMode, GetHeightResult, GetPrimaryAddressResult, GetTransferByIdResult,
     GetTransfersResult, GetWalletInfoResult, ReceiveAttributionFilter, TransferDirection,
     TransferState, TransferView,
 };
@@ -266,8 +266,8 @@ pub(crate) async fn get_wallet_info(
             .primary_address()
             .encode()
             .map_err(|e| WalletRpcError::InternalError(format!("encode address: {e}")))?;
-        let capability = capability_mode_str(engine.capability()).to_owned();
-        let network = crate::types::network_wire(engine.network()).to_owned();
+        let capability = CapabilityMode::from(engine.capability());
+        let network = engine.network();
 
         // WI-RPC-5: the one-glance balance projects its staking fields from
         // the same authoritative view the staking block reads — the two
