@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -821,7 +822,7 @@ class DeclaredMoveTest(unittest.TestCase):
         rc, report, _ = _run_declared(
             _envelope([_iai(*KEEP, 1_000)]),
             _envelope([_iai(*KEEP, 1_300)]),
-            _declarations(_move(KEEP_ID, 1_600, 1_300)),
+            _declarations(_move(KEEP_ID, 1_000, 700)),
         )
         self.assertEqual(rc, 1)
         self.assertIn("the count went up; the declaration says down", _entry(report, KEEP_ID)["refused"])
@@ -846,42 +847,35 @@ class DeclaredMoveTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("did not move", _entry(report, HOT_ID)["refused"])
 
-    def test_a_declared_move_past_a_frozen_ceiling_fails(self) -> None:
-        # Frozen 20,580: the line is 25,725. The move lands where declared,
-        # inside the engine-trait tolerance, and still passes the line.
+    def test_a_declaration_against_another_baseline_is_re_declared(self) -> None:
+        # Written against 168,537; the baseline now reads 203,571.
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*HOT, 203_571)]),
+            _envelope([_iai(*HOT, 264_764)]),
+            _declarations(_move(HOT_ID, 168_537, 264_764)),
+        )
+        self.assertEqual(rc, 1)
+        self.assertIn("re-declare against the current baseline", _entry(report, HOT_ID)["refused"])
+
+    def test_a_row_past_its_frozen_figure_is_shown_not_gated(self) -> None:
+        # Frozen 20,580; the declared move lands at 26,000: +26.34 % since
+        # frozen, shown beside the move, and the row reads declared.
         rc, report, _ = _run_declared(
             _envelope([_iai(*TRAIT, 20_000)]),
             _envelope([_iai(*TRAIT, 26_000)]),
             _declarations(_move(TRAIT_ID, 20_000, 26_000)),
         )
-        self.assertEqual(rc, 1)
-        self.assertIn("frozen baseline's fail line", _entry(report, TRAIT_ID)["refused"])
-
-    def test_a_declared_move_under_its_frozen_ceiling_passes(self) -> None:
-        rc, report, _ = _run_declared(
-            _envelope([_iai(*TRAIT, 13_534)]),
-            _envelope([_iai(*TRAIT, 18_630)]),
-            _declarations(_move(TRAIT_ID, 13_534, 18_630)),
-        )
         self.assertEqual(rc, 0, report)
-        self.assertEqual(_entry(report, TRAIT_ID)["verdict"], "declared")
+        entry = _entry(report, TRAIT_ID)
+        self.assertEqual(entry["verdict"], "declared")
+        self.assertEqual(entry["declared"]["frozen"], 20_580)
+        self.assertAlmostEqual(entry["declared"]["since_frozen"], 26_000 / 20_580 - 1)
 
-    def test_a_frozen_document_that_names_no_figure_is_an_input_error(self) -> None:
-        rc, _, stderr = _run_declared(
-            _envelope([_iai(*HOT, 1_000)]),
-            _envelope([_iai(*HOT, 1_300)]),
-            _declarations(_move(HOT_ID, 1_000, 1_300)),
-            frozen_doc="# Performance baseline\n",
-        )
-        self.assertEqual(rc, 2)
-        self.assertIn("names no frozen figure", stderr)
-
-    def test_the_real_frozen_document_names_the_two_frozen_rows(self) -> None:
+    def test_the_real_frozen_document_names_the_ledger_balance_figure(self) -> None:
         compare = _import_compare()
         doc = pathlib.Path(__file__).resolve().parents[2] / compare.FROZEN_BASELINE_DOC
-        frozen = compare.frozen_ceilings(doc.read_text(encoding="utf-8"))
+        frozen = compare.frozen_figures(doc.read_text(encoding="utf-8"))
         self.assertEqual(frozen.get("engine_trait_bench_ledger_balance"), 20_580)
-        self.assertEqual(frozen.get("engine_trait_bench_ledger_synced_height"), 10)
 
     def test_a_crate_moved_row_is_declared_by_its_new_id(self) -> None:
         old = ("shekyl-old", *HOT[1:])
@@ -1128,10 +1122,73 @@ class DeclaredCommentTest(unittest.TestCase):
         )
         body = post_comment.render(report, None)
         self.assertIn("### Declared moves (`Bench-Move`)", body)
-        self.assertIn("| declared | `" + HOT_ID + "` | 1,000 | 1,300 | 1,300 | ruling 2026-12-26 |", body)
+        self.assertIn("| declared | `" + HOT_ID + "` | 1,000 | 1,300 | 1,300 | — | ruling 2026-12-26 |", body)
         self.assertIn("### Retired rows (`Bench-Retire`)", body)
         self.assertIn("gated now by y", body)
         self.assertIn("1 declared", body)
+        self.assertIn("| Since frozen |", body)
+
+
+class NightlyDeclaredTest(unittest.TestCase):
+    """nightly_drift.sh reads the trailers between the two nights' captures."""
+
+    def test_a_declared_full_block_move_is_not_a_red_night(self) -> None:
+        here = pathlib.Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", "-b", "dev", str(repo)], check=True)
+            bench = repo / "scripts" / "bench"
+            bench.mkdir(parents=True)
+            for name in ("compare.py", "declared_changes.py", "drift_report.sh", "nightly_drift.sh"):
+                shutil.copy2(here / name, bench / name)
+            (repo / "docs").mkdir()
+            (repo / "docs" / "PERFORMANCE_BASELINE.md").write_text(FROZEN_DOC, encoding="utf-8")
+            last_night = _commit(repo, "last night")
+            full = ("shekyl-chain-ingest", "block_path_full_iai", "g", "crypto_bench_block_connect_full", "r")
+            tonight = _commit(
+                repo,
+                "ingest: the full block's cost\n\n"
+                f"Bench-Move: {'/'.join(full)} 1,000,000 -> 1,300,000 (ruling 2026-12-27)",
+            )
+            earlier = _envelope([_iai(*full, 1_000_000)])
+            earlier["captured_on"]["git_rev"] = last_night
+            later = _envelope([_iai(*full, 1_300_000)])
+            later["captured_on"]["git_rev"] = tonight
+            previous = root / "previous"
+            previous.mkdir()
+            (previous / "shekyl_rust_v0.json").write_text(json.dumps(earlier), encoding="utf-8")
+            shutil.make_archive(str(root / "previous"), "zip", previous)
+            current = root / "tonight.json"
+            current.write_text(json.dumps(later), encoding="utf-8")
+            stub = root / "bin"
+            stub.mkdir()
+            listing = {"artifacts": [{"id": 7, "expired": False, "created_at": "2026-12-26T03:00:00Z", "workflow_run": {"id": 1}}]}
+            (stub / "gh").write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$2" in\n'
+                f"  *zip) cat {root / 'previous.zip'} ;;\n"
+                f"  *) printf '%s' '{json.dumps(listing)}' ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            (stub / "gh").chmod(0o755)
+            env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}", GH_TOKEN="x", GITHUB_REPOSITORY="o/r", GITHUB_RUN_ID="2")
+            run = lambda: subprocess.run(  # noqa: E731
+                ["bash", str(bench / "nightly_drift.sh"), "bench-full-dev", str(current)],
+                capture_output=True, text=True, timeout=60, env=env, cwd=str(repo),
+            )
+            proc = run()
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("1 declared", proc.stdout)
+            self.assertNotIn("::error::", proc.stdout)
+            # The same night with no trailer between the captures is red.
+            _git(repo, "commit", "-q", "--amend", "--allow-empty", "-m", "ingest: no declaration")
+            later["captured_on"]["git_rev"] = _git(repo, "rev-parse", "HEAD")
+            current.write_text(json.dumps(later), encoding="utf-8")
+            proc = run()
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("::error::bench-full-dev:", proc.stdout)
 
 
 if __name__ == "__main__":

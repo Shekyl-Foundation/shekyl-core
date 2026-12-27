@@ -65,11 +65,15 @@
 # the two captures; `docs/benchmarks/README.md` "Declared changes"):
 #   - A declared move is a prediction, and it is checked. The row reads
 #     `declared` only if, without the declaration, it would warn or fail;
-#     its count moved in the declared direction; it landed within its
-#     class's warn tolerance of the declared `to`, either side; and where
-#     the row has a frozen baseline, neither `to` nor the count passes the
-#     frozen figure's threshold-of-concern fail line. Otherwise the row
-#     fails, and `refused` says why.
+#     the declared `from` is the baseline's count within its class's warn
+#     tolerance (a declaration written against another baseline is
+#     re-declared); its count moved in the declared direction; and it
+#     landed within that tolerance of the declared `to`, either side.
+#     Otherwise the row fails, and `refused` says why.
+#   - A declared row with a frozen baseline in `PERFORMANCE_BASELINE.md`
+#     carries its cumulative change against that figure (`since_frozen`),
+#     shown beside the declared move and not gated: the frozen figures are
+#     the Stage 1 signal reviewers cite, not what this workflow asserts.
 #   - A declared retirement takes a baseline row this capture does not hold
 #     out of `missing_in_pr` / `out_of_scope` into `retired`.
 #   - A declaration naming no row, a move of a row that is gone or new, a
@@ -185,12 +189,10 @@ DECLARED_TOLERANCE = {
 # move, and fails.
 MOVED_VERDICTS = frozenset({"warn", "fail"})
 
-# A row with a frozen baseline (`docs/PERFORMANCE_BASELINE.md`, one
-# `## Bench:` section per bench, its `instructions` row) keeps the §3.3.1
-# threshold-of-concern fail line above that figure: a cumulative rise past
-# it is "not acceptable as-is". The line is upper only; a row below its
-# frozen figure is not held there. A declaration does not lift it.
-THRESHOLD_OF_CONCERN_FAIL = 0.25
+# The frozen baselines (one `## Bench:` section per bench, its
+# `instructions` row). A declared row's change since its frozen figure is
+# shown, so declarations cannot ratchet a row upward unseen; it is not a
+# second gate.
 FROZEN_BASELINE_DOC = "docs/PERFORMANCE_BASELINE.md"
 DECLARATIONS_SCHEMA = "shekyl_bench_declarations_v1"
 
@@ -328,7 +330,7 @@ _BENCH_SECTION = re.compile(r"^## Bench: `(?P<name>[A-Za-z0-9_]+)`")
 _FROZEN_INSTRUCTIONS = re.compile(r"^\| `instructions` \| `(?P<count>\d+)` \|\s*$")
 
 
-def frozen_ceilings(text: str) -> dict[str, int]:
+def frozen_figures(text: str) -> dict[str, int]:
     """Each bench function's frozen `instructions` figure.
 
     `docs/PERFORMANCE_BASELINE.md` owns the figures: a `## Bench:` section
@@ -351,11 +353,6 @@ def frozen_ceilings(text: str) -> dict[str, int]:
     return out
 
 
-def frozen_line(frozen: int) -> float:
-    """The highest count a row with this frozen figure may reach."""
-    return frozen * (1 + THRESHOLD_OF_CONCERN_FAIL)
-
-
 def load_declarations(path: str) -> dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
         doc = json.load(f)
@@ -373,12 +370,10 @@ def _sign(x: int) -> int:
 
 def judge_move(
     cls: str,
-    function: str,
     base_val: int,
     pr_val: int,
     undeclared: str,
     declaration: dict[str, Any],
-    frozen: dict[str, int],
 ) -> str | None:
     """Why a declared move fails, or None when the row reads `declared`."""
     if cls not in DECLARED_TOLERANCE:
@@ -386,25 +381,23 @@ def judge_move(
     if undeclared not in MOVED_VERDICTS:
         return "the row did not move: it reads ok without the declaration"
     start, end = declaration["from"], declaration["to"]
+    tolerance = DECLARED_TOLERANCE[cls]
+    stale = (base_val - start) / start
+    if abs(stale) > tolerance:
+        return (
+            f"the declared from {start:,} is {format_delta_pct(stale)} off the "
+            f"baseline's {base_val:,}: re-declare against the current baseline"
+        )
     if _sign(pr_val - base_val) != _sign(end - start):
         went = "up" if pr_val > base_val else "down"
         said = "up" if end > start else "down"
         return f"the count went {went}; the declaration says {said}"
-    tolerance = DECLARED_TOLERANCE[cls]
     off = (pr_val - end) / end
     if abs(off) > tolerance:
         return (
             f"the count {pr_val:,} is {format_delta_pct(off)} from the declared "
             f"{end:,}; a {cls} row lands within {format_delta_pct(tolerance)} of it"
         )
-    if function in frozen:
-        line = frozen_line(frozen[function])
-        for what, count in (("the declared count", end), ("the count", pr_val)):
-            if count > line:
-                return (
-                    f"{what} {count:,} passes the frozen baseline's fail line "
-                    f"({frozen[function]:,} + {THRESHOLD_OF_CONCERN_FAIL:.0%})"
-                )
     return None
 
 
@@ -415,7 +408,7 @@ def compare(
     frozen: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """`declarations` is `declared_changes.py`'s file; `frozen` is
-    `frozen_ceilings` of the frozen-baseline document. Both default empty."""
+    `frozen_figures` of the frozen-baseline document. Both default empty."""
     frozen = frozen or {}
     declared_list = (declarations or {}).get("declarations", [])
     declaration_errors: list[dict[str, Any]] = [
@@ -554,9 +547,10 @@ def compare(
                 "reason": d["reason"],
                 "commits": d["commits"],
             }
-            refused = judge_move(
-                cls, func, base_val, pr_val, entry["verdict"], d, frozen
-            )
+            if func in frozen:
+                entry["declared"]["frozen"] = frozen[func]
+                entry["declared"]["since_frozen"] = (pr_val - frozen[func]) / frozen[func]
+            refused = judge_move(cls, base_val, pr_val, entry["verdict"], d)
             if refused is None:
                 entry["verdict"] = "declared"
             else:
@@ -700,7 +694,13 @@ class LogRow(NamedTuple):
 
 
 def _declared_note(declared: dict[str, Any]) -> str:
-    return f"declared {declared['from']:,} -> {declared['to']:,} ({declared['reason']})"
+    note = f"declared {declared['from']:,} -> {declared['to']:,} ({declared['reason']})"
+    if "since_frozen" in declared:
+        note += (
+            f"; {format_delta_pct(declared['since_frozen'])} since its frozen "
+            f"{declared['frozen']:,}"
+        )
+    return note
 
 
 def _entry_note(entry: dict[str, Any]) -> str | None:
@@ -919,14 +919,7 @@ def main() -> int:
                 args.frozen
                 or pathlib.Path(__file__).resolve().parents[2] / FROZEN_BASELINE_DOC
             )
-            frozen = frozen_ceilings(doc.read_text(encoding="utf-8"))
-            if not frozen:
-                print(
-                    f"[compare] {doc} names no frozen figure: a `## Bench:` "
-                    "section's `instructions` row is what the ceiling reads",
-                    file=sys.stderr,
-                )
-                return 2
+            frozen = frozen_figures(doc.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
         print(f"[compare] missing input: {e}", file=sys.stderr)
         return 2

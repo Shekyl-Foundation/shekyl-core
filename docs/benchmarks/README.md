@@ -267,17 +267,22 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   with the change, and
   [`declared_changes.py`](../../scripts/bench/declared_changes.py)
   reads it from the commits between the two captures being compared:
-  the baseline's `captured_on.git_rev` and the new capture's. On a pull
-  request that is the baseline's commit to the merge commit the capture
-  ran on. On the push to `dev` it is the replaced baseline's commit to
-  the pushed one, which can span several merges when a superseded run
-  was cancelled. A commit the baseline already holds is outside the
-  range: once the baseline holds the new value the declaration is
-  consumed, and a later pull request cannot reuse it.
+  the baseline's `captured_on.git_rev` and the new capture's. That one
+  rule holds wherever a row is compared. On a pull request it is the
+  baseline's commit to the merge commit the capture ran on, so a move
+  another merged pull request declared while the baseline lagged `dev`
+  is in range. On the push to `dev` it is the replaced baseline's commit
+  to the pushed one, which can span several merges when a superseded run
+  was cancelled. The nightly full-block drift reads the night before's
+  capture commit to tonight's. A commit the baseline already holds is
+  outside the range: once the baseline holds the new value the
+  declaration is consumed, and a later pull request cannot reuse it.
 - **A declared move is a prediction, and it is checked.** The row reads
   `declared` only if, without the declaration, it would warn or fail
-  (a declaration of a row that did not move fails); its count moved in
-  the declared direction; and it landed within its class's warn
+  (a declaration of a row that did not move fails); its `<from>` is the
+  baseline's count within its class's warn tolerance (otherwise the
+  declaration was written against another baseline: re-declare it); its
+  count moved in the declared direction; and it landed within that
   tolerance of `<to>`, on either side (±5 % crypto and hot path, ±10 %
   engine trait). A move that does not happen, overshoots or
   undershoots fails, and the comment says why. An undeclared move still
@@ -286,14 +291,16 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   a move of a row that is gone (that is a retirement) or new, and a
   retirement of a row still in the capture fail. A retired row leaves
   the missing list for the comment's "Retired rows" table.
-- **A declaration does not lift a frozen ceiling.** A row with a frozen
-  baseline in [`PERFORMANCE_BASELINE.md`](../PERFORMANCE_BASELINE.md)
-  (its `## Bench:` section's `instructions` row) keeps the §3.3.1
-  threshold-of-concern fail line, the frozen figure plus 25 %. Neither
-  the declared `<to>` nor the measured count may pass it. The line is
-  upper only.
-- **Two declarations of one row** in a range make one: the first
-  `from`, the last `to`, in commit order. A later commit corrects an
+- **A frozen figure is shown, not gated.** For a declared row with a
+  frozen baseline in [`PERFORMANCE_BASELINE.md`](../PERFORMANCE_BASELINE.md)
+  (its `## Bench:` section's `instructions` row), the comment shows the
+  row's change since that figure beside the declared move, so a row
+  declared upward pull request by pull request is seen ("declared
+  +20 %, +80 % since frozen"). The frozen figures are the Stage 1
+  cumulative signal reviewers cite; the gate is the rolling baseline.
+- **Two declarations of one row** in a range make one: the last `to`,
+  which is the prediction the capture checks, and the first `from`,
+  which is checked against the baseline. A later commit corrects an
   earlier prediction this way, since commits are not amended.
 - **A row a scoped capture did not run** is not judged on that pull
   request: the comment lists it as declared but not run, and the push

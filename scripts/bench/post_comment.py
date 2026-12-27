@@ -100,18 +100,31 @@ def _declared_sections(report: dict[str, Any]) -> list[str]:
     if moves:
         lines.append("### Declared moves (`Bench-Move`)")
         lines.append("")
-        lines.append("| Verdict | Benchmark | From | To | Measured | Reason | Commits |")
-        lines.append("|---|---|---:|---:|---:|---|---|")
+        lines.append(
+            "| Verdict | Benchmark | From | To | Measured | Since frozen | Reason | Commits |"
+        )
+        lines.append("|---|---|---:|---:|---:|---:|---|---|")
         for e in moves:
             d = e["declared"]
             reason = d["reason"]
             if "refused" in e:
                 reason += f" — **refused:** {e['refused']}"
+            since = (
+                f"{format_delta_pct(d['since_frozen'])} (of {d['frozen']:,})"
+                if "since_frozen" in d
+                else "—"
+            )
             lines.append(
                 f"| {_fmt_verdict_badge(e['verdict'])} | `{e['full_id']}` "
-                f"| {d['from']:,} | {d['to']:,} | {e['pr']:,} | {reason} "
+                f"| {d['from']:,} | {d['to']:,} | {e['pr']:,} | {since} | {reason} "
                 f"| {_commits(d['commits'])} |"
             )
+        lines.append("")
+        lines.append(
+            "_Since frozen: the row's change against its Stage 1 frozen baseline "
+            "in `docs/PERFORMANCE_BASELINE.md`, the cumulative figure reviewers "
+            "cite. Shown, not gated._"
+        )
         lines.append("")
     if summary.get("retired"):
         lines.append("### Retired rows (`Bench-Retire`)")

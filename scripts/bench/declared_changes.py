@@ -24,11 +24,13 @@
 # declaration is consumed once the baseline holds its new value, and a later
 # pull request cannot reuse it.
 #
-# Two declarations of one row in the range make one: the first `from` and
-# the last `to`, in commit order. A later commit corrects an earlier
-# prediction this way (commits are never amended), and two merges that move
-# one row in turn read as one move from the first count to the last. The
-# last declaration's kind decides between a move and a retirement.
+# Two declarations of one row in the range make one: the last `to`, the
+# prediction the capture checks, and the first `from`, which compare.py
+# checks against the baseline (intermediate `from`s need not chain). A
+# later commit corrects an earlier prediction this way (commits are never
+# amended), and two merges that move one row in turn read as one move from
+# the first count to the last. The last declaration's kind decides between
+# a move and a retirement.
 #
 # The trailer text is untrusted: it lands in the pull-request comment and on
 # a workflow step's output. The grammar is strict, a reason is one line of
