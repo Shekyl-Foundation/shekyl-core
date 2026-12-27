@@ -1,14 +1,19 @@
 # The emission claim verified over a persona-sized view
 
-**Status:** OPEN, Round 1 (revised 2026-12-26). Design only: nothing here
+**Status:** OPEN, Round 1 (revised 2026-12-27). Design only: nothing here
 is built until Rick rules on this revision (rule 126). Round 0's three
 questions are ruled (§9). Rick approved the direction on 2026-12-26 with
 five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
-provided it stays in step with `STAKING_SERVICE.md` (§10). The emission
-claim's verify stops re-gathering the whole epoch, and the epoch's slash
-pass is the only place `Σwork(E)` is computed. It lands before genesis
-and does not block #2097. Two questions are open (§9).
+provided it stays in step with `STAKING_SERVICE.md` (§10). Revised
+2026-12-27: the work and the reward are two functions (§3, CVP-D1),
+`archival_r_market` moves onto the Claimable family and the Pricing
+family is deleted (CVP-D3; CVP-Q2's two-floor mechanism is superseded),
+and each new stored row is checked against the derivation that wrote it
+(§5). The emission claim's verify stops re-gathering the whole epoch,
+and the epoch's slash pass is the only place `Σwork(E)` is computed. It
+lands before genesis and does not block #2097. Two questions are open
+(§9).
 
 **Ground:** every code anchor below is Reviewed at **`c298372b64`** (`dev`). Where an
 older design text and the code disagree, the code wins, and §2 lists
@@ -44,7 +49,9 @@ Rick's conditions (2026-12-26):
 2. A test at the epoch close, not at claim time: over a whole epoch, the
    works of all personas computed through the new view sum to the stored
    `Σwork(E)`, and their rewards sum to no more than the budget.
-3. One function for the verifier and the wallet, over the same inputs.
+3. One work function for the pass, the verifier, the wallet and the
+   forge, over the same inputs. The reward is `reward_share_floor`,
+   called once `Σwork(E)` exists.
 4. Every list bounded by a consensus constant: at most 15 epochs per
    claim, at most `MAX_HOLDINGS_SHARDS` credited shards per epoch.
 
@@ -132,50 +139,99 @@ looked at.
 
 ## 3. The view
 
-**CVP-D1: one view and one function.** A persona's epoch view holds,
-for one persona `P` and one epoch `E`:
+**CVP-D1: one view, and the work separated from the reward.** A
+persona's epoch view holds, for one persona `P` and one epoch `E`:
 
-| Input | Where it comes from |
-|---|---|
-| `budget(E)` | `archival_budget[E]`, frozen at the close (stored today) |
-| `Σwork(E)` | `archival_sigma_work[E]`, written by the slash pass (stored today) |
-| that `P` was a member at `E`, and how many Served rows it has there | `archival_market_member[(P, E)]`, written by the slash pass (new, CVP-D2) |
-| each shard `s` `P` was Served on at `E` | `archival_settlement[(P, s, E)]` with outcome Served (stored today) |
-| `R_market(s, E)` for each such shard | `archival_r_market[(s, E)]`, written by the slash pass (stored today, kept longer, CVP-D3) |
-| each such shard's close | `archival_shard_close[s]`, read below `E`'s closed-shard count (new, CVP-D4) |
-| the epoch's close height, epoch length and age weight | the rule set's schedule and `ArchivalParams` (constants) |
+| Input | Where it comes from | Who reads it |
+|---|---|---|
+| `budget(E)` | `archival_budget[E]`, frozen at the close (stored today) | `reward_share_floor` |
+| `Σwork(E)` | `archival_sigma_work[E]`, written by the slash pass (stored today) | `reward_share_floor` |
+| that `P` was a member at `E`, and how many Served rows it has there | `archival_market_member[(P, E)]`, written by the slash pass (new, CVP-D2) | the verify's count check (CVP-D5) |
+| each shard `s` `P` was Served on at `E` | `archival_settlement[(P, s, E)]` with outcome Served (stored today) | the verify, then the work function |
+| `R_market(s, E)` for each such shard | `archival_r_market[(s, E)]`, written by the slash pass (stored today, CVP-D3) | the work function |
+| each such shard's close | `ShardClose`: `ClosedAt` from `archival_shard_close[s]` when `s` is below `E`'s closed-shard count, `Open` otherwise (CVP-D4) | the work function |
+| the epoch's close height, epoch length and age weight | the rule set's schedule and `ArchivalParams` | the work function |
 
-One function in `shekyl-archival-retention`, `persona_epoch_share`,
-takes the view and returns the persona's per-shard terms, its work in
-micro and milli, and its reward. It sums `shard_work_micro` over the
-credited shards with the stored count and close, floors once to milli,
-applies `credited_work_milli` and `reward_share_floor` over the stored
-`Σwork(E)` and budget. These are the steps `as_of_e_served_work` and
-`claimant_reward_share` take today, in the same order and with the same
-floor site.
+The reward needs `Σwork(E)`. At the settling block that total is the
+sum of the members' work, so the function that computes the work cannot
+take the total. Two functions, in the order the data already has.
 
-It has six callers, all on the same view:
+`persona_served_work`, in `shekyl-archival-retention` beside
+`as_of_e_served_work`, takes `PersonaServedInputs`:
 
-- the verify body (`rust/shekyl-archival-retention/src/emission_verify.rs:465-700`),
-  reached from CEN-J25;
-- the wallet's claim builder (`rust/shekyl-engine-core/src/engine/emission_claim.rs:520-540`
-  and its pre-submit verify, `rust/shekyl-engine-core/src/engine/emission_claim.rs:930-940`), fed from `archival_claim_show`;
-- the stake engine's claim (`rust/shekyl-engine-core/src/engine/stake_engine/claim.rs:350-372`),
-  which takes the builder's terms;
-- the chain forge's claim (`rust/shekyl-chain-forge/executor/claim.rs:90-105`);
-- the chain-ingest support trees (`rust/shekyl-chain-ingest/src/support_trees.rs:300-315`);
-- **the slash pass itself.** `as_of_e_served_work` keeps its first pass
-  (membership, then `R_market` per shard). Its second pass builds each
-  member's view from the gather and calls `persona_epoch_share`.
-  `Σwork(E)` is then the sum of the function's own outputs. The close
-  and the claim share one summation, not two that a test compares.
+- `close_block_height: BlockHeight`, the epoch's close height;
+- `settlement_epoch_blocks: SettlementEpochBlocks`, from the schedule
+  the caller holds (`SettlementSchedule::blocks`);
+- `age_weight_milli`, from `ArchivalParams`, the `u64`
+  `shard_work_micro` already takes;
+- `shards: &[PersonaShard]`, each `PersonaShard` a `ShardId`, an
+  `RMarket` and a `ShardClose`.
+
+Every shard in the slice is one the caller has already established as
+Served. The function does not take a credit bit or a membership flag.
+It calls `shard_work_micro` per shard. `RMarket::to_raw` crosses only
+into that function's `u64` count. `SettlementEpochBlocks::get` crosses
+only into `ShardClose::age_milli`, whose epoch-length parameter is
+already `u64` and whose height is already `BlockHeight`. It sums the micro
+terms and floors once with `work_milli_from_micro`. It returns
+`PersonaServedWork`: the per-shard micro terms in input order,
+`work_micro`, and `work_milli`. `EpochCloseInputs` keeps its
+grandfathered bare heights. This struct does not copy them.
+
+`reward_share_floor` is the reward, unchanged. A caller that has
+`Σwork(E)` — the claim path, reading the stored row — calls it with
+the budget, `work_milli`, and the stored total. A member row means the
+persona is a member, so `credited_work_milli(work_milli, true)` is the
+identity and this path does not call it.
+
+The pass composes them in `epoch_close_compute`:
+
+1. `epoch_market` replaces the membership and `R_market` half of
+   `as_of_e_served_work`. It returns each gathered persona's membership
+   (`good_through`) and each shard's `RMarket`. The work loops leave
+   with `as_of_e_served_work`; `epoch_market` does not grow a second copy.
+2. For each member, one `persona_served_work` over that member's Served
+   shards, with the counts and closes from this gather.
+3. `Σwork(E)` is the sum of those `work_milli` values, as a
+   `SigmaWorkMilli`. `sigma_work_milli` stays: the staking sim, the
+   economics sim and the consensus-state KATs fold a masked slice
+   through it. The pass does not.
+
+The production callers of `persona_served_work` are the pass, the
+verify body (`emission_verify.rs`, CEN-J25), the wallet's claim builder
+(`emission_claim.rs`, fed from `archival_claim_show`), and the chain
+forge's `terms`. Each claim caller then calls `reward_share_floor`
+with the stored total. The wallet's pre-submit check calls
+`emission_vin_verify_claims`, so it follows the verify and is not a
+second caller. The stake engine copies the builder's terms
+(`stake_engine/claim.rs`) and does not compute a share.
+
+The forge's `terms` (`chain-forge/executor/claim.rs`) stops calling
+`epoch_close_compute` over a one-bond gather. After `write_new` the
+pass's rows are in the chain. `terms` reads `sigma_work` and, for each
+credited shard, `r_market`, the reads `executor/checks.rs` already
+makes, builds `PersonaShard`s with those counts and the shard's
+`ShardClose`, and calls `persona_served_work` once. A one-member plan
+does not re-derive the count by gathering.
+
+`claimant_reward_share` is deleted. The tests that call it
+(`support_trees.rs`, `scenario_emission_tests.rs`,
+`archival_pop_roundtrip_tests.rs`, the engine fixtures, the emission
+KATs) call `persona_served_work` and `reward_share_floor`. They are
+tests moving with the function, not a production caller and not a
+reason to keep the old one.
 
 **CVP-D2: the close stores membership, for members only.** Membership is
 computed at the gather and is not stored today. The slash pass adds one
 table:
 
-- `archival_market_member`, key `(P_id, E)` (`[u8; 32]`, `u64`), value
-  `served: u16`, the count of `P`'s Served rows at `E`;
+- `archival_market_member`, key `(PCanonicalId, SettlementEpoch)`, value
+  a `ServedCount`: the count of `P`'s Served rows at `E`. `ServedCount`
+  lives in `shekyl-types` beside `RMarket`
+  (`rust/shekyl-types/src/archival/bond.rs`). Its constructor refuses
+  `0` and refuses a count above `MAX_HOLDINGS_SHARDS`. Zero is the
+  absent row, so a stored zero cannot be confused with a non-member.
+  The stored width is the type's, `u16`, which holds 4,096;
 - one row for each persona the gather holds (at least one Served row at
   `E`; `gather_epoch_snapshot` skips the rest) whose `good_through`
   verdict, the one that counted it into `R_market`, is true;
@@ -184,8 +240,7 @@ table:
   refuses a zero amount (`RewardAmountZero`,
   `rust/shekyl-archival-retention/src/emission_wire.rs:430-435`). So a
   non-member epoch is not claimable today, and no claim reads its row;
-- `served` is at most `MAX_HOLDINGS_SHARDS` (CVP-D7), so it fits `u16`.
-  A count above the bound at write is corruption, and the pass aborts
+- a count the constructor refuses is corruption, and the pass aborts
   the connect as it does for a broken record invariant today;
 - written in the same block and transaction as `archival_r_market` and
   `archival_sigma_work` (`record_archival_epoch`,
@@ -213,42 +268,78 @@ close-time test (CVP-D6) prove nothing, since stored terms sum to the
 stored total by construction. The claim's per-shard check would still
 need `R_market` and the close for every entry.
 
-**CVP-D3: `R_market` lives as long as a claim can read it (R2, RULED).**
-The table is stored today, but in the `Pricing` family (`rust/shekyl-chain-rules/src/epoch_floor.rs:139-144`):
-it is kept for `SLASH_GRACE_EPOCHS + 1 = 2` epochs past its own, for
-CEN-J15's join price (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:390-405`).
-A claim reaches back `max_claim_age_w = 26` epochs. The pass writes a
-row for every closed shard, zeros included (ARW-Q4), plus every credited
-open shard.
+**CVP-D3: `R_market` lives as long as a claim can read it (R2's outcome;
+the two-floor mechanism is SUPERSEDED 2026-12-27).** The table is stored
+today in the `Pricing` family, and it is that family's only table
+(`rust/shekyl-chain-rules/src/epoch_floor.rs:139-144`). The family keeps
+it for `SLASH_GRACE_EPOCHS + 1 = 2` epochs, for CEN-J15's join price
+(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:390-405`). A claim reaches
+back `max_claim_age_w = 26` epochs. The pass writes a row for every
+closed shard, zeros included (ARW-Q4), plus every credited open shard.
 
-One table, two floors. A row whose count is zero leaves at the `Pricing`
-floor, as today. A row whose count is non-zero leaves at the `Claimable`
-floor. A claim reads `R_market` only for a member's credited shard
-(CVP-D5), and that shard's count includes the member, so it is never
-zero. CEN-J15 reads at the `Pricing` floor, where every row is still
-kept, so join pricing is unchanged. An absent row where the verify
-reads one is a store fault, never a zero (rule 43).
+One table, one floor. The claim is the table's furthest reader, so
+`archival_r_market` moves to `Claimable` and its `LAG` becomes `W`. The
+read and the retirement stay one expression (`epoch_floor.rs`, "one
+expression for the read and the retirement"). `r_market` takes
+`EpochFloor<Claimable>` everywhere it now takes `EpochFloor<Pricing>`:
+`rust/shekyl-chain-store/src/store/archival_reads.rs`, `ChainView`, the batch view and the snapshot view.
+CEN-J15 passes that floor. Every epoch its own rule asks for sits inside
+the claim window, so the row is still there, and a written zero is still
+a written `RMarket(0)`. `kept` still refuses an epoch below the floor
+before the row is read. An absent row is an epoch that never closed.
 
-The cost grows with the shards that have a member, not with the chain,
-unless every closed shard has one: then every row is non-zero and R2
-keeps what moving the whole table to `Claimable` would, about 13 million
-rows at 500,000 closed shards (§3.1).
+The `Pricing` family then has no table. The build deletes `Pricing`,
+its `EpochFamily` impl, the `pricing` field of `EpochFloors`, the
+Pricing arm of `retire_epoch_rows`, and the Pricing bullet of the reorg
+proof in `epoch_floor.rs`. `archival_r_market` retires with the
+claimable tables, by the same epoch predicate (`epoch >= kept`). The
+predicate does not read the count.
+`ARCHIVAL_SETTLEMENT_WRITER.md` §17.4's Pricing row moves into the
+Claimable row in that build. Until the build, §17.4 is the current
+code and stays as it is.
+
+R2 (ruled 2026-12-26) kept a non-zero row for the claim window and a
+zero row for the pricing window, in this one table. A value-dependent
+floor cannot be typed onto this store. `kept` decides from the epoch,
+before the value is read, and a row retired early must not come back as
+`None`: absent means never written (SI-32,
+`rust/shekyl-chain-store/src/store/archival_reads.rs`). A
+second table holding the non-zero counts would store one fact in two
+places (rule 48), and the equality between the copies would be another
+argument over writers, which is the failure §2.2 records. The outcome
+that stands: a claim can read `R_market(s, E)` for the whole claim
+window, and CEN-J15 still reads a written count. Zeros stay until the
+claim floor. Their bytes are part of what CVP-Q4 asks about, because
+the settling block already writes every one of them.
+
+A claim reads `R_market` only for a member's credited shard (CVP-D5),
+and that shard's count includes the member, so the count it reads is
+never zero. An absent row where the verify reads one is a store fault,
+never a zero (rule 43). At the ten-year baseline the table holds about
+13 million rows when every closed shard has a row in each of 26 epochs
+(§3.1).
 
 **CVP-D4: the shard's close is stored (RULED).** It is not stored today:
 `shard_close` places each shard by the binary search above. The block
 whose fold carries the cumulative archival length past a shard's end
 writes:
 
-- `archival_shard_close`, key the shard id (`u64`), value the close
-  height, insert-once, never pruned (a shard closes once), its key in
-  the block's undo row.
+- `archival_shard_close`, key `ShardId`, value `BlockHeight`,
+  insert-once, never pruned (a shard closes once), its key in the
+  block's undo row.
 
-The block knows which shards it closes from its parent's length and its
-own: the ids from `⌊C(parent)/W⌋` up to but not including
-`⌊C(block)/W⌋`, which is the arithmetic `prune.rs` already uses
-(`rust/shekyl-chain-store/src/store/prune.rs:46-62`). A block closes at
+The block knows which shards it closes from its parent's cumulative
+archival length and its own. One function, `shards_closed_by`, lives in
+`shekyl-types` beside `shard_of` (rule 05: the partition already has one
+home). It takes the length before the block and the length through the
+block, both `ArchivalLength`, and returns `shard_of(before)..shard_of(through)`,
+or refuses when `through` is shorter than `before`. Each id in that
+range closes at the connecting block's `BlockHeight`. This is the range
+`prune.rs` already describes (`rust/shekyl-chain-store/src/store/prune.rs:46-62`).
+The writer and the rebuild test both call it (§5). A block closes at
 most `⌊L/W⌋ + 1` shards, where `L` is its own archival length, which
-the block weight limit bounds. No search runs.
+the block weight limit bounds. No search runs. `shard_close_height` is
+deleted.
 
 An epoch's classification follows from two stored facts: shard `s` is
 closed at its stored height for `E` if `s` is below `E`'s closed-shard
@@ -326,11 +417,11 @@ At 24 bytes a row (a 16-byte key and an 8-byte count) before the
 B-tree's overhead, the `R_market` rows are about 12 MB a settling block,
 and their undo keys about 8 MB more. They grow with the chain: 54 MB
 and 36 MB at the escalation's middle knee (2,250,000 shards), 240 MB and
-160 MB at its high band (10,000,000). The prune deletes the same number
-of rows later: the zero rows at the `Pricing` floor, two epochs on, and
-the non-zero rows at the `Claimable` floor. After this change, these
-writes are the largest cost the settling block has, and this design does
-not reduce them. CVP-Q4 asks whether to.
+160 MB at its high band (10,000,000). The prune deletes every one of
+those rows at the `Claimable` floor (CVP-D3). A zero row now stays for
+the claim window, 26 epochs, rather than the pricing window, 2. After
+this change, these writes are the largest cost the settling block has,
+and this design does not reduce them. CVP-Q4 asks whether to.
 
 Every other block that closes a shard writes one close row per shard it
 closes, about 1,900 rows an epoch at the baseline's rate.
@@ -365,8 +456,9 @@ step refuses before the next runs:
    Served; then `E`'s closed-shard count (once per epoch), and for the
    entry `archival_r_market[(s, E)]` and, below the count,
    `archival_shard_close[s]`.
-9. **The amounts** (CEN-J25): `persona_epoch_share` over the view; each
-   entry's scarcity (`ScarcityMismatch`), the epoch's work
+9. **The amounts** (CEN-J25): `persona_served_work` over the persona's
+   shards, then `reward_share_floor` over the stored `Σwork(E)` and the
+   budget. Each entry's scarcity (`ScarcityMismatch`), the epoch's work
    (`WorkTotalMismatch`), the reward (`RewardMismatch`), and the rewards
    against the loud output plus the fee (`MintMismatch`).
 10. **The backing** (CEN-J25): the membership-only FCMP++ proof, which
@@ -393,10 +485,10 @@ proof (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:636-653`).
 A claim whose proofs a node verified at admission is kept, and connect
 skips the backing proof and the signature for it
 (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:639-642`).
-That stays: under the new order a kept claim skips Auth-P at step 3 and
-the whole of step 10,
-and every step that reads state runs again at connect, since the state
-may have moved since admission.
+That return stays after the state reads. It does not move up with
+Auth-P. One `kept` value, the same `EmissionProofs` comparison, skips
+Auth-P at step 3 and skips the whole of step 10. Steps 4 to 9 run again
+at connect, since the state may have moved since admission.
 
 Moving the signature ahead of J23's reads changes which census row a
 bad-signature claim is refused under at connect: CEN-J25 still, but
@@ -434,7 +526,8 @@ refused, and every epoch at or before the join is one.
 - **CEN-J23:** the gather becomes steps 4 to 8.
 - **CEN-J25:** the verify's inputs become the view, and its order is
   CVP-D5's.
-- **CEN-J15:** the join's close reads the stored row.
+- **CEN-J15:** the join's close reads the stored row, and its
+  `r_market` read takes `EpochFloor<Claimable>` (CVP-D3).
 - **CEN-L8:** the slash pass's write set gains `archival_market_member`.
 - **A new CEN-L row** for the `archival_shard_close` write. No row owns
   the per-height archival length fold today (CEN-L10 is the
@@ -449,32 +542,46 @@ refused, and every epoch at or before the join is one.
 **CVP-D6.** The test runs after the block that settles `E` commits. It
 reads through the store's chain view, the same reads J23 makes, not the
 transition's pending map, so it tests what was stored. For every persona
-with a member row at `E`, it builds the view, calls
-`persona_epoch_share`, and asserts:
+with a member row at `E`, it builds `PersonaServedInputs` from the stored
+rows, calls `persona_served_work`, calls `reward_share_floor` with the
+stored `Σwork(E)` and the budget, and asserts:
 
-- Σ over those personas of `credited_work_milli(work_milli, member)`
-  equals `archival_sigma_work[E]`, with the same floor site as
-  `sigma_work_milli`;
-- Σ of their rewards is at most `archival_budget[E]`;
+- the sum of `work_milli` equals `archival_sigma_work[E]`;
+- the sum of the rewards is at most `archival_budget[E]`;
 - every persona the gather credited and judged a member has a row, and
-  no other persona has one.
+  no other persona has one;
+- for every member row, `ServedCount` equals the number of
+  `archival_settlement` rows for `(P, E)` with outcome Served, and every
+  such Served row belongs to a persona that has a member row;
+- every `archival_shard_close` row is a pair `shards_closed_by` returns
+  for that height. The test walks `block_info` from genesis, calls
+  `shards_closed_by` on each block's length-before and length-through,
+  and the stored rows are exactly those `(ShardId, BlockHeight)` pairs.
+
+The pop test checks that a row follows its branch. The two equalities
+above check that the row is the derivation. Both run. A row that follows
+the branch and names the wrong count, or the wrong height, fails.
 
 It runs at every epoch of the chain-ingest emission scenarios and of
 Chain L and Chain M, which carry slashes, releases and reinstates across
 many epochs. A property test in `shekyl-archival-retention` holds the
-same equality over generated gathers at the function's level.
+work-sum equality over generated gathers at the function's level.
 
 Red edits that must fail it:
 
 - the pass writes a member row from the record at a later height;
 - the pass writes a row for a non-member;
-- the prune drops a non-zero `R_market` row before the claim floor;
-- `persona_epoch_share` floors per shard instead of once.
+- the pass writes a `ServedCount` other than the Served-row count;
+- the prune drops any `R_market` row before the claim floor;
+- `persona_served_work` floors per shard instead of once;
+- a close row is written at a height whose fold did not cross that
+  shard's end.
 
 A store test pops the settling block and reconnects a branch with a
 different slash. The member, `R_market` and `Σwork` rows follow the
 branch. A second pops the block that closed a shard and reconnects a
-branch that closes it at another height; the close row follows.
+branch that closes it at another height; the close row follows, and the
+`shards_closed_by` walk agrees with the new branch.
 
 ## 6. What goes, and what stays
 
@@ -492,8 +599,12 @@ With the whole-epoch re-gather gone, the build deletes:
 - in `close.rs`: `ServedAt`, the many-persona gather whose only readers
   are claims, `gather_epoch_snapshot`'s `claimant` parameter (the pass
   keeps the function), its slot scan, and `shard_close_height` (CVP-D4);
+- in `consensus_state.rs`: `as_of_e_served_work`, replaced by
+  `epoch_market` and `persona_served_work`. `sigma_work_milli` stays
+  (CVP-D1);
 - in `emission_verify.rs`: `EmissionEpochSource`'s whole-epoch inputs,
-  `claimant_reward_share` (replaced by `persona_epoch_share`),
+  `claimant_reward_share` and `ClaimantShare` (replaced by
+  `persona_served_work` and `reward_share_floor`),
   `ClaimantShareError`, `EmissionVerifyError::GatherMalformed` and
   `ClaimantIndexOutOfRange`, which describe a malformed whole-epoch
   gather that no longer exists, `WorkClaimDuplicateShard` and the
@@ -676,9 +787,13 @@ key.** The claimed-epochs set stays live. The holdings check stays in
 this build; its removal is ruled in principle, as its own round before
 genesis, together with STS-Q3 (§10). An epoch with no row is refused.
 
-**CVP-Q2 — RULED 2026-12-26 — how long `R_market` is kept.** R2:
-non-zero rows for the claim window, zero rows for the pricing window, in
-one table (CVP-D3).
+**CVP-Q2 — RULED 2026-12-26, mechanism SUPERSEDED 2026-12-27 — how long
+`R_market` is kept.** The outcome stands: a claim reads the count for
+the whole claim window, and CEN-J15 still reads a written count. The
+ruled mechanism, a non-zero row kept for the claim window and a zero
+row kept for the pricing window in the one table, is superseded. The
+table moves to `Claimable` and the `Pricing` family is deleted
+(CVP-D3).
 
 **CVP-Q3 — RULED 2026-12-26 — where the shard's close is stored.** One
 row per shard, written by the block that closes it, counts as a fact the
@@ -687,17 +802,18 @@ close stored (CVP-D4).
 **CVP-Q4 — OPEN — the zero `R_market` rows.** After this change the
 settling block's largest cost is the row it writes for every closed shard
 with no member (§3.1): 500,000 rows at ten years, 10 million at the
-escalation's high band, each with its undo key, and as many deletes two
-epochs later. ARW-Q4 ruled them written; CEN-J15 prices a join from them
-and reads a shard with no row as a store fault. Writing rows only for
+escalation's high band, each with its undo key, and as many deletes at
+the claim floor (CVP-D3), 26 epochs on. ARW-Q4 ruled them written;
+CEN-J15 prices a join from them and reads a shard with no row as a
+store fault. Writing rows only for
 shards with a member would make the settling block's writes grow with
 the members, not the chain, but CEN-J15 would then read "no row below
 the closed-shard count" as a count of zero, which rule 43 refuses unless
 the absence is typed. That is a change to J15's surface and to ARW-Q4,
 not to the claim. Recommendation: leave the rows as ARW-Q4 rules in this
-round, and record the cost as a FOLLOWUPS row owned by the settlement
-writer, to be decided against a measurement of the settling block on the
-floor device.
+round. The cost is the FOLLOWUPS row "The settling block's zero
+`R_market` rows", decided against a measurement of the settling block
+on the floor device.
 
 **CVP-Q5 — OPEN — the serve credit bit.** Under CVP-D8 every entry's bit
 is set, so the field carries nothing. Removing it changes the claim's
@@ -723,8 +839,17 @@ it joins the holdings and STS-Q3 round, and the FOLLOWUPS row names it.
 2. **The persona half of the reply stays.** `serve_set_source.rs` reads
    it through `emission_source`'s fetch; §6 lists what stays, and the
    reply's persona fields keep their names.
-3. **Build order.** The build's wallet half lands after #2078 and
-   before slice 6 of `STAKING_SERVICE.md` §8 splits the stake engine.
-   The staking service lane reviews items 1 to 3 on #2101 and says there
-   whether the order works; the Wallet lane says there whether the build
-   goes before or after the stake lifecycle owner's build.
+3. **Build order.** Answered on #2101, 2026-12-27. The Wallet lane: this
+   build lands before the stake lifecycle owner's build (package 12's
+   PR B), and the `STAKE_LIFECYCLE.md` table (that package's PR A) can
+   land beside it. The staking service lane: the order works. Slices 4
+   and 5 touch neither `emission_claim.rs` nor `emission_source.rs` and
+   go ahead. Slice 6 already waits for #2078, and it waits for this
+   build as well when the build has not yet landed. The wallet half is
+   after #2078, in the same PR as the consensus half.
+   #2097 is open and takes schema version 38. This ground's
+   `SCHEMA_VERSION` is 37 (`rust/shekyl-chain-store/src/codec/schema_version.rs`).
+   The build takes the next number after whatever has landed (§3).
+   #2104 stores a persona's keys as two halves (STS-Q18) and does not
+   change this verify's order or the auth message this round leaves in
+   place, so the build does not wait on it.
