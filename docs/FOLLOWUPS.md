@@ -12,7 +12,7 @@ There is no V3.1 / V3.2 / V3.x release train.
 ## Pre-genesis
 
 - **Rename the wallet RPC's 21 negated error codes in one PR (Rick, 2026-12-27).** IG-Q86 refuses an IG-4 term as a code segment ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14). 21 of the wallet RPC's 136 error codes hold one, among them `BODY_STORE_NOT_A_STORE`, `WALLET_NOT_OPEN` and JSON-RPC's own `METHOD_NOT_FOUND`; they are listed in `scripts/ci/wallet_codes_before_rename.tsv`, which the walk gate holds to only shrink (#2102). One PR renames all 21 with positive names Rick rules (for example `BODY_STORE_INCOMPLETE`, as `-29016`'s `incomplete` is), one contract bump; the GUI, which reads the names, updates in the same release; the list empties. Falsify by: the list is empty, `OLD_CODES_COUNT` is 0, and the walk gate passes.
-  - Owner: wallet lane, [wallet RPC errors](design/INPUT_GRAMMAR.md) §16.14
+  - Owner: RPCX lane, [wallet RPC errors](design/INPUT_GRAMMAR.md) §16.14
   - Target: pre-genesis
 
 - **Hold the node's keywords to the wallet's check (Rick, 2026-12-27).** The wallet RPC publishes its keyword sets to its names table, and the walk gate refuses one that is not lower-case and hyphenated or has one of IG-4's terms as a word ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14, #2102). The node's keyword sets (a shard fetch's attempt outcomes, `tx_submit`'s causes and the rest) publish nothing to `docs/generated/rpc_wire_schema.tsv`, so the same check does not reach them. Publish them there as `keyword` rows, and run the form and IG-4 checks over both tables. Falsify by: a node keyword with an underscore or a `not` segment planted in the node's table fails the walk gate.
