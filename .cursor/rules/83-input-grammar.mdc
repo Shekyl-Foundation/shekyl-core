@@ -63,7 +63,7 @@ spelling. A view changes no state; a command that changes state ends in a
 verb.
 
 The gate walks every live and reserved name and every command in every
-binary's table (an X row is a refused spelling, exempt by kind; IG-10) and
+binary's table (a REJECTED row is a refused spelling, exempt by kind; IG-10) and
 fails on: an undefined segment; an adjacent pair that is not a
 parent→child edge in the tree; a qualifier anywhere but last; a term
 defined twice. The edit that proves it can fail: add an option
@@ -220,7 +220,7 @@ run-as-user uses the per-account root and `service` (IG-Q36) uses
 Administrators, SYSTEM and the service account); the daemon never creates
 the machine-wide root, and one that is missing, mis-owned or writable by
 others refuses with a typed code. On Linux, FreeBSD and macOS the run mode
-does not move the configuration file, which is R2's `/etc/shekyl/` in both
+does not move the configuration file, which is `/etc/shekyl/` in both
 modes; a run-as-user daemon's root is the per-account root and a `service`
 daemon's is the service's data home (IG-Q105). On every platform and in
 both run modes a node's default data directory is `<root>/<network>`,

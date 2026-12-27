@@ -71,25 +71,26 @@ Out of scope: log category names (owned by `shekyl-logging`); they can be brough
 
 The rules IG-1…IG-15 are the cursor rule [`83-input-grammar`](../../.cursor/rules/83-input-grammar.mdc), and only that rule: this section restates none of them. Part A ruled them on 2026-10-13 (§0, §8). Each amendment since is listed below, with the ruling it carries out and the change that wrote it into the rule. A ruling that changes a rule is written into rule 83 in the same change, with a row here.
 
-| Ruled | Rule | The amendment | Ruling | Landed in |
+| Date | Rule | The amendment | Ruling | Landed in |
 |---|---|---|---|---|
-| 2026-10-14 | IG-3, IG-6, IG-13, IG-14 | A command ends in a verb or a view; a row may admit named keywords beside its kind; default paths come from the operating system's interfaces, under one per-account root on each platform; the required announcements | Part B (IG-Q21…IG-Q39) | #1068 |
+| 2026-10-14 | IG-3, IG-6, IG-9, IG-12, IG-13, IG-14 | A command ends in a verb or a view; the `amount`, `name` and `text` kinds, a key image under `hash`, and named keywords beside a kind; the Runtime column is `yes` or `no`, and mining is not a runtime row; default paths come from the operating system's interfaces, under one per-account root on each platform; the required announcements | Part B (IG-Q21…IG-Q39) and its review | #1068 |
 | 2026-10-14 | IG-3 | A view changes no state; a command that changes state ends in a verb | IG-Q34 | #1068 |
 | 2026-10-14 | IG-7, IG-12 | `service` is command-line only; `option set` | IG-Q37, IG-Q38 | #1068 |
 | 2026-10-14 | IG-13 | On Windows the run mode selects the daemon's root | IG-Q36 | #1068 |
 | 2026-10-14 | IG-9, IG-12 | `option show` returns each row under its grant; every runtime row's default is writable as a value | Rick, with `RPC_CHANNEL.md` §6.4 (IG-Q39) | #1074 |
-| 2026-10-18 | IG-1 | The RPC wire's rendering, `_`-joined | [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q9 | #1116 |
+| 2026-10-14 | IG-12 | The inbound cap is not a runtime value: it is deleted | IG-Q40 | #1066 |
+| 2026-10-15 | IG-12 | Log categories change while running, beside the level | A correction in review of the daemon's configuration cutover; no separate ruling | #1066 |
+| 2026-10-18 | IG-1, IG-6 | The RPC wire's rendering, `_`-joined; the `bytes` kind | [`RPC_WIRE.md`](RPC_WIRE.md) RW-Q9, RW-Q4 | #1116 |
 | 2026-10-19 | IG-2 | The glossary is acyclic; an edge expresses refinement only | IG-Q42 | #1116 |
 | 2026-10-22 | IG-7 | `config-verify` is command-line only | Part D (IG-Q58…IG-Q62) | #1171 |
-| 2026-11-03 | IG-12 | Mining changes while running through `mine start` and `mine stop`; `mine-address` is not their argument | Merged with its fix; no separate ruling | #1259 |
-| 2026-11-06 | IG-14 | A stop the operator asked for is announced with its cause | Rick | #1292 |
-| 2026-11-07 | IG-14 | A forced stop is an error event and fails the exit | Merged with its fix; no separate ruling | #1292 |
+| 2026-11-03 | IG-12 | `mine-address` is the configuration row, not an argument of `mine start` | IG-Q21 | #1259 |
+| 2026-11-06 | IG-14 | A stop the operator asked for is announced with its cause; a forced stop is an error event and fails the exit | Rick, for the asked-for stop; the forced stop came in the same change | #1292 |
 | 2026-11-12 | IG-13 | On Linux, FreeBSD and macOS the run mode does not move the configuration file; a `service` daemon's root is the service's data home | IG-Q105 | #1347 |
 | 2026-11-18 | IG-11 | One start-end path for every refusal or failure; `config-verify` writes nothing; `config.replace.held-open` | Rick | #1439 |
 | 2026-11-19 | IG-11 | `config.replace.read-only`, told apart from `config.replace.held-open` | Rick | #1457 |
 | 2026-11-23 | IG-14 | `shekyl-cli` is not a server | Rick | #1553 |
-| 2026-12-04 | IG-10 | Each REJECTED and RESERVED row records what its name takes (`Takes`) | Merged with its fix; no separate ruling | #1624 |
-| 2026-12-11 | IG-6 | The account kind | IG-Q125 | #1809 |
+| 2026-12-04 | IG-10 | Each REJECTED and RESERVED row records what its name takes (`Takes`) | Written with the fix that needed it; no separate ruling | #1624 |
+| 2026-12-11 | IG-6 | The account kind | IG-Q125 | #1888 |
 | 2026-12-11 | IG-13 | A node's default data directory is `<root>/<network>`; a service refuses `data-dir` | Rick | #1806 |
 | 2026-12-24 | IG-14 | Under a Windows service the log file is the announcements' one home | Rick | #2026 |
 | 2026-12-26 | IG-7 | The class of switches that act and exit or change what one start does | Rick, in the review of Part O | #2096 |

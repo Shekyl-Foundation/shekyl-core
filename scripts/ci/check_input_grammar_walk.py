@@ -480,13 +480,19 @@ def status_table(doc: str) -> list[str]:
     except ValueError:
         return ["status: the document has no status table: no subject to check (rule 47)"]
     rows = {}
+    errors_rows: list[str] = []
     for line in lines[head + 2:]:
         if not line.startswith("|"):
             break
-        part, secs, qs, status = cells(line)[:4]
+        row = cells(line)
+        if len(row) != 4:
+            errors_rows.append(f"status: a row has {len(row)} cells, not 4: {line.strip()}")
+            continue
+        part, secs, qs, status = row
         letter = part.split(" — ")[0].strip()
         rows[letter] = (secs, qs, status)
     parts, errors = doc_parts(doc)
+    errors = errors_rows + errors
     if not any(p[3] for p in parts):
         return errors + ["status: the document defines no questions: no subject to check (rule 47)"]
     letters = [p[0] for p in parts]
@@ -649,6 +655,8 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
         ("status: IG-Q12 defined a second time in Part B",
          doc.replace("## 15. Questions for Part B", "## 15. Questions for Part B\n\n**IG-Q12 — again — RULED.**", 1),
          schema, "IG-Q12 is defined twice"),
+        ("status: Part L's row loses its Status cell",
+         doc.replace("| L — ", "| L — x | §33 |\n| L0 — ", 1), schema, "cells, not 4"),
         ("rule 47: no status table", doc.replace(STATUS_HEADER, "| Part | Status |", 1), schema, "no status table"),
     ]
     base = check(doc, schema)
