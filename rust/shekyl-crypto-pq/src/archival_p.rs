@@ -784,8 +784,9 @@ mod slot;
 
 pub use slot::{
     derive_control_key, derive_exit_claim_public_keys, derive_exit_keys,
-    derive_persona_claim_public_keys, derive_release_tx_key_seed, ControlPublicKey,
-    ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
+    derive_persona_claim_public_keys, derive_release_tx_key_seed, derive_slot_claim_anchors,
+    ControlPublicKey, ControlSecretKey, ExitDestination, ExitKeys, ReleaseTxKeySeed,
+    SlotClaimAnchors,
 };
 
 #[cfg(test)]
