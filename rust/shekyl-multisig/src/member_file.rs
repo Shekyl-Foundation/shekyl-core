@@ -292,9 +292,10 @@ impl MemberHandover {
         refuse_repeated_anchor(&claim_anchors).map_err(|RepeatedAnchor { first, second }| {
             MemberFileError::RepeatedClaimAnchor { first, second }
         })?;
-        // The group size, the threshold, the count and the repeats are each
-        // refused above or by the address's own checks, so the frame's only
-        // refusal left is a group anchor the members' anchors do not make.
+        // The address constructor already refused a group size or a threshold
+        // `group_anchor` refuses, and the count and the repeats were refused
+        // above. Those four are the frame's whole `Err`. What this file still
+        // decides is whether the address's anchor is that frame.
         let framed = group_anchor(
             address.network(),
             address.b_group(),
@@ -303,7 +304,7 @@ impl MemberHandover {
             n,
             &claim_anchors,
         )
-        .map_err(|_| MemberFileError::GroupAnchorMismatch)?;
+        .expect("the address and the anchor list already passed the frame's checks");
         if framed.as_bytes() != address.group_anchor() {
             return Err(MemberFileError::GroupAnchorMismatch);
         }
