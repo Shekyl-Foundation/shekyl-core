@@ -90,7 +90,7 @@ block_show	field	block header	pow	chain	hash, when asked by pow
 block_show	field	block header	coinbase	chain	hash
 block_show	field	block header	curve_root	chain	hash
 block_show	field	block header	section_root	chain	hash
-block_show	field	block	body	chain	bytes, at most 1009833 bytes
+block_show	field	block	body	chain	bytes, at most 1009826 bytes
 block_show	field	block	tx	chain	list of (object (tx), or state archived), at most 303
 block_show	field	tx	id	chain	hash
 block_show	field	tx	body	chain	bytes, at most 1000000 bytes
@@ -128,7 +128,7 @@ block_list	field	block header	pow	chain	hash, when asked by pow
 block_list	field	block header	coinbase	chain	hash
 block_list	field	block header	curve_root	chain	hash
 block_list	field	block header	section_root	chain	hash
-block_list	field	block	body	chain	bytes, at most 1009833 bytes
+block_list	field	block	body	chain	bytes, at most 1009826 bytes
 block_list	field	block	tx	chain	list of (object (tx), or state archived), at most 303
 block_list	field	tx	id	chain	hash
 block_list	field	tx	body	chain	bytes, at most 1000000 bytes
