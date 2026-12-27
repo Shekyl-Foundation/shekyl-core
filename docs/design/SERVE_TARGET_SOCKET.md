@@ -13,7 +13,8 @@ crate, then the rest of the pre-flight, as `SH-4` to `SH-13` propose
 it. It does not wait for Windows. Nothing is built yet. Rick ruled on
 2026-12-27 how the pre-flight's diagnostic fetch over the Unix socket
 runs and what the cutover's acceptance is, the macOS release line, and
-the send buffer's wording (§10).
+the send buffer's wording (§10). The diagnostic ran on 2026-12-27
+(§10 item 2, `BA-T63`).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -681,7 +682,13 @@ Linux was measured at 131,072, 26.2 s, before this ruling; the build's
 test is what holds it at the new size. Through Tor the peer is the
 holder's own Tor, and it does not read like that peer (BA-T61's
 diagnostic fetch, `REQUESTER_PROGRESS.md` §8 item 1). The cutover's
-pre-flight repeats that fetch over the Unix socket (§10 item 2).
+pre-flight repeated that fetch over the Unix socket (§10 item 2,
+`BA-T63`). On Linux the holder heard of room only once its Tor had read
+nearly a whole 65,536-byte piece: a stream skb holds at most half the
+send buffer less 64 bytes, room is reported only when a quarter of the
+buffer or less is still charged, and an skb's charge is freed only when
+it is read whole (net/unix/af_unix.c). Through Tor that took up to
+28.9 s at 7,000 bytes a second of link, and reached 30 s at 5,000.
 
 **The comment's limits are restated.** "What it does not bound" in
 `SEND_BUFFER_BYTES`'s comment (the peer's receive buffer) no longer
@@ -889,7 +896,14 @@ All ruled by Rick on 2026-12-23, on the pull request.
      7,000 bytes a second; the same writer on a TCP loopback port runs
      beside it as the control. It records the holder's longest wait for
      room and whether any wait approaches 30 s. Registered as `BA-T63`
-     (`BENCHMARK_ALIGNMENT.md`).
+     (`BENCHMARK_ALIGNMENT.md`). Run 2026-12-27: over the Unix socket
+     waits approach 30 s at both rates. At 7,000 bytes a second every
+     fetch was whole and the longest wait was 28.9 s; at 5,000 waits
+     reached 30 s and six fetches were stall cuts. The TCP control cut
+     5 of 12 at 7,000. Each wait is the holder's Tor reading a whole
+     65,536-byte piece, as Linux's Unix stream socket reports room
+     (§5.2)
+     ([`serve_pace_unix_socket_20261227.md`](../benchmarks/serve_pace_unix_socket_20261227.md)).
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
