@@ -205,7 +205,12 @@ use crate::{
 /// amount, not the mask (`LEDGER_BLOCK_VERSION` 19). A version-35 wallet
 /// file is refused and restored from its seed; pre-genesis does not
 /// migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 36;
+///
+/// `37` (2026-12-27): the staking block keeps each persona slot's two claim
+/// anchors (`STAKING_BLOCK_VERSION` 5, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). A
+/// version-36 wallet file is refused and restored from its seed; pre-genesis
+/// does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 37;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
