@@ -490,6 +490,9 @@ def status_table(doc: str) -> list[str]:
             continue
         part, secs, qs, status = row
         letter = part.split(" — ")[0].strip()
+        if letter in rows:
+            errors_rows.append(f"status: Part {letter} has a second row in the status table")
+            continue
         rows[letter] = (secs, qs, status)
     parts, errors = doc_parts(doc)
     errors = errors_rows + errors
@@ -657,6 +660,9 @@ def selftest(doc: str, schema: str, surfaces: dict[str, str], old_text: str) -> 
          schema, "IG-Q12 is defined twice"),
         ("status: Part L's row loses its Status cell",
          doc.replace("| L — ", "| L — x | §33 |\n| L0 — ", 1), schema, "cells, not 4"),
+        ("status: a second row for Part L",
+         doc.replace("| L — ", "| L — again | §33 | IG-Q112…IG-Q114 | RULED. |\n| L — ", 1), schema,
+         "Part L has a second row"),
         ("rule 47: no status table", doc.replace(STATUS_HEADER, "| Part | Status |", 1), schema, "no status table"),
     ]
     base = check(doc, schema)
