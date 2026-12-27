@@ -80,6 +80,7 @@ compile_error!(
 );
 
 mod assemble;
+mod backing;
 mod error;
 mod leaf_chunk;
 pub mod outputs;
@@ -94,18 +95,20 @@ mod tests;
 #[cfg(feature = "seeded-rng")]
 pub use assemble::open_spend_seeded;
 pub use assemble::{open_spend, AuthSlots, OpenSpend, SpendLayout};
+#[cfg(feature = "seeded-rng")]
+pub use backing::prove_backing_membership_seeded;
+pub use backing::{
+    prepare_backing_membership, prove_backing, prove_backing_membership, BackingProofRequest,
+    MembershipOnlyProof,
+};
 pub use error::{InternalSignFault, SignFault, TxBuilderError};
 pub use leaf_chunk::chunk_holds_output;
 pub use sign::{
-    prepare_backing_membership, prepare_spend_proof, prove_backing, prove_backing_membership,
-    prove_spend, sign_pqc_auths, sign_transaction, sign_transaction_with_terms, tx_signable_for,
-    BackingProofRequest, MembershipOnlyProof, SpendProofRequest,
+    prepare_spend_proof, prove_spend, sign_pqc_auths, sign_transaction,
+    sign_transaction_with_terms, tx_signable_for, SpendProofRequest,
 };
 #[cfg(feature = "seeded-rng")]
-pub use sign::{
-    prove_backing_membership_seeded, sign_pqc_auths_seeded, sign_transaction_with_terms_seeded,
-    ProofSeeds,
-};
+pub use sign::{sign_pqc_auths_seeded, sign_transaction_with_terms_seeded, ProofSeeds};
 pub use types::{
     OutputInfo, PqcAuth, PqcScheme, SignedProofs, SpendInput, TreeContext, PQC_AUTH_VERSION,
     SPEND_SLOT_SCHEME,
