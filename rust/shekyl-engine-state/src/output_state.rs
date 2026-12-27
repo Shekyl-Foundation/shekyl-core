@@ -112,7 +112,7 @@ impl SpendHorizon {
     pub fn ready(self, block_height: BlockHeight, eligible_height: BlockHeight) -> bool {
         self.reference
             .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(eligible_height, r))
-            && self.depth_wait(block_height) == BlockCount::ZERO
+            && self.buried(block_height)
     }
 
     /// Blocks the tip must advance until an output received in block
@@ -123,18 +123,36 @@ impl SpendHorizon {
     #[inline]
     #[must_use]
     pub fn wait(self, block_height: BlockHeight, eligible_height: BlockHeight) -> BlockCount {
-        shekyl_curve_tree::tip_blocks_until_in_tree(eligible_height, self.tip)
-            .max(self.depth_wait(block_height))
+        self.wait_until(self.ready_at(block_height, eligible_height))
     }
 
-    /// Blocks the tip must advance until `block_height` has the reorg
-    /// depth's blocks on top of it: `tip − block_height ≥ reorg_depth`, the
-    /// depth the release cadence counts a slash final at.
+    /// Whether `block_height` has the reorg depth's blocks on top of it:
+    /// `tip − block_height ≥ reorg_depth`, the depth the release cadence
+    /// counts a slash final at.
     #[inline]
-    fn depth_wait(self, block_height: BlockHeight) -> BlockCount {
-        block_height
-            .saturating_add(self.reorg_depth)
-            .saturating_sub(self.tip)
+    fn buried(self, block_height: BlockHeight) -> bool {
+        block_height.saturating_add(self.reorg_depth) <= self.tip
+    }
+
+    /// The first tip at which an output received in block `block_height`,
+    /// eligible at `eligible_height`, is [`Self::ready`]: the later of the
+    /// first tip whose reference tree holds its leaf
+    /// ([`shekyl_curve_tree::first_tip_holding`]) and its block plus the
+    /// reorg depth. A balance keeps the least over its incoming rows and
+    /// asks [`Self::wait_until`] once (`hot_path_bench_balance_compute`).
+    #[inline]
+    #[must_use]
+    pub fn ready_at(self, block_height: BlockHeight, eligible_height: BlockHeight) -> BlockHeight {
+        shekyl_curve_tree::first_tip_holding(eligible_height)
+            .max(block_height.saturating_add(self.reorg_depth))
+    }
+
+    /// Blocks the tip must advance to reach `ready_at`, a
+    /// [`Self::ready_at`]; zero once it has.
+    #[inline]
+    #[must_use]
+    pub fn wait_until(self, ready_at: BlockHeight) -> BlockCount {
+        ready_at.saturating_sub(self.tip)
     }
 }
 

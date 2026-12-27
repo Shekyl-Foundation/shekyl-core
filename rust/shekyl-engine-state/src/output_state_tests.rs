@@ -64,6 +64,48 @@ fn none() -> InFlightSpendLocks {
     SendJournalBlock::empty().spend_locks()
 }
 
+/// `ready_at` is the first tip at which a row is ready, for rows whose
+/// eligible height is not their block's plus one fixed age (a timelock), at
+/// the default and a raised reorg depth: the row is ready from that tip and
+/// not before, the wait is its distance from the tip, and the wait is the
+/// later of the tree's wait and the depth's. The balance keeps the least
+/// `ready_at` over its incoming rows and measures the wait once
+/// (`BalanceSummary::compute`). Bites if `ready_at` drifts from `ready`
+/// or from the tree's own wait (`tip_blocks_until_in_tree`).
+#[test]
+fn ready_at_is_the_first_tip_a_row_is_ready() {
+    for depth in [crate::MIN_REORG_DEPTH, BlockCount::from_raw(25)] {
+        for block in 0..40u64 {
+            for lock in [0u64, 3, 30] {
+                let b = BlockHeight::from_raw(block);
+                let e = BlockHeight::from_raw(block + 10 + lock);
+                let at = SpendHorizon::at_tip(BlockHeight::ZERO, depth).ready_at(b, e);
+                for tip in 0..120u64 {
+                    let h = SpendHorizon::at_tip(BlockHeight::from_raw(tip), depth);
+                    assert_eq!(
+                        h.ready_at(b, e),
+                        at,
+                        "block {block}, lock {lock}, tip {tip}"
+                    );
+                    assert_eq!(
+                        h.ready(b, e),
+                        tip >= at.to_raw(),
+                        "block {block}, lock {lock}, tip {tip}"
+                    );
+                    assert_eq!(h.wait(b, e), h.wait_until(at));
+                    let depth_wait = (block + depth.to_raw()).saturating_sub(tip);
+                    assert_eq!(
+                        h.wait(b, e),
+                        shekyl_curve_tree::tip_blocks_until_in_tree(e, h.tip())
+                            .max(BlockCount::from_raw(depth_wait)),
+                        "block {block}, lock {lock}, tip {tip}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// [`SpendHorizon::wait`] counts down one block per tip block and reaches
 /// zero exactly at the first tip whose state is `Spendable`. That tip is
 /// where a build first selects the output: the balance and the send path
