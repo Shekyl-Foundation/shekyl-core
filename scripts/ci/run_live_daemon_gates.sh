@@ -485,7 +485,7 @@ ARMED_SLOW=(
   # #59), and the owner-only invariant on the way: a wallet file and a
   # .curvetree loosened to 0664 are 0600 after an open, a .curvetree that
   # is a link is refused, one that is not a store is refused with the
-  # cause not_a_store, and once deleted the store is rebuilt from the
+  # cause incomplete, and once deleted the store is rebuilt from the
   # chain and an output received before the deletion is spent and mined.
   # A walk that runs only by hand stops being run (Rick, 2026-12-23), and
   # at four minutes it is too long for every PR, so it is nightly; every

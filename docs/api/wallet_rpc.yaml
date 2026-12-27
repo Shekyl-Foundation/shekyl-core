@@ -1047,14 +1047,19 @@ info:
   # -29106's and -29114's cause (fee-too-low, double-spend-conflict,
   # stale-root, reference-too-recent, consensus-rule, and reference-unknown,
   # which was reference_not_found and now reads as the node's tx_submit
-  # names it), -29536's tor-off and -29016's other-chain and not-a-store.
+  # names it), -29536's tor-off and -29016's other-chain, and not_a_store
+  # is incomplete.
   # The staking words follow: the posture support-complete-tree (stake,
   # stake_quote, staking_info), the outcomes ended-unconfirmed,
   # spent-elsewhere and waited-out, the funds word none-held, and -29211's
   # data.breach record-ended. A receive's dispute_reason is a keyword:
   # wrong-label, wrong-amount or other; it was WrongLabel, WrongAmount or
   # Other(...) with the owner's words, which now stay in the wallet. The
-  # -29108 message names the state in its new spelling. No old
+  # -29108 message names the state in its new spelling. No keyword holds
+  # one of IG-4's negations as a word: -29119's data.fault rid-not-encodable
+  # is rid-unencodable, exit-keys-not-held is exit-keys-unheld,
+  # key-set-not-served is key-set-unserved, no-inputs is inputs-empty and
+  # no-outputs is outputs-empty. No old
   # spelling is accepted or sent. A client that matches these strings
   # changes with this version; the fields and their meanings are
   # unchanged. The notes above spell each keyword as it was at their
@@ -1631,7 +1636,7 @@ components:
                                           was being created can leave one)
                                           (data: {"cause": "corrupt" |
                                           "unsupported" | "other-chain" |
-                                          "not-a-store"}).
+                                          "incomplete"}).
                                           It holds no keys and no balance:
                                           delete it and open again — the wallet
                                           rebuilds it from the chain, and
@@ -1826,7 +1831,8 @@ components:
                                           internal fault — a bug, never
                                           the request's doing (data:
                                           {"fault"}, one keyword: a builder
-                                          invariant — no-inputs, no-outputs,
+                                          invariant — inputs-empty,
+                                          outputs-empty,
                                           too-few-outputs,
                                           zero-input-amount,
                                           zero-output-amount,
@@ -1846,10 +1852,10 @@ components:
                                           primitive, handle-mismatch,
                                           missing-key-image,
                                           source-decapsulation,
-                                          rid-not-encodable, proof,
+                                          rid-unencodable, proof,
                                           bulletproof-parse,
-                                          randomness, exit-keys-not-held,
-                                          key-set-not-served).
+                                          randomness, exit-keys-unheld,
+                                          key-set-unserved).
                                           Report it; the wallet log has the
                                           detail (A16). A stake refused here
                                           keeps its durable slot, and calling

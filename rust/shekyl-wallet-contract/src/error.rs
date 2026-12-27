@@ -3030,7 +3030,7 @@ crate::keyword_set! {
         /// number, which redb writes last when it makes a file. A wallet stopped
         /// while it was being created by a build that made the store in steps
         /// leaves one.
-        NotAStore = "not-a-store",
+        Incomplete = "incomplete",
     }
 }
 
@@ -3057,7 +3057,7 @@ fn curve_tree_store_message(cause: CurveTreeStoreCause) -> String {
         CurveTreeStoreCause::Corrupt => "is damaged",
         CurveTreeStoreCause::Unsupported => "was written by a version this build cannot read",
         CurveTreeStoreCause::OtherChain => "was built on another chain than the daemon's",
-        CurveTreeStoreCause::NotAStore => {
+        CurveTreeStoreCause::Incomplete => {
             "is not a store (a wallet stopped while it was being created can leave one)"
         }
     };
@@ -3079,7 +3079,7 @@ fn from_store_open_fault(fault: StoreOpenFault, detail: &str) -> WalletRpcError 
             cause: CurveTreeStoreCause::Unsupported,
         },
         StoreOpenFault::NotAStore => WalletRpcError::CurveTreeStoreUnusable {
-            cause: CurveTreeStoreCause::NotAStore,
+            cause: CurveTreeStoreCause::Incomplete,
         },
         StoreOpenFault::Io => WalletRpcError::WalletFileIoFailed,
         StoreOpenFault::NotPrivate => WalletRpcError::WalletFileUnusable {
@@ -4732,7 +4732,7 @@ mod tests {
             (
                 StoreOpenFault::NotAStore,
                 WalletRpcErrorCode::CurveTreeStoreUnusable,
-                unusable("not-a-store"),
+                unusable("incomplete"),
             ),
             (
                 StoreOpenFault::Io,

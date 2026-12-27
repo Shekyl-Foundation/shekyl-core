@@ -366,6 +366,15 @@ def old_names(text: str, errors: list[str]) -> set[tuple[str, str, str]]:
     return old
 
 
+def negations(doc: str, errors: list[str]) -> set[str]:
+    """IG-4's refused terms, read from its own sentence (§1), never a copy."""
+    m = re.search(r"\*\*IG-4 No negation\.\*\* No term is (.+?)\.\s", doc)
+    terms = set(re.findall(r"`([a-z]+)`", m.group(1))) if m else set()
+    if not terms:
+        errors.append("IG-4's sentence lists no term: no negation to refuse (rule 47)")
+    return terms
+
+
 def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: int = OLD_NAMES_COUNT) -> list[str]:
     """The wallet RPC's and the console's names (§16.11).
 
@@ -376,6 +385,7 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
     errors: list[str] = []
     edges, subjects, defined, kinds = glossary(doc, [])  # its own faults are check()'s
     old = old_names(old_text, errors)
+    negated = negations(doc, errors)
     if len(old) != old_count:
         errors.append(f"{OLD_NAMES_REL} holds {len(old)} names and OLD_NAMES_COUNT is {old_count}: "
                       "the list only shrinks, and the count goes down with it")
@@ -392,6 +402,9 @@ def check_wallet(doc: str, surfaces: dict[str, str], old_text: str, old_count: i
                 if not KEYWORD.fullmatch(name):
                     errors.append(f"keyword: {surface}: {method}: `{name}` is not lower-case and "
                                   "hyphenated (§16.14)")
+                for word in sorted(set(name.split("-")) & negated):
+                    errors.append(f"keyword: {surface}: {method}: `{name}` has IG-4's term `{word}` "
+                                  "as a word (§16.14)")
                 continue
             key = (surface, holder, name)
             if key in seen:
@@ -465,12 +478,22 @@ def selftest_wallet(doc: str, surfaces: dict[str, str], old_text: str) -> int:
         ("a keyword with a doubled hyphen",
          {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "stake\tkeyword\t\tnone--held\n"},
          old_text, OLD_NAMES_COUNT, "not lower-case and hyphenated"),
+        ("a keyword with an IG-4 term",
+         {**surfaces, "wallet-rpc": surfaces["wallet-rpc"] + "error\tkeyword\t\tnot-a-store\n"},
+         old_text, OLD_NAMES_COUNT, "IG-4's term `not`"),
         ("rule 47: a wallet table with no keyword",
          {**surfaces, "wallet-rpc": "\n".join(line for line in surfaces["wallet-rpc"].splitlines()
                                               if "\tkeyword\t" not in line) + "\n"},
          old_text, OLD_NAMES_COUNT, "names no keyword"),
     ]
     failed = 0
+    unlisted = doc.replace("**IG-4 No negation.**", "**IG-4 Negation.**", 1)
+    errs = check_wallet(unlisted, surfaces, old_text) if unlisted != doc else []
+    if any("IG-4's sentence lists no term" in e for e in errs):
+        print("ok    rule 47: IG-4's sentence not found: refused")
+    else:
+        print(f"FAIL  rule 47: IG-4's sentence not found: expected a refusal, got {errs or 'none'}")
+        failed += 1
     base = check_wallet(doc, surfaces, old_text)
     if base:
         print("FAIL  the wallet's tables as they stand must pass:\n  " + "\n  ".join(base))

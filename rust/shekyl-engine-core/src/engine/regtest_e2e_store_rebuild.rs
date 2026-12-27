@@ -5,7 +5,7 @@
 
 //! The remedy `-29016` names, walked through the wallet server: a wallet
 //! whose `.curvetree` file is not a store is refused with the cause
-//! `not-a-store`, and once the file is deleted the wallet opens, rebuilds
+//! `incomplete`, and once the file is deleted the wallet opens, rebuilds
 //! the store from the chain and spends an output it received before the
 //! deletion (shekyl-dev #59).
 //!
@@ -157,7 +157,7 @@ async fn a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_delet
             message,
             data,
         }) => {
-            assert_eq!(data, Some(json!({"cause": "not-a-store"})), "{message}");
+            assert_eq!(data, Some(json!({"cause": "incomplete"})), "{message}");
             assert!(message.contains("delete that file"), "{message}");
         }
         other => panic!("the half-made store is not a store: {other:?}"),

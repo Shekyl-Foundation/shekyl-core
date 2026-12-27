@@ -170,7 +170,7 @@ crate::keyword_set! {
         /// An input's source ciphertext did not decapsulate.
         SourceDecapsulation = "source-decapsulation",
         /// A recipient id the label cannot echo reached signing.
-        RidNotEncodable = "rid-not-encodable",
+        RidNotEncodable = "rid-unencodable",
         /// A proof message reached the signer.
         Proof = "proof",
         /// The signed bulletproof bytes did not parse.
@@ -178,10 +178,10 @@ crate::keyword_set! {
         /// The OS random source failed.
         Randomness = "randomness",
         /// The key owner held no exit keys for the slot.
-        ExitKeysNotHeld = "exit-keys-not-held",
+        ExitKeysNotHeld = "exit-keys-unheld",
         /// A key-set operation that does not serve the wallet's keys was asked
         /// for them.
-        KeySetNotServed = "key-set-not-served",
+        KeySetNotServed = "key-set-unserved",
     }
 }
 
@@ -206,9 +206,9 @@ crate::keyword_set! {
     /// A transaction builder invariant that failed (`-29119`'s `data.fault`).
     pub enum InternalSignFaultWord {
         /// The build had no inputs.
-        NoInputs = "no-inputs",
+        NoInputs = "inputs-empty",
         /// The build had no outputs.
-        NoOutputs = "no-outputs",
+        NoOutputs = "outputs-empty",
         /// The build had fewer outputs than a transaction carries.
         TooFewOutputs = "too-few-outputs",
         /// An input carried zero.
