@@ -153,7 +153,7 @@ impl BlockStore {
     /// The store in `dir`, which must exist and be this account's alone: on
     /// Unix owned by this account with no permission for its group or
     /// others; on Windows with no principal but this account, SYSTEM and
-    /// Administrators able to list it or remove or replace an entry of it.
+    /// Administrators able to list it or write it, adding a file included.
     /// Making the
     /// directory is the half's install's.
     ///
@@ -247,14 +247,18 @@ fn judge_directory(dir: &Path) -> Result<(), String> {
         .map_err(|fault| fault.clause(None))
 }
 
-/// Whether only this account, SYSTEM and Administrators can list `dir`, or
-/// remove or replace an entry of it: the reason it is refused, or nothing.
-/// Listing is refused too, as on Unix, where no other account may enter:
-/// the names say which personas the half holds. Each block file is judged
-/// again at its read, by its handle.
+/// Whether only this account, SYSTEM and Administrators can list `dir` or
+/// write it: the reason it is refused, or nothing. Listing is refused, as
+/// on Unix, where no other account may enter: the names say which personas
+/// the half holds. Every write right is refused, adding a file included,
+/// unlike the rule for a directory above a file that already exists
+/// (`directory_write_grantees`): a block not yet stored has no file, and a
+/// principal that could add one at its name would keep that block from
+/// ever being stored. Each block file is judged again at its read, by its
+/// handle.
 #[cfg(windows)]
 fn judge_directory(dir: &Path) -> Result<(), String> {
-    use shekyl_win_sec::dacl::{directory_write_grantees, read_grantees, DaclError, Grantee};
+    use shekyl_win_sec::dacl::{read_grantees, write_grantees, DaclError, Grantee};
     let meta = std::fs::symlink_metadata(dir).map_err(|error| error.to_string())?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err("it is not a directory".to_owned());
@@ -271,8 +275,8 @@ fn judge_directory(dir: &Path) -> Result<(), String> {
     if let Some(sid) = other(read_grantees(dir))? {
         return Err(format!("{sid} can list it"));
     }
-    match other(directory_write_grantees(dir))? {
+    match other(write_grantees(dir))? {
         None => Ok(()),
-        Some(sid) => Err(format!("{sid} can remove or replace a file in it")),
+        Some(sid) => Err(format!("{sid} can add, remove or replace a file in it")),
     }
 }

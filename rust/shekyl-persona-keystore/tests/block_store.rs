@@ -285,6 +285,16 @@ fn a_directory_others_can_remove_entries_of_is_refused() {
     );
 }
 
+/// A directory in which BUILTIN\Users may add a file is refused, naming
+/// that principal: it could plant a file at the name of a block not yet
+/// stored, which could then never be stored.
+#[cfg(windows)]
+#[test]
+fn a_directory_others_can_add_a_file_to_is_refused() {
+    let why = refusal_after_granting_users("WD");
+    assert!(why.contains(BUILTIN_USERS) && why.contains("add"), "{why}");
+}
+
 /// A directory BUILTIN\Users may list is refused, naming that principal:
 /// the names say which personas the half holds.
 #[cfg(windows)]
