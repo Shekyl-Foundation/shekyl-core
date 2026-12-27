@@ -437,24 +437,53 @@ Where the code contradicted this document, and what was built instead.
   The node names chain sync's key, `SyncKey`, and the relay's refill round,
   `RefillKey`; the network takes chain sync's key as a type parameter, so
   `shekyl-p2p` does not depend on the chain-sync runtime.
-- **Chain sync's model still frees a header place of its own.** At its own
-  deadline the model frees the place of a header request whose reply the
-  session still awaits (`shekyl-chain-sync/src/runs/mod.rs:132-138`), and
-  may then plan another header request on that session. The session holds
-  two 2011 places, so that request can find none. The owner sends nothing
-  then and tells the model, which forgets the request
-  (`drop_unsent_header`). A body request cannot find none: the planner
-  asks for a 2013 place when it chooses its session, and plans one span an
-  event, which the owner sends before the next event. `drop_unsent_body`
-  stays for a request whose payload does not encode.
+- **The header planner asks for a place, as the body planner does** (Rick's
+  review, 2026-12-26, item 3). The model may stop waiting for a header
+  reply at its own deadline (`shekyl-chain-sync/src/runs/mod.rs:132-138`)
+  while the session still holds the 2011 place. `CommandTables` gives each
+  session's free 2011 places (`header_places`), and the model plans no
+  header request on a session with none. The table is read as the model
+  was called; the commands run in order after it returns, and the model
+  counts the 2011s it has already planned on a session in that call
+  against the places (`Sync::has_header_place`). A follow-up is wanted
+  where it arises and planned at the end of the call where a place is
+  free, so one with no place waits for the call that finds its place back
+  (`a_follow_up_with_no_header_place_waits_for_one`,
+  `a_claim_on_a_session_with_no_header_place_is_planned_no_request`,
+  `a_header_request_planned_in_the_call_takes_a_place`). "No place" cannot
+  happen for a 2011 or a 2013, and the model has no path for it: the
+  owner's arm for it logs and sends nothing. A payload that does not
+  encode is its own case (`Unasked::DoesNotEncode`): nothing was sent, and
+  the model forgets the request (`Sync::not_encoded`).
 - **`AWAITING_PER_SESSION` is not 2016's places.** It counts blocks waiting
   on a session for their bundle bodies, and a wait ends at `AWAITING_AGE`
   with its 2016 still out. It stays a constant beside the places.
-- **A 2015 not taken.** A notice's place comes back "not taken" without
-  saying which notice it carried, and that verdict is given at hand-over,
-  so it can overtake an earlier 2015's "sent". A session that returns a
-  2015 not taken forgets which of this node's own bundles it was recorded
-  as sent, and the next claim of a dialed session sends what it lacks again.
+- **A 2015 carries a key** (Rick's review, 2026-12-26, item 4). Chain
+  sync hands each 2015 over with a `BundleKey` it mints
+  (`NoticePlace::send_bundle`); a 2002 and a 2008 alone take the plain
+  `send`. The place comes back with the key, sent or "not taken", and
+  "not taken" takes from the session's record only the own bundle that
+  place carried; the next claim of a dialed session sends it again
+  (`a_bundle_not_taken_leaves_only_that_bundle_unrecorded`). A relayed
+  bundle's key names nothing in the record.
+- **Every stem has its row from hand-over** (Rick's review, 2026-12-26,
+  item 1). A plain or carried stem handed to a session is held from then,
+  marked in flight, and watched: an arrival from any peer but the ones it
+  was handed to ends the row and marks the transaction shown, and nothing
+  expires the watch while the session holds the notice. This node's own
+  transaction reads held while its first stem is out. A verdict, "finished"
+  or "not sent", acts only on a row still out on that session
+  (`a_first_sent_stem_seen_while_out_is_shown_and_its_verdict_arms_nothing`,
+  `a_waited_stem_seen_while_out_is_shown_and_neither_verdict_holds_it`,
+  `an_own_transaction_reads_held_while_its_stem_is_out`,
+  `the_successors_echo_while_out_ends_nothing`).
+- **A window's line says what the session cut** (Rick's review,
+  2026-12-26, item 2). The window token comes back with
+  `WindowOutcome::Cut { at }`, the instant the window was cut into the
+  connector's queue, or `NotCut`. The relay writes "a carrier window was
+  written" for a cut, with its channel and instant, and "a carrier window
+  was refused" for a window not cut; no line says whether a window carried
+  a stem or dummies (`a_stalled_writer_writes_no_written_line`).
 - **The relay's own 2010 still reads the pool by waiting.** `LO-4` names the
   complement this node answers. The refill this node asks for names the
   pool's shown ids, which the relay actor reads with a blocking call
@@ -493,6 +522,6 @@ Where the code contradicted this document, and what was built instead.
   (`more_bundles_than_a_sessions_places_each_reach_a_peer_in_a_returned_place`).
   The owner tells the model a session has room for bodies by its free 2013
   places. Were it to say so of a session whose places are all out, the
-  request would find none, be dropped unsent and be planned again: the
-  sync still finishes, so the slow drip's test holds that no body request
-  found no place.
+  request would find none and nothing would free it: the slow drip's test
+  holds that no request was planned with no place, and with that edit it
+  fails waiting for the sync.
