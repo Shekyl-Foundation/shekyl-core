@@ -54,6 +54,7 @@ use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen as _, SerDes as _};
 use fips205::traits::SerDes as _;
 use hkdf::Hkdf;
+use serde::{Deserialize, Serialize};
 use sha2::Sha512;
 use shekyl_network::envelope::NameDomain;
 use zeroize::Zeroizing;
@@ -86,7 +87,14 @@ pub const CLAIM_ANCHOR_LEN: usize = 32;
 /// An anchor: the 32 bytes an output's record and the recipient's address
 /// will carry. Its own type so the build's later slices cannot pass some
 /// other 32 bytes where an anchor goes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+///
+/// Serialized as its 32 bytes and nothing else (`serde(transparent)`), for
+/// the wallet's cache of each persona slot's anchors (§12.8). A decoded
+/// anchor is as unverified as [`Self::from_wire_unverified`]'s.
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, postcard_schema::Schema,
+)]
+#[serde(transparent)]
 pub struct ClaimAnchor([u8; CLAIM_ANCHOR_LEN]);
 
 impl ClaimAnchor {

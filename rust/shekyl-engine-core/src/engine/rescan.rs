@@ -28,7 +28,9 @@
 //! - bookkeeping rows (primary label, address book, payment-request
 //!   **records** — matches are unwound so replay can re-match)
 //! - `staking.staking_enabled`, `p_slot`, `bonded_slots`, **and the bond
-//!   watch's `persona_id_cache` / `bond_sightings`**. `bonded_slots` is a
+//!   watch's `persona_id_cache` / `bond_sightings`**, and the slots' claim
+//!   anchors (`slot_claim_anchors`, a function of the seed like the id
+//!   cache; the reset never touches the staking block). `bonded_slots` is a
 //!   durable bond record whose writers are all *additive from real
 //!   evidence*: `stake_persist::record_bond` at
 //!   bond-commit time, and — since the SA-R-6 bond watch — the scan merge,
