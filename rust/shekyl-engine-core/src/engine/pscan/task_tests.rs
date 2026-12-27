@@ -52,10 +52,15 @@ fn funding_block(recipient: &ArchivalPKeys) -> ScannableBlock {
 /// counted.
 fn funding_block_with_key(recipient: &ArchivalPKeys, tx_key: &TxKey) -> ScannableBlock {
     let kem = HybridKemPublicKey {
-        x25519: recipient.x25519_pk,
-        ml_kem: recipient.ml_kem_ek.to_vec(),
+        x25519: recipient.custody.x25519_pk,
+        ml_kem: recipient.custody.ml_kem_ek.to_vec(),
     };
-    scannable_block_for_recipient(1, &kem, recipient.spend_pk.as_canonical_bytes(), tx_key)
+    scannable_block_for_recipient(
+        1,
+        &kem,
+        recipient.custody.spend_pk.as_canonical_bytes(),
+        tx_key,
+    )
 }
 
 /// A chain of `len` blocks: `recipient_at[i]` (if present) is addressed to the

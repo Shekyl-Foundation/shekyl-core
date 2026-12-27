@@ -69,6 +69,7 @@ pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "rust/shekyl-crypto-hash/src",
     "rust/shekyl-crypto-pq/Cargo.toml",
     "rust/shekyl-crypto-pq/README.md",
+    "rust/shekyl-crypto-pq/schemas",
     "rust/shekyl-crypto-pq/src",
     "rust/shekyl-ct-balance/Cargo.toml",
     "rust/shekyl-ct-balance/src",

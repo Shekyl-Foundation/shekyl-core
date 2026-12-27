@@ -163,6 +163,16 @@ jobs:
           # the snapshot directory, the source and the constant.
           cargo test -p shekyl-peerlist address_file::snapshot --no-fail-fast
 
+      - name: Run the persona keystore's seal::tests::snapshot module
+        working-directory: rust
+        run: |
+          # The staking service's keystore blocks (STAKING_SERVICE.md STS-Q18,
+          # `shekyl-crypto-pq/src/archival_p_seal.rs`): one `.snap` for each
+          # kind's sealed encoding, the open of each, and the meta-test that
+          # reads this file and checks that THIS filter selects its module
+          # and that the pairs below name each snapshot and its constant.
+          cargo test -p shekyl-crypto-pq --lib seal::tests::snapshot --no-fail-fast
+
       - name: Save cargo registry and target
         if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -219,6 +229,9 @@ jobs:
             "group_wallet_ledger|rust/shekyl-engine-state/src/group_ledger.rs|GROUP_WALLET_LEDGER_FORMAT_VERSION"
             "group_ledger_block|rust/shekyl-engine-state/src/group_ledger.rs|GROUP_LEDGER_BLOCK_VERSION"
             "multisig_state|rust/shekyl-engine-state/src/multisig_state.rs|MULTISIG_STATE_VERSION"
+            "persona_custody_block|rust/shekyl-crypto-pq/src/archival_p_seal.rs|PERSONA_CUSTODY_BLOCK_VERSION"
+            "persona_serving_block|rust/shekyl-crypto-pq/src/archival_p_seal.rs|PERSONA_SERVING_BLOCK_VERSION"
+            "persona_body_store_block|rust/shekyl-crypto-pq/src/archival_p_seal.rs|PERSONA_BODY_STORE_BLOCK_VERSION"
           )
 
           # The PR's full diff, source-relative. `git diff --name-only
@@ -257,7 +270,10 @@ jobs:
           FAIL=0
           for entry in "${PAIRS[@]}"; do
             IFS='|' read -r stem src const <<< "${entry}"
-            snap="rust/shekyl-engine-state/schemas/${stem}.snap"
+            case "${src}" in
+              rust/shekyl-crypto-pq/*) snap="rust/shekyl-crypto-pq/schemas/${stem}.snap" ;;
+              *) snap="rust/shekyl-engine-state/schemas/${stem}.snap" ;;
+            esac
 
             if echo "${CHANGED}" | grep -Fxq "${snap}"; then
               echo "::group::${stem}: snapshot changed, checking paired version bump"

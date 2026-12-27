@@ -895,6 +895,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         .to_canonical_bytes()
         .expect("encode P identity key");
     let bond_spend_pk = p_keys
+        .custody
         .bond_spend_pk
         .to_canonical_bytes()
         .expect("encode bond_spend_pk");
@@ -903,8 +904,10 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         p_canonical_id: shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(&p_pubkey),
         kind: BondPostKind::JoinMarket {
             bond_spend_pk: bond_spend_pk.clone(),
-            receipt_sign_pk: receipt
-                .map_or_else(|| p_keys.receipt_sign_pk.to_receipt_sign_pk(), Clone::clone),
+            receipt_sign_pk: receipt.map_or_else(
+                || p_keys.serving.receipt_sign_pk.to_receipt_sign_pk(),
+                Clone::clone,
+            ),
             endpoint: [0xEE; 32],
         },
         holdings: Holdings::CompleteTree,
@@ -995,7 +998,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         .expect("phase-2 PQC auth signing (funding slot)");
     let bond_sig = HybridEd25519MlDsa
         .sign(
-            &p_keys.hybrid_sign_sk,
+            &p_keys.custody.hybrid_sign_sk,
             shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
             payload_hashes[1].as_bytes(),
         )
@@ -1240,6 +1243,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         .to_canonical_bytes()
         .expect("encode P identity key");
     let bond_spend_pk = p_keys
+        .custody
         .bond_spend_pk
         .to_canonical_bytes()
         .expect("encode bond_spend_pk");
@@ -1331,13 +1335,13 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     let slot_sk = match auth_key {
         ReleaseAuthKey::BondSpend
         | ReleaseAuthKey::VinStaticsDoomed
-        | ReleaseAuthKey::FundingSignatureMalleated => &p_keys.bond_spend_sk,
+        | ReleaseAuthKey::FundingSignatureMalleated => &p_keys.custody.bond_spend_sk,
         // `Identity` presents this key and signs with it — a VALID signature
         // by the wrong signer. The forged variant presents `bond_spend_pk`
         // and signs with this one, so its signature cannot verify against the
         // key it presents. Same signing key, opposite propositions.
         ReleaseAuthKey::Identity | ReleaseAuthKey::BondSpendKeyForgedSignature => {
-            &p_keys.hybrid_sign_sk
+            &p_keys.custody.hybrid_sign_sk
         }
     };
     let bond_sig = HybridEd25519MlDsa

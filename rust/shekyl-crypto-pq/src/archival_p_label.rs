@@ -252,7 +252,9 @@ archival_p_labels! {
     /// normalized** from §10.7's proposed `shekyl.archival.p.hs_id.v1` (dots) per the
     /// §10.13 carry — the dotted form is outside §9.3's hyphen-convention
     /// non-prefix-free safety family. [`super::derive_p_onion_keypair`] expands this seed
-    /// and keeps the keypair; the seed does not leave this crate.
+    /// and keeps the keypair. The seed leaves this crate only inside the
+    /// serving block's sealed and handoff forms, which this crate alone writes
+    /// and reads (`STAKING_SERVICE.md` STS-Q18).
     seed ARCHIVAL_P_HS_ID_INFO = b"shekyl-archival-p-hs-id-ed25519-v1";
 
     /// HKDF info-label for the Ed25519 half of `P`'s **receipt** key (`L=32`,

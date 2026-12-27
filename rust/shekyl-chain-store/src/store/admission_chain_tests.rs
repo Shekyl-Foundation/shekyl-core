@@ -203,12 +203,12 @@ fn produce(prepared: &Prepared) -> (BundleRef, BundleBody) {
         .find(|persona| {
             drawable
                 .receipt_key(selected.index)
-                .is_some_and(|key| persona.keys().receipt_sign_pk == *key)
+                .is_some_and(|key| persona.keys().serving.receipt_sign_pk == *key)
         })
         .expect("D's receipt key is one of the planted personas");
     let nonce = challenge_nonce(&world.seed, &prepared.hash, 0, 0);
     let record = world.record_signed_by(
-        &signer.keys().receipt_sign_sk,
+        &signer.keys().serving.receipt_sign_sk,
         pair.shard.to_raw(),
         0,
         anchor,
