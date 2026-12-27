@@ -15,6 +15,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: DRS chain lane, next after the `section` switch; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis
 
+- **Take the holdings off the emission claim, in one round with STS-Q3 (Rick, 2026-12-26).** Ruled in principle, before genesis. Both change the claim's shape: the holdings leave the claim's wire and its signed message, and [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J25's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them, the hybrid auth signs their bytes and the claim builders copy them from the record; no other code reads them ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
+  - Owner: the claim's shape round, [STS-Q3](design/STAKING_SERVICE.md) with [CVP-Q1](design/CLAIM_VERIFY_PERSONA_VIEW.md)
+  - Target: pre-genesis
+
 - **Bound unpaid organic service (2026-12-19).** Anyone can raise a holder's costs with repeated fetches that look like market challenges. Bound sustained load without requiring holders to identify challenges, and test whether challenges still complete under load.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
