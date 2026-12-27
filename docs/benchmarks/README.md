@@ -277,22 +277,29 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   capture commit to tonight's. A commit the baseline already holds is
   outside the range: once the baseline holds the new value the
   declaration is consumed, and a later pull request cannot reuse it.
+  The two commits share history. The earlier one need not be an ancestor
+  of the later: a baseline that advanced while a capture ran is a
+  sibling, and the range is still the commits the capture holds and the
+  baseline does not.
 - **A declared move is a prediction, and it is checked.** The row reads
   `declared` only if its count changed by at least its class's warn
   tolerance, in either direction (a declaration of a row that did not
   move fails; a slowdown-only row's speed-up, which reads ok undeclared,
-  is checked once declared); its `<from>` is the
-  baseline's count within its class's warn tolerance (otherwise the
-  declaration was written against another baseline: re-declare it); its
-  count moved in the declared direction; and it landed within that
-  tolerance of `<to>`, on either side (±5 % crypto and hot path, ±10 %
-  engine trait). A move that does not happen, overshoots or
-  undershoots fails, and the comment says why. An undeclared move still
-  fails.
+  is checked once declared); its `<from>` is within its class's warn
+  tolerance of the baseline count, and that gap is a fraction of the
+  baseline (otherwise the declaration was written against another
+  baseline: re-declare it); its count moved in the declared direction;
+  and it landed within that tolerance of `<to>`, on either side (±5 %
+  crypto and hot path, ±10 % engine trait). A move that does not happen,
+  overshoots or undershoots fails, and the comment says why. An
+  undeclared move still fails. A baseline count of 0 cannot be judged,
+  whether or not the new count is also 0.
 - **A declaration names one row exactly.** A declaration naming no row,
   a move of a row that is gone (that is a retirement) or new, and a
-  retirement of a row still in the capture fail. A retired row leaves
-  the missing list for the comment's "Retired rows" table.
+  retirement of a row still in the capture fail. A move of a gone row is
+  that one fault: it is not also listed as missing. A retired row leaves
+  the missing list for the comment's "Retired rows" table, and only when
+  this capture ran the row.
 - **A frozen figure is shown, not gated.** For a declared row with a
   frozen baseline in [`PERFORMANCE_BASELINE.md`](../PERFORMANCE_BASELINE.md)
   (its `## Bench:` section's `instructions` row), the comment shows the
@@ -301,12 +308,18 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   +20 %, +80 % since frozen"). The frozen figures are the Stage 1
   cumulative signal reviewers cite; the gate is the rolling baseline.
 - **Two declarations of one row** in a range make one: the last `to`,
-  which is the prediction the capture checks, and the first `from`,
-  which is checked against the baseline. A later commit corrects an
-  earlier prediction this way, since commits are not amended.
+  which is the prediction the capture checks, and the first move's
+  `from`, which is checked against the baseline. A retirement between
+  the moves does not replace that `from`. The last declaration's kind
+  decides a move from a retirement. A later commit corrects an earlier
+  prediction this way, since commits are not amended. Two names that a
+  crate move resolves to one row are combined in commit order, not by
+  which name sorts first.
 - **A row a scoped capture did not run** is not judged on that pull
-  request: the comment lists it as declared but not run, and the push
-  to `dev`, which captures every row of the set, judges it.
+  request, whether the declaration is a move or a retirement. The
+  comment lists it as declared but not run, and the push to `dev`,
+  which captures every row of the set, judges it. Absence from a
+  scoped capture is not a retirement.
 - **The trailer text is untrusted.** The grammar is strict; a reason is
   one line of printable ASCII without `( ) | < > @`, a backslash or a
   backtick, and never `::`. A `Bench-` line the grammar refuses, or one

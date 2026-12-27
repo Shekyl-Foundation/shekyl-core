@@ -137,12 +137,14 @@ def _declared_sections(report: dict[str, Any]) -> list[str]:
     if summary.get("declared_unmeasured"):
         lines.append("### Declared, not run by this capture")
         lines.append("")
-        lines.append("| Benchmark | From | To | Reason | Commits |")
-        lines.append("|---|---:|---:|---|---|")
+        lines.append("| Kind | Benchmark | From | To | Reason | Commits |")
+        lines.append("|---|---|---:|---:|---|---|")
         for d in summary["declared_unmeasured"]:
+            declared_from = f"{d['from']:,}" if "from" in d else "—"
+            declared_to = f"{d['to']:,}" if "to" in d else "—"
             lines.append(
-                f"| `{d['full_id']}` | {d['from']:,} | {d['to']:,} | {d['reason']} "
-                f"| {_commits(d['commits'])} |"
+                f"| {d.get('kind', 'move')} | `{d['full_id']}` | {declared_from} "
+                f"| {declared_to} | {d['reason']} | {_commits(d['commits'])} |"
             )
         lines.append("")
     if summary.get("declaration_errors"):

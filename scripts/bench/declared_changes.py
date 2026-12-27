@@ -18,19 +18,18 @@
 # for a retirement where the row's subject is gated now.
 #
 # This script reads them from the commits in `base..head` and writes one
-# JSON file for `compare.py --declarations`. The range is the two captures'
-# commits: the earlier envelope's `captured_on.git_rev` and the later one's.
-# A commit the earlier capture already holds is outside the range, so a
-# declaration is consumed once the baseline holds its new value, and a later
-# pull request cannot reuse it.
+# JSON file for `compare.py --declarations`. Each trailer is one record, in
+# commit order. `declaration.py` combines a row's trailers after a crate
+# move has resolved both of its names to one row: the last kind, the first
+# move's `from`, and the last move's `to`.
 #
-# Two declarations of one row in the range make one: the last `to`, the
-# prediction the capture checks, and the first `from`, which compare.py
-# checks against the baseline (intermediate `from`s need not chain). A
-# later commit corrects an earlier prediction this way (commits are never
-# amended), and two merges that move one row in turn read as one move from
-# the first count to the last. The last declaration's kind decides between
-# a move and a retirement.
+# The range is the two captures' commits: the earlier envelope's
+# `captured_on.git_rev` and the later one's. `base..head` is the commits
+# the later capture holds and the earlier one does not, so a declaration
+# is consumed once the baseline holds its new value. The two commits must
+# share history. The earlier one need not be an ancestor of the later: a
+# baseline that advanced while this capture ran is a sibling, and the
+# range is still the capture's own commits.
 #
 # The trailer text is untrusted: it lands in the pull-request comment and on
 # a workflow step's output. The grammar is strict, a reason is one line of
@@ -41,7 +40,7 @@
 #
 # Exit code: 0 with the file written (errors, if any, are in it and fail
 # the compare); 2 when the range cannot be read (a revision missing from
-# the clone, or `base` not an ancestor of `head`).
+# the clone, or the two commits do not share history).
 
 from __future__ import annotations
 
@@ -140,15 +139,48 @@ def parse_trailer(key: str, value: str) -> tuple[dict[str, Any] | None, str | No
     return None, f"the key is {MOVE_KEY} or {RETIRE_KEY}"
 
 
-def _bench_lines(text: str) -> list[str]:
-    """Lines that name a declaration key, whatever their case."""
-    out = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        for key in KEYS:
-            if stripped.lower().startswith(key.lower() + ":"):
-                out.append(stripped)
-    return out
+def _is_bench_key(text: str) -> bool:
+    lowered = text.lower()
+    return any(lowered.startswith(key.lower() + ":") for key in KEYS)
+
+
+def _paragraphs(message: str) -> list[str]:
+    """Blank-line-separated paragraphs. A trailer's continuations stay in one."""
+    return [part for part in re.split(r"\n[ \t]*\n", message.strip("\n")) if part.strip()]
+
+
+def _fold_from(lines: list[str], index: int) -> str:
+    """One logical line, continuations joined the way git unfolds them."""
+    parts = [lines[index].strip()]
+    cursor = index + 1
+    while cursor < len(lines) and lines[cursor][:1] in (" ", "\t"):
+        parts.append(lines[cursor].strip())
+        cursor += 1
+    return " ".join(parts)
+
+
+def _outside_trailer_block(message: str, trailer_lines: list[str]) -> list[str]:
+    """`Bench-` lines git did not read as trailers.
+
+    A folded trailer matches its unfolded text exactly. A body line that
+    merely prefixes a real trailer does not, and neither does the same
+    text in an earlier paragraph.
+    """
+    unfolded = {" ".join(line.split()) for line in trailer_lines}
+    paragraphs = _paragraphs(message)
+    if not paragraphs:
+        return []
+    outside: list[str] = []
+    last = len(paragraphs) - 1
+    for index, paragraph in enumerate(paragraphs):
+        lines = paragraph.splitlines()
+        for cursor, line in enumerate(lines):
+            if line[:1] in (" ", "\t") or not _is_bench_key(line.strip()):
+                continue
+            folded = " ".join(_fold_from(lines, cursor).split())
+            if index != last or folded not in unfolded:
+                outside.append(line.strip())
+    return outside
 
 
 def declarations_in(commit: str, message: str, trailers: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
@@ -172,54 +204,15 @@ def declarations_in(commit: str, message: str, trailers: str) -> tuple[list[dict
         assert declaration is not None
         declaration["commit"] = commit
         found.append(declaration)
-    unfolded = {" ".join(line.split()) for line in trailer_lines}
-    for line in _bench_lines(message):
-        if " ".join(line.split()) not in unfolded and not any(
-            u.startswith(" ".join(line.split())) for u in unfolded
-        ):
-            errors.append(
-                {
-                    "commit": commit,
-                    "line": line,
-                    "why": "not in the message's trailer block, so git does not read it as a trailer",
-                }
-            )
-    return found, errors
-
-
-def combine(declarations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One declaration per row, from the range's declarations in commit order.
-
-    The last declaration's kind decides. A move's `from` is the first move's
-    since the row's last retirement, and its `to` is the last move's.
-    """
-    by_row: dict[str, list[dict[str, Any]]] = {}
-    for declaration in declarations:
-        by_row.setdefault(declaration["full_id"], []).append(declaration)
-    out: list[dict[str, Any]] = []
-    for full_id in sorted(by_row):
-        run = by_row[full_id]
-        last = run[-1]
-        commits = [d["commit"] for d in run]
-        if last["kind"] == "retire":
-            out.append({"kind": "retire", "full_id": full_id, "reason": last["reason"], "commits": commits})
-            continue
-        moves: list[dict[str, Any]] = []
-        for d in reversed(run):
-            if d["kind"] != "move":
-                break
-            moves.insert(0, d)
-        out.append(
+    for line in _outside_trailer_block(message, trailer_lines):
+        errors.append(
             {
-                "kind": "move",
-                "full_id": full_id,
-                "from": moves[0]["from"],
-                "to": moves[-1]["to"],
-                "reason": last["reason"],
-                "commits": commits,
+                "commit": commit,
+                "line": line,
+                "why": "not in the message's trailer block, so git does not read it as a trailer",
             }
         )
-    return out
+    return found, errors
 
 
 def _git(repo: str, *args: str) -> str:
@@ -241,16 +234,17 @@ def read_range(repo: str, base: str, head: str) -> dict[str, Any]:
             _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
         except RangeError as exc:
             raise RangeError(f"{rev} is not a commit in this clone") from exc
+    # Shared history, not ancestry. `base..head` is then the commits the
+    # later capture holds and the earlier one does not, including when the
+    # baseline advanced on a sibling while this capture was running.
     probe = subprocess.run(
-        ["git", "-C", repo, "merge-base", "--is-ancestor", base, head],
+        ["git", "-C", repo, "merge-base", base, head],
         capture_output=True,
         text=True,
         timeout=120,
     )
-    if probe.returncode == 1:
-        raise RangeError(f"{base} is not an ancestor of {head}")
     if probe.returncode != 0:
-        raise RangeError(f"git merge-base: {probe.stderr.strip()}")
+        raise RangeError(f"{base} and {head} do not share history")
     keys = ",".join(f"key={key}" for key in KEYS)
     text = _git(
         repo,
@@ -277,7 +271,7 @@ def read_range(repo: str, base: str, head: str) -> dict[str, Any]:
         "base": base,
         "head": head,
         "commits": commits,
-        "declarations": combine(declarations),
+        "declarations": declarations,
         "errors": errors,
     }
 
