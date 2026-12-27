@@ -8,10 +8,11 @@
 //! [`Cmd`]. This is `levin_notify.cpp`'s strand with the callbacks made
 //! direct calls (`P2P_3_REMNANT_CUTOVER_BRIEF.md` §2.1, "Relay dispatch").
 //!
-//! Three things wake it: a command from a port or a handle, the timing
-//! engine at the zone's `next_wake`, and the node's sync watch turning
-//! (a held origin becomes due the moment the node is synchronised, RX-2).
-//! After any of them the wake is re-armed at the zone's new `next_wake`.
+//! Four things wake it: the node's sync watch turning (a held origin
+//! becomes due the moment the node is synchronised, RX-2), a question from
+//! a handle, a command from a port, a handle or the pool, and the timing
+//! engine at the zone's `next_wake`. After any of them the wake is
+//! re-armed at the zone's new `next_wake`.
 //!
 //! **The relay's state is all the task's** (`OWNERSHIP_ROUND.md` package
 //! 8). It holds each session's pool door and each batch with the pool
@@ -28,9 +29,16 @@
 //! and a sender, the pool's thread among them, never waits on it. The
 //! questions have their own inbox of [`QUESTIONS`]; a reader past that
 //! waits for room on its own task, and no thread blocks. The task takes,
-//! in this order, a turn of the node's sync state, a question, a command
-//! and its wake, one at a time: a busy inbox does not delay hearing that
-//! the node fell behind.
+//! in this order, a turn of the node's sync state, a question, a command,
+//! and the zone's wake, one at a time: a busy inbox does not delay hearing
+//! that the node fell behind.
+//!
+//! **Its longest step** (`OW-R2`), measured on the floor device (a
+//! Raspberry Pi 4, 2026-12-27; `OWNERSHIP_ROUND.md` package 8): 3.3 ms,
+//! one pool answer, with ten sessions sending full 2002 batches and a
+//! refill answering; a batch's step took at most 1.4 ms. A question waits
+//! at most that long behind the step in hand, and the carrier's ticks ran
+//! at most 0.30 ms late.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
