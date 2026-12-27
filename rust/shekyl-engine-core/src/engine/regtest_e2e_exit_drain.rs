@@ -40,7 +40,7 @@ use super::super::unstake_facade::UnstakeOutcome;
 use super::super::{DaemonClient, Engine, SoloSigner};
 use super::{
     mine_until_pool_drains, pscan_until, refresh, regtest_expectation,
-    stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding, RegtestDaemon, RegtestSchedule,
+    stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding, RegtestDaemon,
     PSCAN_TEST_REORG_DEPTH,
 };
 use crate::StakeFacade;
@@ -50,12 +50,6 @@ const FUNDING_CUSHION: u64 = 12_000_000_000;
 const NETWORK: shekyl_address::Network = shekyl_address::Network::Regtest;
 /// Looks a ladder takes before it gives up, mining between them.
 const LOOKS: usize = 24;
-/// An eight-block epoch, so there is no response window and a stopped
-/// persona's exit waits for no late pass. The cap sits inside the epoch.
-const SCHEDULE: RegtestSchedule = RegtestSchedule {
-    seb: 8,
-    reorg_cap: 2,
-};
 
 type Wallet = Arc<RwLock<Engine<SoloSigner>>>;
 
@@ -123,15 +117,7 @@ async fn exit_rows(arc: &Wallet) -> Vec<ExitRow> {
 async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() {
     let seed = [0x7Au8; SEED_BYTES];
     let (master_seed, _) = account_from_seed(&seed, NETWORK).expect("the test seed's account");
-    // An eight-block epoch has no response window (`W₂ = 8 / 20 = 0`), so
-    // a stopped persona's exit waits for no late pass. Armed before any
-    // wallet-side epoch arithmetic; the latch is per process, and the gate
-    // runs each walk in a process of its own.
-    let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
-    SCHEDULE.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, SCHEDULE.seb, "the armed schedule is the lever's");
+    let daemon = RegtestDaemon::start_for_seed(&seed).await;
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
         &seed,
@@ -183,8 +169,9 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
 
     // 1. The release, as production sends it: the product verb stops the
     //    persona, and the cadence's release leg sends its exit once the
-    //    wallet's reference view can prove the persona's pair, mining
-    //    between looks. The claim leg fires first, as in production.
+    //    persona's last passes are recorded and the wallet's reference view
+    //    can prove its pair, mining between looks. The claim leg fires
+    //    first, as in production.
     let stopped = StakeFacade::unstake(arc.clone())
         .await
         .unwrap_or_else(|e| daemon.panic_with_log("unstake", e));
@@ -195,6 +182,35 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     let alarms = arc.read().await.operator_alarms();
     let [mut claim_leg, mut release_leg] =
         super::super::cadence::exit_legs(Arc::downgrade(&arc), &alarms);
+    // The release leg's first fire saves the tip the persona's serving
+    // ended at; the exit then waits `L + W₂` blocks past it for any late
+    // pass. Mine them.
+    let tip = daemon.status().await.height.0;
+    claim_leg.fire(tip).await;
+    release_leg.fire(tip).await;
+    let stopped_at = arc
+        .read()
+        .await
+        .ledger
+        .serving_ends()
+        .await
+        .expect("the owner runs")
+        .get(&SLOT)
+        .copied()
+        .flatten()
+        .expect("the release leg saves the tip the stopped persona's serving ended at");
+    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
+        stopped_at,
+        shekyl_archival_retention::SettlementSchedule::effective(),
+    )
+    .expect("the reach fits");
+    eprintln!(
+        "the persona stopped at {stopped_at}; its last passes are recorded from {ready_from}"
+    );
+    daemon
+        .generate_blocks(ready_from.to_raw() - stopped_at.to_raw())
+        .await;
+    refresh(&arc).await;
     let mut sent = None;
     for look in 0..LOOKS {
         let tip = daemon.status().await.height.0;

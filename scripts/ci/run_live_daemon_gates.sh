@@ -417,8 +417,8 @@ ARMED_SLOW=(
   # §7): a complete-tree bond whose join registers its release's outputs,
   # the product unstake and the cadence's release leg paying the slot's
   # exit keys (REGISTERED_EXIT_OUTPUTS.md REO-D4), the scan, a close and
-  # reopen, and the cadence's drain leg. No shard fill; an eight-block
-  # epoch, so the exit waits for no late pass. Green on a build VM, debug
+  # reopen, and the cadence's drain leg. No shard fill and no levered
+  # schedule: the walk mines the exit's late-pass wait. Green on a build VM, debug
   # test build, release daemon, 2026-12-25: 339 s, with the release built
   # by the test.
   engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
