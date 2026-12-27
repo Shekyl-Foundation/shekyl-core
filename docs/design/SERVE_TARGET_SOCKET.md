@@ -14,7 +14,11 @@ it. It does not wait for Windows. Nothing is built yet. Rick ruled on
 2026-12-27 how the pre-flight's diagnostic fetch over the Unix socket
 runs and what the cutover's acceptance is, the macOS release line, and
 the send buffer's wording (§10). The diagnostic ran on 2026-12-27
-(§10 item 2, `BA-T63`).
+(§10 item 2, `BA-T63`). On its result Rick ruled the same day that the
+Unix socket is run again at send buffers of 32 KiB and 16 KiB before
+the first production commit (`BA-T64`), that `SH-Q4`'s buffer is the
+size that run selects, and what the cutover's acceptance must show
+(§5.2, §10).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -658,7 +662,7 @@ whole shard in 600 s (§5.2). That pace was measured against a lab peer
 reading the socket directly. What the stall rule serves through Tor is
 the floor in `REQUESTER_PROGRESS.md` §8 item 1.
 
-### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`)
+### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`, amended 2026-12-27)
 
 **Set on each accepted socket.** Over TCP the endpoint sets the size on
 the listener and relies on inheritance. Over the Unix socket it sets
@@ -666,12 +670,15 @@ the listener and relies on inheritance. Over the Unix socket it sets
 is what was measured, and it does not rest on whether a Unix listener's
 size is inherited on each system.
 
-**RULED (Rick, 2026-12-23):** `SEND_BUFFER_BYTES` becomes the effective
-buffer, 64 KiB. The size asked for is derived for each platform from
-it: half on Linux, which doubles what is asked (`socket(7)`,
-`SO_SNDBUF`). The assertion is on the effective size:
-`SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, 65,536 against
-150,000. A test reads `SO_SNDBUF` back after binding and fails above
+**RULED (Rick, 2026-12-23; amended 2026-12-27):** `SEND_BUFFER_BYTES`
+becomes the effective buffer, the size §10 item 2's buffer run selects
+(`BA-T64`); it is 64 KiB until the cutover. The size asked for is
+derived for each platform from it: half on Linux, which doubles what is
+asked (`socket(7)`, `SO_SNDBUF`). The assertion is on the effective
+size: `SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, at most 65,536
+against 150,000. The assertion's message and the "slowest pace this
+buffer is sized for" wording follow the selected size (§10 item 3). A
+test reads `SO_SNDBUF` back after binding and fails above
 `SEND_BUFFER_BYTES`.
 
 **What the buffer bounds.** Against a lab peer, not Tor: over the Unix
@@ -815,9 +822,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
   the condition that the name exists only in a directory the host has
   verified owner-only and unlistable by others, with no bind anywhere
   else (§4.4).
-- **`SH-Q4` — RULED — the buffer.** `SEND_BUFFER_BYTES` is the effective
-  buffer, 64 KiB; the ask is derived per platform; the assertion is on
-  the effective size; a test reads it back (§5.2).
+- **`SH-Q4` — RULED, amended 2026-12-27 — the buffer.**
+  `SEND_BUFFER_BYTES` is the effective buffer, the size `BA-T64`
+  selects (64 KiB until the cutover); the ask is derived per platform;
+  the assertion is on the effective size; a test reads it back (§5.2).
 - **`SH-Q5` — RULED, amended 2026-12-25 — where the socket helpers
   live.** A new small crate for the owner-only socket; the pipe's
   helpers stay in `shekyl-win-sec`; `shekyl-os-account` stays as ruled
@@ -908,6 +916,16 @@ All ruled by Rick on 2026-12-23, on the pull request.
      65,536-byte piece, as Linux's Unix stream socket reports room
      (§5.2)
      ([`serve_pace_unix_socket_20261227.md`](../benchmarks/serve_pace_unix_socket_20261227.md)).
+     On that result (Rick, 2026-12-27), and still before the first
+     production commit, the same arms run again over the Unix socket at
+     effective send buffers of 32 KiB and 16 KiB: unshaped, 7,000 and
+     5,000 bytes a second of link, 12 fetches each. It records the
+     holder's longest wait for room, the cuts by each rule (the 30 s
+     stall bound and the 600 s whole-response bound), and the unshaped
+     fetch times against 64 KiB. Registered as `BA-T64`. The size it
+     selects is `SH-Q4`'s effective buffer (§5.2). Windows over TCP is a
+     separate measurement: the same buffer sizes against the Windows
+     holder, after the Unix result is in.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
@@ -917,13 +935,18 @@ All ruled by Rick on 2026-12-23, on the pull request.
    tests of §5.4; invariant 4's comments reworded for the new target.
    The Unix connection drains through the same `close_gracefully` (§5.3).
    `OnionPort::loopback` and
-   `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES`'s
-   comment and its assertion's message say "the slowest pace this buffer
-   is sized for", and the comment adds that the working floor through Tor
-   was measured between 7,000 and 10,000 bytes a second of link (BA-T62);
-   §1's "the slowest pace served" changes to match (Rick, 2026-12-27). Its
-   acceptance is `BA-T63`'s 7,000 bytes-a-second arm, run again on the
-   cutover's build (Rick, 2026-12-27).
+   `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES` is the
+   size `BA-T64` selects (§5.2). Its comment and its assertion's message
+   say "the slowest pace this buffer is sized for"; the comment cites the
+   acceptance run's figures for the transport the build serves over, and
+   names BA-T62 as the TCP figure (the working floor through Tor measured
+   between 7,000 and 10,000 bytes a second of link); §1's "the slowest
+   pace served" changes to match (Rick, 2026-12-27). Its acceptance is
+   `BA-T63`'s arms run again on the cutover's build, on that buffer
+   (Rick, 2026-12-27): at 7,000 bytes a second, no stall cut and no wait
+   for room over 15 s; at 5,000, no stall cut, every fetch ended by the
+   600 s rule; unshaped, all whole, with a median time no worse than
+   today's.
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`
