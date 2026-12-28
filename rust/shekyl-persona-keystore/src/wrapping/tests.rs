@@ -94,15 +94,19 @@ const CREDS: &str = r#"case "$1" in
  --user) [ "$2" = decrypt ] || exit 8
    [ "$3" = "--name=wrapping-key" ] || { echo "Name in credential doesn't match expectations." >&2; exit 1; }
    /bin/cat ;;
- has-tpm2) exit 0 ;;
+ has-tpm2) echo yes ;;
  *) exit 9 ;;
 esac"#;
 
+/// The stand-ins, with systemd's marker absent (the tests that read the
+/// host make it) and the unit's credential directory under `programs`.
 fn tools(programs: &Path, creds_body: &str) -> Tools {
     Tools {
         systemd_creds: stand_in(programs, "systemd-creds", creds_body),
         systemctl: stand_in(programs, "systemctl", "exit 9"),
         credentials_root: programs.join("run-credentials"),
+        booted: programs.join("run-systemd-system"),
+        unit_credentials: programs.join("credstore.encrypted"),
     }
 }
 
@@ -504,11 +508,15 @@ fn an_absent_account_credential_is_absent_and_nothing_runs() {
 }
 
 /// The unit credential (systemd 250 to 255). The install encrypts a
-/// credential the unit loads, scoped to no account; the half reads the
-/// decrypted copy at `/run/credentials/<unit>/wrapping-key`, the path built
-/// from the record and not from the service manager's environment (rule
-/// 83). A unit started with no credential, as its fallback is, finds none.
-/// Red edit: read `$CREDENTIALS_DIRECTORY`.
+/// credential the unit loads, scoped to no account, into systemd's
+/// encrypted credential directory under the unit's name, making that
+/// directory this account's alone when it is absent; nothing of it is in
+/// the keystore's directory. The half reads the decrypted copy at
+/// `/run/credentials/<unit>/wrapping-key`, the path built from the record
+/// and not from the service manager's environment (rule 83). A unit
+/// started with no credential, as its fallback is, finds none. Red edits:
+/// read `$CREDENTIALS_DIRECTORY`; write the credential in the keystore's
+/// directory.
 #[test]
 fn the_unit_credential_is_read_at_its_fixed_path() {
     let dir = store_dir();
@@ -519,7 +527,25 @@ fn the_unit_credential_is_read_at_its_fixed_path() {
         binding: CredentialBinding::HostKey,
     };
     install_with(dir.path(), me(), &store, &tools).expect("install");
-    let made = dir.path().join(UNIT_CREDENTIAL_FILE);
+    let made = tools
+        .unit_credentials
+        .join(format!("{UNIT}.{CREDENTIAL_NAME}"));
+    assert_eq!(mode(&tools.unit_credentials), 0o700);
+    assert_eq!(mode(&made), 0o600);
+    assert_eq!(
+        unit_credential_file(&unit()),
+        Path::new(UNIT_CREDENTIAL_DIRECTORY).join(format!("{UNIT}.{CREDENTIAL_NAME}"))
+    );
+    let mut in_keystore: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    in_keystore.sort();
+    assert_eq!(
+        in_keystore,
+        [RECORD_FILE],
+        "only the record is the keystore's"
+    );
     assert_eq!(
         calls(programs.path(), "systemd-creds"),
         ["encrypt --with-key=host --name=wrapping-key - -".to_owned()]
@@ -623,41 +649,98 @@ fn systemds_version_is_read_from_its_first_line() {
     assert_eq!(systemd::systemd_version("systemd two"), None);
 }
 
-/// The install's host reading: the version from `systemctl --version`, and
-/// a TPM when `systemd-creds has-tpm2` succeeds. With no systemd, no TPM is
-/// asked for.
+/// The install's host reading. No systemd is its marker directory absent,
+/// and then nothing is run. Where it is present, the version is `systemctl
+/// --version`'s, and from 250 on the TPM is `has-tpm2`'s first word, whose
+/// exit status is the set of what is missing (systemd's source, 251 to
+/// 255), so a failure and "no" can share it: `yes` is a TPM, `no` and
+/// `partial` none. Red edit: read the TPM from the exit status.
 #[test]
 fn the_install_reads_the_host() {
     let programs = store_dir();
     let mut tools = tools(programs.path(), CREDS);
+    let host = |systemd, tpm| Host { systemd, tpm };
+    assert_eq!(systemd::detect(&tools).expect("read"), host(None, false));
+    assert!(calls(programs.path(), "systemctl").is_empty());
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+
+    std::fs::create_dir(&tools.booted).expect("systemd's marker");
     tools.systemctl = stand_in(
         programs.path(),
         "systemctl",
         "echo 'systemd 255 (255.4-1ubuntu8.19)'",
     );
     assert_eq!(
-        systemd::detect(&tools),
-        Host {
-            systemd: Some(255),
-            tpm: true
-        }
+        systemd::detect(&tools).expect("read"),
+        host(Some(255), true)
     );
-    tools.systemd_creds = stand_in(programs.path(), "systemd-creds", "exit 1");
+    for (said, exit) in [("no", 31), ("partial", 3)] {
+        tools.systemd_creds = stand_in(
+            programs.path(),
+            "systemd-creds",
+            &format!("echo {said}; echo -firmware; exit {exit}"),
+        );
+        assert_eq!(
+            systemd::detect(&tools).expect("read"),
+            host(Some(255), false),
+            "{said}"
+        );
+    }
+
+    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 249 (249.11)'");
+    let before = calls(programs.path(), "systemd-creds").len();
     assert_eq!(
-        systemd::detect(&tools),
-        Host {
-            systemd: Some(255),
-            tpm: false
-        }
+        systemd::detect(&tools).expect("read"),
+        host(Some(249), false)
     );
+    assert_eq!(
+        calls(programs.path(), "systemd-creds").len(),
+        before,
+        "below 250 there is no credential to bind, so no TPM is asked for"
+    );
+}
+
+/// A probe that fails is a refusal naming it, never "no systemd" or "no
+/// TPM": systemd's marker present and `systemctl` absent, failing, or
+/// naming no version; `has-tpm2` refused as an unknown command (systemd
+/// 250 has none), killed, silent, or writing past its limit. Red edits:
+/// take a failed `systemctl` for no systemd; take a failed `has-tpm2` for
+/// no TPM.
+#[test]
+fn a_probe_that_fails_refuses_the_install() {
+    let programs = store_dir();
+    let mut tools = tools(programs.path(), CREDS);
+    std::fs::create_dir(&tools.booted).expect("systemd's marker");
+
     tools.systemctl = programs.path().join("absent");
-    assert_eq!(
-        systemd::detect(&tools),
-        Host {
-            systemd: None,
-            tpm: false
+    for body in [
+        "",
+        "exit 1",
+        "echo 'launchd 1'",
+        "/usr/bin/head -c 5000 /dev/zero",
+    ] {
+        if !body.is_empty() {
+            tools.systemctl = stand_in(programs.path(), "systemctl", body);
         }
-    );
+        assert!(
+            matches!(systemd::detect(&tools), Err(DetectError::Version { .. })),
+            "{body:?}"
+        );
+    }
+
+    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 250 (250.3)'");
+    for body in [
+        "echo 'Unknown command verb has-tpm2.' >&2; exit 1",
+        "kill -9 $$",
+        "exit 0",
+        "/usr/bin/head -c 5000 /dev/zero",
+    ] {
+        tools.systemd_creds = stand_in(programs.path(), "systemd-creds", body);
+        match systemd::detect(&tools) {
+            Err(DetectError::Tpm { version: 250, .. }) => {}
+            other => panic!("{body:?}: expected the TPM probe's refusal, got {other:?}"),
+        }
+    }
 }
 
 /// A decrypt that fails and also writes past a key is the refusal, with
@@ -792,6 +875,81 @@ fn an_install_judges_the_directory_as_the_halfs() {
     assert!(calls(programs.path(), "systemd-creds").is_empty());
     assert!(dir.path().join(RECORD_FILE).symlink_metadata().is_err());
     assert!(dir.path().join(KEY_FILE).symlink_metadata().is_err());
+}
+
+/// The staged file is given to the half's account through its creating
+/// handle. A link another process puts at the staged name before the
+/// commit leaves its target's mode as it was: nothing after the create
+/// names the staged file to change it. The superuser's half of this, the
+/// owner, is the probe on a real install. Red edit: set the mode by the
+/// staged path after `staged` runs.
+#[test]
+fn a_link_at_the_staged_name_leaves_its_target_alone() {
+    let dir = store_dir();
+    let elsewhere = store_dir();
+    let target = elsewhere.path().join("target");
+    std::fs::write(&target, b"not the half's").expect("write");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let record = dir.path().join(RECORD_FILE);
+    let planted = std::cell::Cell::new(false);
+    publish_staged(&record, b"record", Some(me()), |staged| {
+        std::fs::remove_file(staged).expect("remove the staged file");
+        std::os::unix::fs::symlink(&target, staged).expect("plant the link");
+        planted.set(true);
+    })
+    .expect("publish");
+    assert!(
+        planted.get(),
+        "the link was planted between create and commit"
+    );
+    assert_eq!(mode(&target), 0o644, "the target's mode is untouched");
+    assert_eq!(std::fs::read(&target).expect("read"), b"not the half's");
+}
+
+/// The staged file is the half's, mode `0600`, from its creating handle,
+/// whatever the umask left. Red edit: create it without the owner.
+#[test]
+fn a_published_file_is_the_halfs_with_its_mode() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = store_dir();
+    let record = dir.path().join(RECORD_FILE);
+    publish(&record, b"record", Some(me())).expect("publish");
+    let meta = std::fs::symlink_metadata(&record).expect("metadata");
+    assert!(meta.file_type().is_file());
+    assert_eq!((meta.uid(), meta.gid()), (me().uid, me().gid));
+    assert_eq!(meta.mode() & 0o777, 0o600);
+}
+
+/// systemd's credential directory that others can enter is refused, and
+/// the unit's credential is not written there. Red edit: drop its
+/// judgment.
+#[test]
+fn a_unit_credential_directory_others_can_enter_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    std::fs::create_dir(&tools.unit_credentials).expect("mkdir");
+    std::fs::set_permissions(
+        &tools.unit_credentials,
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("chmod");
+    let store = WrappingStore::UnitCredential {
+        unit: unit(),
+        binding: CredentialBinding::HostKey,
+    };
+    match install_with(dir.path(), me(), &store, &tools) {
+        Err(InstallError::Directory { dir: refused, .. }) => {
+            assert_eq!(refused, tools.unit_credentials);
+        }
+        other => panic!("expected the directory refusal, got {other:?}"),
+    }
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+    assert!(std::fs::read_dir(&tools.unit_credentials)
+        .expect("list")
+        .next()
+        .is_none());
+    assert!(dir.path().join(RECORD_FILE).symlink_metadata().is_err());
 }
 
 /// The install's lock is the directory itself: a second holder blocks,
