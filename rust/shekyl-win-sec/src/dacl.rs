@@ -7,7 +7,7 @@
 //! for the daemon configuration's allowlist (`DAEMON_CONFIG_CUTOVER.md`
 //! §2.4): write is permitted only to SYSTEM, Administrators, TrustedInstaller and the
 //! daemon's own account, and any other access-control entry that grants
-//! it refuses, whatever it names. [`keystore_directory`] is the staking
+//! it refuses, whatever it names. [`keystore_directory`](crate::dacl::keystore_directory) is the staking
 //! service's store: listing and adding a file are refused too, and a
 //! conditional entry is refused rather than judged from the part this
 //! walk can see.
