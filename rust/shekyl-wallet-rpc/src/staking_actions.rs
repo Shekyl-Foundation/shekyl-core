@@ -79,7 +79,7 @@ fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
 }
 
 /// Params for `unstake` and `collect_unstaked`: none. The wire never names
-/// a slot, a fee, or a destination — both verbs resolve their persona
+/// a slot, a fee, or a destination — both verbs resolve their slot
 /// engine-side (the `first_stake` precedent) — and `deny_unknown_fields`
 /// is what makes those absences enforced rather than prose (F-1): a client
 /// steering with `p_slot` / `amount` / `fee` gets `-32602`.
@@ -108,12 +108,12 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
         .map_err(|e| WalletRpcError::InternalError(format!("serialize unstake: {e}")))
 }
 
-/// `collect_unstaked` — sweep one pass of the released exit collateral to
-/// this wallet's principal. A pass spends every coin that persona holds.
-/// [`CollectUnstakedResult`] carries `another_pool_remains`: another
-/// released stake can still have funds to collect. `nothing-left` means
-/// the collection is already complete and the funded-gated retirement
-/// proceeds on its own.
+/// `collect_unstaked` — drain one slot's exit keys, where a release paid the
+/// stake back, to this wallet's own address: the drain the wallet runs by
+/// itself at each chain advance, asked for now (`INPUT_GRAMMAR.md`
+/// IG-Q135). [`CollectUnstakedResult`] carries `another_pool_remains`:
+/// another slot's exit keys can still hold outputs. `nothing-left` means
+/// the collection is already complete.
 pub(crate) async fn collect_unstaked(
     params: &Value,
     at_tip: AtTip<'_>,

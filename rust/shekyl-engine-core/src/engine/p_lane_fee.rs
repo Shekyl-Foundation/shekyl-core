@@ -391,7 +391,7 @@ pub(crate) struct StakeRequirement {
     pub(crate) post_fee: AtomicUnits,
     /// The exit's fee.
     pub(crate) exit_fee: AtomicUnits,
-    /// The fee of collecting the released bond.
+    /// The fee of collecting the released bond from the exit keys.
     pub(crate) collect_fee: AtomicUnits,
     total: AtomicUnits,
 }
@@ -417,9 +417,11 @@ impl StakeRequirement {
 /// - **The post** spends the one output the stake's funding creates, and its
 ///   input carries every shard id, so its fee grows with the set.
 /// - **The exit** is a `Release` of that bond. It spends the persona's two
-///   coins, which with no claim made are the post's two outputs (SL-D13).
-/// - **The collect** is the drain that empties the persona after the exit. It
-///   spends the persona's two coins as well, the exit's outputs.
+///   coins, which with no claim made are the post's two outputs (SL-D13),
+///   and pays the slot's exit keys (`STAKING_SERVICE.md` §7).
+/// - **The collect** is the drain of the exit keys to the wallet's own
+///   address after the exit (`cadence/exit_drain.rs`). It spends the exit's
+///   two outputs, priced as the drain, a transfer of that shape.
 ///
 /// No claim is priced: one pays its own fee from its reward, and goes out
 /// only when the reward is more than the fee.

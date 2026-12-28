@@ -452,10 +452,11 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         arc.read()
             .await
             .ledger
-            .exit_slots_holding()
+            .exit_holdings()
             .await
             .expect("the ledger owner runs")
-            .is_empty(),
+            .values()
+            .all(|holding| !holding.holds_any()),
         "the exit keys hold nothing more"
     );
     eprintln!(

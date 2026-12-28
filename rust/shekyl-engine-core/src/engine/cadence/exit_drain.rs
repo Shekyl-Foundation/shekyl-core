@@ -25,10 +25,11 @@ use std::pin::Pin;
 use std::sync::Weak;
 
 use shekyl_engine_state::KeySet;
+use shekyl_units::AtomicUnits;
 
 use super::super::error::{SendError, SubmitError};
 use super::super::ledger_owner::{LedgerHandle, LedgerStopped};
-use super::super::pending::{FeePriority, TxDestination};
+use super::super::pending::{FeePriority, SubmitReceipt, TxDestination};
 use super::super::signer::EngineSignerKind;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
@@ -40,7 +41,13 @@ use super::{CadenceLeg, WeakEngine};
 #[derive(Debug)]
 pub(crate) enum ExitDrain {
     /// The drain left for the node. The send journal holds its row.
-    Sent,
+    Sent {
+        /// The node's verdict on the drain.
+        receipt: SubmitReceipt,
+        /// What the drain pays the wallet's own address: everything the
+        /// slot's exit keys could spend, less the fee.
+        amount: AtomicUnits,
+    },
     /// Nothing could be built now. Most refusals lift with time: an output
     /// not yet spendable, the tree behind, a drain in flight.
     NotBuilt(SendError),
@@ -58,57 +65,71 @@ where
     P: PendingTxEngine,
     F: PersistenceEngine,
 {
-    /// Drain every slot whose exit keys hold an output, to the wallet's
-    /// own address. Answers what happened for each slot looked at; an
-    /// empty answer is a wallet whose exit keys hold nothing.
+    /// Drain every slot whose exit keys hold an output a build can spend,
+    /// to the wallet's own address. Answers what happened for each slot
+    /// looked at; an empty answer is a wallet whose exit keys hold nothing
+    /// spendable now.
     ///
     /// # Errors
     ///
     /// [`LedgerStopped`] when the wallet is closing.
     pub(crate) async fn drain_exit_keys(&self) -> Result<BTreeMap<u32, ExitDrain>, LedgerStopped> {
-        let slots = self.ledger.exit_slots_holding().await?;
+        let holdings = self.ledger.exit_holdings().await?;
         let mut done = BTreeMap::new();
-        if slots.is_empty() {
-            return Ok(done);
-        }
-        let to = match self.primary_address().encode() {
-            Ok(address) => TxDestination::Address(address),
-            Err(_) => {
-                // The wallet's own address always encodes; refuse each
-                // slot rather than build to nothing.
-                for slot in slots {
-                    done.insert(
-                        slot,
-                        ExitDrain::NotBuilt(SendError::BuildInvariant {
-                            reason: "the wallet's own address did not encode",
-                        }),
-                    );
-                }
-                return Ok(done);
+        for (slot, holding) in holdings {
+            if holding.spendable {
+                done.insert(slot, self.drain_exit_slot(slot).await);
             }
-        };
-        for slot in slots {
-            let built = self
-                .pending
-                .build_sweep(KeySet::ExitSlot(slot), to.clone(), FeePriority::Standard)
-                .await;
-            let outcome = match built {
-                Err(refused) => ExitDrain::NotBuilt(refused),
-                Ok(pending) => match self.pending.submit(pending.id, pending.content_gen).await {
-                    Ok(_receipt) => ExitDrain::Sent,
-                    Err(not_sent) => {
-                        // Free the inputs for the next look. A reservation
-                        // the submit already released is not an error here.
-                        if let Err(kept) = self.discard_pending_tx(pending.id) {
-                            tracing::warn!(p_slot = slot, error = %kept, "exit drain: the unsent build's reservation was not released");
-                        }
-                        ExitDrain::NotSent(not_sent)
-                    }
-                },
-            };
-            done.insert(slot, outcome);
         }
         Ok(done)
+    }
+
+    /// Drain one slot's exit keys to the wallet's own address: one sweep of
+    /// every output they can spend now, built and submitted on the ordinary
+    /// send path. The drain the cadence runs and the one `stake collect`
+    /// asks for are this one (`INPUT_GRAMMAR.md` IG-Q135).
+    pub(crate) async fn drain_exit_slot(&self, slot: u32) -> ExitDrain {
+        let Ok(address) = self.primary_address().encode() else {
+            // The wallet's own address always encodes; refuse rather than
+            // build to nothing.
+            return ExitDrain::NotBuilt(SendError::BuildInvariant {
+                reason: "the wallet's own address did not encode",
+            });
+        };
+        let built = self
+            .pending
+            .build_sweep(
+                KeySet::ExitSlot(slot),
+                TxDestination::Address(address),
+                FeePriority::Standard,
+            )
+            .await;
+        let pending = match built {
+            Ok(pending) => pending,
+            Err(refused) => return ExitDrain::NotBuilt(refused),
+        };
+        let amount =
+            AtomicUnits::checked_sum(pending.recipients.iter().map(|r| r.amount_atomic_units));
+        let Some(amount) = amount else {
+            // A sweep pays what one slot's outputs hold, which a u64 holds.
+            if let Err(kept) = self.discard_pending_tx(pending.id) {
+                tracing::warn!(p_slot = slot, error = %kept, "exit drain: the unsent build's reservation was not released");
+            }
+            return ExitDrain::NotBuilt(SendError::BuildInvariant {
+                reason: "the sweep's recipient amounts overflowed",
+            });
+        };
+        match self.pending.submit(pending.id, pending.content_gen).await {
+            Ok(receipt) => ExitDrain::Sent { receipt, amount },
+            Err(not_sent) => {
+                // Free the inputs for the next look. A reservation the
+                // submit already released is not an error here.
+                if let Err(kept) = self.discard_pending_tx(pending.id) {
+                    tracing::warn!(p_slot = slot, error = %kept, "exit drain: the unsent build's reservation was not released");
+                }
+                ExitDrain::NotSent(not_sent)
+            }
+        }
     }
 }
 
@@ -169,7 +190,7 @@ where
             };
             for (slot, outcome) in done {
                 match outcome {
-                    ExitDrain::Sent => {
+                    ExitDrain::Sent { .. } => {
                         tracing::info!(
                             p_slot = slot,
                             "exit drain: sent to the wallet's own address"

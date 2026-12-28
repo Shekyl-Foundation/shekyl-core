@@ -108,6 +108,20 @@ fn scanned(
     )
 }
 
+/// A pending block holding the saved finding that each `(slot, persona)` was
+/// slashed to zero.
+fn slashed(found: &[(u32, PCanonicalId)]) -> PendingPostBlock {
+    let mut block = PendingPostBlock::empty();
+    for &(slot, persona) in found {
+        assert!(block.note_slashed_exit(shekyl_engine_state::SlashedExit {
+            p_slot: PSlot::from_raw(slot),
+            persona,
+            noted_at: BlockHeight::from_raw(4_000),
+        }));
+    }
+    block
+}
+
 fn sealed_drain(id: PCanonicalId, block: &mut PendingPostBlock) {
     let g = block.generation();
     assert_eq!(
@@ -242,21 +256,28 @@ fn a_stopped_persona_is_owed_one_exit() {
     );
 }
 
-/// A stopped persona whose exit is observed and whose pool still holds
-/// funding is owed one sweep, naming its own slot; one with a drain sealed is
-/// counted, not swept again; one with an empty pool, or whose exit is not
-/// observed, is owed none. Red edit: drop the pool filter, and slot 7's empty
-/// pool is swept on every advance.
+/// A stopped persona found slashed to zero whose pool still holds its coins
+/// is owed one drain, naming its own slot; one with a drain sealed is
+/// counted, not drained again; one with an empty pool is owed none. A
+/// released persona is owed no drain even with coins on its keys: its
+/// release spent its pair and paid the exit keys, which the exit-key drain
+/// empties. Red edits: drop the pool filter, and slot 7's empty pool is
+/// drained on every advance; count a released persona, and slot 9's
+/// coins are drained from the persona's keys.
 #[test]
-fn an_exited_persona_with_funds_is_owed_one_sweep() {
+fn a_slashed_persona_with_funds_is_owed_one_drain_and_a_released_one_none() {
     let stopped: BTreeMap<_, _> = [(5, 1), (2, 2), (7, 3), (9, 4)]
         .into_iter()
         .map(|(s, b)| (PSlot::from_raw(s), persona(b)))
         .collect();
-    // Personas 1, 2 and 3 exited; 1 and 2 hold funds, 2 has a drain sealed;
-    // persona 4 is neither bonded nor exited (its stop outlived an ended plan).
-    let pscan = pooled(&[], &[persona(1), persona(2), persona(3)], &[5, 2, 9]);
-    let mut block = PendingPostBlock::empty();
+    // Personas 1, 2 and 3 were slashed to zero; 1 and 2 hold funds, 2 has a
+    // drain sealed; persona 4 was released and holds funds.
+    let pscan = pooled(
+        &[persona(1), persona(2), persona(3)],
+        &[persona(4)],
+        &[5, 2, 9],
+    );
+    let mut block = slashed(&[(5, persona(1)), (2, persona(2)), (7, persona(3))]);
     sealed_drain(persona(2), &mut block);
     assert_eq!(
         release_candidates(&stopped, &pscan, Some(&block)),
@@ -266,9 +287,15 @@ fn an_exited_persona_with_funds_is_owed_one_sweep() {
             ..Candidates::default()
         }
     );
+    assert!(!drain_owed(
+        &pscan,
+        Some(&block),
+        PSlot::from_raw(9),
+        &persona(4)
+    ));
 }
 
-/// A coin somebody else sent to an exited persona is never returned
+/// A coin somebody else sent to a slashed persona is never returned
 /// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3), so a pool of nothing else
 /// owes nothing: no sweep is tried on every advance, and a new stake is not
 /// held back by it. Red edit: read the pool's rows rather than the persona's
@@ -280,17 +307,18 @@ fn a_strangers_coin_leaves_no_drain_owed() {
         lineage: MintLineageOutput::ExternalTransfer,
         ..funding(5, 1)
     };
-    let pscan = scanned(&[], &[persona(1)], vec![stray]);
+    let pscan = scanned(&[persona(1)], &[], vec![stray]);
+    let block = slashed(&[(5, persona(1))]);
     assert_eq!(
-        release_candidates(&stopped, &pscan, None),
+        release_candidates(&stopped, &pscan, Some(&block)),
         Candidates::default()
     );
-    assert!(!stopped_drain_owed(&stopped, &pscan, None));
+    assert!(!stopped_drain_owed(&stopped, &pscan, Some(&block)));
 }
 
-/// A stopped persona's funds are owed back while its exit is observed and its
-/// pool holds funding, sealed drain or not; an empty pool and a persona still
-/// in its cooldown owe nothing yet (`SINGLE_STAKE_ENTRY.md` SV-Q6). Red edit:
+/// A slashed persona's funds are owed back while its pool holds them, sealed
+/// drain or not; an empty pool, a persona still in its cooldown and a
+/// released one owe nothing (`SINGLE_STAKE_ENTRY.md` SV-Q6). Red edit:
 /// count only unsealed drains, and a sealed drain lets the next stake fund.
 #[test]
 fn a_stopped_drain_is_owed_until_it_is_swept() {
@@ -299,24 +327,32 @@ fn a_stopped_drain_is_owed_until_it_is_swept() {
         stopped_drain_owed(&stopped, pscan, block)
     };
 
-    assert!(owed(&pooled(&[], &[persona(1)], &[5]), None), "funds owed");
-    let mut block = PendingPostBlock::empty();
+    let found = slashed(&[(5, persona(1))]);
+    assert!(
+        owed(&pooled(&[persona(1)], &[], &[5]), Some(&found)),
+        "funds owed"
+    );
+    let mut block = found.clone();
     sealed_drain(persona(1), &mut block);
     assert!(
-        owed(&pooled(&[], &[persona(1)], &[5]), Some(&block)),
+        owed(&pooled(&[persona(1)], &[], &[5]), Some(&block)),
         "a sealed drain is still returning the funds"
     );
     assert!(
-        !owed(&pooled(&[], &[persona(1)], &[]), None),
+        !owed(&pooled(&[persona(1)], &[], &[]), Some(&found)),
         "an empty pool owes nothing"
     );
     assert!(
         !owed(&pooled(&[persona(1)], &[], &[5]), None),
         "a persona in its cooldown is still bonded"
     );
+    assert!(
+        !owed(&pooled(&[], &[persona(1)], &[5]), None),
+        "a released persona's funds left with its release, to the exit keys"
+    );
 }
 
-/// `first_stake` refuses while a stopped persona's funds are returning, before
+/// `first_stake` refuses while a slashed persona's funds are returning, before
 /// it looks at the slot, and a stopped persona still in its cooldown does not
 /// hold a new stake back (SV-Q6). Red edit: drop the stopped-drain check from
 /// `first_stake`, and the first stake is refused for its slot instead.
@@ -327,12 +363,13 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
         amount: AtomicUnits::from_raw(1_000_000_000),
     };
 
-    let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[], &[id], &[3])).await;
+    let (_tmp, arc, _leg, _state) = sealed_staker(3, 61, |id| pooled(&[id], &[], &[3])).await;
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
         .await
         .expect("save the stop");
+    note_slashed(&arc, 3).await;
     let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
         .expect_err("the stopped persona's funds are returning");
@@ -451,6 +488,28 @@ async fn sealed_staker(
     (tmp, arc, leg, state)
 }
 
+/// Save the finding that the persona at `slot` was slashed to zero.
+async fn note_slashed(arc: &Arc<RwLock<Engine<SoloSigner>>>, slot: u32) {
+    let g = arc.read().await;
+    let id = g
+        .stake_handle()
+        .expect("staker")
+        .persona_canonical_id(PSlot::from_raw(slot))
+        .await
+        .expect("persona id");
+    g.pending_store()
+        .mutate(|block| {
+            let noted = block.note_slashed_exit(shekyl_engine_state::SlashedExit {
+                p_slot: PSlot::from_raw(slot),
+                persona: id,
+                noted_at: BlockHeight::from_raw(4_000),
+            });
+            (noted, ())
+        })
+        .await
+        .expect("save the finding");
+}
+
 /// What the epoch-claim leg, which fires first, records of a persona it finds
 /// owed no claim at [`tip`]'s settled epoch.
 async fn claims_settled(arc: &Arc<RwLock<Engine<SoloSigner>>>, slot: u32) {
@@ -524,13 +583,15 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
         "evaluated and owed nothing: the exit reached the seam"
     );
 
-    // Exited with its coins in the pool: the drain waits the same way.
-    let (_tmp, arc, mut leg, state) = sealed_staker(3, 79, |id| pooled(&[], &[id], &[3])).await;
+    // Slashed to zero with its coins in the pool: the drain waits the same
+    // way.
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 79, |id| pooled(&[id], &[], &[3])).await;
     arc.read()
         .await
         .persist_stop(slot)
         .await
         .expect("save the stop");
+    note_slashed(&arc, 3).await;
     leg.fire(next_close).await;
     let s = state.lock().expect("state");
     assert_eq!(s.quiet, None, "the drain is owed and waits for the claims");
@@ -604,17 +665,18 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
     );
 }
 
-/// Once the exit is observed the leg returns the funds: a stopped persona
-/// with an empty pool is owed nothing and the leg goes quiet until the close;
-/// one whose pool holds funds reaches the drain, whose fee read on this rig's
-/// unreachable daemon is a wait read again on the next advance. Red edit:
-/// drop the drain step, and the funded pool quiets the leg as if nothing were
-/// owed.
+/// Once the release is observed the leg owes the persona nothing: the
+/// release paid the exit keys, so the leg goes quiet until the close even
+/// with coins on the persona's keys. A slashed persona whose pool holds its
+/// coins reaches the drain, whose fee read on this rig's unreachable daemon
+/// is a wait read again on the next advance. Red edits: drain a released
+/// persona's pool, and the first case reaches the drain; drop the drain
+/// step, and the slashed pool quiets the leg as if nothing were owed.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_observed_exit_returns_the_funds() {
+async fn a_released_persona_is_owed_nothing_and_a_slashed_one_its_drain() {
     let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
 
-    let (_tmp, arc, mut leg, state) = sealed_staker(3, 53, |id| pooled(&[], &[id], &[])).await;
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 53, |id| pooled(&[], &[id], &[3])).await;
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
@@ -624,18 +686,19 @@ async fn an_observed_exit_returns_the_funds() {
     assert_eq!(
         state.lock().expect("state").quiet,
         Some((settled, BTreeSet::from([3]))),
-        "an exited persona with an empty pool is owed nothing"
+        "a released persona is owed nothing"
     );
 
-    let (_tmp, arc, mut leg, state) = sealed_staker(3, 59, |id| pooled(&[], &[id], &[3])).await;
+    let (_tmp, arc, mut leg, state) = sealed_staker(3, 59, |id| pooled(&[id], &[], &[3])).await;
     arc.read()
         .await
         .persist_stop(PSlot::from_raw(3))
         .await
         .expect("save the stop");
+    note_slashed(&arc, 3).await;
     leg.fire(tip()).await;
     let s = state.lock().expect("state");
-    assert_eq!(s.quiet, None, "the funded pool's sweep is owed");
+    assert_eq!(s.quiet, None, "the slashed pool's drain is owed");
     assert!(s.warned.is_empty(), "a node that cannot price it is a wait");
 }
 

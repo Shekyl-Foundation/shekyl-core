@@ -379,16 +379,27 @@ fn an_input_is_found_only_under_its_own_key_set() {
     );
 }
 
-/// The drain leg is told of a slot only while its exit keys hold an output
-/// that can be spent: a slot whose outputs are all spent is not named, and
-/// a wallet that has scanned nothing names none. Red edit: answer every
-/// slot with a row in `exit_slots_holding_of`.
+/// Each slot the exit-key scan has seen paid is answered with what its exit
+/// keys hold: a spendable output while one is, nothing once every output is
+/// spent (the slot still answered, so "all collected" differs from "never
+/// paid"), and no slot from a wallet that has scanned nothing. Red edits:
+/// drop a slot whose outputs are all spent; count a spent output as
+/// spendable.
 #[test]
-fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
+fn each_paid_slot_is_answered_with_what_its_exit_keys_hold() {
+    use super::ExitHolding;
+    let depth = shekyl_engine_state::MIN_REORG_DEPTH;
     let wallet = wallet_with_an_exit_output();
     assert_eq!(
-        super::exit_slots_holding_of(&wallet, shekyl_engine_state::MIN_REORG_DEPTH),
-        std::collections::BTreeSet::from([3])
+        super::exit_holdings_of(&wallet, depth),
+        std::collections::BTreeMap::from([(
+            3,
+            ExitHolding {
+                spendable: true,
+                incoming: false,
+                in_flight: false,
+            }
+        )])
     );
 
     let mut spent = wallet_with_an_exit_output();
@@ -396,7 +407,12 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
     row.spent = true;
     row.spent_height = Some(BlockHeight::from_raw(TIP));
     row.spending_tx_hash = Some(TxHash::from_bytes([0xD1; 32]));
-    assert!(super::exit_slots_holding_of(&spent, shekyl_engine_state::MIN_REORG_DEPTH).is_empty());
+    let all_spent = super::exit_holdings_of(&spent, depth);
+    assert_eq!(
+        all_spent,
+        std::collections::BTreeMap::from([(3, ExitHolding::default())])
+    );
+    assert!(!all_spent[&3].holds_any());
 
     let mut unscanned = WalletLedger::empty();
     unscanned
@@ -407,9 +423,7 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
             details: output(2),
             record_differs: false,
         });
-    assert!(
-        super::exit_slots_holding_of(&unscanned, shekyl_engine_state::MIN_REORG_DEPTH).is_empty()
-    );
+    assert!(super::exit_holdings_of(&unscanned, depth).is_empty());
 }
 
 /// A build counts an output ready only once its block is finality-deep

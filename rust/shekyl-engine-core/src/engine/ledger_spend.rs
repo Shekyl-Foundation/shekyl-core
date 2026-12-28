@@ -23,7 +23,7 @@
 //! of a send leave only after the save that records them is on disk, and a
 //! verdict's edit is saved with the verdict.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
@@ -422,13 +422,14 @@ impl LedgerHandle {
         self.ask(UnheldSendOf { txid }).await
     }
 
-    /// The staking slots whose exit keys hold an output a build can spend
-    /// at the tip, by the one classifier ([`TransferDetails::state`]): what
-    /// the drain from the exit keys can move now. An output not yet
-    /// mature, or held by a drain in flight, is not counted, so a look
-    /// while one waits builds nothing.
-    pub(crate) async fn exit_slots_holding(&self) -> Result<BTreeSet<u32>, LedgerStopped> {
-        self.ask(ExitSlotsHolding).await
+    /// What each staking slot's exit keys hold at the tip, by the one
+    /// classifier ([`TransferDetails::state`]): every slot the exit-key
+    /// scan has seen paid, a slot whose outputs are all spent included.
+    /// The drain moves a slot's [`ExitHolding::spendable`] outputs; an
+    /// output not yet mature, or held by a drain in flight, is not
+    /// spendable, so a look while one waits builds nothing.
+    pub(crate) async fn exit_holdings(&self) -> Result<BTreeMap<u32, ExitHolding>, LedgerStopped> {
+        self.ask(ExitHoldings).await
     }
 
     /// The journal's half of every held send.
@@ -729,47 +730,68 @@ impl Message<UnheldSendOf> for LedgerActor {
     }
 }
 
-/// [`LedgerHandle::exit_slots_holding`].
-pub(crate) struct ExitSlotsHolding;
+/// What one staking slot's exit keys hold at the wallet's tip, by the one
+/// classifier ([`TransferDetails::state`]). Each field says whether at
+/// least one of the slot's outputs is in that state; a slot whose outputs
+/// are all spent has every field `false`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExitHolding {
+    /// An output a build can spend now.
+    pub(crate) spendable: bool,
+    /// An output received and not spendable yet: not mature, or not the
+    /// session's reorg depth deep.
+    pub(crate) incoming: bool,
+    /// An output a send of this wallet carries, in flight.
+    pub(crate) in_flight: bool,
+}
 
-impl Message<ExitSlotsHolding> for LedgerActor {
-    type Reply = Answer<BTreeSet<u32>>;
+impl ExitHolding {
+    /// Whether the slot's exit keys still hold anything unspent.
+    pub(crate) fn holds_any(self) -> bool {
+        self.spendable || self.incoming || self.in_flight
+    }
+}
 
-    async fn handle(
-        &mut self,
-        _: ExitSlotsHolding,
-        _: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(exit_slots_holding_of(
+/// [`LedgerHandle::exit_holdings`].
+pub(crate) struct ExitHoldings;
+
+impl Message<ExitHoldings> for LedgerActor {
+    type Reply = Answer<BTreeMap<u32, ExitHolding>>;
+
+    async fn handle(&mut self, _: ExitHoldings, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        Ok(exit_holdings_of(
             &self.state.ledger,
             self.state.send_end.max_reorg_depth,
         ))
     }
 }
 
-/// The slots whose exit keys hold an output that can be spent at the
-/// wallet's tip under the session's reorg depth: not spent, not locked by
-/// a send in flight, past its maturity and that depth. A wallet that has
-/// scanned nothing holds nothing to spend.
-fn exit_slots_holding_of(wallet: &WalletLedger, reorg_depth: BlockCount) -> BTreeSet<u32> {
+/// Each slot the exit-key scan has seen paid, with what its exit keys hold
+/// at the wallet's tip under the session's reorg depth. A wallet that has
+/// scanned nothing has no tip to judge at, and answers no slot.
+fn exit_holdings_of(wallet: &WalletLedger, reorg_depth: BlockCount) -> BTreeMap<u32, ExitHolding> {
     let Some(tip) = wallet.ledger.height() else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     with_spend_rule!(SpendHorizon::at_tip(tip, reorg_depth), |rule| {
-        exit_slots_holding_under(wallet, rule)
+        exit_holdings_under(wallet, rule)
     })
 }
 
-/// [`exit_slots_holding_of`]'s walk under one resolved rule.
-fn exit_slots_holding_under<R: Rule>(wallet: &WalletLedger, rule: R) -> BTreeSet<u32> {
+/// [`exit_holdings_of`]'s walk under one resolved rule.
+fn exit_holdings_under<R: Rule>(wallet: &WalletLedger, rule: R) -> BTreeMap<u32, ExitHolding> {
     let locks = wallet.spend_locks();
-    wallet
-        .ledger
-        .exit_transfers()
-        .iter()
-        .filter(|held| held.details.state(rule, &locks) == OutputState::Spendable)
-        .map(|held| held.slot)
-        .collect()
+    let mut holdings: BTreeMap<u32, ExitHolding> = BTreeMap::new();
+    for held in wallet.ledger.exit_transfers() {
+        let holding = holdings.entry(held.slot).or_default();
+        match held.details.state(rule, &locks) {
+            OutputState::Spendable => holding.spendable = true,
+            OutputState::Incoming => holding.incoming = true,
+            OutputState::InFlight => holding.in_flight = true,
+            OutputState::Spent | OutputState::Unspendable => {}
+        }
+    }
+    holdings
 }
 
 /// [`LedgerHandle::held_rows`].

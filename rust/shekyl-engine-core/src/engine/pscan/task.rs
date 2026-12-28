@@ -44,11 +44,10 @@ use crate::engine::stake_engine::{
 /// [`BondPostKind::Release`]). This retire path fires when pscan sees a
 /// confirmed Release, and with PR-C the whole arc feeding it is live: the
 /// producer (`AssembleRelease`), the dispatch seam (`Engine::submit_release`),
-/// and the user-facing verbs (`StakeFacade::unstake` posts the exit;
-/// `collect_unstaked`'s terminal sweep is what finally empties a slot so
-/// the funded gate below can clear — until PR-C no user path could produce
-/// that zero, so this consumer had passing coverage and no production
-/// reach). The byte equivalence is pinned by a `scan_step` test so the two
+/// and the user-facing verb (`StakeFacade::unstake` stops the persona). The
+/// `Release` spends the persona's coins with its bond and pays the slot's
+/// exit keys, so the release itself empties the slot and the funded gate
+/// below clears. The byte equivalence is pinned by a `scan_step` test so the two
 /// crates' assignments cannot drift.
 const RELEASE_POST_KIND: u8 = BondPostKind::Release as u8;
 

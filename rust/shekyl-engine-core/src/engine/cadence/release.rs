@@ -9,10 +9,11 @@
 //! (`SINGLE_STAKE_ENTRY.md` SV-Q5). This leg is the rest of the sequence: once
 //! consensus admits the exit (the CEN-J16 cooldown elapsed, the slashes through
 //! the persona's last-served epoch settled), it posts the `Release` through
-//! [`Engine::submit_release`]; once the `Release` is observed, it sends the
-//! persona's two coins to the principal through [`Engine::submit_drain`], naming the
-//! stopped persona's slot. Nothing is asked of the user between the stop and
-//! the funds' return, so a refusal that only time lifts is a wait, never a
+//! [`Engine::submit_release`]. The `Release` spends the persona's two coins
+//! with its bond and pays the slot's exit keys (`STAKING_SERVICE.md` §7),
+//! and the exit-key drain leg returns them to the wallet's own address
+//! (`exit_drain.rs`). Nothing is asked of the user between the stop and the
+//! funds' return, so a refusal that only time lifts is a wait, never a
 //! fault.
 //!
 //! **The last passes first** (ruled 2026-12-23). Consensus reads the
@@ -25,16 +26,17 @@
 //! `ReleaseRecordState::ensure_exit_ready`). From there the cooldown counts
 //! every pass the persona earned.
 //!
-//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1). The
-//! claim, the exit and the drain spend the same two coins, so each step waits
-//! for the claims the persona is owed: the cooldown runs at least one
-//! settlement close past its last served epoch, and with the wait above that
-//! epoch is the last one it earned in, so every epoch it earned is
-//! claimable by the time its `Release` can be legal, and the epoch-claim leg
-//! fires before this one. What this leg waits for is that leg's finding that
-//! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
-//! claim the node refused is owed again. After the exit the order holds once
-//! more, for a wallet whose claim could not be sent before it.
+//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1;
+//! `STAKING_SERVICE.md` STS-Q14). The claim and the exit spend the same two
+//! coins, so the exit waits for the claims the persona is owed: the cooldown
+//! runs at least one settlement close past its last served epoch, and with
+//! the wait above that epoch is the last one it earned in, so every epoch it
+//! earned is claimable by the time its `Release` can be legal, and the
+//! epoch-claim leg fires before this one. What this leg waits for is that
+//! leg's finding that nothing is owed ([`NoClaimOwed`]), not only for a
+//! claim already sent: a claim the node refused is owed again. Nothing is
+//! claimed after a release: its outputs are on the exit keys, which no claim
+//! spends.
 //!
 //! **A fully slashed persona** (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
 //! slashed persona exits with no release") has no release: its record's
@@ -260,18 +262,19 @@ struct Candidates {
     /// Still bonded, an exit sealed and not yet observed. The outcome leg
     /// settles it; a rejected one is owed again at once.
     sealed: usize,
-    /// Exit observed, funds still in the pool, no drain sealed: the sweep is
-    /// owed. Ascending slot order.
+    /// Slashed to zero, final, its pair still in the pool, no drain sealed:
+    /// the drain is owed. Ascending slot order.
     drain: Vec<(PSlot, PCanonicalId)>,
-    /// Exit observed and a drain sealed and not yet settled. Its settlement
-    /// can leave a second pass owed before the next close.
+    /// Slashed to zero, final, and a drain sealed and not yet settled. Its
+    /// settlement can leave a second pass owed before the next close.
     draining: usize,
 }
 
 /// Sort the stopped slots against the confirmed bonds, the observed exits,
-/// the pools and the sealed records. A stopped persona that has exited and
-/// which holds no coin of its own is owed nothing: a coin anyone else sent to
-/// it is never returned (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
+/// the pools and the sealed records. A released persona is owed nothing here:
+/// its release paid the exit keys. A slashed one that holds no coin of its
+/// own is owed nothing either: a coin anyone else sent to it is never
+/// returned (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
 fn release_candidates(
     stopped: &BTreeMap<PSlot, PCanonicalId>,
     pscan: &PScanState,
@@ -291,7 +294,7 @@ fn release_candidates(
             }
             continue;
         }
-        if !exited_with_coins(pscan, pending, slot, id) {
+        if !slashed_with_coins(pscan, pending, slot, id) {
             continue;
         }
         if drain_owed(pscan, pending, slot, id) {
@@ -303,33 +306,34 @@ fn release_candidates(
     out
 }
 
-/// Whether the persona at `slot` has exited, by its release or a final full
-/// slash, and still holds coins of its own.
-fn exited_with_coins(
+/// Whether the persona at `slot` was found slashed to zero, final, and still
+/// holds coins of its own. A released persona holds none: its release spent
+/// its two coins and paid the exit keys.
+fn slashed_with_coins(
     pscan: &PScanState,
     pending: Option<&PendingPostBlock>,
     slot: PSlot,
     id: &PCanonicalId,
 ) -> bool {
-    has_exited(pscan, pending, id) && pscan.own_coins(slot).next().is_some()
+    pending.is_some_and(|p| p.has_slashed_exit_for(id)) && pscan.own_coins(slot).next().is_some()
 }
 
-/// Whether the persona at `slot` has exited, still holds coins of its own, and
-/// has no drain sealed over them: its exit drain is owed, and until that is
-/// sent the epoch-claim leg can still claim for it.
+/// Whether the persona at `slot` was found slashed to zero, still holds coins
+/// of its own, and has no drain sealed over them: its drain is owed, and
+/// until that is sent the epoch-claim leg can still claim for it.
 pub(super) fn drain_owed(
     pscan: &PScanState,
     pending: Option<&PendingPostBlock>,
     slot: PSlot,
     id: &PCanonicalId,
 ) -> bool {
-    exited_with_coins(pscan, pending, slot, id)
+    slashed_with_coins(pscan, pending, slot, id)
         && !pending.is_some_and(|p| p.has_live_drain_for(id))
 }
 
 /// Whether a stopped persona's funds are still owed back to the principal:
-/// its exit is observed and its pool holds funding, with or without a drain
-/// sealed. A new stake waits for it (`SINGLE_STAKE_ENTRY.md` SV-Q6), so the
+/// it was slashed to zero and its pool holds its pair, with or without a
+/// drain sealed. A new stake waits for it (`SINGLE_STAKE_ENTRY.md` SV-Q6), so the
 /// next persona's funding never overlaps the last one's drain
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6).
 pub(crate) fn stopped_drain_owed(
@@ -459,13 +463,12 @@ pub(super) struct ReleaseLegState {
 ///    record was read at. Once that block is the wallet's reorg depth deep in
 ///    its chain, the finding is saved ([`SlashedExit`]); a reorg that
 ///    replaces it first voids the reading (module docs).
-/// 9. **Return the funds:** a stopped persona whose exit is observed or whose
-///    full slash is saved, whose pool still holds coins of its own and which
-///    has no drain sealed has them sent to the principal through
-///    [`Engine::submit_drain`] under a [`NoExitOwed::for_released`] or
-///    [`NoExitOwed::for_slashed`] witness. The
-///    seam's seal refuses a second live drain and raced inputs, so a user
-///    `collect_unstaked` and this sweep cannot both spend the pool.
+/// 9. **Return a slashed persona's pair:** a stopped persona whose full
+///    slash is saved, whose pool still holds coins of its own and which has
+///    no drain sealed has them sent to the principal through
+///    [`Engine::submit_drain`] under a [`NoExitOwed::for_slashed`] witness.
+///    The seam's seal refuses a second live drain and raced inputs. A
+///    released persona's coins left with its release, to the exit keys.
 pub(super) struct StoppedReleaseLeg<S, D, L, E, R, P>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -652,13 +655,9 @@ where
                 match estimates {
                     Ok(estimates) => {
                         for (slot, id, claims) in drains {
-                            let slashed = pending
+                            let owed = pending
                                 .as_ref()
-                                .is_some_and(|p| p.has_slashed_exit_for(&id));
-                            let owed = match pending.as_ref() {
-                                Some(p) if slashed => NoExitOwed::for_slashed(p, id, claims),
-                                _ => NoExitOwed::for_released(&pscan, id, claims),
-                            };
+                                .and_then(|p| NoExitOwed::for_slashed(p, id, claims));
                             let Some(exited) = owed else {
                                 continue;
                             };

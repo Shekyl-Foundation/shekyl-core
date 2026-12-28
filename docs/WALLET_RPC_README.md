@@ -51,11 +51,14 @@ by every intervening landing without lifting — is LIFTED**: the composed
 exit landed as two named actions (`unstake` stops the persona for good, and
 the wallet posts the exit by itself once consensus admits it,
 `SINGLE_STAKE_ENTRY.md` SV-Q5;
-`collect_unstaked` sweeps the released collateral; `another_pool_remains`
-says whether another released stake still has funds to collect), with the RESERVED→shipped reconciliation recorded in
+`collect_unstaked` drains what a release paid to the stake's exit keys
+back to the wallet, the drain the wallet also sends by itself at an
+attended open; `another_pool_remains` says whether another released
+stake's exit keys still hold funds), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
 irreversible-step mis-selection). Codes `-29513..-29516` and
-`-29523..-29529`; `-29517..-29522` and `-29528` are retired, never reused.
+`-29523..-29526`; `-29517..-29522`, `-29527..-29529` and `-29557` are
+retired, never reused.
 `staking_info`
 reports every staking record in flight (`in_flight`), with the amount
 each still holds (`reserved`, `null` until the staking scan has run), and
@@ -81,9 +84,9 @@ count). `build_pending_tx` itself no longer stalls read RPCs — it runs
 under a read lock, serialized by that engine-owned permit.
 
 A collection's receipt (`collect_unstaked`) says what the node did with the
-transaction, not that it settled. A drain, the transaction a collection
-sends, that confirms releases its hold once the coins it spent leave the
-wallet's live set. One the node has not judged (`queued`, or a lost answer)
+transaction, not that it settled. A collection is an ordinary send from
+the stake's exit keys to the wallet's own address, so it is held and
+resent as any send is. One the node has not judged (`queued`, or a lost answer)
 is offered again with the same bytes until it is, for as long as the wallet
 that sent it stays open. One that does not land ends at its end date, past
 which no block can include it, and its coins return. See
