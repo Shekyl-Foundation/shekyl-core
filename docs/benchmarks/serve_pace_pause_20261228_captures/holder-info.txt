@@ -1,0 +1,11 @@
+onion q5yoqua7ha6gjea6tjzbdvfpidny7yi2evlpxw7rrfsse5urpblf5qqd.onion
+endpoint 8770e8501f383c64901e9a7211d4af40db8fe11a2556fbdbf189652276917856
+tip 10000
+shard 0
+body_len 3001503
+confirmed_utc_ms 1798423539948
+target unix
+sndbuf_asked 8192
+sndbuf 16384
+stall_bound off
+end

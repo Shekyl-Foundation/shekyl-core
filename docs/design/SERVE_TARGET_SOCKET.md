@@ -25,8 +25,9 @@ bar (§10 item 3), started the Windows measurement over TCP at 16,384
 and 65,536 (§10 item 2), and proposed that the holder cut a requester
 early when it is not progressing, in two parts on the bytes accepted
 from the holder, a pace and a pause (`SH-15`, PROPOSED, §5.5). The
-pause's bound is measured first (`BA-T65`), and the figures go to Rick
-before anything of `SH-15` is built.
+pause's bound was measured first (`BA-T65`, 2026-12-28): the longest
+pause of a whole fetch was 81.57 s, and `P` = `A` = 120 s is proposed
+(§5.5). The figures go to Rick before anything of `SH-15` is built.
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -813,21 +814,44 @@ accepted for the response, counted from the response's first write:
    at least `S × (t − A) / (600 − A)` bytes accepted, where `S` is the
    shard's 3,000,000 bytes. A response that falls behind the line ends.
    A requester taking `r` bytes a second from the start, below the
-   line's pace, is cut at `t = A × S / (S − r × (600 − A))`. The
-   allowance, and the cut for a fetch at 3,000 and at 4,000 bytes a
-   second, are proposed with `BA-T65`'s figures.
+   line's pace, is cut at `t = A × S / (S − r × (600 − A))`.
+   **Proposed: `A` = `P` = 120 s.** A fetch at 3,000 bytes a second is
+   then cut at 230.8 s and one at 4,000 at 333.3 s; one at 5,000 reaches
+   the line at 600 s, where the whole-response rule ends it.
 2. **Pause.** No bytes accepted for `P` seconds ends the connection.
    `P` replaces the 30 s stall bound. It is derived, not picked: the
    longest pause of an honest fetch that finished, plus a stated
-   margin, measured by `BA-T65` (§10 item 2).
+   margin, measured by `BA-T65` (§10 item 2). **Proposed: `P` = 120 s,**
+   the longest pause `BA-T65` measured, 81.57 s, plus a margin of
+   38.43 s, about half as long again. The margin is wide because the
+   longest pause is one event, seen by two of 52 fetches at the same
+   second, and the tail beyond it is not measured.
+
+**What `BA-T65` measured** (2026-12-28,
+[`serve_pace_pause_20261228.md`](../benchmarks/serve_pace_pause_20261228.md)):
+52 fetches on the Unix socket at 16,384, 26 at 7,000 and 26 at 10,000
+bytes a second of link through a queue that drops, every one whole. 46
+paused no more than 8.32 s. Four at 7,000 paused 14 to 27 s. The two
+longest, 81.57 s and 78.85 s, began in the same second on two circuits
+while the test links sat idle and the other open circuits kept writing:
+a pause in the Tor network, not in the link. Every fetch stayed ahead of
+the line with no allowance, and replayed at `A` = `P` = 82, 90 and
+120 s, nothing is cut.
+
+**Why `A` is at least `P`.** A pause in a fetch's first seconds, before
+it has bytes ahead of the line, ends it under the pace part unless the
+allowance covers it. With `A` ≥ `P`, a fetch with one pause of at most
+`A` stays ahead of the line if it would be whole by 600 s,
+pause included. A larger `A` only lets a slow reader keep its slot
+longer.
 
 **What it costs in held slots** (`MAX_INFLIGHT`, 64 at once):
 
 | Requester | Today | With `SH-15` |
 | --- | --- | --- |
 | Its circuit torn down | until its Tor closes the stream | the same |
-| Stops reading, circuit up | the time to fill the socket, then 30 s | `P` at most, less when the line reaches its accepted bytes first |
-| Reads below the line's pace, never 30 s without room | 600 s (`BA-T64` at 5,000) | cut when it falls behind the line |
+| Stops reading, circuit up | the time to fill the socket, then 30 s | `P` (120 s proposed) at most, less when the line reaches its accepted bytes first |
+| Reads below the line's pace, never 30 s without room | 600 s (`BA-T64` at 5,000) | cut when it falls behind the line: at 230.8 s for 3,000 bytes a second, 333.3 s for 4,000 |
 | Reads just above 5,000 bytes a second | 600 s | 600 s |
 
 **What follows from it.**
@@ -836,14 +860,19 @@ accepted for the response, counted from the response's first write:
   that sends nothing for 30 s (`Timeouts::body_stall`, which mirrors
   `WRITE_STALL_TIMEOUT`). If `P` is longer, that bound has to move with
   it, or the client cuts the pauses the holder now allows. `BA-T65`
-  runs its requesters with that bound raised to the whole body's, so
-  a pause is seen whole on both ends.
+  ran its requesters with that bound raised to the whole body's, so
+  a pause is seen whole on both ends. Its clients' longest gaps were
+  63.5 s and 36.9 s, on the two fetches of the long event, so the 30 s
+  bound would have cut both whole fetches. The client's gap is its own
+  figure: Tor buffers a circuit, and two fetches waited 24 to 25 s at
+  the client while the holder's socket never waited 6 s. Proposed: the
+  client's bound is `P` as well, above every client gap measured.
 - **A longer bound than 30 s.** §9 rejects a longer stall bound,
   because it fits a timer to one system's window policy and lengthens
   what a silent connection costs. `P` is not fitted to a window policy:
   it comes from pauses measured through Tor on the transport the
-  cutover serves over. If it is longer than 30 s, a silent connection
-  costs up to `P` where it costs 30 s today, unless the line ends it
+  cutover serves over. At the proposed 120 s, a silent connection
+  costs up to 120 s where it costs 30 s today, unless the line ends it
   first.
 - **Requester progress.** `REQUESTER_PROGRESS.md` would have the
   requester acknowledge what it reads, and its stall rule (`RQP-4`)
@@ -1038,7 +1067,12 @@ All ruled by Rick on 2026-12-23, on the pull request.
      stall rule off, over the Unix socket at 16,384, the requesters'
      links at 7,000 and at 10,000 bytes a second through a shallow queue
      that drops, at least 24 fetches at each rate, and each completed
-     fetch's longest pause recorded. Registered as `BA-T65`.
+     fetch's longest pause recorded. Registered as `BA-T65`, and run on
+     2026-12-28: all 52 fetches whole, the longest pause 81.57 s, one
+     event in the Tor network seen by two circuits at once; 46 of 52
+     paused no more than 8.32 s
+     ([`serve_pace_pause_20261228.md`](../benchmarks/serve_pace_pause_20261228.md)).
+     The proposed `P` and `A` are in §5.5.
      Windows over TCP is a separate measurement, started on the Unix
      result (Rick, 2026-12-27): the socket holder's TCP mode against the
      Windows holder at effective send buffers of 16,384 and 65,536,
