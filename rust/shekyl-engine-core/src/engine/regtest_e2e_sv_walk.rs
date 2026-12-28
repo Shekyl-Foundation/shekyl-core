@@ -50,8 +50,8 @@ const SHARD: u64 = 0;
 /// `error.rs`): the amount cannot pay a bond and its fees, and the reply's
 /// data names what can.
 const STAKE_AMOUNT_CANNOT_BOND: i64 = -29546;
-/// `WALLET_NOT_SYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
-/// `OUTPUT_NOT_YET_SPENDABLE`: the funding's build asks for blocks.
+/// `WALLET_UNSYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
+/// `OUTPUT_TOO_FRESH`: the funding's build asks for blocks.
 const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
 
 /// A due stake's reason while another persona serves, as `staking_info`

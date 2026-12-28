@@ -1,0 +1,4 @@
+requester Tors 1-6, user streams to the holders' onions: 92
+XOFF_SENT 0
+XON_SENT 0
+closed with REASON=DESTROY 2

@@ -44,10 +44,10 @@ pub use actor::{
     RelayStopped, Started, VerdictSink, QUESTIONS,
 };
 pub use pool::{
-    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, MakeComplement, MakeShown,
-    PoolDoor, SessionDoor, SessionIntake, ShownAnswer,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, ComplementTxs, Intake, MakeComplement,
+    MakeShown, PoolDoor, SessionDoor, SessionIntake, ShownAnswer,
 };
-pub use port::Port;
+pub use port::{answer_batch, Port};
 pub use rng::SecureRelayRng;
 pub use snapshot::RelaySnapshot;
 

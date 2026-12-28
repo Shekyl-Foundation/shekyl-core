@@ -15,8 +15,8 @@
 //!
 //! Over an enrolled channel, the node's key is checked first, and each way
 //! it fails is said once and never dialled again: a responder whose proof
-//! the daemon bundle does not verify is `-29216 CHANNEL_NOT_THE_DAEMON`, and
-//! one that closes before its proof is `-29217 CHANNEL_NOT_RECOGNISED`. A
+//! the daemon bundle does not verify is `-29216 CHANNEL_PROOF_MISMATCH`, and
+//! one that closes before its proof is `-29217 CHANNEL_UNRECOGNISED`. A
 //! real node closes so when the bundle is another node's; that walk is a
 //! live-daemon gate (`shekyl-engine-core`'s `regtest_e2e::channel_identity`).
 
@@ -336,7 +336,7 @@ async fn refused_and_not_dialled_again(answer: Answer, code: i64, advice: &str) 
 }
 
 /// A proof the daemon bundle does not verify is `-29216
-/// CHANNEL_NOT_THE_DAEMON` with its advice, and the wallet does not dial
+/// CHANNEL_PROOF_MISMATCH` with its advice, and the wallet does not dial
 /// that endpoint again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_proof_the_bundle_does_not_verify_is_not_the_daemon_and_is_not_retried() {
@@ -349,7 +349,7 @@ async fn a_proof_the_bundle_does_not_verify_is_not_the_daemon_and_is_not_retried
     .await;
 }
 
-/// A node that closes after message 1 is `-29217 CHANNEL_NOT_RECOGNISED`,
+/// A node that closes after message 1 is `-29217 CHANNEL_UNRECOGNISED`,
 /// with the bundle, network and channel-version advice, and the wallet does
 /// not dial it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

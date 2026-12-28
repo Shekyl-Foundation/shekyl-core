@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! Serve-pace probe, the socket holder: the Unix-socket diagnostic of
-//! `SERVE_TARGET_SOCKET.md` §10 item 2 (Rick, 2026-12-27), `BA-T63`.
+//! `SERVE_TARGET_SOCKET.md` §10 item 2 (Rick, 2026-12-27), `BA-T63`, and
+//! its run at smaller send buffers, `BA-T64`.
 //!
 //! Ignored by default. A measurement instrument, not a test: it serves
 //! until told to stop and asserts only that its own subject exists (the
@@ -13,7 +14,7 @@
 //!
 //! ```text
 //! SERVE_PACE_TOR=<the pinned tor binary> SERVE_PACE_DIR=<an empty directory> \
-//! SERVE_PACE_TARGET=unix \
+//! SERVE_PACE_TARGET=unix [SERVE_PACE_SEND_BUFFER=<bytes>] \
 //!   cargo test --release --locked -p shekyl-p-loopback \
 //!   --test serve_pace serve_pace_socket_holder -- --ignored --nocapture
 //! ```
@@ -33,11 +34,14 @@
 //! whole-response bound drops before it finishes. The bytes and the write
 //! boundaries are the endpoint's, not a second composition of them.
 //!
-//! The send buffer is the size `SH-Q4` rules (`SERVE_TARGET_SOCKET.md`
-//! §5.2): [`send_buffer_effective`] read back, so [`send_buffer_to_ask`]
-//! asked, set on each accepted socket before its first write. The subject
-//! of that check is one connection accepted from the listener about to
-//! serve, dropped before the run.
+//! The send buffer is set on each accepted socket before its first write
+//! and read back. Without `SERVE_PACE_SEND_BUFFER` it is the size `SH-Q4`
+//! rules (`SERVE_TARGET_SOCKET.md` §5.2), [`EffectiveSendBuffer::ruled`].
+//! `SERVE_PACE_SEND_BUFFER` names another effective size in bytes, for
+//! `BA-T64`'s choice between buffers. [`EffectiveSendBuffer::apply`] divides
+//! by the kernel's scale and is the only `SO_SNDBUF`. The subject of that
+//! check is one connection accepted from the listener about to serve,
+//! dropped before the run.
 //!
 //! The holder's Tor is the pinned binary, checked and run as its own child,
 //! because the managed launch's owning control connection cannot name a
@@ -83,7 +87,7 @@ use crate::holder::{
 use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::serve::{
-    send_buffer_effective, send_buffer_to_ask, serve_accepted, CompletedResponse, ConnectionDone,
+    serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer, InstalledSendBuffer,
     ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
@@ -107,12 +111,28 @@ const CONTROL_WAIT: Duration = Duration::from_secs(60);
 /// The wait lengths `conns.tsv` counts, in milliseconds.
 const WAIT_MARKS_MS: [u128; 3] = [15_000, 20_000, 25_000];
 
-/// Ask for the send buffer on `socket` and read back what it became.
-fn size_send_buffer(socket: &impl AsFd) -> usize {
-    let sock = socket2::SockRef::from(socket);
-    sock.set_send_buffer_size(send_buffer_to_ask())
-        .expect("set SO_SNDBUF");
-    sock.send_buffer_size().expect("read SO_SNDBUF back")
+/// `SERVE_PACE_SEND_BUFFER`, an effective size in bytes; without it, the
+/// endpoint's own.
+fn effective_send_buffer_from_env() -> EffectiveSendBuffer {
+    match std::env::var("SERVE_PACE_SEND_BUFFER") {
+        Err(std::env::VarError::NotPresent) => EffectiveSendBuffer::ruled(),
+        Ok(text) => {
+            let bytes = text.parse::<usize>().unwrap_or_else(|_| {
+                panic!("SERVE_PACE_SEND_BUFFER is a size in bytes, not {text:?}")
+            });
+            EffectiveSendBuffer::try_from(bytes)
+                .unwrap_or_else(|err| panic!("SERVE_PACE_SEND_BUFFER {text:?}: {err}"))
+        }
+        Err(err) => panic!("SERVE_PACE_SEND_BUFFER: {err}"),
+    }
+}
+
+/// [`EffectiveSendBuffer::apply`] on `socket`. The holder stops if the
+/// socket does not report the effective size.
+fn install_send_buffer(socket: &Accepted, effective: EffectiveSendBuffer) -> InstalledSendBuffer {
+    effective
+        .apply(&socket2::SockRef::from(socket))
+        .unwrap_or_else(|err| panic!("the send buffer did not install: {err}"))
 }
 
 /// Which socket the onion points at.
@@ -229,6 +249,7 @@ impl Totals {
 /// What every connection shares.
 struct Shared {
     dir: PathBuf,
+    send_buffer: EffectiveSendBuffer,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: ServeCounterReader,
@@ -445,7 +466,7 @@ impl Listener {
 
     /// One accepted connection, the subject's socket: the same listener the
     /// onion will point at, sized as a served connection is, then dropped.
-    async fn read_back_send_buffer(&self) -> usize {
+    async fn read_back_send_buffer(&self, effective: EffectiveSendBuffer) -> InstalledSendBuffer {
         // The dial's address is taken before `accept`, so the two borrows
         // of this listener do not overlap.
         let dial = match self {
@@ -468,15 +489,10 @@ impl Listener {
                 )
             }
         };
-        let got = size_send_buffer(&accepted);
-        assert_eq!(
-            got,
-            send_buffer_effective(),
-            "the accepted socket's send buffer is not SEND_BUFFER_BYTES"
-        );
+        let installed = install_send_buffer(&accepted, effective);
         drop(client_held);
         drop(accepted);
-        got
+        installed
     }
 
     /// The `ADD_ONION` port argument's target.
@@ -521,7 +537,7 @@ impl Listener {
 
 async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
     let accepted_ms = now_ms();
-    let sndbuf = size_send_buffer(&stream);
+    let sndbuf = install_send_buffer(&stream, shared.send_buffer).reported_bytes();
     let mut recording = Recording {
         inner: &mut stream,
         waits: Waits::create(&shared.dir, id),
@@ -673,11 +689,12 @@ impl Control {
 }
 
 #[test]
-#[ignore = "STS §10 item 2 socket holder (BA-T63): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
+#[ignore = "STS §10 item 2 socket holder (BA-T63, BA-T64): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
 fn serve_pace_socket_holder() {
     let tor_path = env_path("SERVE_PACE_TOR");
     let dir = env_path("SERVE_PACE_DIR");
     let target = Target::from_env();
+    let send_buffer = effective_send_buffer_from_env();
     assert!(
         tor_path.is_file(),
         "SERVE_PACE_TOR names no file: {}",
@@ -690,10 +707,15 @@ fn serve_pace_socket_holder() {
         .enable_all()
         .build()
         .expect("the probe's runtime");
-    runtime.block_on(hold(tor, dir, target));
+    runtime.block_on(hold(tor, dir, target, send_buffer));
 }
 
-async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target) {
+async fn hold(
+    tor_binary: TorBinary,
+    dir: PathBuf,
+    target: Target,
+    send_buffer: EffectiveSendBuffer,
+) {
     let body = full_shard_body();
     let bodies = BodyStore::open_ephemeral(StoreKey::from_bytes([0x22; 32])).expect("body store");
     bodies
@@ -712,7 +734,7 @@ async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target) {
     let signer: Arc<dyn PassSigner> = Arc::new(signer);
 
     let listener = Listener::bind(target, &dir).await;
-    let probe_sndbuf = listener.read_back_send_buffer().await;
+    let probe_buffer = listener.read_back_send_buffer(send_buffer).await;
 
     let mut tor = launch_tor(&tor_binary, &dir);
     let mut control = Control::open(&dir.join(CONTROL_NAME)).await;
@@ -739,6 +761,7 @@ async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target) {
 
     let shared = Arc::new(Shared {
         dir: dir.clone(),
+        send_buffer,
         provider: Arc::new(provider) as Arc<dyn ShardProvider>,
         signer,
         counters: ServeCounterReader::bench(),
@@ -766,13 +789,14 @@ async fn hold(tor_binary: TorBinary, dir: PathBuf, target: Target) {
         &dir.join("holder-info.txt"),
         &format!(
             "onion {onion}\nendpoint {}\nreceipt_key {}\ntip {TIP}\nshard {FULL_SHARD_ID}\n\
-             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {probe_sndbuf}\n",
+             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {}\n",
             hex(&endpoint),
             hex(&receipt_key),
             body.len(),
             now_ms(),
             target.name(),
-            send_buffer_to_ask(),
+            probe_buffer.asked_bytes(),
+            probe_buffer.reported_bytes(),
         ),
     );
     say("ready: onion uploaded, holder-info.txt written");
