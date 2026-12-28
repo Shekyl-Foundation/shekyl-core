@@ -1174,7 +1174,13 @@ All ruled by Rick on 2026-12-23, on the pull request.
    2026-12-28). The run is `BA-T67`: the production holder and the
    probe's socket holder in one session, at least 12 fetches in each
    arm on each, with the socket holder's waits recorded beside
-   `BA-T64`'s at 16,384 (Rick, 2026-12-28).
+   `BA-T64`'s at 16,384 (Rick, 2026-12-28). Run 2026-12-28
+   ([`serve_target_acceptance_20261228.md`](../benchmarks/serve_target_acceptance_20261228.md)):
+   unshaped, every fetch whole, and the production holder's median
+   7.69 s against today's 12.17 s, but the socket holder's 23.78 s; at
+   7,000 no stall cut that counts on either holder; at 5,000 one stall
+   cut on each. The 5,000 line and the socket holder's median are
+   missed, and await a ruling.
 4. `SH-14`, in its own pull request right after the cutover's and
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
    connection only when its other end belongs to the Tor it launched,
