@@ -444,6 +444,7 @@ where
             || self.span_has(hash)
             || self.held.contains(hash)
             || self.outstanding.contains(hash)
+            || self.fills.contains_key(&hash)
     }
 
     fn span_has(&self, hash: BlockHash) -> bool {

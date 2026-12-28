@@ -152,8 +152,9 @@ pub enum Event<K> {
     },
     /// A [`Command::RequestMissingTxs`] the owner did not send: the
     /// session's command table had no room for another 2009, or the
-    /// session was gone. The announce is dropped, not refused: the body
-    /// planner fetches the block like any body this node does not hold.
+    /// session was gone. The session is passed over and the next announcer
+    /// asked; with none left, the body planner fetches the block like any
+    /// body this node does not hold.
     MissingTxsUnasked {
         /// The session the command named.
         session: K,
@@ -413,9 +414,12 @@ pub enum Command<K> {
         /// The references whose bodies were not sent, undecoded.
         references: Vec<Vec<u8>>,
     },
-    /// An announce is missing transactions (2009). The reply is
+    /// An announced block's listed transactions the entry did not find
+    /// among the bodies the pool shows (2009). The reply is
     /// [`Event::MissingTxs`]; a request the owner does not send is
-    /// [`Event::MissingTxsUnasked`].
+    /// [`Event::MissingTxsUnasked`]. The deadline starts when the request
+    /// is sent; at it the owner sends [`Event::Deadline`] with `id`, which
+    /// passes the session over and closes nobody.
     RequestMissingTxs {
         /// The session.
         session: K,
@@ -423,6 +427,10 @@ pub enum Command<K> {
         block: BlockHash,
         /// The missing indices.
         indices: Vec<u64>,
+        /// The model's id for the deadline.
+        id: u64,
+        /// When the model stops waiting.
+        deadline: Instant,
     },
     /// This session's headers from `H*` yielded nothing, and it is not
     /// drawn to extend `H*` again until its claim or `H*` changes. A

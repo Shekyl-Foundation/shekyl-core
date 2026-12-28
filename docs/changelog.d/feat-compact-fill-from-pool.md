@@ -1,0 +1,1 @@
+- **An announced block is filled from the pool** (PR2-Q4). A node that receives a new block asks its peer only for the transactions its pool does not already show, and asks nothing when it has them all. One peer is asked at a time; if it goes quiet or disconnects, another peer that announced the block is asked, without a new announcement.

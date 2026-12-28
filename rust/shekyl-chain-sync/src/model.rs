@@ -221,6 +221,9 @@ pub struct Sync<K, R> {
     /// Seats still free. `None` until the first `Room`. An offer spends
     /// one per arrival. `NoRoom` freezes this at zero until the next `Room`.
     pub(crate) seats: Option<usize>,
+    /// Announced blocks being filled from the pool and one announcer
+    /// (`runs::fill`).
+    pub(crate) fills: BTreeMap<BlockHash, crate::runs::fill::Fill<K>>,
     /// The entry could not read the store. Body planning stays stopped:
     /// a later seat report does not ask for the body or offer it again.
     pub(crate) unreadable: bool,
@@ -311,6 +314,7 @@ where
             next_id: 1,
             next_tag: 1,
             seats: None,
+            fills: BTreeMap::new(),
             unreadable: false,
             uncapped: None,
             held: crate::arrivals::Held::new(),
@@ -889,6 +893,7 @@ where
         }
         self.plan_follow_ups(main, tables, &mut room, now, out)?;
         self.plan(main, tables, &mut room, now, rng, out)?;
+        self.plan_fills(now, out);
         self.plan_bodies(tables, now, out);
         Ok(())
     }

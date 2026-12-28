@@ -387,18 +387,6 @@ pub(crate) struct Dispute<K> {
     pub(crate) sessions: BTreeSet<K>,
 }
 
-/// An announced block a session sent short of its transactions, kept while
-/// the 2009 for the rest is out. The reply is merged into it; a reply is
-/// never itself asked about, so one announce costs one 2009.
-pub(crate) struct Short {
-    /// The announce: the block, the transactions it carried, its bundle
-    /// references and bodies.
-    pub body: BlockBody,
-    /// The indices asked for, in the order asked: the order the reply
-    /// carries them in.
-    pub asked: Vec<u64>,
-}
-
 /// An announce proving beside the header run. It does not replace the run.
 pub(crate) struct Announced {
     pub job: u64,
@@ -997,11 +985,6 @@ pub(crate) struct Peer<K> {
     /// What the opening waits for from this session once its bound has
     /// passed. Set only at the bound.
     pub owed: Option<Owed>,
-    /// The announces this session sent short, each with a 2009 out for its
-    /// missing transactions (`runs::entry`). The session's command table
-    /// bounds how many: the owner reports a 2009 it had no room for as not
-    /// asked, and its entry leaves.
-    pub(crate) short: BTreeMap<BlockHash, Short>,
     /// The blocks this session has a 2016 out for (`runs::awaiting`). Kept
     /// apart from the waits: a wait can end while its 2016 is still out.
     pub(crate) bundle_asks: crate::runs::awaiting::AsksOut,
@@ -1025,7 +1008,6 @@ impl<K> Peer<K> {
             rate: None,
             reply: HeaderReply::Waiting,
             owed: None,
-            short: BTreeMap::new(),
             bundle_asks: BTreeMap::new(),
         }
     }

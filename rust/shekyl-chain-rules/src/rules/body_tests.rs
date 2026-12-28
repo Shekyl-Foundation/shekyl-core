@@ -537,3 +537,50 @@ fn cen_g2_refuses_in_form_before_the_identity_is_derived() {
         },
     );
 }
+
+fn hashes(bytes: &[u8]) -> Vec<shekyl_types::TxHash> {
+    bytes
+        .iter()
+        .map(|byte| shekyl_types::TxHash::from_bytes([*byte; 32]))
+        .collect()
+}
+
+/// An announce carries a prefix of what its block lists: none, some or
+/// all of it, each at its listed index. A carried transaction at another
+/// index, or more than the block lists, is CEN-G2.
+///
+/// Red edit: in `listed_prefix`, compare the carried hashes against the
+/// declared list as a set. `[2]` binds as though index 0 held it.
+#[test]
+fn an_announce_binds_a_prefix_of_its_list_and_nothing_else() {
+    let declared = hashes(&[1, 2, 3]);
+    for carried in [&[][..], &[1], &[1, 2], &[1, 2, 3]] {
+        assert_eq!(G2::listed_prefix(&declared, &hashes(carried)), Ok(()));
+    }
+    let moved = G2::listed_prefix(&declared, &hashes(&[2])).expect_err("not at index 0");
+    assert_eq!(moved.rule, CenRow::G2);
+    let over = G2::listed_prefix(&declared, &hashes(&[1, 2, 3, 4])).expect_err("more than listed");
+    assert_eq!(over.rule, CenRow::G2);
+}
+
+/// A 2009's reply binds one transaction for each index asked, each the
+/// one listed there; a short reply, a transaction from another index or
+/// an index past the list is CEN-G2.
+///
+/// Red edit: in `listed_at`, drop the length check. A reply one short of
+/// what was asked binds.
+#[test]
+fn a_reply_binds_each_transaction_at_the_index_it_was_asked_for() {
+    let declared = hashes(&[1, 2, 3]);
+    assert_eq!(G2::listed_at(&declared, &[0, 2], &hashes(&[1, 3])), Ok(()));
+    for (indices, supplied) in [
+        (&[0u64, 2][..], &[1u8][..]),
+        (&[0, 2], &[1, 2]),
+        (&[3], &[4]),
+        (&[u64::MAX], &[1]),
+    ] {
+        let refused =
+            G2::listed_at(&declared, indices, &hashes(supplied)).expect_err("does not bind");
+        assert_eq!(refused.rule, CenRow::G2);
+    }
+}

@@ -2659,6 +2659,8 @@ where
                     session,
                     block,
                     indices,
+                    id,
+                    deadline,
                 } => {
                     // How many blocks this node's chain holds, as the
                     // request states it. A store that does not read sends
@@ -2690,10 +2692,13 @@ where
                             false
                         }
                     };
-                    // No room for another 2009 on the session, or no
-                    // session: the announce is dropped, and the body
-                    // planner fetches the block.
-                    if !sent {
+                    // The deadline starts when the request is sent. It
+                    // passes the session over and closes nobody. No room
+                    // for another 2009 on the session, or no session: the
+                    // model asks the next announcer.
+                    if sent {
+                        self.arm(deadline, session, id);
+                    } else {
                         unasked_txs.push((session, block));
                     }
                 }

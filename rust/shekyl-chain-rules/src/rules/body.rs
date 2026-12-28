@@ -138,6 +138,44 @@ impl G2 {
             )),
         }
     }
+
+    /// The carried list is the declared list's first `carried.len()`
+    /// entries: an announce carries a prefix of what its block lists, and
+    /// the rest is resolved later (`bind_announced`).
+    pub(crate) fn listed_prefix(declared: &[TxHash], carried: &[TxHash]) -> Verdict<()> {
+        let Some(head) = declared.get(..carried.len()) else {
+            return Err(InvalidBlock::new(Self::ROW, Locus::Block));
+        };
+        Self::listed_match(head, carried)
+    }
+
+    /// Each supplied hash is the declared one at the index it was supplied
+    /// for, one for each index (`bind_supplied`).
+    pub(crate) fn listed_at(
+        declared: &[TxHash],
+        indices: &[u64],
+        supplied: &[TxHash],
+    ) -> Verdict<()> {
+        if indices.len() != supplied.len() {
+            return Err(InvalidBlock::new(Self::ROW, Locus::Block));
+        }
+        for (index, hash) in indices.iter().zip(supplied) {
+            let at = usize::try_from(*index).ok();
+            match at.and_then(|at| declared.get(at).map(|listed| (at, listed))) {
+                Some((_, listed)) if listed == hash => {}
+                Some((at, _)) => {
+                    return Err(InvalidBlock::new(
+                        Self::ROW,
+                        Locus::Tx {
+                            slot: TxSlot::Listed(at),
+                        },
+                    ))
+                }
+                None => return Err(InvalidBlock::new(Self::ROW, Locus::Block)),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl FormRule for G2 {
