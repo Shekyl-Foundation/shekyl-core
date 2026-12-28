@@ -398,7 +398,9 @@ acknowledgements, no size of that buffer can make the rule wrong. The
 buffer still decides how much the endpoint hands the kernel at once.
 
 The const assertion is restated on the step (§3.2). The per-connection
-send buffer stays at 64 KiB (`RQP-Q5`, Rick, 2026-12-25), and so does
+send buffer stays (`RQP-Q5`, Rick, 2026-12-25), at the size `SH-Q4`
+sets: 16,384 bytes effective from the Unix-socket cutover (`SH-Q4`
+amended, Rick, 2026-12-27). So does
 `SH-Q4`'s test of its effective size, which is the test of that buffer. `SH-11` stays as ruled for
 the Unix build until this round is built: the Unix socket build does not
 wait for it.

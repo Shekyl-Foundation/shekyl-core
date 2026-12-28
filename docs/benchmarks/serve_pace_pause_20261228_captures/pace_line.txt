@@ -1,0 +1,12 @@
+SH-15 replayed over BA-T65's 52 connections (bytes accepted, from each response's first write).
+Pace: accepted >= S*(t-A)/(600-A), S = 3,000,000, checked at the end of every wait with the bytes accepted before it.
+Pause: a wait of P seconds or more.
+
+A = 82 s, P = 82 s: pace cuts none; pause cuts none; closest to the line: conn 40 at 355.7 s, 282,214 bytes ahead
+A = 90 s, P = 90 s: pace cuts none; pause cuts none; closest to the line: conn 40 at 355.7 s, 304,404 bytes ahead
+A = 120 s, P = 120 s: pace cuts none; pause cuts none; closest to the line: conn 40 at 355.7 s, 394,204 bytes ahead
+
+A requester taking r bytes a second from the first write is cut at t = A*S/(S - r*(600-A)):
+A = 82 s: 3,000 B/s: 170.1 s; 4,000 B/s: 265.1 s; 5,000 B/s: 600.0 s; the line's pace 5,792 B/s
+A = 90 s: 3,000 B/s: 183.7 s; 4,000 B/s: 281.2 s; 5,000 B/s: 600.0 s; the line's pace 5,882 B/s
+A = 120 s: 3,000 B/s: 230.8 s; 4,000 B/s: 333.3 s; 5,000 B/s: 600.0 s; the line's pace 6,250 B/s
