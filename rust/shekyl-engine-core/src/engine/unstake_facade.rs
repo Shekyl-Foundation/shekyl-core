@@ -432,17 +432,46 @@ enum CollectTarget {
     /// Drain these slots, lowest first: each one's exit keys hold an output
     /// a build can spend now.
     Drain(Vec<u32>),
-    /// A drain this wallet sent is in flight and nothing else is spendable:
-    /// wait for it to settle.
-    InFlight,
-    /// The exit keys hold outputs that are not spendable yet: wait for
-    /// them to mature.
-    NotYet,
+    /// Nothing is spendable now and something is on its way: wait.
+    Wait(CollectWait),
     /// The exit keys were paid and every output is spent: collection is
     /// complete.
     NothingLeft,
     /// No release has paid this wallet's exit keys.
     NoExit,
+}
+
+/// What a collection waits on when no slot's exit keys can be drained now.
+/// Both the resolution and a drain that found only dust answer through
+/// [`collect_wait`], so the two cannot name different waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CollectWait {
+    /// A drain this wallet sent is in flight: wait for it to settle.
+    InFlight,
+    /// The exit keys hold outputs that are not spendable yet: wait for
+    /// them to mature.
+    NotYet,
+}
+
+impl From<CollectWait> for CollectUnstakedError {
+    fn from(wait: CollectWait) -> Self {
+        match wait {
+            CollectWait::InFlight => Self::PassInFlight,
+            CollectWait::NotYet => Self::NothingSpendableYet,
+        }
+    }
+}
+
+/// The wait a slot is under, a drain in flight named before an output
+/// still maturing; `None` when no slot waits on anything.
+fn collect_wait(holdings: &BTreeMap<u32, ExitHolding>) -> Option<CollectWait> {
+    if holdings.values().any(|holding| holding.in_flight) {
+        Some(CollectWait::InFlight)
+    } else if holdings.values().any(|holding| holding.incoming) {
+        Some(CollectWait::NotYet)
+    } else {
+        None
+    }
 }
 
 /// Resolve what `collect_unstaked` does. Spendable outputs come first, so a
@@ -459,11 +488,8 @@ fn resolve_collect_target(holdings: &BTreeMap<u32, ExitHolding>) -> CollectTarge
     if !spendable.is_empty() {
         return CollectTarget::Drain(spendable);
     }
-    if holdings.values().any(|holding| holding.in_flight) {
-        return CollectTarget::InFlight;
-    }
-    if holdings.values().any(|holding| holding.incoming) {
-        return CollectTarget::NotYet;
+    if let Some(wait) = collect_wait(holdings) {
+        return CollectTarget::Wait(wait);
     }
     if holdings.is_empty() {
         CollectTarget::NoExit
@@ -472,13 +498,19 @@ fn resolve_collect_target(holdings: &BTreeMap<u32, ExitHolding>) -> CollectTarge
     }
 }
 
-/// Whether a slot other than `drained` still holds anything unspent on its
-/// exit keys: the completion fact of one collection. A slot whose outputs
-/// are too small to drain counts, since they are not collected.
-fn another_exit_slot_holds(holdings: &BTreeMap<u32, ExitHolding>, drained: u32) -> bool {
-    holdings
-        .iter()
-        .any(|(&slot, holding)| slot != drained && holding.holds_any())
+/// Whether anything stays on the exit keys once `drained`'s spendable
+/// outputs are swept: the completion fact of one collection. Every other
+/// slot counts whatever it holds, an output too small to drain included,
+/// since it is not collected. The drained slot counts what the sweep could
+/// not take: an output still maturing, or one an earlier send carries.
+fn collection_remains(holdings: &BTreeMap<u32, ExitHolding>, drained: u32) -> bool {
+    holdings.iter().any(|(&slot, holding)| {
+        if slot == drained {
+            holding.incoming || holding.in_flight
+        } else {
+            holding.holds_any()
+        }
+    })
 }
 
 /// Address a set of persona ids through the slot cache. Fail closed if any
@@ -672,7 +704,8 @@ where
     /// The slot is the lowest whose exit keys hold an output a build can
     /// spend now (engine-resolved; no wire parameter). The drain is an
     /// ordinary sweep of every such output, less the fee. A slot whose
-    /// outputs cannot pay the fee is passed over for the next one. The
+    /// outputs cannot pay the fee is passed over for the next one; when
+    /// every one is, a slot still waiting is answered before the dust. The
     /// reply's completion fact is [`SweepPass::another_pool_remains`].
     pub async fn collect_unstaked(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
@@ -693,8 +726,7 @@ where
         let holdings = ledger.exit_holdings().await?;
         let slots = match resolve_collect_target(&holdings) {
             CollectTarget::Drain(slots) => slots,
-            CollectTarget::InFlight => return Err(CollectUnstakedError::PassInFlight),
-            CollectTarget::NotYet => return Err(CollectUnstakedError::NothingSpendableYet),
+            CollectTarget::Wait(wait) => return Err(wait.into()),
             CollectTarget::NothingLeft => return Ok(CollectOutcome::NothingLeft),
             CollectTarget::NoExit => return Err(CollectUnstakedError::NoExitToCollect),
         };
@@ -714,7 +746,7 @@ where
             let pass = SweepPass {
                 tx_hash: receipt.hash(),
                 swept: amount,
-                another_pool_remains: another_exit_slot_holds(&holdings, slot),
+                another_pool_remains: collection_remains(&holdings, slot),
             };
             return Ok(match receipt.outcome {
                 SubmitOutcome::Queued { .. } => CollectOutcome::Queued(pass),
@@ -723,8 +755,10 @@ where
                 | SubmitOutcome::AlreadyInChain { .. } => CollectOutcome::Swept(pass),
             });
         }
-        // Every spendable slot's outputs were worth less than its fee.
-        Err(CollectUnstakedError::DustRemainder)
+        // Every spendable slot's outputs were worth less than its fee. A
+        // slot still waiting is the answer that ends: name it before the
+        // dust, which stays where it is.
+        Err(collect_wait(&holdings).map_or(CollectUnstakedError::DustRemainder, Into::into))
     }
 }
 

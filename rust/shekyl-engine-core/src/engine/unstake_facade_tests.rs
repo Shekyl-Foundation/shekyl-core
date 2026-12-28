@@ -262,10 +262,43 @@ fn collect_drains_what_is_spendable_before_it_names_a_wait() {
         (2, holding(false, true, false)),
         (3, holding(false, false, true)),
     ]);
-    assert_eq!(resolve_collect_target(&holdings), CollectTarget::InFlight);
+    assert_eq!(
+        resolve_collect_target(&holdings),
+        CollectTarget::Wait(CollectWait::InFlight)
+    );
 
     let holdings = BTreeMap::from([(2, holding(false, true, false))]);
-    assert_eq!(resolve_collect_target(&holdings), CollectTarget::NotYet);
+    assert_eq!(
+        resolve_collect_target(&holdings),
+        CollectTarget::Wait(CollectWait::NotYet)
+    );
+}
+
+/// A collection whose every spendable slot is dust answers the wait it is
+/// still under before the dust: the dust stays put, and the wait ends. Both
+/// the resolution and the dust fallback read [`collect_wait`]. Red edit:
+/// return `None` from `collect_wait` while a slot is maturing, and
+/// `collect` says "too small to move" over slot 2's payout.
+#[test]
+fn a_dust_slot_does_not_hide_a_payout_still_maturing() {
+    let holdings = BTreeMap::from([
+        (1, holding(true, false, false)),
+        (2, holding(false, true, false)),
+    ]);
+    assert_eq!(collect_wait(&holdings), Some(CollectWait::NotYet));
+    assert!(matches!(
+        CollectUnstakedError::from(CollectWait::NotYet),
+        CollectUnstakedError::NothingSpendableYet
+    ));
+
+    let holdings = BTreeMap::from([
+        (1, holding(true, false, false)),
+        (2, holding(false, true, true)),
+    ]);
+    assert_eq!(collect_wait(&holdings), Some(CollectWait::InFlight));
+
+    let holdings = BTreeMap::from([(1, holding(true, false, false))]);
+    assert_eq!(collect_wait(&holdings), None, "dust alone is the answer");
 }
 
 /// A wallet whose exit keys were never paid has no exit to collect; one whose
@@ -810,8 +843,8 @@ fn every_broadcast_seal_is_taken_through_seal_reporting() {
     }
 }
 
-/// The completion fact is `another_exit_slot_holds`: draining one slot must
-/// not read as the whole collection finished while another slot's exit keys
+/// The completion fact is `collection_remains`: draining one slot must not
+/// read as the whole collection finished while another slot's exit keys
 /// still hold anything unspent, a maturing or an in-flight output, or one
 /// too small to drain, included. Red edit: count only spendable outputs, and
 /// the CLI says "nothing further remains" over slot 2's maturing payout.
@@ -821,16 +854,34 @@ fn draining_one_slot_does_not_forge_a_finished_collection() {
         (1, holding(true, false, false)),
         (2, holding(false, true, false)),
     ]);
-    assert!(another_exit_slot_holds(&holdings, 1));
-    assert!(another_exit_slot_holds(&holdings, 2));
+    assert!(collection_remains(&holdings, 1));
+    assert!(collection_remains(&holdings, 2));
 
     let holdings = BTreeMap::from([
         (1, holding(true, false, false)),
         (2, ExitHolding::default()),
     ]);
     assert!(
-        !another_exit_slot_holds(&holdings, 1),
+        !collection_remains(&holdings, 1),
         "slot 2 is fully spent: the collection completes with slot 1"
+    );
+}
+
+/// The drained slot's own outputs that the sweep could not take, one still
+/// maturing or one an earlier send carries, keep the collection open; its
+/// spendable outputs do not, since the sweep takes them. Red edit: skip the
+/// drained slot, and the CLI says "nothing further remains" over the
+/// maturing output beside the one just swept.
+#[test]
+fn the_drained_slot_keeps_the_collection_open_for_what_it_could_not_take() {
+    let holdings = BTreeMap::from([(1, holding(true, true, false))]);
+    assert!(collection_remains(&holdings, 1));
+    let holdings = BTreeMap::from([(1, holding(true, false, true))]);
+    assert!(collection_remains(&holdings, 1));
+    let holdings = BTreeMap::from([(1, holding(true, false, false))]);
+    assert!(
+        !collection_remains(&holdings, 1),
+        "the sweep takes every spendable output: nothing stays"
     );
 }
 
