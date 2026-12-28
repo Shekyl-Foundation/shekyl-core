@@ -7885,6 +7885,21 @@ neither full reading. Each Stage 2 fixture gains five labels
 (OQ-1, OQ-2, A2 and both A4 tables). Removing those lines reproduces
 each prior file byte for byte.
 
+The §5.50 selection took 5,583.271 seconds (93 min 3.271 s) through
+year 135, excluding compilation. The fold took 275.960 seconds,
+pricing 99.863 and placement including observation 5,207.050.
+The selected JSON SHA-256 is
+`55acf3bf5c229477d080fb8683e67b1a14ea87cd53241f1241c21438393cf52c`.
+The placement run used the response code in `d090cda877` before the
+separate launch command and its tests were added to the build.
+
+Removing only `immediate` reproduced the entire parsed §5.52 report,
+including all 27 H and I observations and 297 placement cells.
+Independent integer calculations checked the youngest-cohort ranks,
+1,368 splits across 171 campaigns and all 3,816 positive-cost ratios.
+All 60 cases with zero responding holders matched J exactly. The
+four release narrations also matched their labelled fixtures.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
