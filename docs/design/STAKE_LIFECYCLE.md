@@ -2,9 +2,12 @@
 
 **Status:** RULED 2026-12-27. Round 0 posed 2026-12-27 by the wallet lane;
 Rick ruled every cell of §7 and every question of §8 the same day, and
-replaced `SLO-Q2`'s answer (§1). The staking service lane reviewed §5.7 and
-the service rows of §6, and poses the three service cells of `SLO-C12`
-itself. PR B builds from this document.
+replaced `SLO-Q2`'s answer (§1). The tables are the shape that implements
+those rulings: one admission of each world event, one owner of the plan
+once it is saved, one file save in flight, and spawn as one `L1` payload.
+`SLO-C12` rules the split with the staking service. The cells it leaves
+open are that lane's, and they are not events of `step`. PR B builds from
+this document.
 
 **Read at:** dev `fc0170b122`. Every `path:N` is at that commit, relative to
 `rust/shekyl-engine-core/src/engine/` unless it names another root.
@@ -13,6 +16,8 @@ itself. PR B builds from this document.
 `SLO-C*` the cells that are not the code's, `SLO-Q*` the questions, each
 with Rick's ruling.
 Registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2.
+The per-state cells are
+[`STAKE_LIFECYCLE_TABLES.md`](STAKE_LIFECYCLE_TABLES.md) (§6.1–§6.6).
 
 **Decision authority:** this document records proposals and, once ruled,
 rulings; Rick rules.
@@ -80,6 +85,28 @@ stake on every event.
   4. `step` stays pure and table-tested in that module, without a runtime.
 
   This replaces `SLO-Q2`'s first answer and Q2 of the Round 0 brief.
+
+**The tables, corrected against those rulings:**
+
+- A world event is admitted once (§6.0). `T1` expands into the evidence
+  events in §5.4's order, and each delivery names one machine. A machine
+  matches only the events in its alphabet. `S1` runs a save's commit and
+  `S2` runs its undo; the states that were only that wait are the save
+  slot's labels.
+- The open stake ends when the plan's save commits. That commit submits
+  the funding, the open stake returns to `O0`, and the persona is `P1`.
+  `F3` and `F4` are `P1`'s. No second machine writes the plan.
+- `L1` carries the pending file, the outcomes, the ledger's bonded slots
+  and stops, and the scan's pending releases. `step` reconstructs every
+  machine from that payload, then applies the snapshots as one tick. The
+  handler does not ask.
+- The exit-key sweep is not a machine of this owner. STS-Q12 puts the
+  returned coins on the exit keys. #2126, stacked on #2097, makes
+  `collect_unstaked` and the background sweep one ordinary send, and the
+  send journal is its record. A released persona starts no drain. The
+  persona drain that remains is the background drain of an ended plan and
+  of a slash to zero, which #2126 still mints, until the service sends
+  those coins to the exit keys.
 
 ## 2. The code today
 
@@ -262,10 +289,13 @@ witness.
 The owner seals its state in the handler and hands the write to a task, as
 the ledger owner does (`OW-R6`); from package 2 the persistence owner takes
 the write. `saved(n)` and `save failed(n)` come back as events, `n` the
-sequence of the save. A save that finds no live entry removes the file
-(`PendingPostBlock::has_live_entry`). Nothing else reads or writes
-`.wallet.pending` or `.wallet.outcomes`; the owner loads both once, at
-spawn, and saves once there before it offers anything (§6.3, at `L1`).
+sequence of the save. One file save is in flight (§6.0). A save that finds
+no live entry removes the file (`PendingPostBlock::has_live_entry`).
+Nothing else reads or writes `.wallet.pending` or `.wallet.outcomes`. The
+spawn task puts both, plus the ledger's bonded slots and stops and the
+scan's pending releases, into the handler's first event, `L1`, and the
+handler does not ask for them. The open's one save (§6.3) comes before
+any offer.
 
 ### SLO-6. What other owners are asked, and how their answers come back
 
@@ -306,13 +336,15 @@ never carried as a token:
   and released in the step that ends it.
 - **One serving persona** (today `StakeEngine::active`).
 
-`step` dispatches on the event once: the routing table (§5.6) names the
-machine or machines it reaches, and each machine's `match` on (its state,
-the event) has no wildcard arm. The rules between machines (these four, and
-the prover's order and the user's drain of `SLO-C3` and `SLO-C5`) live in
-the routing layer, each its own exhaustive `match` over the machine states
-it reads, and each is a row of §6.6. Adding a state or an event does not
-compile until each machine and each rule it reaches decides it (`SLO-Q3`).
+A world event is admitted once (§6.0), into deliveries. `step` then runs
+one delivery at a time: `(the machine's state, the machine's event) ->
+(state, effects)`, and the next delivery sees the state the previous one
+returned. Each machine's event type is the set §5.6 delivers to it, so an
+event that never arrives is not an arm. Each machine's `match` on that
+type has no wildcard arm. The rules between machines live in admission,
+each its own exhaustive `match` over the states it reads, and each is a
+row of §6.6. Adding a state or an event does not compile until each
+machine it reaches, and each rule that gates it, decides it (`SLO-Q3`).
 
 ## 5. States and events
 
@@ -323,11 +355,11 @@ compile until each machine and each rule it reaches decides it (`SLO-Q3`).
 | `O0` | No open stake. | — |
 | `O1 Gathering{approved}` | The unfunded stake is saved; its gather round runs. `approved` is the owner's agreement this session (`SL-D19`; not saved). | stake saved |
 | `O2 Building{approved}` | The gather found its shards held; the funding round builds and proves the funding. | stake saved |
-| `O3 Recording` | The funding is built; the plan replacing the unfunded stake is being saved (today `record_funding`). | saving |
-| `O4 Sending` | The plan is saved; the funding is submitted (records before acts). | plan saved |
 
-`O4` hands the persona to `P1` on the funding's settled answer, and the
-open stake returns to `O0`.
+The plan's save is the file-save slot (§6.0), not a further open state.
+Its commit submits the funding, returns the open stake to `O0`, and the
+persona is `P1` from that commit. `F3` and `F4` are `P1`'s. The bond
+record's wait is the ledger park on `O2`, same section.
 
 ### 5.2 A persona's stake (`P`)
 
@@ -336,14 +368,14 @@ open stake returns to `O0`.
 | `P1 Unresolved` | The plan is saved; the scan has not found its funding's output. | yes | `Plan`, empty `funding_gindexes` |
 | `P2 Planned` | The plan reserves its funding and waits for its due. Its wait reason, entry gap and admission wait are data, not states. | yes | `Plan` |
 | `P3 Proving` | The post's round runs (prove at due). | no (resumes as `P2`) | in `bond_due.rs` |
-| `P4 Signing` | The signed post replaces the plan; the save runs. | saving | inside `mutate` |
+| `P4 Signing` | The file-save slot's label while the signed post replaces the plan. Not its own stage. | saving | inside `mutate` |
 | `P5 Unsent` | The post is signed and saved; no submit attempted. | yes | `Unsent` |
 | `P6 Resigning` | An unsent post's reference aged; the new post's round runs. | no (resumes as `P5`) | in `bond_due.rs` |
 | `P7 Sent` | A submit was attempted; the bytes never change (BD-Q3 Rule 1). | yes | `Sent` |
 | `P8 Bonded` | The scan confirmed the post; the persona may serve. | ledger | ledger `bonded_slots` |
 | `P9 Stopping` | The owner asked to stop; the ledger owner is saving the stop. | ledger saving | inside `stop_persona` |
 | `P10 Stopped` | The stop is saved; claims are owed, then the release. | ledger | ledger stop |
-| `P11 Exited` | The release confirmed; the drain is owed while the persona holds coins. | pscan | pscan `pending_releases` |
+| `P11 Exited` | The release confirmed and paid the exit keys. The persona holds none of its coins, and no persona drain starts. | pscan | pscan `pending_releases` |
 | `P12 Ended` | The stake ended without a bond (`PlanEnding`); its drain is owed. | yes | `Ended` |
 | `P13 Slashed` | The bond was slashed to zero, final; the drain of the pair is owed. | yes | `SlashedExit` (`SLO-F6`) |
 | `P14 Drained` | The persona holds none of its coins; its retirement is owed. | — | the scan's drained set |
@@ -358,14 +390,16 @@ A retired persona leaves the state. `P8` to `P11` are the consensus states
 | --- | --- | --- |
 | `R0` | No record of this kind for this persona. | — |
 | `R1 Proving` | The round runs; its inputs are reserved in the state. | no (resumes as `R0`) |
-| `R2 Sealing` | The proved record is being saved (today `seal_*` under `seal_reporting`). | saving |
 | `R3 Offered` | Saved and submitted; no answer yet, or a retryable one. | yes (`Dispatched`) |
 | `R4 Admitted` | The node took it; no resend. | yes |
 | `R5 Refused` | The node refused it with a terminal cause, recorded; held to its end date. | yes (`terminal`) |
-| `R6 Marking` | A re-offer is being saved (`mark_offered`) before it is sent. | saving |
 
-The claim, the drain and the release share this machine. The kinds differ
-only where §6.3 says.
+Sealing a proved record, and marking a re-offer, are the file-save slot's
+labels (§6.0), not stages of this enum. The claim, the drain and the
+release share the machine. The drain starts for an ended plan and a slash
+to zero only. A release's coins are on the exit keys, and the sweep of
+those keys is not this machine. The three kinds differ only where §6.3
+says.
 
 ### 5.4 Events
 
@@ -377,7 +411,7 @@ only where §6.3 says.
 | `U2` | `stake confirm` (the amount, the opening the user saw) | `ConfirmStake` |
 | `U3` | `stake cancel` | `CancelStake` |
 | `U4` | `unstake`: the owner resolves it from the persona's state, a withdrawal of a plan not yet signed or a stop of a bonded persona, as the facade does today (`unstake_facade.rs:416-505`) | `WithdrawPlan`, `StopPersona` |
-| `U5` | `collect_unstaked` (the user's drain) | `submit_drain` from `unstake_facade.rs:929` |
+| `U5` | `collect_unstaked` | the exit-key sweep, an ordinary send (§6.0). Not a persona record |
 | `U6` | `stake acknowledge` (a kind, through a height) | `acknowledge_outcomes` |
 
 The brief's pause and resume are `L2` and `L1`; its wipe is a persona's
@@ -434,10 +468,11 @@ record, a stop, a serving end, a retirement), `D2` the ledger owner
 refused or failed, `D3` the funding fates, `D4` the reference block. `E1`
 the serving lane is down (the predecessor stopped serving).
 
-**The staking service** (not built; `SLO-F12`): `V1` handoff accepted,
-`V2` handoff refused, `V3` stop accepted, `V4` stop refused, `V5` the
-service did not answer, `V6` the service's slot list, `V7` the bond watch
-sighted a persona's post.
+`K1`'s result is a closed set: signed, wait, gap, unbondable. `F3`'s
+result is a closed set: sent, in flight, not sent, not followed. The arms
+in §6 match those variants. Neither id is one event with a prose tag.
+
+The staking service's exchanges are not events of this `step` (§5.7).
 
 ### 5.5 Questions (no transition)
 
@@ -448,366 +483,138 @@ expects (`ownership.rs:407`), the open's reconcile facts
 (`lifecycle/assemble.rs:836`), and the exit evidence `unstake` resolves
 from (`unstake_facade.rs:992`). None changes the state; none is handed back.
 
-### 5.6 Routing
+### 5.6 What each event reaches
+
+`admit` (§6.0) delivers each row to that one place. `T1` is not itself a
+delivery: it expands into the `C*` rows, in the order §5.4 lists, and then
+one due delivery per plan that `C5` did not end.
 
 | Event | Reaches |
 | --- | --- |
-| `U1`–`U3`, `G1`, `G2`, `F1`–`F4` | `O` |
-| `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D1`, `D2`, `D3` | the named persona's `P`; `U4` for the open stake's persona reaches `O` |
-| `U5` | the persona's `P`, which starts its drain `R` |
-| `C8` | the persona's claim `R` |
-| `C10` | the persona's drain `R` |
+| `U1`–`U3`, `G1`, `G2`, `F1`, `F2` | `O` |
+| `F3`, `F4` | the persona at `P1`. No such persona: dropped (`SLO-C4`) |
+| `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D3` | the named persona's `P`. `U4` for a persona that does not exist yet reaches `O` |
+| `U5` | no machine. The exit-key sweep (§6.0) |
+| `C8` | the persona's claim `R`, when §6.6 lets it start or the record is already live |
+| `C10` | the persona's drain `R` when the persona is `P12` or `P13`; `P` when the persona is `P10` and the release has confirmed (`P11`) |
 | `C1` | the post's `P` |
-| `C2`, `C3` | the record's `R`, or the post's `P` |
-| `K1`, `K2`, `D4` | the machine whose round it names; a round no machine holds is dropped (`SLO-C4`) |
-| `N1`–`N5` | the record or post it answers; an answer for a record no longer offered is dropped |
-| `S1`, `S2` | every machine in a saving state at that sequence |
-| `U6` | `W` (the outcomes) |
-| `L1`–`L3`, `T1` | every machine, `T1` in the evidence's order |
-| `V1`–`V7` | the stake request (`O1`), or the stop or handoff it answers (§6.4) |
+| `C2`, `C3` | the record's `R`, or the post's `P`, whichever holds it |
+| `K1`, `K2`, `D4` | the machine whose round it names. A round no machine holds is dropped (`SLO-C4`) |
+| `N1`–`N5` | the record or post it answers. An answer for something no longer offered is dropped |
+| `S1`, `S2` | the file-save slot |
+| `D1`, `D2` | the ledger park they answer |
+| `U6` | `W` |
+| `L1` | the reconstruction in §6.0, then one tick |
+| `due`, `aged`, `select`, `fates` | the plan, the post, or the `P1` persona §6.2 names. `admit` mints these from `T1` |
+| `poke` | the open stake, when it is `O1` |
+| `L2`, `L3` | every machine that holds a round |
 
-### 5.7 The staking service's events
+### 5.7 What leaves this owner when the service is built
 
-The ruled design ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) `STS-Q8`,
-`STS-Q9`, `STS-Q10`, `STS-Q15`, `STS-Q16`) gives the wallet four exchanges
-with the custody half: which slots it holds, the handoff (with a
-challenge), the stop or cancel (with a challenge) and the status read. The
-service owns the plan from the request on (`STS-Q9`); the output scan, the
-post, the claims, the release, the no-bond transfer and the fully slashed
-persona's stop are its own acts. The wallet stores no staking state and
-reads it under the status grant (`STS-Q8`). So when the service is built,
-`P1` to `P13` and the claim and release records move to it, and the wallet
-keeps only: the slot mark; the record of the funding it sent; each handoff
-record, slot and service fingerprint (`STS-Q10`); the signed stop or cancel
-it sends (`STS-Q16`); and the drain of the exit keys. The handoff comes
-before the funding: the service holds the plan from the request on, and a
-`cancel` before the funding is a signed message to it (`STS-Q9`,
-`STS-Q16`; `STAKING_SERVICE.md` §3). §6.4 decides only the cells the ruled
-items fix; the rest are `SLO-C12`.
+Not deliveries of `step`. [`STAKING_SERVICE.md`](STAKING_SERVICE.md) is
+the contract (`STS-Q8`, `STS-Q9`, `STS-Q10`, `STS-Q12`, `STS-Q14`,
+`STS-Q15`, `STS-Q16`). When that service is built, `P1` through `P13` and
+the claim and release records move to it. This owner keeps the slot mark,
+the record of the funding it sent, each handoff record (slot and service
+fingerprint), and the signed stop or cancel. The exit-key sweep stays the
+send path's (§6.0).
 
-## 6. The tables
+Cited here so this document does not grow a second transition table:
 
-Each cell is the next state, the effects, and the answer. "Refuse X" answers
-the ask with refusal X and changes nothing. "Drop" ignores the event and
-logs it once. "Cannot arise" names the invariant that keeps the event away;
-`step` treats it as a defect: it changes nothing, raises an alarm, and the
-table test asserts it is unreachable.
+- The handoff comes before the funding, and a cancel before the funding is
+  a signed message (`STS-Q9`, `STS-Q16`).
+- Which slots the service holds is asked before a handoff. A handoff whose
+  record names another service's fingerprint is refused from the wallet's
+  own record (`STS-Q10`). After a restore, the service's list fills handoff
+  records the file lost (`STAKING_SERVICE.md` §4.9).
+- A stop the service accepts saves nothing here. A stop it refuses stays
+  open (`STS-Q8`, `STS-Q16`).
+- A posted exit-outputs hash that disagrees with the wallet's own
+  derivation is the alarm (`STS-F26`).
 
-`step` draws nothing. Every random draw a cell needs (a plan's delay
-`draw`, an admission draw, an entry gap, a send's dispersal delay) arrives
-in the event that needs it, drawn by the actor from the OS (`T1`, `E1`,
-`F1`), so the table test replays a cell exactly.
+The cells still open are `SLO-C12`. They are not arms of this match.
 
-### 6.1 The open stake (`O`)
+## 6. Admission
 
-The `U1` refusals read every persona's state: a persona in `P1` to `P7`
-refuses `BondInFlight`; one in `P11` to `P13` with coins, or `P14`, refuses
-`EndedStakeReturning` (today `in_flight_refusal`, `bond_orchestrator.rs:229-237`,
-and `returning_funds`). The other `U1` refusals (`WrongSlot`,
-`AmountCannotBond`, `NotSynced`, the fee and shard refusals) are the
-request's own checks and do not depend on the state.
+The per-state cells, §6.1 through §6.6, are
+[`STAKE_LIFECYCLE_TABLES.md`](STAKE_LIFECYCLE_TABLES.md).
+A citation of those numbers is a heading there.
 
-**`O0`, no open stake**
 
-| Event | Decision |
-| --- | --- |
-| `U1` | Refuse as above, or save the unfunded stake; on `S1` start the gather round, answer, `O1{approved}`. `S2`: refuse `Persist`, `O0`. |
-| `U2`, `U3` | Refuse `Stage` (no stake to confirm or cancel). |
-| `L1` | The file holds an unfunded stake: start its gather round, `O1{approved: false}` (approval is not saved, `SL-D19`). Otherwise stay. |
-| `L2`, `L3`, `T1` | Stay. |
-| `G1`, `G2`, `F3`, `F4` | Drop: a late result of an ended opening (`SLO-C4`). |
-| `F1`, `F2` | Discard the built funding (its inputs go back to the pending-tx owner) and drop. |
-| `S1`, `S2` | Cannot arise: `O0` saves nothing. |
+### 6.0 Admission, the two parks, and spawn
 
-**`O1 Gathering{approved}`**
+`step` sees one delivery. `admit` turns one world event into an ordered
+list of deliveries, and `step` runs that list against the state each
+delivery returned.
 
-| Event | Decision |
-| --- | --- |
-| `U1` | Refuse `BondInFlight`. |
-| `U2` | Another opening than the one shown: refuse `Superseded`. An amount below the need: refuse `AmountCannotBond`. Otherwise save the agreed amount; on `S1` set `approved`, poke the gather, answer. `S2`: refuse `Persist`. |
-| `U3` | No synced height: refuse `NotSynced` (`SLO-F10`). Otherwise end the gather round, save the ending (`Cancelled`, its outcome written); on `S1` answer, `O0`. `S2`: refuse `Persist`, start the gather again, stay. |
-| `U4` | Refuse `Stage`: a stake not funded is ended by `stake cancel`. |
-| `L1` | Cannot arise (open is the owner's first event). |
-| `L2`, `L3` | End the gather round; the stake stays saved; `O0` until the next open resumes it. |
-| `T1` | Poke the gather (today `ScanSwept`). |
-| `G1` | Not approved, or the need rose above the agreed amount: clear `approved`, show the new quote, gather again. Earlier stakes still returning funds: wait (`FundsReturning`). Otherwise start the funding round, `O2{approved}`. |
-| `G2` | Save the ending (`Unheld`); on `S1` `O0`. |
-| A `G*` or `F*` of another opening | Drop (`SLO-C4`); a built funding is discarded. |
-| `S1`, `S2` | As the cells above that saved. |
+`T1` expands in §5.4's order, `C1` through `C11`. After `C5` and before
+`C8`, a plan or a post that `C5` did not end receives at most one of
+`due`, `aged` or `select` (§6.2). A persona at `P1` also receives
+`fates`, which asks the funding fates. Each evidence item is delivered
+only to the machine §5.6 names, and only when the §6.6 rule that gates it
+allows the delivery. The machine does not test that rule again.
 
-**`O2 Building{approved}`**
+`U5` produces no delivery. The handler asks the pending-tx owner to sweep
+that slot's exit keys on the ordinary send path
+(`PendingTxEngine::build_sweep` of `KeySet::ExitSlot`, the one function
+#2126 uses for `collect_unstaked` and for the cadence's sweep). This owner
+does not save, does not reserve a persona output, and does not start a
+record. The send journal is the sweep's only record. A second collect
+while that journal holds the sweep is the send path's answer.
 
-| Event | Decision |
-| --- | --- |
-| `U1` | Refuse `BondInFlight`. |
-| `U2` | As `O1`, and end the funding round: the funding was built for the old terms, and the gather prices it again (today `end_funding(.., Again)`). `O1{approved: true}` on `S1`. |
-| `U3` | End the funding round (the built funding is discarded when it arrives), then as `O1`. This is the race "cancel while a funding builds". |
-| `U4` | Refuse `Stage`. |
-| `L2`, `L3` | End the funding round; `O0`. |
-| `T1` | Stay. |
-| `G1`, `G2` | Cannot arise for this opening: its gather waits for the funding's answer. |
-| `F1` | Ask the ledger owner to record the bond (`record_bond`), take the plan's draws from the event, `O3`. |
-| `F2` | Save the ending (`BalanceShort`); on `S1` `O0`. |
-| `F3`, `F4` | Cannot arise before the funding is recorded. |
+#### The file-save slot
 
-**`O3 Recording`** (the ledger owner records the bond, then the plan is saved)
+One file save is in flight. The slot holds the sequence `n`, the commit
+and the undo. `S1(n)` runs the commit. `S2(n)` runs the undo and emits no
+act (`SLO-4`). A cell that says "on `S1`" is naming this commit, and
+`S2` beside it is the undo. A delivery that would start a second save while the slot
+is full is held by `admit` until the slot is empty. The next tick sees
+the committed state or the undone state.
 
-| Event | Decision |
-| --- | --- |
-| `U1` | Refuse `BondInFlight`. |
-| `U2`, `U3`, `U4` | Refuse `Stage`: the funding is being recorded. `U4` succeeds once the plan is saved. |
-| `D1` | Save the plan in place of the unfunded stake (today `fund`). |
-| `D2` | Discard the built funding; gather again, `O1{approved}`. The ledger refused, so no bond record exists. |
-| `S1` | Submit the funding (records before acts); `O4`. The persona is `P1` from here. |
-| `S2` | Undo the plan (the stake is unfunded again), discard the built funding, `O1{approved}`. The ledger's bond record stays, as today (`SLO-C10`). |
-| `L2`, `L3` | Discard the built funding. Whichever save completed is what the next open finds; a plan whose send was never saved ends `Unfunded` by its fate (`FundingFate::of`, `judge_missing`). |
-| `T1` | Stay. |
-
-**`O4 Sending`** (the plan is saved, the funding submitted)
-
-| Event | Decision |
-| --- | --- |
-| `U1` | Refuse `BondInFlight`. |
-| `U2`, `U3` | Refuse `Stage`. |
-| `U4` | End the funding round (a submit under way is the send journal's to settle), then `P1`'s `U4` cell. The withdrawal never lands between the record and the send. |
-| `F4` | Save the plan's new funding transaction (`rebind_funding_tx`); the submit waits for `S1`. `S2`: the funding is not sent, `F3` not sent follows. |
-| `F3` | Sent, or in flight: answer the gather, `O0`; the plan is `P1`. Not sent, or not followed: end the plan `Unfunded` (save, outcome written), `O0`. |
-| `L2`, `L3` | End the funding round; `O0`. The plan resolves by its fate. |
-| `T1` | Stay; the plan's own cells read the tick. |
-
-### 6.2 A persona's stake (`P`)
-
-Cells not listed for a state are these, for every `P` state: `G*`, `F1`,
-`F2` cannot arise (`O`'s); `U6` is `W`'s; `L1` loads the saved stage (an
-in-flight state resumes as the saved stage named in §5.2); `L2`, `L3` end
-the persona's rounds and the state falls back to its saved stage; `S1`,
-`S2` with no save pending cannot arise; `V*` are §6.4's.
-
-**`P1 Unresolved`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Withdraw: end the plan `Withdrawn`, keeping its funding transaction as `awaiting_funding`; save; on `S1` answer, `P12`. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `T1` | Ask the funding fates (`D3`). `C4`: reserve the output the funding paid (`resolve_funding`), save, `P2`. |
-| `D3` | Pending: resend the saved funding once a session (`resend_funding`; its bytes are the journal's). Landed: stay; the scan finds it. Unfunded: end the plan `Unfunded`, save, `P12`. |
-| `C5`, `C6`, `C7`, `C9`, `C11`, `E1` | Stay: none can name a persona with no reserved funding. |
-| `K*`, `N*`, `D1`, `D2`, `D4` | Cannot arise: no round, no post, no ledger ask. |
-
-**`P2 Planned`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Withdraw: end the plan `Withdrawn`, save, `P12` on `S1`. The funding is drained next. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `T1` | In order: `C5` (funding spent, once scanned past `funded_through`): end `SpentElsewhere`, `P12`. A limited wait past the maximum: end `WaitedOut`, `P12`. Not due: stay. Due, and another persona serves: set the wait `PredecessorServing` and the entry gap `AwaitingDrop`, save, stay. Due, entry gap reached, and no other persona serves: begin serving this persona, ask the reference block (`D4`), start the post's round, `P3`. |
-| `E1` | The entry gap is `AwaitingDrop`: set it to `Until(tip + gap)`, the gap drawn in the event; save; stay. Otherwise stay. |
-| `D3` | Stay (the funding is found). |
-| `C6`, `C7`, `C9`, `C11` | Cannot arise: the persona is not bonded, stopped, drained or retired. |
-| `K*`, `N*`, `D1`, `D2` | Cannot arise. |
-
-**`P3 Proving`** (the due round: the shard fill, the fee, the post's assembly and its proof)
-
-| Event | Decision |
-| --- | --- |
-| `U4` | End the round, end the plan `Withdrawn`, save, `P12` on `S1`. The prover skips the proof if it has not started; a late answer is dropped (`SLO-C1`, `SLO-C4`). |
-| `U5` | Refuse `NoExitToCollect`. |
-| `K1` signed | The tip moved since the round started: drop the post, `P2`, signed again next tick (today `Raced`, `bond_due.rs:443-449`). Otherwise the post takes the plan's place and keeps its reservation; save; `P4`. |
-| `K1` wait | Set the wait (and `AwaitingDrop` for `PredecessorServing`); a limited wait past the maximum ends `WaitedOut`; save; `P2` or `P12`. |
-| `K1` gap | Set the entry gap `Until(tip + gap)`; save; `P2`. |
-| `K1` unbondable | End `Unbondable`, save, `P12`. |
-| `K2` | Set the wait `AssemblyFailed`, save, `P2`. |
-| `D4` | Hand the reference to the round. |
-| `T1` | `C5`: end the round, end `SpentElsewhere`, `P12`. Otherwise stay: the round's own tip decides. |
-| `E1`, `D3` | Stay. |
-
-**`P4 Signing`**
-
-| Event | Decision |
-| --- | --- |
-| `S1` | `P5`. The post is sent when the dispatch selects it, not now (§6.2 `P5` `T1`). |
-| `S2` | Undo: the plan is back, its reservation unchanged; `P2`. |
-| `U4` | Refuse `BondConfirming`: the post is signed (BD §3.6, ending 3). |
-| `T1` | Stay; the next tick reads the evidence again from `P5` or `P2`. |
-
-**`P5 Unsent`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Refuse `BondConfirming`. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `T1` | In order: `C5`: end `SpentElsewhere`, `P12`. `C3` (its end date passed unsent): end `NeverLanded` (expired), `P12`. Its reference aged: ask `D4`, start the re-sign round, `P6`. Selected for this tick's one send (the lowest reference, then the persona, `pscan/dispatch_select.rs:49-67`): mark it offered, save; on `S1` submit after the dispersal delay drawn in the tick, `P7`. `S2`: no send this tick, stay. |
-| `K*`, `N*` | Cannot arise. |
-
-**`P6 Resigning`**
-
-| Event | Decision |
-| --- | --- |
-| `K1` signed | Replace the unsent post's bytes (`resign_post`), save, `P5` on `S1`. The tip moved since the round started: drop, `P5`. |
-| `K1` wait, `K2` | Set the wait on the post, save, `P5`; a limited wait past the maximum ends `WaitedOut`, `P12`. |
-| `U4` | Refuse `BondConfirming`. |
-| `T1` | `C5`: end the round, end `SpentElsewhere`, `P12`. Otherwise stay. |
-
-**`P7 Sent`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Refuse `BondConfirming`. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `N1` | Note it admitted (session): no resend. |
-| `N2`, `N5` | Unjudged: the dispatch may select it again (attempts + 1, save, then submit). |
-| `N3` | Record the terminal cause, save; the post is held to its end date. |
-| `N4` | Nothing recorded; held to its end date (`SLO-C6`). |
-| `T1` | `C1`: remove the post, save; on `S1` `P8`, begin serving unless the persona is stopped. `C3`, by the end-date disposition (`end_date_disposition`): every input spent, hold (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected; save; `P12`. Selected again (unjudged): as `P5`. |
-
-**`P8 Bonded`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Stop: ask the ledger owner to record the stop, `P9`. Rounds run on until `D1`. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `T1` | `C8`: start the claim `R` (§6.3). `C11` on a persona not stopped: `SLO-C11`. Otherwise stay. |
-| `E1` | Stay. |
-
-**`P9 Stopping`**
-
-| Event | Decision |
-| --- | --- |
-| `D1` | End serving; the persona never serves again this session; answer the stop; `P10`. Claim rounds run on (`SLO-C2`). |
-| `D2` | Answer the stop with the failure; `P8`. |
-| `U4` | Refuse `ExitInProgress`. |
-| `U5` | Refuse `NoExitToCollect`. |
-| `T1` | As `P8`. |
-
-**`P10 Stopped`**
-
-| Event | Decision |
-| --- | --- |
-| `U4` | Refuse `ExitInProgress`. |
-| `U5` | A claim owed: refuse `ClaimsOwed`. Otherwise refuse `NoExitToCollect`. |
-| `T1` | `C8`: the claim `R`. `C9` with no claim owed and no release record: start the release `R`. `C11`: note the slashed exit (`note_slashed_exit`), save, `P13`. `C10` (the release confirmed, coins held): `P11`. |
-
-**`P11 Exited`**, **`P12 Ended`**, **`P13 Slashed`** (a drain is owed)
-
-| Event | Decision |
-| --- | --- |
-| `U1` (through `O`) | Refuse `EndedStakeReturning`. |
-| `U4` | Refuse `ExitInProgress`. |
-| `U5` | A claim owed (`P11`, `P13` of a stopped persona): refuse `ClaimsOwed`. A drain record live and offered: refuse `PassInFlight`, worded so the user knows the drain is already on its way. Otherwise the user's drain: a background drain round of this persona ends, the user's starts (`SLO-C5`). |
-| `T1` | `P12` only: `C4` resolves `awaiting_funding`; `D3` unfunded clears it. `C10` and no drain record: start the background drain `R`. `C7` (no coin of its own left, nothing awaited): `P14`. |
-
-**`P14 Drained`**
-
-| Event | Decision |
-| --- | --- |
-| `T1` | The persona is not active and holds no funding: ask the ledger owner to retire the slot, wipe the persona's keys, `P15`. |
-| `U4` | Refuse `ExitInProgress`. |
-| `U5` | Refuse `NoExitToCollect`. |
-
-**`P15 Retiring`**
-
-| Event | Decision |
-| --- | --- |
-| `D1` | Drop the persona's ended plan or slashed exit, save; the persona leaves the state. |
-| `D2` | `P14`; asked again next tick. |
-| `T1` | `C6`: as `D1` if `D1` has come; otherwise stay. |
-
-### 6.3 A persona's records (`R`: claim, drain, release)
-
-The rules between machines (§6.6) gate every start: one live record per
-kind, disjoint reservations, claims first for a release and for a stopped
-persona's drain. A background claim never meets a user request on the same
-persona's inputs: that cell cannot arise (`SLO-C3`).
-
-**`R0`**
-
-| Event | Decision |
-| --- | --- |
-| `C8` (claim), `C9` (release), `C10` (drain), and `U5` (drain) | Ask the reference (`D4`), reserve the inputs, start the round, `R1`. |
-| Anything else naming this record | Cannot arise. |
-
-**`R1 Proving`**
-
-| Event | Decision |
-| --- | --- |
-| `K1` | Seal the record (`Pending`), keeping its reservation; save; `R2`. |
-| `K2` | Release the reservation; `R0`; started again on the next tick that owes it. |
-| `U5` on a background drain | End the round, release, start the user's (`SLO-C5`). |
-| `U4` (the stop) | The round runs on (`SLO-C2`). |
-| `L2`, `L3` | End the round, release; `R0`. |
-| `T1` | Stay. |
-
-**`R2 Sealing`**
-
-| Event | Decision |
-| --- | --- |
-| `S1` | Submit (the first offer); `R3`. |
-| `S2` | Undo the seal, release the reservation; `R0`. |
-
-**`R3 Offered`**
-
-| Event | Decision |
-| --- | --- |
-| `N1` | `R4`. |
-| `N2` | Stay; the next tick offers it again (`R6`). |
-| `N3` | Record the terminal cause, save, `R5`. |
-| `N4`, `N5` | The release: remove the record, release its inputs, save; `R0` (Rick, 2026-11-19). The claim and the drain: stay to the end date (`SLO-C6`). |
-| `T1` | `C2`: remove the record (settled); save; `R0`. `C3`: by the disposition, remove with its outcome (expired, rejected, spent elsewhere, ended unconfirmed); save; `R0`. Unjudged and offered this session, and still able to land: mark it offered again, save, `R6`. Offered in an earlier session: never again; its end date settles it. |
-
-**`R4 Admitted`**, **`R5 Refused`**
-
-| Event | Decision |
-| --- | --- |
-| `T1` | `C2`: remove, save, `R0`. `C3`: remove with its outcome (`R5`: rejected), save, `R0`. Otherwise stay. |
-| `N*` | Drop: the record is no longer offered. |
-
-**`R6 Marking`**
-
-| Event | Decision |
-| --- | --- |
-| `S1` | Submit; `R3`. |
-| `S2` | No send this tick; `R3`. |
-
-**At `L1`** every loaded `R3` or `R4` is held to its end date and never
-offered again (today `pscan/offer.rs:22-26`): the session's answers are
-gone, and the open's one save (§3, `SLO-5`) comes before any offer.
-
-### 6.4 The staking service's rows
-
-| State | Event | Decision | Rests on |
+| What is being saved | Commit | Undo | While the slot is full |
 | --- | --- | --- | --- |
-| `O1` | the stake request, before the funding | The handoff comes first: the service holds the plan from the request on, and a `cancel` before the funding is a signed message to it. | `STS-Q9`, `STS-Q16` (ruled); `STAKING_SERVICE.md` §3 |
-| `O1` | before a handoff | Ask which slots the service holds (`V6`). | `STS-Q10` (ruled) |
-| `O1` | a handoff of a slot whose live handoff record names another service's fingerprint, without the person's word that it is gone | Refuse the handoff. The refusal comes from the wallet's own handoff record, not from `V6`: a service answers only for itself. | `STS-Q10` (ruled); the flag, `stake handoff` and the refusal's words naming the fingerprint are `IG-Q135` (proposed) |
-| after a restore of the wallet's files | `V6` | Take the service's answer for the lost handoff records. | `STS-Q10` (ruled); `STAKING_SERVICE.md` §4.9 |
-| any | `V5` | Answer that the wallet cannot reach the service; a stopped service is the service manager's to show. | `STS-Q8` (ruled); the words, with the endpoint dialed, are `IG-Q135` (proposed) |
-| a stop or cancel sent | `V3` | Answer the person; no saved state moves. The stop is read back under the status grant. The stop carries the slot's control key's signature over the service's challenge. | `STS-Q8`, `STS-Q16` (ruled) |
-| a stop or cancel sent | `V4` | The stop stays open. | `STS-Q16` (ruled) |
-| any | `V7` | Check the posted exit-outputs hash against the wallet's own derivation; a mismatch is the alarm. | `STS-F26` (ruled, `STAKING_SERVICE.md` §3) |
-| any | `V7`, what the sighting does to the wallet's records (today the ledger adopts the persona and the stake engine holds it at the next open, `StakeError::RecoveredPendingReopen`) | Open: `SLO-C12`, the wallet's. | — |
-| any | `V1`, `V2`, `V4`'s wire message; a handoff or stop left half done; a slot the service holds and the wallet does not know outside a restore | Open: `SLO-C12`, for the staking service lane. | `IG-Q130`, `IG-Q135` (proposed) |
+| the plan, over the unfunded stake | Submit the funding. Open stake `O0`. Persona `P1`. | The stake is unfunded again. Discard the built funding. `O1{approved}`. The ledger's bond record stays (`SLO-C10`). | `U1` refuses `BondInFlight`. `U2`, `U3`, `U4` refuse `Stage`. |
+| the signed post, over the plan | `P5`. The send waits for a later tick to select it. | The plan is back, its reservation unchanged. `P2`. | `U4` refuses `BondConfirming`. |
+| a proved record's seal | Submit it. The record is `R3`. | Undo the seal and release the reservation. `R0`. | The record counts as live for §6.6. |
+| a re-offer mark | Submit it. The record is `R3`. | No send this tick. The record stays `R3`. | The record counts as live. |
 
-### 6.5 The wallet's own facts (`W`)
+`L2` or `L3` while a funding was built and not yet submitted discards
+that funding. Whichever save completed is what the next `L1` finds. A
+plan whose send was never saved ends `Unfunded` by its fate
+(`FundingFate::of`, `judge_missing`).
 
-| Event | Decision |
-| --- | --- |
-| `U6` | Clear the outcomes of that kind through that height (`spent_elsewhere` included), save; on `S1` answer the count. Idempotent; any state. |
-| An ending in any machine | Write its outcome in the same save as the ending (today `write_ending`). |
+#### The ledger park
 
-### 6.6 The rules between machines
+A ledger ask is not a file save. `D1` runs its commit. `D2` runs its undo.
+`P9` and `P15` are the names of a parked persona, so a reader of the
+earlier tables can find them. They are not a second copy of the stage.
 
-Each is its own exhaustive `match` in the routing layer over the machine
-states it reads (`SLO-Q3`), and each has a test.
+| Ask | From | Commit (`D1`) | Undo (`D2`) | While parked |
+| --- | --- | --- | --- | --- |
+| record the bond | `O2` on `F1` | Start the plan's file save (the row above). | Discard the built funding. `O1{approved}`. | `U1` refuses `BondInFlight`. `U2`, `U3`, `U4` refuse `Stage`. |
+| record the stop | `P8` on `U4` | End serving. The persona never serves again this session. Answer the stop. `P10`. Claim rounds run on (`SLO-C2`). | Answer the failure. `P8`. | The persona shows `P9`. `U4` refuses `ExitInProgress`. A tick is admitted as `P8`. |
+| retire the slot | `P14`, when the persona is not active and holds no funding | Drop the ended plan or the slashed exit, as that file save's commit, and the persona leaves the state. | `P14`. Asked again on the next tick. | The persona shows `P15`. |
 
-| Rule | Reads | Decision |
-| --- | --- | --- |
-| Claims first | the persona's `P`, its claim `R`, the settled epoch | A release, or a stopped persona's drain, does not start while an epoch is settled and unclaimed or a claim record is live; `U5` there is refused `ClaimsOwed`. |
-| One live record per kind per persona | the persona's `R` of that kind | A second round of the kind does not start. |
-| Disjoint reservations | every `R`, `P2` to `P5`, `O3` | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. |
-| A background claim's inputs against a user request on the same persona | the persona's `P` and `R`, the user ask | Cannot arise (`SLO-C3`). A claim is owed only from `P8` on, and there each user verb is refused before it reserves anything, or reserves nothing: `U1`, `U2`, `U3` act on the open stake (`O`), never on a persona that exists; `U4` at `P8` is the stop, a ledger record that spends no input (the claim runs on, `SLO-C2`), and at `P9` to `P13` is refused `ExitInProgress`; `U5` at `P8` and `P9` is refused `NoExitToCollect`, and at `P10` to `P13` with a claim owed is refused `ClaimsOwed`; `U6` acts on the outcomes (`W`). In PR B this arm raises an internal-fault alarm, a refusal and not a panic; it implements no yield. |
-| The prover's order | every round waiting on the prover | A user's proof is queued ahead of background claim proofs not yet started; a running proof is not interrupted (`SLO-C3`). |
-| The user's drain | the persona's drain `R`, `U5` | `U5` ends a background drain round and takes its place; a drain sealed and offered answers `PassInFlight` (`SLO-C5`). |
-| One serving persona | every `P8` | At most one persona serves. |
+#### Spawn
+
+The handler's first event is `L1`. The task that spawns the owner asks
+the ledger owner for its bonded slots and stops, and the persona scan for
+its pending releases, and puts those answers into `L1` before any user
+message is queued. The handler does not ask (`OW-R4`). `step` then:
+
+1. Decodes the pending file and the outcomes into the saved stages of
+   §5.2. An in-flight stage resumes as the saved stage that row names.
+   The file's drained lists are `P14`.
+2. Reconciles the ledger snapshot with `reconcile_phantom_bonded_slots`.
+   A slot the sweep drops is not a persona (`SLO-C10`).
+3. Applies the snapshots as one tick, through the same `admit` order as
+   `T1`. A confirmed post moves `P7` to `P8`. A saved stop moves a bonded
+   persona to `P10`. A pending release moves it to `P11`. A final zero
+   moves a bonded or stopped persona to `P13`.
+
+A user ask is admitted only after that pass. Restart has no transition
+table of its own.
+
 
 ## 7. The cells that are not the code's (`SLO-C*`)
 
@@ -832,31 +639,40 @@ surprising. All ruled by Rick on 2026-12-27.
   `ForegroundHold` at `claim_dispatch.rs:464` and
   `release_dispatch.rs:727`), so that a background seal never surfaces
   `InputRaced` to the user (`ENGINE_CADENCE_DRIVER.md` §3). Only the same
-  persona's coins can collide, and that cell cannot arise (§6.6, which
-  names for each user verb the refusal or rule that prevents it): a claim
-  is owed only from `P8` on, where each verb is refused before it reserves
-  anything (`ExitInProgress`, `NoExitToCollect`, `ClaimsOwed`) or is the
-  stop, which spends no input (`SLO-C2`). In PR B that arm raises an
-  internal-fault alarm, a refusal and not a panic, and implements no
-  yield. "User work wins" also covers the
-  prover: a user's proof is queued ahead of background claim proofs not yet
-  started, and a running proof is not interrupted. Without it a 22-input
-  claim proof (83.6 s on a Pi 4) delays another persona's user request.
-  The foreground gauge and both `ForegroundHold` refusals go with the gate.
+  persona's coins can collide, and that cell cannot arise (§6.6): a claim
+  is owed only from `P8` on, where `U4` is the stop and spends no input
+  (`SLO-C2`) or refuses `ExitInProgress`, and `U1` to `U3` and `U6` never
+  reserve a persona output. `U5` is the exit-key sweep and is not delivered
+  here, so it cannot reserve one either. In PR B a delivery that would
+  reserve a persona input for that ask raises an internal-fault alarm, a
+  refusal and not a panic, and implements no yield. A user's proof is
+  queued ahead of background claim proofs not yet started, and a running
+  proof is not interrupted. Without that order a 22-input claim proof
+  (83.6 s on a Pi 4) delays another persona's user request. The foreground
+  gauge and both `ForegroundHold` refusals go with the gate.
 - **SLO-C4. A late result is dropped. RULED.** A round's result for a round
   no machine holds is dropped; a built funding is discarded; the prover
   skips requests whose asker is gone. As today.
-- **SLO-C5. The user's drain wins over the background drain of the same
-  persona. RULED.** The user's `collect_unstaked` ends the background round
-  and takes its place; a background drain already sealed and offered
-  answers `PassInFlight`, worded so the user knows the drain is already on
-  its way. Today the drain's seal has no foreground check (`SLO-F3`), and
-  the two meet at `PersonaLive`.
+- **SLO-C5. The user's collect and a background persona drain do not share
+  a seal. RULED.** The 2026-12-27 decision was that `collect_unstaked`
+  takes the place of a background drain that is not yet sealed, and a
+  sealed one answers `PassInFlight`, because today the two meet at
+  `PersonaLive` (`SLO-F3`). The seal they shared is persona outputs in
+  `.wallet.pending`. STS-Q12, already ruled, puts the returned coins on
+  the exit keys, and #2126 makes `collect_unstaked` and the background
+  sweep one ordinary send whose only record is the send journal. This
+  owner starts no round for that sweep, so the race has no seal to meet
+  on. The gauge still goes. A released persona (`P11`) starts no persona
+  drain. The persona drains that remain are the background drains of an
+  ended plan and of a slash to zero, which #2126 still mints, until the
+  service sends those coins to the exit keys.
 - **SLO-C6. A first send refused as another persona's, or never sent,
   removes the record for all three kinds. RULED.** Today only the release
   does (`SLO-F4`). Nothing was admitted, so nothing can land; keeping a
   claim or a drain to its end date holds its persona's coins for up to 100
-  blocks for nothing.
+  blocks for nothing. §6.3's `N4` and `N5` are this ruling. The post is
+  not one of the three kinds: `P7`'s `N4` holds the post to its end date,
+  and `P7`'s `N5` may be selected again.
 - **SLO-C7. The bond schedule waits only on its own record's save. RULED.**
   Privacy, mission priority 2. A failed save of another record does not
   delay the post, and there is no lock to wait on (`SLO-F7`). What still
@@ -880,18 +696,19 @@ surprising. All ruled by Rick on 2026-12-27.
   serving and earns nothing. The tick checks every bonded persona, and a
   final zero moves `P8` to `P13` (stop serving, note the slashed exit, drain
   the pair), as `STAKING_SERVICE.md` `STS-Q15` has the service do.
-- **SLO-C12. The service rows. RULED: the split confirmed.** Three cells of §6.4 rest on proposed
-  items and are for the staking service lane, which poses them in
-  `STAKING_SERVICE.md` and `INPUT_GRAMMAR.md` Part O: the handoff's and the
-  stop's wire messages and their refusals (`V1`, `V2`, `V4`; `IG-Q130`,
-  `IG-Q135`); a handoff or stop left half done; and a slot the service
-  holds that the wallet does not know, outside a restore. One is the
-  wallet's: what the bond watch's sighting (`V7`) does to the wallet's
-  records; its hash check is ruled (`STS-F26`). Once the service is built,
-  `P1` to `P13` and the claim and release records move to it, and the
-  wallet keeps the slot mark, the funding record, the handoff records, the
-  signed stop or cancel and the exit-key drain (§5.7); these tables are the
-  wallet's until then.
+- **SLO-C12. The service split. RULED: the split confirmed. Four cells
+  stay OPEN for the staking service lane**, which poses them in
+  `STAKING_SERVICE.md` and `INPUT_GRAMMAR.md` Part O. OPEN: the handoff's
+  and the stop's wire messages and their refusals (`IG-Q130`, `IG-Q135`);
+  a handoff or stop left half done; a slot the service holds that the
+  wallet does not know, outside a restore; and, the wallet's own open
+  cell, what a bond-watch sighting does to the wallet's records (the hash
+  check itself is ruled, `STS-F26`). None of these is an event of `step`
+  (§5.7, §6.4). Once the service is built, `P1` to `P13` and the claim and
+  release records move to it, and the wallet keeps the slot mark, the
+  funding record, the handoff records and the signed stop or cancel. The
+  exit-key sweep stays the send path's. Until that build, the tables in
+  this document are the wallet's.
 
 ## 8. Questions (`SLO-Q*`)
 
@@ -904,15 +721,17 @@ surprising. All ruled by Rick on 2026-12-27.
   the state, its mutators and `step` are private to `shekyl-engine-core`'s
   `stake_lifecycle` module; the gate asks only who decodes or encodes the
   pending file; a `compile_fail` test.
-- **SLO-Q3. One match per machine, plus the routing match. RULED, with a
-  condition.** The collisions (`SLO-C3`, `SLO-C5`, claims first, one
-  persona one stage) are the cases between machines, so they cannot fall
-  in the gaps: each rule between machines lives in the routing layer as its
-  own exhaustive `match` over the machine states it reads, listed as a row
-  (§6.6). The property test covers the invariants across machines.
+- **SLO-Q3. One match per machine, plus admission. RULED, with a
+  condition.** The collisions (`SLO-C3`, claims first, one persona one
+  stage) are the cases between machines, so they cannot fall in the gaps:
+  each rule lives in `admit` as its own exhaustive `match` over the states
+  it reads, listed as a row (§6.6). A machine matches only the events
+  §5.6 delivers to it. The property test covers the invariants across
+  machines. `SLO-C5` is the absence of a delivery, not a second match.
 - **SLO-Q4. The stop and the bond record stay with the ledger owner.
-  RULED.** Rule 48, one owner per fact. The stake owner learns them as
-  events (`D1`, `D2`) or answers.
+  RULED.** Rule 48, one owner per fact. `L1` carries the ledger snapshot
+  the spawn task asked for. Later changes arrive as `D1` and `D2`. The
+  stake owner does not store a second copy as authority.
 - **SLO-Q5. The file. RULED.** In-flight states are not saved and the
   generation counter goes, so `.wallet.pending` changes once:
   `PENDING_POST_VERSION` 26, its snapshot, no migration code. A slashed
@@ -930,26 +749,36 @@ surprising. All ruled by Rick on 2026-12-27.
 
 ## 9. Tests (PR B)
 
-- A table test walks every (state, event) cell of §6 against its decided
-  outcome, from the table's own rows.
+- A table test walks every delivery of §6, one at a time, against the
+  decided outcome. `T1` is not a row the machine matches. The file-save
+  slot's commit and undo are rows of §6.0.
 - A property test runs random event sequences and holds the invariants: no
   input reserved twice; no submit or offer without its record saved first;
-  every ask answered exactly once; no persona in two stages; a stopped,
-  ended or retired persona has nothing in flight but its claims and its
-  drain.
-- The races patched so far are cells with tests: withdrawal while proving
-  (`P3`, `U4`; `SLO-C1`), cancel while a funding builds (`O2`, `U3`), stop
-  with rounds in flight (`P8`, `U4`; `SLO-C2`), the claim against a user
-  send (`SLO-C3`), the user's drain against a background drain
-  (`SLO-C5`), a late proof after its round ended (`SLO-C4`), and the
+  every ask answered exactly once; no persona in two stages; one file save
+  in flight; a stopped, ended or retired persona has nothing in flight but
+  its claims and, for `P12` and `P13`, its drain.
+- The races are cells with tests: withdrawal while proving (`P3`, `U4`;
+  `SLO-C1`), cancel while a funding builds (`O2`, `U3`), stop with rounds
+  in flight (`P8`, `U4`; `SLO-C2`), the claim against a user ask
+  (`SLO-C3`), `F3` sent leaving a persona that `C4` already moved to `P2`
+  where it is, a late proof after its round ended (`SLO-C4`), and the
   retirement against a drain (`SLO-C9`, unreachable).
+- `SLO-C5`: `U5` delivers nothing to a persona or a record, and `C10` on
+  `P11` starts no drain. Red edit: deliver `U5` as a persona-drain start.
+  `admit` has no such delivery.
+- `SLO-C6`: `N4` and `N5` remove a claim, a drain and a release alike.
+  Red edit: leave the claim in `R3` on `N4`. The post's `N4` still holds
+  it to its end date.
+- Admission order: in one tick, `C5` is delivered before `due`. A second
+  file save is not started while the slot is full. `L1`'s snapshot pass
+  uses the same `admit` order as a tick.
 - Each rule of §6.6 has its own test. The prover's order: a user's proof
   asked while a background claim proof waits is made first; one asked
   while it runs waits for it.
 - The same-persona cell (`SLO-C3`): on a persona with a claim owed, in each
-  of `P8` to `P13`, each user verb is refused before any input is reserved,
-  or (the stop at `P8`) reserves none. Red edit: let `U5` at `P10` with a
-  claim owed start the drain; the test fails, and the arm raises the
+  of `P8` to `P13`, each user verb that `admit` delivers is refused before
+  any input is reserved, or (the stop at `P8`) reserves none. Red edit:
+  let that ask reserve an input. The test fails, and the arm raises the
   internal-fault alarm.
 - The boundary: the `compile_fail` test, and the gate's own red edit (a
   second decoder of the pending file).
@@ -966,8 +795,10 @@ surprising. All ruled by Rick on 2026-12-27.
 - `OW-R5` gains package 14, this owner, in the wallet's order 1, 3, 14,
   2, 4, 5, 6, and package 3's sentence on the withdrawal follows `SLO-C1`
   (this PR). `stake_engine/proving.rs`'s text follows both (PR B).
-- [`STAKING_SERVICE.md`](STAKING_SERVICE.md) is not changed here; §6.4 cites
-  it.
+- [`STAKING_SERVICE.md`](STAKING_SERVICE.md) is not changed here. §5.7
+  cites it. §6.4 is the statement that those constraints are not rows of
+  this match. #2126 and #2097 are in flight and change the drain this
+  owner does not model: the exit-key sweep is the send path's.
 
 ## 11. Not read
 
