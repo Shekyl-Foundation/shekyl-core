@@ -303,6 +303,44 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
     }
 
+    /// A place for a stem notice came back on `peer`'s session: it takes
+    /// the stems waiting for `peer`, each in its source's turn
+    /// ([`Relay::next_waiting`]), while the session has a place for one
+    /// (§12.12, item 5). A waiting stem so goes at the first place free in
+    /// its turn, not at its timer, and nothing here reads whose it is. A
+    /// covered successor's lane is served by the carrier, a window at a
+    /// time, and not here.
+    pub(super) fn serve_waiting(&mut self, peer: ConnectionId) {
+        if self.driver.zone().covered(peer) {
+            return;
+        }
+        let now = self.now();
+        while let Some(stem) = self.driver.zone().next_waiting(peer) {
+            let has_place = self
+                .sessions
+                .get(&peer)
+                .is_some_and(|seat| !seat.stems.is_empty());
+            if !has_place {
+                return;
+            }
+            match self.write_stem(&stem) {
+                Some(key) => {
+                    self.driver.zone_mut().lane_took(peer, &stem.tx, now);
+                    self.out.insert(
+                        key,
+                        Out {
+                            stem,
+                            session: peer,
+                        },
+                    );
+                }
+                // With a place free, a stem that is not handed cannot be:
+                // it waits under its timer alone.
+                None => self.driver.zone_mut().leave_lane(&stem.tx),
+            }
+        }
+    }
+
     /// `stem` was not sent. **The one place a stem that was not sent
     /// goes**, whatever the cause: the zone holds it under its embargo
     /// ([`Relay::wait_stem`]). What the zone hands back is the step a full
