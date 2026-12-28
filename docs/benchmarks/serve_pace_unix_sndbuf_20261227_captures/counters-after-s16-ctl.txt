@@ -1,0 +1,11 @@
+label after-s16-ctl
+utc_ms 1798398695602
+conns 12
+served 12
+stall_cuts 0
+whole_response_cuts 0
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 715
+end
