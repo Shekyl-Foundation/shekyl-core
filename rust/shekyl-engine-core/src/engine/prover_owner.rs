@@ -18,8 +18,14 @@
 //! own, so a proof holds no worker of the runtime the wallet's other tasks
 //! share and no other owner's thread.
 //!
-//! **The inbox (`OW-R4`).** Bounded at [`PROVER_INBOX`]. A sender that finds
-//! it full waits for room; the prover waits on no owner.
+//! **The inbox (`OW-R4`).** At most [`PROVER_INBOX`] requests wait unstarted.
+//! A sender that finds no place free waits for one; the prover waits on no
+//! owner.
+//!
+//! **The order (`STAKE_LIFECYCLE.md` §6.6, `SLO-C3`).** The prover takes its
+//! requests from the inbox as they come and proves one at a time on its
+//! runtime's blocking thread. A request in turn starts before any background
+//! claim's not yet started; a proof already running is not interrupted.
 //!
 //! **A request whose asker has gone is not started.** An owner ends a
 //! proof round by aborting the task that asked, so its proof would go to no
@@ -73,39 +79,122 @@ impl<M, E> From<SendError<M, E>> for ProverStopped {
     }
 }
 
-/// The prover. It holds nothing between requests; a test build counts the
-/// proofs it started.
+/// The order a waiting proof is taken in (`STAKE_LIFECYCLE.md` §6.6, "The
+/// prover's order"; `SLO-C3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProofClass {
+    /// Taken in the order asked, ahead of every background claim's.
+    InTurn,
+    /// A background claim's: taken only when no other proof waits. A proof
+    /// already started runs to its end.
+    BackgroundClaim,
+}
+
+/// A request the prover has taken from its inbox and not yet started.
+struct Waiting {
+    /// `None` for a hold, which no owner asked for.
+    asker: Option<Asker>,
+    /// The request's place: returned when the proof starts, so the places
+    /// count the requests not yet started, as the inbox did.
+    place: tokio::sync::OwnedSemaphorePermit,
+    /// The proof, answering its asker.
+    work: Box<dyn FnOnce() + Send>,
+}
+
+/// The prover. It keeps the requests it has not started, in their order,
+/// and proves one at a time on its runtime's blocking thread, so its inbox
+/// is read while a proof runs. A test build counts the proofs it started.
 #[derive(Actor, Default)]
 pub(crate) struct ProverActor {
+    /// Requests in turn, oldest first.
+    in_turn: std::collections::VecDeque<Waiting>,
+    /// Background claims' requests, oldest first.
+    background: std::collections::VecDeque<Waiting>,
+    /// A proof is running.
+    running: bool,
     #[cfg(test)]
     begun: usize,
 }
 
 impl ProverActor {
-    /// Make the proof for `reply` with `prove`, unless the asker has gone:
-    /// then the request drops unproved, and nothing is answered, since no
-    /// one waits. A told request has no asker either.
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::unused_self,
-            reason = "only a test build counts started proofs"
-        )
-    )]
-    fn prove_for<T: Send + 'static>(
+    /// Keep `work` until its turn, unless no one waits for its answer: a
+    /// told request has no asker, and its proof would go to no one.
+    fn take<T: Send + 'static>(
         &mut self,
-        asker: &Asker,
+        me: ActorRef<Self>,
+        class: ProofClass,
+        asker: Asker,
+        place: tokio::sync::OwnedSemaphorePermit,
         reply: Option<ReplySender<Result<T, TxBuilderError>>>,
-        prove: impl FnOnce() -> Result<T, TxBuilderError>,
+        prove: impl FnOnce() -> Result<T, TxBuilderError> + Send + 'static,
     ) {
-        let Some(reply) = reply.filter(|_| asker.waits()) else {
+        let Some(reply) = reply else {
             return;
         };
+        self.keep(
+            me,
+            class,
+            Waiting {
+                asker: Some(asker),
+                place,
+                work: Box::new(move || reply.send(prove())),
+            },
+        );
+    }
+
+    fn keep(&mut self, me: ActorRef<Self>, class: ProofClass, waiting: Waiting) {
+        match class {
+            ProofClass::InTurn => self.in_turn.push_back(waiting),
+            ProofClass::BackgroundClaim => self.background.push_back(waiting),
+        }
+        self.start_next(me);
+    }
+
+    /// Start the next request whose asker still waits, in turn before
+    /// background, unless a proof is running. A request whose asker has gone
+    /// drops unproved, and nothing is answered, since no one waits.
+    fn start_next(&mut self, me: ActorRef<Self>) {
+        if self.running {
+            return;
+        }
+        let next = loop {
+            let Some(waiting) = self
+                .in_turn
+                .pop_front()
+                .or_else(|| self.background.pop_front())
+            else {
+                return;
+            };
+            if waiting.asker.as_ref().is_none_or(Asker::waits) {
+                break waiting;
+            }
+        };
         #[cfg(test)]
-        {
+        if next.asker.is_some() {
             self.begun += 1;
         }
-        reply.send(prove());
+        let Waiting { place, work, .. } = next;
+        drop(place);
+        self.running = true;
+        tokio::spawn(async move {
+            // A proof that panicked dropped its answer, so its asker hears
+            // the prover stopped; the next request starts all the same.
+            let _proved = tokio::task::spawn_blocking(work).await;
+            // The prover stopped: nothing is left to start.
+            let _told = me.tell(ProofEnded).await;
+        });
+    }
+}
+
+/// The running proof ended: start the next.
+struct ProofEnded;
+
+impl Message<ProofEnded> for ProverActor {
+    type Reply = ();
+
+    async fn handle(&mut self, _: ProofEnded, ctx: &mut Context<Self, Self::Reply>) -> Self::Reply {
+        self.running = false;
+        self.start_next(ctx.actor_ref().clone());
     }
 }
 
@@ -132,6 +221,8 @@ impl Asker {
 pub(crate) struct ProveSpend {
     pub(crate) request: SpendProofRequest,
     pub(crate) asker: Asker,
+    pub(crate) class: ProofClass,
+    pub(crate) place: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Message<ProveSpend> for ProverActor {
@@ -143,7 +234,14 @@ impl Message<ProveSpend> for ProverActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         let (delegated, reply) = ctx.reply_sender();
-        self.prove_for(&msg.asker, reply, || prove_spend(msg.request));
+        let me = ctx.actor_ref().clone();
+        let ProveSpend {
+            request,
+            asker,
+            class,
+            place,
+        } = msg;
+        self.take(me, class, asker, place, reply, move || prove_spend(request));
         delegated
     }
 }
@@ -152,6 +250,8 @@ impl Message<ProveSpend> for ProverActor {
 pub(crate) struct ProveBacking {
     pub(crate) request: BackingProofRequest,
     pub(crate) asker: Asker,
+    pub(crate) class: ProofClass,
+    pub(crate) place: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Message<ProveBacking> for ProverActor {
@@ -163,13 +263,23 @@ impl Message<ProveBacking> for ProverActor {
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
         let (delegated, reply) = ctx.reply_sender();
-        self.prove_for(&msg.asker, reply, || prove_backing(msg.request));
+        let me = ctx.actor_ref().clone();
+        let ProveBacking {
+            request,
+            asker,
+            class,
+            place,
+        } = msg;
+        self.take(me, class, asker, place, reply, move || {
+            prove_backing(request)
+        });
         delegated
     }
 }
 
-/// How many proofs the prover has started. Tests only: they show a request
-/// whose asker has gone is never started.
+/// How many asked-for proofs the prover has started; a test's hold or mark
+/// is not one. Tests only: they show a request whose asker has gone is
+/// never started.
 #[cfg(test)]
 pub(crate) struct ProofsBegun;
 
@@ -190,7 +300,10 @@ impl Message<ProofsBegun> for ProverActor {
 /// after it wait as they would behind a long proof. Tests only: they show an
 /// owner answering while its proof waits.
 #[cfg(test)]
-pub(crate) struct HoldForTest(tokio::sync::oneshot::Receiver<()>);
+pub(crate) struct HoldForTest {
+    held: tokio::sync::oneshot::Receiver<()>,
+    place: tokio::sync::OwnedSemaphorePermit,
+}
 
 #[cfg(test)]
 impl Message<HoldForTest> for ProverActor {
@@ -199,10 +312,60 @@ impl Message<HoldForTest> for ProverActor {
     async fn handle(
         &mut self,
         msg: HoldForTest,
-        _ctx: &mut Context<Self, Self::Reply>,
+        ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        // Released, or the test dropped its sender: either lets it go.
-        let _released = msg.0.await;
+        let HoldForTest { held, place } = msg;
+        let me = ctx.actor_ref().clone();
+        self.keep(
+            me,
+            ProofClass::InTurn,
+            Waiting {
+                asker: None,
+                place,
+                // Released, or the test dropped its sender: either lets it go.
+                work: Box::new(move || {
+                    let _released = held.blocking_recv();
+                }),
+            },
+        );
+    }
+}
+
+/// Note `mark` in `log` when its turn comes, as a proof of `class` would
+/// start. Tests only: they show the order the prover takes its requests in.
+#[cfg(test)]
+pub(crate) struct MarkForTest {
+    class: ProofClass,
+    mark: u32,
+    log: Arc<std::sync::Mutex<Vec<u32>>>,
+    place: tokio::sync::OwnedSemaphorePermit,
+}
+
+#[cfg(test)]
+impl Message<MarkForTest> for ProverActor {
+    type Reply = ();
+
+    async fn handle(
+        &mut self,
+        msg: MarkForTest,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        let MarkForTest {
+            class,
+            mark,
+            log,
+            place,
+        } = msg;
+        let me = ctx.actor_ref().clone();
+        self.keep(
+            me,
+            class,
+            Waiting {
+                asker: None,
+                place,
+                work: Box::new(move || log.lock().expect("the log").push(mark)),
+            },
+        );
     }
 }
 
@@ -214,6 +377,11 @@ pub(crate) struct ProverHandle {
     /// The round this handle asks for ([`Self::for_round`]); `None` asks
     /// for the asking future, which then holds the token itself.
     round: Option<Weak<()>>,
+    /// The order this handle's requests are taken in.
+    class: ProofClass,
+    /// The places for requests not yet started, [`PROVER_INBOX`] of them,
+    /// shared by every handle: a sender that finds none free waits for one.
+    places: Arc<tokio::sync::Semaphore>,
     /// Keeps the prover's runtime alive for as long as a handle does: held
     /// for its drop, never read.
     _home: Arc<OwnerHome>,
@@ -237,6 +405,8 @@ impl ProverHandle {
         Self {
             actor,
             round: None,
+            class: ProofClass::InTurn,
+            places: Arc::new(tokio::sync::Semaphore::new(PROVER_INBOX)),
             _home: Arc::new(home),
         }
     }
@@ -246,12 +416,33 @@ impl ProverHandle {
     /// handle sends after the owner dropped it, or still in the inbox when
     /// it does, is never started.
     pub(crate) fn for_round(&self) -> (Self, RoundAsking) {
+        self.round_of(ProofClass::InTurn)
+    }
+
+    /// As [`Self::for_round`], for a background claim's round: its proofs
+    /// are taken only when no other proof waits (§6.6, `SLO-C3`).
+    pub(crate) fn for_claim_round(&self) -> (Self, RoundAsking) {
+        self.round_of(ProofClass::BackgroundClaim)
+    }
+
+    fn round_of(&self, class: ProofClass) -> (Self, RoundAsking) {
         let held = Arc::new(());
         let handle = Self {
             round: Some(Arc::downgrade(&held)),
+            class,
             ..self.clone()
         };
         (handle, RoundAsking(held))
+    }
+
+    /// A place for one request not yet started, waited for when none is
+    /// free.
+    async fn place(&self) -> Result<tokio::sync::OwnedSemaphorePermit, ProverStopped> {
+        self.places
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_closed| ProverStopped)
     }
 
     /// A spend's proofs from the key owner's half. The caller waits; the
@@ -265,9 +456,13 @@ impl ProverHandle {
         &self,
         request: SpendProofRequest,
     ) -> Result<Result<SignedProofs, TxBuilderError>, ProverStopped> {
+        let place = self.place().await?;
+        let class = self.class;
         ask_proof(&self.actor, self.round.as_ref(), |asker| ProveSpend {
             request,
             asker,
+            class,
+            place,
         })
         .await
     }
@@ -281,9 +476,13 @@ impl ProverHandle {
         &self,
         request: BackingProofRequest,
     ) -> Result<Result<MembershipOnlyProof, TxBuilderError>, ProverStopped> {
+        let place = self.place().await?;
+        let class = self.class;
         ask_proof(&self.actor, self.round.as_ref(), |asker| ProveBacking {
             request,
             asker,
+            class,
+            place,
         })
         .await
     }
@@ -293,11 +492,32 @@ impl ProverHandle {
     #[cfg(test)]
     pub(crate) async fn hold_for_test(&self) -> tokio::sync::oneshot::Sender<()> {
         let (release, held) = tokio::sync::oneshot::channel();
+        let place = self.place().await.expect("the prover is running");
         self.actor
-            .tell(HoldForTest(held))
+            .tell(HoldForTest { held, place })
             .await
             .expect("the prover is running");
         release
+    }
+
+    /// Queue a mark of `class` ([`MarkForTest`]).
+    #[cfg(test)]
+    pub(crate) async fn mark_for_test(
+        &self,
+        class: ProofClass,
+        mark: u32,
+        log: Arc<std::sync::Mutex<Vec<u32>>>,
+    ) {
+        let place = self.place().await.expect("the prover is running");
+        self.actor
+            .tell(MarkForTest {
+                class,
+                mark,
+                log,
+                place,
+            })
+            .await
+            .expect("the prover is running");
     }
 
     /// How many proofs the prover has started ([`ProofsBegun`]).
@@ -309,18 +529,16 @@ impl ProverHandle {
             .expect("the prover is running")
     }
 
-    /// The prover's free inbox places. Read when the inbox is empty, this
-    /// is [`PROVER_INBOX`].
+    /// The prover's free places for requests not yet started. With none
+    /// waiting, this is [`PROVER_INBOX`].
     #[cfg(test)]
     pub(crate) fn free_places(&self) -> usize {
-        self.actor
-            .mailbox_sender()
-            .capacity()
-            .expect("the prover's inbox is bounded")
+        self.places.available_permits()
     }
 
-    /// Stop the prover after the requests already in its inbox, and wait
-    /// for it. A handle used afterwards answers [`ProverStopped`].
+    /// Stop the prover and wait for it. A proof already running ends; a
+    /// request not yet started drops unproved, wiping its secrets, and its
+    /// asker hears [`ProverStopped`], as a handle used afterwards does.
     pub(crate) async fn shutdown(&self) {
         if let Err(not_running) = self.actor.stop_gracefully().await {
             tracing::debug!(?not_running, "the prover is already stopping");
@@ -358,5 +576,57 @@ where
         Ok(proved) => Ok(Ok(proved)),
         Err(SendError::HandlerError(refused)) => Ok(Err(refused)),
         Err(stopped) => Err(ProverStopped::from(stopped)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::{ProofClass, ProverHandle, PROVER_INBOX};
+
+    /// Wait until `count` requests wait unstarted.
+    async fn waiting(prover: &ProverHandle, count: usize) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while prover.free_places() != PROVER_INBOX - count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the requests reach the prover");
+    }
+
+    /// §6.6, "The prover's order" (`SLO-C3`): behind a running proof, every
+    /// request in turn is taken before any background claim's, and each
+    /// class keeps its own order. Red edit: pop `background` before
+    /// `in_turn` in `ProverActor::start_next`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requests_in_turn_go_before_background_claims() {
+        let prover = ProverHandle::spawn();
+        let release = prover.hold_for_test().await;
+        waiting(&prover, 0).await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        for (class, mark) in [
+            (ProofClass::BackgroundClaim, 1),
+            (ProofClass::InTurn, 2),
+            (ProofClass::BackgroundClaim, 3),
+            (ProofClass::InTurn, 4),
+        ] {
+            prover.mark_for_test(class, mark, log.clone()).await;
+        }
+        waiting(&prover, 4).await;
+        assert!(log.lock().expect("the log").is_empty(), "behind the hold");
+        release.send(()).expect("the hold waits");
+        waiting(&prover, 0).await;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while log.lock().expect("the log").len() < 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("every mark is taken");
+        assert_eq!(*log.lock().expect("the log"), vec![2, 4, 1, 3]);
+        prover.shutdown().await;
     }
 }

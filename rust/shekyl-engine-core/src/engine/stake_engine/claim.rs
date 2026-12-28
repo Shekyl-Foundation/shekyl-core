@@ -482,7 +482,7 @@ impl StakeEngine {
         // The round: the backing proof, its check by the landed consensus
         // verifier over the assembled vin (step 7's self-check, backing leg,
         // cause-blind on refusal, CB-5), then the spend's proofs.
-        let (prover, asking) = self.prover.for_round();
+        let (prover, asking) = self.prover.for_claim_round();
         let tree_root = msg.tree_ctx.tree_root;
         let tree_depth = msg.tree_ctx.tree_depth;
         let proving: Proving<Box<ClaimProofs>> = Box::pin(async move {

@@ -2156,8 +2156,10 @@ mod drain_assembly_shape {
     /// round and drops its token in the same step, and the prover finds the
     /// asker gone before it starts. The hold is released as soon as the
     /// retire is answered, so a token left to the aborted task's next poll
-    /// would race the prover. Red edit: drop the asker check in
-    /// `ProverActor::prove_for`, and the prover starts the proof no one
+    /// would race the prover. A mark queued behind the drain's request runs
+    /// only once the prover has taken that request, so the count is read
+    /// after it. Red edit: drop the asker check in
+    /// `ProverActor::start_next`, and the prover starts the proof no one
     /// waits for.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_round_ended_behind_another_proof_is_never_started() {
@@ -2209,9 +2211,22 @@ mod drain_assembly_shape {
             "the wipe answered the drain"
         );
 
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        prover
+            .mark_for_test(
+                crate::engine::prover_owner::ProofClass::InTurn,
+                1,
+                log.clone(),
+            )
+            .await;
         release.send(()).expect("the prover waits on its hold");
-        // Asked after the drain's request, so answered after the prover
-        // handled it.
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            while log.lock().expect("the log").is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the mark behind the drain's request runs");
         assert_eq!(
             prover.proofs_begun().await,
             0,
