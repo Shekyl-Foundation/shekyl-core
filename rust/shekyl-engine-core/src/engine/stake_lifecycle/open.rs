@@ -77,6 +77,7 @@ fn none(state: &mut State, event: OpenEvent) -> Step {
                 Vec::new(),
                 Subject {
                     plan: None,
+                    stops_a_send: false,
                     commit: vec![
                         Effect::StartGather { opening, stake },
                         answer(ask, Done::Saved { opening }),
@@ -134,6 +135,7 @@ fn gathering(state: &mut State, open: OpenStake, event: &OpenEvent) -> Step {
                 Vec::new(),
                 Subject {
                     plan: None,
+                    stops_a_send: false,
                     commit: vec![Effect::PokeGather { opening }, answer(*ask, Done::Agreed)],
                     undo: Undo {
                         open: Some(Open::Gathering(prior)),
@@ -308,6 +310,7 @@ fn building(
                 vec![Effect::EndFunding { funding }],
                 Subject {
                     plan: None,
+                    stops_a_send: false,
                     commit: vec![
                         Effect::StartGather {
                             opening,
@@ -446,6 +449,7 @@ fn plan_save(
         Vec::new(),
         Subject {
             plan: Some(slot),
+            stops_a_send: false,
             commit: vec![Effect::SubmitFunding { funding, slot }],
             undo: Undo {
                 open: Some(Open::Gathering(open)),
@@ -495,6 +499,7 @@ fn end_unfunded(
         now,
         Subject {
             plan: None,
+            stops_a_send: false,
             commit,
             undo: Undo {
                 open: Some(Open::Gathering(open)),

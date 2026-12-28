@@ -572,13 +572,16 @@ act (`SLO-4`). A cell that says "on `S1`" is naming this commit, and
 is full is held by `admit` until the slot is empty. The next tick sees
 the committed state or the undone state.
 
-A write that applied with its durability unconfirmed is `S1` for a save
-whose commit holds no act, and `S2` for one whose commit holds an act
-(`SLO-4`: a submit, a resend, or the go-ahead for the funding's submit),
-since a broadcast requires a confirmed save (`require_confirmed` and
-`accept_applied` today). After that `S2` the undone state is written
-back in the slot, so the file holds what the owner does. That write holds
-no act, so its outcome ends there.
+A write that applied with its durability unconfirmed is `S2` for a save
+that needs a confirmed one, and `S1` for any other, as today's
+`require_confirmed` and `accept_applied` divide them. A save needs a
+confirmed write when its commit holds an act (`SLO-4`: a submit, a resend,
+or the go-ahead for the funding's submit), since a broadcast requires a
+confirmed save, or when it stops a send: the user's withdrawal of a
+waiting stake, whose lost write would bring the plan back to post at its
+due. After that `S2` the undone state is written back in the slot, so the
+file holds what the owner does. That write needs nothing, so its outcome
+ends there.
 
 | What is being saved | Commit | Undo | While the slot is full |
 | --- | --- | --- | --- |

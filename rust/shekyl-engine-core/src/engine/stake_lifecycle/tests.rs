@@ -21,9 +21,9 @@ use shekyl_units::AtomicUnits;
 use super::state::{Kind, Open, Record, Stage};
 use super::*;
 
-const SLOT: PSlot = PSlot::from_raw(3);
+pub(super) const SLOT: PSlot = PSlot::from_raw(3);
 
-fn persona(byte: u8) -> PCanonicalId {
+pub(super) fn persona(byte: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([byte; 32])
 }
 
@@ -37,7 +37,7 @@ pub(super) fn stake(amount: u64) -> UnfundedStake {
     }
 }
 
-fn plan(slot: PSlot, id: PCanonicalId, funding: &[u64]) -> PendingBondPlan {
+pub(super) fn plan(slot: PSlot, id: PCanonicalId, funding: &[u64]) -> PendingBondPlan {
     PendingBondPlan {
         p_slot: slot,
         persona: id,
@@ -988,7 +988,8 @@ fn post_round(effects: &[Effect]) -> Option<RoundId> {
 }
 
 /// A wallet whose plan at [`SLOT`] is due and proving (`P3`), at tip 150.
-fn proving_post() -> (Lifecycle, RoundId) {
+/// A persona at [`SLOT`] whose plan's funding is found (`P2`).
+fn planned() -> Lifecycle {
     let mut lifecycle = empty();
     let (_, seq) = funded(&mut lifecycle);
     lifecycle.handle(WorldEvent::Saved {
@@ -1001,6 +1002,41 @@ fn proving_post() -> (Lifecycle, RoundId) {
         lifecycle.state.personas[&SLOT].stage,
         Stage::Planned(_)
     ));
+    lifecycle
+}
+
+/// The user's withdrawal of a waiting stake needs a confirmed write, as
+/// `withdraw_plan`'s `require_confirmed` today, though its commit sends
+/// nothing: a lost withdrawal would bring the plan back to post at its
+/// due. On an applied, unconfirmed write the ask is refused `Persist`, the
+/// plan stays, and the plan is written back. Red edit: drop
+/// `stops_a_send` from `Subject::needs_confirmed`.
+#[test]
+fn an_unconfirmed_withdrawal_keeps_the_plan() {
+    for outcome in [SaveOutcome::Confirmed, SaveOutcome::Unconfirmed] {
+        let mut lifecycle = planned();
+        let effects = lifecycle.handle(WorldEvent::Unstake {
+            ask: AskId(7),
+            slot: SLOT,
+        });
+        let seq = save_of(&effects);
+        let effects = lifecycle.handle(WorldEvent::Saved { seq, outcome });
+        let stage = &lifecycle.state.personas[&SLOT].stage;
+        if outcome == SaveOutcome::Confirmed {
+            assert_eq!(answers(&effects), vec![Answer::Done(Done::Withdrawn)]);
+            assert!(matches!(stage, Stage::Ended(_)), "{stage:?}");
+        } else {
+            assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::Persist)]);
+            assert!(matches!(stage, Stage::Planned(_)), "{stage:?}");
+            let back = saved_record(&effects).into_parts();
+            assert_eq!(back.plans.len(), 1, "the plan is written back");
+            assert!(back.ended_plans.is_empty());
+        }
+    }
+}
+
+fn proving_post() -> (Lifecycle, RoundId) {
+    let mut lifecycle = planned();
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
     assert!(
         effects.contains(&Effect::BeginServing { slot: SLOT }),

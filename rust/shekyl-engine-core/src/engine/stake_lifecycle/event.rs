@@ -107,10 +107,11 @@ pub(crate) enum WorldEvent {
 }
 
 /// What a file save's write did (`S1`, `S2`). An applied write whose
-/// durability is unconfirmed commits a save that authorizes no act, and
-/// is undone for one that does, as a broadcast requires a confirmed save
-/// (Rick, 2026-11-18 and 2026-11-19; `dispatch_durability.rs`'s
-/// `require_confirmed` and `accept_applied`).
+/// durability is unconfirmed commits a save that does not need a confirmed
+/// one, and is undone for one that does: one that sends, as a broadcast
+/// requires a confirmed save, or one that stops a send (Rick, 2026-11-18
+/// and 2026-11-19; `dispatch_durability.rs`'s `require_confirmed` and
+/// `accept_applied`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SaveOutcome {
     /// The write is applied and confirmed durable.

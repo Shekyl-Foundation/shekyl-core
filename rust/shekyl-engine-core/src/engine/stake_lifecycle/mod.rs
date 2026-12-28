@@ -202,17 +202,17 @@ impl Lifecycle {
     }
 
     /// `S1(seq)` or `S2(seq)`: run the slot's commit or undo. A write that
-    /// applied with its durability unconfirmed commits a save that
-    /// authorizes no act. One that authorizes an act is undone, sending
-    /// nothing, and the undone state is written back, so the file holds
-    /// what the owner does; that write authorizes nothing, so its own
+    /// applied with its durability unconfirmed commits a save that does not
+    /// need a confirmed one ([`Subject::needs_confirmed`]). One that does is
+    /// undone, sending nothing, and the undone state is written back, so the
+    /// file holds what the owner does; that write needs nothing, so its own
     /// outcome ends there.
     fn saved(&mut self, seq: SaveSeq, outcome: SaveOutcome) -> Vec<Effect> {
         match self.state.save.take() {
             Some(slot) if slot.seq == seq => {
                 let effects = match outcome {
                     SaveOutcome::Confirmed => slot.commit(),
-                    SaveOutcome::Unconfirmed if !slot.subject.authorizes_act() => slot.commit(),
+                    SaveOutcome::Unconfirmed if !slot.subject.needs_confirmed() => slot.commit(),
                     SaveOutcome::Unconfirmed => {
                         let mut effects = self.state.undo(slot);
                         // A closed owner writes nothing more (§6.0).

@@ -25,6 +25,11 @@ pub(super) struct Subject {
     /// it is in flight `U4` at that persona refuses `Stage` (§6.0). `None`
     /// for every other save.
     pub(super) plan: Option<PSlot>,
+    /// The change keeps a send the prior state would make from happening:
+    /// the user's withdrawal of a waiting stake. A lost write would bring
+    /// the plan back, and it would post at its due, so only a confirmed
+    /// write commits it, as `withdraw_plan`'s `require_confirmed` today.
+    pub(super) stops_a_send: bool,
     /// The effects `S1` emits.
     pub(super) commit: Vec<Effect>,
     /// What `S2` restores, and the effects it emits.
@@ -52,15 +57,16 @@ impl Subject {
     pub(super) fn write_back() -> Self {
         Self {
             plan: None,
+            stops_a_send: false,
             commit: Vec::new(),
             undo: Undo::default(),
         }
     }
 
-    /// Whether the commit acts on the world (`SLO-4`): only a confirmed
-    /// write may run it.
-    pub(super) fn authorizes_act(&self) -> bool {
-        self.commit.iter().any(Effect::is_act)
+    /// Whether only a confirmed write may run the commit: it acts on the
+    /// world (`SLO-4`), or it stops a send ([`Self::stops_a_send`]).
+    pub(super) fn needs_confirmed(&self) -> bool {
+        self.stops_a_send || self.commit.iter().any(Effect::is_act)
     }
 }
 

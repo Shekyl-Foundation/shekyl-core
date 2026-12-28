@@ -89,6 +89,8 @@ struct Change {
     prior: Persona,
     ended: Option<Vec<shekyl_engine_state::pending_post_block::StakingOutcome>>,
     active: Option<Option<PSlot>>,
+    /// The change stops a send ([`Subject::stops_a_send`]).
+    stops_a_send: bool,
     now: Vec<Effect>,
     commit: Vec<Effect>,
     undo: Vec<Effect>,
@@ -101,6 +103,7 @@ impl Change {
             prior,
             ended: None,
             active: None,
+            stops_a_send: false,
             now: Vec::new(),
             commit: Vec::new(),
             undo: Vec::new(),
@@ -112,6 +115,7 @@ impl Change {
             self.now,
             Subject {
                 plan: None,
+                stops_a_send: self.stops_a_send,
                 commit: self.commit,
                 undo: Undo {
                     persona: Some((self.slot, Some(self.prior))),
@@ -210,6 +214,8 @@ fn end_waiting(
     change.ended = Some(prior_outcomes);
     change.now.extend(end_serving(state, slot));
     if let Some(ask) = ask {
+        // The user's withdrawal: a lost write would post the plan.
+        change.stops_a_send = true;
         change.commit.push(answer(ask, Done::Withdrawn));
         change.undo.push(Effect::Answer {
             ask,
