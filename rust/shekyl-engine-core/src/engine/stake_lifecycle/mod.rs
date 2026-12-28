@@ -49,9 +49,9 @@ use self::state::{SaveSlot, State};
 
 pub(crate) use self::effect::{Answer, Done, Effect, GatherShows, LedgerAsk, Refusal, RoundKind};
 pub(crate) use self::event::{
-    AskId, ClaimStanding, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent,
-    GatherResult, NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveSeq,
-    Tick, WorldEvent,
+    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
+    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveSeq, Tick,
+    WorldEvent,
 };
 pub(crate) use self::record::{LoadError, LoadFacts};
 pub(crate) use self::state::Kind;

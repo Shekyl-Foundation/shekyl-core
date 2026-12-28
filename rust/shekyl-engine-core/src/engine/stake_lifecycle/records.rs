@@ -143,6 +143,19 @@ fn proving(
             }
             // The round did not make a record: release, and the next tick
             // that owes it starts again.
+            // The claim's reading: nothing to claim on the chain read in
+            // `read_in`. Claims first compares it (§6.6); nothing is sealed.
+            ProofResult::NoneOwed { read_in } => {
+                state.records.remove(&(slot, kind));
+                if kind != Kind::Claim {
+                    return Step::defect("a drain or a release round answered as a claim's");
+                }
+                if let Some(persona) = state.personas.get_mut(&slot) {
+                    persona.claims_read =
+                        Some(persona.claims_read.map_or(read_in, |r| r.max(read_in)));
+                }
+                Step::none()
+            }
             ProofResult::Wait(_)
             | ProofResult::Gap(_)
             | ProofResult::Unbondable

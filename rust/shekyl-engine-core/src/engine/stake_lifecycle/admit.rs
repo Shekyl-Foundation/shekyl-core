@@ -285,7 +285,19 @@ fn holder_of(state: &State, round: super::event::RoundId) -> Option<Holder> {
             Stage::Proving { round: r, .. } | Stage::Resigning { round: r, .. } if *r == round => {
                 return Some(Holder::Persona(*slot));
             }
-            _ => {}
+            // Another round's, or a stage that holds no round.
+            Stage::Proving { .. }
+            | Stage::Resigning { .. }
+            | Stage::Unresolved { .. }
+            | Stage::Planned(_)
+            | Stage::Unsent(_)
+            | Stage::Sent(_)
+            | Stage::Bonded
+            | Stage::Stopped
+            | Stage::Exited
+            | Stage::Ended(_)
+            | Stage::Slashed(_)
+            | Stage::Drained(_) => {}
         }
     }
     state
@@ -331,7 +343,18 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 let post = match &p.stage {
                     Stage::Unsent(post) => post,
                     Stage::Sent(sent) => &sent.post,
-                    _ => return None,
+                    // `P6` has no `C3` cell: the round answers, and the next
+                    // tick reads `P5`. No other stage holds a post.
+                    Stage::Resigning { .. }
+                    | Stage::Unresolved { .. }
+                    | Stage::Planned(_)
+                    | Stage::Proving { .. }
+                    | Stage::Bonded
+                    | Stage::Stopped
+                    | Stage::Exited
+                    | Stage::Ended(_)
+                    | Stage::Slashed(_)
+                    | Stage::Drained(_) => return None,
                 };
                 ended_by_date(post.reference_height).then(|| {
                     Delivery::Persona(
@@ -373,7 +396,16 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 let awaiting = match &p.stage {
                     Stage::Unresolved { .. } => true,
                     Stage::Ended(ended) => ended.awaiting_funding.is_some(),
-                    _ => false,
+                    Stage::Planned(_)
+                    | Stage::Proving { .. }
+                    | Stage::Unsent(_)
+                    | Stage::Resigning { .. }
+                    | Stage::Sent(_)
+                    | Stage::Bonded
+                    | Stage::Stopped
+                    | Stage::Exited
+                    | Stage::Slashed(_)
+                    | Stage::Drained(_) => false,
                 };
                 let found = tick.funding_found.get(slot)?;
                 awaiting
@@ -389,7 +421,16 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     Stage::Unsent(post) | Stage::Resigning { post, .. } => {
                         (&post.funding_gindexes, post.funded_through)
                     }
-                    _ => return None,
+                    // A sent post's spend is its own (`C1`, `C3`), and no
+                    // later stage waits on a funding.
+                    Stage::Unresolved { .. }
+                    | Stage::Sent(_)
+                    | Stage::Bonded
+                    | Stage::Stopped
+                    | Stage::Exited
+                    | Stage::Ended(_)
+                    | Stage::Slashed(_)
+                    | Stage::Drained(_) => return None,
                 };
                 (covered(through) && gindexes.iter().any(|g| !live.contains(g))).then_some(
                     Delivery::Persona(*slot, PersonaEvent::SpentElsewhere { at }),
@@ -406,12 +447,17 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             .filter(|(slot, p)| holds_no_coins(state, tick, **slot, &p.stage))
             .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::NoCoins))
             .collect(),
-        // `C8`: a persona owed a claim from `P8` on starts one, reserving
-        // its coins no record holds (§6.6). A claim is owed only once bonded
-        // (`SLO-C3`), and the stop leaves claim rounds running (`SLO-C2`).
+        // `C8`: from `P8` on, a persona with no claim reading of this epoch
+        // starts a claim round, reserving its coins no record holds (§6.6).
+        // The round is the reading: it claims what is owed, or answers
+        // `NoneOwed`. A claim is owed only once bonded (`SLO-C3`), and the
+        // stop leaves claim rounds running (`SLO-C2`).
         TickStage::Claims => personas
             .filter(|(_, p)| claims_from(&p.stage))
-            .filter(|(slot, _)| tick.claims.get(slot).is_some_and(|c| c.owed))
+            .filter(|(_, p)| {
+                p.claims_read
+                    .is_none_or(|read_in| read_in < read_epoch(tick))
+            })
             .filter(|(slot, _)| !rules::record_live(state, **slot, Kind::Claim))
             .filter_map(|(slot, _)| {
                 let taken = rules::reserved(state);
@@ -427,9 +473,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             })
             .collect(),
         TickStage::Releases => {
-            let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
-                tick.tip.next_height().to_raw(),
-            );
+            let release_epoch = read_epoch(tick);
             let mut out = Vec::new();
             for (slot, p) in personas {
                 if !matches!(p.stage, Stage::Stopped) {
@@ -441,12 +485,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 }
                 if !tick.release_ready.contains(slot)
                     || rules::record_live(state, *slot, Kind::Release)
-                    || !rules::claims_first(
-                        state,
-                        *slot,
-                        tick.claims.get(slot).copied(),
-                        release_epoch,
-                    )
+                    || !rules::claims_first(state, *slot, release_epoch)
                 {
                     continue;
                 }
@@ -462,9 +501,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             out
         }
         TickStage::Drains => {
-            let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
-                tick.tip.next_height().to_raw(),
-            );
+            let release_epoch = read_epoch(tick);
             let mut out = Vec::new();
             for (slot, p) in personas {
                 // A released persona's coins are on the exit keys: no persona
@@ -475,12 +512,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 let inputs = coins_of(tick, *slot);
                 if inputs.is_empty()
                     || rules::record_live(state, *slot, Kind::Drain)
-                    || !rules::claims_first(
-                        state,
-                        *slot,
-                        tick.claims.get(slot).copied(),
-                        release_epoch,
-                    )
+                    || !rules::claims_first(state, *slot, release_epoch)
                     || !rules::inputs_free(state, &inputs)
                 {
                     continue;
@@ -501,13 +533,22 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
     }
 }
 
-/// The stages a claim is owed in: bonded, and on after the stop, the release
-/// or the slash, until its coins are drained. Before `P8` no epoch was
-/// served, and a plan that ended unbonded served none.
+/// The settlement epoch a reading taken now is in: the epoch of the block
+/// that would connect next, the epoch a release at this tip connects in.
+fn read_epoch(tick: &Tick) -> u64 {
+    shekyl_archival_retention::settlement_epoch_at_height(tick.tip.next_height().to_raw())
+}
+
+/// The stages a claim can be owed in: bonded, and on after the stop or the
+/// slash. Before `P8` no epoch was served, and a plan that ended unbonded
+/// served none. A released persona (`P11`) owes none: its release followed
+/// a reading of its own epoch that found nothing owed, and a stopped
+/// persona serves no later epoch (`STAKE_LIFECYCLE.md` §4).
 fn claims_from(stage: &Stage) -> bool {
     match stage {
-        Stage::Bonded | Stage::Stopped | Stage::Exited | Stage::Slashed(_) => true,
-        Stage::Unresolved { .. }
+        Stage::Bonded | Stage::Stopped | Stage::Slashed(_) => true,
+        Stage::Exited
+        | Stage::Unresolved { .. }
         | Stage::Planned(_)
         | Stage::Proving { .. }
         | Stage::Unsent(_)

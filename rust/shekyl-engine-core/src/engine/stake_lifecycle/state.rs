@@ -121,6 +121,11 @@ pub(super) struct Persona {
     pub(super) stage: Stage,
     /// A ledger ask in flight for this persona (§6.0, "The ledger park").
     pub(super) park: Option<PersonaPark>,
+    /// The settlement epoch of the chain the last claim round read and found
+    /// nothing owed on (`NoneOwed`). This session's only: after a load the
+    /// persona has no reading, and its release and drain wait for one
+    /// (rule 43).
+    pub(super) claims_read: Option<u64>,
 }
 
 /// The stages of §5.2. `P4`, `P9` and `P15` are labels of the save slot and

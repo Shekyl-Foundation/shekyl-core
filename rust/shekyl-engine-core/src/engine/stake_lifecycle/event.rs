@@ -177,6 +177,11 @@ pub(crate) enum ProofResult {
     Unbondable,
     /// `K2`.
     Failed,
+    /// A claim round found nothing to claim on the chain it read, in the
+    /// settlement epoch `read_in`: nothing claimable, or every claimable
+    /// epoch held below the claim's own fee (`ValueDeferred`). The reading
+    /// claims first compares (§6.6). Only a claim's round answers it.
+    NoneOwed { read_in: u64 },
 }
 
 /// The node's answer to a submit (`pscan/offer.rs`).
@@ -219,10 +224,6 @@ pub(crate) struct Tick {
     pub(crate) plan_times: BTreeMap<PSlot, PlanTime>,
     /// `C9`: stopped personas whose release cooldown has elapsed.
     pub(crate) release_ready: BTreeSet<PSlot>,
-    /// What each bonded persona's claim source said, by slot: the reading
-    /// claims first compares (§6.6). A slot with no reading has none, and its
-    /// release and its drain wait for one (rule 43).
-    pub(crate) claims: BTreeMap<PSlot, ClaimStanding>,
     /// The dispersal delay of this tick's one send, drawn by the owner.
     pub(crate) dispersal: BlockCount,
 }
@@ -235,17 +236,6 @@ impl Tick {
             .flat_map(|coins| coins.keys().copied())
             .collect()
     }
-}
-
-/// One persona's claims, as its claim source was read (`STAKE_LIFECYCLE.md`
-/// §4, claims first).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ClaimStanding {
-    /// An epoch is settled and unclaimed on the chain that was read.
-    pub(crate) owed: bool,
-    /// The settlement epoch that chain was read in: the epoch of the block
-    /// that would connect next on it.
-    pub(crate) read_in: u64,
 }
 
 /// `C4`: the output a plan's funding send paid.

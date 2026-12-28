@@ -330,6 +330,10 @@ pub(super) fn proving(
                     set_stage(state, slot, Stage::Planned(plan));
                     Change::new(slot, persona).save()
                 }
+                ProofResult::NoneOwed { .. } => {
+                    set_stage(state, slot, Stage::Planned(plan));
+                    cannot_arise("a post's round answered as a claim's")
+                }
             }
         }
         PersonaEvent::Reference { round: seen, block } if seen == round => {
@@ -519,6 +523,10 @@ pub(super) fn resigning(
                 ProofResult::Gap(_) => {
                     set_stage(state, slot, Stage::Unsent(post));
                     cannot_arise("a re-sign answered with an entry gap")
+                }
+                ProofResult::NoneOwed { .. } => {
+                    set_stage(state, slot, Stage::Unsent(post));
+                    cannot_arise("a re-sign answered as a claim's")
                 }
             }
         }

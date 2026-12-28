@@ -443,8 +443,8 @@ fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
 }
 
 /// A tick at `tip` in which the stopped persona's release is ready, with
-/// its one coin and `claims` as its claim reading.
-fn release_tick(tip: u64, claims: Option<ClaimStanding>) -> Tick {
+/// its one coin.
+fn release_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
         scanned_through: Some(BlockHeight::from_raw(tip - 1)),
@@ -453,7 +453,6 @@ fn release_tick(tip: u64, claims: Option<ClaimStanding>) -> Tick {
             BTreeMap::from([(GlobalOutputIndex::from_raw(7), AtomicUnits::from_raw(1))]),
         )]),
         release_ready: BTreeSet::from([SLOT]),
-        claims: claims.into_iter().map(|c| (SLOT, c)).collect(),
         ..Tick::default()
     }
 }
@@ -473,57 +472,79 @@ fn release_started(effects: &[Effect]) -> bool {
     })
 }
 
+/// The epoch a reading taken at `tip` is in: that of the next block.
+fn epoch_after(tip: u64) -> u64 {
+    shekyl_archival_retention::settlement_epoch_at_height(
+        ChainCount::from_raw(tip).next_height().to_raw(),
+    )
+}
+
+/// Run `tick`, take the claim round it starts, and answer it `NoneOwed`
+/// read in `read_in`; returns the tick's effects.
+fn read_no_claim(lifecycle: &mut Lifecycle, tick: Tick, read_in: u64) -> Vec<Effect> {
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
+    let (round, _) = claim_round(&effects).expect("an unread persona starts a claim round");
+    assert!(lifecycle
+        .handle(WorldEvent::Proved {
+            round,
+            result: ProofResult::NoneOwed { read_in },
+        })
+        .is_empty());
+    effects
+}
+
 /// Claims first (§6.6): the release waits for a claim reading of the epoch it
-/// would connect in that finds nothing owed. Red edit: drop the `read_in`
-/// comparison from `rules::claims_first`, and the stale reading starts it.
+/// would connect in that finds nothing owed. With none, the tick starts the
+/// claim round that is the reading; a stale one starts it again, and that
+/// round's reservation holds the release in the same tick.
 #[test]
 fn a_release_starts_only_on_a_claim_reading_of_its_own_epoch() {
     let tip = 40_000;
-    let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
-        ChainCount::from_raw(tip).next_height().to_raw(),
-    );
-    for (claims, starts) in [
-        (None, false),
-        (
-            Some(ClaimStanding {
-                owed: true,
-                read_in: release_epoch,
-            }),
-            false,
-        ),
-        (
-            Some(ClaimStanding {
-                owed: false,
-                read_in: release_epoch - 1,
-            }),
-            false,
-        ),
-        (
-            Some(ClaimStanding {
-                owed: false,
-                read_in: release_epoch,
-            }),
-            true,
-        ),
-    ] {
+    let epoch = epoch_after(tip);
+    for (read_in, starts) in [(epoch - 1, false), (epoch, true)] {
         let mut lifecycle = loaded(true);
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(tip, claims))));
-        assert_eq!(release_started(&effects), starts, "{claims:?}");
+        let effects = read_no_claim(&mut lifecycle, release_tick(tip), read_in);
+        assert!(!release_started(&effects), "the coin is the claim round's");
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(tip))));
+        assert_eq!(release_started(&effects), starts, "read in {read_in}");
+        assert_eq!(
+            claim_round(&effects).is_some(),
+            !starts,
+            "a stale reading reads again"
+        );
     }
 }
 
 /// `SLO-C5`: a released persona starts no persona drain; its coins are on
-/// the exit keys.
+/// the exit keys. The tick that finds the release reads its claims first
+/// (`C8` before `C9`); once released it starts no round at all. Red edit:
+/// count `P11` in `admit::claims_from`, and the next epoch reads again.
 #[test]
 fn a_released_persona_starts_no_drain() {
     let mut lifecycle = loaded(true);
-    let mut tick = release_tick(40_000, None);
+    let mut tick = release_tick(40_000);
     tick.released = BTreeSet::from([persona(3)]);
     tick.release_ready.clear();
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick.clone())));
+    let effects = read_no_claim(&mut lifecycle, tick.clone(), epoch_after(40_000));
     assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Exited);
-    let effects2 = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
-    for e in effects.iter().chain(&effects2) {
+    tick.tip = ChainCount::from_raw(40_000 + shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS);
+    let later = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
+    for e in &effects {
+        assert!(
+            !matches!(
+                e,
+                Effect::StartRound {
+                    what: RoundKind::Record {
+                        kind: Kind::Drain | Kind::Release,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "no drain or release for a released persona: {e:?}"
+        );
+    }
+    for e in &later {
         assert!(
             !matches!(e, Effect::StartRound { .. }),
             "no round for an exited persona: {e:?}"
@@ -673,12 +694,8 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
     }
 }
 
-/// A tick in which the persona at [`SLOT`] holds `coins` and is owed a
-/// claim read in the epoch the next block joins.
+/// A tick in which the persona at [`SLOT`] holds `coins`.
 fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
-    let read_in = shekyl_archival_retention::settlement_epoch_at_height(
-        ChainCount::from_raw(tip).next_height().to_raw(),
-    );
     Tick {
         tip: ChainCount::from_raw(tip),
         scanned_through: Some(BlockHeight::from_raw(tip - 1)),
@@ -688,13 +705,6 @@ fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
                 .iter()
                 .map(|g| (GlobalOutputIndex::from_raw(*g), AtomicUnits::from_raw(1)))
                 .collect(),
-        )]),
-        claims: BTreeMap::from([(
-            SLOT,
-            ClaimStanding {
-                owed: true,
-                read_in,
-            },
         )]),
         ..Tick::default()
     }
@@ -716,7 +726,7 @@ fn claim_round(effects: &[Effect]) -> Option<(RoundId, Vec<GlobalOutputIndex>)> 
     })
 }
 
-/// `C8`: a persona owed a claim starts one over its free coins, and the seal
+/// `C8`: an unread persona starts a claim round over its free coins, and the seal
 /// keeps the coins the claim spent. Red edit: seal `reserved` in place of
 /// `spent` in `records::proving`, and the seal holds the unspent coin.
 #[test]
@@ -770,8 +780,8 @@ fn a_claim_that_spent_outside_its_reservation_seals_nothing() {
 }
 
 /// `SLO-C3`: a claim is owed only from `P8` on, so a plan in flight starts
-/// none even when the tick says one is owed; and a live claim starts no
-/// second one. Red edit: return `true` for every stage in
+/// no claim round; a live claim starts no second one; and a reading of this
+/// epoch starts none until the next. Red edit: return `true` for every stage in
 /// `admit::claims_from`.
 #[test]
 fn a_claim_starts_only_from_bonded_and_only_once() {
@@ -786,18 +796,197 @@ fn a_claim_starts_only_from_bonded_and_only_once() {
     assert!(claim_round(&effects).is_some());
     let effects = bonded.handle(WorldEvent::Tick(Box::new(claim_tick(40_001, &[7]))));
     assert_eq!(claim_round(&effects), None, "one live record per kind");
+
+    let mut read = loaded(false);
+    read_no_claim(&mut read, claim_tick(40_000, &[7]), epoch_after(40_000));
+    let effects = read.handle(WorldEvent::Tick(Box::new(claim_tick(40_001, &[7]))));
+    assert_eq!(claim_round(&effects), None, "read in this epoch");
+    let next = 40_000 + shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
+    let effects = read.handle(WorldEvent::Tick(Box::new(claim_tick(next, &[7]))));
+    assert!(claim_round(&effects).is_some(), "a new epoch reads again");
 }
 
-/// Claims first holds the release while a claim record is live, even on a
-/// reading that finds nothing more owed.
+/// Claims first holds the release while a claim record is live, even with
+/// a current reading (a release also takes every coin, so the claim's
+/// reservation holds it as well).
 #[test]
 fn a_release_waits_for_a_live_claim() {
     let mut lifecycle = loaded(true);
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7]))));
     assert!(claim_round(&effects).is_some());
-    let mut settled = claim_tick(40_001, &[7]);
-    settled.claims.get_mut(&SLOT).expect("standing").owed = false;
-    settled.release_ready = BTreeSet::from([SLOT]);
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(settled)));
+    lifecycle
+        .state
+        .personas
+        .get_mut(&SLOT)
+        .expect("persona")
+        .claims_read = Some(epoch_after(40_001));
+    let mut ready = claim_tick(40_001, &[7, 8]);
+    ready.release_ready = BTreeSet::from([SLOT]);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(ready)));
     assert!(!release_started(&effects));
+}
+
+/// Answer the save `effects` started, `ok`, and return the commit's or the
+/// undo's effects.
+fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: bool) -> Vec<Effect> {
+    let seq = save_of(effects);
+    lifecycle.handle(WorldEvent::Saved { seq, ok })
+}
+
+/// A tick at `tip` in which the plan's funding output 11 is held, found
+/// through height 120, and the plan's time is `time`.
+fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
+    Tick {
+        tip: ChainCount::from_raw(tip),
+        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
+        coins: BTreeMap::from([(
+            SLOT,
+            BTreeMap::from([(
+                GlobalOutputIndex::from_raw(11),
+                AtomicUnits::from_raw(1_000),
+            )]),
+        )]),
+        funding_found: BTreeMap::from([(
+            SLOT,
+            FundingFound {
+                gindexes: vec![GlobalOutputIndex::from_raw(11)],
+                funded_through: BlockHeight::from_raw(120),
+            },
+        )]),
+        plan_times: time.into_iter().map(|t| (SLOT, t)).collect(),
+        ..Tick::default()
+    }
+}
+
+const DUE: PlanTime = PlanTime {
+    due_at: ChainCount::from_raw(150),
+    due: true,
+    gap_reached: true,
+    waited_out: false,
+    aged: false,
+};
+
+/// The post round a tick started.
+fn post_round(effects: &[Effect]) -> Option<RoundId> {
+    effects.iter().find_map(|e| match e {
+        Effect::StartRound {
+            round,
+            what: RoundKind::Post { .. },
+            ..
+        } => Some(*round),
+        _ => None,
+    })
+}
+
+/// A wallet whose plan at [`SLOT`] is due and proving (`P3`), at tip 150.
+fn proving_post() -> (Lifecycle, RoundId) {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140, None))));
+    answer_save(&mut lifecycle, &effects, true);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
+    assert!(
+        effects.contains(&Effect::BeginServing { slot: SLOT }),
+        "serving begins at the due"
+    );
+    let round = post_round(&effects).expect("the post round starts");
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Proving { .. }
+    ));
+    (lifecycle, round)
+}
+
+fn signed(spent: u64) -> ProofResult {
+    ProofResult::Signed {
+        tx_bytes: vec![3; 8],
+        reference_height: BlockHeight::from_raw(144),
+        spent: vec![GlobalOutputIndex::from_raw(spent)],
+    }
+}
+
+/// The bond line (`P2` to `P7`): the due starts the round, the signed post
+/// replaces the plan on its save's commit (`P4` then `P5`), and the select
+/// marks it sent and submits it on that save's commit. Red edit: put the
+/// select's `Submit` in the change's `now`, and it is emitted before the save.
+#[test]
+fn a_due_plan_is_proved_saved_and_then_sent() {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+    });
+    assert_eq!(acts(&effects), 0);
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(acts(&effects), 0, "the send waits for a later tick (P5)");
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unsent(_)
+    ));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    assert_eq!(acts(&effects), 0, "the send is the mark's commit");
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(acts(&effects), 1);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Sent(_)
+    ));
+}
+
+/// `K1` at a moved tip drops the post and the plan is due again; a post that
+/// spent other than its plan's funding is a defect and nothing is saved.
+/// Red edit: return `true` from `persona::bonding::same_inputs`.
+#[test]
+fn a_signed_post_is_kept_only_at_its_tip_and_on_its_funding() {
+    let (mut moved, round) = proving_post();
+    moved.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    let effects = moved.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+    });
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
+    assert!(matches!(
+        moved.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+
+    let (mut other, round) = proving_post();
+    let effects = other.handle(WorldEvent::Proved {
+        round,
+        result: signed(12),
+    });
+    assert!(effects.iter().any(|e| matches!(e, Effect::Defect { .. })));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
+    assert!(matches!(
+        other.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+}
+
+/// The rule itself, apart from the tick that reads it: a stopped persona's
+/// release or a slashed one's drain goes only on a reading taken in the
+/// epoch it would connect in, and an unbonded plan's drain on none. Red
+/// edit: drop the `read_in` comparison from `rules::claims_first`.
+#[test]
+fn claims_first_takes_only_a_reading_of_the_epoch_it_connects_in() {
+    let epoch = 9;
+    let mut lifecycle = loaded(true);
+    for (read, holds) in [(None, false), (Some(epoch - 1), false), (Some(epoch), true)] {
+        lifecycle
+            .state
+            .personas
+            .get_mut(&SLOT)
+            .expect("persona")
+            .claims_read = read;
+        assert_eq!(
+            super::rules::claims_first(&lifecycle.state, SLOT, epoch),
+            holds,
+            "read in {read:?}"
+        );
+    }
 }

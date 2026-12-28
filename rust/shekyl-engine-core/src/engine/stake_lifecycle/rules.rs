@@ -13,7 +13,6 @@ use std::collections::BTreeSet;
 use shekyl_types::{GlobalOutputIndex, PSlot};
 
 use super::effect::Refusal;
-use super::event::ClaimStanding;
 use super::state::{Kind, Record, Stage, State};
 
 /// **Claims first.** A release, or a drain of a `P12` or `P13` persona, does
@@ -24,24 +23,19 @@ use super::state::{Kind, Record, Stage, State};
 /// `release_epoch` is the settlement epoch of the block that would connect
 /// next. A persona that never bonded (`P12`) can owe no claim, so only a
 /// live claim record holds its drain.
-pub(super) fn claims_first(
-    state: &State,
-    slot: PSlot,
-    standing: Option<ClaimStanding>,
-    release_epoch: u64,
-) -> bool {
+pub(super) fn claims_first(state: &State, slot: PSlot, release_epoch: u64) -> bool {
     if state.records.contains_key(&(slot, Kind::Claim)) {
         return false;
     }
     let Some(persona) = state.personas.get(&slot) else {
         return false;
     };
-    let reading_current = |standing: Option<ClaimStanding>| {
-        standing.is_some_and(|s| !s.owed && s.read_in >= release_epoch)
-    };
+    let reading_current = persona
+        .claims_read
+        .is_some_and(|read_in| read_in >= release_epoch);
     match &persona.stage {
         Stage::Ended(_) => true,
-        Stage::Stopped | Stage::Slashed(_) => reading_current(standing),
+        Stage::Stopped | Stage::Slashed(_) => reading_current,
         Stage::Unresolved { .. }
         | Stage::Planned(_)
         | Stage::Proving { .. }

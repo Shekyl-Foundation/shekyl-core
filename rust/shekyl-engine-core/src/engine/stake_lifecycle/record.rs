@@ -97,6 +97,7 @@ pub(super) fn decode(
                 id,
                 stage,
                 park: None,
+                claims_read: None,
             },
         );
         Ok(())
