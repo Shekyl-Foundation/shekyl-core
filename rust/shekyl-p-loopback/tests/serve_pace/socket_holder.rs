@@ -4,8 +4,9 @@
 // BSD-3-Clause
 
 //! Serve-pace probe, the socket holder: the Unix-socket diagnostic of
-//! `SERVE_TARGET_SOCKET.md` §10 item 2 (Rick, 2026-12-27), `BA-T63`, and
-//! its run at smaller send buffers, `BA-T64`.
+//! `SERVE_TARGET_SOCKET.md` §10 item 2 (Rick, 2026-12-27), `BA-T63`, its
+//! run at smaller send buffers, `BA-T64`, the pause measurement, `BA-T65`,
+//! and Windows over TCP, `BA-T66`.
 //!
 //! Ignored by default. A measurement instrument, not a test: it serves
 //! until told to stop and asserts only that its own subject exists (the
@@ -26,6 +27,14 @@
 //! is the account's alone (mode 0700): the Tor refuses a control socket in
 //! a directory others can reach. Its path is short, because a Unix
 //! socket's path is bounded (`SERVE_TARGET_SOCKET.md` §4.3).
+//!
+//! On Windows the target is `tcp` only: the pinned Windows Tor does not
+//! connect to a Unix socket (`SERVE_TARGET_SOCKET.md` §4.2), and it has no
+//! control socket either. There the holder's Tor takes a loopback control
+//! port it picks and writes to `ctlport` in `SERVE_PACE_DIR`, with cookie
+//! authentication, the cookie written beside it as `cookie`.
+//! `SERVE_PACE_DIR` is then a directory under the running account's
+//! profile.
 //!
 //! The endpoint cannot bind a Unix socket until the cutover, so this holder
 //! accepts the socket and runs the endpoint's own connection handler
@@ -79,7 +88,10 @@
 
 use std::fmt::Write as _;
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsSocket;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -87,7 +99,9 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 
 use crate::holder::{
@@ -112,9 +126,17 @@ use shekyl_tor_control_client::control::{
 use shekyl_types::ShardId;
 
 /// The serve socket's name in `SERVE_PACE_DIR`.
+#[cfg(unix)]
 const SOCKET_NAME: &str = "s.sock";
 /// The Tor's control socket's name in `SERVE_PACE_DIR`.
+#[cfg(unix)]
 const CONTROL_NAME: &str = "ctl";
+/// On Windows, where Tor has no control socket: the file Tor writes its
+/// loopback control port to, and its cookie, in `SERVE_PACE_DIR`.
+#[cfg(windows)]
+const CONTROL_PORT_FILE: &str = "ctlport";
+#[cfg(windows)]
+const COOKIE_NAME: &str = "cookie";
 /// How long the holder waits for its Tor's control socket to appear.
 const CONTROL_WAIT: Duration = Duration::from_secs(60);
 /// The wait lengths `conns.tsv` counts, in milliseconds.
@@ -169,6 +191,7 @@ fn install_send_buffer(socket: &Accepted, effective: EffectiveSendBuffer) -> Ins
 /// Which socket the onion points at.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
+    #[cfg(unix)]
     Unix,
     Tcp,
 }
@@ -176,14 +199,16 @@ enum Target {
 impl Target {
     fn from_env() -> Self {
         match std::env::var("SERVE_PACE_TARGET").as_deref() {
+            #[cfg(unix)]
             Ok("unix") => Self::Unix,
             Ok("tcp") => Self::Tcp,
-            other => panic!("SERVE_PACE_TARGET is unix or tcp, not {other:?}"),
+            other => panic!("SERVE_PACE_TARGET is unix (Unix systems) or tcp, not {other:?}"),
         }
     }
 
     const fn name(self) -> &'static str {
         match self {
+            #[cfg(unix)]
             Self::Unix => "unix",
             Self::Tcp => "tcp",
         }
@@ -332,6 +357,7 @@ impl Waits {
 
 /// The accepted socket, one type for both listeners.
 enum Accepted {
+    #[cfg(unix)]
     Unix(UnixStream),
     Tcp(TcpStream),
 }
@@ -343,6 +369,7 @@ impl AsyncRead for Accepted {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_read(cx, buf),
             Self::Tcp(stream) => Pin::new(stream).poll_read(cx, buf),
         }
@@ -356,6 +383,7 @@ impl AsyncWrite for Accepted {
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_write(cx, buf),
             Self::Tcp(stream) => Pin::new(stream).poll_write(cx, buf),
         }
@@ -363,6 +391,7 @@ impl AsyncWrite for Accepted {
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_flush(cx),
             Self::Tcp(stream) => Pin::new(stream).poll_flush(cx),
         }
@@ -370,17 +399,28 @@ impl AsyncWrite for Accepted {
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         match self.get_mut() {
+            #[cfg(unix)]
             Self::Unix(stream) => Pin::new(stream).poll_shutdown(cx),
             Self::Tcp(stream) => Pin::new(stream).poll_shutdown(cx),
         }
     }
 }
 
+#[cfg(unix)]
 impl AsFd for Accepted {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         match self {
             Self::Unix(stream) => stream.as_fd(),
             Self::Tcp(stream) => stream.as_fd(),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl AsSocket for Accepted {
+    fn as_socket(&self) -> std::os::windows::io::BorrowedSocket<'_> {
+        match self {
+            Self::Tcp(stream) => stream.as_socket(),
         }
     }
 }
@@ -467,19 +507,29 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Recording<S> {
 /// Where the buffer probe dials. Split from the listener so the dial and
 /// the accept are not two borrows of one socket.
 enum Dial {
+    #[cfg(unix)]
     Unix(PathBuf),
     Tcp(std::net::SocketAddr),
 }
 
 /// The listener, the socket the onion points at.
 enum Listener {
+    #[cfg(unix)]
     Unix(UnixListener, PathBuf),
     Tcp(TcpListener),
 }
 
 impl Listener {
+    #[cfg_attr(
+        not(unix),
+        expect(
+            unused_variables,
+            reason = "only the Unix socket lives in the directory"
+        )
+    )]
     async fn bind(target: Target, dir: &Path) -> Self {
         match target {
+            #[cfg(unix)]
             Target::Unix => {
                 let path = dir.join(SOCKET_NAME);
                 assert!(!path.exists(), "{} already exists", path.display());
@@ -502,10 +552,12 @@ impl Listener {
         // The dial's address is taken before `accept`, so the two borrows
         // of this listener do not overlap.
         let dial = match self {
+            #[cfg(unix)]
             Self::Unix(_, path) => Dial::Unix(path.clone()),
             Self::Tcp(listener) => Dial::Tcp(listener.local_addr().expect("a bound port")),
         };
         let (client_held, accepted) = match dial {
+            #[cfg(unix)]
             Dial::Unix(path) => {
                 let (client, accepted) = tokio::join!(UnixStream::connect(path), self.accept());
                 (
@@ -530,6 +582,7 @@ impl Listener {
     /// The `ADD_ONION` port argument's target.
     fn onion_target(&self) -> String {
         match self {
+            #[cfg(unix)]
             Self::Unix(_, path) => format!("unix:{}", path.display()),
             Self::Tcp(listener) => listener.local_addr().expect("a bound port").to_string(),
         }
@@ -537,6 +590,7 @@ impl Listener {
 
     async fn accept(&self) -> std::io::Result<Accepted> {
         match self {
+            #[cfg(unix)]
             Self::Unix(listener, _) => listener
                 .accept()
                 .await
@@ -613,25 +667,13 @@ fn launch_tor(tor: &TorBinary, dir: &Path) -> Child {
     let blank = dir.join("blank-torrc");
     std::fs::write(&blank, "").expect("write the blank torrc");
     let data = dir.join("tor");
-    let control = dir.join(CONTROL_NAME);
     let log = format!("notice file {}", dir.join("tor.log").display());
     let mut command = Command::new(tor.as_path());
     apply_closed_launch_environment(&mut command, &blank, tor.library_dir())
         .expect("the managed launch environment");
-    command
-        .arg("--DataDirectory")
-        .arg(&data)
-        .arg("--ControlSocket")
-        .arg(&control)
-        // No owning file descriptor carries this socket, so the control
-        // connection authenticates with an empty secret. The directory is
-        // the account's alone, which is what keeps that socket private.
-        .arg("--CookieAuthentication")
-        .arg("0")
-        .arg("--SocksPort")
-        .arg("0")
-        .arg("--Log")
-        .arg(&log);
+    command.arg("--DataDirectory").arg(&data);
+    append_control(&mut command, dir);
+    command.arg("--SocksPort").arg("0").arg("--Log").arg(&log);
     append_safe_logging(&mut command);
     append_platform_proof_of_work(&mut command);
     append_launch_owned_files(&mut command, &blank);
@@ -642,18 +684,55 @@ fn launch_tor(tor: &TorBinary, dir: &Path) -> Child {
     command.spawn().expect("launch the Tor")
 }
 
+/// The control socket, in `SERVE_PACE_DIR`. No owning file descriptor
+/// carries it, so the control connection authenticates with an empty
+/// secret. The directory is the account's alone, which is what keeps that
+/// socket private.
+#[cfg(unix)]
+fn append_control(command: &mut Command, dir: &Path) {
+    command
+        .arg("--ControlSocket")
+        .arg(dir.join(CONTROL_NAME))
+        .arg("--CookieAuthentication")
+        .arg("0");
+}
+
+/// Windows has no control socket in Tor: a loopback control port Tor picks
+/// and writes to a file in `SERVE_PACE_DIR`, with cookie authentication,
+/// the cookie written beside it.
+#[cfg(windows)]
+fn append_control(command: &mut Command, dir: &Path) {
+    command
+        .arg("--ControlPort")
+        .arg("auto")
+        .arg("--ControlPortWriteToFile")
+        .arg(dir.join(CONTROL_PORT_FILE))
+        .arg("--CookieAuthentication")
+        .arg("1")
+        .arg("--CookieAuthFile")
+        .arg(dir.join(COOKIE_NAME));
+}
+
+/// The control connection's two halves.
+type ControlLines = tokio::io::Lines<tokio::io::BufReader<Box<dyn AsyncRead + Send + Unpin>>>;
+type ControlWriter = Box<dyn AsyncWrite + Send + Unpin>;
+
 /// The control connection, held open for the run: the onion is not
 /// detached, so it goes when this does.
 struct Control {
-    lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
-    writer: tokio::net::unix::OwnedWriteHalf,
+    lines: ControlLines,
+    writer: ControlWriter,
 }
 
 impl Control {
-    async fn open(path: &Path) -> Self {
+    /// Connect to the Tor's control socket in `dir`, waiting for it to
+    /// open, and authenticate.
+    #[cfg(unix)]
+    async fn open(dir: &Path) -> Self {
+        let path = dir.join(CONTROL_NAME);
         let waited = Instant::now();
         let stream = loop {
-            if let Ok(stream) = UnixStream::connect(path).await {
+            if let Ok(stream) = UnixStream::connect(&path).await {
                 break stream;
             }
             assert!(
@@ -663,10 +742,48 @@ impl Control {
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
         let (read, writer) = stream.into_split();
-        Self {
-            lines: tokio::io::BufReader::new(read).lines(),
-            writer,
-        }
+        let mut control = Self {
+            lines: tokio::io::BufReader::new(Box::new(read) as Box<dyn AsyncRead + Send + Unpin>)
+                .lines(),
+            writer: Box::new(writer),
+        };
+        control.ask("AUTHENTICATE").await;
+        control
+    }
+
+    /// Connect to the Tor's loopback control port, read from the file Tor
+    /// writes in `dir`, waiting for it, and authenticate with the cookie.
+    #[cfg(windows)]
+    async fn open(dir: &Path) -> Self {
+        let port_file = dir.join(CONTROL_PORT_FILE);
+        let waited = Instant::now();
+        let stream = loop {
+            // The file is one line, `PORT=127.0.0.1:<port>`.
+            let addr = std::fs::read_to_string(&port_file).ok().and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.trim().strip_prefix("PORT="))
+                    .map(str::to_owned)
+            });
+            if let Some(addr) = addr {
+                if let Ok(stream) = TcpStream::connect(addr.as_str()).await {
+                    break stream;
+                }
+            }
+            assert!(
+                waited.elapsed() < CONTROL_WAIT,
+                "the Tor's control port did not open in {CONTROL_WAIT:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        let cookie = std::fs::read(dir.join(COOKIE_NAME)).expect("read the control cookie");
+        let (read, writer) = stream.into_split();
+        let mut control = Self {
+            lines: tokio::io::BufReader::new(Box::new(read) as Box<dyn AsyncRead + Send + Unpin>)
+                .lines(),
+            writer: Box::new(writer),
+        };
+        control.ask(&format!("AUTHENTICATE {}", hex(&cookie))).await;
+        control
     }
 
     /// Send one command and return its reply's lines, the last `250 ...`
@@ -722,7 +839,7 @@ impl Control {
 }
 
 #[test]
-#[ignore = "STS §10 item 2 socket holder (BA-T63, BA-T64, BA-T65): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
+#[ignore = "STS §10 item 2 socket holder (BA-T63 to BA-T66): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
 fn serve_pace_socket_holder() {
     let tor_path = env_path("SERVE_PACE_TOR");
     let dir = env_path("SERVE_PACE_DIR");
@@ -772,8 +889,7 @@ async fn hold(
     let probe_buffer = listener.read_back_send_buffer(send_buffer).await;
 
     let mut tor = launch_tor(&tor_binary, &dir);
-    let mut control = Control::open(&dir.join(CONTROL_NAME)).await;
-    control.ask("AUTHENTICATE").await;
+    let mut control = Control::open(&dir).await;
     control.ask("SETEVENTS HS_DESC").await;
     let added = control
         .ask(&format!(
