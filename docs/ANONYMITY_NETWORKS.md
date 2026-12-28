@@ -82,10 +82,21 @@ Practical consequences for anonymity relay:
 
 ## Behavior
 
-With Tor on (`tor = managed`, the default, or `tor = operator`), this node's
-own transactions go only over a route that hides its address. When no such
-route is available, the node holds them, says so in its posture line, and
-keeps them until one is. It never falls back to clearnet on its own.
+With Tor on (`tor = managed`, the default, or `tor = operator`), this node
+offers its own transactions only over a route that hides its address. When no
+such route is available at all, the node holds them, says so in its posture
+line, and keeps them until one is. Once offered, the node treats its own
+transaction like any transaction it relays. If the stem cannot be sent (the
+peer is not reading) or goes silent (the peer stops passing it on), the node
+waits for the stem's embargo, a random time. It then moves the transaction to
+its second stem when it has one. When that stem fails too, or there is none,
+it broadcasts the transaction to every peer, clearnet included. With a single
+onion peer there is no second stem for the node's own transactions, so they
+are broadcast when the embargo ends. The broadcast is the same as any relayed
+transaction's whose stem failed, so nothing in it marks the transaction as
+this node's
+([`design/DAEMON_RELAY_PRIVACY.md`](design/DAEMON_RELAY_PRIVACY.md) §12.2 and
+§12.12).
 `tor = off` with `clearnet = on` sends them over clearnet, and the posture line
 says that the link is encrypted and that peers can see the node's address.
 The posture table is in
