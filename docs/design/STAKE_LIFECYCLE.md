@@ -716,8 +716,8 @@ the persona's rounds and the state falls back to its saved stage; `S1`,
 
 The rules between machines (§6.6) gate every start: one live record per
 kind, disjoint reservations, claims first for a release and for a stopped
-persona's drain, and a background round's inputs yield to a user request on
-the same persona (`SLO-C3`).
+persona's drain. A background claim never meets a user request on the same
+persona's inputs: that cell cannot arise (`SLO-C3`).
 
 **`R0`**
 
@@ -804,7 +804,7 @@ states it reads (`SLO-Q3`), and each has a test.
 | Claims first | the persona's `P`, its claim `R`, the settled epoch | A release, or a stopped persona's drain, does not start while an epoch is settled and unclaimed or a claim record is live; `U5` there is refused `ClaimsOwed`. |
 | One live record per kind per persona | the persona's `R` of that kind | A second round of the kind does not start. |
 | Disjoint reservations | every `R`, `P2` to `P5`, `O3` | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. |
-| A background round's inputs yield to a user request on the same persona | the persona's `P` and `R`, the user ask | A background round does not take inputs a user request on the same persona has asked for (`SLO-C3`). |
+| A background claim's inputs against a user request on the same persona | the persona's `P` and `R`, the user ask | Cannot arise (`SLO-C3`). A claim is owed only from `P8` on, and there each user verb is refused before it reserves anything, or reserves nothing: `U1`, `U2`, `U3` act on the open stake (`O`), never on a persona that exists; `U4` at `P8` is the stop, a ledger record that spends no input (the claim runs on, `SLO-C2`), and at `P9` to `P13` is refused `ExitInProgress`; `U5` at `P8` and `P9` is refused `NoExitToCollect`, and at `P10` to `P13` with a claim owed is refused `ClaimsOwed`; `U6` acts on the outcomes (`W`). In PR B this arm raises an internal-fault alarm, a refusal and not a panic; it implements no yield. |
 | The prover's order | every round waiting on the prover | A user's proof is queued ahead of background claim proofs not yet started; a running proof is not interrupted (`SLO-C3`). |
 | The user's drain | the persona's drain `R`, `U5` | `U5` ends a background drain round and takes its place; a drain sealed and offered answers `PassInFlight` (`SLO-C5`). |
 | One serving persona | every `P8` | At most one persona serves. |
@@ -824,19 +824,21 @@ surprising. All ruled by Rick on 2026-12-27.
   ends serving; the claim rounds run on, since the stopped persona still
   owes them and claims go first. Today `end_persona` ends every round of
   the slot, so the claim is proved again next tick.
-- **SLO-C3. A background claim yields only to a user request on the same
-  persona, and user proofs go first at the prover. RULED.** No claim comes
+- **SLO-C3. A background claim against a user request on the same
+  persona cannot arise, and user proofs go first at the prover. RULED.** No claim comes
   from a user request: claims and releases are the background legs'. Today
   both refuse to seal while any `stake`, `unstake` or `collect_unstaked` is
   between assembly and seal, on any persona (`cadence/claim.rs:546`,
   `ForegroundHold` at `claim_dispatch.rs:464` and
   `release_dispatch.rs:727`), so that a background seal never surfaces
   `InputRaced` to the user (`ENGINE_CADENCE_DRIVER.md` §3). Only the same
-  persona's coins can collide, so the inputs rule is the same persona's
-  only (§6.6). In this table that case has no cell that reaches it: a
-  user's `collect_unstaked` is refused `ClaimsOwed` while a claim is owed,
-  and a stop leaves the claim running (`SLO-C2`); the rule is held as a
-  row so a later cell cannot break it. "User work wins" also covers the
+  persona's coins can collide, and that cell cannot arise (§6.6, which
+  names for each user verb the refusal or rule that prevents it): a claim
+  is owed only from `P8` on, where each verb is refused before it reserves
+  anything (`ExitInProgress`, `NoExitToCollect`, `ClaimsOwed`) or is the
+  stop, which spends no input (`SLO-C2`). In PR B that arm raises an
+  internal-fault alarm, a refusal and not a panic, and implements no
+  yield. "User work wins" also covers the
   prover: a user's proof is queued ahead of background claim proofs not yet
   started, and a running proof is not interrupted. Without it a 22-input
   claim proof (83.6 s on a Pi 4) delays another persona's user request.
@@ -944,6 +946,11 @@ surprising. All ruled by Rick on 2026-12-27.
 - Each rule of §6.6 has its own test. The prover's order: a user's proof
   asked while a background claim proof waits is made first; one asked
   while it runs waits for it.
+- The same-persona cell (`SLO-C3`): on a persona with a claim owed, in each
+  of `P8` to `P13`, each user verb is refused before any input is reserved,
+  or (the stop at `P8`) reserves none. Red edit: let `U5` at `P10` with a
+  claim owed start the drain; the test fails, and the arm raises the
+  internal-fault alarm.
 - The boundary: the `compile_fail` test, and the gate's own red edit (a
   second decoder of the pending file).
 - The schedule: wallet events on other records leave the post's send block
