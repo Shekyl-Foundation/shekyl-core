@@ -71,7 +71,7 @@ use curve25519_dalek::scalar::Scalar;
 use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_crypto_pq::account::{account_from_seed, ml_kem_keypair_from_d_z, Network, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
+use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination, ExitKeys};
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, ML_KEM_768_DK_LEN};
 use zeroize::Zeroizing;
 
@@ -172,6 +172,18 @@ impl Owner<'_> {
             ml_kem_dk: keys.custody.ml_kem_dk.as_canonical_bytes(),
             spend_public: keys.custody.spend_pk.as_canonical_bytes(),
             spend_secret: keys.custody.spend_sk.as_canonical_bytes(),
+        }
+    }
+
+    /// A slot's exit keys: what spends the two outputs its release paid
+    /// ([`Recipient::exit`], `REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    #[must_use]
+    pub fn exit(keys: &ExitKeys) -> Owner<'_> {
+        Owner {
+            x25519_sk: keys.view_sk().as_canonical_bytes(),
+            ml_kem_dk: keys.ml_kem_dk().as_canonical_bytes(),
+            spend_public: keys.spend_pk().as_canonical_bytes(),
+            spend_secret: keys.spend_sk().as_canonical_bytes(),
         }
     }
 }
