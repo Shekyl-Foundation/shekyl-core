@@ -756,7 +756,7 @@ claims	S/coupled/fees/price.rs::Prices::backing_proof_bytes	1
 claims	S/coupled/fees/price.rs::Prices::claim	1 tx:2 tx:0
 claims	S/coupled/fees/price.rs::Prices::drain	2 4
 claims	S/coupled/fees/price.rs::Prices::emission	backing.proof.vec!:0 backing.pseudo_out:0 backing.pseudo_out:32 auth_backing.vec!:0 auth_claim.vec!:0
-claims	S/coupled/fees/price.rs::Prices::post	vin:0 vin:32 vin:0 vin:0 1
+claims	S/coupled/fees/price.rs::Prices::post	vin:0 vin:32 vin.receipt_sign_pk:0 vin.endpoint:0 vin.exit_outputs:0u8 vin.exit_outputs:32 1
 claims	S/coupled/fees/price.rs::Prices::price	fee:0
 claims	S/coupled/fees/price.rs::Prices::release	proof:0 0 0
 claims	S/coupled/fees/price.rs::key	vec!:0
