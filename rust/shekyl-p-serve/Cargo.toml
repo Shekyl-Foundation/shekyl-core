@@ -19,8 +19,8 @@ shekyl-p-store = { path = "../shekyl-p-store" }
 # hardening shape this crate productionizes: net + io-util for the loopback
 # listener, sync for the in-flight semaphore, time for the per-step bounds.
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt", "time", "sync"] }
-# The listener's send-buffer size (`serve.rs`, `SEND_BUFFER_BYTES`): tokio sets
-# it only on a socket it has not bound yet.
+# The listener's send-buffer size (`send_buffer.rs`, `SEND_BUFFER_BYTES`):
+# tokio sets it only on a socket it has not bound yet.
 socket2 = "0.6"
 # SF-D8 countersignature: the 112-byte transcript and the ±2-block anchor
 # gate are consensus constants owned by the retention crate (`pass_anchor`);
@@ -49,10 +49,11 @@ test-signer = []
 # Exposes `serve_one_in_memory`, `prehead_in_memory` and
 # `read_and_fold_in_memory`: the endpoint's own steps composed on the
 # calling thread, for the `BA-T3` instruction-count gate. Also exposes
-# `EffectiveSendBuffer` and `AskedSendBuffer`: the serve-pace probe's
-# send-buffer pair, whose ask is the effective size divided by
-# `SEND_BUFFER_KERNEL_SCALE`. Not serve paths and not on the shipped
-# graph; the loopback endpoint is the production surface.
+# `EffectiveSendBuffer`: the size a socket should report for `SO_SNDBUF`.
+# `EffectiveSendBuffer::apply` divides by `SEND_BUFFER_KERNEL_SCALE` and
+# is the only place that ask is passed. The TCP listener does not call
+# it. Not a serve path and not on the shipped graph; the loopback
+# endpoint is the production surface.
 bench-internals = []
 
 [dev-dependencies]

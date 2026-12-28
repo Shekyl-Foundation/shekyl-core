@@ -59,10 +59,11 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
 use shekyl_types::{BlockHeight, SHARD_LENGTH};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::send_buffer::{SEND_BUFFER_BYTES, SEND_BUFFER_KERNEL_SCALE};
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, SEND_BUFFER_BYTES,
-    SEND_BUFFER_KERNEL_SCALE, WRITE_CHUNK_BYTES, WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
+    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use crate::provider::{ProviderError, ShardBody, ShardProvider};
