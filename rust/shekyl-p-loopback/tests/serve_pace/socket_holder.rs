@@ -37,9 +37,12 @@
 //!
 //! The send buffer is set on each accepted socket before its first write
 //! and read back. Without `SERVE_PACE_SEND_BUFFER` it is the size `SH-Q4`
-//! rules (`SERVE_TARGET_SOCKET.md` §5.2), [`send_buffer_effective`].
+//! rules (`SERVE_TARGET_SOCKET.md` §5.2), [`EffectiveSendBuffer::ruled`].
 //! `SERVE_PACE_SEND_BUFFER` names another effective size in bytes, for
-//! `BA-T64`'s choice between buffers.
+//! `BA-T64`'s choice between buffers. [`EffectiveSendBuffer::apply`] divides
+//! by the kernel's scale and is the only `SO_SNDBUF`. The subject of that
+//! check is one connection accepted from the listener about to serve,
+//! dropped before the run.
 //!
 //! `SERVE_PACE_STALL_BOUND=off` serves every connection with the
 //! endpoint's stall rule off ([`StallBound::Off`]), so a write waits for
@@ -47,10 +50,7 @@
 //! rule. That is the pause measurement (`SERVE_TARGET_SOCKET.md` §5.5,
 //! `BA-T65`): the longest pause of each fetch that finishes, which the
 //! ruled 30 s bound would cut short. Without it, or with `ruled`, the
-//! rule is the endpoint's. The size passed to `SO_SNDBUF` is
-//! [`EffectiveSendBuffer::ask`]: the effective size divided by the
-//! kernel's scale. The subject of that check is one connection accepted
-//! from the listener about to serve, dropped before the run.
+//! rule is the endpoint's.
 //!
 //! The holder's Tor is the pinned binary, checked and run as its own child,
 //! because the managed launch's owning control connection cannot name a
@@ -96,7 +96,7 @@ use crate::holder::{
 use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::serve::{
-    send_buffer_effective, serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer,
+    serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer, InstalledSendBuffer,
     StallBound, ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
@@ -124,7 +124,7 @@ const WAIT_MARKS_MS: [u128; 3] = [15_000, 20_000, 25_000];
 /// endpoint's own.
 fn effective_send_buffer_from_env() -> EffectiveSendBuffer {
     match std::env::var("SERVE_PACE_SEND_BUFFER") {
-        Err(std::env::VarError::NotPresent) => send_buffer_effective(),
+        Err(std::env::VarError::NotPresent) => EffectiveSendBuffer::ruled(),
         Ok(text) => {
             let bytes = text.parse::<usize>().unwrap_or_else(|_| {
                 panic!("SERVE_PACE_SEND_BUFFER is a size in bytes, not {text:?}")
@@ -158,12 +158,12 @@ fn stall_bound_word(stall: StallBound) -> &'static str {
     }
 }
 
-/// Ask for `effective` on `socket` and read back what the socket reports.
-fn apply_send_buffer(socket: &impl AsFd, effective: EffectiveSendBuffer) -> usize {
-    let sock = socket2::SockRef::from(socket);
-    sock.set_send_buffer_size(effective.ask().bytes())
-        .expect("set SO_SNDBUF");
-    sock.send_buffer_size().expect("read SO_SNDBUF back")
+/// [`EffectiveSendBuffer::apply`] on `socket`. The holder stops if the
+/// socket does not report the effective size.
+fn install_send_buffer(socket: &Accepted, effective: EffectiveSendBuffer) -> InstalledSendBuffer {
+    effective
+        .apply(&socket2::SockRef::from(socket))
+        .unwrap_or_else(|err| panic!("the send buffer did not install: {err}"))
 }
 
 /// Which socket the onion points at.
@@ -498,7 +498,7 @@ impl Listener {
 
     /// One accepted connection, the subject's socket: the same listener the
     /// onion will point at, sized as a served connection is, then dropped.
-    async fn read_back_send_buffer(&self, effective: EffectiveSendBuffer) -> usize {
+    async fn read_back_send_buffer(&self, effective: EffectiveSendBuffer) -> InstalledSendBuffer {
         // The dial's address is taken before `accept`, so the two borrows
         // of this listener do not overlap.
         let dial = match self {
@@ -521,16 +521,10 @@ impl Listener {
                 )
             }
         };
-        let got = apply_send_buffer(&accepted, effective);
-        assert_eq!(
-            got,
-            effective.bytes(),
-            "the accepted socket reports {got} bytes of send buffer, not the effective size {}",
-            effective.bytes()
-        );
+        let installed = install_send_buffer(&accepted, effective);
         drop(client_held);
         drop(accepted);
-        got
+        installed
     }
 
     /// The `ADD_ONION` port argument's target.
@@ -575,7 +569,7 @@ impl Listener {
 
 async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
     let accepted_ms = now_ms();
-    let sndbuf = apply_send_buffer(&stream, shared.send_buffer);
+    let sndbuf = install_send_buffer(&stream, shared.send_buffer).reported_bytes();
     let mut recording = Recording {
         inner: &mut stream,
         waits: Waits::create(&shared.dir, id),
@@ -775,7 +769,7 @@ async fn hold(
     let signer: Arc<dyn PassSigner> = Arc::new(signer);
 
     let listener = Listener::bind(target, &dir).await;
-    let probe_sndbuf = listener.read_back_send_buffer(send_buffer).await;
+    let probe_buffer = listener.read_back_send_buffer(send_buffer).await;
 
     let mut tor = launch_tor(&tor_binary, &dir);
     let mut control = Control::open(&dir.join(CONTROL_NAME)).await;
@@ -831,14 +825,15 @@ async fn hold(
         &dir.join("holder-info.txt"),
         &format!(
             "onion {onion}\nendpoint {}\nreceipt_key {}\ntip {TIP}\nshard {FULL_SHARD_ID}\n\
-             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {probe_sndbuf}\n\
+             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {}\n\
              stall_bound {}\n",
             hex(&endpoint),
             hex(&receipt_key),
             body.len(),
             now_ms(),
             target.name(),
-            send_buffer.ask().bytes(),
+            probe_buffer.asked_bytes(),
+            probe_buffer.reported_bytes(),
             stall_bound_word(stall),
         ),
     );
