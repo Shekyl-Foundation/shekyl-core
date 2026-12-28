@@ -30,11 +30,17 @@ use shekyl_types::SHARD_LENGTH;
 /// persona from reading, hashing and signing a shard for a requester that
 /// has gone: this end's kernel holds no more than this ahead of the peer.
 ///
-/// Through Tor the peer is the host's own Tor, not the requester. Over the
-/// Unix socket at this size (`BA-T64`, 2026-12-27) every fetch at 5,000
-/// bytes a second of link held its slot to the whole-response bound with no
-/// stall cut, and at 7,000 one fetch of twelve was a stall cut, on a circuit
-/// that paused. The working floor through Tor over TCP loopback was
+/// Through Tor the peer is the host's own Tor, not the requester. This size
+/// was selected over the Unix socket (`BA-T64`, 2026-12-27): every fetch at
+/// 5,000 bytes a second of link held its slot to the whole-response bound
+/// with no stall cut, and at 7,000 one fetch of twelve was a stall cut, on a
+/// circuit that paused. The cutover's acceptance run at this size (`BA-T67`,
+/// 2026-12-28) met the 7,000 line on both of its holders: no stall cut came
+/// below `SH-15`'s pace line. At 5,000 each holder made one stall cut in 15.
+/// The cutover was accepted on that result (Rick, 2026-12-28), because no
+/// fetch at 5,000 finishes inside the whole-response bound at any size, and
+/// `SH-15`'s pace rule replaces the 30 s stall rule (`WRITE_STALL_TIMEOUT`)
+/// before alpha.14. The working floor through Tor over TCP loopback was
 /// measured between 7,000 and 10,000 bytes a second of link (`BA-T62`).
 pub(crate) const SEND_BUFFER_BYTES: u32 = 16 * 1024;
 
