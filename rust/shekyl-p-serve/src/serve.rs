@@ -220,19 +220,37 @@ const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether a write that finds no room is bounded by [`WRITE_STALL_TIMEOUT`].
 ///
-/// The accept loop serves every connection [`StallBound::Ruled`].
-/// [`StallBound::Off`] is constructed only under test or `bench-internals`,
-/// through [`serve_accepted`], for the serve-pace probe's pause measurement
-/// (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`): it records how long an honest
-/// circuit leaves the socket without room, which the ruled bound would cut
-/// short. [`WRITE_TIMEOUT`] bounds both.
+/// [`Self::Ruled`] is that bound. [`Self::Off`] leaves the write to
+/// [`WRITE_TIMEOUT`] alone, so the serve-pace probe can record a pause the
+/// ruled bound would cut (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`).
+///
+/// This type is public only in a test or `bench-internals` build. The
+/// shipped server's stall rule is private and has no `Off`. The accept
+/// loop passes [`Self::Ruled`]. Only [`serve_accepted`] takes a
+/// caller-chosen value, and that function exists in the same builds as
+/// `Off` (rule 125: a feature does not add a variant to a public enum
+/// that also exists without it).
+#[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StallBound {
     /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
     Ruled,
-    /// No bound on one write; [`WRITE_TIMEOUT`] alone.
+    /// No per-write bound. [`WRITE_TIMEOUT`] alone.
     Off,
+}
+
+/// The shipped stall rule.
+///
+/// One write that finds no room waits at most [`WRITE_STALL_TIMEOUT`].
+/// The accept loop is the only caller, and it passes [`Self::Ruled`].
+/// A test or `bench-internals` build replaces this type with a public one
+/// that also has `Off`.
+#[cfg(not(any(test, feature = "bench-internals")))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StallBound {
+    /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
+    Ruled,
 }
 
 /// Internal read/write granularity for the shard body.
@@ -804,9 +822,10 @@ impl ConnectionDone {
 ///
 /// The serve-pace probe's socket holder (`SERVE_TARGET_SOCKET.md` §10 item 2).
 /// No reachability probe: the holder is not a persona dialling itself.
-/// `stall` is [`StallBound::Ruled`] for the shipped rule, or
-/// [`StallBound::Off`] for the pause measurement.
-/// Not part of the shipped surface: `bench-internals` and tests only.
+/// `stall` is [`StallBound::Ruled`], the accept loop's rule, or
+/// [`StallBound::Off`], the pause measurement. This function and `Off`
+/// exist in the same builds: tests and `bench-internals`. The shipped
+/// server has neither.
 #[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 pub async fn serve_accepted<S>(
@@ -1387,9 +1406,10 @@ pub fn read_and_fold_in_memory(
 /// ([`ServeCounterReader::stall_cut_count`]), so every response write is
 /// one the count sees: a write that does not go through this function is
 /// not bounded either.
-///
-/// [`StallBound::Off`] drops the per-write bound for the pause measurement;
-/// the write is then bounded only by the caller's [`WRITE_TIMEOUT`].
+#[cfg_attr(
+    any(test, feature = "bench-internals"),
+    doc = "\n[`StallBound::Off`] drops the per-write bound for the pause measurement; the write is then bounded only by the caller's [`WRITE_TIMEOUT`]."
+)]
 async fn write_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     mut bytes: &[u8],
@@ -1410,6 +1430,7 @@ async fn write_bounded<S: AsyncWrite + Unpin>(
                 };
                 written
             }
+            #[cfg(any(test, feature = "bench-internals"))]
             StallBound::Off => stream.write(bytes).await,
         };
         let accepted = written?;
