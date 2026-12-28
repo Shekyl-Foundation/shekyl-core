@@ -334,6 +334,12 @@ The probe's peer set nothing, as Tor does. The endpoint's own test, whose
 requester fixes its receive buffer, passes on Windows in CI. That test
 does not stand in for a Tor.
 
+Through Tor the lab peer's figures did not recur (`BA-T66`, 2026-12-28,
+[`serve_pace_windows_tcp_sndbuf_20261228.md`](../benchmarks/serve_pace_windows_tcp_sndbuf_20261228.md)).
+With the holder's Tor as the peer and the requester's link at 5,000
+bytes a second, the largest refill was 65,536 bytes past 65,536, and the
+longest wait 23.09 s, where the lab peer saw 2 MB and 213.8 s.
+
 What the measurements show:
 
 - **Keeping TCP loopback on Windows keeps both faults there**: the stall
@@ -879,9 +885,13 @@ longer.
   reads acknowledgements where this rule reads accepted bytes. This
   rule needs no change on the wire and does not wait for that round.
 - **Windows.** Both parts read bytes accepted. On Windows over TCP the
-  kernel accepts far past the size asked (§4.2), so the bytes accepted
-  run ahead of what the requester has read. The Windows measurement
-  (§10 item 2) reports how far.
+  bytes accepted run ahead of what the requester has read. `BA-T66`
+  measured how far, through Tor at 5,000 bytes a second: 315,153 to
+  347,025 bytes at 16,384 and up to 502,964 at 65,536 were written and
+  not delivered when the client's 600 s bound ended each fetch, about
+  65 to 105 s of that link. So on Windows the pace line reads a
+  requester as further along than it is, by about that much, and the
+  16,384 holder counted every one of those fetches whole.
 
 Nothing of `SH-15` is built until Rick rules on `BA-T65`'s figures and
 the proposed `P` and `A`.
@@ -1077,7 +1087,13 @@ All ruled by Rick on 2026-12-23, on the pull request.
      result (Rick, 2026-12-27): the socket holder's TCP mode against the
      Windows holder at effective send buffers of 16,384 and 65,536,
      recording the waits for room, the cuts, and how many bytes the
-     kernel accepts past the size asked. Registered as `BA-T66`.
+     kernel accepts past the size asked. Registered as `BA-T66`, and run
+     on 2026-12-28: no stall cut on either holder in any arm; at 7,000
+     every 16,384 fetch whole, longest wait 16.23 s; at 5,000 every
+     fetch ended at the client's 600 s bound, longest wait 22.53 s at
+     16,384 and 23.09 s at 65,536; on a shaped link the kernel took one
+     65,536-byte piece at a time, at most two, past either size
+     ([`serve_pace_windows_tcp_sndbuf_20261228.md`](../benchmarks/serve_pace_windows_tcp_sndbuf_20261228.md)).
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`

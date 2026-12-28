@@ -1,0 +1,12 @@
+label final
+utc_ms 1798434547642
+conns 36
+served 33
+stall_cuts 0
+whole_response_cuts 2
+peer_gone 1
+no_head 0
+refused 0
+longest_wait_ms 23088
+tor_exit exit code: 1
+end
