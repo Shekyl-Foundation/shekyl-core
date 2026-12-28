@@ -482,7 +482,10 @@ fn a_refused_decrypt_keeps_what_systemd_creds_said() {
 
 /// A decrypt that prints anything but 32 bytes is refused by its length,
 /// and nothing past 33 bytes is read. Red edit: accept the first 32 bytes
-/// of a longer output.
+/// of a longer output. The stand-in reads its input before it prints, as
+/// `systemd-creds decrypt` does: one that exits successfully without
+/// reading can break the pipe first, and that is refused as the write's
+/// failure, not by the length.
 #[test]
 fn a_decrypt_of_another_length_is_refused() {
     let dir = store_dir();
@@ -494,7 +497,7 @@ fn a_decrypt_of_another_length_is_refused() {
     for (printed, found) in [(31, 31), (40, 33), (1_000_000, 33)] {
         let printing = tools(
             programs.path(),
-            &format!("/usr/bin/head -c {printed} /dev/zero"),
+            &format!("/bin/cat > /dev/null; /usr/bin/head -c {printed} /dev/zero"),
         );
         assert!(
             matches!(
