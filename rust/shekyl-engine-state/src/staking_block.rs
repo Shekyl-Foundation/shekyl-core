@@ -35,7 +35,8 @@
 //!   slot the open derives a bundle for, and kept, since each is a function
 //!   of the seed. See the field docs.
 //! * `bond_sightings` — chain-observed bond posts from the principal
-//!   scan's bond watch (slot → first sighted height): the durable bridge
+//!   scan's bond watch (slot → first sighted height, and the hash of the
+//!   release outputs that post registered): the durable bridge
 //!   that keeps a probe-adopted bond safe from the phantom GC until the
 //!   P-scan's own evidence covers it, and the first-stake resume guard's
 //!   already-staked witness. See the field docs.
@@ -113,19 +114,45 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use shekyl_crypto_pq::archival_p::SlotClaimAnchors;
-use shekyl_types::{BlockHeight, PCanonicalId};
+use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block: `5`, which is `4` (the bond-watch
+/// Schema version of the staking block: `6`, which is `5` (the bond-watch
 /// probe-id cache, the sighting rows and the stopped slots of 2026-12-10,
 /// `SINGLE_STAKE_ENTRY.md` SV-Q5, each stopped slot carrying the tip its
-/// serving ended at, 2026-12-23) with each persona slot's two claim anchors
-/// (2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). Any field addition /
-/// removal / renaming / retyping bumps this; loads that see a different
-/// version refuse rather than migrate, so a version-4 wallet file is
-/// restored from its seed.
-pub const STAKING_BLOCK_VERSION: u32 = 5;
+/// serving ended at, 2026-12-23, and each persona slot's two claim anchors,
+/// 2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8) with each sighting row
+/// carrying the hash of the release outputs its post registered (2026-12-28,
+/// `STAKING_SERVICE.md` STS-F26). Any field addition / removal / renaming /
+/// retyping bumps this; loads that see a different version refuse rather
+/// than migrate, so a version-5 wallet file is restored from its seed.
+pub const STAKING_BLOCK_VERSION: u32 = 6;
+
+/// One sighting row: where the principal scan's bond watch first saw a
+/// slot's join post, and the hash of the release outputs that post
+/// registered (`REGISTERED_EXIT_OUTPUTS.md` REO-D1).
+///
+/// Both are chain facts, read off the post (rule 148): every path that
+/// scans the block again reads them again. The hash is what the wallet
+/// compares with the hash its seed gives the slot (`STAKING_SERVICE.md`
+/// STS-F26): a join that registered other outputs returns its bond to keys
+/// this wallet does not hold.
+///
+/// `Debug` is redacted: a slot ↔ height ↔ hash row is persona history.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, postcard_schema::Schema)]
+pub struct BondSighting {
+    /// The height of the block the post was first sighted in.
+    pub height: BlockHeight,
+    /// The hash of the release outputs the post registered.
+    pub exit_outputs: ExitOutputsHash,
+}
+
+impl std::fmt::Debug for BondSighting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BondSighting(<redacted persona-history>)")
+    }
+}
 
 /// Archival-firewall persona bookkeeping. See module docs for scope,
 /// versioning, the hint-not-truth `bonded_slots` semantics, and the
@@ -196,7 +223,8 @@ pub struct StakingBlock {
 
     /// Chain-observed bond-post **sightings** from the principal scan's
     /// bond watch: slot → height of the first sighted `Input::BondPost`
-    /// carrying that slot's canonical id. Written at refresh/rescan merge
+    /// carrying that slot's canonical id, with the hash of the release
+    /// outputs that post registered ([`BondSighting`]). Written at refresh/rescan merge
     /// when a watched id is observed on-chain (the adoption that makes a
     /// restored persona derivable again); consumed by the open-time
     /// reconcile — arm #3 evaluates a sighted slot with the height-gated
@@ -210,12 +238,13 @@ pub struct StakingBlock {
     /// or removed when a scan reads that block
     /// ([`Self::apply_scan_sightings`]). The scan writes the height it
     /// found in that call, including over a row it has not reached when it
-    /// found the post lower. Those exits keep every surviving row naming a
-    /// block on the wallet's canonical chain: the height is a chain fact
-    /// (rule 148), held with no hash because every path that scans its
-    /// block again reads it again.
+    /// found the post lower, and then takes the hash that post carried.
+    /// Those exits keep every surviving row naming a block on the wallet's
+    /// canonical chain: the height and the hash are chain facts (rule 148),
+    /// held with no block hash because every path that scans its block
+    /// again reads them again.
     #[serde(default)]
-    pub bond_sightings: BTreeMap<u32, BlockHeight>,
+    pub bond_sightings: BTreeMap<u32, BondSighting>,
 
     /// The bonded slots the user unstaked (`SINGLE_STAKE_ENTRY.md` SV-Q5).
     /// A stopped slot never serves again: the open never picks it, and no
@@ -333,7 +362,7 @@ impl StakingBlock {
         derived
     }
 
-    /// Record `slot`'s first sighting at `height`.
+    /// Record `slot`'s first sighting.
     ///
     /// A slot that already has a row is left as it is. This inserts a slot
     /// the wallet has not sighted. A scan that must move or drop a row does
@@ -343,10 +372,10 @@ impl StakingBlock {
     /// here stops one untrusted batch from lowering arm #3's bar into
     /// already-covered range. The caller records each slot's batch minimum
     /// once. Returns `true` when this call inserted the row.
-    pub fn record_first_sighting(&mut self, slot: u32, height: BlockHeight) -> bool {
+    pub fn record_first_sighting(&mut self, slot: u32, sighting: BondSighting) -> bool {
         match self.bond_sightings.entry(slot) {
             std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(height);
+                v.insert(sighting);
                 true
             }
             std::collections::btree_map::Entry::Occupied(_) => false,
@@ -367,7 +396,7 @@ impl StakingBlock {
         let dropped: Vec<u32> = self
             .bond_sightings
             .iter()
-            .filter(|(_, h)| **h >= fork_height)
+            .filter(|(_, row)| row.height >= fork_height)
             .map(|(slot, _)| *slot)
             .collect();
         for slot in &dropped {
@@ -380,12 +409,14 @@ impl StakingBlock {
     ///
     /// `scanned` is the heights the scan read. `sighted` is each slot's
     /// first sighting in that scan, and each of those heights lies in
-    /// `scanned`.
+    /// `scanned`. A row the scan rewrites takes the post it found, hash
+    /// included: the hash is a chain fact, so the scan that reads the post
+    /// again rebuilds it (rule 148).
     ///
     /// A row below `scanned` was already read on this chain and stays. A
-    /// row inside `scanned` stays when the scan sighted that slot at that
-    /// height, takes a different in-range sighting, or is removed when the
-    /// scan did not sight the slot. A row at or above the end of `scanned`
+    /// row inside `scanned` stays when the scan sighted that slot's post at
+    /// that height with that hash, takes a different in-range sighting, or
+    /// is removed when the scan did not sight the slot. A row at or above the end of `scanned`
     /// has not been read on this chain; a lower sighting in this scan
     /// rewrites it, so the later chunk that reaches the old height finds
     /// no row there. A sighting for a slot with no row is recorded.
@@ -398,26 +429,27 @@ impl StakingBlock {
     pub fn apply_scan_sightings(
         &mut self,
         scanned: &std::ops::Range<BlockHeight>,
-        sighted: &BTreeMap<u32, BlockHeight>,
+        sighted: &BTreeMap<u32, BondSighting>,
     ) -> SightingUpdate {
         debug_assert!(
-            sighted.values().all(|height| scanned.contains(height)),
+            sighted.values().all(|row| scanned.contains(&row.height)),
             "a sighting lies outside the range the scan read"
         );
         let mut removed = Vec::new();
         let mut rewritten = Vec::new();
         let slots: Vec<u32> = self.bond_sightings.keys().copied().collect();
         for slot in slots {
-            let height = self.bond_sightings[&slot];
+            let stored = self.bond_sightings[&slot];
+            let height = stored.height;
             let found = sighted
                 .get(&slot)
                 .copied()
-                .filter(|found_at| scanned.contains(found_at));
+                .filter(|found| scanned.contains(&found.height));
             if scanned.contains(&height) {
                 match found {
-                    Some(found_at) if found_at == height => {}
-                    Some(found_at) => {
-                        self.bond_sightings.insert(slot, found_at);
+                    Some(found) if found == stored => {}
+                    Some(found) => {
+                        self.bond_sightings.insert(slot, found);
                         rewritten.push(slot);
                     }
                     None => {
@@ -426,15 +458,15 @@ impl StakingBlock {
                     }
                 }
             } else if height >= scanned.end {
-                if let Some(found_at) = found.filter(|found_at| *found_at < height) {
-                    self.bond_sightings.insert(slot, found_at);
+                if let Some(found) = found.filter(|found| found.height < height) {
+                    self.bond_sightings.insert(slot, found);
                     rewritten.push(slot);
                 }
             }
         }
-        for (&slot, &found_at) in sighted {
-            if scanned.contains(&found_at) {
-                self.record_first_sighting(slot, found_at);
+        for (&slot, &found) in sighted {
+            if scanned.contains(&found.height) {
+                self.record_first_sighting(slot, found);
             }
         }
         SightingUpdate { removed, rewritten }
