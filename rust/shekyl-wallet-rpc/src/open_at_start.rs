@@ -101,7 +101,7 @@ pub(crate) async fn open(
 fn refuses_the_wallet(e: &WalletRpcError) -> bool {
     matches!(
         e,
-        WalletRpcError::WalletFileNotFound
+        WalletRpcError::WalletFileMissing
             | WalletRpcError::InvalidPassword
             | WalletRpcError::InvalidParams(_)
             | WalletRpcError::WalletNetworkMismatch { .. }
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn a_wallet_refusal_is_told_from_a_runtime_failure() {
         for refused in [
-            WalletRpcError::WalletFileNotFound,
+            WalletRpcError::WalletFileMissing,
             WalletRpcError::InvalidPassword,
             WalletRpcError::WalletLockedElsewhere,
             WalletRpcError::WalletFileCorrupt,

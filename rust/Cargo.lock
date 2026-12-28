@@ -4598,6 +4598,7 @@ dependencies = [
  "shekyl-test-log",
  "shekyl-timing-engine",
  "shekyl-transport-layer",
+ "shekyl-tx-weight",
  "shekyl-types",
  "shekyl-wire",
  "tokio",

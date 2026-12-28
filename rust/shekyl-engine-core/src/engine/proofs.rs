@@ -144,13 +144,13 @@ pub enum ProofsError {
     /// OUTBOUND where no output derives to the given address under the
     /// retained tx key, or a reserve request with zero eligible outputs
     /// / unspent total below the requested amount. Contract
-    /// `-29302 PROOF_NO_PROVABLE_OUTPUTS`.
+    /// `-29302 PROOF_OUTPUTS_EMPTY`.
     #[error("no provable outputs: {0}")]
     NoProvableOutputs(String),
 
     /// A txid named by the request (or embedded in a reserve proof's
     /// locators) is unknown to the daemon. Contract
-    /// `-29303 PROOF_TX_NOT_FOUND`. Carries the hex txid.
+    /// `-29303 PROOF_TX_UNKNOWN`. Carries the hex txid.
     #[error("transaction {0} is unknown to the daemon")]
     TxNotFound(String),
 
@@ -571,12 +571,23 @@ fn reserve_candidates(
     horizon: shekyl_engine_state::SpendHorizon,
     locks: &shekyl_engine_state::InFlightSpendLocks,
 ) -> Vec<ReserveCandidate> {
+    shekyl_engine_state::with_spend_rule!(horizon, |rule| {
+        reserve_candidates_under(transfers, rule, locks)
+    })
+}
+
+/// [`reserve_candidates`]'s walk under one resolved rule.
+fn reserve_candidates_under<R: shekyl_engine_state::Rule>(
+    transfers: &[shekyl_engine_state::TransferDetails],
+    rule: R,
+    locks: &shekyl_engine_state::InFlightSpendLocks,
+) -> Vec<ReserveCandidate> {
     use shekyl_engine_state::OutputState;
     transfers
         .iter()
         .filter(|td| {
             matches!(
-                td.state(horizon, locks),
+                td.state(rule, locks),
                 OutputState::Spendable | OutputState::Incoming
             )
         })

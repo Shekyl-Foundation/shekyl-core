@@ -243,9 +243,9 @@ pub(crate) async fn get_wallet_info(
         let name = state
             .tenant
             .open_name()
-            .ok_or(WalletRpcError::WalletNotOpen)?
+            .ok_or(WalletRpcError::WalletClosed)?
             .to_owned();
-        let engine = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
+        let engine = state.tenant.engine().ok_or(WalletRpcError::WalletClosed)?;
         (name, engine, state.tenant.serving_status())
     };
 

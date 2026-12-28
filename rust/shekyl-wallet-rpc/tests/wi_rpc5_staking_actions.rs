@@ -168,7 +168,7 @@ async fn the_mid_life_drain_is_not_a_method() {
 // ---------------------------------------------------------------------------
 
 /// A wallet with no persona refuses both exit verbs with `-29513`
-/// (`UNSTAKE_NOT_STAKER`): the exit lane does not exist on a non-staker.
+/// (`STAKE_ENGINE_ABSENT`): the exit lane does not exist on a non-staker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_non_stakers_exit_is_29513() {
     let dir = TempDir::new().expect("tempdir");
