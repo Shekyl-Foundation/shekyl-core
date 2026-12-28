@@ -716,6 +716,20 @@ pub(crate) struct Reservation {
     pub recipients: Vec<TxRecipientSummary>,
 }
 
+/// A sweep the pending-tx engine has built and not submitted.
+///
+/// [`PendingTx`] is the reservation, submitted and discarded as a payment's
+/// is. `candidates_left` is how many of the key set's candidates the input
+/// limit did not take. The next sweep moves them. Zero means this sweep
+/// took every candidate.
+#[derive(Clone, Debug)]
+pub struct BuiltSweep {
+    /// The reservation.
+    pub pending: PendingTx,
+    /// Candidates left on the key set.
+    pub candidates_left: usize,
+}
+
 /// In-flight transaction handle.
 ///
 /// Every field drives [`Engine::submit_pending_tx`]'s invariant checks

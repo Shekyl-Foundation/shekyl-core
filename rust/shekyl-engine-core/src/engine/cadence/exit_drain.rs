@@ -44,9 +44,12 @@ pub(crate) enum ExitDrain {
     Sent {
         /// The node's verdict on the drain.
         receipt: SubmitReceipt,
-        /// What the drain pays the wallet's own address: everything the
-        /// slot's exit keys could spend, less the fee.
+        /// What the drain pays the wallet's own address: everything this
+        /// sweep could spend, less the fee.
         amount: AtomicUnits,
+        /// Candidates the input limit left on the slot. The next sweep
+        /// moves them. Zero means this sweep took every candidate.
+        candidates_left: usize,
     },
     /// Nothing could be built now. Most refusals lift with time: an output
     /// not yet spendable, the tree behind, a drain in flight.
@@ -65,19 +68,20 @@ where
     P: PendingTxEngine,
     F: PersistenceEngine,
 {
-    /// Drain every slot whose exit keys hold an output a build can spend,
+    /// Drain every slot whose exit keys hold an output a build can take,
     /// to the wallet's own address. Answers what happened for each slot
     /// looked at; an empty answer is a wallet whose exit keys hold nothing
-    /// spendable now.
+    /// ready now.
     ///
     /// # Errors
     ///
     /// [`LedgerStopped`] when the wallet is closing.
     pub(crate) async fn drain_exit_keys(&self) -> Result<BTreeMap<u32, ExitDrain>, LedgerStopped> {
-        let holdings = self.ledger.exit_holdings().await?;
+        let readiness = self.curve_tree.published_readiness();
+        let holdings = self.ledger.exit_holdings(readiness).await?;
         let mut done = BTreeMap::new();
         for (slot, holding) in holdings {
-            if holding.spendable {
+            if holding.has_ready() {
                 done.insert(slot, self.drain_exit_slot(slot).await);
             }
         }
@@ -104,10 +108,11 @@ where
                 FeePriority::Standard,
             )
             .await;
-        let pending = match built {
-            Ok(pending) => pending,
+        let swept = match built {
+            Ok(swept) => swept,
             Err(refused) => return ExitDrain::NotBuilt(refused),
         };
+        let pending = swept.pending;
         let amount =
             AtomicUnits::checked_sum(pending.recipients.iter().map(|r| r.amount_atomic_units));
         let Some(amount) = amount else {
@@ -120,7 +125,11 @@ where
             });
         };
         match self.pending.submit(pending.id, pending.content_gen).await {
-            Ok(receipt) => ExitDrain::Sent { receipt, amount },
+            Ok(receipt) => ExitDrain::Sent {
+                receipt,
+                amount,
+                candidates_left: swept.candidates_left,
+            },
             Err(not_sent) => {
                 // Free the inputs for the next look. A reservation the
                 // submit already released is not an error here.

@@ -380,26 +380,43 @@ fn an_input_is_found_only_under_its_own_key_set() {
 }
 
 /// Each slot the exit-key scan has seen paid is answered with what its exit
-/// keys hold: a spendable output while one is, nothing once every output is
+/// keys hold: ready while the tree serves a spendable output, rebuilding
+/// when the same output's path is not served, nothing once every output is
 /// spent (the slot still answered, so "all collected" differs from "never
 /// paid"), and no slot from a wallet that has scanned nothing. Red edits:
-/// drop a slot whose outputs are all spent; count a spent output as
-/// spendable.
+/// drop a slot whose outputs are all spent; count an unserved output as
+/// ready; count a spent output as ready.
 #[test]
 fn each_paid_slot_is_answered_with_what_its_exit_keys_hold() {
     use super::ExitHolding;
     let depth = shekyl_engine_state::MIN_REORG_DEPTH;
     let wallet = wallet_with_an_exit_output();
+    fn serves_all(_: shekyl_engine_state::SpendHorizon, _: &TransferDetails) -> bool {
+        true
+    }
+    fn serves_none(_: shekyl_engine_state::SpendHorizon, _: &TransferDetails) -> bool {
+        false
+    }
     assert_eq!(
-        super::exit_holdings_of(&wallet, depth),
+        super::exit_holdings_of(&wallet, depth, serves_all),
         std::collections::BTreeMap::from([(
             3,
             ExitHolding {
-                spendable: true,
-                incoming: false,
-                in_flight: false,
+                ready: AtomicUnits::from_raw(AMOUNT),
+                ..ExitHolding::default()
             }
         )])
+    );
+    assert_eq!(
+        super::exit_holdings_of(&wallet, depth, serves_none),
+        std::collections::BTreeMap::from([(
+            3,
+            ExitHolding {
+                rebuilding: AtomicUnits::from_raw(AMOUNT),
+                ..ExitHolding::default()
+            }
+        )]),
+        "an output the tree cannot serve is rebuilding, not a candidate"
     );
 
     let mut spent = wallet_with_an_exit_output();
@@ -407,7 +424,7 @@ fn each_paid_slot_is_answered_with_what_its_exit_keys_hold() {
     row.spent = true;
     row.spent_height = Some(BlockHeight::from_raw(TIP));
     row.spending_tx_hash = Some(TxHash::from_bytes([0xD1; 32]));
-    let all_spent = super::exit_holdings_of(&spent, depth);
+    let all_spent = super::exit_holdings_of(&spent, depth, serves_all);
     assert_eq!(
         all_spent,
         std::collections::BTreeMap::from([(3, ExitHolding::default())])
@@ -423,7 +440,7 @@ fn each_paid_slot_is_answered_with_what_its_exit_keys_hold() {
             details: output(2),
             record_differs: false,
         });
-    assert!(super::exit_holdings_of(&unscanned, depth).is_empty());
+    assert!(super::exit_holdings_of(&unscanned, depth, serves_all).is_empty());
 }
 
 /// A build counts an output ready only once its block is finality-deep

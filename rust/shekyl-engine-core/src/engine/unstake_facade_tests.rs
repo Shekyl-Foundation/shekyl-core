@@ -19,9 +19,14 @@ use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, RetiredPersonaRecord,
 };
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch, TxHash,
+};
+use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock as TokioRwLock;
 
+use crate::engine::error::SendError;
+use crate::engine::pending::{SubmitOutcome, SubmitReceipt};
 use crate::engine::test_support::{dummy_daemon, fixed_seed};
 use crate::engine::{Credentials, EngineCreateParams, SoloSigner};
 use crate::StakeFacade;
@@ -233,11 +238,48 @@ fn a_live_persona_missing_from_the_index_fails_closed() {
     );
 }
 
-fn holding(spendable: bool, incoming: bool, in_flight: bool) -> ExitHolding {
+fn holding(ready: u64, rebuilding: u64, incoming: u64, in_flight: bool) -> ExitHolding {
     ExitHolding {
-        spendable,
-        incoming,
+        ready: AtomicUnits::from_raw(ready),
+        rebuilding: AtomicUnits::from_raw(rebuilding),
+        incoming: AtomicUnits::from_raw(incoming),
         in_flight,
+    }
+}
+
+fn dust_refusal() -> SendError {
+    SendError::InsufficientFunds {
+        needed: 100,
+        available: 1,
+    }
+}
+
+fn not_yet() -> SendError {
+    SendError::OutputNotYetSpendable {
+        eligible_height: BlockHeight::from_raw(10),
+        reference_block_height: BlockHeight::from_raw(1),
+        wait_blocks: BlockCount::from_raw(9),
+    }
+}
+
+fn rebuilding_refusal() -> SendError {
+    SendError::SpendUnavailableRebuilding {
+        needed: 100,
+        spendable_now: 0,
+        pending_rebuild: 100,
+    }
+}
+
+fn sent(candidates_left: usize) -> SlotAnswer {
+    SlotAnswer::Sent {
+        receipt: SubmitReceipt {
+            outcome: SubmitOutcome::Accepted {
+                hash: TxHash::from_bytes([0x11; 32]),
+            },
+            verdict_saved: true,
+        },
+        amount: AtomicUnits::from_raw(50),
+        candidates_left,
     }
 }
 
@@ -249,29 +291,54 @@ fn holding(spendable: bool, incoming: bool, in_flight: bool) -> ExitHolding {
 #[test]
 fn collect_drains_what_is_spendable_before_it_names_a_wait() {
     let holdings = BTreeMap::from([
-        (2, holding(false, true, false)),
-        (5, holding(true, false, false)),
-        (3, holding(true, false, true)),
+        (2, holding(0, 0, 1, false)),
+        (5, holding(1, 0, 0, false)),
+        (3, holding(1, 0, 0, true)),
     ]);
     assert_eq!(
         resolve_collect_target(&holdings),
         CollectTarget::Drain(vec![3, 5])
     );
 
-    let holdings = BTreeMap::from([
-        (2, holding(false, true, false)),
-        (3, holding(false, false, true)),
-    ]);
+    let holdings = BTreeMap::from([(2, holding(0, 0, 1, false)), (3, holding(0, 0, 0, true))]);
     assert_eq!(
         resolve_collect_target(&holdings),
         CollectTarget::Wait(CollectWait::InFlight)
     );
 
-    let holdings = BTreeMap::from([(2, holding(false, true, false))]);
+    let holdings = BTreeMap::from([(2, holding(0, 0, 1, false))]);
     assert_eq!(
         resolve_collect_target(&holdings),
         CollectTarget::Wait(CollectWait::NotYet)
     );
+
+    // A slot the tree has not served is not a drain target, and it does not
+    // hold back a slot the build can take. Red edit: fold rebuilding into
+    // ready.
+    let holdings = BTreeMap::from([(1, holding(0, 1, 0, false)), (4, holding(1, 0, 0, false))]);
+    assert_eq!(
+        resolve_collect_target(&holdings),
+        CollectTarget::Drain(vec![4])
+    );
+    let holdings = BTreeMap::from([(1, holding(0, 1, 0, false))]);
+    assert_eq!(
+        resolve_collect_target(&holdings),
+        CollectTarget::Wait(CollectWait::Rebuilding)
+    );
+    assert!(matches!(
+        unsent_collect(&holdings, None),
+        Unsent::AskRebuild {
+            slot: 1,
+            error: None
+        }
+    ));
+    assert!(matches!(
+        unsent_collect(&holdings, Some(rebuilding_refusal())),
+        Unsent::AskRebuild {
+            slot: 1,
+            error: Some(_)
+        }
+    ));
 }
 
 /// A collection whose every spendable slot is dust answers the wait it is
@@ -281,24 +348,69 @@ fn collect_drains_what_is_spendable_before_it_names_a_wait() {
 /// `collect` says "too small to move" over slot 2's payout.
 #[test]
 fn a_dust_slot_does_not_hide_a_payout_still_maturing() {
-    let holdings = BTreeMap::from([
-        (1, holding(true, false, false)),
-        (2, holding(false, true, false)),
-    ]);
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, false))]);
     assert_eq!(collect_wait(&holdings), Some(CollectWait::NotYet));
     assert!(matches!(
-        CollectUnstakedError::from(CollectWait::NotYet),
-        CollectUnstakedError::NothingSpendableYet
+        unsent_collect(&holdings, Some(dust_refusal())),
+        Unsent::Error(CollectUnstakedError::NothingSpendableYet)
     ));
 
-    let holdings = BTreeMap::from([
-        (1, holding(true, false, false)),
-        (2, holding(false, true, true)),
-    ]);
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, true))]);
     assert_eq!(collect_wait(&holdings), Some(CollectWait::InFlight));
 
-    let holdings = BTreeMap::from([(1, holding(true, false, false))]);
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false))]);
     assert_eq!(collect_wait(&holdings), None, "dust alone is the answer");
+    assert!(matches!(
+        unsent_collect(&holdings, Some(dust_refusal())),
+        Unsent::Error(CollectUnstakedError::DustRemainder)
+    ));
+}
+
+/// A low slot's not-now refusal does not answer the collection while a
+/// later slot can send. The same-slot case — dust beside a maturing output
+/// — is the build's `OutputNotYetSpendable`, and a tree wait is
+/// `SpendUnavailableRebuilding`. Both continue. A real fault stops.
+/// Red edit: return on the first not-now refusal.
+#[test]
+fn a_slot_that_cannot_be_swept_now_does_not_hide_a_later_ready_slot() {
+    let holdings = BTreeMap::from([(1, holding(1, 0, 1, false)), (2, holding(1, 0, 0, false))]);
+    let outcome = apply_answers(
+        &holdings,
+        [(1, SlotAnswer::NotNow(not_yet())), (2, sent(0))],
+    )
+    .expect("slot 2 sends");
+    let CollectOutcome::Swept(pass) = outcome else {
+        panic!("a sent drain is swept, got {outcome:?}");
+    };
+    assert!(
+        pass.another_pool_remains,
+        "slot 1 still holds a maturing output"
+    );
+
+    let later = apply_answers(
+        &holdings,
+        [(1, SlotAnswer::NotNow(rebuilding_refusal())), (2, sent(0))],
+    );
+    assert!(matches!(later, Ok(CollectOutcome::Swept(_))));
+
+    let fault = apply_answers(
+        &holdings,
+        [
+            (
+                1,
+                SlotAnswer::Failed(CollectUnstakedError::Send(SendError::BuildInvariant {
+                    reason: "the sweep's recipient amounts overflowed",
+                })),
+            ),
+            (2, sent(0)),
+        ],
+    );
+    assert!(matches!(
+        fault,
+        Err(Unsent::Error(CollectUnstakedError::Send(
+            SendError::BuildInvariant { .. }
+        )))
+    ));
 }
 
 /// A wallet whose exit keys were never paid has no exit to collect; one whose
@@ -850,38 +962,37 @@ fn every_broadcast_seal_is_taken_through_seal_reporting() {
 /// the CLI says "nothing further remains" over slot 2's maturing payout.
 #[test]
 fn draining_one_slot_does_not_forge_a_finished_collection() {
-    let holdings = BTreeMap::from([
-        (1, holding(true, false, false)),
-        (2, holding(false, true, false)),
-    ]);
-    assert!(collection_remains(&holdings, 1));
-    assert!(collection_remains(&holdings, 2));
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, false))]);
+    assert!(collection_remains(&holdings, 1, 0));
+    assert!(collection_remains(&holdings, 2, 0));
 
-    let holdings = BTreeMap::from([
-        (1, holding(true, false, false)),
-        (2, ExitHolding::default()),
-    ]);
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, ExitHolding::default())]);
     assert!(
-        !collection_remains(&holdings, 1),
+        !collection_remains(&holdings, 1, 0),
         "slot 2 is fully spent: the collection completes with slot 1"
     );
 }
 
-/// The drained slot's own outputs that the sweep could not take, one still
-/// maturing or one an earlier send carries, keep the collection open; its
-/// spendable outputs do not, since the sweep takes them. Red edit: skip the
-/// drained slot, and the CLI says "nothing further remains" over the
-/// maturing output beside the one just swept.
+/// The drained slot's own outputs that the sweep could not take — one still
+/// maturing, one an earlier send carries, or a candidate the input limit
+/// left — keep the collection open. Its ready outputs do not, once the
+/// sweep took them. Red edit: skip the drained slot, or ignore
+/// `candidates_left`, and the CLI says "nothing further remains" over what
+/// the sweep did not take.
 #[test]
 fn the_drained_slot_keeps_the_collection_open_for_what_it_could_not_take() {
-    let holdings = BTreeMap::from([(1, holding(true, true, false))]);
-    assert!(collection_remains(&holdings, 1));
-    let holdings = BTreeMap::from([(1, holding(true, false, true))]);
-    assert!(collection_remains(&holdings, 1));
-    let holdings = BTreeMap::from([(1, holding(true, false, false))]);
+    let holdings = BTreeMap::from([(1, holding(1, 0, 1, false))]);
+    assert!(collection_remains(&holdings, 1, 0));
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, true))]);
+    assert!(collection_remains(&holdings, 1, 0));
+    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false))]);
     assert!(
-        !collection_remains(&holdings, 1),
-        "the sweep takes every spendable output: nothing stays"
+        !collection_remains(&holdings, 1, 0),
+        "the sweep took every candidate: nothing stays"
+    );
+    assert!(
+        collection_remains(&holdings, 1, 1),
+        "a candidate the input limit left keeps the collection open"
     );
 }
 

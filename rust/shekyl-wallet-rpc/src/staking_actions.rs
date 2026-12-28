@@ -163,11 +163,12 @@ mod tests {
     }
 
     /// `CollectUnstakedResult` is internally tagged: swept and queued carry
-    /// the same three required fields. A pass spends every coin that
-    /// persona holds, so there is no residue field. A missing
-    /// `another_pool_remains` cannot deserialize: omitting the lane fact
-    /// would let one persona's collection read as the whole lane being
-    /// done. nothing-left carries only the tag.
+    /// the same three required fields. A pass sweeps one slot's exit keys.
+    /// `another_pool_remains` is what that sweep did not finish: another
+    /// slot, or outputs this sweep left. A missing `another_pool_remains`
+    /// cannot deserialize: omitting it would let one slot's collection
+    /// read as the whole collection being done. nothing-left carries only
+    /// the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
         let pass = SweepPass {

@@ -20,7 +20,7 @@ use super::super::fee_snapshot::FeeSnapshotSource;
 use super::super::held_sends::UnheldSend;
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{
-    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+    BuiltSweep, OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
 };
 use super::super::signer::Signer;
 use super::super::submit_lifecycle::{HeldSendFact, HostAnswer, ReleasePersistence, WatchdogHost};
@@ -196,7 +196,9 @@ where
     TS: TransactionSubmitter,
 {
     async fn build(&self, request: TxRequest) -> Result<PendingTx, SendError> {
-        self.build_planned(BuildPlan::Payment(request)).await
+        self.build_planned(BuildPlan::Payment(request))
+            .await
+            .map(|planned| planned.pending)
     }
 
     async fn build_sweep(
@@ -204,13 +206,17 @@ where
         source: shekyl_engine_state::KeySet,
         to: super::super::pending::TxDestination,
         priority: super::super::pending::FeePriority,
-    ) -> Result<PendingTx, SendError> {
+    ) -> Result<BuiltSweep, SendError> {
         self.build_planned(BuildPlan::Sweep {
             source,
             to,
             priority,
         })
         .await
+        .map(|planned| BuiltSweep {
+            pending: planned.pending,
+            candidates_left: planned.candidates_left,
+        })
     }
 
     fn submit(

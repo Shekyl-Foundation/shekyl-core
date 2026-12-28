@@ -8195,8 +8195,9 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     let exit_slot = slot.index();
     let paid = {
         let g = fixture.arc.read().await;
+        let readiness = g.curve_tree.published_readiness();
         g.ledger
-            .exit_holdings()
+            .exit_holdings(readiness)
             .await
             .expect("the ledger owner runs")
     };

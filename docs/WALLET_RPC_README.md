@@ -53,8 +53,9 @@ the wallet posts the exit by itself once consensus admits it,
 `SINGLE_STAKE_ENTRY.md` SV-Q5;
 `collect_unstaked` drains what a release paid to the stake's exit keys
 back to the wallet, the drain the wallet also sends by itself at an
-attended open; `another_pool_remains` says whether another released
-stake's exit keys still hold funds), with the RESERVED→shipped reconciliation recorded in
+attended open; `another_pool_remains` says whether anything
+uncollected remains: another stake's exit keys, or outputs this sweep
+did not take), with the RESERVED→shipped reconciliation recorded in
 the OpenAPI census (a single overloaded verb was rejected for
 irreversible-step mis-selection). Codes `-29513..-29516` and
 `-29523..-29526`; `-29517..-29522`, `-29527..-29529` and `-29557` are
