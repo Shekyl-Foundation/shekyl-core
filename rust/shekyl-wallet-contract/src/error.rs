@@ -27,7 +27,7 @@ use shekyl_rpc_client::{DaemonFault, HashHex, IdentityMismatch, Network};
 use shekyl_types::ShardId;
 use thiserror::Error;
 
-pub use crate::shard_view::ShardViewNotOfferedCause;
+pub use crate::shard_view::ShardViewUnservedCause;
 pub use shekyl_rpc_types::shard_refusal::FetchFailed;
 
 /// A definite daemon rejection as the wallet RPC contract names it: the
@@ -174,7 +174,7 @@ wallet_rpc_error_codes! {
     /// JSON-RPC invalid request.
     InvalidRequest = -32600 => "INVALID_REQUEST",
     /// JSON-RPC method not found (also covers RESERVED / not-yet-implemented).
-    MethodNotFound = -32601 => "METHOD_NOT_FOUND",
+    MethodUnknown = -32601 => "METHOD_UNKNOWN",
     /// JSON-RPC invalid params.
     InvalidParams = -32602 => "INVALID_PARAMS",
     /// JSON-RPC internal error.
@@ -182,11 +182,11 @@ wallet_rpc_error_codes! {
     /// A wallet is already open; close first.
     WalletAlreadyOpen = -29000 => "WALLET_ALREADY_OPEN",
     /// No wallet is open.
-    WalletNotOpen = -29001 => "WALLET_NOT_OPEN",
+    WalletClosed = -29001 => "WALLET_CLOSED",
     /// Create refused: wallet file already exists.
     WalletFileExists = -29002 => "WALLET_FILE_EXISTS",
     /// Open failed: no such wallet file.
-    WalletFileNotFound = -29003 => "WALLET_FILE_NOT_FOUND",
+    WalletFileMissing = -29003 => "WALLET_FILE_MISSING",
     /// Open / change_password: MAC / password failure.
     InvalidPassword = -29004 => "INVALID_PASSWORD",
     // -29005 CAPABILITY_FORBIDS is RETIRED (never reuse): FULL is the
@@ -246,7 +246,7 @@ wallet_rpc_error_codes! {
     /// Open: the file of the shard bodies a staking wallet serves
     /// (`.pstore`) is not a store. Such a file holds nothing; it is made
     /// again once deleted.
-    BodyStoreNotAStore = -29022 => "BODY_STORE_NOT_A_STORE",
+    BodyStoreIncomplete = -29022 => "BODY_STORE_INCOMPLETE",
     /// Open, create: the wallet could not make one of its own files this
     /// account's alone (a link, another account's file, a file that would
     /// not take the change), and did not open. `data.file` says which file.
@@ -258,7 +258,7 @@ wallet_rpc_error_codes! {
     /// Build: daemon fee query failed.
     FeeEstimationFailed = -29102 => "FEE_ESTIMATION_FAILED",
     /// Submit: unknown / expired reservation handle.
-    ReservationNotFound = -29103 => "RESERVATION_NOT_FOUND",
+    ReservationUnknown = -29103 => "RESERVATION_UNKNOWN",
     /// Submit: reorg raced the reservation.
     SnapshotInvalidated = -29104 => "SNAPSHOT_INVALIDATED",
     /// Submit: `seen_gen` ≠ `content_gen` (CT-5d).
@@ -278,12 +278,12 @@ wallet_rpc_error_codes! {
     /// itself failed" (rule 82).
     DaemonFeeUnreasonable = -29109 => "DAEMON_FEE_UNREASONABLE",
     /// Build: the wallet has not synced any blocks yet.
-    WalletNotSynced = -29110 => "WALLET_NOT_SYNCED",
+    WalletUnsynced = -29110 => "WALLET_UNSYNCED",
     /// Build: funds exist but wait on the membership-data rebuild.
     SpendUnavailableRebuilding = -29111 => "SPEND_UNAVAILABLE_REBUILDING",
     /// Build: an output is too fresh for the reference block
     /// (`data`: `wait_blocks`).
-    OutputNotYetSpendable = -29112 => "OUTPUT_NOT_YET_SPENDABLE",
+    OutputTooFresh = -29112 => "OUTPUT_TOO_FRESH",
     /// Build: the chain is too short to anchor a reference block
     /// (`data`: `synced_height`, `ref_anchor_age`).
     ChainTooShortToSpend = -29113 => "CHAIN_TOO_SHORT_TO_SPEND",
@@ -308,9 +308,9 @@ wallet_rpc_error_codes! {
     /// was sent; the reservation is kept (A19). The save's other causes
     /// have their own codes, `-29128` to `-29134` (Rick, 2026-11-18 and
     /// 2026-11-19).
-    SaveNotWritable = -29120 => "SAVE_NOT_WRITABLE",
+    SaveUnwritable = -29120 => "SAVE_UNWRITABLE",
     /// `tx_resend`: no held send has this id.
-    TxNotHeld = -29121 => "TX_NOT_HELD",
+    TxUnheld = -29121 => "TX_UNHELD",
     /// `tx_resend`: the held send has no saved bytes to resend.
     TxBytesMissing = -29122 => "TX_BYTES_MISSING",
     /// Build: the spend needs more inputs than one transaction may carry.
@@ -319,7 +319,7 @@ wallet_rpc_error_codes! {
     /// carry with its change.
     TooManyOutputs = -29124 => "TOO_MANY_OUTPUTS",
     /// Build: an input's tree path does not hold the output it spends.
-    InputNotInTree = -29125 => "INPUT_NOT_IN_TREE",
+    InputPathMismatch = -29125 => "INPUT_PATH_MISMATCH",
     /// Build: an input was received but can never be spent.
     InputUnspendable = -29126 => "INPUT_UNSPENDABLE",
     // -29127 OUTPUTS_PARKED is RETIRED (never reuse): the wallet has no
@@ -405,11 +405,11 @@ wallet_rpc_error_codes! {
     /// over the enrolled channel. Nothing was dialled.
     DaemonIsAService = -29214 => "DAEMON_IS_A_SERVICE",
     /// Enroll this wallet on your node with: shekyl-cli rpc client add the client fingerprint wallet, --network before rpc naming the wallet's network unless it is mainnet
-    ChannelNotEnrolled = -29215 => "CHANNEL_NOT_ENROLLED",
+    ChannelUnenrolled = -29215 => "CHANNEL_UNENROLLED",
     /// The daemon proof does not match daemon-bundle-file. Check the endpoint and obtain the bundle from your node.
-    ChannelNotTheDaemon = -29216 => "CHANNEL_NOT_THE_DAEMON",
+    ChannelProofMismatch = -29216 => "CHANNEL_PROOF_MISMATCH",
     /// The node closed before sending its proof. Check daemon-bundle-file, the network and the channel version against your node.
-    ChannelNotRecognised = -29217 => "CHANNEL_NOT_RECOGNISED",
+    ChannelUnrecognised = -29217 => "CHANNEL_UNRECOGNISED",
     /// The channel endpoint did not answer. Check the node, daemon-endpoint and daemon-socks.
     ChannelUnreachable = -29218 => "CHANNEL_UNREACHABLE",
     /// The channel handshake timed out. Check the connection to your node.
@@ -446,9 +446,9 @@ wallet_rpc_error_codes! {
     /// `get_tx_proof` OUTBOUND: no retained per-tx secret for the txid.
     ProofTxSecretUnavailable = -29301 => "PROOF_TX_SECRET_UNAVAILABLE",
     /// `get_tx_proof` INBOUND / `get_reserve_proof`: nothing to prove.
-    ProofNoProvableOutputs = -29302 => "PROOF_NO_PROVABLE_OUTPUTS",
+    ProofOutputsEmpty = -29302 => "PROOF_OUTPUTS_EMPTY",
     /// Proofs: a txid named by the request is unknown to the daemon.
-    ProofTxNotFound = -29303 => "PROOF_TX_NOT_FOUND",
+    ProofTxUnknown = -29303 => "PROOF_TX_UNKNOWN",
     /// Proofs: a reserve-proof locator names a tx the daemon holds only
     /// in its pool — unconfirmed money cannot back a reserve claim.
     ProofTxUnconfirmed = -29304 => "PROOF_TX_UNCONFIRMED",
@@ -499,7 +499,7 @@ wallet_rpc_error_codes! {
     // wallet_rpc.yaml so they are never reallocated.
     /// Unstake/collect: this wallet runs no stake engine — the exit lane
     /// does not exist here (shared by both exit verbs, which are one lane).
-    UnstakeNotStaker = -29513 => "UNSTAKE_NOT_STAKER",
+    StakeEngineAbsent = -29513 => "STAKE_ENGINE_ABSENT",
     /// Unstake: no persona holds a live confirmed bond and nothing is
     /// mid-exit — there is nothing to unstake.
     UnstakeNothingStaked = -29514 => "UNSTAKE_NOTHING_STAKED",
@@ -518,10 +518,10 @@ wallet_rpc_error_codes! {
     // never reallocated.
     /// Collect: no confirmed exit awaits collection — unstake first, or
     /// wait for the exit to confirm and be observed.
-    CollectNoExit = -29523 => "COLLECT_NO_EXIT",
+    CollectExitMissing = -29523 => "COLLECT_EXIT_MISSING",
     /// Collect: the released collateral is not spendable yet — wait for
     /// maturity and retry.
-    CollectNotSpendableYet = -29524 => "COLLECT_NOT_SPENDABLE_YET",
+    CollectImmature = -29524 => "COLLECT_IMMATURE",
     /// Collect: what the exit keys hold cannot pay the drain's fee — the
     /// named dust residual; it stays on the exit keys until the fee falls.
     CollectDustRemainder = -29525 => "COLLECT_DUST_REMAINDER",
@@ -569,7 +569,7 @@ wallet_rpc_error_codes! {
     /// the call is outside the wallet's grant there (`OutsideTheGrant`), or
     /// it runs with Tor off (`shard.tor-off`).
     /// `data.cause` says which; the remedy is another daemon, not a retry.
-    ShardViewNotOffered = -29536 => "SHARD_VIEW_NOT_OFFERED",
+    ShardViewUnserved = -29536 => "SHARD_VIEW_UNSERVED",
     /// `get_shard_view`, and `stake` for a shard its node had discarded: the
     /// daemon is already running as many shard fetches as it may: one for
     /// its bounded callers, and one handoff whoever asks (`bound.shard`).
@@ -608,10 +608,10 @@ wallet_rpc_error_codes! {
     /// caller named: the shard is closed and not final yet, so nobody holds
     /// it (`shard.unfinal`) and no bond may name it. `data` carries the
     /// height it becomes final at. Wait for that height.
-    ShardNotFinal = -29548 => "SHARD_NOT_FINAL",
+    ShardUnfinal = -29548 => "SHARD_UNFINAL",
     /// `get_shard_view`: the shard is final and no bonded persona holds it, so there is nobody to
     /// fetch it from (`shard.unheld`).
-    ShardNoHolder = -29549 => "SHARD_NO_HOLDER",
+    ShardUnheld = -29549 => "SHARD_UNHELD",
     /// `stake` and `stake_quote`: the chain has no shard a bond can hold
     /// yet (`MARKET_STAKE_ENTRY.md` SL-D16). `data.cause` says which of three
     /// things is missing, and `data.height` the block that ends it. Nothing
@@ -690,7 +690,7 @@ pub enum WalletRpcError {
     InvalidRequest(String),
     /// Method name is unknown, RESERVED, or not yet implemented.
     #[error("method not found: {0}")]
-    MethodNotFound(String),
+    MethodUnknown(String),
     /// Method name is REJECTED in the contract
     /// ([`crate::rejected::REJECTED_METHODS`]): answered `-32601` like any
     /// name the server does not serve, with the reason it is refused.
@@ -715,13 +715,13 @@ pub enum WalletRpcError {
     WalletAlreadyOpen,
     /// No wallet is open on this tenant.
     #[error("wallet not open")]
-    WalletNotOpen,
+    WalletClosed,
     /// Create refused: keys file already exists.
     #[error("wallet file exists")]
     WalletFileExists,
     /// Open failed: keys file not found.
     #[error("wallet file not found")]
-    WalletFileNotFound,
+    WalletFileMissing,
     /// Open / change_password: wrong password (or corrupt envelope).
     #[error("invalid password")]
     InvalidPassword,
@@ -862,7 +862,7 @@ pub enum WalletRpcError {
          store — a wallet stopped while it was making that file can leave one, and it holds \
          nothing. Delete that file and open the wallet again"
     )]
-    BodyStoreNotAStore,
+    BodyStoreIncomplete,
     /// `-29023`: one of the wallet's own files could not be made this
     /// account's alone. A file other accounts can read is tightened at every
     /// open without a word; this is the file that cannot be: a link, or a
@@ -1041,7 +1041,7 @@ pub enum WalletRpcError {
     },
     /// `-29110`: the wallet has not synced a block yet.
     #[error("the wallet has not synced any blocks yet — refresh, then retry")]
-    WalletNotSynced,
+    WalletUnsynced,
     /// `-29111`: the funds exist but wait on the membership-data rebuild.
     /// Amounts stay off the wire.
     #[error(
@@ -1051,7 +1051,7 @@ pub enum WalletRpcError {
     SpendUnavailableRebuilding,
     /// `-29112`: an output is too fresh for the reference block.
     #[error("funds are not spendable yet — they become spendable in about {wait_blocks} block(s)")]
-    OutputNotYetSpendable {
+    OutputTooFresh {
         /// Blocks the tip must advance first.
         wait_blocks: u64,
     },
@@ -1125,7 +1125,7 @@ pub enum WalletRpcError {
         "the wallet's membership data does not hold an output this send spends — refresh the \
          wallet and build again"
     )]
-    InputNotInTree {
+    InputPathMismatch {
         /// The input's position in the transaction.
         input: usize,
     },
@@ -1152,7 +1152,7 @@ pub enum WalletRpcError {
         target.advice(),
         of.retry()
     )]
-    SaveNotWritable {
+    SaveUnwritable {
         /// What could not be written: the folder, the file or the drive.
         target: SaveTarget,
         /// What the save was of.
@@ -1267,7 +1267,7 @@ pub enum WalletRpcError {
     /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
     /// the journal holds, and what to do.
     #[error("{words}")]
-    TxNotHeld {
+    TxUnheld {
         /// The sentence for this standing.
         words: &'static str,
     },
@@ -1279,7 +1279,7 @@ pub enum WalletRpcError {
     TxBytesMissing,
     /// Submit: unknown / expired reservation handle.
     #[error("reservation not found")]
-    ReservationNotFound,
+    ReservationUnknown,
     /// Submit: reorg raced the reservation.
     #[error("snapshot invalidated")]
     SnapshotInvalidated,
@@ -1329,11 +1329,11 @@ pub enum WalletRpcError {
     /// `get_reserve_proof` with zero eligible outputs / unspent total
     /// below the requested amount.
     #[error("no provable outputs")]
-    ProofNoProvableOutputs,
+    ProofOutputsEmpty,
     /// Proofs: a txid named by the request (or embedded in a reserve
     /// proof's locators) is unknown to the daemon.
     #[error("transaction not found")]
-    ProofTxNotFound,
+    ProofTxUnknown,
     /// Proofs: a reserve-proof locator names an unconfirmed (pooled) tx.
     #[error("transaction is unconfirmed")]
     ProofTxUnconfirmed,
@@ -1415,7 +1415,7 @@ pub enum WalletRpcError {
 
     /// `unstake`/`collect_unstaked` (`-29513`): no stake engine runs here.
     #[error("this wallet is not a staker: no stake engine is running")]
-    UnstakeNotStaker,
+    StakeEngineAbsent,
     /// `unstake` (`-29514`): nothing is staked.
     #[error("nothing is staked: no persona holds a live bond")]
     UnstakeNothingStaked,
@@ -1437,10 +1437,10 @@ pub enum WalletRpcError {
         "no confirmed exit awaits collection — unstake first, or wait for \
          the exit to confirm and the wallet to observe it"
     )]
-    CollectNoExit,
+    CollectExitMissing,
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
-    CollectNotSpendableYet,
+    CollectImmature,
     /// `collect_unstaked` (`-29525`): the dust residual, named (scalar-free).
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
@@ -1530,7 +1530,7 @@ pub enum WalletRpcError {
          {final_height}; the chain is at block {current_height} — it can be fetched or staked on \
          once it is final"
     )]
-    ShardNotFinal {
+    ShardUnfinal {
         /// The shard asked for.
         shard_id: u64,
         /// The block that closed it.
@@ -1543,7 +1543,7 @@ pub enum WalletRpcError {
     /// `get_shard_view` (`-29549`): the shard is final and nobody is bonded
     /// to it. Nobody was dialled.
     #[error("shard {shard_id} is final and nobody holds it yet, so it cannot be fetched")]
-    ShardNoHolder {
+    ShardUnheld {
         /// The shard asked for.
         shard_id: u64,
     },
@@ -1567,9 +1567,9 @@ pub enum WalletRpcError {
         "this daemon does not fetch shards from their holders — point the wallet at a node that \
          does"
     )]
-    ShardViewNotOffered {
+    ShardViewUnserved {
         /// Why: `restricted` or `tor-off`.
-        cause: ShardViewNotOfferedCause,
+        cause: ShardViewUnservedCause,
         /// The daemon's message.
         detail: String,
     },
@@ -1649,15 +1649,15 @@ impl WalletRpcError {
         match self {
             Self::ParseError => WalletRpcErrorCode::ParseError,
             Self::InvalidRequest(_) | Self::Unauthorized => WalletRpcErrorCode::InvalidRequest,
-            Self::MethodNotFound(_) | Self::MethodRejected { .. } => {
-                WalletRpcErrorCode::MethodNotFound
+            Self::MethodUnknown(_) | Self::MethodRejected { .. } => {
+                WalletRpcErrorCode::MethodUnknown
             }
             Self::InvalidParams(_) => WalletRpcErrorCode::InvalidParams,
             Self::InternalError(_) => WalletRpcErrorCode::InternalError,
             Self::WalletAlreadyOpen => WalletRpcErrorCode::WalletAlreadyOpen,
-            Self::WalletNotOpen => WalletRpcErrorCode::WalletNotOpen,
+            Self::WalletClosed => WalletRpcErrorCode::WalletClosed,
             Self::WalletFileExists => WalletRpcErrorCode::WalletFileExists,
-            Self::WalletFileNotFound => WalletRpcErrorCode::WalletFileNotFound,
+            Self::WalletFileMissing => WalletRpcErrorCode::WalletFileMissing,
             Self::InvalidPassword => WalletRpcErrorCode::InvalidPassword,
             Self::WalletSessionEnded => WalletRpcErrorCode::WalletSessionEnded,
             Self::WalletNetworkMismatch { .. } => WalletRpcErrorCode::WalletNetworkMismatch,
@@ -1675,7 +1675,7 @@ impl WalletRpcError {
             Self::SpendKeyDerivationFailed => WalletRpcErrorCode::SpendKeyDerivationFailed,
             Self::WalletInUse => WalletRpcErrorCode::WalletInUse,
             Self::WalletChanged => WalletRpcErrorCode::WalletChanged,
-            Self::BodyStoreNotAStore => WalletRpcErrorCode::BodyStoreNotAStore,
+            Self::BodyStoreIncomplete => WalletRpcErrorCode::BodyStoreIncomplete,
             Self::WalletFileUnusable { .. } => WalletRpcErrorCode::WalletFileUnusable,
             Self::DaemonUnreachable => WalletRpcErrorCode::DaemonUnreachable,
             Self::WalletBehind { .. } => WalletRpcErrorCode::WalletBehind,
@@ -1698,9 +1698,9 @@ impl WalletRpcError {
             Self::InsufficientFunds { .. } => WalletRpcErrorCode::InsufficientFunds,
             Self::FeeEstimationFailed => WalletRpcErrorCode::FeeEstimationFailed,
             Self::DaemonFeeUnreasonable { .. } => WalletRpcErrorCode::DaemonFeeUnreasonable,
-            Self::WalletNotSynced => WalletRpcErrorCode::WalletNotSynced,
+            Self::WalletUnsynced => WalletRpcErrorCode::WalletUnsynced,
             Self::SpendUnavailableRebuilding => WalletRpcErrorCode::SpendUnavailableRebuilding,
-            Self::OutputNotYetSpendable { .. } => WalletRpcErrorCode::OutputNotYetSpendable,
+            Self::OutputTooFresh { .. } => WalletRpcErrorCode::OutputTooFresh,
             Self::ChainTooShortToSpend { .. } => WalletRpcErrorCode::ChainTooShortToSpend,
             Self::SubmitLoopBreakerTripped { .. } => WalletRpcErrorCode::SubmitLoopBreakerTripped,
             Self::SubmitAlreadyPending => WalletRpcErrorCode::SubmitAlreadyPending,
@@ -1710,9 +1710,9 @@ impl WalletRpcError {
             Self::SignerFailed { .. } => WalletRpcErrorCode::SignerFailed,
             Self::TooManyInputs { .. } => WalletRpcErrorCode::TooManyInputs,
             Self::TooManyOutputs { .. } => WalletRpcErrorCode::TooManyOutputs,
-            Self::InputNotInTree { .. } => WalletRpcErrorCode::InputNotInTree,
+            Self::InputPathMismatch { .. } => WalletRpcErrorCode::InputPathMismatch,
             Self::InputUnspendable { .. } => WalletRpcErrorCode::InputUnspendable,
-            Self::SaveNotWritable { .. } => WalletRpcErrorCode::SaveNotWritable,
+            Self::SaveUnwritable { .. } => WalletRpcErrorCode::SaveUnwritable,
             Self::SaveDurabilityUnconfirmed { .. } => WalletRpcErrorCode::SaveDurabilityUnconfirmed,
             Self::SaveDiskFull { .. } => WalletRpcErrorCode::SaveDiskFull,
             Self::SaveFileHeld { .. } => WalletRpcErrorCode::SaveFileHeld,
@@ -1720,9 +1720,9 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
-            Self::TxNotHeld { .. } => WalletRpcErrorCode::TxNotHeld,
+            Self::TxUnheld { .. } => WalletRpcErrorCode::TxUnheld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
-            Self::ReservationNotFound => WalletRpcErrorCode::ReservationNotFound,
+            Self::ReservationUnknown => WalletRpcErrorCode::ReservationUnknown,
             Self::SnapshotInvalidated => WalletRpcErrorCode::SnapshotInvalidated,
             Self::ContentGenMismatch { .. } => WalletRpcErrorCode::ContentGenMismatch,
             Self::SubmitRejected { .. } => WalletRpcErrorCode::SubmitRejected,
@@ -1730,8 +1730,8 @@ impl WalletRpcError {
             Self::AbandonStateForbids { .. } => WalletRpcErrorCode::AbandonStateForbids,
             Self::ProofMalformed => WalletRpcErrorCode::ProofMalformed,
             Self::ProofTxSecretUnavailable => WalletRpcErrorCode::ProofTxSecretUnavailable,
-            Self::ProofNoProvableOutputs => WalletRpcErrorCode::ProofNoProvableOutputs,
-            Self::ProofTxNotFound => WalletRpcErrorCode::ProofTxNotFound,
+            Self::ProofOutputsEmpty => WalletRpcErrorCode::ProofOutputsEmpty,
+            Self::ProofTxUnknown => WalletRpcErrorCode::ProofTxUnknown,
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
             Self::ProofDaemonSyncing => WalletRpcErrorCode::ProofDaemonSyncing,
             Self::ProofDamaged => WalletRpcErrorCode::ProofDamaged,
@@ -1742,12 +1742,12 @@ impl WalletRpcError {
             Self::StakeFoundationUnacknowledged => {
                 WalletRpcErrorCode::StakeFoundationUnacknowledged
             }
-            Self::UnstakeNotStaker => WalletRpcErrorCode::UnstakeNotStaker,
+            Self::StakeEngineAbsent => WalletRpcErrorCode::StakeEngineAbsent,
             Self::UnstakeNothingStaked => WalletRpcErrorCode::UnstakeNothingStaked,
             Self::UnstakeBondConfirming => WalletRpcErrorCode::UnstakeBondConfirming,
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
-            Self::CollectNoExit => WalletRpcErrorCode::CollectNoExit,
-            Self::CollectNotSpendableYet => WalletRpcErrorCode::CollectNotSpendableYet,
+            Self::CollectExitMissing => WalletRpcErrorCode::CollectExitMissing,
+            Self::CollectImmature => WalletRpcErrorCode::CollectImmature,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
             Self::CollectPassInFlight => WalletRpcErrorCode::CollectPassInFlight,
             Self::StakeStateUnreadable | Self::StakeStateVersionUnsupported { .. } => {
@@ -1756,8 +1756,8 @@ impl WalletRpcError {
             Self::ServingTorUnusable => WalletRpcErrorCode::ServingTorUnusable,
             Self::ServingIdentityUnavailable => WalletRpcErrorCode::ServingIdentityUnavailable,
             Self::ShardStillOpen { .. } => WalletRpcErrorCode::ShardStillOpen,
-            Self::ShardNotFinal { .. } => WalletRpcErrorCode::ShardNotFinal,
-            Self::ShardNoHolder { .. } => WalletRpcErrorCode::ShardNoHolder,
+            Self::ShardUnfinal { .. } => WalletRpcErrorCode::ShardUnfinal,
+            Self::ShardUnheld { .. } => WalletRpcErrorCode::ShardUnheld,
             Self::StakeNothingToBond(_) => WalletRpcErrorCode::StakeNothingToBond,
             Self::StakeStageMismatch(_) => WalletRpcErrorCode::StakeStageMismatch,
             Self::StakePendingVersionUnsupported { .. } => {
@@ -1765,7 +1765,7 @@ impl WalletRpcError {
             }
             Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
-            Self::ShardViewNotOffered { .. } => WalletRpcErrorCode::ShardViewNotOffered,
+            Self::ShardViewUnserved { .. } => WalletRpcErrorCode::ShardViewUnserved,
             Self::ShardViewBusy { .. } => WalletRpcErrorCode::ShardViewBusy,
             Self::ShardNodeTorDown { .. } => WalletRpcErrorCode::ShardNodeTorDown,
             Self::StakeDaemonUnreachable { .. } => WalletRpcErrorCode::StakeDaemonUnreachable,
@@ -1830,7 +1830,7 @@ impl WalletRpcError {
                 "stage": StakeStageWord::from(at.stage),
                 "verb": at.verb.map(|verb| StakeVerbWord::from(verb).as_str()),
             })),
-            Self::ShardNotFinal {
+            Self::ShardUnfinal {
                 shard_id,
                 close_height,
                 final_height,
@@ -1842,7 +1842,7 @@ impl WalletRpcError {
                 "current_height": current_height,
                 "detail": self.to_string(),
             })),
-            Self::ShardNoHolder { shard_id } => Some(json!({
+            Self::ShardUnheld { shard_id } => Some(json!({
                 "shard_id": shard_id,
                 "detail": self.to_string(),
             })),
@@ -1853,7 +1853,7 @@ impl WalletRpcError {
                 "outcomes": failed.outcomes().iter().map(|o| o.word()).collect::<Vec<_>>(),
                 "detail": failed.summary(),
             })),
-            Self::ShardViewNotOffered { cause, detail } => {
+            Self::ShardViewUnserved { cause, detail } => {
                 Some(json!({ "cause": cause, "detail": detail }))
             }
             // The `-29530` pair: the version form carries what the client
@@ -1916,9 +1916,7 @@ impl WalletRpcError {
                 "wallet_genesis": wallet_genesis.to_string(),
                 "daemon_genesis": daemon_genesis.to_string(),
             })),
-            Self::OutputNotYetSpendable { wait_blocks } => {
-                Some(json!({ "wait_blocks": wait_blocks }))
-            }
+            Self::OutputTooFresh { wait_blocks } => Some(json!({ "wait_blocks": wait_blocks })),
             Self::WalletBehind {
                 wallet_height,
                 daemon_height,
@@ -1932,12 +1930,12 @@ impl WalletRpcError {
             Self::SaveDurabilityUnconfirmed { file_system, .. } => {
                 Some(json!({ "file_system": file_system }))
             }
-            Self::SaveNotWritable { target, .. } => Some(json!({ "target": target })),
+            Self::SaveUnwritable { target, .. } => Some(json!({ "target": target })),
             Self::SaveIoFailed { step, error, .. } => Some(json!({ "step": step, "error": error })),
             Self::TooManyInputs { count, limit } | Self::TooManyOutputs { count, limit } => {
                 Some(json!({ "count": count, "limit": limit }))
             }
-            Self::InputNotInTree { input } | Self::InputUnspendable { input } => {
+            Self::InputPathMismatch { input } | Self::InputUnspendable { input } => {
                 Some(json!({ "input": input }))
             }
             Self::ChainTooShortToSpend {
@@ -2324,7 +2322,7 @@ impl From<SendError> for WalletRpcError {
             },
             SendError::Io(io) => from_io_error(&io),
             SendError::Sign(fault) => fault.into(),
-            SendError::NotSynced => Self::WalletNotSynced,
+            SendError::NotSynced => Self::WalletUnsynced,
             // The session ended: its signer is gone (no spend-key material
             // in scope), or its ledger owner or prover stopped. `-29006`
             // names that — reopen the wallet.
@@ -2340,7 +2338,7 @@ impl From<SendError> for WalletRpcError {
                 tracing::warn!(detail = %detail, "curve-tree actor unavailable at build");
                 Self::CurveTreeUnavailable
             }
-            SendError::OutputNotYetSpendable { wait_blocks, .. } => Self::OutputNotYetSpendable {
+            SendError::OutputNotYetSpendable { wait_blocks, .. } => Self::OutputTooFresh {
                 wait_blocks: wait_blocks.to_raw(),
             },
             SendError::WalletTooYoungToSpend {
@@ -2369,7 +2367,7 @@ impl From<SignFault> for WalletRpcError {
                 count,
                 limit: MAX_OUTPUTS,
             },
-            SignFault::SpentOutputNotInLeafChunk { input } => Self::InputNotInTree { input },
+            SignFault::SpentOutputNotInLeafChunk { input } => Self::InputPathMismatch { input },
             SignFault::PqcLeafMismatch { input } => Self::InputUnspendable { input },
             SignFault::Internal(internal) => Self::SignerFailed {
                 fault: internal.into(),
@@ -2387,9 +2385,9 @@ impl From<SignFault> for WalletRpcError {
 const fn channel_rpc_code(fault: shekyl_rpc_client::WalletChannelFault) -> WalletRpcErrorCode {
     use shekyl_rpc_client::WalletChannelFault as Fault;
     match fault {
-        Fault::NotEnrolled { .. } => WalletRpcErrorCode::ChannelNotEnrolled,
-        Fault::NotTheDaemon => WalletRpcErrorCode::ChannelNotTheDaemon,
-        Fault::NotRecognised => WalletRpcErrorCode::ChannelNotRecognised,
+        Fault::NotEnrolled { .. } => WalletRpcErrorCode::ChannelUnenrolled,
+        Fault::NotTheDaemon => WalletRpcErrorCode::ChannelProofMismatch,
+        Fault::NotRecognised => WalletRpcErrorCode::ChannelUnrecognised,
         Fault::Unreachable => WalletRpcErrorCode::ChannelUnreachable,
         Fault::TimedOut => WalletRpcErrorCode::ChannelTimedOut,
         Fault::Busy => WalletRpcErrorCode::ChannelBusy,
@@ -2619,7 +2617,7 @@ fn from_io_error(io: &IoError) -> WalletRpcError {
         IoError::PStore { detail } => internal_detail("p-store", detail),
         IoError::BodyStoreNotAStore { detail } => {
             tracing::warn!(detail = %detail, "the persona body store is not a store");
-            WalletRpcError::BodyStoreNotAStore
+            WalletRpcError::BodyStoreIncomplete
         }
         IoError::Daemon { fault, detail } => from_daemon_fault(*fault, detail),
         // Only this wallet's own view material reaches here as a scanner
@@ -2719,7 +2717,7 @@ fn from_envelope_error(e: &WalletEnvelopeError, whole: &WalletFileError) -> Wall
 /// ([`WalletFileError::DirectoryMissing`]).
 fn from_io_kind(kind: std::io::ErrorKind) -> WalletRpcError {
     match kind {
-        std::io::ErrorKind::NotFound => WalletRpcError::WalletFileNotFound,
+        std::io::ErrorKind::NotFound => WalletRpcError::WalletFileMissing,
         std::io::ErrorKind::PermissionDenied => WalletRpcError::WalletFileAccessDenied,
         // `io::ErrorKind` is foreign and `#[non_exhaustive]`: every other kind
         // is the filesystem failing underneath (disk full, I/O error, …).
@@ -2876,7 +2874,7 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
         PersistenceError::LedgerStopped => WalletRpcError::WalletSessionEnded,
         PersistenceError::WalletFile(file) => match file {
             F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
-            F::ReadOnly { .. } => WalletRpcError::SaveNotWritable {
+            F::ReadOnly { .. } => WalletRpcError::SaveUnwritable {
                 target: SaveTarget::File,
                 of,
             },
@@ -2930,11 +2928,11 @@ pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
 fn from_save_io(step: SaveStep, error: &std::io::Error, of: SaveOf) -> WalletRpcError {
     use std::io::ErrorKind as K;
     match error.kind() {
-        K::PermissionDenied => WalletRpcError::SaveNotWritable {
+        K::PermissionDenied => WalletRpcError::SaveUnwritable {
             target: SaveTarget::Folder,
             of,
         },
-        K::ReadOnlyFilesystem => WalletRpcError::SaveNotWritable {
+        K::ReadOnlyFilesystem => WalletRpcError::SaveUnwritable {
             target: SaveTarget::Volume,
             of,
         },
@@ -3066,14 +3064,14 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
         match err {
             // The wallet's ledger owner stopped: its session ended (`-29006`).
             E::LedgerStopped(_) => Self::WalletSessionEnded,
-            E::NotStaker => Self::UnstakeNotStaker,
+            E::NotStaker => Self::StakeEngineAbsent,
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
             E::Stage(at) => Self::StakeStageMismatch(at),
             // A withdrawal waits for the wallet's first scanned block: the
             // shared not-synced refusal, the stake and send paths' code.
-            E::NotSynced => Self::WalletNotSynced,
+            E::NotSynced => Self::WalletUnsynced,
             // The stop's save was not confirmed: the persona was not
             // stopped and still serves. The save's cause answers (Rick,
             // 2026-11-19).
@@ -3093,9 +3091,9 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
         match err {
             // The wallet's ledger owner stopped: its session ended (`-29006`).
             E::LedgerStopped(_) => Self::WalletSessionEnded,
-            E::NotStaker => Self::UnstakeNotStaker,
-            E::NoExitToCollect => Self::CollectNoExit,
-            E::NothingSpendableYet => Self::CollectNotSpendableYet,
+            E::NotStaker => Self::StakeEngineAbsent,
+            E::NoExitToCollect => Self::CollectExitMissing,
+            E::NothingSpendableYet => Self::CollectImmature,
             E::DustRemainder => Self::CollectDustRemainder,
             E::PassInFlight => Self::CollectPassInFlight,
             E::Send(refused) => refused.into(),
@@ -3107,7 +3105,7 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
 impl From<SubmitError> for WalletRpcError {
     fn from(err: SubmitError) -> Self {
         match err {
-            SubmitError::ReservationNotFound { .. } => Self::ReservationNotFound,
+            SubmitError::ReservationNotFound { .. } => Self::ReservationUnknown,
             SubmitError::SnapshotInvalidated { .. } => Self::SnapshotInvalidated,
             SubmitError::ContentChanged { content_gen, .. } => {
                 Self::ContentGenMismatch { content_gen }
@@ -3158,7 +3156,7 @@ impl From<ResendError> for WalletRpcError {
         match err {
             // The wallet's ledger owner stopped: its session ended (`-29006`).
             ResendError::LedgerStopped(_) => Self::WalletSessionEnded,
-            ResendError::NotHeld(standing) => Self::TxNotHeld {
+            ResendError::NotHeld(standing) => Self::TxUnheld {
                 words: standing.words(),
             },
             ResendError::BytesMissing => Self::TxBytesMissing,
@@ -3288,7 +3286,7 @@ impl From<PendingTxError> for WalletRpcError {
     fn from(err: PendingTxError) -> Self {
         match err {
             PendingTxError::ReservationNotFound { .. } | PendingTxError::UnknownHandle => {
-                Self::ReservationNotFound
+                Self::ReservationUnknown
             }
             PendingTxError::ChainStateChanged { .. } | PendingTxError::TooOld { .. } => {
                 Self::SnapshotInvalidated
@@ -3391,7 +3389,7 @@ impl From<StakeError> for WalletRpcError {
             // its scans (its shard list is not read past the wallet's
             // bound): the same readiness state, and the same remedy, as a
             // send's (rule 82), never -32603.
-            E::NotSynced | E::BehindTheNode => WalletRpcError::WalletNotSynced,
+            E::NotSynced | E::BehindTheNode => WalletRpcError::WalletUnsynced,
             // W1-clean internal failures: state file / persona-id reads.
             E::State(d) => WalletRpcError::InternalError(format!(
                 "stake preflight failed ({d}); nothing durable was written"
@@ -3447,7 +3445,7 @@ fn shard_not_ready(shard: ShardId, why: ShardNotReady) -> WalletRpcError {
             closed_at,
             final_at,
             as_of,
-        } => WalletRpcError::ShardNotFinal {
+        } => WalletRpcError::ShardUnfinal {
             shard_id: shard.to_raw(),
             close_height: closed_at.to_raw(),
             final_height: final_at.to_raw(),
@@ -3524,7 +3522,7 @@ impl WalletRpcError {
             &shekyl_rpc_types::shard_refusal::AttemptOutcome::ALL,
             shekyl_rpc_types::shard_refusal::AttemptOutcome::word,
         );
-        ShardViewNotOfferedCause::collect(names);
+        ShardViewUnservedCause::collect(names);
         CollectRefusal::collect(names);
         Network::collect(names);
         CurveTreeStoreCause::collect(names);
@@ -4172,7 +4170,7 @@ mod tests {
         );
 
         let released: WalletRpcError = ResendError::NotHeld(UnheldSend::Released).into();
-        assert_eq!(released.code(), WalletRpcErrorCode::TxNotHeld);
+        assert_eq!(released.code(), WalletRpcErrorCode::TxUnheld);
         assert!(
             released.message().contains("funds are free"),
             "{}",
@@ -4399,7 +4397,7 @@ mod tests {
             ),
             (
                 WalletFileError::Io(IoErr::from(ErrorKind::NotFound)),
-                WalletRpcErrorCode::WalletFileNotFound,
+                WalletRpcErrorCode::WalletFileMissing,
             ),
             (
                 WalletFileError::Io(IoErr::from(ErrorKind::PermissionDenied)),
@@ -4754,7 +4752,7 @@ mod tests {
     fn every_build_refusal_names_its_remedy() {
         use shekyl_types::{BlockCount, BlockHeight};
         let cases: Vec<(SendError, WalletRpcErrorCode)> = vec![
-            (SendError::NotSynced, WalletRpcErrorCode::WalletNotSynced),
+            (SendError::NotSynced, WalletRpcErrorCode::WalletUnsynced),
             (
                 SendError::SignerUnavailable,
                 WalletRpcErrorCode::WalletSessionEnded,
@@ -4782,7 +4780,7 @@ mod tests {
             ),
             (
                 SendError::Sign(SignFault::SpentOutputNotInLeafChunk { input: 1 }),
-                WalletRpcErrorCode::InputNotInTree,
+                WalletRpcErrorCode::InputPathMismatch,
             ),
             (
                 SendError::Sign(SignFault::PqcLeafMismatch { input: 0 }),
@@ -4814,7 +4812,7 @@ mod tests {
                     reference_block_height: BlockHeight::from_raw(100),
                     wait_blocks: BlockCount::from_raw(10),
                 },
-                WalletRpcErrorCode::OutputNotYetSpendable,
+                WalletRpcErrorCode::OutputTooFresh,
             ),
             (
                 SendError::WalletTooYoungToSpend {
@@ -5053,19 +5051,19 @@ mod tests {
         let cases: Vec<(PersistenceError, C, Option<Value>, &str)> = vec![
             (
                 at(Step::Write, IoErr::from(ErrorKind::PermissionDenied)),
-                C::SaveNotWritable,
+                C::SaveUnwritable,
                 Some(json!({ "target": "folder" })),
                 "the wallet's folder is not writable; make it writable",
             ),
             (
                 file(WalletFileError::ReadOnly { target: path() }),
-                C::SaveNotWritable,
+                C::SaveUnwritable,
                 Some(json!({ "target": "file" })),
                 "the wallet's file is read-only; clear its read-only attribute",
             ),
             (
                 at(Step::Rename, IoErr::from(ErrorKind::ReadOnlyFilesystem)),
-                C::SaveNotWritable,
+                C::SaveUnwritable,
                 Some(json!({ "target": "volume" })),
                 "the drive holding the wallet is read-only; make it writable",
             ),
@@ -5232,17 +5230,17 @@ mod tests {
                     network: shekyl_rpc_client::Network::Testnet,
                     fingerprint: [9; 32],
                 }),
-                C::ChannelNotEnrolled,
+                C::ChannelUnenrolled,
                 Some(json!({"fingerprint": digest(9)})),
             ),
             (
                 DaemonFault::Channel(Channel::NotTheDaemon),
-                C::ChannelNotTheDaemon,
+                C::ChannelProofMismatch,
                 None,
             ),
             (
                 DaemonFault::Channel(Channel::NotRecognised),
-                C::ChannelNotRecognised,
+                C::ChannelUnrecognised,
                 None,
             ),
             (
@@ -5511,7 +5509,7 @@ mod tests {
             final_at: at(50),
             as_of: at(40),
         });
-        assert_eq!(unfinal.code(), WalletRpcErrorCode::ShardNotFinal);
+        assert_eq!(unfinal.code(), WalletRpcErrorCode::ShardUnfinal);
         let data = unfinal.data().expect("data");
         assert_eq!(
             (
@@ -5585,7 +5583,7 @@ mod tests {
         let send: WalletRpcError = SendError::NotSynced.into();
         for stake in [StakeError::NotSynced, StakeError::BehindTheNode] {
             let stake: WalletRpcError = stake.into();
-            assert_eq!(stake.code(), WalletRpcErrorCode::WalletNotSynced);
+            assert_eq!(stake.code(), WalletRpcErrorCode::WalletUnsynced);
             assert_eq!(stake.code(), send.code());
         }
     }
@@ -5751,7 +5749,7 @@ mod tests {
         let contract = include_str!("../../../docs/api/wallet_rpc.yaml");
         // The entry wraps across the YAML's description column: one space
         // between words, so a phrase reads whole.
-        let entry = between(contract, "-29119 SIGNER_FAILED", "-29120 SAVE_NOT_WRITABLE")
+        let entry = between(contract, "-29119 SIGNER_FAILED", "-29120 SAVE_UNWRITABLE")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");

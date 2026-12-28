@@ -94,7 +94,7 @@ pub(crate) async fn shard_alarm(
     require_empty_object(params, "shard_alarm")?;
     let report = {
         let state = tenants.lock().await;
-        state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
+        state.tenant.engine().ok_or(WalletRpcError::WalletClosed)?;
         state.tenant.shard_alarm_report()
     };
     serde_json::to_value(crate::project::shard_alarm_result(&report))
@@ -295,7 +295,7 @@ async fn read_view_with_serving(
         // still holds the wallet the gate checked.
         match state.tenant.engine() {
             Some(open) if Arc::ptr_eq(&open, gated.engine()) => state.tenant.serving_status(),
-            _ => return Err(WalletRpcError::WalletNotOpen),
+            _ => return Err(WalletRpcError::WalletClosed),
         }
     };
     let engine = gated.read().await?;
