@@ -955,6 +955,36 @@ mod socket_directory_tests {
     }
 }
 
+#[cfg(all(test, unix))]
+mod refusal_words_tests {
+    use std::io::{Error, ErrorKind};
+
+    use shekyl_owner_socket::{OwnerSocketRefusal, SocketRefusal};
+
+    use super::HostError;
+
+    /// The line the serving task logs for a refused socket is this error's
+    /// `Display`, and it names no path, whatever the refusal's own text
+    /// holds (hard invariant 5). Red edit: say `Socket`'s refusal by
+    /// `{refusal:?}` again.
+    #[test]
+    fn a_refused_socket_start_names_no_path() {
+        const PATH: &str = "/run/user/1000/shekyl-serve-0123456789abcdef01234567.sock";
+        for refusal in [
+            OwnerSocketRefusal::Socket(Error::new(
+                ErrorKind::WouldBlock,
+                format!("another start held {PATH}"),
+            )),
+            OwnerSocketRefusal::Path(SocketRefusal::Unknown(PATH.to_owned())),
+            OwnerSocketRefusal::Path(SocketRefusal::NotRemoved(PATH.to_owned())),
+        ] {
+            let line = HostError::Socket(refusal).to_string();
+            assert!(!line.contains("/run"), "{line}");
+            assert!(!line.contains("shekyl-serve-"), "{line}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod counters_tests {
     use super::ServeCounters;
