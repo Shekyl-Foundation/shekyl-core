@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use shekyl_p2p_session::SocketId;
 use shekyl_relay::owner::{
-    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, SessionDoor,
-    SessionIntake, ShownAnswer,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, ComplementTxs, Intake, PoolDoor,
+    SessionDoor, SessionIntake, ShownAnswer,
 };
 use shekyl_relay::TxId;
 
@@ -40,6 +40,10 @@ pub struct FakePool {
     me: Weak<FakePool>,
     verdicts: Mutex<HashMap<Vec<u8>, Admit>>,
     complement: Mutex<Vec<Vec<u8>>>,
+    /// How many of the complement's transactions an answer reached, over
+    /// every answer. A lazy pool serializes a transaction when the answer
+    /// reaches it.
+    reached: Arc<AtomicUsize>,
     shown_ids: Mutex<Vec<TxId>>,
     asked: Mutex<Vec<Asked>>,
     /// Every blob a session's intake took, in order, on the session's task.
@@ -149,6 +153,7 @@ impl FakePool {
             me: me.clone(),
             verdicts: Mutex::new(HashMap::new()),
             complement: Mutex::new(Vec::new()),
+            reached: Arc::new(AtomicUsize::new(0)),
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             taken: Mutex::new(Vec::new()),
@@ -222,6 +227,11 @@ impl FakePool {
 
     pub fn set_complement(&self, txs: Vec<Vec<u8>>) {
         *self.complement.lock().expect("complement") = txs;
+    }
+
+    /// How many of the complement's transactions the answers reached.
+    pub fn complement_reached(&self) -> usize {
+        self.reached.load(Ordering::SeqCst)
     }
 
     pub fn asked(&self) -> Vec<Asked> {
@@ -321,7 +331,12 @@ impl FakePool {
 
     fn answer_complement(&self, answer: ComplementAnswer) {
         let txs = self.complement.lock().expect("complement").clone();
-        answer(Box::new(move || txs));
+        let reached = Arc::clone(&self.reached);
+        answer(Box::new(move || -> ComplementTxs {
+            Box::new(txs.into_iter().inspect(move |_| {
+                reached.fetch_add(1, Ordering::SeqCst);
+            }))
+        }));
     }
 
     fn record(&self, asked: Asked) {
