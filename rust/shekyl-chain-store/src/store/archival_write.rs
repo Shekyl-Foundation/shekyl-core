@@ -32,6 +32,7 @@
 //!                archival_slash_applied[(p, s, E)] = Present
 //!                archival_last_slash_epoch = watermark, when it moves
 //!  9c. close     archival_r_market[(s, E)], archival_sigma_work[E],
+//!                archival_market_member[(p, E)],
 //!                archival_budget[E] — each insert-once on E          (SI-21)
 //! ```
 //!
@@ -92,9 +93,10 @@ use crate::codec::{
 use crate::ids::{ReleaseJournalKey, SettlementKey, SlashAppliedKey, SlashLogKey};
 use crate::schema::{
     ARCHIVAL_BLOCK_DRAWS, ARCHIVAL_BOND, ARCHIVAL_BUDGET, ARCHIVAL_BUDGET_ACCRUING,
-    ARCHIVAL_BUNDLE_REFERENCES, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_RELEASE_JOURNAL,
-    ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED,
-    ARCHIVAL_SLASH_LOG, ARCHIVAL_SUPPORT_BLOCK, ARCHIVAL_SUPPORT_SETTLEMENT, BLOCK_BURN,
+    ARCHIVAL_BUNDLE_REFERENCES, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_MARKET_MEMBER,
+    ARCHIVAL_RELEASE_JOURNAL, ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK,
+    ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SLASH_LOG, ARCHIVAL_SUPPORT_BLOCK,
+    ARCHIVAL_SUPPORT_SETTLEMENT, BLOCK_BURN,
 };
 
 use super::error::{
@@ -266,8 +268,10 @@ impl<'id> WriteBatch<'_, 'id> {
     ///
     /// SI-21's two write sets are here. The close freezes the budget:
     /// `archival_budget[E]`, insert-once. The slash pass settles whole:
-    /// `archival_sigma_work[E]` and every `(shard, E)` row of
-    /// `archival_r_market` its snapshot named, each insert-once on `E`.
+    /// `archival_sigma_work[E]`, every `(shard, E)` row of
+    /// `archival_r_market` its snapshot named, and every `(persona, E)` row
+    /// of `archival_market_member` for the members it counted, each
+    /// insert-once on `E`.
     pub(super) fn record_archival_epoch<V: ChainView<'id>>(
         &self,
         connecting: BlockHeight,
@@ -301,6 +305,22 @@ impl<'id> WriteBatch<'_, 'id> {
                     StoreInvariant::EpochCloseRewritten { epoch },
                 )?
                 .insert(epoch.to_raw(), gather.sigma_work().encoded().as_encoded())?;
+            }
+            // CVP-D2: the members the gather counted into `R_market`, each
+            // with its Served-row count. Rust-only, so no family governs
+            // it (as `archival_drawable_digest`): a stubbed run still
+            // writes what its gather derived.
+            if !gather.members().is_empty() {
+                let mut table = self.open_insert_table(
+                    ARCHIVAL_MARKET_MEMBER,
+                    StoreInvariant::EpochCloseRewritten { epoch },
+                )?;
+                for (persona, served) in gather.members() {
+                    table.insert(
+                        (persona.to_bytes(), epoch.to_raw()),
+                        served.encoded().as_encoded(),
+                    )?;
+                }
             }
         }
         if let Some(close) = delta.close() {

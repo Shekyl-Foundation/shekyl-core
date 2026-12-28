@@ -435,8 +435,23 @@ use super::{Canonical, CodecError};
 ///   never drop a mark, so the bump refuses it at open. `tables.snap`
 ///   gains the row. Rebuild from the block corpus, as at every bump.
 ///
+/// - `38` — the claim reads one persona's view
+///   (`CLAIM_VERIFY_PERSONA_VIEW.md`, ruled 2026-12-27). Two Rust-only
+///   tables are appended, `Excluded` from the audit digest like every
+///   table LMDB never had: `archival_market_member`
+///   (`(persona, epoch) → served_count`, ordinal 48), each member's count
+///   of Served rows at a settled epoch, written by the slash pass beside
+///   `archival_sigma_work` (CVP-D2); and `archival_shard_close`
+///   (`shard → block height`, ordinal 49), the height of the block whose
+///   archival fold closed the shard, written beside its `block_info` row
+///   (CVP-D4). No earlier row's bytes move, but a `37` file holds no member
+///   row or close row for what it connected, and a claim or a gather would
+///   read those absences as faults, so the bump refuses it at open.
+///   `tables.snap` gains the rows and `served_count.snap` is new. Rebuild
+///   from the block corpus, as at every bump.
+///
 /// [`FamilySet`]: crate::family_set::FamilySet
-pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(37);
+pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(38);
 
 /// A layout version as stored in the `schema_version` cell.
 ///

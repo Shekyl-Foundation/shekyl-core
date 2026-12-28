@@ -197,7 +197,7 @@ pub use census::{CenRow, Flag, PolicyRow, Row, RowStatus};
 pub use coverage::{Coverage, PolicyCoverage, RuleCoverage};
 pub use drain::{tree_after, Drain, DrainedOutput};
 pub use epoch_floor::{
-    BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, Pricing, ReleaseJournalFloor, Settling,
+    BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, ReleaseJournalFloor, Settling,
 };
 pub use fault::{
     Corrupt, DrawCountFault, DrawableEpochFault, Fault, FormAttempt, PerHeightRecord,

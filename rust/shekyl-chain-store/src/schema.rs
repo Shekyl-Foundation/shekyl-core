@@ -149,9 +149,9 @@ use crate::codec::{
     AltBlock, AltBodies, Blob, BlockBody, BlockDraws, BlockInfo, BondRecord, BundleReferencesBytes,
     Coded, CurveTreeState, DrawableDigest, FiledMark, IssuedDigest, IssuedDraw, LayerHash,
     LeafCount, OutKey, OutTx, Present, PropertyCellBytes, QueuedBody, QueuedBundle, RMarket,
-    RecordedPow, RuleSetInForce, SettlementRow, SigmaWorkMilli, SlashLogEntry, SupportIssued,
-    SupportRow, TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment, TxPrunedSegment,
-    UndoLog,
+    RecordedPow, RuleSetInForce, ServedCount, SettlementRow, SigmaWorkMilli, SlashLogEntry,
+    SupportIssued, SupportRow, TxIndex, TxOutputIndices, TxPqcAuthsSegment, TxPrunableSegment,
+    TxPrunedSegment, UndoLog,
 };
 use crate::ids::{IssuedDrawTuple, ReleaseJournalTuple, SupportIssuedTuple};
 use crate::lmdb_order::LmdbHashKey;
@@ -463,6 +463,20 @@ pub const RUST_ONLY_TABLES: &[(&str, &str)] = &[
          session; a later send goes only to a session this node dialed. Both carry only these. \
          Absent from LMDB for the reason archival_bundle_queue is. Not chain state: Excluded \
          from every chain-state digest",
+    ),
+    (
+        "archival_market_member",
+        "each market member at a settled epoch with its count of Served rows there \
+         (CLAIM_VERIFY_PERSONA_VIEW.md CVP-D2), written by the slash pass beside Σwork: the \
+         claim verify reads it in place of gathering the whole epoch. The C++ store computed \
+         membership at its close and never stored it, so LMDB never holds it",
+    ),
+    (
+        "archival_shard_close",
+        "the height of the block whose archival fold closed each shard (CVP-D4), written by \
+         that block's connect beside its block_info row: the gather, the join's price and the \
+         coverage reads take it in place of a binary search. The C++ store searched the \
+         per-height length and never stored it, so LMDB never holds it",
     ),
 ];
 
@@ -887,6 +901,29 @@ tables! {
     /// (ordinal 47).
     pub const ARCHIVAL_BUNDLE_FILED: TableDefinition<u64, Coded<FiledMark>> =
         TableDefinition::new("archival_bundle_filed");
+
+    /// `archival_market_member` — **Rust-only** ([`RUST_ONLY_TABLES`]);
+    /// `(persona, epoch)` → the member's [`ServedCount`], its count of
+    /// Served rows at the epoch (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2). One
+    /// row for each persona the slash pass's gather counted into
+    /// `R_market`, none for any other: an absent row is a persona that was
+    /// not a member, never a zero. Written insert-once by the slash pass
+    /// beside [`ARCHIVAL_SIGMA_WORK`] (SI-21), reversed by `pop` through
+    /// the journal, and retired with the claimable family. Appended at
+    /// ordinal 48.
+    pub const ARCHIVAL_MARKET_MEMBER: TableDefinition<([u8; 32], u64), Coded<ServedCount>> =
+        TableDefinition::new("archival_market_member");
+
+    /// `archival_shard_close` — **Rust-only** ([`RUST_ONLY_TABLES`]);
+    /// shard → the [`BlockHeight`] of the block whose archival fold carried
+    /// `block_info.cumulative_archival_len` past the shard's end (CVP-D4):
+    /// `shekyl_types::shards_closed_by` over that block's length before and
+    /// through. Written insert-once by the closing block's connect beside
+    /// its `block_info` row, reversed by `pop` through the journal, never
+    /// retired (a shard closes once). A shard below a block's closed count
+    /// with no row is a store fault, never an open shard. Ordinal 49.
+    pub const ARCHIVAL_SHARD_CLOSE: TableDefinition<u64, Coded<BlockHeight>> =
+        TableDefinition::new("archival_shard_close");
 }
 
 #[cfg(test)]
@@ -985,6 +1022,9 @@ mod tests {
             ("archival_bundle_body", 46),
             // Layout 37: which queued bundles this node filed.
             ("archival_bundle_filed", 47),
+            // Layout 38 (CVP-D2, CVP-D4): the claim's persona view.
+            ("archival_market_member", 48),
+            ("archival_shard_close", 49),
         ];
         for &(name, index) in pinned {
             assert_eq!(

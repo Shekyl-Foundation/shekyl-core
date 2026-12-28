@@ -15,14 +15,14 @@ use shekyl_archival_retention::{
 };
 use shekyl_economics::ClosedShardCount;
 use shekyl_types::archival::{
-    BondRecord, RMarket, SettlementOutcome, SettlementRow, SigmaWorkMilli,
+    BondRecord, RMarket, ServedCount, SettlementOutcome, SettlementRow, SigmaWorkMilli,
 };
 use shekyl_types::{
     shard_start, ArchivalLength, BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId,
 };
 use shekyl_units::AtomicUnits;
 
-use crate::fault::{Corrupt, ViewRead};
+use crate::fault::{Corrupt, SettlementCheck, ViewRead};
 use crate::rules::miner::{closed_shards_before, closed_shards_through};
 use crate::rules::recorded;
 use crate::view::ChainView;
@@ -353,6 +353,8 @@ pub(crate) struct EpochSnapshot<'r> {
     /// Every record with a credit at `E`, in the order `records` gave them
     /// (persona-key order from A11 or from the transition's merge).
     pub(crate) bonds: Vec<EpochCloseBond<'r>>,
+    /// Each bond's persona, parallel to `bonds`.
+    pub(crate) personas: Vec<PCanonicalId>,
     /// Every closed shard first, `0..count`, then each open shard some
     /// bond holds a credit on, in first-encounter order.
     pub(crate) shards: Vec<EpochCloseShard>,
@@ -408,6 +410,7 @@ pub(crate) fn gather_epoch_snapshot<'id, 'r, V: ChainView<'id>>(
     }
 
     let mut bonds = Vec::new();
+    let mut personas = Vec::new();
     let mut pairs = Vec::new();
     let mut claimant_bond_idx = None;
     for (persona, record) in records {
@@ -423,6 +426,7 @@ pub(crate) fn gather_epoch_snapshot<'id, 'r, V: ChainView<'id>>(
             join_settlement_epoch: record.join_settlement_epoch.to_raw(),
             bad_intervals: &record.bad_intervals,
         });
+        personas.push(*persona);
         for shard in shards_credited {
             let shard_idx = match shards.iter().position(|s| s.shard_id == shard) {
                 Some(idx) => idx,
@@ -447,6 +451,7 @@ pub(crate) fn gather_epoch_snapshot<'id, 'r, V: ChainView<'id>>(
     }
     Ok(EpochSnapshot {
         bonds,
+        personas,
         shards,
         pairs,
         claimant_bond_idx,
@@ -548,7 +553,7 @@ impl super::Transition {
         let snapshot = gather_epoch_snapshot(view, &universe, records(), None, |persona| {
             Ok(served(persona))
         })?;
-        let gathered = fold_epoch(self.schedule, epoch, &snapshot);
+        let gathered = fold_epoch(self.schedule, epoch, &snapshot).map_err(ViewRead::Corrupt)?;
         self.gathers.push(gathered);
         Ok(())
     }
@@ -649,13 +654,22 @@ impl ServedAt {
 }
 
 /// Fold an [`EpochSnapshot`] into the epoch's gather: each shard's
-/// co-holder count and `Σwork(E)`, with ages read at the epoch's close
-/// height under `schedule`.
+/// co-holder count, `Σwork(E)`, and each member's count of Served rows,
+/// with ages read at the epoch's close height under `schedule`.
+///
+/// The members are the close's own membership verdicts, the ones that
+/// counted each bond into `R_market`, never a second `good_through`. A
+/// member's count is its credit pairs, one per Served row (CVP-D2).
+///
+/// # Errors
+///
+/// [`SettlementCheck::ServedPastHoldings`] when a member's count is more
+/// than a holdings descriptor names.
 fn fold_epoch(
     schedule: SettlementSchedule,
     epoch: SettlementEpoch,
     snapshot: &EpochSnapshot<'_>,
-) -> EpochGather {
+) -> Result<EpochGather, Corrupt> {
     let close_height = schedule
         .close_height(epoch.to_raw())
         .expect("a settled epoch's close height fits: its slash deadline, which is later, did");
@@ -676,9 +690,35 @@ fn fold_epoch(
         .zip(result.r_market_by_shard)
         .map(|(shard, r)| (ShardId::from_raw(shard.shard_id), RMarket::from_raw(r)))
         .collect();
-    EpochGather {
+    let mut served = vec![0_u64; snapshot.bonds.len()];
+    for pair in &snapshot.pairs {
+        served[pair.bond_idx] += 1;
+    }
+    let mut members = Vec::new();
+    for ((persona, member), served) in snapshot.personas.iter().zip(result.member).zip(served) {
+        if !member {
+            continue;
+        }
+        // The snapshot holds a persona only with a Served row, so the count
+        // is at least one; above the holdings maximum it is corruption.
+        let count = ServedCount::new(served).map_err(|_| Corrupt::SettlementIntegrity {
+            epoch,
+            check: SettlementCheck::ServedPastHoldings {
+                persona: *persona,
+                served,
+            },
+        })?;
+        members.push((*persona, count));
+    }
+    members.sort_unstable_by_key(|(persona, _)| *persona);
+    Ok(EpochGather {
         epoch,
         r_market,
         sigma_work: SigmaWorkMilli::from_raw(result.sigma_work_milli),
-    }
+        members,
+    })
 }
+
+#[cfg(test)]
+#[path = "close_member_tests.rs"]
+mod member_tests;

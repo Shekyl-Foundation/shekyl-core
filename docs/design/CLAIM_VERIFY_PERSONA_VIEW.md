@@ -5,7 +5,12 @@
 Built so far: `ServedCount` (CVP-D2), the work function and its view
 (`persona_served_work`, `PersonaServedInputs`, `PersonaShard`, CVP-D1)
 and the claim source's per-epoch view on the wire (`EpochView`,
-`ServedShard`, with the CVP-D7 maximums); no reader or writer yet. Round 0's three
+`ServedShard`, with the CVP-D7 maximums); the stored tables
+(`archival_market_member`, written by the slash pass, CVP-D2;
+`archival_shard_close`, written at connect, CVP-D4, census CEN-L18) and
+`archival_r_market` on the Claimable floor with the Pricing family
+deleted (CVP-D3). Not yet: the readers of the stored close, the verify,
+the reply and the wallet half. Round 0's three
 questions are ruled (§9). Rick approved the direction on 2026-12-26 with
 five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
@@ -299,8 +304,13 @@ proof in `epoch_floor.rs`. `archival_r_market` retires with the
 claimable tables, by the same epoch predicate (`epoch >= kept`). The
 predicate does not read the count.
 `ARCHIVAL_SETTLEMENT_WRITER.md` §17.4's Pricing row moves into the
-Claimable row in that build. Until the build, §17.4 is the current
-code and stays as it is.
+Claimable row in that build.
+
+The claim window must reach past the grace for J15's epochs to sit
+inside it: the watermark a join prices at is `epoch(h) − 1 − k`, and
+the claimable floor is `epoch(h) − W`. `ArchivalParams::validate`
+therefore refuses `W ≤ k` (it refused only `W < k`), and the shipped
+`W = 26`, `k = 1` pass.
 
 R2 (ruled 2026-12-26) kept a non-zero row for the claim window and a
 zero row for the pricing window, in this one table. A value-dependent
@@ -392,7 +402,10 @@ shards.
 **Every new table** takes a rule 142 persisted-schema version bump (the
 next number after whatever has landed; #2097 takes 38), a rule 148
 inventory row with its owner and a test that rebuilds the table from the
-chain, an `ArchivalFamily` row, the undo journal every archival write
+chain, no `ArchivalFamily` row (that list is the families a session may
+stub, and a Rust-only table is always written, as
+`archival_drawable_digest` is), an `Excluded` accumulator class (every
+Rust-only table is one), the undo journal every archival write
 already uses (so a pop removes it), its floor in `prune.rs`'s table, and
 a row in `DAEMON_REDB_STORE.md`'s inventory.
 

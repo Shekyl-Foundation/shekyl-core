@@ -35,7 +35,7 @@
 //! that safe. Every block that can connect after it is in epoch `B − 1` or
 //! later, so its floor is at or above what was retired.
 //!
-//! # The three families
+//! # The two families
 //!
 //! A family is the set of tables whose last reader is the same; its `LAG`
 //! is how many epochs back from the connecting block's epoch that reader
@@ -43,14 +43,22 @@
 //!
 //! | Family | Tables | Last reader | `LAG` |
 //! | --- | --- | --- | --- |
-//! | [`Claimable`] | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement` | a claim (CEN-J23 reads `E ≥ epoch(h) − W`, after the expiry check) and the failure window (`settlement_retention_floor`, the same `epoch(h) − W`) | `W` (`MAX_CLAIM_AGE_W`) |
+//! | [`Claimable`] | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement`, `archival_market_member`, `archival_r_market` | a claim (CEN-J23 reads `E ≥ epoch(h) − W`, after the expiry check) and the failure window (`settlement_retention_floor`, the same `epoch(h) − W`) | `W` (`MAX_CLAIM_AGE_W`) |
 //! | [`Settling`] | `archival_issued_draw`, `archival_issued_digest`, `archival_drawable_digest`, `archival_slash_applied`, `archival_support_issued` | `E`'s own slash pass, in epoch `E + k` | `k` (`SLASH_GRACE_EPOCHS`) |
-//! | [`Pricing`] | `archival_r_market` | CEN-J15, at the slash watermark: at `h` the watermark is at least `epoch(h) − 1 − k` | `k + 1` |
 //!
 //! Each `LAG` is exact: the reader asks for `epoch(h) − LAG` at some `h`
-//! (a claim at the window's floor, the pass for its own epoch, J15 in the
-//! first block of an epoch), so a floor one higher would refuse a read the
-//! chain makes, and one lower would keep a row no block can ask for.
+//! (a claim at the window's floor, the pass for its own epoch), so a floor
+//! one higher would refuse a read the chain makes, and one lower would
+//! keep a row no block can ask for.
+//!
+//! `archival_r_market` has a second reader, CEN-J15, which prices a join at
+//! the slash watermark: at `h` the watermark is at least `epoch(h) − 1 − k`.
+//! The claim is the table's furthest reader, so the table is retired with
+//! the claim's tables, one table under one floor
+//! (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D3). J15 passes the claimable
+//! floor: `ArchivalParams::validate` holds `W > k`
+//! (`ClaimWindowShorterThanGrace`), so every epoch J15 asks for is at or
+//! above it, and a written zero is still a written count.
 //!
 //! `archival_drawable_digest`'s reader is the pass's compare against the
 //! re-walk (`SO-D10g`), in the epoch the pass settles, with the other
@@ -115,10 +123,6 @@ pub enum Claimable {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Settling {}
 
-/// The table CEN-J15 prices a join by, at the slash watermark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pricing {}
-
 impl EpochFamily for Claimable {
     /// The claim window's own floor ([`claim_window_floor`]) under the
     /// shipped [`archival_params`]: the epoch CEN-J25's window, the verify's
@@ -136,13 +140,6 @@ impl EpochFamily for Settling {
     }
 }
 
-impl EpochFamily for Pricing {
-    /// `LAG = k + 1`.
-    fn oldest_read(current: u64) -> u64 {
-        current.saturating_sub(SLASH_GRACE_EPOCHS + 1)
-    }
-}
-
 // "A reorg never needs a retired row": every height that writes or reads a
 // family's row of epoch `E` lies in an epoch no later than `E + LAG`. A
 // retired `E` has `E + LAG < B − 1`, so all of those heights are below
@@ -150,13 +147,12 @@ impl EpochFamily for Pricing {
 // SEB`, `Horizons::new` refuses at open).
 //
 // - Claimable: the close writes `budget(E)` in epoch `E`, the pass writes
-//   the other three in `E + k`, and the claim window and the failure
-//   window read through `E + W`. So `k ≤ W` is the condition;
+//   the others in `E + k`, J15 reads `R_market(E)` at the watermark until
+//   the pass of `E + 1`, in `E + 1 + k`, and the claim window and the
+//   failure window read through `E + W`. So `k < W` is the condition;
 //   `ArchivalParams::validate` holds it (`ClaimWindowShorterThanGrace`).
 // - Settling: issuance writes through the slash deadline and the pass
 //   reads in `E + k`. `LAG = k` by definition.
-// - Pricing: the pass writes in `E + k`; J15 reads at the watermark until
-//   the pass of `E + 1`, in `E + 1 + k`. `LAG = k + 1` by definition.
 //
 // The draw rows' floor sits strictly under the undo floor. After the
 // boundary of `B` the minimum undo floor is `(B − 1)·SEB + 1`

@@ -89,8 +89,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_chain_rules::{
     AtHeight, BlockDrawsFloor, BlockOutputs, ChainView, Claimable, EpochFloor, HeaderRecord,
-    HeaderView, Pricing, RecordedBlock, RecordedWeights, ReleaseJournalFloor, Settling,
-    SlashLogFloor, Tip, TreeFrontier,
+    HeaderView, RecordedBlock, RecordedWeights, ReleaseJournalFloor, Settling, SlashLogFloor, Tip,
+    TreeFrontier,
 };
 use shekyl_types::archival::{
     BlockDraws, DrawableDigest, IndexedDraw, IssuedDigest, SettlementRow, SupportRow,
@@ -405,7 +405,7 @@ impl<'a, 'id> ChainView<'id> for BatchView<'a, 'id> {
         &self,
         shard: ShardId,
         epoch: SettlementEpoch,
-        floor: EpochFloor<Pricing>,
+        floor: EpochFloor<Claimable>,
     ) -> Result<Option<RMarket>, StoreError> {
         archival_reads::r_market(self.batch.txn(), shard, epoch, floor).map_err(|f| self.arm(f))
     }

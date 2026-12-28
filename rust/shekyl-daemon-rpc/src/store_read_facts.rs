@@ -37,7 +37,7 @@ use shekyl_archival_retention::{
 };
 use shekyl_chain_rules::{
     emission_epoch_facts, final_from, release_last_served, seed_height, shard_close, AtHeight,
-    ChainView, Claimable, ClosedUniverse, EpochFloor, Pricing, SettlementSchedule,
+    ChainView, Claimable, ClosedUniverse, EpochFloor, SettlementSchedule,
 };
 use shekyl_chain_store::store::{
     AltCannot, AltChain, ArchivalGood, AtIndex, ReadSnapshot, SnapshotView, StoreCannot, StoreError,
@@ -157,10 +157,9 @@ fn alt_chain_facts(chain: &AltChain) -> Result<AltChainFacts, FactsFault> {
 /// profit hint is that gather. Before any pass the watermark cell is
 /// absent: the wire epoch is [`SettlementEpoch::ZERO`] and no row is read.
 ///
-/// `Σwork` and `budget` are read through the claimable floor at the
-/// caller's connecting height, and `r_market` through the pricing floor
-/// at the same height ([`EpochFloor`]). The watermark is the latest
-/// settled epoch, inside both windows on a coherent chain. A row the
+/// `Σwork`, `budget` and `r_market` are read through the claimable floor
+/// at the caller's connecting height ([`EpochFloor`]). The watermark is the
+/// latest settled epoch, inside that window on a coherent chain. A row the
 /// boundary has retired is a store fault (SI-32), not an absent gather.
 #[derive(Clone, Copy)]
 struct SlashGather {
@@ -168,9 +167,9 @@ struct SlashGather {
     written: Option<SettlementEpoch>,
     budget: Option<u64>,
     sigma_work_milli: Option<u64>,
-    /// Pricing floor at the connecting height this gather was read for.
-    /// [`Self::served`] reads `r_market` through it.
-    pricing: EpochFloor<Pricing>,
+    /// The claimable floor at the connecting height this gather was read
+    /// for. [`Self::served`] reads `r_market` through it.
+    claimable: EpochFloor<Claimable>,
 }
 
 impl SlashGather {
@@ -180,13 +179,12 @@ impl SlashGather {
         schedule: SettlementSchedule,
     ) -> Result<Self, FactsFault> {
         let claimable = EpochFloor::<Claimable>::under(connecting, schedule);
-        let pricing = EpochFloor::<Pricing>::under(connecting, schedule);
         let Some(epoch) = view.last_settled_slash_epoch().map_err(store_fault)? else {
             return Ok(Self {
                 written: None,
                 budget: None,
                 sigma_work_milli: None,
-                pricing,
+                claimable,
             });
         };
         Ok(Self {
@@ -199,11 +197,11 @@ impl SlashGather {
                 .sigma_work(epoch, claimable)
                 .map_err(store_fault)?
                 .map(shekyl_types::archival::SigmaWorkMilli::to_raw),
-            pricing,
+            claimable,
         })
     }
 
-    /// `r_market` for `shard` at the written epoch, through the pricing
+    /// `r_market` for `shard` at the written epoch, through the claimable
     /// floor captured at [`Self::read`]. `None` when there is no row: no
     /// pass has run, or the last one ran before the shard was final. The
     /// pass writes a row for every final shard, a zero one included, so an
@@ -213,7 +211,7 @@ impl SlashGather {
             return Ok(None);
         };
         Ok(view
-            .r_market(shard, epoch, self.pricing)
+            .r_market(shard, epoch, self.claimable)
             .map_err(store_fault)?
             .map(shekyl_types::archival::RMarket::to_raw))
     }

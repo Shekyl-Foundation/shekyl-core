@@ -1905,9 +1905,8 @@ epoch below `epoch(h) − LAG`, and each read takes that floor
 
 | Family | Tables | Last reader | `LAG` | Tight at |
 | --- | --- | --- | --- | --- |
-| Claimable | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement` | a claim (CEN-J23, after the window check); the failure window (`settlement_retention_floor`) | `W` = `MAX_CLAIM_AGE_W` = 26 | a claim on the window's floor; the window's own bound, which is `epoch(h) − W` |
+| Claimable | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement`, `archival_r_market`, `archival_market_member` | a claim (CEN-J23, after the window check); the failure window (`settlement_retention_floor`); CEN-J15's join price, at the slash watermark as of the parent, which sits inside the claim window because `W > k` (`ArchivalParams::validate`, `CVP-D3`) | `W` = `MAX_CLAIM_AGE_W` = 26 | a claim on the window's floor; the window's own bound, which is `epoch(h) − W` |
 | Settling | `archival_issued_draw`, `archival_support_issued`, `archival_issued_digest`, `archival_drawable_digest`, `archival_slash_applied` | the slash pass of the epoch, in epoch `E + k`; the Release cooldown (CEN-J16), whose window of `RELEASE_COOLDOWN_EPOCHS` epochs lies inside this floor | `k` = `SLASH_GRACE_EPOCHS` = 1 | the pass reads its own epoch |
-| Pricing | `archival_r_market` | CEN-J15, at the slash watermark as of the parent | `k + 1` = 2 | the first block of an epoch, whose parent ran the pass of `epoch − 1 − k` |
 
 `archival_drawable_digest`'s last reader is the pass's compare against
 the re-walk (`SO-D10g`, built in increment 2, §16.10), in the epoch the
@@ -2022,7 +2021,8 @@ bundle bytes.
 - **The window checks** (`epoch_floor_tests`, over every height of a short
   schedule): the claimable floor is the claim window and the failure
   window's bound; the settling floor is the epoch the pass settles; the
-  pricing floor is the lowest watermark a block reads at; every height
+  lowest watermark a block prices a join at is at or above the claimable
+  floor; every height
   that can follow a batch reads at or above what it retired.
 
 ### 17.8 Open

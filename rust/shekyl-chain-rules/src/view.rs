@@ -75,7 +75,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::BlockHeader;
 
 use crate::tree_growth::TreeFrontier;
-use crate::{Claimable, EpochFloor, Pricing, Settling};
+use crate::{Claimable, EpochFloor, Settling};
 
 /// The two weights the store records for one block (`block_info.weight`,
 /// `block_info.long_term_weight`) — what CEN-G6's two rolling medians are
@@ -559,14 +559,15 @@ pub trait ChainView<'id>: HeaderView<'id> {
     /// say (`SAR-Q6`). CEN-J15's admission operand, CEN-J25's work
     /// arithmetic.
     ///
-    /// `floor` is the pricing family's floor at the caller's connecting
-    /// height ([`EpochFloor`]); a read below it is refused (SI-32), never
-    /// answered `None` — the rows below it may have been retired.
+    /// `floor` is the claimable family's floor at the caller's connecting
+    /// height ([`EpochFloor`]; the claim is the table's furthest reader,
+    /// CVP-D3); a read below it is refused (SI-32), never answered `None` —
+    /// the rows below it may have been retired.
     fn r_market(
         &self,
         shard: ShardId,
         epoch: SettlementEpoch,
-        floor: EpochFloor<Pricing>,
+        floor: EpochFloor<Claimable>,
     ) -> Result<Option<RMarket>, Self::Fault>;
 
     /// **A7.** The frozen `Σwork(E)` for `epoch`, in milli-units, or `None`

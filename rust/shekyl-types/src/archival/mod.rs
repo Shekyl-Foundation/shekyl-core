@@ -153,6 +153,88 @@ pub const fn shard_floor(at: ArchivalLength) -> ArchivalLength {
     ArchivalLength::from_raw(at.to_raw() - at.to_raw() % SHARD_LENGTH.to_raw())
 }
 
+/// The shards one block closes: `start..end`, every shard whose end
+/// `(k+1)·W` the block's archival fold carried the cumulative length past.
+/// Empty when the block closes none (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShardsClosed {
+    start: crate::ShardId,
+    end: crate::ShardId,
+}
+
+impl ShardsClosed {
+    /// The first shard closed, or where the range would start when empty.
+    #[must_use]
+    pub const fn start(self) -> crate::ShardId {
+        self.start
+    }
+
+    /// One past the last shard closed.
+    #[must_use]
+    pub const fn end(self) -> crate::ShardId {
+        self.end
+    }
+
+    /// Whether the block closes no shard.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.start.to_raw() >= self.end.to_raw()
+    }
+
+    /// The shards closed, ascending.
+    pub fn iter(self) -> impl Iterator<Item = crate::ShardId> {
+        (self.start.to_raw()..self.end.to_raw()).map(crate::ShardId::from_raw)
+    }
+}
+
+/// [`shards_closed_by`] was given a length through the block shorter than
+/// the length before it: the fold went backwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoldShrank {
+    /// The cumulative length before the block.
+    pub before: ArchivalLength,
+    /// The cumulative length through it.
+    pub through: ArchivalLength,
+}
+
+impl fmt::Display for FoldShrank {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the archival fold went from {} to {}: a block cannot shorten it",
+            self.before.to_raw(),
+            self.through.to_raw()
+        )
+    }
+}
+
+impl core::error::Error for FoldShrank {}
+
+/// The shards a block closes, from the cumulative archival length before it
+/// (its parent's `block_info.cumulative_archival_len`, zero at genesis) and
+/// through it: `shard_of(before)..shard_of(through)` (CVP-D4). Shard `k`
+/// closes at the first block whose fold reaches `(k+1)·W`, since no later
+/// transaction can start below that, so a block closes exactly the shards
+/// whose end lies in `(before, through]`. Beside [`shard_of`], the
+/// partition's one boundary function, so the close and the membership
+/// cannot place a boundary two ways.
+///
+/// # Errors
+///
+/// [`FoldShrank`] when `through` is shorter than `before`.
+pub const fn shards_closed_by(
+    before: ArchivalLength,
+    through: ArchivalLength,
+) -> Result<ShardsClosed, FoldShrank> {
+    if through.to_raw() < before.to_raw() {
+        return Err(FoldShrank { before, through });
+    }
+    Ok(ShardsClosed {
+        start: shard_of(before),
+        end: shard_of(through),
+    })
+}
+
 include!(concat!(
     env!("OUT_DIR"),
     "/consensus_constants_generated.rs"
@@ -791,6 +873,62 @@ mod tests {
         assert_eq!(
             ArchivalLength::from_raw(u64::MAX).checked_add(ArchivalLength::from_raw(1)),
             None
+        );
+    }
+
+    /// A block closes exactly the shards whose end its fold reached or
+    /// passed: none when the fold stays inside a shard, one when it lands on
+    /// or crosses `(k+1)·W`, several when one block spans more than `W`.
+    /// Placed by the closing block, never the next one. Red edit: close on
+    /// `shard_of(before + 1)` — a fold landing exactly on `k·W` closes
+    /// shard `k − 1` one block late.
+    #[test]
+    fn a_block_closes_the_shards_whose_end_its_fold_reached() {
+        let w = SHARD_LENGTH.to_raw();
+        let len = ArchivalLength::from_raw;
+        let ids = |closed: ShardsClosed| {
+            closed
+                .iter()
+                .map(crate::ShardId::to_raw)
+                .collect::<Vec<_>>()
+        };
+        for (before, through, closed) in [
+            (0, 0, vec![]),
+            (0, w - 1, vec![]),
+            (0, w, vec![0]),
+            (w - 1, w, vec![0]),
+            (w, w, vec![]),
+            (w, w + 1, vec![]),
+            (w - 1, 3 * w + 5, vec![0, 1, 2]),
+            (2 * w + 7, 3 * w - 1, vec![]),
+        ] {
+            let got = shards_closed_by(len(before), len(through)).expect("the fold grows");
+            assert_eq!(ids(got), closed, "{before}..{through}");
+            assert_eq!(got.is_empty(), closed.is_empty());
+        }
+        // Walking a fold block by block closes every shard once, in order,
+        // at the block whose fold first reaches its end.
+        let mut before = 0u64;
+        let mut seen = Vec::new();
+        for step in [w / 3, w / 3, w / 2, 2 * w + 1, 0, w - 1, 1] {
+            let through = before + step;
+            for k in shards_closed_by(len(before), len(through))
+                .expect("grows")
+                .iter()
+            {
+                let end = (k.to_raw() + 1) * w;
+                assert!(before < end && end <= through, "shard {k:?} closes here");
+                seen.push(k.to_raw());
+            }
+            before = through;
+        }
+        assert_eq!(seen, (0..before / w).collect::<Vec<_>>());
+        assert_eq!(
+            shards_closed_by(len(5), len(4)),
+            Err(FoldShrank {
+                before: len(5),
+                through: len(4)
+            })
         );
     }
 

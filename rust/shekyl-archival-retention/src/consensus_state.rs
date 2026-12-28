@@ -489,11 +489,16 @@ impl<'a> EpochCloseInputs<'a> {
 }
 
 /// Epoch-close outputs: `R_market` per input shard (parallel to
-/// `EpochCloseInputs::shards`) and the finalized `Σwork(E)` milli value.
+/// `EpochCloseInputs::shards`), the finalized `Σwork(E)` milli value, and
+/// each input bond's market membership (parallel to
+/// `EpochCloseInputs::bonds`): the one [`good_through`] verdict that
+/// counted the bond into `R_market`, which the slash pass stores as
+/// `archival_market_member` (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpochCloseResult {
     pub r_market_by_shard: Vec<u64>,
     pub sigma_work_milli: u64,
+    pub member: Vec<bool>,
 }
 
 /// A credit pair referenced a bond or shard index outside the gather arrays.
@@ -697,6 +702,7 @@ pub fn epoch_close_compute(
     Ok(EpochCloseResult {
         r_market_by_shard: served.r_market_by_shard,
         sigma_work_milli: sigma,
+        member: served.member,
     })
 }
 

@@ -107,8 +107,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use redb::ReadableTable;
 use shekyl_chain_rules::{
-    AtHeight, BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, Pricing, ReleaseJournalFloor,
-    Settling, SlashLogFloor,
+    AtHeight, BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, ReleaseJournalFloor, Settling,
+    SlashLogFloor,
 };
 use shekyl_store_codec::{BlobKind, CodecError};
 pub use shekyl_types::archival::{
@@ -120,16 +120,18 @@ use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
 use crate::archival_snapshot::{ArchivalSnapshot, SnapshotFamily, SnapshotFault};
-use crate::codec::{BondRecord, BundleReferencesBytes, RMarket, SigmaWorkMilli, SlashLogEntry};
+use crate::codec::{
+    BondRecord, BundleReferencesBytes, RMarket, ServedCount, SigmaWorkMilli, SlashLogEntry,
+};
 use crate::ids::{
     IssuedDrawKey, ReleaseJournalKey, SettlementKey, SlashAppliedKey, SlashLogKey, SupportIssuedKey,
 };
 use crate::schema::{
     ARCHIVAL_BLOCK_DRAWS, ARCHIVAL_BOND, ARCHIVAL_BUDGET, ARCHIVAL_BUDGET_ACCRUING,
     ARCHIVAL_BUNDLE_REFERENCES, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_ISSUED_DIGEST,
-    ARCHIVAL_ISSUED_DRAW, ARCHIVAL_RELEASE_JOURNAL, ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT,
-    ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SLASH_LOG, ARCHIVAL_SUPPORT_BLOCK,
-    ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
+    ARCHIVAL_ISSUED_DRAW, ARCHIVAL_MARKET_MEMBER, ARCHIVAL_RELEASE_JOURNAL, ARCHIVAL_R_MARKET,
+    ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SLASH_LOG,
+    ARCHIVAL_SUPPORT_BLOCK, ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
 };
 
 use super::chain_reads::{self, undecodable, ReadFault, ReadTables};
@@ -144,6 +146,8 @@ const SLASH_LOG: &str = "archival_slash_log";
 const R_MARKET: &str = "archival_r_market";
 /// The `archival_sigma_work` cell as faults name it.
 const SIGMA_WORK: &str = "archival_sigma_work";
+/// The `archival_market_member` cell as faults name it.
+const MARKET_MEMBER: &str = "archival_market_member";
 /// The `archival_budget` cell as faults name it.
 const BUDGET: &str = "archival_budget";
 /// The `archival_budget_accruing` cell as faults name it.
@@ -325,7 +329,7 @@ pub(super) fn r_market<T: ReadTables>(
     txn: &T,
     shard: ShardId,
     epoch: SettlementEpoch,
-    floor: EpochFloor<Pricing>,
+    floor: EpochFloor<Claimable>,
 ) -> Result<Option<RMarket>, ReadFault> {
     kept(R_MARKET, epoch, floor)?;
     chain_reads::cell(
@@ -345,6 +349,25 @@ pub(super) fn sigma_work<T: ReadTables>(
 ) -> Result<Option<SigmaWorkMilli>, ReadFault> {
     kept(SIGMA_WORK, epoch, floor)?;
     chain_reads::cell(txn, ARCHIVAL_SIGMA_WORK, epoch.to_raw(), SIGMA_WORK)
+}
+
+/// `archival_market_member[(persona, epoch)]` — the member's count of
+/// Served rows at `epoch` (CVP-D2). `None` is a persona that was not a
+/// market member at `epoch`, or an epoch not settled yet: never a zero,
+/// which the codec refuses.
+pub(super) fn market_member<T: ReadTables>(
+    txn: &T,
+    persona: &PCanonicalId,
+    epoch: SettlementEpoch,
+    floor: EpochFloor<Claimable>,
+) -> Result<Option<ServedCount>, ReadFault> {
+    kept(MARKET_MEMBER, epoch, floor)?;
+    chain_reads::cell(
+        txn,
+        ARCHIVAL_MARKET_MEMBER,
+        (persona.to_bytes(), epoch.to_raw()),
+        MARKET_MEMBER,
+    )
 }
 
 /// **A8.** `archival_budget[epoch]` — the frozen `budget(E)` close row. The

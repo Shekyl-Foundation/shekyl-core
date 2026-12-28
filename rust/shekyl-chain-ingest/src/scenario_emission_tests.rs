@@ -394,6 +394,17 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         .collect();
     assert_eq!(r_market, vec![(0, result.r_market_by_shard[0])]);
     assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
+    // CVP-D2: the pass stores the member it counted, with its count of
+    // Served rows at the epoch: one, on shard 0.
+    assert_eq!(
+        gather
+            .members()
+            .iter()
+            .map(|(member, served)| (*member, served.get()))
+            .collect::<Vec<_>>(),
+        [(persona.id(), 1)],
+        "the one member, with its one Served row"
+    );
 
     // The store-backed RPC (DRS-X PR 3) over the chain as it now stands —
     // the pass connected, the claim not yet listed. The claim source lists
@@ -426,6 +437,24 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             .unwrap_or_else(|_| panic!("the claim source"));
             // The wire carries the gather tip; `connecting` is the count.
             assert_eq!(source.height.0 + 1, connecting.to_raw());
+            // The member row the pass wrote is the one it gathered.
+            assert_eq!(
+                store
+                    .begin_read()
+                    .expect("read")
+                    .market_member(
+                        &persona.id(),
+                        served,
+                        shekyl_chain_rules::EpochFloor::<shekyl_chain_rules::Claimable>::under(
+                            connecting,
+                            settled_schedule(),
+                        ),
+                    )
+                    .expect("read")
+                    .map(shekyl_types::archival::ServedCount::get),
+                Some(1),
+                "archival_market_member[(P, served)] is the gather's count"
+            );
             assert_eq!(
                 source.joined_epoch,
                 Nullable(Some(Integer(join_epoch.to_raw())))

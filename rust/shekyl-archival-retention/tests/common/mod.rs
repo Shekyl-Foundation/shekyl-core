@@ -20,8 +20,7 @@
 
 use serde_json::Value;
 use shekyl_archival_retention::{
-    BadInterval, CreditPair, EpochCloseBond, EpochCloseResult, EpochCloseShard, ShardClose,
-    ShardCloseWire,
+    BadInterval, CreditPair, EpochCloseBond, EpochCloseShard, ShardClose, ShardCloseWire,
 };
 
 /// Owned bond storage. `EpochCloseBond` borrows its interval slice, so the
@@ -92,16 +91,4 @@ pub fn parse_pairs(v: &Value) -> Vec<CreditPair> {
             shard_idx: usize::try_from(p["shard"].as_u64().expect("shard idx")).unwrap(),
         })
         .collect()
-}
-
-pub fn expected_result(v: &Value) -> EpochCloseResult {
-    EpochCloseResult {
-        r_market_by_shard: v["r_market_by_shard"]
-            .as_array()
-            .expect("r_market_by_shard")
-            .iter()
-            .map(|x| x.as_u64().expect("count"))
-            .collect(),
-        sigma_work_milli: v["sigma_work_milli"].as_u64().expect("sigma_work_milli"),
-    }
 }

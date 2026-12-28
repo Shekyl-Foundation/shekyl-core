@@ -622,6 +622,18 @@ pub enum SettlementCheck {
         /// The tree.
         persona: PCanonicalId,
     },
+    /// The emission gather found a market member with more Served rows at
+    /// the epoch than a holdings descriptor can name (`MAX_HOLDINGS_SHARDS`;
+    /// `CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2). A persona is Served only on a
+    /// shard it held, and it holds at most that many, so the count is not a
+    /// state a chain can reach: the rows changed under the pass. It halts,
+    /// and is never clamped into an `archival_market_member` row.
+    ServedPastHoldings {
+        /// The member.
+        persona: PCanonicalId,
+        /// How many Served rows it has at the epoch.
+        served: u64,
+    },
     /// The settlement beacon's block is not strictly below the connecting
     /// height. The slash grace is at least the response window on every
     /// schedule that has one, so a passed deadline puts the beacon there.
@@ -921,6 +933,11 @@ impl fmt::Display for Corrupt {
                     f,
                     "settling complete tree {persona} for epoch {epoch} counted more passes \
                      than support draws issued (SI-25)"
+                ),
+                SettlementCheck::ServedPastHoldings { persona, served } => write!(
+                    f,
+                    "member {persona} has {served} Served rows at epoch {epoch}, more than a \
+                     holdings descriptor names (SI-25)"
                 ),
                 SettlementCheck::BeaconNotRecorded => write!(
                     f,

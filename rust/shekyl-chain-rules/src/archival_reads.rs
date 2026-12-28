@@ -103,7 +103,7 @@ macro_rules! archival_reads {
             (
                 shard: shekyl_types::ShardId,
                 epoch: shekyl_types::SettlementEpoch,
-                floor: $crate::EpochFloor<$crate::Pricing>
+                floor: $crate::EpochFloor<$crate::Claimable>
             );
             (::core::option::Option<shekyl_types::archival::RMarket>);
             (shard, epoch, floor);

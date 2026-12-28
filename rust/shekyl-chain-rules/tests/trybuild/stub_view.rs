@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shekyl_chain_rules::{
     AtHeight, BlockDrawsFloor, BlockOutputs, BundleView, ChainValid, ChainView, Claimable,
     DrawableEpoch, DrawableMemo, EpochFloor, SettlementSchedule, SupportSeat,
-    HeaderRecord, HeaderView, Pricing, RecordedBlock, RecordedWeights, ReleaseJournalFloor,
+    HeaderRecord, HeaderView, RecordedBlock, RecordedWeights, ReleaseJournalFloor,
     Settling, SlashLogFloor,
     StructurallyValid, Tip,
     TreeFrontier,
@@ -190,7 +190,7 @@ impl<'id, T> ChainView<'id> for Stub<T> {
         &self,
         _: ShardId,
         _: SettlementEpoch,
-        _: EpochFloor<Pricing>,
+        _: EpochFloor<Claimable>,
     ) -> Result<Option<RMarket>, Infallible> {
         Ok(None)
     }

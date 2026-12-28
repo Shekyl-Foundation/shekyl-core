@@ -124,9 +124,12 @@ pub enum ArchivalParamsError {
     /// response window of the epoch's last challenge closes.
     #[error("the slash grace is shorter than the challenge-response window")]
     GraceShorterThanW2,
-    /// The claim window is shorter than the slash grace: the pass would
-    /// write rows the window has already retired.
-    #[error("claim window {0} epochs is shorter than the slash grace")]
+    /// The claim window does not reach past the slash grace. The pass
+    /// writes in `E + k`, so a shorter window retires rows before they are
+    /// written; and CEN-J15 prices a join from `R_market` at the slash
+    /// watermark, `k + 1` epochs back, which the claim family keeps only
+    /// when `W > k` (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D3).
+    #[error("claim window {0} epochs does not reach past the slash grace")]
     ClaimWindowShorterThanGrace(u64),
     /// `m = 0` slashes a persona that never missed.
     #[error("failure window m is zero")]
@@ -332,7 +335,7 @@ impl ArchivalParams {
             return Err(ArchivalParamsError::GraceShorterThanW2);
         }
         let w = self.max_claim_age_w;
-        if w < SLASH_GRACE_EPOCHS {
+        if w <= SLASH_GRACE_EPOCHS {
             return Err(ArchivalParamsError::ClaimWindowShorterThanGrace(w));
         }
         let (m, n) = (self.failure_window_m, self.failure_window_n);
@@ -596,6 +599,14 @@ mod tests {
         assert_eq!(
             with(|p| p.max_claim_age_w = 0),
             Err(ArchivalParamsError::ClaimWindowShorterThanGrace(0))
+        );
+        // A window of exactly the grace keeps the pass's rows but not the
+        // epoch CEN-J15 prices a join at (CVP-D3).
+        assert_eq!(
+            with(|p| p.max_claim_age_w = SLASH_GRACE_EPOCHS),
+            Err(ArchivalParamsError::ClaimWindowShorterThanGrace(
+                SLASH_GRACE_EPOCHS
+            ))
         );
         assert_eq!(
             with(|p| p.failure_window_m = 0),

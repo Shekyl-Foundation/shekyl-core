@@ -531,6 +531,16 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
             SettlementFault::SupportPassesExceedCounted { persona },
         ),
         (
+            SettlementCheck::ServedPastHoldings {
+                persona,
+                served: 4_097,
+            },
+            SettlementFault::ServedPastHoldings {
+                persona,
+                served: 4_097,
+            },
+        ),
+        (
             SettlementCheck::BeaconNotRecorded,
             SettlementFault::BeaconNotRecorded,
         ),

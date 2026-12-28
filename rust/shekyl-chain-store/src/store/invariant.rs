@@ -241,13 +241,22 @@ pub enum StoreInvariant {
     /// `archival_budget[E]`. The slash pass, an epoch later, settles
     /// whole: `archival_sigma_work[E]` with every `(shard, E)` row of
     /// `archival_r_market` its snapshot named — zero rows written, not
-    /// skipped (`ARW-Q4`). Each is insert-once on `E`, so a second write
-    /// refuses rather than overwriting (CEN-L14's O-2 adversary). Bound at
-    /// the three insert handles' open in phase 9 (DRS-E4 `ARW-8`).
+    /// skipped (`ARW-Q4`) — and every `(persona, E)` row of
+    /// `archival_market_member` for the members it counted (CVP-D2). Each
+    /// is insert-once on `E`, so a second write refuses rather than
+    /// overwriting (CEN-L14's O-2 adversary). Bound at the four insert
+    /// handles' open in phase 9 (DRS-E4 `ARW-8`).
     EpochCloseRewritten {
         /// The epoch a close was already recorded for.
         epoch: shekyl_types::SettlementEpoch,
     },
+    /// **SI-44** — a shard closes once. `archival_shard_close[k]` is
+    /// written insert-once by the block whose archival fold reached the
+    /// shard's end (`shards_closed_by`; `CLAIM_VERIFY_PERSONA_VIEW.md`
+    /// CVP-D4), and undone with it. A second insert for one shard is a fold
+    /// that closed it twice, refused before any journal entry. Bound at the
+    /// insert handle's open in `connect`.
+    ShardCloseRewritten,
     /// **SI-22** — the slash log is dense per height, and every row is an
     /// applied slash. `archival_slash_log`'s rows at height `h` are
     /// `(h, 0) … (h, n−1)` and no other
@@ -644,6 +653,16 @@ pub enum SettlementFault {
         /// The tree.
         persona: shekyl_types::PCanonicalId,
     },
+    /// The emission gather found a member with more Served rows at the
+    /// epoch than a holdings descriptor names, so no
+    /// `archival_market_member` row can hold its count (CVP-D2). Not a
+    /// state a chain can reach: the rows changed under the pass.
+    ServedPastHoldings {
+        /// The member.
+        persona: shekyl_types::PCanonicalId,
+        /// How many Served rows it has at the epoch.
+        served: u64,
+    },
     /// The settlement beacon's block is not recorded strictly below the
     /// connecting height. The slash grace puts it there on every schedule
     /// that has a response window; a re-pin that does not is this halt,
@@ -776,6 +795,7 @@ impl StoreInvariant {
             Self::BondRecordNotFresh => 19,
             Self::BondRecordAbsent => 20,
             Self::EpochCloseRewritten { .. } => 21,
+            Self::ShardCloseRewritten => 44,
             Self::SlashLogNotDense { .. } => 22,
             Self::AccruingNotSingular { .. } => 23,
             Self::ArchivalLengthsDisagree { .. } => 24,
@@ -912,11 +932,15 @@ impl core::fmt::Display for StoreInvariant {
                 "an Update of archival_bond names a persona the table does not hold; the \
                  replace was refused before any journal entry",
             ),
+            Self::ShardCloseRewritten => f.write_str(
+                "archival_shard_close already holds a close for a shard this block's archival \
+                 fold closed; a shard closes once, rebuild from the block corpus",
+            ),
             Self::EpochCloseRewritten { epoch } => write!(
                 f,
                 "settlement epoch {epoch} already has one of its frozen rows (archival_budget \
-                 from the close, archival_sigma_work / archival_r_market from the slash \
-                 pass); each is written once"
+                 from the close, archival_sigma_work / archival_r_market / \
+                 archival_market_member from the slash pass); each is written once"
             ),
             Self::SlashLogNotDense { height, observed } => match observed {
                 SlashFault::NotDense => write!(
@@ -968,6 +992,11 @@ impl core::fmt::Display for StoreInvariant {
                     f,
                     "settling complete tree {persona} for epoch {epoch} counted more passes \
                      than support draws issued; the settlement fold is defective"
+                ),
+                SettlementFault::ServedPastHoldings { persona, served } => write!(
+                    f,
+                    "member {persona} has {served} Served rows at epoch {epoch}, more than a \
+                     holdings descriptor names; the rows changed under the pass"
                 ),
                 SettlementFault::BeaconNotRecorded => write!(
                     f,
@@ -1161,6 +1190,7 @@ impl core::error::Error for StoreInvariant {
             | Self::BondRecordNotFresh
             | Self::BondRecordAbsent
             | Self::EpochCloseRewritten { .. }
+            | Self::ShardCloseRewritten
             | Self::SlashLogNotDense { .. }
             | Self::AccruingNotSingular { .. }
             | Self::ArchivalLengthsDisagree { .. }
