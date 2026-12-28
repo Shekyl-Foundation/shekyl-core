@@ -7478,6 +7478,150 @@ median or fee, no interpolation or addition across years.
    every matching role, seed and campaign. The age premium is bounded
    while the purse shrinks and honest work grows.
 
+**Method, 2026-12-28.** Predictions are in `31c867b413`. Repeat the
+§5.50 release command on standard baseline traffic. Each selected
+`market_observations` entry at year 1, 10 or 30 now includes `a4`.
+The 27 observations keep the three seeds and three honest sizes
+separate (10, claim capacity and 4,096). A later year alone still
+reads earlier prices without dispatching earlier placements. With
+placement off there are no market readings. The historical Stage 2
+A4 control still measures the incremental pool from a rising share.
+A flat share makes that increment zero. It leaves a purse for new
+bonds to divide with incumbents.
+
+**Limits on every result below, pending review.** Fresh yearly
+placement, one honest size at a time, zero operating cost and every
+market holder serving. The attacker holds each stuffed shard alone
+for the full annual rate except in the holder sensitivity. Gross
+income excludes the attacker's bond, claim and release fees, which
+favours the attacker. Sample cost at the stuffing year's last block.
+No feedback to the median, fee, demand or purse. No income estimate
+between samples. Do not add the annual rates or infer a crossover date.
+
+**Cost and reach, pending review.** For each stuffing year s, take
+the relay, miner unenforced (U) and miner enforced (E) columns of
+`miner_stuffer::envelope_at` on that year's last block. U can put
+zero-fee bodies in its block today. E pays the envelope's floor.
+This comparison does not simulate choosing a reference under Q9 or
+changing the fee split. Each miner uses its own cheapest packing
+from the same search. Costs are SKL per shard. Reach is whole shards
+at 10% and 33% of annual blocks, using the packing's blocks per
+shard. Honest closures count the actual increase in closed shards
+in s. All readings use the fresh yearly markets and limits above.
+
+| s | Honest closures | Relay | U | E | Blocks/shard U, E | Reach U 10%, 33% | Reach E 10%, 33% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 22,349 | 258.2552 | 243.8601 | 244.3740 | 159, 95 | 165, 545 | 276, 912 |
+| 10 | 23,101 | 196.3408 | 161.4531 | 168.0966 | 93, 93 | 282, 932 | 282, 932 |
+| 30 | 55,344 | 2.7676 | 0 | 1.1091 | 8, 11 | 3,285, 10,840 | 2,389, 7,884 |
+
+At years 1 and 10 both miners lost honest fees and incurred a size
+penalty. In year 1, U dropped one body and added one, E dropped two
+and added one. In year 10 both dropped two and added one. Only the
+100-shard campaign fits any of these four annual block budgets in
+either year. The year-30 block had free room. U added three bodies
+and E two, dropping none. Both can reach 1,000 shards there. Only
+U at 33% can reach 10,000. Neither reaches 50,000. The report marks
+each campaign against both budgets. A single packing cannot establish
+how often such room exists.
+
+**Annual gross income per shard in SKL, pending review.** Fresh
+yearly markets under the limits above. Compare the same delta at
+age zero and at the relative age reached by the reading year's
+reward close (`shard_age_milli` from the last block of s). At equal
+years no full epoch has passed. Each range gives the extrema over
+the five campaign sizes and nine separate markets, without averaging.
+The last three columns divide the held rate by the cost in s. JSON
+also gives each fresh ratio. Zero cost has no ratio or first count
+strictly below cost, both printed as null.
+
+| s → t | Held age (milli) | Fresh | Held | Held / relay | Held / U | Held / E |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 → 1 | 0 | 209.29–706.99 | 209.29–706.99 | 0.810–2.738 | 0.858–2.899 | 0.856–2.893 |
+| 1 → 10 | 897 | 13.58–16.57 | 28.69–46.26 | 0.111–0.179 | 0.118–0.190 | 0.117–0.189 |
+| 1 → 30 | 965 | 0.218–0.230 | 0.582–0.674 | 0.00225–0.00261 | 0.00239–0.00276 | 0.00238–0.00276 |
+| 10 → 10 | 0 | 13.58–16.57 | 13.58–16.57 | 0.069–0.084 | 0.084–0.103 | 0.081–0.099 |
+| 10 → 30 | 666 | 0.218–0.230 | 0.477–0.536 | 0.00243–0.00273 | 0.00295–0.00332 | 0.00284–0.00319 |
+| 30 → 30 | 0 | 0.218–0.230 | 0.218–0.230 | 0.079–0.083 | — | 0.197–0.207 |
+
+**Year 1 by campaign, pending review.** Fresh yearly placement,
+same limits. Ranges are across the nine markets. The first holder
+count below cost includes the attacker and agreed for all three
+prices and all nine markets. A sole holder on an equally fresh
+honest closure has the same per-shard work at the same denominator
+and avoids the stuffing outlay. The 22,349 honest closures do not
+establish that anyone could hold them alone.
+
+| Stuffed shards | Annual gross SKL per shard | First count below cost |
+| ---: | ---: | ---: |
+| 100 | 693.27–706.99 | 3 |
+| 1,000 | 679.12–692.28 | 3 |
+| 10,000 | 564.02–573.06 | 3 |
+| 50,000 | 321.69–324.61 | 2 |
+| 100,000 | 209.29–210.52 | 1 |
+
+**Accounting and hand check.** Use t's closed count, H's credited
+work and I's epoch purse. Sum `scarcity_micro` over four shards per
+bond and call `work_milli_from_micro` and `credited_work_milli` once
+per bond. Divide the purse by `reward_share_floor` per bond against
+honest plus attacker work. Multiply the resulting epoch reward by
+blocks per year divided by blocks per epoch, retaining fractional
+epochs. Compare annual income and cost by integer cross-products.
+At each additional holder count, add one more serving group on the
+campaign, grouped like the attacker. Recompute the work for all
+groups at the new count. K owns timing and L owns grouping.
+
+For example, two honest bonds credited 2,000 each and two attacker
+bonds credited 4,000 each divide 25 atomic units into 4, 4, 8 and 8
+with one left. At two epochs per year the attacker earns 4 per shard
+on eight shards. At two holders it earns 2 and at three it earns 1.
+For a cost of 2, equality still covers cost and the first count
+below cost is three.
+
+**Predictions graded, pending review.** Fresh yearly markets under
+the limits above.
+
+1. **Missed.** All three prices were below annual income through
+   50,000 shards at 1 → 1. The predicted range stopped at 1,000.
+   No later positive-cost comparison exceeded one. At 30 → 30,
+   U instead had positive gross income against zero stuffing cost.
+2. **Missed.** The first count was three for the first three early
+   campaigns, two for 50,000 and one for 100,000. At every later
+   reading the first count was one wherever cost was positive. The
+   two same-year age results did coincide throughout.
+3. **Mixed.** Enforcement raised miner cost by 0.21% at year 1
+   (inside the prediction) and 4.11% at year 10 (below it). Year 30
+   moved from zero to 1.1091 SKL, so the percentage prediction missed.
+4. **Held.** In all 135 later comparisons matched by role, seed and
+   campaign, the held annual rate exceeded the fresh rate at t and
+   stayed below the fresh rate at s.
+
+**Checks and time.** The manual release run took 5,583.908 s
+(1 h 33 min 3.908 s) through year 135, excluding compilation.
+The fold took 254.828 s, yearly pricing 176.978 s and placement
+including observation 5,151.641 s. Other checks ran concurrently.
+The selected JSON SHA-256 is
+`11aa02f5fe477a16a5aaa7b503285744dc169e0048a4953b06bb429ee5c06ae4`.
+The run used the instrument in `ac9dff1d3a` before the test additions
+and restoration of the existing minimum of one block in the shared
+capacity helper. All observed packings took at least eight blocks.
+Independent integer checks reproduced every capacity and reach flag.
+
+- Removing only `a4` reproduced the entire parsed §5.51 report,
+  including all 27 H and I observations and 297 placement cells.
+  All four historical Stage 2 fixtures matched byte for byte.
+- All 540 purse splits reconciled with the sum of individual division
+  remainders. The 1,620 comparisons were checked for the last covering
+  and first uncovered count where defined, including the cases with
+  no covering count. Independent arithmetic reproduced the ages,
+  payouts and ratios. The small tests check envelope columns against
+  the same block, including the zero-cost case.
+- The manual run stays outside PR CI. On the same build VM, the CI
+  profile nextest filter `test(/goal6::|miner_stuffer::|population::/)`
+  across both simulators took 2.279, 1.764 and 1.674 s before (21
+  tests), 1.799, 1.714 and 1.370 s after (22 tests), excluding
+  compilation. The difference is within run variation.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
