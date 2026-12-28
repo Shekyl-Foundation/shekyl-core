@@ -49,7 +49,7 @@ use shekyl_archival_fetch_sched::{FetchScheduler, ReadFailure};
 use shekyl_bundle_producer::WitnessRing;
 use shekyl_chain_rules::{CappedEpoch, Claimable, EpochFloor, Settling};
 use shekyl_p_host::DaemonTipCache;
-use shekyl_p_loopback::{endpoint_and_client, PFetchClient, PServeEndpoint, Timeouts};
+use shekyl_p_loopback::{endpoint_and_client, PFetchClient, TestEndpoint, Timeouts};
 use shekyl_types::archival::{SettlementEpochBlocks, SettlementOutcome};
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use tokio::sync::watch;
@@ -118,7 +118,7 @@ fn tip_of(chain: &[Mined]) -> BlockHeight {
 /// `receipts` picks the persona's resident receipt capability or, for the
 /// no-pass path, a receipt key that is not the persona's.
 struct Serving {
-    _endpoint: PServeEndpoint,
+    _endpoint: TestEndpoint,
     _holder: Option<shekyl_engine_core::__test_helpers::ReceiptKeyHolder>,
 }
 

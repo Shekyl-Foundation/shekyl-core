@@ -88,6 +88,8 @@ pub use onion::{
     evaluate_add_onion_reply, parse_service_id, AddOnion, AddOnionReplyError, OnionFlags, OnionKey,
     OnionPort, OnionPow, ServiceId, ONION_KEY_BYTES, SERVICE_ID_CHARS,
 };
+#[cfg(unix)]
+pub use onion::{PortLinePath, PortLinePathError, PORT_LINE_PATH_MAX_BYTES};
 pub use ready::{resume_lateness, wait_until_ready, Resume, WaitReadyError, RESUMED_AFTER};
 pub use safecookie::{verify_server_hash, ControlCookie, ServerVerified};
 pub use stream::{parse_stream_event, CircId, StreamEvent, StreamStatus};

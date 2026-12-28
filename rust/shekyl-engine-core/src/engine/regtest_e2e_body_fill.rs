@@ -33,7 +33,7 @@ use shekyl_archival_retention::{HoldingsDescriptor, HoldingsKind, ShardSet};
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_p_loopback::{
     client_through, fetch_target, DiscardTxs, ExpectedShard, FetchError, PFetchClient,
-    PServeEndpoint, RequestHeader, Timeouts, VerifiedShard,
+    RequestHeader, Timeouts, VerifiedShard,
 };
 use shekyl_types::{shard_of, ArchivalLength};
 use shekyl_wire::shard_frame::frame_rows_digest;
@@ -283,7 +283,7 @@ async fn draw_on_a_damaged_shard(
 ///
 /// [`PASS_ANCHOR_DEPTH_BLOCKS`]: shekyl_archival_retention::PASS_ANCHOR_DEPTH_BLOCKS
 struct Draws {
-    endpoint: PServeEndpoint,
+    endpoint: shekyl_p_serve::test_support::TestEndpoint,
     client: PFetchClient,
     receipt_key: shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey,
     anchor: shekyl_types::BlockHeight,
@@ -312,10 +312,8 @@ impl Draws {
         let provider = Arc::new(shekyl_p_serve::StoreShardProvider::new(Arc::new(
             stake.bodies.reads(),
         )));
-        let endpoint = PServeEndpoint::bind(provider, signer)
-            .await
-            .expect("bind the serving endpoint");
-        let client = client_through(endpoint.addr(), proving_timeouts()).await;
+        let endpoint = shekyl_p_serve::test_support::bind(provider, signer).await;
+        let client = client_through(endpoint.target().clone(), proving_timeouts()).await;
         let receipt_key = derive_archival_p_keys(
             &normalize_seed(seed),
             &derive_exit_keys(&normalize_seed(seed), Network::Regtest, SLOT)

@@ -24,7 +24,9 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # depends on this crate (`check_p_fetch_dep_cut.py` follows shipped edges).
 shekyl-p-fetch = { path = "../shekyl-p-fetch" }
 # The server half. No `test-signer`: the caller brings the `PassSigner`.
-shekyl-p-serve = { path = "../shekyl-p-serve" }
+# `test-support`: the endpoint binds at a place of its own, as production
+# binds it, and the shim connects to it as the host's Tor does.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-support"] }
 # The greeting `Isolation::Persona` sends. The shim is its other half.
 shekyl-socks = { path = "../shekyl-socks" }
 # `request_header` takes an ordinal `BlockHeight`; the fixture expectation

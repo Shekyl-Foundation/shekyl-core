@@ -100,9 +100,7 @@ use shekyl_p_fetch::{
     DiscardTxs, ExpectedShard, FetchError, FetchTarget, PFetchClient, RequestHeader,
     ServingEndpoint, Stall, Timeouts,
 };
-use shekyl_tor_control_client::control::onion::{
-    AddOnion, OnionFlags, OnionPort, OnionPow, ServiceId,
-};
+use shekyl_tor_control_client::control::onion::{AddOnion, OnionFlags, OnionPow, ServiceId};
 use shekyl_tor_control_client::control::{
     parse_socks_listeners, wait_until_ready, BootstrapReadiness, Command, DiskWrites,
     EventReceiver, EventSink, ManagedTor, Signal, SocksPort, SocksTimeout, TorControlClient,
@@ -111,7 +109,8 @@ use shekyl_tor_control_client::control::{
 use shekyl_types::PSlot;
 use zeroize::Zeroizing;
 
-use shekyl_p_serve::{PServeEndpoint, TestReceiptKeySigner};
+use shekyl_p_serve::test_support::{self, TestEndpoint};
+use shekyl_p_serve::{BindRefused, TestReceiptKeySigner};
 
 use crate::fixture::{FixtureShardProvider, FramedObject};
 use crate::measure::{FailureKind, Observation};
@@ -306,10 +305,11 @@ pub struct Persona {
     pub slot: PSlot,
     /// Its published onion.
     pub service_id: ServiceId,
-    /// The loopback endpoint tor forwards to — the **production** serving
-    /// loop (`shekyl_p_serve`), driven here with a fixture provider. The
-    /// spike measures what ships, not a lookalike.
-    pub endpoint: PServeEndpoint,
+    /// The endpoint tor forwards to — the **production** serving loop
+    /// (`shekyl_p_serve`), bound as production binds it and driven here
+    /// with a fixture provider. The spike measures what ships, not a
+    /// lookalike.
+    pub endpoint: TestEndpoint,
     /// What a daemon reads from the bond record before dialling: the
     /// endpoint column and the receipt key (`SF-D13`). Read once here at
     /// bring-up, from the same material the onion was published from.
@@ -519,8 +519,8 @@ pub enum ApparatusError {
     /// tor's reply carried no parseable service id, or published an id other
     /// than the one the derivation predicted.
     NoServiceId,
-    /// The serve endpoint could not bind loopback.
-    Bind(std::io::Error),
+    /// The serve endpoint could not bind.
+    Bind(BindRefused),
     /// Not every persona became reachable within [`PUBLISH_TIMEOUT`].
     NotReachable,
     /// A persona answered and the production client **refused** the
@@ -701,19 +701,17 @@ impl Apparatus {
                 shekyl_types::BlockHeight::from_raw(APPARATUS_OWN_HEIGHT),
             ));
             let verifying_key = signer.public_key().clone();
-            let endpoint = PServeEndpoint::bind(
+            let endpoint = test_support::try_bind(
                 Arc::new(FixtureShardProvider::with_framed(objects.clone())),
                 signer,
             )
             .await
             .map_err(ApparatusError::Bind)?;
-            let port = OnionPort::loopback(80, endpoint.addr())
-                .expect("PServeEndpoint always binds loopback");
             // MaxStreams is pinned conservatively here; see SPIKE-PIN-1 in the
             // measurement report. A shard read is one stream per connection and
             // the harness never opens more, so 8 leaves headroom without letting
             // one client hold many streams on a rendezvous circuit.
-            let request = AddOnion::new(identity.mint_onion_key(), port, 8)
+            let request = add_onion_to(identity.mint_onion_key(), endpoint.target(), 8)
                 .with_flags(OnionFlags { discard_pk: true })
                 .with_pow(postures[usize::try_from(slot.to_raw()).expect("slot fits usize")]);
             let reply = tor
@@ -1277,6 +1275,32 @@ where
             Err(e) => return Err(e),
         }
     }
+}
+
+/// `ADD_ONION` for the persona's endpoint at virtual port 80, as the
+/// serving host publishes it: the socket's port line on a Unix system
+/// (`SERVE_TARGET_SOCKET.md` `SH-4`), the loopback port on Windows (`SH-5`).
+#[cfg(unix)]
+fn add_onion_to(
+    key: shekyl_tor_control_client::control::onion::OnionKey,
+    target: &shekyl_p_serve::ServeTarget,
+    max_streams: u16,
+) -> AddOnion {
+    let path = shekyl_tor_control_client::control::PortLinePath::new(target.path())
+        .expect("a fixture socket path fits the port line");
+    AddOnion::new_unix(key, 80, path, max_streams)
+}
+
+/// See the Unix form.
+#[cfg(windows)]
+fn add_onion_to(
+    key: shekyl_tor_control_client::control::onion::OnionKey,
+    target: &shekyl_p_serve::ServeTarget,
+    max_streams: u16,
+) -> AddOnion {
+    let port = shekyl_tor_control_client::control::onion::OnionPort::loopback(80, target.addr())
+        .expect("the endpoint binds loopback");
+    AddOnion::new(key, port, max_streams)
 }
 
 #[cfg(test)]

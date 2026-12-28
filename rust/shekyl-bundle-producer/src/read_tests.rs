@@ -25,7 +25,7 @@ use shekyl_p_loopback::{
 use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 use super::*;
 use crate::outcome::ReadKey;
@@ -258,7 +258,9 @@ fn a_failure_with_no_exchange_is_stall_class() {
 
 /// A listener in front of `target` that records the request head of every
 /// connection, then forwards the conversation.
-async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
+async fn tap(
+    target: shekyl_p_loopback::ServeTarget,
+) -> (std::net::SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tap");
     let addr = listener.local_addr().expect("tap address");
     let heads = Arc::new(Mutex::new(Vec::new()));
@@ -269,6 +271,7 @@ async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<V
                 return;
             };
             let seen = Arc::clone(&seen);
+            let target = target.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 let mut byte = [0u8; 1];
@@ -279,7 +282,7 @@ async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<V
                     head.push(byte[0]);
                 }
                 seen.lock().expect("tap log").push(head.clone());
-                let Ok(mut upstream) = TcpStream::connect(target).await else {
+                let Ok(mut upstream) = shekyl_p_loopback::connect(&target).await else {
                     return;
                 };
                 if upstream.write_all(&head).await.is_err() {
@@ -312,7 +315,7 @@ async fn a_challenge_read_and_an_organic_read_differ_only_in_the_nonce() {
         timeouts(),
     )
     .await;
-    let (tapped, heads) = tap(endpoint.addr()).await;
+    let (tapped, heads) = tap(endpoint.target().clone()).await;
     let client = client_through(tapped, timeouts()).await;
     let scheduler = FetchScheduler::new(
         Arc::new(Facts),

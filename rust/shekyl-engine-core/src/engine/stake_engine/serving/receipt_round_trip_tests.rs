@@ -24,8 +24,7 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_host::{signer_at_synced_tip, PassKey};
 use shekyl_p_loopback::{
     endpoint_and_client, fetch_target, fixture_body, fixture_expectation, request_header,
-    DiscardTxs, FetchError, PFetchClient, PServeEndpoint, Timeouts, VerifiedShard,
-    FIXTURE_SHARD_ID,
+    DiscardTxs, FetchError, PFetchClient, TestEndpoint, Timeouts, VerifiedShard, FIXTURE_SHARD_ID,
 };
 use shekyl_types::BlockHeight;
 
@@ -51,7 +50,7 @@ fn proving_timeouts() -> Timeouts {
 
 /// The real endpoint over the fixture shard, signing with the receipt
 /// capability for `raw`, and a client aimed at it.
-async fn receipt_endpoint(stake: &StakeEngineHandle, raw: u32) -> (PServeEndpoint, PFetchClient) {
+async fn receipt_endpoint(stake: &StakeEngineHandle, raw: u32) -> (TestEndpoint, PFetchClient) {
     let key: Arc<dyn PassKey> = ResidentReceiptKey::new(stake, slot(raw));
     let signer = signer_at_synced_tip(key, BlockHeight::from_raw(OWN_HEIGHT), TIP_MAX_AGE);
     endpoint_and_client(FIXTURE_SHARD_ID, fixture_body(), signer, proving_timeouts()).await

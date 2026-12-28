@@ -1,0 +1,355 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Where the serving endpoint listens (`SERVE_TARGET_SOCKET.md` `SH-4` to
+//! `SH-8`).
+//!
+//! On Linux, macOS and FreeBSD the endpoint listens on a Unix stream socket
+//! and on nothing else: a [`ServeSocketName`] derived from the persona,
+//! inside a [`ServeSocketDir`] that is this account's alone. On Windows it
+//! listens on a loopback TCP port, because the pinned Windows Tor does not
+//! connect to a Unix socket (`SH-5`). Either way the bind is the only
+//! constructor of the [`ServeTarget`] it returns, so a Unix build holds no
+//! TCP target it could fall back to (`SH-9`).
+//!
+//! Every accepted connection gets the effective send buffer of
+//! [`crate::serve::EffectiveSendBuffer::ruled`] before its first write
+//! (§5.2): the size is set on each socket and does not rest on whether a
+//! listener's size is inherited.
+
+use std::io;
+#[cfg(windows)]
+use std::net::{Ipv4Addr, SocketAddr};
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
+
+use tokio::io::{AsyncRead, AsyncWrite};
+
+#[cfg(unix)]
+use shekyl_os_account::directory::{account_alone, AccountAloneFault};
+#[cfg(unix)]
+use shekyl_owner_socket::{bind_owner_only_socket, OwnerSocketRefusal};
+
+use crate::serve::{EffectiveSendBuffer, InstalledSendBufferError};
+
+/// cSHAKE256 customization of [`ServeSocketName::derive`]
+/// (`SERVE_TARGET_SOCKET.md` `SH-7`). Its own row in
+/// `CRYPTO_DOMAIN_REGISTRY.tsv`: the rendezvous name answers "where does a
+/// client find this daemon", and this name answers nothing for a client.
+pub const SERVE_SOCKET_NAME_DST: &[u8] = b"shekyl/serve-socket-name-v1";
+
+/// Length of the genesis-derived network id the name is derived from
+/// (`shekyl-network`'s `NetworkId`).
+pub const SERVE_SOCKET_NETWORK_ID_LEN: usize = 16;
+
+/// Length of the onion address's public key the name is derived from: the
+/// 32-byte v3 key.
+pub const SERVE_SOCKET_ONION_KEY_LEN: usize = 32;
+
+/// Bytes of the digest a [`ServeSocketName`] keeps; written as twice as many
+/// hexadecimal digits.
+pub const SERVE_SOCKET_NAME_DIGEST_LEN: usize = 12;
+
+const NAME_PREFIX: &str = "shekyl-serve-";
+const NAME_SUFFIX: &str = ".sock";
+
+/// Length of a [`ServeSocketName`]'s file name in bytes. Fixed, which is
+/// what lets a directory's bound be a constant (§4.3).
+pub const SERVE_SOCKET_FILE_NAME_LEN: usize =
+    NAME_PREFIX.len() + 2 * SERVE_SOCKET_NAME_DIGEST_LEN + NAME_SUFFIX.len();
+
+const _: () = assert!(
+    SERVE_SOCKET_FILE_NAME_LEN == 42,
+    "§4.3's bound counts 42 bytes"
+);
+
+/// The serving socket's file name: `shekyl-serve-<24 hexadecimal
+/// digits>.sock` (`SH-7`).
+///
+/// Derived, not readable: nothing a person typed becomes a path component,
+/// and the length is fixed. The same persona on the same network has the
+/// same name at every start, so a start recognises its own stale socket and
+/// a second host for one persona under one account meets the first at one
+/// path and is refused (`SH-8`). The name exists only inside a directory
+/// the host has verified is this account's alone ([`ServeSocketDir`],
+/// `SH-Q3`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ServeSocketName([u8; SERVE_SOCKET_NAME_DIGEST_LEN]);
+
+impl ServeSocketName {
+    /// The name of the persona whose onion key is `onion_public_key`, on the
+    /// network `network_id`.
+    ///
+    /// cSHAKE256 under [`SERVE_SOCKET_NAME_DST`] over the network id followed
+    /// by the key; the first [`SERVE_SOCKET_NAME_DIGEST_LEN`] bytes. Both
+    /// inputs are of fixed length, so the input needs no length prefix.
+    #[must_use]
+    pub fn derive(
+        network_id: &[u8; SERVE_SOCKET_NETWORK_ID_LEN],
+        onion_public_key: &[u8; SERVE_SOCKET_ONION_KEY_LEN],
+    ) -> Self {
+        let mut input = [0u8; SERVE_SOCKET_NETWORK_ID_LEN + SERVE_SOCKET_ONION_KEY_LEN];
+        input[..SERVE_SOCKET_NETWORK_ID_LEN].copy_from_slice(network_id);
+        input[SERVE_SOCKET_NETWORK_ID_LEN..].copy_from_slice(onion_public_key);
+        let digest = shekyl_crypto_hash::cshake256_32(SERVE_SOCKET_NAME_DST, &input);
+        let mut name = [0u8; SERVE_SOCKET_NAME_DIGEST_LEN];
+        name.copy_from_slice(&digest[..SERVE_SOCKET_NAME_DIGEST_LEN]);
+        Self(name)
+    }
+
+    /// The file name: `shekyl-serve-<hex>.sock`, lowercase hexadecimal.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        let mut text = String::with_capacity(SERVE_SOCKET_FILE_NAME_LEN);
+        text.push_str(NAME_PREFIX);
+        for byte in self.0 {
+            text.push(hex_digit(byte >> 4));
+            text.push(hex_digit(byte & 0x0f));
+        }
+        text.push_str(NAME_SUFFIX);
+        text
+    }
+}
+
+impl std::fmt::Debug for ServeSocketName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Derived from a public onion address, and visible only inside a
+        // directory this account alone can read; printed as the file name.
+        f.debug_tuple("ServeSocketName")
+            .field(&self.file_name())
+            .finish()
+    }
+}
+
+/// The lowercase hexadecimal digit for `nibble` (below 16).
+fn hex_digit(nibble: u8) -> char {
+    char::from(b"0123456789abcdef"[usize::from(nibble & 0x0f)])
+}
+
+/// A directory this account alone can enter, where the serving socket may
+/// be bound (`SH-6`, `SH-Q3`).
+///
+/// The only constructor is [`Self::assert`], and the bind takes this value,
+/// not a path: there is no form of the bind that takes a bare path. The
+/// bind checks the directory again, through the descriptor it holds from
+/// the decision through the listen.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeSocketDir(PathBuf);
+
+#[cfg(unix)]
+impl ServeSocketDir {
+    /// `dir`, once it is this account's alone: not a link, owned by this
+    /// account, and not enterable by its group or by others.
+    ///
+    /// # Errors
+    /// [`AccountAloneFault`]: which condition the directory fails. The host
+    /// does not adopt a directory that fails: it is a start failure (§4.6).
+    pub fn assert(dir: &Path) -> Result<Self, AccountAloneFault> {
+        account_alone(dir, shekyl_os_account::effective_uid())?;
+        Ok(Self(dir.to_owned()))
+    }
+
+    /// The directory.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The path the socket called `name` has in this directory.
+    #[must_use]
+    pub fn socket_path(&self, name: &ServeSocketName) -> PathBuf {
+        self.0.join(name.file_name())
+    }
+}
+
+/// Where a bound endpoint listens: the onion's port target.
+///
+/// The bind is its only constructor. On a Unix system its only form is the
+/// socket path the bind returned; on Windows, the loopback address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeTarget(Target);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Target {
+    #[cfg(unix)]
+    Socket(PathBuf),
+    #[cfg(windows)]
+    Loopback(SocketAddr),
+}
+
+impl ServeTarget {
+    /// The socket's path.
+    #[cfg(unix)]
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        match &self.0 {
+            Target::Socket(path) => path,
+        }
+    }
+
+    /// The loopback address.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn addr(&self) -> SocketAddr {
+        match self.0 {
+            Target::Loopback(addr) => addr,
+        }
+    }
+}
+
+/// Why the endpoint bound nothing.
+#[derive(Debug)]
+pub enum BindRefused {
+    /// The owner-only socket could not be bound: its directory, what was at
+    /// its path, or the socket itself (`SH-8`, §4.6).
+    #[cfg(unix)]
+    Socket(OwnerSocketRefusal),
+    /// The listener could not be created or handed to the runtime.
+    Io(io::Error),
+}
+
+impl std::fmt::Display for BindRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(unix)]
+            Self::Socket(refusal) => write!(f, "the serving socket was not bound: {refusal:?}"),
+            Self::Io(error) => write!(f, "the serving listener was not created: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BindRefused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            #[cfg(unix)]
+            Self::Socket(_) => None,
+            Self::Io(error) => Some(error),
+        }
+    }
+}
+
+/// A listener the accept loop takes connections from.
+pub(crate) trait Accepting: Send + Sync + 'static {
+    /// One accepted connection.
+    type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
+
+    /// The next connection.
+    fn accept(&self) -> impl std::future::Future<Output = io::Result<Self::Stream>> + Send;
+
+    /// Set the effective send buffer on `stream` before its first write.
+    fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError>;
+}
+
+#[cfg(unix)]
+impl Accepting for tokio::net::UnixListener {
+    type Stream = tokio::net::UnixStream;
+
+    async fn accept(&self) -> io::Result<Self::Stream> {
+        tokio::net::UnixListener::accept(self)
+            .await
+            .map(|(stream, _peer)| stream)
+    }
+
+    fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError> {
+        EffectiveSendBuffer::ruled()
+            .apply(&socket2::SockRef::from(stream))
+            .map(|_installed| ())
+    }
+}
+
+#[cfg(windows)]
+impl Accepting for tokio::net::TcpListener {
+    type Stream = tokio::net::TcpStream;
+
+    async fn accept(&self) -> io::Result<Self::Stream> {
+        // The peer address is dropped here: it is a forensic surface and
+        // nothing in the endpoint may record it.
+        tokio::net::TcpListener::accept(self)
+            .await
+            .map(|(stream, _peer)| stream)
+    }
+
+    fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError> {
+        EffectiveSendBuffer::ruled()
+            .apply(&socket2::SockRef::from(stream))
+            .map(|_installed| ())
+    }
+}
+
+/// Bind the serving socket `name` in `dir` (`SH-4`, `SH-8`).
+///
+/// Through `shekyl-owner-socket`'s one bind: the directory is checked again
+/// through a held descriptor, a stale socket of this account is removed,
+/// a live one or anything else at the path refuses the start, and the
+/// socket is narrowed to the owner before it listens.
+#[cfg(unix)]
+pub(crate) fn bind_socket(
+    dir: &ServeSocketDir,
+    name: &ServeSocketName,
+) -> Result<(tokio::net::UnixListener, ServeTarget), BindRefused> {
+    let path = dir.socket_path(name);
+    let listener = bind_owner_only_socket(&path).map_err(BindRefused::Socket)?;
+    let listener = listener.into_tokio().map_err(BindRefused::Io)?;
+    Ok((listener, ServeTarget(Target::Socket(path))))
+}
+
+/// Bind an ephemeral loopback port (`SH-5`): `127.0.0.1:0`, never a
+/// routable interface and never a wildcard.
+#[cfg(windows)]
+pub(crate) async fn bind_loopback() -> Result<(tokio::net::TcpListener, ServeTarget), BindRefused> {
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .await
+        .map_err(BindRefused::Io)?;
+    let addr = listener.local_addr().map_err(BindRefused::Io)?;
+    Ok((listener, ServeTarget(Target::Loopback(addr))))
+}
+
+/// Remove the socket at `target` when its endpoint stops (`SH-8`). Only the
+/// name this endpoint derived and bound, and only while it is still a
+/// socket: the directory is shared with the account's other sockets, and it
+/// is never listed.
+#[cfg(unix)]
+pub(crate) fn remove_socket(target: &ServeTarget) {
+    use std::os::unix::fs::FileTypeExt;
+
+    let path = target.path();
+    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket()) {
+        // A failure leaves a stale socket, which the next start removes.
+        drop(std::fs::remove_file(path));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ServeSocketName, SERVE_SOCKET_FILE_NAME_LEN};
+
+    /// The name's shape: the prefix, 24 lowercase hexadecimal digits, the
+    /// suffix, 42 bytes. Red edit: keep 16 bytes of the digest, and the
+    /// length fails.
+    #[test]
+    fn a_serve_socket_name_is_42_bytes_of_carried_characters() {
+        let name = ServeSocketName::derive(&[7; 16], &[9; 32]).file_name();
+        assert_eq!(name.len(), SERVE_SOCKET_FILE_NAME_LEN);
+        let digits = name
+            .strip_prefix("shekyl-serve-")
+            .and_then(|rest| rest.strip_suffix(".sock"))
+            .expect("prefix and suffix");
+        assert_eq!(digits.len(), 24);
+        assert!(digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    }
+
+    /// Each input moves the name: a persona on two networks, and two
+    /// personas on one, never meet at one path.
+    #[test]
+    fn the_network_and_the_onion_key_each_move_the_name() {
+        let base = ServeSocketName::derive(&[1; 16], &[2; 32]);
+        assert_ne!(base, ServeSocketName::derive(&[3; 16], &[2; 32]));
+        assert_ne!(base, ServeSocketName::derive(&[1; 16], &[4; 32]));
+        assert_eq!(base, ServeSocketName::derive(&[1; 16], &[2; 32]));
+    }
+}

@@ -6154,9 +6154,13 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // A post goes out only while its persona's onion is up, and the onion
     // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
     // serving leg starts it, on the pinned Tor, as in the wallet server.
-    let tor_file = crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
-        .expect("the pinned Tor is a file");
-    let cadence = super::Engine::start_cadence(&arc, &tor_file).await;
+    // The socket goes where a wallet run as a person puts it.
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
+            .expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let cadence = super::Engine::start_cadence(&arc, &options).await;
 
     // Mine toward the due block a few blocks at a time, letting the wallet
     // catch up and the driver tick between batches, until the driver has
@@ -6330,7 +6334,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         &daemon,
         &mut partner,
         &arc,
-        &tor_file,
+        &options,
         p_slot,
     )
     .await;
@@ -7114,9 +7118,11 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Tor, from the bond on: its endpoint is the bond record's.
     // The binary reaches serving as the wallet server's does: the host's
     // `tor-file` option, resolved once, handed to the start.
-    let tor_file =
-        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file");
-    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &tor_file)
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &options)
         .await
         .unwrap_or_else(|e| daemon.panic_with_log("start_serving_if_staker", format!("{e:?}")))
         .expect("a staker with a confirmed bond starts a serving host");

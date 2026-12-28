@@ -1393,6 +1393,32 @@ pub(crate) fn test_creds() -> Credentials<'static> {
     Credentials::password_only(b"correct horse battery staple")
 }
 
+/// Serving options for an engine on `tmp`: discovery for Tor, and the
+/// serving socket in a directory of the test's own inside `tmp`, this
+/// account's alone as the host asserts (`SERVE_TARGET_SOCKET.md` §4.3). Two
+/// tests that serve the same fixture persona do not meet at one name.
+pub(crate) fn serving_options(tmp: &TempDir) -> crate::ServingOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let dir = tmp.path().join("serve");
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("the test's socket directory: {e}"),
+        }
+        crate::ServingOptions::new(
+            crate::TorFile::discover(),
+            crate::ServeSocketPlace::Named(dir),
+        )
+    }
+    #[cfg(windows)]
+    {
+        let _ = tmp;
+        crate::ServingOptions::new(crate::TorFile::discover(), crate::ServeSocketPlace::Session)
+    }
+}
+
 /// A fresh **non-staker** full engine (no bond record → `stake_handle()` is
 /// `None`), on its own tempdir.
 pub(crate) fn non_staker_engine(seed_multiplier: u8) -> (TempDir, Engine<SoloSigner>) {

@@ -46,7 +46,7 @@ async fn eventually(mut probe: impl FnMut() -> bool, what: &str) {
 /// restarts it after the running task dies mid-session.
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
     crate::engine::test_support::serve_persona(&engine, 3).await;
     let arc = Arc::new(RwLock::new(engine));
 
@@ -55,7 +55,7 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
     let legs = production_legs(
         Arc::downgrade(&arc),
         &arc.read().await.scanner.port().clone(),
-        &crate::TorFile::discover(),
+        &crate::engine::test_support::serving_options(&tmp),
         &slot,
         &alarms,
         &crate::engine::body_reconcile::ShardAlarms::default(),
@@ -138,7 +138,7 @@ async fn serving_liveness_leg_starts_and_restarts_a_dead_serving_task() {
 /// with no tick between.
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 23).await;
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 23).await;
     let stake = engine.stake_handle().expect("staker has a StakeEngine");
     let arc = Arc::new(RwLock::new(engine));
 
@@ -147,7 +147,7 @@ async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
     let legs = production_legs(
         Arc::downgrade(&arc),
         &arc.read().await.scanner.port().clone(),
-        &crate::TorFile::discover(),
+        &crate::engine::test_support::serving_options(&tmp),
         &slot,
         &alarms,
         &crate::engine::body_reconcile::ShardAlarms::default(),
@@ -221,7 +221,7 @@ async fn serving_liveness_leg_follows_the_serving_slot_between_ticks() {
 /// serving it starts nothing in its place.
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 19).await;
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 19).await;
     crate::engine::test_support::serve_persona(&engine, 3).await;
     let stake = engine.stake_handle().expect("staker has a StakeEngine");
     let arc = Arc::new(RwLock::new(engine));
@@ -231,7 +231,7 @@ async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
     let legs = production_legs(
         Arc::downgrade(&arc),
         &arc.read().await.scanner.port().clone(),
-        &crate::TorFile::discover(),
+        &crate::engine::test_support::serving_options(&tmp),
         &slot,
         &alarms,
         &crate::engine::body_reconcile::ShardAlarms::default(),
@@ -295,7 +295,7 @@ async fn serving_liveness_leg_stops_the_host_of_a_persona_that_stopped() {
 /// on the failed query with the host still up.
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_engine() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 23).await;
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 23).await;
     crate::engine::test_support::serve_persona(&engine, 3).await;
     let stake = engine.stake_handle().expect("staker has a StakeEngine");
     let arc = Arc::new(RwLock::new(engine));
@@ -305,7 +305,7 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
     let legs = production_legs(
         Arc::downgrade(&arc),
         &arc.read().await.scanner.port().clone(),
-        &crate::TorFile::discover(),
+        &crate::engine::test_support::serving_options(&tmp),
         &slot,
         &alarms,
         &crate::engine::body_reconcile::ShardAlarms::default(),
@@ -369,7 +369,7 @@ async fn serving_liveness_leg_stops_a_stopped_personas_host_without_the_stake_en
 /// `start_serving_if_staker`, and the slot still names persona 3.
 #[tokio::test(flavor = "multi_thread")]
 async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
-    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 29).await;
+    let (tmp, engine) = crate::engine::test_support::staker_engine(3, 29).await;
     crate::engine::test_support::serve_persona(&engine, 3).await;
     let stake = engine.stake_handle().expect("staker has a StakeEngine");
     let arc = Arc::new(RwLock::new(engine));
@@ -379,7 +379,7 @@ async fn serving_liveness_leg_ends_a_stopped_persona_still_on_the_slot() {
     let legs = production_legs(
         Arc::downgrade(&arc),
         &arc.read().await.scanner.port().clone(),
-        &crate::TorFile::discover(),
+        &crate::engine::test_support::serving_options(&tmp),
         &slot,
         &alarms,
         &crate::engine::body_reconcile::ShardAlarms::default(),

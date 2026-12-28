@@ -1,0 +1,15 @@
+{
+  "_comment": [
+    "Known-answer vectors for the serving socket's file name of",
+    "shekyl-p-serve (SERVE_TARGET_SOCKET.md SH-7). Produced by generate.py",
+    "beside this file, which carries its own cSHAKE256 and shares no code",
+    "with the Rust crate.",
+    "vectors_sha256_hex covers the exact on-disk bytes of vectors.json.",
+    "Regenerate only for a deliberate change of encoding, which is a new",
+    "customization string, never an edit to these values."
+  ],
+  "check_command": "python3 docs/test_vectors/SERVE_SOCKET_NAME_V1/generate.py --check",
+  "derivation_version": "v1",
+  "regeneration_command": "python3 docs/test_vectors/SERVE_SOCKET_NAME_V1/generate.py",
+  "vectors_sha256_hex": "e7fa9a7bcdfa43eff87344c2cf21afa924863eaa52b32d92c3f59d370b5e649e"
+}

@@ -196,7 +196,7 @@ impl HolderSource for Holders {
 }
 
 struct Stack {
-    endpoint: shekyl_p_loopback::PServeEndpoint,
+    endpoint: shekyl_p_loopback::TestEndpoint,
     facts: Arc<Facts>,
     holders: Arc<Holders>,
     scheduler: Arc<FetchScheduler<Facts, Holders>>,
@@ -341,7 +341,7 @@ fn own_tor_down_is_one_refusal_and_no_holders_failure() {
 async fn tor_lost_mid_fetch_is_the_last_attempt_and_the_only_one_of_its_kind() {
     // Every holder answers 404 while Tor runs; it runs for one dial.
     let s = stack(FIXTURE_SHARD_ID + 7, 5).await;
-    let proxy = spawn_forwarder(s.endpoint.addr()).await;
+    let proxy = spawn_forwarder(s.endpoint.target().clone()).await;
     let looked_up = Arc::new(AtomicUsize::new(0));
     let asked = Arc::clone(&looked_up);
     let client = PFetchClient::with_route(
@@ -1285,7 +1285,7 @@ fn receipt_holder(key: &FnDsaHybridPublicKey) -> Holder {
 /// A scheduler over an endpoint that closes its responses with scheme-3
 /// receipts, and that endpoint's receipt key.
 async fn receipt_stack() -> (
-    shekyl_p_loopback::PServeEndpoint,
+    shekyl_p_loopback::TestEndpoint,
     Arc<FetchScheduler<Facts, Holders>>,
     FnDsaHybridPublicKey,
 ) {
@@ -1417,7 +1417,7 @@ impl Gate {
 }
 
 struct Gated {
-    _endpoint: shekyl_p_loopback::PServeEndpoint,
+    _endpoint: shekyl_p_loopback::TestEndpoint,
     gate: Gate,
     facts: Arc<Facts>,
     holders: Arc<Holders>,
@@ -1439,7 +1439,7 @@ async fn gated(forward: usize, slots: Option<std::num::NonZeroUsize>) -> Gated {
         ephemeral_timeouts(),
     )
     .await;
-    let target = endpoint.addr();
+    let target = endpoint.target().clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     let accepts = Arc::new(AtomicUsize::new(0));
@@ -1457,8 +1457,9 @@ async fn gated(forward: usize, slots: Option<std::num::NonZeroUsize>) -> Gated {
                     accepted = listener.accept() => {
                         let Ok((mut socket, _)) = accepted else { return };
                         if accepts.fetch_add(1, Ordering::SeqCst) < forward {
+                            let target = target.clone();
                             tokio::spawn(async move {
-                                if let Ok(mut upstream) = tokio::net::TcpStream::connect(target).await {
+                                if let Ok(mut upstream) = shekyl_p_loopback::connect(&target).await {
                                     let _closed =
                                         tokio::io::copy_bidirectional(&mut socket, &mut upstream).await;
                                 }

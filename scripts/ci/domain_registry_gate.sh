@@ -499,7 +499,9 @@ count_pattern() {
 # tests read the checksum through the armor.
 # The OKC-Q1 build slice 1 (OKC-D2) adds no site: shekyl/claim-anchor-v1
 # is a NameDomain, framed through the envelope's one cSHAKE site.
-MECH1_EXPECTED=81
+# The serving socket's file name (SERVE_TARGET_SOCKET.md SH-7) adds one
+# site, ServeSocketName::derive: shekyl/serve-socket-name-v1.
+MECH1_EXPECTED=82
 mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2

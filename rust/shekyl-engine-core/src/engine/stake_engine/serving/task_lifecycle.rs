@@ -185,7 +185,9 @@ fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
     .expect("a private directory")
 }
 
-fn serving_identity() -> PersonaServing {
+/// A persona of its own: a fresh onion, so its serving socket's name is
+/// its own, in a directory of the test's own inside `dir`.
+fn serving_identity(dir: &tempfile::TempDir) -> PersonaServing {
     PersonaServing {
         slot: shekyl_types::PSlot::from_raw(0),
         identity: OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG")),
@@ -206,6 +208,8 @@ fn serving_identity() -> PersonaServing {
             ))
             .expect("ephemeral body store"),
         ),
+        network_id: [0x5e; 16],
+        socket_place: crate::engine::test_support::serving_options(dir).socket_place,
     }
 }
 
@@ -323,7 +327,7 @@ async fn the_board_stops_saying_not_serving_as_soon_as_the_host_is_up() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -368,7 +372,7 @@ async fn a_start_is_held_until_the_daemon_gives_a_tip() {
     let alarms = Arc::new(OperatorAlarms::new());
     let admission = Admission::for_test();
     let (source, feed) = tip_channel();
-    let mut serving = serving_identity();
+    let mut serving = serving_identity(&dir);
     let tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
     serving.tip = Arc::clone(&tip);
     source.publish(TipReading::NotFollowing(NotFollowing::NoPeers));
@@ -452,7 +456,7 @@ async fn a_start_cancelled_while_held_leaves_the_admission_free() {
     let alarms = Arc::new(OperatorAlarms::new());
     let admission = Admission::for_test();
     let (_source, feed) = tip_channel();
-    let mut serving = serving_identity();
+    let mut serving = serving_identity(&dir);
     serving.tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
 
     let handle = spawn_serving_task(
@@ -495,7 +499,7 @@ async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
 
     let failed = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(true),
         Arc::clone(&alarms),
         immediate(),
@@ -515,7 +519,7 @@ async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
 
     let served = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -547,7 +551,7 @@ async fn the_posture_and_cut_totals_track_the_host_and_clear_on_shutdown() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -619,7 +623,7 @@ async fn a_persona_has_no_posture_until_its_bond_is_mined() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         EngineServeSetPinner::new(curve_tree, daemon.clone(), [7; 32], source::test_bodies()),
         Arc::clone(&alarms),
         ServingConfig {
@@ -679,7 +683,7 @@ async fn shutdown_completes_while_a_refresh_is_wedged_on_the_actor() {
     };
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         wedging,
         Arc::clone(&alarms),
         ServingConfig {
@@ -731,7 +735,7 @@ async fn shutdown_completes_while_the_post_start_read_is_wedged() {
     let wedged = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         PostStartReadWedge {
             inner: pinner(false),
             facts_answered: std::sync::atomic::AtomicUsize::new(0),
@@ -780,7 +784,7 @@ async fn a_started_host_observes_disk_headroom() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -829,7 +833,7 @@ async fn a_started_host_watches_its_serve_health() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -874,7 +878,7 @@ async fn an_unreadable_disk_path_disarms_without_killing_the_task() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -913,7 +917,7 @@ async fn a_failed_start_lands_on_the_board() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(true),
         Arc::clone(&alarms),
         immediate(),
@@ -956,7 +960,7 @@ async fn a_second_host_starts_on_the_first_ones_shutdown() {
         let alarms = Arc::new(OperatorAlarms::new());
         let handle = spawn_serving_task(
             churning_tor(&dir),
-            serving_identity(),
+            serving_identity(&dir),
             pinner(false),
             Arc::clone(&alarms),
             immediate(),
@@ -990,7 +994,7 @@ async fn a_second_host_is_refused_while_the_first_serves() {
     let start = |dir: &tempfile::TempDir, alarms: &Arc<OperatorAlarms>| {
         spawn_serving_task(
             churning_tor(dir),
-            serving_identity(),
+            serving_identity(dir),
             pinner(false),
             Arc::clone(alarms),
             immediate(),
@@ -1048,7 +1052,7 @@ async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -1109,7 +1113,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         tor,
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -1148,7 +1152,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     let next_alarms = Arc::new(OperatorAlarms::new());
     let next = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&next_alarms),
         immediate(),

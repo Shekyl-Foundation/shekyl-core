@@ -149,10 +149,10 @@ impl std::fmt::Debug for SelfHostedPipe {
 /// ([`shekyl_engine_core::TorFile`]).
 pub const TOR_FILE_OPTION: &str = "tor-file";
 
-/// The resolved `tor-file` option a host passes in ([`ServerConfig::tor_file`],
-/// [`spawn_in_process`]), and its refusal, re-exported so a host reaches them
-/// through this crate.
-pub use shekyl_engine_core::{TorFile, TorFileRefused};
+/// The resolved `tor-file` option a host passes in ([`ServerConfig::serving`],
+/// [`spawn_in_process`]), its refusal, and the serving options it is one of,
+/// re-exported so a host reaches them through this crate.
+pub use shekyl_engine_core::{ServeSocketPlace, ServingOptions, TorFile, TorFileRefused};
 
 /// Server configuration.
 #[derive(Clone)]
@@ -171,10 +171,13 @@ pub struct ServerConfig {
     /// Argon2id cost for `create_wallet` / password rotation.
     /// Production uses [`KdfParams::default`]; tests may clamp.
     pub kdf: KdfParams,
-    /// The `tor-file` option, resolved: the Tor binary a serving wallet
-    /// runs. Machine-scoped, so an option of the process, never stored with
-    /// a wallet.
-    pub tor_file: shekyl_engine_core::TorFile,
+    /// The serving host's options, resolved: the Tor binary a serving
+    /// wallet runs (`tor-file`), and the directory its serving socket goes
+    /// in, which is this server's own socket's directory when the operator
+    /// named one (`rpc-socket-file`), and otherwise the account's session
+    /// directory (`SERVE_TARGET_SOCKET.md` §4.3). Machine-scoped, so options
+    /// of the process, never stored with a wallet.
+    pub serving: ServingOptions,
 }
 
 /// Manual (not derived): the daemon address may carry digest credentials in
@@ -189,7 +192,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("daemon", &self.daemon)
             .field("auth", &self.auth)
             .field("kdf", &self.kdf)
-            .field("tor_file", &self.tor_file)
+            .field("serving", &self.serving)
             .finish()
     }
 }
@@ -226,7 +229,7 @@ impl AppState {
                 config.wallet_dir,
                 config.network,
                 config.daemon,
-                config.tor_file,
+                config.serving,
             )),
             auth: Arc::new(config.auth),
             kdf: config.kdf,
@@ -1061,7 +1064,9 @@ fn private_config(
         daemon,
         auth: AuthConfig::Disabled,
         kdf: KdfParams::default(),
-        tor_file,
+        // The in-process directory is this server's to delete; a serving
+        // socket goes in the session directory.
+        serving: ServingOptions::new(tor_file, ServeSocketPlace::Session),
     }
 }
 
@@ -1176,7 +1181,7 @@ mod tests {
                 crate::auth::BasicCredential::new("rpcuser", "opensesame").expect("a credential"),
             ),
             kdf: KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: ServingOptions::new(TorFile::discover(), ServeSocketPlace::Session),
         };
 
         for rendered in [format!("{config:?}"), format!("{:?}", config.auth)] {
@@ -1224,7 +1229,7 @@ mod tests {
             },
             auth,
             kdf: KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: ServingOptions::new(TorFile::discover(), ServeSocketPlace::Session),
         }
     }
 

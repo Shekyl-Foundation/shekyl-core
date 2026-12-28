@@ -3,59 +3,40 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The persona's send buffer, and the two ways it is installed.
+//! The persona's send buffer (`SERVE_TARGET_SOCKET.md` §5.2, `SH-Q4`).
 //!
-//! [`SEND_BUFFER_BYTES`] is the size the TCP listener passes to `SO_SNDBUF`
-//! ([`install_listener_send_buffer`]). The kernel multiplies that ask by
-//! [`SEND_BUFFER_KERNEL_SCALE`], so on Linux the socket reports twice the
-//! constant. The stall assertion uses that product, because that is the
-//! buffer the listener installs today.
-//!
-//! The serve-pace probe, and the Unix-socket cutover when it lands, name
-//! the size the socket should report. `EffectiveSendBuffer::apply` divides
-//! by the kernel scale and is the only `SO_SNDBUF` for that size. It is
-//! compiled for tests and `bench-internals`. What comes back is the size
-//! that was passed and the size the socket reported. The listener does not
-//! call `apply` yet: doing so would halve the Linux buffer.
+//! [`SEND_BUFFER_BYTES`] is the size each accepted socket reports. The
+//! endpoint installs it on every accepted connection, over the Unix socket
+//! and over TCP alike, through [`EffectiveSendBuffer::apply`]: the one
+//! `SO_SNDBUF` call, which divides by [`SEND_BUFFER_KERNEL_SCALE`] and reads
+//! the size back. A socket that reports another size is not served.
 
 use std::io;
 
-use tokio::net::TcpListener;
-
 use shekyl_types::SHARD_LENGTH;
 
-/// The send buffer asked for on every accepted TCP connection.
+/// The send buffer each accepted connection reports: 16,384 bytes (Rick,
+/// 2026-12-27, `SH-Q4` amended).
 ///
 /// A full socket is reported writable again only once enough of its buffer
-/// has drained: on Linux a third, and nothing here relies on less than all
-/// of it. So a buffer has to drain inside [`super::WRITE_STALL_TIMEOUT`] at the
-/// slowest pace this endpoint serves, or that clock runs out on a peer that
-/// never stopped reading. That pace is a whole shard in [`super::WRITE_TIMEOUT`],
-/// 5,000 bytes a second, which drains 150,000 bytes in the stall bound.
-/// Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`;
-/// [`SEND_BUFFER_KERNEL_SCALE`]), so on Linux the buffer is 131,072 bytes.
+/// has drained, and the stall rule reads that report. So the buffer has to
+/// drain inside [`super::WRITE_STALL_TIMEOUT`] at the slowest pace this
+/// buffer is sized for: a whole shard in [`super::WRITE_TIMEOUT`], 5,000
+/// bytes a second, which drains 150,000 bytes in the stall bound.
 ///
-/// Left alone, Linux grows the buffer to 4 MiB, more than a whole shard.
-/// The persona then has most of the body accepted at once and hears nothing
-/// for minutes while a slow circuit drains it.
+/// Left alone, Linux grows a TCP buffer to 4 MiB, more than a whole shard:
+/// the persona then has most of the body accepted at once and hears nothing
+/// for minutes while a slow circuit drains it. A small buffer also keeps the
+/// persona from reading, hashing and signing a shard for a requester that
+/// has gone: this end's kernel holds no more than this ahead of the peer.
 ///
-/// It is also what keeps the persona from reading, hashing and signing a
-/// shard for a requester that has gone: this end's kernel holds no more than
-/// this ahead of the peer's.
-///
-/// **What it does not bound.** The peer's receive buffer is the peer's. One
-/// that takes a great deal at once makes its kernel grow that buffer, which
-/// then opens its window only after about 260 KB has been read. Such a peer
-/// is still cut if it then reads slower than about 9 KB/s. A Tor held to
-/// 10 KB/s kept the buffer it started with (measured 2026-12-20, #1928).
-///
-/// The TCP listener passes this value through unchanged
-/// ([`install_listener_send_buffer`]). The serve-pace probe treats the same
-/// number as the size the socket should report (`EffectiveSendBuffer::ruled`,
-/// tests and `bench-internals`), and the Unix-socket cutover will install
-/// that way. Until the cutover, those are different buffers on Linux: the
-/// listener's socket reports twice this constant.
-pub(crate) const SEND_BUFFER_BYTES: u32 = 64 * 1024;
+/// Through Tor the peer is the host's own Tor, not the requester. Over the
+/// Unix socket at this size (`BA-T64`, 2026-12-27) every fetch at 5,000
+/// bytes a second of link held its slot to the whole-response bound with no
+/// stall cut, and at 7,000 one fetch of twelve was a stall cut, on a circuit
+/// that paused. The working floor through Tor over TCP loopback was
+/// measured between 7,000 and 10,000 bytes a second of link (`BA-T62`).
+pub(crate) const SEND_BUFFER_BYTES: u32 = 16 * 1024;
 
 /// How many times the kernel multiplies the size passed to `SO_SNDBUF`.
 /// Linux doubles it (`socket(7)`). Every other system we ship keeps the
@@ -64,13 +45,10 @@ pub(crate) const SEND_BUFFER_KERNEL_SCALE: u32 = if cfg!(target_os = "linux") { 
 
 const _: () = {
     let pace = SHARD_LENGTH.to_raw() / super::WRITE_TIMEOUT.as_secs();
-    // The TCP listener asks for `SEND_BUFFER_BYTES` itself. This target's
-    // kernel multiplies that ask by `SEND_BUFFER_KERNEL_SCALE`.
-    // `as`: each `u32` widened, in a const.
+    // `as`: a `u32` widened, in a const.
     assert!(
-        SEND_BUFFER_KERNEL_SCALE as u64 * SEND_BUFFER_BYTES as u64
-            <= pace * super::WRITE_STALL_TIMEOUT.as_secs(),
-        "the send buffer drains inside the stall bound at the slowest pace served"
+        SEND_BUFFER_BYTES as u64 <= pace * super::WRITE_STALL_TIMEOUT.as_secs(),
+        "the send buffer drains inside the stall bound at the slowest pace this buffer is sized for"
     );
     assert!(
         SEND_BUFFER_BYTES.is_multiple_of(SEND_BUFFER_KERNEL_SCALE),
@@ -78,24 +56,6 @@ const _: () = {
     );
 };
 
-/// Pass [`SEND_BUFFER_BYTES`] to `SO_SNDBUF` on the TCP listener.
-///
-/// The kernel then multiplies that ask by [`SEND_BUFFER_KERNEL_SCALE`].
-/// This is not `EffectiveSendBuffer::apply`: that call divides first, and
-/// using it here would shrink the Linux buffer. The Unix-socket cutover is
-/// what switches the listener.
-pub(crate) fn install_listener_send_buffer(listener: &TcpListener) -> io::Result<()> {
-    let asked = usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize");
-    socket2::SockRef::from(listener).set_send_buffer_size(asked)
-}
-
-/// The size a socket reports for `SO_SNDBUF` once [`Self::apply`] has set it.
-///
-/// This is the buffer the stall rule measures. The size passed to
-/// `setsockopt` is this divided by [`SEND_BUFFER_KERNEL_SCALE`], and that
-/// division stays inside [`Self::apply`]. The serve-pace probe is the caller
-/// until the Unix-socket cutover, which calls the same `apply`.
-#[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EffectiveSendBuffer(usize);
@@ -104,12 +64,10 @@ pub struct EffectiveSendBuffer(usize);
 ///
 /// Linux doubles it; every other system we ship keeps it. No constructor
 /// is public: the only `setsockopt` is [`EffectiveSendBuffer::apply`].
-#[cfg(any(test, feature = "bench-internals"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AskedSendBuffer(usize);
 
 /// Why a byte count is not an [`EffectiveSendBuffer`].
-#[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EffectiveSendBufferError {
@@ -124,7 +82,6 @@ pub enum EffectiveSendBufferError {
     },
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl std::fmt::Display for EffectiveSendBufferError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -137,11 +94,9 @@ impl std::fmt::Display for EffectiveSendBufferError {
     }
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl std::error::Error for EffectiveSendBufferError {}
 
 /// What [`EffectiveSendBuffer::apply`] passed, and what the socket then reported.
-#[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InstalledSendBuffer {
@@ -150,7 +105,6 @@ pub struct InstalledSendBuffer {
 }
 
 /// Why [`EffectiveSendBuffer::apply`] did not install the effective size.
-#[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 #[derive(Debug)]
 pub enum InstalledSendBufferError {
@@ -167,7 +121,6 @@ pub enum InstalledSendBufferError {
     },
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl std::fmt::Display for InstalledSendBufferError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -184,7 +137,6 @@ impl std::fmt::Display for InstalledSendBufferError {
     }
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl std::error::Error for InstalledSendBufferError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -195,21 +147,13 @@ impl std::error::Error for InstalledSendBufferError {
 }
 
 /// [`SEND_BUFFER_KERNEL_SCALE`] as a `usize`. It is 1 or 2.
-#[cfg(any(test, feature = "bench-internals"))]
 const fn kernel_scale() -> usize {
     // `as`: a `u32` of 1 or 2, widened.
     SEND_BUFFER_KERNEL_SCALE as usize
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl EffectiveSendBuffer {
-    /// [`SEND_BUFFER_BYTES`], read as the size the socket should report.
-    ///
-    /// The TCP listener does not use this. It still passes
-    /// [`SEND_BUFFER_BYTES`] to `SO_SNDBUF` itself
-    /// ([`install_listener_send_buffer`]), and on Linux the socket reports
-    /// twice that. The serve-pace probe and the Unix-socket cutover are the
-    /// callers that treat the constant as an effective size.
+    /// [`SEND_BUFFER_BYTES`]: the size every accepted connection reports.
     #[must_use]
     pub fn ruled() -> Self {
         Self::try_from(usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize"))
@@ -260,14 +204,12 @@ impl EffectiveSendBuffer {
     }
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl AskedSendBuffer {
     const fn bytes(self) -> usize {
         self.0
     }
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl InstalledSendBuffer {
     /// The size passed to `SO_SNDBUF`.
     ///
@@ -285,7 +227,6 @@ impl InstalledSendBuffer {
     }
 }
 
-#[cfg(any(test, feature = "bench-internals"))]
 impl TryFrom<usize> for EffectiveSendBuffer {
     type Error = EffectiveSendBufferError;
 
@@ -304,8 +245,8 @@ impl TryFrom<usize> for EffectiveSendBuffer {
 #[cfg(test)]
 mod tests {
     use super::{
-        install_listener_send_buffer, kernel_scale, EffectiveSendBuffer, EffectiveSendBufferError,
-        SEND_BUFFER_BYTES, SEND_BUFFER_KERNEL_SCALE,
+        kernel_scale, EffectiveSendBuffer, EffectiveSendBufferError, SEND_BUFFER_BYTES,
+        SEND_BUFFER_KERNEL_SCALE,
     };
 
     #[test]
@@ -373,19 +314,5 @@ mod tests {
             .expect("the kernel reports the effective size");
         assert_eq!(installed.reported_bytes(), effective.bytes());
         assert_eq!(installed.asked_bytes() * kernel_scale(), effective.bytes());
-    }
-
-    #[tokio::test]
-    async fn the_tcp_listener_asks_for_the_constant_and_the_kernel_scales_it() {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind the listener");
-        install_listener_send_buffer(&listener).expect("set SO_SNDBUF");
-        let reported = socket2::SockRef::from(&listener)
-            .send_buffer_size()
-            .expect("read SO_SNDBUF");
-        let scale = kernel_scale();
-        let constant = usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits");
-        assert_eq!(reported, scale * constant);
     }
 }

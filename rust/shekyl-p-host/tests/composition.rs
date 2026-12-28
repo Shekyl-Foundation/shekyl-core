@@ -15,7 +15,6 @@
 //! tests; one that binds once passes. The live-tor lane adds the onion leg,
 //! not this property.
 
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,16 +32,16 @@ use shekyl_onion_key::OnionKeypair;
 use shekyl_p_host::{
     DaemonTipCache, HostError, PassKey, PersonaServing, PersonaServingHost, PinError, PinReport,
     PinnedServeSet, PriorityFailures, RefusingKey, ReportedSet, ServeObligation, ServeSetPinner,
-    Staleness, StalenessBound, StoreFacts, StoreIdentity,
+    ServeSocketPlace, Staleness, StalenessBound, StoreFacts, StoreIdentity,
 };
 use shekyl_p_host::{FirstInProcess, NoLines, OnionIdentity, PersonaTor, PinSource, Predecessor};
-use shekyl_p_serve::HeldShardSource;
+use shekyl_p_serve::test_support::connect;
+use shekyl_p_serve::{HeldShardSource, ServeTarget};
 use shekyl_p_serve::{TestReceiptKeySigner, RECEIPT_ENVELOPE_LEN};
 use shekyl_p_store::{BodyStore, StoreKey};
 use shekyl_timing_engine::{EngineService, MonotonicClock};
 use shekyl_types::{PSlot, ShardId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -318,6 +317,31 @@ fn plenty(_path: &std::path::Path) -> std::io::Result<u64> {
 
 /// A persona's Tor whose binary cannot pass the pin: the instance refuses
 /// it before every launch, so the host runs with no Tor at all.
+/// The network id every test persona's socket name is derived from.
+const NETWORK_ID: [u8; 16] = [0x5e; 16];
+
+/// The test's own directory for the serving socket, inside its temporary
+/// directory and this account's alone, as the host asserts
+/// (`SERVE_TARGET_SOCKET.md` §4.3). On Windows the endpoint listens on
+/// loopback and the place is not read.
+fn socket_place(dir: &tempfile::TempDir) -> ServeSocketPlace {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let sockets = dir.path().join("serve");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&sockets)
+            .expect("the socket directory");
+        ServeSocketPlace::Named(sockets)
+    }
+    #[cfg(windows)]
+    {
+        let _ = dir;
+        ServeSocketPlace::Session
+    }
+}
+
 fn churning_tor(dir: &tempfile::TempDir) -> PersonaTor {
     let bogus = dir.path().join("not-tor");
     std::fs::write(&bogus, b"not a tor binary").expect("write bogus binary");
@@ -437,14 +461,14 @@ fn is_refused(response: &[u8]) -> bool {
 
 /// One request as a daemon at `own_height` sends it: the ruled route plus
 /// the 73-byte request header the countersignature binds.
-async fn fetch(addr: SocketAddr, path: &str, own_height: u64) -> Vec<u8> {
+async fn fetch(target: &ServeTarget, path: &str, own_height: u64) -> Vec<u8> {
     let header = pass_request_header_bytes(
         shekyl_archival_retention::PassStream::Economy,
         &NONCE,
         anchor_for(own_height),
         &ANCHOR_HASH,
     );
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+    let mut s = connect(target).await.expect("connect");
     s.write_all(
         format!(
             "GET {path} HTTP/1.1\r\nhost: x\r\n{REQUEST_HEADER_NAME}: {}\r\n\r\n",
@@ -617,6 +641,8 @@ async fn shutdown_stops_the_listener() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -625,16 +651,13 @@ async fn shutdown_stops_the_listener() {
     .await
     .expect("start");
 
-    let addr = host.serve_addr();
-    assert!(
-        TcpStream::connect(addr).await.is_ok(),
-        "serving before stop"
-    );
+    let target = host.serve_target().clone();
+    assert!(connect(&target).await.is_ok(), "serving before stop");
 
     let _dropped = host.shutdown().await.expect("the instance's run returned");
 
     assert!(
-        TcpStream::connect(addr).await.is_err(),
+        connect(&target).await.is_err(),
         "the listener is gone once shutdown resolves"
     );
 }
@@ -647,9 +670,10 @@ fn host_errors_name_what_the_operator_must_do() {
         detail: "address in use".into(),
     };
     assert!(bind.to_string().contains("address in use"));
-    assert!(HostError::NonLoopbackTarget
+    #[cfg(unix)]
+    assert!(HostError::NoSessionDirectory
         .to_string()
-        .contains("non-loopback"));
+        .contains("rpc-socket-file"));
     let pin = HostError::Pin(PinError::Pinner {
         detail: "curve-tree actor unavailable".into(),
     });
@@ -695,6 +719,8 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -755,6 +781,8 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
             key: test_key(),
             tip: Arc::clone(&tip),
             bodies: Arc::clone(&bodies) as Arc<dyn HeldShardSource>,
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -783,7 +811,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
     // The prune that would have cost the shard. The refresh's pin is what
     // survives it — taken before the freeze, which is the whole point.
     store.prune_frozen(&[]).expect("prune");
-    let body = fetch(host.serve_addr(), "/shard/1", 20_000).await;
+    let body = fetch(host.serve_target(), "/shard/1", 20_000).await;
     assert_eq!(
         served_segment_len(&body),
         HELD_FRAME.len() as u64,
@@ -1134,6 +1162,8 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -1204,6 +1234,8 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
             key: test_key(),
             tip: tip_at(10_000),
             bodies: bodies_holding(&[0]),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -1230,7 +1262,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
     // And the pins it holds are still real.
     store.prune_frozen(&[]).expect("prune");
     assert_eq!(
-        served_segment_len(&fetch(host.serve_addr(), "/shard/0", 10_000).await),
+        served_segment_len(&fetch(host.serve_target(), "/shard/0", 10_000).await),
         HELD_FRAME.len() as u64
     );
 
@@ -1252,6 +1284,8 @@ async fn start_refuses_a_pinner_that_cannot_pin() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         DeadPinner,
         &PriorityFailures::new(),
@@ -1375,6 +1409,8 @@ async fn host_staleness_uses_the_live_witness() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -1897,6 +1933,8 @@ async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
             key: test_key() as Arc<dyn PassKey>,
             tip: Arc::clone(&tip),
             bodies: bodies_holding(&[0]),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -1909,12 +1947,12 @@ async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
     // anchor this far from its centre with a 400. That is the answer the
     // sleep must not produce.
     assert_eq!(
-        status_of(&fetch(host.serve_addr(), "/shard/0", BEFORE_SLEEP).await),
+        status_of(&fetch(host.serve_target(), "/shard/0", BEFORE_SLEEP).await),
         200,
         "an in-window challenge is served before the sleep"
     );
     assert_eq!(
-        status_of(&fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await),
+        status_of(&fetch(host.serve_target(), "/shard/0", AFTER_SLEEP).await),
         400,
         "the fixture's later anchor is outside the gate centred on the stamped tip"
     );
@@ -1922,7 +1960,7 @@ async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
     // The machine sleeps past the bound. No awake time passes.
     let slept = MAX_AGE + Duration::from_secs(1);
     clock.sleep(u64::try_from(slept.as_nanos()).expect("fits u64 nanoseconds"));
-    let after_wake = fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await;
+    let after_wake = fetch(host.serve_target(), "/shard/0", AFTER_SLEEP).await;
     assert_eq!(
         status_of(&after_wake),
         503,
@@ -1933,7 +1971,7 @@ async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
     // The daemon is read again: the persona serves the chain as it is now.
     tip.stamp_synced(BlockHeight::from_raw(AFTER_SLEEP));
     assert_eq!(
-        status_of(&fetch(host.serve_addr(), "/shard/0", AFTER_SLEEP).await),
+        status_of(&fetch(host.serve_target(), "/shard/0", AFTER_SLEEP).await),
         200,
         "a persona serves again once its daemon is read after the wake"
     );
@@ -1986,6 +2024,8 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
             key: Arc::clone(&key) as Arc<dyn PassKey>,
             tip: Arc::clone(&tip),
             bodies: bodies_holding(&[0]),
+            network_id: NETWORK_ID,
+            socket_place: socket_place(&dir),
         },
         &pinner,
         &PriorityFailures::new(),
@@ -1997,7 +2037,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
     // The challenge an honest witness sends, anchored at the chain's own
     // tip - 720. Nothing about it is unusual; it is refused today only
     // because of where this persona read its height.
-    let served = fetch(host.serve_addr(), "/shard/0", CHAIN_TIP).await;
+    let served = fetch(host.serve_target(), "/shard/0", CHAIN_TIP).await;
     assert!(
         !is_refused(&served),
         "a valid challenge must be served even though the scan tip is {} blocks behind",
@@ -2038,7 +2078,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
     // `synchronized` flag cannot distinguish them (`daemon_tip`'s suite
     // owns which reply means which).
     tip.stamp_not_following();
-    let refused = fetch(host.serve_addr(), "/shard/0", CHAIN_TIP).await;
+    let refused = fetch(host.serve_target(), "/shard/0", CHAIN_TIP).await;
     assert!(
         is_refused(&refused),
         "a persona whose daemon is syncing must not certify an anchor"
@@ -2061,7 +2101,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
     // is a state, not a latch.
     tip.stamp_synced(BlockHeight::from_raw(CHAIN_TIP));
     assert!(
-        !is_refused(&fetch(host.serve_addr(), "/shard/0", CHAIN_TIP).await),
+        !is_refused(&fetch(host.serve_target(), "/shard/0", CHAIN_TIP).await),
         "a persona must recover when its daemon does"
     );
 

@@ -986,10 +986,23 @@ where
             }
             None
         }
-        HostError::Pin(_) | HostError::Bind { .. } | HostError::NonLoopbackTarget => {
-            // A dead curve-tree actor, an unreachable daemon, a refused
-            // loopback bind, a Tor instance that ended at its start. Nothing serves until the operator acts, and the
-            // board is where they find out.
+        #[cfg(unix)]
+        HostError::NoSessionDirectory | HostError::PortLine(_) | HostError::Socket(_) => {
+            // The serving socket could not be made (`SERVE_TARGET_SOCKET.md`
+            // §4.6): nothing serves until the operator acts.
+            tracing::warn!(%error, "staking: the serving host did not start");
+            report(
+                alarms,
+                ServeSetObservation::RefreshFailed {
+                    already_pruned: None,
+                },
+            );
+            None
+        }
+        HostError::Pin(_) | HostError::Bind { .. } => {
+            // A dead curve-tree actor, an unreachable daemon, a serving
+            // runtime that could not be built. Nothing serves until the
+            // operator acts, and the board is where they find out.
             report(
                 alarms,
                 ServeSetObservation::RefreshFailed {

@@ -18,7 +18,7 @@ publish = false
 # with (`SF-D8`): this crate is a DISPOSABLE measurement rig, not a production
 # graph, and `scripts/ci/check_p_fetch_dep_cut.py` asserts the feature stays
 # out of every graph that ships.
-shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 # The harness's own async plumbing (bring-up, timed fetches, teardown). The v3
 # onion encoding that used to live here (and its ed25519-dalek/sha3/sha2
 # deps) relocated to `shekyl-tor-control-client::onion_identity` — SPIKE-F-4

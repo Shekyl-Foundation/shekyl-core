@@ -8,12 +8,13 @@
 use shekyl_p_host::{DaemonTipCache, PersonaServing};
 
 use super::daemon_tip;
+use super::options::ServingOptions;
 use super::receipt_key::ResidentReceiptKey;
 use super::task::{
     spawn_serving_task, ServingConfig, CLAIM_SOURCE_TIMEOUT, SERVING_MAX_STREAMS,
     SERVING_VIRTUAL_PORT,
 };
-use super::tor_config::{tor_service_config, TorConfigError, TorFile};
+use super::tor_config::{tor_service_config, TorConfigError};
 use super::ServingHandle;
 
 /// Why a staker's serving host could not be started.
@@ -126,17 +127,19 @@ where
     /// serving-liveness leg, and losing it means the other starter won — one
     /// host is up either way.
     ///
-    /// `tor_file` is the serving host's `tor-file` option, resolved when the
-    /// host read its options ([`TorFile`]).
+    /// `options` are the serving host's, resolved when the host read its
+    /// own ([`ServingOptions`]): the Tor binary
+    /// ([`TorFile`](super::tor_config::TorFile)) and the
+    /// directory the serving socket is bound in.
     pub async fn start_serving_if_staker(
         self_arc: std::sync::Arc<tokio::sync::RwLock<Self>>,
-        tor_file: &TorFile,
+        options: &ServingOptions,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
         // Brief read borrow: clone the spawn inputs. Filesystem work stays
         // outside this lock — `tor_service_config` creates and chmods a
         // directory, and holding the engine `RwLock` across that would stall
         // every other reader on disk.
-        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc) = {
+        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc, network_id) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -158,10 +161,12 @@ where
                 synced_height,
                 g.operator_alarms(),
                 g.daemon().bounded(CLAIM_SOURCE_TIMEOUT),
+                g.network().network_id(),
             )
         };
 
-        let tor = tor_service_config(&base_path, tor_file).map_err(ServingStartError::TorConfig)?;
+        let tor = tor_service_config(&base_path, &options.tor_file)
+            .map_err(ServingStartError::TorConfig)?;
 
         let Some(active) = stake
             .active_persona()
@@ -277,6 +282,11 @@ where
                 // stamped and exits with the last reader.
                 tip,
                 bodies,
+                // With the onion key, the serving socket's name
+                // (`SERVE_TARGET_SOCKET.md` `SH-7`); the directory is the
+                // host's to resolve and assert (`SH-6`).
+                network_id,
+                socket_place: options.socket_place.clone(),
             },
             pinner,
             // The engine's board, not one per start: a restart of the host
@@ -335,12 +345,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn start_serving_if_staker_is_none_for_a_non_staker() {
-        let (_tmp, engine) = non_staker_engine();
+        let (tmp, engine) = non_staker_engine();
         let arc = Arc::new(RwLock::new(engine));
-        let started =
-            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
-                .await
-                .expect("non-staker auto-start must not error");
+        let started = Engine::<SoloSigner>::start_serving_if_staker(
+            arc.clone(),
+            &crate::engine::test_support::serving_options(&tmp),
+        )
+        .await
+        .expect("non-staker auto-start must not error");
         assert!(started.is_none(), "a non-staker gets no serving host");
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
@@ -350,12 +362,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_idle_staker_gets_no_host_and_does_not_claim_the_slot() {
-        let (_tmp, engine) = staker_engine(3).await;
+        let (tmp, engine) = staker_engine(3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let started =
-            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
-                .await
-                .expect("idle staker is Ok(None), not an error");
+        let started = Engine::<SoloSigner>::start_serving_if_staker(
+            arc.clone(),
+            &crate::engine::test_support::serving_options(&tmp),
+        )
+        .await
+        .expect("idle staker is Ok(None), not an error");
         assert!(
             started.is_none(),
             "nothing to serve until a persona is active"
@@ -375,15 +389,17 @@ mod tests {
     async fn a_serving_start_reports_onto_the_engines_board() {
         use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
 
-        let (_tmp, engine) = staker_engine(3).await;
+        let (tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
         let board = engine.operator_alarms();
         let arc = Arc::new(RwLock::new(engine));
-        let handle =
-            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
-                .await
-                .expect("start")
-                .expect("active persona starts a host");
+        let handle = Engine::<SoloSigner>::start_serving_if_staker(
+            arc.clone(),
+            &crate::engine::test_support::serving_options(&tmp),
+        )
+        .await
+        .expect("start")
+        .expect("active persona starts a host");
 
         let serving_row = |condition: AlarmCondition| condition.covered_when_host_down();
         let reported = |b: &shekyl_operator_alarm::AlarmBoard| {
@@ -421,17 +437,23 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_second_start_is_already_running_while_the_first_host_is_held() {
-        let (_tmp, engine) = staker_engine(3).await;
+        let (tmp, engine) = staker_engine(3).await;
         activate(&engine, 3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let first =
-            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover())
-                .await
-                .expect("first start")
-                .expect("active persona starts a host");
+        let first = Engine::<SoloSigner>::start_serving_if_staker(
+            arc.clone(),
+            &crate::engine::test_support::serving_options(&tmp),
+        )
+        .await
+        .expect("first start")
+        .expect("active persona starts a host");
         assert!(arc.read().await.open_slots.serving.is_claimed());
 
-        match Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &TorFile::discover()).await
+        match Engine::<SoloSigner>::start_serving_if_staker(
+            arc.clone(),
+            &crate::engine::test_support::serving_options(&tmp),
+        )
+        .await
         {
             Err(ServingStartError::AlreadyRunning) => {}
             Ok(_) => panic!("expected AlreadyRunning, got a second handle"),

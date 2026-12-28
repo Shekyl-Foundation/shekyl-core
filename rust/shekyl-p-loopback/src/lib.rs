@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use shekyl_archival_retention::{PASS_ANCHOR_HASH_LEN, PASS_NONCE_LEN};
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
+use shekyl_p_serve::test_support;
 use shekyl_p_serve::{PassSigner, ProviderError, ShardBody, ShardProvider};
 use shekyl_socks::accept_userpass;
 use shekyl_types::{ArchivalLength, BlockHeight, ShardId, TxHash, SHARD_LENGTH};
@@ -39,7 +40,8 @@ pub use shekyl_p_fetch::{
     DiscardTxs, ExpectedShard, FetchError, FetchTarget, PFetchClient, RequestHeader,
     ServingEndpoint, Timeouts, TxSink, VerifiedShard, VerifiedTx,
 };
-pub use shekyl_p_serve::PServeEndpoint;
+pub use shekyl_p_serve::test_support::{connect, TestEndpoint};
+pub use shekyl_p_serve::{PServeEndpoint, ServeTarget};
 
 const SOCKS_VERSION: u8 = 0x05;
 const CMD_CONNECT: u8 = 0x01;
@@ -170,23 +172,46 @@ impl ShardProvider for OneShard {
 /// Bind `signer` over `body` at `shard_id`, and a client aimed at that
 /// endpoint through a SOCKS5 no-auth shim.
 ///
+/// The endpoint is bound as production binds it, at a place of its own
+/// (`shekyl_p_serve::test_support`); the shim connects to it as the host's
+/// Tor does.
+///
 /// # Panics
 ///
-/// Panics if the endpoint or the shim cannot bind a loopback port. Both
-/// are local and free; a failure is a broken test host.
+/// Panics if the endpoint or the shim cannot bind. Both are local; a
+/// failure is a broken test host.
 pub async fn endpoint_and_client(
     shard_id: u64,
     body: Arc<[u8]>,
     signer: Arc<dyn PassSigner>,
     timeouts: Timeouts,
-) -> (PServeEndpoint, PFetchClient) {
+) -> (TestEndpoint, PFetchClient) {
     let provider = Arc::new(OneShard { shard_id, body });
-    let endpoint = PServeEndpoint::bind(provider, signer)
-        .await
-        .expect("bind serving endpoint");
-    let proxy = spawn_forwarder(endpoint.addr()).await;
+    let endpoint = test_support::bind(provider, signer).await;
+    let proxy = spawn_forwarder(endpoint.target().clone()).await;
     let client = PFetchClient::with_timeouts(proxy, timeouts);
     (endpoint, client)
+}
+
+/// Where the shim tunnels each CONNECT.
+#[derive(Debug, Clone)]
+pub enum Upstream {
+    /// A bound serving endpoint, connected to as its Tor does.
+    Serve(ServeTarget),
+    /// A TCP listener a test put in front of an endpoint.
+    Tcp(SocketAddr),
+}
+
+impl From<ServeTarget> for Upstream {
+    fn from(target: ServeTarget) -> Self {
+        Self::Serve(target)
+    }
+}
+
+impl From<SocketAddr> for Upstream {
+    fn from(addr: SocketAddr) -> Self {
+        Self::Tcp(addr)
+    }
 }
 
 /// A client aimed at `target` through the SOCKS5 shim: whatever listens
@@ -197,7 +222,7 @@ pub async fn endpoint_and_client(
 /// # Panics
 ///
 /// Panics if the shim cannot bind a loopback port.
-pub async fn client_through(target: SocketAddr, timeouts: Timeouts) -> PFetchClient {
+pub async fn client_through(target: impl Into<Upstream>, timeouts: Timeouts) -> PFetchClient {
     PFetchClient::with_timeouts(spawn_forwarder(target).await, timeouts)
 }
 
@@ -210,7 +235,8 @@ pub async fn client_through(target: SocketAddr, timeouts: Timeouts) -> PFetchCli
 /// # Panics
 ///
 /// Panics if the shim cannot bind a loopback port.
-pub async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
+pub async fn spawn_forwarder(target: impl Into<Upstream>) -> SocketAddr {
+    let target = target.into();
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind socks shim");
@@ -220,24 +246,31 @@ pub async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
             let Ok((client, _)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(tunnel(client, target));
+            tokio::spawn(tunnel(client, target.clone()));
         }
     });
     proxy
 }
 
-async fn tunnel(mut client: TcpStream, target: SocketAddr) {
+async fn tunnel(mut client: TcpStream, target: Upstream) {
     if handshake(&mut client).await.is_err() {
         return;
     }
-    let Ok(mut upstream) = TcpStream::connect(target).await else {
-        return;
-    };
     // Either side closing ends the conversation. The client has already
     // classified the exchange; the shim has nothing further to report.
-    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((_from_client, _from_upstream)) => {}
-        Err(_error) => {}
+    match target {
+        Upstream::Serve(target) => {
+            let Ok(mut upstream) = test_support::connect(&target).await else {
+                return;
+            };
+            let _copied = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        }
+        Upstream::Tcp(addr) => {
+            let Ok(mut upstream) = TcpStream::connect(addr).await else {
+                return;
+            };
+            let _copied = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        }
     }
 }
 

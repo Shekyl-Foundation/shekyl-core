@@ -222,7 +222,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         tor,
-        serving_identity(),
+        serving_identity(&dir),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -363,7 +363,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
 
     let alarms = Arc::new(OperatorAlarms::new());
     let (source, feed) = tip_channel();
-    let serving = serving_identity();
+    let serving = serving_identity(&dir);
     let tip = Arc::clone(&serving.tip);
     let stamped = tip.height();
     assert!(stamped.is_some(), "the fixture's cache holds a stamp");
@@ -516,7 +516,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
         &tor_file,
     )
     .expect("a private directory");
-    let serving = serving_identity();
+    let serving = serving_identity(&dir);
     // The address is printed because the dialer needs it. It is this run's
     // own: a key minted above for the test and never used again.
     println!(

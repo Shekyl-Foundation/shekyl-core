@@ -52,13 +52,13 @@ fn header_line(bytes: &[u8; PASS_REQUEST_HEADER_LEN]) -> String {
 
 /// Bind with a fresh ephemeral test signer at [`OWN_HEIGHT`]; the signer is
 /// returned so a test can verify the countersignature or move the height.
-async fn bind(provider: Arc<dyn ShardProvider>) -> (PServeEndpoint, Arc<TestReceiptKeySigner>) {
+async fn bind(
+    provider: Arc<dyn ShardProvider>,
+) -> (crate::test_support::TestEndpoint, Arc<TestReceiptKeySigner>) {
     let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
         OWN_HEIGHT,
     )));
-    let ep = PServeEndpoint::bind(provider, Arc::clone(&signer) as Arc<dyn PassSigner>)
-        .await
-        .expect("bind");
+    let ep = crate::test_support::bind(provider, Arc::clone(&signer) as Arc<dyn PassSigner>).await;
     (ep, signer)
 }
 
@@ -134,15 +134,15 @@ impl ShardProvider for FailingProvider {
 }
 
 /// `GET path` with a well-formed, in-gate request header.
-async fn fetch(addr: SocketAddr, path: &str) -> Vec<u8> {
-    request(addr, "GET", path).await
+async fn fetch(target: &ServeTarget, path: &str) -> Vec<u8> {
+    request(target, "GET", path).await
 }
 
 /// One complete request head carrying the good header; returns the
 /// response bytes.
-async fn request(addr: SocketAddr, method: &str, path: &str) -> Vec<u8> {
+async fn request(target: &ServeTarget, method: &str, path: &str) -> Vec<u8> {
     request_raw(
-        addr,
+        target,
         &format!(
             "{method} {path} HTTP/1.1\r\nhost: x\r\n{}\r\n",
             header_line(&good_header())
@@ -152,8 +152,8 @@ async fn request(addr: SocketAddr, method: &str, path: &str) -> Vec<u8> {
 }
 
 /// An arbitrary complete head, verbatim; returns the response bytes.
-async fn request_raw(addr: SocketAddr, head: &str) -> Vec<u8> {
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+async fn request_raw(target: &ServeTarget, head: &str) -> Vec<u8> {
+    let mut s = crate::test_support::connect(target).await.expect("connect");
     s.write_all(head.as_bytes()).await.expect("write request");
     let mut out = Vec::new();
     s.read_to_end(&mut out).await.expect("read response");
@@ -200,13 +200,46 @@ fn header_names(head: &str) -> Vec<String> {
         .collect()
 }
 
+/// On a Unix system the endpoint's socket is the owner's alone: mode 0600,
+/// in the directory it was given, and gone when the endpoint stops
+/// (`SH-4`, `SH-8`). Red edit: drop `remove_socket` from the endpoint's
+/// drop, and the last assertion fails.
+#[cfg(unix)]
+#[tokio::test]
+async fn binds_its_socket_owner_only_and_removes_it_on_stop() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    let place = crate::test_support::TestPlace::new();
+    let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
+        OWN_HEIGHT,
+    )));
+    let ep = PServeEndpoint::bind(place.place(), FixtureProvider::new([]), signer)
+        .await
+        .expect("bind");
+    let path = ep.target().path().to_owned();
+    let meta = std::fs::symlink_metadata(&path).expect("the socket is there");
+    assert!(meta.file_type().is_socket());
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    drop(ep);
+    assert!(
+        std::fs::symlink_metadata(&path).is_err(),
+        "the endpoint removes its socket when it stops"
+    );
+}
+
+/// On Windows the endpoint binds loopback only. A wildcard or routable bind
+/// would make it reachable without the rendezvous and attributable to the
+/// host's IP.
+#[cfg(windows)]
 #[tokio::test]
 async fn binds_loopback_only() {
-    // A wildcard or routable bind would make the endpoint reachable
-    // without the rendezvous and attributable to the host's IP.
     let (ep, _) = bind(FixtureProvider::new([])).await;
-    assert!(ep.addr().ip().is_loopback());
-    assert_ne!(ep.addr().port(), 0, "an ephemeral port was actually bound");
+    assert!(ep.target().addr().ip().is_loopback());
+    assert_ne!(
+        ep.target().addr().port(),
+        0,
+        "an ephemeral port was actually bound"
+    );
 }
 
 #[tokio::test]
@@ -217,11 +250,11 @@ async fn serves_each_shard_by_its_own_id() {
     let b: Vec<u8> = (0..4096u32).map(|i| (i % 241) as u8).collect();
     let (ep, _) = bind(FixtureProvider::new([(7, a.clone()), (9, b.clone())])).await;
 
-    let ra = fetch(ep.addr(), "/shard/7").await;
+    let ra = fetch(ep.target(), "/shard/7").await;
     assert!(head_of(&ra).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(payload_tail(&ra, a.len()), &a[..], "shard 7 serves a-bytes");
 
-    let rb = fetch(ep.addr(), "/shard/9").await;
+    let rb = fetch(ep.target(), "/shard/9").await;
     assert_eq!(payload_tail(&rb, b.len()), &b[..], "shard 9 serves b-bytes");
 
     assert_eq!(ep.served_count(), 2);
@@ -235,8 +268,8 @@ async fn two_personas_are_header_identical() {
     // vacuously by serving identical bodies.
     let (a, _) = bind(FixtureProvider::new([(0, vec![0xAA; 2048])])).await;
     let (b, _) = bind(FixtureProvider::new([(1, vec![0xBB; 2048])])).await;
-    let ha = head_of(&fetch(a.addr(), "/shard/0").await);
-    let hb = head_of(&fetch(b.addr(), "/shard/1").await);
+    let ha = head_of(&fetch(a.target(), "/shard/0").await);
+    let hb = head_of(&fetch(b.target(), "/shard/1").await);
     assert_eq!(ha, hb, "two personas must be header-identical");
 
     // The header set is exactly the declared one — checked by name so
@@ -316,7 +349,7 @@ async fn every_invalid_request_is_the_one_bare_400_held_or_not() {
         ("DELETE", "/shard/3"),
         ("OPTIONS", "/shard/3"),
     ] {
-        seen.push(request(ep.addr(), method, path).await);
+        seen.push(request(ep.target(), method, path).await);
     }
 
     // The request header's failure modes (`SF-D5`). Names are
@@ -363,7 +396,7 @@ async fn every_invalid_request_is_the_one_bare_400_held_or_not() {
                 ))
             ),
         ] {
-            seen.push(request_raw(ep.addr(), &head).await);
+            seen.push(request_raw(ep.target(), &head).await);
         }
     }
     for resp in &seen {
@@ -383,7 +416,7 @@ async fn every_invalid_request_is_the_one_bare_400_held_or_not() {
         header_line(&header_at(OWN_HEIGHT))
     );
     assert_eq!(
-        request_raw(failing.addr(), &out_of_gate).await,
+        request_raw(failing.target(), &out_of_gate).await,
         render_bad_request().as_bytes()
     );
     assert_eq!(
@@ -401,7 +434,7 @@ async fn only_a_valid_request_for_an_unheld_shard_is_the_404() {
     // the chain says is.
     let (ep, _) = bind(FixtureProvider::new([(3, filler(128, 7))])).await;
     assert_eq!(
-        fetch(ep.addr(), "/shard/4").await,
+        fetch(ep.target(), "/shard/4").await,
         render_not_found().as_bytes()
     );
     assert_eq!(ep.lookup_failure_count(), 0, "not held is not a fault");
@@ -409,7 +442,7 @@ async fn only_a_valid_request_for_an_unheld_shard_is_the_404() {
 
     let (failing, _) = bind(Arc::new(FailingProvider)).await;
     assert_eq!(
-        fetch(failing.addr(), "/shard/3").await,
+        fetch(failing.target(), "/shard/3").await,
         render_unavailable().as_bytes()
     );
     assert_eq!(failing.lookup_failure_count(), 1);
@@ -425,7 +458,9 @@ async fn a_request_body_does_not_reset_the_response() {
     // request renders *the same bytes*, and "reset instead" is not the
     // same bytes.
     let (ep, _) = bind(FixtureProvider::new([(0, filler(128, 1))])).await;
-    let mut s = TcpStream::connect(ep.addr()).await.expect("connect");
+    let mut s = crate::test_support::connect(ep.target())
+        .await
+        .expect("connect");
     let body = vec![b'z'; 64 * 1024];
     s.write_all(
         format!(
@@ -456,7 +491,9 @@ async fn unread_request_bytes_do_not_truncate_the_served_shard() {
     // bytes this endpoint sent correctly.
     let payload: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
     let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let mut s = TcpStream::connect(ep.addr()).await.expect("connect");
+    let mut s = crate::test_support::connect(ep.target())
+        .await
+        .expect("connect");
     s.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");
@@ -492,7 +529,9 @@ async fn a_slow_reader_is_not_reset_before_it_reads_the_shard() {
     // which is precisely the condition close_gracefully exists to clear.
     let payload: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
     let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let mut s = TcpStream::connect(ep.addr()).await.expect("connect");
+    let mut s = crate::test_support::connect(ep.target())
+        .await
+        .expect("connect");
     s.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");
@@ -536,7 +575,7 @@ async fn a_multi_chunk_body_arrives_whole_and_in_order() {
         .map(|i| u8::try_from(i % 253).expect("modulus is under 256"))
         .collect();
     let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let r = fetch(ep.target(), "/shard/0").await;
     let Served { head, body, .. } = parse_served(&r);
     let expected_len = RECEIPT_ENVELOPE_LEN + payload.len();
     assert!(head.contains(&format!("content-length: {expected_len}")));
@@ -552,7 +591,7 @@ async fn the_served_body_is_the_providers_bytes_then_the_countersignature() {
     // once the body has been delivered. One `content-length` covers both.
     let payload = filler(9 * 128, 0x40);
     let (ep, signer) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let r = fetch(ep.target(), "/shard/0").await;
 
     let Served {
         head,
@@ -659,7 +698,7 @@ async fn the_gate_is_two_sided_with_the_admission_lag() {
         (OWN_HEIGHT, false), // a requester anchoring at *its tip* is refused
     ] {
         let r = request_raw(
-            ep.addr(),
+            ep.target(),
             &format!(
                 "GET /shard/0 HTTP/1.1\r\n{}\r\n",
                 header_line(&header_at(anchor))
@@ -709,10 +748,8 @@ async fn an_unreadable_height_renders_the_503_and_counts_a_lookup_failure() {
         OWN_HEIGHT,
     )));
     let signer: Arc<dyn PassSigner> = Arc::new(Storeless(Arc::clone(&key)));
-    let ep = PServeEndpoint::bind(FixtureProvider::new([(0, filler(128, 1))]), signer)
-        .await
-        .expect("bind");
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let ep = crate::test_support::bind(FixtureProvider::new([(0, filler(128, 1))]), signer).await;
+    let r = fetch(ep.target(), "/shard/0").await;
     assert_eq!(r, render_unavailable().as_bytes());
     assert_eq!(ep.lookup_failure_count(), 1);
     assert_eq!(ep.sign_failure_count(), 0);
@@ -730,7 +767,7 @@ async fn the_loop_serves_a_body_of_any_length_it_was_opened_at() {
     for len in [1usize, 127, 129, 1_000] {
         let payload = filler(len, 0x11);
         let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-        let r = fetch(ep.addr(), "/shard/0").await;
+        let r = fetch(ep.target(), "/shard/0").await;
         let Served { head, body, .. } = parse_served(&r);
         assert!(head.starts_with("HTTP/1.1 200 OK"), "{len} bytes");
         assert_eq!(body, payload, "{len} bytes");
@@ -746,21 +783,27 @@ async fn concurrency_past_the_cap_is_refused_by_close_not_by_a_status_code() {
     // sleep that flakes under load.
     let (ep, _) = bind(FixtureProvider::new([(0, filler(128, 3))])).await;
 
-    let mut held: Vec<TcpStream> = Vec::new();
+    let mut held: Vec<crate::test_support::TestStream> = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut saw_close_refusal = false;
     let mut refused_bodies = Vec::new();
 
     while tokio::time::Instant::now() < deadline {
         while held.len() < MAX_INFLIGHT {
-            held.push(TcpStream::connect(ep.addr()).await.expect("connect hold"));
+            held.push(
+                crate::test_support::connect(ep.target())
+                    .await
+                    .expect("connect hold"),
+            );
         }
         // Let the accept loop drain the backlog.
         tokio::task::yield_now().await;
         tokio::time::sleep(Duration::from_millis(5)).await;
 
         let before = ep.refused_count();
-        let mut s = TcpStream::connect(ep.addr()).await.expect("probe");
+        let mut s = crate::test_support::connect(ep.target())
+            .await
+            .expect("probe");
         let mut out = Vec::new();
         tokio::time::timeout(Duration::from_millis(100), s.read_to_end(&mut out))
             .await
@@ -774,7 +817,9 @@ async fn concurrency_past_the_cap_is_refused_by_close_not_by_a_status_code() {
             refused_bodies.push(out);
             // A few more excess arrivals for confidence.
             for _ in 0..4 {
-                let mut s = TcpStream::connect(ep.addr()).await.expect("excess");
+                let mut s = crate::test_support::connect(ep.target())
+                    .await
+                    .expect("excess");
                 let mut out = Vec::new();
                 tokio::time::timeout(Duration::from_millis(100), s.read_to_end(&mut out))
                     .await
@@ -809,7 +854,7 @@ async fn the_cap_does_not_refuse_below_it() {
     let payload = filler(512, 9);
     let (ep, _) = bind(FixtureProvider::new([(0, payload)])).await;
     for _ in 0..8 {
-        let r = fetch(ep.addr(), "/shard/0").await;
+        let r = fetch(ep.target(), "/shard/0").await;
         assert!(head_of(&r).starts_with("HTTP/1.1 200 OK"));
     }
     assert_eq!(ep.refused_count(), 0, "no refusal below the cap");
@@ -822,7 +867,9 @@ async fn oversized_request_head_is_closed_not_answered() {
     // class as over-capacity, not a complete-head status. The
     // pre-allocation bound is enforced while reading.
     let (ep, _) = bind(FixtureProvider::new([(0, filler(128, 0))])).await;
-    let mut s = TcpStream::connect(ep.addr()).await.expect("connect");
+    let mut s = crate::test_support::connect(ep.target())
+        .await
+        .expect("connect");
     s.write_all(b"GET /shard/0 HTTP/1.1\r\n")
         .await
         .expect("write line");

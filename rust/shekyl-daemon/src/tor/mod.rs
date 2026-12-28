@@ -360,7 +360,8 @@ impl Supervisor {
         // The node layer's copy first: the instance's publish names this
         // listener, and the address line reads the copy.
         self.forward.note(forward);
-        self.owner.forward(forward);
+        self.owner
+            .forward(shekyl_tor_supervisor::Forward::Loopback(forward));
     }
 
     /// The supervisor's status now. The node layer answers it in its next

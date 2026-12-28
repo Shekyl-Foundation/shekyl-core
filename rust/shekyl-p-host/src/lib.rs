@@ -6,7 +6,7 @@
 //! The persona **serving host** — the composition slice of the archival
 //! inbound path (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.5 item 3).
 //!
-//! Two halves landed separately and are inert on their own: the loopback
+//! Two halves landed separately and are inert on their own: the
 //! serving loop (`shekyl-p-serve`, PR-A) answers shard reads from the store,
 //! and the shared Tor supervisor (`shekyl-tor-supervisor`) publishes a v3
 //! service behind full vanguards. Neither knows about the other, and neither knows
@@ -87,7 +87,9 @@ pub mod signer;
 pub mod tor;
 
 pub use daemon_tip::{DaemonTipCache, ReadBegan, Stamp};
-pub use host::{HostError, PersonaServing, PersonaServingHost, ServeCounters, StartFailed};
+pub use host::{
+    HostError, PersonaServing, PersonaServingHost, ServeCounters, ServeSocketPlace, StartFailed,
+};
 pub use runtime::{PriorityFailures, SERVING_BLOCKING, SERVING_WORKERS};
 pub use serve_set::{
     PinError, PinReport, PinnedServeSet, ReportedSet, ServeObligation, ServeSet, ServeSetPinner,

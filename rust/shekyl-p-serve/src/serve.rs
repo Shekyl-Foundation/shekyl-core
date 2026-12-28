@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The persona's loopback serve endpoint — production successor of the
+//! The persona's serve endpoint — production successor of the
 //! SP-T3 spike's `serve.rs`, whose inbound-hardening shape (decoupled
 //! accept, per-step timeouts, pre-allocation request bound, aggregate-only
 //! counters) was validated there and carries forward here. The spike's
@@ -11,7 +11,7 @@
 //! is `GET /shard/{id}` (`RF-R1`).
 //!
 //! Integration point for the serving host (SH-1): [`PServeEndpoint::bind`]
-//! plus [`PServeEndpoint::addr`] as the `ADD_ONION` `Port=` target. This
+//! plus [`PServeEndpoint::target`] as the `ADD_ONION` `Port=` target. This
 //! module does not speak Tor.
 //!
 //! # Why hand-rolled HTTP/1.1 rather than a framework
@@ -119,14 +119,10 @@
 //! opened shard and nothing of the request, and is not logged.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
-#[cfg(test)]
-use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
@@ -147,11 +143,13 @@ use delivery::{read_and_fold, BodyDigest, Folded};
 // two installs live beside the connection handler.
 #[path = "send_buffer.rs"]
 mod send_buffer;
-use send_buffer::install_listener_send_buffer;
-#[cfg(any(test, feature = "bench-internals"))]
 pub use send_buffer::{
     EffectiveSendBuffer, EffectiveSendBufferError, InstalledSendBuffer, InstalledSendBufferError,
 };
+
+use crate::listen::{Accepting, BindRefused, ServeTarget};
+#[cfg(unix)]
+use crate::listen::{ServeSocketDir, ServeSocketName};
 
 // The route grammar this endpoint answers — `GET /shard/{id}`, the
 // `application/octet-stream` content type, the request header's name and
@@ -284,42 +282,62 @@ pub const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
 /// Do not add one back.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// An ephemeral loopback listener. Accepted connections inherit a send
-/// buffer of [`send_buffer::SEND_BUFFER_BYTES`] asked, which the kernel
-/// multiplies by [`send_buffer::SEND_BUFFER_KERNEL_SCALE`].
-///
-/// The size is set on the listening socket, before anyone knows its port.
-/// Accepted sockets inherit it, and setting it turns the kernel's own
-/// sizing off.
-async fn loopback_listener() -> io::Result<TcpListener> {
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-    install_listener_send_buffer(&listener)?;
-    Ok(listener)
+/// Where an endpoint is bound: on a Unix system the socket `name` in the
+/// directory `dir` (`SH-4`, `SH-6`, `SH-7`); on Windows a loopback port
+/// (`SH-5`).
+#[derive(Debug, Clone)]
+pub struct ServePlace {
+    #[cfg(unix)]
+    dir: ServeSocketDir,
+    #[cfg(unix)]
+    name: ServeSocketName,
 }
 
-/// A running loopback serve endpoint for one persona.
+impl ServePlace {
+    /// The socket `name` in `dir`, which has passed the assertion
+    /// ([`ServeSocketDir::assert`]).
+    #[cfg(unix)]
+    #[must_use]
+    pub fn socket(dir: ServeSocketDir, name: ServeSocketName) -> Self {
+        Self { dir, name }
+    }
+
+    /// An ephemeral loopback port, `127.0.0.1:0`.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn loopback() -> Self {
+        Self {}
+    }
+}
+
+/// A running serve endpoint for one persona.
 ///
 /// Dropping it aborts the accept loop; in-flight connection tasks are
 /// detached and end at their own timeouts. `shekyl-p-host` keeps that
 /// shape and *orders* it: it stops tor first, so the drop happens only
 /// once no onion descriptor points at this port.
 pub struct PServeEndpoint {
-    addr: SocketAddr,
+    target: ServeTarget,
     accept_task: JoinHandle<()>,
     counters: ServeCounterReader,
 }
 
 impl PServeEndpoint {
-    /// Bind an ephemeral **loopback** port and start answering shard reads
-    /// from `provider`, countersigned by `signer`.
+    /// Bind at `place` and start answering shard reads from `provider`,
+    /// countersigned by `signer`.
     ///
-    /// The bind address is `127.0.0.1:0` — never a routable interface,
-    /// never a wildcard. A wildcard bind would make the endpoint reachable
-    /// without the rendezvous and attributable to the host's IP, the exact
-    /// property the onion exists to remove. Enforced here *and*
-    /// independently at the `ADD_ONION` target (`OnionPort::loopback`
-    /// refuses non-loopback), because the two are separate opportunities
-    /// to get it wrong.
+    /// On a Unix system the endpoint listens on its socket in a directory
+    /// this account alone can enter, and on nothing else (`SH-4`): only the
+    /// account's own processes, its Tor among them, can reach it (hard
+    /// invariant 4, `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1). On Windows
+    /// the bind address is `127.0.0.1:0`, never a routable interface and
+    /// never a wildcard, and `OnionPort::loopback` refuses a non-loopback
+    /// target again at the publish. A wildcard bind would make the endpoint
+    /// reachable without the rendezvous and attributable to the host's IP,
+    /// the property the onion exists to remove.
+    ///
+    /// Each accepted connection gets the effective send buffer
+    /// ([`EffectiveSendBuffer::ruled`]) before its first write (§5.2).
     ///
     /// `signer` supplies the persona's height for the `SF-D5` gate and the
     /// `SF-D8` countersignature. A signer that refuses the pre-flight (the
@@ -329,13 +347,13 @@ impl PServeEndpoint {
     ///
     /// # Errors
     ///
-    /// The bind error, verbatim, if the loopback listener cannot be
-    /// created.
+    /// [`BindRefused`]: why nothing was bound.
     pub async fn bind(
+        place: &ServePlace,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
-    ) -> io::Result<Self> {
-        Self::serve(loopback_listener().await?, provider, signer, None)
+    ) -> Result<Self, BindRefused> {
+        Self::bind_at(place, provider, signer, None).await
     }
 
     /// [`Self::bind`], for a persona whose Tor instance probes its own
@@ -349,25 +367,43 @@ impl PServeEndpoint {
     ///
     /// # Errors
     ///
-    /// The bind error, verbatim, if the loopback listener cannot be
-    /// created.
+    /// [`BindRefused`]: why nothing was bound.
     pub async fn bind_with_probes(
+        place: &ServePlace,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
         probes: Probes,
-    ) -> io::Result<Self> {
-        Self::serve(loopback_listener().await?, provider, signer, Some(probes))
+    ) -> Result<Self, BindRefused> {
+        Self::bind_at(place, provider, signer, Some(probes)).await
+    }
+
+    /// The bind of this platform, then the one accept loop.
+    #[cfg_attr(unix, allow(clippy::unused_async, reason = "the Windows bind awaits"))]
+    async fn bind_at(
+        place: &ServePlace,
+        provider: Arc<dyn ShardProvider>,
+        signer: Arc<dyn PassSigner>,
+        probes: Option<Probes>,
+    ) -> Result<Self, BindRefused> {
+        #[cfg(unix)]
+        let (listener, target) = crate::listen::bind_socket(&place.dir, &place.name)?;
+        #[cfg(windows)]
+        let (listener, target) = {
+            let ServePlace {} = place;
+            crate::listen::bind_loopback().await?
+        };
+        Ok(Self::serve(listener, target, provider, signer, probes))
     }
 
     /// Start answering on `listener`. The one accept loop, whichever way
     /// the listener was made.
-    fn serve(
-        listener: TcpListener,
+    fn serve<L: Accepting>(
+        listener: L,
+        target: ServeTarget,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
         probes: Option<Probes>,
-    ) -> io::Result<Self> {
-        let addr = listener.local_addr()?;
+    ) -> Self {
         let counters = ServeCounterReader::zeroed();
         let writer = counters.writer();
         // Bounds concurrency without queueing: an arrival past the cap is
@@ -378,10 +414,10 @@ impl PServeEndpoint {
         // connection, so a stalled rendezvous circuit blocks only itself.
         let accept_task = tokio::spawn(async move {
             loop {
-                let Ok((stream, _peer)) = listener.accept().await else {
-                    // The peer address is deliberately dropped rather than
-                    // bound: it is a forensic surface and nothing here may
-                    // record it. Back off on accept failure so FD exhaustion
+                let Ok(stream) = listener.accept().await else {
+                    // No peer address is kept (`Accepting::accept`): it is a
+                    // forensic surface and nothing here may record it. Back
+                    // off on accept failure so FD exhaustion
                     // cannot turn this into a tight CPU spin, and count it —
                     // a listener that has become permanently unusable is
                     // otherwise indistinguishable from a quiet epoch, and
@@ -399,6 +435,15 @@ impl PServeEndpoint {
                     drop(stream);
                     continue;
                 };
+                // The effective send buffer, before the first write (§5.2).
+                // A socket that will not report it is not served: the stall
+                // rule's reading of room rests on that size. Counted as an
+                // accept error, which the operator's board raises.
+                if L::install_send_buffer(&stream).is_err() {
+                    writer.record_accept_error();
+                    drop(stream);
+                    continue;
+                }
                 let provider = Arc::clone(&provider);
                 let signer = Arc::clone(&signer);
                 let connection_writer = writer.clone();
@@ -428,11 +473,11 @@ impl PServeEndpoint {
                 });
             }
         });
-        Ok(Self {
-            addr,
+        Self {
+            target,
             accept_task,
             counters,
-        })
+        }
     }
 
     /// The read side of the counters, detached from this endpoint.
@@ -445,14 +490,14 @@ impl PServeEndpoint {
         &self.counters
     }
 
-    /// The bound loopback address — the `ADD_ONION` `Port=` target.
+    /// Where the endpoint listens — the `ADD_ONION` `Port=` target.
     ///
-    /// Bound once per endpoint (`127.0.0.1:0`), so a caller that publishes
-    /// an onion against it holds a target that stays valid for as long as
-    /// it holds the endpoint. `shekyl-p-host` rests on exactly that.
+    /// Bound once per endpoint, so a caller that publishes an onion against
+    /// it holds a target that stays valid for as long as it holds the
+    /// endpoint. `shekyl-p-host` rests on exactly that.
     #[must_use]
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+    pub fn target(&self) -> &ServeTarget {
+        &self.target
     }
 
     /// See [`ServeCounterReader::served_count`].
@@ -513,6 +558,9 @@ impl PServeEndpoint {
 impl Drop for PServeEndpoint {
     fn drop(&mut self) {
         self.accept_task.abort();
+        // The host removes its socket when it stops (`SH-8`).
+        #[cfg(unix)]
+        crate::listen::remove_socket(&self.target);
     }
 }
 
@@ -1082,7 +1130,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
     // The head is one write and one commitment point: the status line and
     // the headers are decided together, before the store is read, and
     // nothing of the loop's own follows them — the next byte on the wire
-    // is the provider's first. (This is a loopback socket into tor, whose
+    // is the provider's first. (This is a local socket into tor, whose
     // own cell framing quantizes everything downstream, so packet
     // boundaries here are not an observable and no privacy claim rests on
     // the write count.)
