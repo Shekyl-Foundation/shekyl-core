@@ -1,7 +1,9 @@
 # The Unix-socket cutover's acceptance run (BA-T67). Run of 2026-12-28
 
 **State of this record: run 2026-12-28, 16:47Z to 19:22Z, every arm
-stood.** It is the acceptance run of the cutover to a Unix serve
+stood; the unshaped arm run again 20:40Z to 20:47Z; the reachability
+question answered 22:56Z to 23:08Z. Closed: no further acceptance runs
+on the cutover (Rick, 2026-12-28).** It is the acceptance run of the cutover to a Unix serve
 socket at a 16,384-byte send buffer
 ([`SERVE_TARGET_SOCKET.md`](../design/SERVE_TARGET_SOCKET.md) §10
 item 3). It was registered before it ran, as BA-T67 in
@@ -11,9 +13,9 @@ holder was built at `dev` `0de9c2be3e`.
 
 **Against the bar:**
 
-- **Unshaped:** every fetch was whole on both holders. The production
-  holder's median was 7.69 s against today's 12.17 s, which meets its
-  line. The socket holder's median was 23.78 s, which misses it.
+- **Unshaped:** every fetch that reached its holder was whole, in both
+  runs, on every holder. The median line is withdrawn from the bar
+  (below); both runs' medians are recorded as they are.
 - **7,000:** met on both holders. No stall cut counts: the socket
   holder's two stall cuts both came above `SH-15`'s pace line.
 - **5,000:** missed on both holders, by one stall cut each.
@@ -26,9 +28,14 @@ holder was built at `dev` `0de9c2be3e`.
 - the 30 s stall rule that made both cuts is replaced by `SH-15`'s rule
   before alpha.14.
 
-The unshaped arm is run again alone, on a quiet holder host, before the
-cutover leaves draft, with the holder VM's load and each holder Tor's
-CPU recorded beside it.
+**Ruled (Rick, 2026-12-28), on the unshaped arm:** the median line is
+withdrawn from the bar, because it measures the Tor network, not the
+code. "Every fetch whole" stands for fetches that reach the holder. The
+seven fetches in the run again that did not reach the production
+holder's onion were asked about separately. Two fresh production
+holders, at the run's build and at the cutover's head, were reached by
+every fetch. So the seven are recorded as unexplained, and they do not
+block the cutover.
 
 ## What was asked
 
@@ -244,20 +251,94 @@ own Tor read its socket slowly, on a holder VM at load 13. The other
 two holders served in the same interleaved minutes with no fetch over
 38 s.
 
+## The unshaped arm, run again
+
+Asked by Rick on 2026-12-28 (alone, on a quiet holder host, with the holder
+VM's load and each holder Tor's CPU recorded). It ran 2026-12-28, 20:40Z
+to 20:47Z, with the harness above:
+
+- **Builds:** the production holder and the socket holder at `7add1d3861`
+  (the cutover's head then); today's holder at `0de9c2be3e`, as above.
+- **Each a fresh process:** each holder was started fresh, with its own
+  pinned Tor.
+- **Two void starts:** they came 40 to 100 s before the arm, and their
+  requester had no timeline directory, so every fetch panicked at its
+  first read. They left the production holder at served 5. The totals
+  read before the arm exclude those.
+
+The interleaved minutes were 20:40:50Z to 20:44:03Z. The holder VM's load
+was 1.1 to 1.3 then, with another lane's chain forge at about half a
+core. Another lane's build started at 20:44:35Z and took the load to
+15.7 while the production holder's fetches were run again.
+
+| Holder | Interleaved: reached / whole of 12 | Interleaved median | Slowest | With the fetches run again |
+| --- | --- | --- | --- | --- |
+| today's | 12 / 12 | 13.53 s | 26.84 s | none needed |
+| production | 7 / 7 (5 not reached) | 33.30 s | 48.13 s | 12 whole of 12 reached, median 14.77 s |
+| socket | 12 / 12 | 15.18 s | 22.86 s | none needed |
+
+- **The production holder:**
+  - Its first four fetches overlapped and took 33 to 48 s, almost all of
+    it in the body (29 to 45 s).
+  - Seven fetches did not reach it: five interleaved and two run again.
+    In each, the requester's Tor built no circuit to its onion within the
+    requester's 60 s dial bound, and the stream never reached
+    `SENTCONNECT`. The holder's log is silent through the arm.
+  - The fetches run again from 20:44Z took 6 to 12 s, with one at 31 s.
+- **The socket holder** had none of the first run's 110 to 145 s
+  fetches.
+- **CPU:** each holder Tor used under 2 % of a core over the arm,
+  peaking at 10 to 13 % in a 5 s sample. Each holder process used under
+  0.5 %.
+
+## Did the production holder's onion fail to be reached
+
+Rick asked, on 2026-12-28, why seven fetches did not reach the
+production holder's onion.
+
+- **The holders:** two production holders were started fresh at the same
+  moment, one built at `63a8e0491a` (the first run's) and one at
+  `7add1d3861` (the cutover's head). Today's holder ran on as the
+  control.
+- **The rounds:** each round was one fetch from each namespace to each
+  holder, interleaved, with nothing run again. The first began 60 s
+  after both holders published (22:56:25Z); the second 10 min later
+  (23:06:28Z).
+- **The logs:** each holder Tor's log was kept at notice level, beside
+  the holder's own stamped descriptor events.
+
+| Round | Holder | Reached | Whole | Dial time |
+| --- | --- | --- | --- | --- |
+| 60 s after publishing | at `63a8e0491a` | 6 of 6 | 6 | 2.4 to 5.0 s |
+| 60 s after publishing | at `7add1d3861` | 6 of 6 | 6 | 2.2 to 5.0 s |
+| 60 s after publishing | today's | 6 of 6 | 6 | 2.4 to 6.8 s |
+| 10 min later | at `63a8e0491a` | 6 of 6 | 6 | 1.6 to 2.9 s |
+| 10 min later | at `7add1d3861` | 6 of 6 | 6 | 1.3 to 1.7 s |
+| 10 min later | today's | 6 of 6 | 6 | 1.5 to 3.7 s |
+
+Neither holder's Tor logged a circuit failure. Every fetch reached its
+holder, so the cutover's head shows no regression in being reached, and
+a newly published onion was reached at 60 s. The seven are recorded as
+unexplained (Rick, 2026-12-28), with this run beside them.
+
 ## Against the bar
 
 | Bar | Production holder | Socket holder |
 | --- | --- | --- |
-| Unshaped: every fetch whole | met | met |
-| Unshaped: median no worse than today's 12.17 s | met: 7.69 s | missed: 23.78 s |
+| Unshaped: every fetch that reaches the holder whole | met, in both runs | met, in both runs |
+| Unshaped: median no worse than today's (withdrawn, Rick, 2026-12-28) | first run 7.69 s against 12.17 s; run again 33.30 s against 13.53 s, interleaved | first run 23.78 s against 12.17 s; run again 15.18 s against 13.53 s |
 | 7,000: no stall cut that counts | met: no stall cut | met: two stall cuts, both above the line |
 | 5,000: no stall cut | missed: one, at 108 s; accepted (Rick, 2026-12-28) | missed: one, at 474 s, below the line; accepted (Rick, 2026-12-28) |
 
 ## What it does not show
 
-- **What made the socket holder slow unshaped.** This run cannot
-  separate the holder VM's load from the socket holder's own Tor. It is
-  one process and one Tor, measured once.
+- **What made the socket holder slow in the first unshaped arm.** The
+  run cannot separate the holder VM's load from the socket holder's own
+  Tor. Run again on a quieter host, the socket holder had no fetch over
+  23 s.
+- **Why seven fetches did not reach the production holder** when the
+  unshaped arm was run again. Two fresh production holders were reached
+  by all 24 of their fetches.
 - **Whether the 5,000 cuts are the circuit or the buffer.** BA-T64 at
   the same size had no stall cut at 5,000 in 11 counted fetches. This
   run had one in 15 on each holder.
@@ -277,7 +358,12 @@ with `SHA256SUMS`:
 - `counters-before-*` and `counters-after-*`: each holder's totals around
   each arm;
 - `stall_cut_replay.tsv`, `waits_summary.tsv`, `unshaped_times.tsv`;
+- `unshaped_rerun_rows.tsv`: each fetch of the unshaped arm run again,
+  with its part (interleaved or run again), outcome and times;
+- `reachability_item2.tsv`: each fetch of the two reachability rounds,
+  whether it reached its holder, and its dial time;
 - `shaper_checks.txt`.
 
 The holders' and requesters' raw outputs, each fetch's timeline, the link
-samples and the scripts are kept with the estate's run data.
+samples, the CPU samples, the holder Tors' notice logs and the scripts
+are kept with the estate's run data.

@@ -1164,8 +1164,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
    `BA-T63`'s arms run again on the cutover's build, on that buffer
    (Rick, 2026-12-27; amended the same day on `BA-T64`): at 7,000 bytes
    a second, no stall cut on a circuit that stayed up; at 5,000, no
-   stall cut; unshaped, all whole, with a median time no worse than
-   today's. The waits for room are recorded and are not part of the
+   stall cut; unshaped, every fetch that reaches the holder whole, with
+   no median line, since a median through Tor measures the network, not
+   the code (Rick, 2026-12-28). The waits for room are recorded and are not part of the
    bar. At 7,000 a stall cut counts against the bar only when the bytes
    the requester had received were below `SH-15`'s pace line
    (`A` = 120 s) at the cut; every stall cut is recorded with that
@@ -1182,10 +1183,14 @@ All ruled by Rick on 2026-12-23, on the pull request.
    cut on each. The cutover is accepted on that 5,000 result, which is
    not run again: no fetch at 5,000 finishes, and the 30 s stall rule
    is replaced by `SH-15`'s before alpha.14 (Rick, 2026-12-28). The
-   socket holder's unshaped median missed the line; the unshaped arm
-   is run again alone on a quiet holder host before the cutover leaves
-   draft, with the holder VM's load and each holder Tor's CPU recorded
-   beside it (Rick, 2026-12-28).
+   unshaped arm was run again alone on a quieter holder host
+   (2026-12-28, 20:40Z): every fetch that reached its holder was whole,
+   and seven fetches did not reach the production holder's onion. Two
+   production holders started fresh together, at `63a8e0491a` and
+   `7add1d3861`, were reached by all 24 of their fetches, 60 s and
+   10 min after publishing. The seven are recorded as unexplained and
+   do not block the cutover, and the cutover takes no further
+   acceptance runs (Rick, 2026-12-28).
 4. `SH-14`, in its own pull request right after the cutover's and
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
    connection only when its other end belongs to the Tor it launched,
