@@ -58,6 +58,7 @@ fn funding_block(recipient: &ArchivalPKeys) -> ScannableBlock {
         1,
         &kem,
         recipient.custody.spend_pk.as_canonical_bytes(),
+        recipient.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }
@@ -562,6 +563,7 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
         2,
         &kem,
         p.custody.spend_pk.as_canonical_bytes(),
+        p.payment_destination().anchor(),
         &fresh_tx_key(),
     );
     block.transactions[0].modify(|tx| {

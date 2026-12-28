@@ -174,6 +174,7 @@ mod tests {
             1,
             &kem_pk,
             persona.custody.spend_pk.as_canonical_bytes(),
+            persona.payment_destination().anchor(),
             &fresh_tx_key(),
         );
 
@@ -214,6 +215,7 @@ mod tests {
             1,
             &other_kem,
             other.custody.spend_pk.as_canonical_bytes(),
+            other.payment_destination().anchor(),
             &fresh_tx_key(),
         );
 

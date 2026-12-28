@@ -268,19 +268,21 @@ fn assemble_scannable_block(
     n_outputs: usize,
     recipient_pk: &HybridKemPublicKey,
     recipient_spend_pub: &[u8; 32],
+    recipient_anchor: &ClaimAnchor,
     tx_key: &TxKey,
 ) -> ScannableBlock {
     scannable_block_carrying(&transaction_for_recipient(
         n_outputs,
         recipient_pk,
         recipient_spend_pub,
+        recipient_anchor,
         tx_key,
     ))
 }
 
 /// A spend whose `n_outputs` outputs were all constructed via
 /// [`construct_output`] against `recipient_pk` and `recipient_spend_pub`,
-/// under `tx_key`: the one non-miner transaction of
+/// each record bound to `recipient_anchor`, under `tx_key`: the one non-miner transaction of
 /// [`scannable_block_for_recipient`], for a test that lays several in one
 /// block ([`scannable_block_carrying_all`]).
 ///
@@ -292,6 +294,7 @@ pub fn transaction_for_recipient(
     n_outputs: usize,
     recipient_pk: &HybridKemPublicKey,
     recipient_spend_pub: &[u8; 32],
+    recipient_anchor: &ClaimAnchor,
     tx_key: &TxKey,
 ) -> Transaction {
     // Pre-allocate the on-wire fields.
@@ -308,7 +311,7 @@ pub fn transaction_for_recipient(
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             recipient_spend_pub,
-            &BENCH_CLAIM_ANCHOR,
+            recipient_anchor,
             BENCH_AMOUNT,
         )
         // Precondition of this fixture: `recipient_pk` is a valid hybrid KEM
@@ -519,6 +522,7 @@ pub fn build_worst_case_scannable_block(
         n_outputs,
         &wallet_keys.wallet_kem_pk,
         &fake_spend_key_bytes(),
+        &BENCH_CLAIM_ANCHOR,
         tx_key,
     )
 }
@@ -542,7 +546,10 @@ pub fn fresh_tx_key() -> TxKey {
 
 /// Build a [`ScannableBlock`] of `n_outputs` outputs addressed to a
 /// **caller-supplied recipient** — encapsulated to `recipient_kem` with the
-/// one-time output key derived against `recipient_spend_pub`.
+/// one-time output key derived against `recipient_spend_pub`, and each
+/// record bound to `recipient_anchor`: the anchor the recipient's scanner
+/// holds, or the scan reads the record as differing
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
 ///
 /// Unlike [`build_worst_case_scannable_block`] (which targets the bench wallet
 /// with a placeholder spend key), this lets a caller target real key material —
@@ -567,9 +574,16 @@ pub fn scannable_block_for_recipient(
     n_outputs: usize,
     recipient_kem: &HybridKemPublicKey,
     recipient_spend_pub: &[u8; 32],
+    recipient_anchor: &ClaimAnchor,
     tx_key: &TxKey,
 ) -> ScannableBlock {
-    assemble_scannable_block(n_outputs, recipient_kem, recipient_spend_pub, tx_key)
+    assemble_scannable_block(
+        n_outputs,
+        recipient_kem,
+        recipient_spend_pub,
+        recipient_anchor,
+        tx_key,
+    )
 }
 
 /// Build a [`ScannableBlock`] whose single non-miner transaction
@@ -597,6 +611,7 @@ pub fn build_typical_case_scannable_block(n_outputs: usize, tx_key: &TxKey) -> S
         n_outputs,
         &other.wallet_kem_pk,
         &fake_spend_key_bytes(),
+        &BENCH_CLAIM_ANCHOR,
         tx_key,
     )
 }
@@ -862,6 +877,7 @@ mod tests {
             2,
             &kem_pk,
             &spend_point.compress().to_bytes(),
+            &BENCH_CLAIM_ANCHOR,
             &fresh_tx_key(),
         );
 
@@ -921,10 +937,16 @@ mod tests {
         // Three transactions paying the wallet, one between them paying
         // another, so each transaction's first output index differs.
         let txs = [
-            transaction_for_recipient(3, &kem_pk, &spend, &fresh_tx_key()),
-            transaction_for_recipient(2, &other.wallet_kem_pk, &spend, &fresh_tx_key()),
-            transaction_for_recipient(4, &kem_pk, &spend, &fresh_tx_key()),
-            transaction_for_recipient(1, &kem_pk, &spend, &fresh_tx_key()),
+            transaction_for_recipient(3, &kem_pk, &spend, &BENCH_CLAIM_ANCHOR, &fresh_tx_key()),
+            transaction_for_recipient(
+                2,
+                &other.wallet_kem_pk,
+                &spend,
+                &BENCH_CLAIM_ANCHOR,
+                &fresh_tx_key(),
+            ),
+            transaction_for_recipient(4, &kem_pk, &spend, &BENCH_CLAIM_ANCHOR, &fresh_tx_key()),
+            transaction_for_recipient(1, &kem_pk, &spend, &BENCH_CLAIM_ANCHOR, &fresh_tx_key()),
         ];
         let block = scannable_block_carrying_all(&txs);
         let block_first = block.first_output_index;

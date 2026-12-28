@@ -117,6 +117,7 @@ fn funding_block(keys: &ArchivalPKeys) -> ScannableBlock {
         1,
         &kem,
         keys.custody.spend_pk.as_canonical_bytes(),
+        keys.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }

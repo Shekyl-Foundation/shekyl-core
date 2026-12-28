@@ -39,7 +39,13 @@ use crate::{
 /// real `0x07` entry the production writer would publish.
 fn honest_block(wallet: &BenchWalletKeys) -> ScannableBlock {
     let spend_pub = wallet.view_pair.spend().compress().to_bytes();
-    scannable_block_for_recipient(1, &wallet.wallet_kem_pk, &spend_pub, &fresh_tx_key())
+    scannable_block_for_recipient(
+        1,
+        &wallet.wallet_kem_pk,
+        &spend_pub,
+        &BENCH_CLAIM_ANCHOR,
+        &fresh_tx_key(),
+    )
 }
 
 /// Rewrite the transaction's `0x07` field through `f` (or drop it when `f`

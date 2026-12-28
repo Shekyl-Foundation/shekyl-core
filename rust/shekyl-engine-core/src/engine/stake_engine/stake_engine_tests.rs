@@ -1080,6 +1080,7 @@ fn block_funding(slot: u32) -> ScannableBlock {
         1,
         &kem,
         p.custody.spend_pk.as_canonical_bytes(),
+        p.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }

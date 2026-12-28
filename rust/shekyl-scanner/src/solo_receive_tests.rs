@@ -65,10 +65,16 @@ fn an_output_paid_to_a_derived_spend_point_is_not_this_wallets() {
         1,
         &wallet.wallet_kem_pk,
         &primary.compress().to_bytes(),
+        &BENCH_CLAIM_ANCHOR,
         &fresh_tx_key(),
     );
-    let to_derived =
-        scannable_block_for_recipient(1, &wallet.wallet_kem_pk, &derived, &fresh_tx_key());
+    let to_derived = scannable_block_for_recipient(
+        1,
+        &wallet.wallet_kem_pk,
+        &derived,
+        &BENCH_CLAIM_ANCHOR,
+        &fresh_tx_key(),
+    );
 
     assert_eq!(found_in(wallet, vec![to_primary, to_derived]), [1, 0]);
 }
@@ -81,12 +87,18 @@ fn an_output_paid_to_another_wallet_is_not_found() {
     let other = make_bench_wallet();
     let spend = wallet.view_pair.spend().compress().to_bytes();
 
-    let to_wallet =
-        scannable_block_for_recipient(1, &wallet.wallet_kem_pk, &spend, &fresh_tx_key());
+    let to_wallet = scannable_block_for_recipient(
+        1,
+        &wallet.wallet_kem_pk,
+        &spend,
+        &BENCH_CLAIM_ANCHOR,
+        &fresh_tx_key(),
+    );
     let to_other = scannable_block_for_recipient(
         1,
         &other.wallet_kem_pk,
         &other.view_pair.spend().compress().to_bytes(),
+        &BENCH_CLAIM_ANCHOR,
         &fresh_tx_key(),
     );
 

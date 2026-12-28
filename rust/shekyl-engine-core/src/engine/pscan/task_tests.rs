@@ -64,6 +64,7 @@ fn funding_block_with_key(recipient: &ArchivalPKeys, tx_key: &TxKey) -> Scannabl
         1,
         &kem,
         recipient.custody.spend_pk.as_canonical_bytes(),
+        recipient.payment_destination().anchor(),
         tx_key,
     )
 }
