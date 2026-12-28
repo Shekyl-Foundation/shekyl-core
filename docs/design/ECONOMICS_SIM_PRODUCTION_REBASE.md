@@ -7663,6 +7663,25 @@ Independent integer checks reproduced every capacity and reach flag.
   tests), 1.799, 1.714 and 1.370 s after (22 tests), excluding
   compilation. The difference is within run variation.
 
+### 5.53 Immediate response and launch
+
+**Predictions, 2026-12-28, before the run.** K starts at
+`bee412c97b`. Use §5.52 for no response. At immediate response on
+fresh yearly placement I expect some year-one campaigns still to
+cover positive cost at the minimum honest count, none at the median,
+and none at positive cost in later markets. A zero price has no ratio.
+
+On standard baseline traffic I expect a four-shard bond created in
+the first paying epoch to earn 800–1,600 SKL per shard through
+year-end, above all three costs. I expect less than half that income
+for entry ten epochs later and less than the relay cost by epoch 20.
+With the launch sensitivities I expect zero-cost miner packing at
+5 and 1 sends per block only. I expect a 33% miner without a fee
+floor to take about 3%, 5%, 40% and 75% of year-one staker funds
+respectively at baseline, steady 15, 5 and 1. I expect enforcement to
+change each share by less than five percentage points. These are
+predictions about fixed traffic paths, not launch forecasts.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
