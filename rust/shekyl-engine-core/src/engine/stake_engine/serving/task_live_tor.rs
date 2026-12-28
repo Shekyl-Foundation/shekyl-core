@@ -206,6 +206,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     let daemon_root = daemon.tor_root();
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let wallet = dir.path().join("wallet");
     let persona_root = dir.path().join("wallet.tor");
     let tor_file =
@@ -222,7 +223,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         tor,
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -352,6 +353,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
     const ASK_SEEN: Duration = Duration::from_secs(1);
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let wallet = dir.path().join("wallet");
     let persona_root = dir.path().join("wallet.tor");
     let tor_file =
@@ -363,7 +365,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
 
     let alarms = Arc::new(OperatorAlarms::new());
     let (source, feed) = tip_channel();
-    let serving = serving_identity(&dir);
+    let serving = serving_identity(&sockets);
     let tip = Arc::clone(&serving.tip);
     let stamped = tip.height();
     assert!(stamped.is_some(), "the fixture's cache holds a stamp");
@@ -508,6 +510,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
             .try_init(),
     );
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let tor_file =
         crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
             .expect("the pinned Tor is a file");
@@ -516,7 +519,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
         &tor_file,
     )
     .expect("a private directory");
-    let serving = serving_identity(&dir);
+    let serving = serving_identity(&sockets);
     // The address is printed because the dialer needs it. It is this run's
     // own: a key minted above for the test and never used again.
     println!(

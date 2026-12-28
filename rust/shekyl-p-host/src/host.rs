@@ -884,17 +884,27 @@ impl From<BindRefused> for HostError {
 /// is its own refusal, never a truncated bind.
 #[cfg(unix)]
 fn serve_place(serving: &PersonaServing) -> Result<(ServePlace, PortLinePath), HostError> {
-    let dir = match &serving.socket_place {
-        ServeSocketPlace::Session => {
-            shekyl_os_account::session_dir().ok_or(HostError::NoSessionDirectory)?
-        }
-        ServeSocketPlace::Named(dir) => dir.clone(),
-    };
+    let dir = socket_directory(&serving.socket_place, shekyl_os_account::session_dir)?;
     let name = ServeSocketName::derive(&serving.network_id, &serving.identity.public_key());
     let line = PortLinePath::new(&dir.join(name.file_name())).map_err(HostError::PortLine)?;
     let dir = ServeSocketDir::assert(&dir)
         .map_err(|fault| HostError::Socket(OwnerSocketRefusal::Directory(fault)))?;
     Ok((ServePlace::socket(dir, name), line))
+}
+
+/// The directory the socket goes in: the one the operator named, or the
+/// account's session directory, which `session` finds and is asked for only
+/// when the place is the session's. No session directory is its own refusal
+/// (§4.6), never a second directory tried (`SH-9`).
+#[cfg(unix)]
+fn socket_directory(
+    place: &ServeSocketPlace,
+    session: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, HostError> {
+    match place {
+        ServeSocketPlace::Session => session().ok_or(HostError::NoSessionDirectory),
+        ServeSocketPlace::Named(dir) => Ok(dir.clone()),
+    }
 }
 
 /// A loopback port (`SH-5`): nothing to measure and nothing to assert.
@@ -915,6 +925,30 @@ fn forward_to(_target: &ServeTarget, line: PortLinePath) -> Forward {
 #[cfg(windows)]
 fn forward_to(target: &ServeTarget, (): ()) -> Forward {
     Forward::Loopback(target.addr())
+}
+
+#[cfg(all(test, unix))]
+mod socket_directory_tests {
+    use super::{socket_directory, HostError, ServeSocketPlace};
+
+    /// §4.6's first row: an account with no session directory refuses the
+    /// start with its own variant, and no other directory is tried. A
+    /// directory the operator named is taken as it is, and the session's is
+    /// not looked for. Red edit: fall back to the system's temporary
+    /// directory when there is no session directory.
+    #[test]
+    fn no_session_directory_refuses_and_a_named_one_is_not_looked_past() {
+        assert!(matches!(
+            socket_directory(&ServeSocketPlace::Session, || None),
+            Err(HostError::NoSessionDirectory)
+        ));
+        let named = std::path::PathBuf::from("/named/by/the/operator");
+        let found = socket_directory(&ServeSocketPlace::Named(named.clone()), || {
+            panic!("the session directory is not asked for")
+        })
+        .expect("a named directory");
+        assert_eq!(found, named);
+    }
 }
 
 #[cfg(test)]

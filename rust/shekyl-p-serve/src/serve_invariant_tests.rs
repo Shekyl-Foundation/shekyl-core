@@ -551,11 +551,12 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
 /// its window only after a share of its own size has been read, which this
 /// end neither sees nor sets.
 ///
-/// Red edit: drop `set_send_buffer_size`, which leaves the send buffer to
-/// the kernel. Linux then accepts most of the shard at once and reports no
-/// room until about a third of that has drained. The edit is red on Linux
-/// only: Windows gives a socket 64 KiB to begin with, and reports room as
-/// soon as any of it drains.
+/// Red edit: make the listener's `install_send_buffer` return `Ok(())`
+/// without applying, which leaves the send buffer to the kernel. Linux then
+/// accepts most of the shard at once and reports no room until a large share
+/// of that has drained (`SERVE_TARGET_SOCKET.md` §5.2). The edit is red on
+/// Linux only: Windows gives a socket 64 KiB to begin with, and reports room
+/// as soon as any of it drains.
 #[tokio::test]
 async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();

@@ -326,6 +326,36 @@ pub(crate) fn remove_socket(target: &ServeTarget) {
 mod tests {
     use super::{ServeSocketName, SERVE_SOCKET_FILE_NAME_LEN};
 
+    /// A connection the Unix listener accepted reports the ruled send
+    /// buffer once the accept loop's install has run, before anything is
+    /// written (`SERVE_TARGET_SOCKET.md` §5.2, `SH-Q4`): the size read back
+    /// from the kernel, not the size asked. Red edit: make the Unix
+    /// listener's `install_send_buffer` return `Ok(())` without applying;
+    /// the socket then reports the kernel's own default.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_accepted_unix_connection_reports_the_ruled_send_buffer() {
+        let dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
+        let path = dir.path().join("sndbuf.sock");
+        let listener = tokio::net::UnixListener::bind(&path).expect("bind");
+        let (client, accepted) = tokio::join!(
+            tokio::net::UnixStream::connect(&path),
+            super::Accepting::accept(&listener)
+        );
+        let _client = client.expect("connect");
+        let accepted = accepted.expect("accept");
+        <tokio::net::UnixListener as super::Accepting>::install_send_buffer(&accepted)
+            .expect("the ruled send buffer installs");
+        let reported = socket2::SockRef::from(&accepted)
+            .send_buffer_size()
+            .expect("read the send buffer back");
+        assert_eq!(
+            reported,
+            crate::serve::EffectiveSendBuffer::ruled().bytes(),
+            "the accepted connection's send buffer"
+        );
+    }
+
     /// The name's shape: the prefix, 24 lowercase hexadecimal digits, the
     /// suffix, 42 bytes. Red edit: keep 16 bytes of the digest, and the
     /// length fails.

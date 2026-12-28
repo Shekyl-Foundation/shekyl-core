@@ -345,14 +345,13 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn start_serving_if_staker_is_none_for_a_non_staker() {
-        let (tmp, engine) = non_staker_engine();
+        let (_tmp, engine) = non_staker_engine();
+        let sockets = crate::engine::test_support::TestServing::new();
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &crate::engine::test_support::serving_options(&tmp),
-        )
-        .await
-        .expect("non-staker auto-start must not error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
+                .await
+                .expect("non-staker auto-start must not error");
         assert!(started.is_none(), "a non-staker gets no serving host");
         assert!(
             !arc.read().await.open_slots.serving.is_claimed(),
@@ -362,14 +361,13 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn an_idle_staker_gets_no_host_and_does_not_claim_the_slot() {
-        let (tmp, engine) = staker_engine(3).await;
+        let (_tmp, engine) = staker_engine(3).await;
+        let sockets = crate::engine::test_support::TestServing::new();
         let arc = Arc::new(RwLock::new(engine));
-        let started = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &crate::engine::test_support::serving_options(&tmp),
-        )
-        .await
-        .expect("idle staker is Ok(None), not an error");
+        let started =
+            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
+                .await
+                .expect("idle staker is Ok(None), not an error");
         assert!(
             started.is_none(),
             "nothing to serve until a persona is active"
@@ -389,17 +387,15 @@ mod tests {
     async fn a_serving_start_reports_onto_the_engines_board() {
         use shekyl_operator_alarm::{AlarmCondition, Arming, DisarmedReason};
 
-        let (tmp, engine) = staker_engine(3).await;
+        let (_tmp, engine) = staker_engine(3).await;
+        let sockets = crate::engine::test_support::TestServing::new();
         activate(&engine, 3).await;
         let board = engine.operator_alarms();
         let arc = Arc::new(RwLock::new(engine));
-        let handle = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &crate::engine::test_support::serving_options(&tmp),
-        )
-        .await
-        .expect("start")
-        .expect("active persona starts a host");
+        let handle = Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
+            .await
+            .expect("start")
+            .expect("active persona starts a host");
 
         let serving_row = |condition: AlarmCondition| condition.covered_when_host_down();
         let reported = |b: &shekyl_operator_alarm::AlarmBoard| {
@@ -437,24 +433,17 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_second_start_is_already_running_while_the_first_host_is_held() {
-        let (tmp, engine) = staker_engine(3).await;
+        let (_tmp, engine) = staker_engine(3).await;
+        let sockets = crate::engine::test_support::TestServing::new();
         activate(&engine, 3).await;
         let arc = Arc::new(RwLock::new(engine));
-        let first = Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &crate::engine::test_support::serving_options(&tmp),
-        )
-        .await
-        .expect("first start")
-        .expect("active persona starts a host");
+        let first = Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
+            .await
+            .expect("first start")
+            .expect("active persona starts a host");
         assert!(arc.read().await.open_slots.serving.is_claimed());
 
-        match Engine::<SoloSigner>::start_serving_if_staker(
-            arc.clone(),
-            &crate::engine::test_support::serving_options(&tmp),
-        )
-        .await
-        {
+        match Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options()).await {
             Err(ServingStartError::AlreadyRunning) => {}
             Ok(_) => panic!("expected AlreadyRunning, got a second handle"),
             Err(other) => panic!("expected AlreadyRunning, got {other:?}"),

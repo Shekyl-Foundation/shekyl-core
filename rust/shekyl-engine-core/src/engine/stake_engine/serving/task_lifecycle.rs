@@ -187,7 +187,7 @@ fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
 
 /// A persona of its own: a fresh onion, so its serving socket's name is
 /// its own, in a directory of the test's own inside `dir`.
-fn serving_identity(dir: &tempfile::TempDir) -> PersonaServing {
+fn serving_identity(sockets: &crate::engine::test_support::TestServing) -> PersonaServing {
     PersonaServing {
         slot: shekyl_types::PSlot::from_raw(0),
         identity: OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG")),
@@ -209,7 +209,7 @@ fn serving_identity(dir: &tempfile::TempDir) -> PersonaServing {
             .expect("ephemeral body store"),
         ),
         network_id: [0x5e; 16],
-        socket_place: crate::engine::test_support::serving_options(dir).socket_place,
+        socket_place: sockets.options().socket_place,
     }
 }
 
@@ -324,10 +324,11 @@ async fn settle_until(
 #[tokio::test]
 async fn the_board_stops_saying_not_serving_as_soon_as_the_host_is_up() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -369,10 +370,11 @@ async fn a_start_is_held_until_the_daemon_gives_a_tip() {
     use shekyl_operator_alarm::{HoldCause, OperatorAlarm};
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let admission = Admission::for_test();
     let (source, feed) = tip_channel();
-    let mut serving = serving_identity(&dir);
+    let mut serving = serving_identity(&sockets);
     let tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
     serving.tip = Arc::clone(&tip);
     source.publish(TipReading::NotFollowing(NotFollowing::NoPeers));
@@ -453,10 +455,11 @@ async fn a_start_cancelled_while_held_leaves_the_admission_free() {
     use crate::engine::stake_engine::serving::tip_gate::tip_channel;
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let admission = Admission::for_test();
     let (_source, feed) = tip_channel();
-    let mut serving = serving_identity(&dir);
+    let mut serving = serving_identity(&sockets);
     serving.tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
 
     let handle = spawn_serving_task(
@@ -493,13 +496,14 @@ async fn a_start_cancelled_while_held_leaves_the_admission_free() {
 #[tokio::test]
 async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let admission = Admission::for_test();
     let lane = ServingLane::new();
 
     let failed = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(true),
         Arc::clone(&alarms),
         immediate(),
@@ -519,7 +523,7 @@ async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
 
     let served = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -548,10 +552,11 @@ async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
 #[tokio::test]
 async fn the_posture_and_cut_totals_track_the_host_and_clear_on_shutdown() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -618,12 +623,13 @@ async fn a_persona_has_no_posture_until_its_bond_is_mined() {
     const CADENCE: Duration = Duration::from_millis(10);
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let (_store, curve_tree) = source::handle();
     let daemon = source::ReplacedDaemon::new(source::daemon(1, None));
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         EngineServeSetPinner::new(curve_tree, daemon.clone(), [7; 32], source::test_bodies()),
         Arc::clone(&alarms),
         ServingConfig {
@@ -675,6 +681,7 @@ async fn a_persona_has_no_posture_until_its_bond_is_mined() {
 async fn shutdown_completes_while_a_refresh_is_wedged_on_the_actor() {
     const CADENCE: Duration = Duration::from_millis(10);
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let wedging = WedgingPinner {
         inner: pinner(false),
@@ -683,7 +690,7 @@ async fn shutdown_completes_while_a_refresh_is_wedged_on_the_actor() {
     };
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         wedging,
         Arc::clone(&alarms),
         ServingConfig {
@@ -731,11 +738,12 @@ async fn shutdown_completes_while_a_refresh_is_wedged_on_the_actor() {
 #[tokio::test]
 async fn shutdown_completes_while_the_post_start_read_is_wedged() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let wedged = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         PostStartReadWedge {
             inner: pinner(false),
             facts_answered: std::sync::atomic::AtomicUsize::new(0),
@@ -781,10 +789,11 @@ async fn shutdown_completes_while_the_post_start_read_is_wedged() {
 #[tokio::test]
 async fn a_started_host_observes_disk_headroom() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -830,10 +839,11 @@ async fn a_started_host_observes_disk_headroom() {
 #[tokio::test]
 async fn a_started_host_watches_its_serve_health() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -875,10 +885,11 @@ async fn a_started_host_watches_its_serve_health() {
 #[tokio::test]
 async fn an_unreadable_disk_path_disarms_without_killing_the_task() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -914,10 +925,11 @@ async fn an_unreadable_disk_path_disarms_without_killing_the_task() {
 #[tokio::test]
 async fn a_failed_start_lands_on_the_board() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(true),
         Arc::clone(&alarms),
         immediate(),
@@ -955,12 +967,13 @@ async fn a_failed_start_lands_on_the_board() {
 #[tokio::test]
 async fn a_second_host_starts_on_the_first_ones_shutdown() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let admission = Admission::for_test();
     for round in ["first", "second"] {
         let alarms = Arc::new(OperatorAlarms::new());
         let handle = spawn_serving_task(
             churning_tor(&dir),
-            serving_identity(&dir),
+            serving_identity(&sockets),
             pinner(false),
             Arc::clone(&alarms),
             immediate(),
@@ -990,11 +1003,15 @@ async fn a_second_host_starts_on_the_first_ones_shutdown() {
 async fn a_second_host_is_refused_while_the_first_serves() {
     let first_dir = tempfile::tempdir().expect("tmp");
     let second_dir = tempfile::tempdir().expect("tmp");
+    let first_sockets = crate::engine::test_support::TestServing::new();
+    let second_sockets = crate::engine::test_support::TestServing::new();
     let admission = Admission::for_test();
-    let start = |dir: &tempfile::TempDir, alarms: &Arc<OperatorAlarms>| {
+    let start = |dir: &tempfile::TempDir,
+                 sockets: &crate::engine::test_support::TestServing,
+                 alarms: &Arc<OperatorAlarms>| {
         spawn_serving_task(
             churning_tor(dir),
-            serving_identity(dir),
+            serving_identity(sockets),
             pinner(false),
             Arc::clone(alarms),
             immediate(),
@@ -1004,14 +1021,14 @@ async fn a_second_host_is_refused_while_the_first_serves() {
     };
 
     let first_alarms = Arc::new(OperatorAlarms::new());
-    let first = start(&first_dir, &first_alarms);
+    let first = start(&first_dir, &first_sockets, &first_alarms);
     assert!(
         host_is_up(&first_alarms).await,
         "the first host did not start"
     );
 
     let second_alarms = Arc::new(OperatorAlarms::new());
-    let second = start(&second_dir, &second_alarms);
+    let second = start(&second_dir, &second_sockets, &second_alarms);
     // No signal marks a refusal, so this waits out the time a start takes
     // here (the first took milliseconds) and reads that nothing armed.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1028,7 +1045,7 @@ async fn a_second_host_is_refused_while_the_first_serves() {
     first.shutdown().await;
 
     let third_alarms = Arc::new(OperatorAlarms::new());
-    let third = start(&second_dir, &third_alarms);
+    let third = start(&second_dir, &second_sockets, &third_alarms);
     assert!(
         host_is_up(&third_alarms).await,
         "the refused start cost the process its admission"
@@ -1045,6 +1062,7 @@ async fn a_second_host_is_refused_while_the_first_serves() {
 #[tokio::test]
 async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let admission = Admission::for_test();
     let (hold, _predecessor) = admission.claim().expect("the first start");
     drop(hold);
@@ -1052,7 +1070,7 @@ async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -1094,6 +1112,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let admission = Admission::for_test();
     // The wallet refuses a loose directory when it names the place. This
     // one is loosened after that, which is the instance's own check.
@@ -1113,7 +1132,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     let alarms = Arc::new(OperatorAlarms::new());
     let handle = spawn_serving_task(
         tor,
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
@@ -1152,7 +1171,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
     let next_alarms = Arc::new(OperatorAlarms::new());
     let next = spawn_serving_task(
         churning_tor(&dir),
-        serving_identity(&dir),
+        serving_identity(&sockets),
         pinner(false),
         Arc::clone(&next_alarms),
         immediate(),

@@ -101,5 +101,10 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # own.
 shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-support"] }
 
+# The tests' serving sockets live in an owner-only fixture directory under
+# the account's home, short enough for the port line on every system.
+[target.'cfg(unix)'.dev-dependencies]
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
+
 [lints]
 workspace = true
