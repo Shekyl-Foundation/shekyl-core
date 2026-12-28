@@ -232,12 +232,16 @@ tables	E/fixed_fees.rs::margin	split:0 plus.+:1
 assessment	E/goal6.rs::Probe<'_>::seen	+:1 +:1
 assessment	E/goal6.rs::Probe<'p>::new	boundaries:1 edges.before.-:1
 assessment	E/goal6.rs::Probe<'p>::trace	+:1
-assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 share.>:0
+assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 previous_shards:0 share.>:0
 work	E/goal6/observations.rs::Historical::read	by_archivers.every_epoch:1
 selection	E/goal6/observations.rs::Summary::read	+=:1 pairs:0 +=:1
 work	E/goal6/observations/stranding.rs::Market	3
 work	E/goal6/observations/stranding.rs::Market::read	read.allocated:0u128 read.minted:0u128 read.refused:0 read.paid:0 read.==:0 read.==:0 zero_credit_personas:0 every_epoch:1 one_transaction_per_window:1
 work	E/goal6/observations/stranding.rs::measure	assert!:0 minted:0 unclaimed:0 non_claiming:0 personas:0 paid.>:0 ==:0 fraction.!=:0 non_claiming_fraction.!=:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::income	sole:1 honest:0 assert_eq!:0 compare.first_holder_count_below_cost.>:0 compare.first_holder_count_below_cost:1 compare.income_over_cost.>:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::split	assert!:0
+padding	E/goal6/observations/stuffing.rs::Summary::read_stuffing	age.-:1 fresh:0
+padding	E/goal6/observations/stuffing.rs::YEARS	3 1 10 30
 assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
@@ -328,7 +332,8 @@ padding	E/miner_stuffer.rs::ROWS	4 5 20 45 50
 padding	E/miner_stuffer.rs::SHARES_PCT	2 10 33
 padding	E/miner_stuffer.rs::StuffingBody::from_shape	fee:0 ==:0 archival:1
 padding	E/miner_stuffer.rs::WeightClass::count	-:1
-padding	E/miner_stuffer.rs::print_envelope	budgets:10 writeln!:12 writeln!:1.0e3 writeln!:1.0e3 cells.format!:100 cells.format!:1 writeln!:12
+padding	E/miner_stuffer.rs::print_envelope	budgets:10 writeln!:12 writeln!:1.0e3 writeln!:1.0e3 writeln!:12
+padding	E/miner_stuffer.rs::shard_capacity	/:100 1
 pins	E/miner_stuffer.rs::tests::MIXED_LIGHT_WEIGHT	1_000
 pins	E/miner_stuffer.rs::tests::block_at	chain_height:2 already_generated./:3 supply:0 at.chain_leaves:50_000_000 closed_shards:1_000
 pins	E/miner_stuffer.rs::tests::cheapest_over	1

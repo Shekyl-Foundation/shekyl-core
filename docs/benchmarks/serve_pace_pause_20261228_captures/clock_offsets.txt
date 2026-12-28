@@ -1,0 +1,15 @@
+holder_host local_mid 1798426466156 remote 1798426466287 offset_ms 131 rtt_ms 259
+requester_host local_mid 1798426466400 remote 1798426466519 offset_ms 119 rtt_ms 226
+windows_host local_mid 1798426467291 remote 1798426468026 offset_ms 735 rtt_ms 1554
+holder_host local_mid 1798426468189 remote 1798426468310 offset_ms 121 rtt_ms 241
+requester_host local_mid 1798426468435 remote 1798426468565 offset_ms 130 rtt_ms 248
+windows_host local_mid 1798426469483 remote 1798426470346 offset_ms 863 rtt_ms 1845
+holder_host local_mid 1798426470533 remote 1798426470656 offset_ms 123 rtt_ms 252
+requester_host local_mid 1798426470819 remote 1798426470978 offset_ms 159 rtt_ms 316
+windows_host local_mid 1798426471788 remote 1798426472541 offset_ms 753 rtt_ms 1607
+holder_host local_mid 1798426472769 remote 1798426472933 offset_ms 164 rtt_ms 347
+requester_host local_mid 1798426473096 remote 1798426473242 offset_ms 146 rtt_ms 298
+windows_host local_mid 1798426473841 remote 1798426474392 offset_ms 551 rtt_ms 1190
+holder_host local_mid 1798426474579 remote 1798426474719 offset_ms 140 rtt_ms 283
+requester_host local_mid 1798426474868 remote 1798426475006 offset_ms 138 rtt_ms 274
+windows_host local_mid 1798426475613 remote 1798426476163 offset_ms 550 rtt_ms 1214

@@ -1,0 +1,8 @@
+rate 7000: fetches 26 classes {'whole': 26}
+  whole: 26; longest pause median 6.40 s, p90 24.82 s, longest 81.57 s; >=15/20/25/30 s: [4, 4, 3, 1]
+  whole: smallest start allowance median 0.0 s, longest 0.0 s
+  longest pauses (s): 5.27, 5.44, 5.53, 5.95, 5.99, 6.02, 6.06, 6.17, 6.26, 6.28, 6.30, 6.36, 6.38, 6.42, 6.68, 6.71, 6.72, 6.95, 7.26, 7.48, 8.18, 14.44, 24.33, 25.32, 26.61, 81.57
+rate 10000: fetches 26 classes {'whole': 26}
+  whole: 26; longest pause median 4.97 s, p90 6.49 s, longest 78.85 s; >=15/20/25/30 s: [1, 1, 1, 1]
+  whole: smallest start allowance median 0.0 s, longest 0.0 s
+  longest pauses (s): 4.32, 4.55, 4.58, 4.60, 4.61, 4.62, 4.69, 4.73, 4.79, 4.84, 4.85, 4.89, 4.92, 5.03, 5.05, 5.08, 5.12, 5.26, 5.33, 5.44, 5.58, 5.87, 5.93, 7.06, 8.32, 78.85
