@@ -57,9 +57,10 @@ enum Archival {
     },
 }
 
-/// The name the corpus chains' persona ids are framed under: each mines its
-/// own genesis, so is judged under the harness network.
-const NAME: &shekyl_network::NameId = shekyl_network::ChainNetwork::HARNESS.name();
+/// The name the corpus chains' persona ids are framed under: each is
+/// captured from a regtest daemon on regtest's pinned genesis, so its posts
+/// are judged under regtest's name.
+const NAME: &shekyl_network::NameId = &shekyl_network::Network::Regtest.name_id();
 
 /// Every archival input of the chain at `dir`, in corpus order, with the
 /// persona each names — so the table can say *the claim is the join's
