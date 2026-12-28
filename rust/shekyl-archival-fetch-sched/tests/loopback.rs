@@ -27,9 +27,10 @@ use shekyl_archival_retention::{
 };
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_loopback::{
-    endpoint_and_client, fetch_target, fixture_body, fixture_expectation, spawn_forwarder,
+    client_for, fetch_target, fixture_body, fixture_expectation, one_shard, spawn_forwarder,
     FIXTURE_SHARD_ID,
 };
+use shekyl_p_serve::test_support::{self, TestEndpoint};
 use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::net::TcpListener;
@@ -196,7 +197,7 @@ impl HolderSource for Holders {
 }
 
 struct Stack {
-    endpoint: shekyl_p_loopback::TestEndpoint,
+    endpoint: TestEndpoint,
     facts: Arc<Facts>,
     holders: Arc<Holders>,
     scheduler: Arc<FetchScheduler<Facts, Holders>>,
@@ -208,13 +209,12 @@ async fn stack(served_shard: u64, n: u8) -> Stack {
         OWN_HEIGHT,
     )));
     let key = signer.public_key().clone();
-    let (endpoint, client) = endpoint_and_client(
-        served_shard,
-        fixture_body(),
+    let endpoint = test_support::bind(
+        one_shard(served_shard, fixture_body()),
         Arc::clone(&signer) as Arc<dyn PassSigner>,
-        ephemeral_timeouts(),
     )
     .await;
+    let client = client_for(&endpoint, ephemeral_timeouts()).await;
     let facts = Arc::new(Facts::new());
     let holders = Arc::new(Holders::new(n, &key));
     let scheduler = Arc::new(FetchScheduler::new(
@@ -1285,7 +1285,7 @@ fn receipt_holder(key: &FnDsaHybridPublicKey) -> Holder {
 /// A scheduler over an endpoint that closes its responses with scheme-3
 /// receipts, and that endpoint's receipt key.
 async fn receipt_stack() -> (
-    shekyl_p_loopback::TestEndpoint,
+    TestEndpoint,
     Arc<FetchScheduler<Facts, Holders>>,
     FnDsaHybridPublicKey,
 ) {
@@ -1293,13 +1293,12 @@ async fn receipt_stack() -> (
         OWN_HEIGHT,
     )));
     let key = signer.public_key().clone();
-    let (endpoint, client) = endpoint_and_client(
-        FIXTURE_SHARD_ID,
-        fixture_body(),
+    let endpoint = test_support::bind(
+        one_shard(FIXTURE_SHARD_ID, fixture_body()),
         signer as Arc<dyn PassSigner>,
-        ephemeral_timeouts(),
     )
     .await;
+    let client = client_for(&endpoint, ephemeral_timeouts()).await;
     let holders = Arc::new(Holders::new(0, &key));
     let scheduler = Arc::new(FetchScheduler::new(Arc::new(Facts::new()), holders, client));
     (endpoint, scheduler, key)
@@ -1417,7 +1416,7 @@ impl Gate {
 }
 
 struct Gated {
-    _endpoint: shekyl_p_loopback::TestEndpoint,
+    _endpoint: TestEndpoint,
     gate: Gate,
     facts: Arc<Facts>,
     holders: Arc<Holders>,
@@ -1432,11 +1431,9 @@ async fn gated(forward: usize, slots: Option<std::num::NonZeroUsize>) -> Gated {
         OWN_HEIGHT,
     )));
     let key = signer.public_key().clone();
-    let (endpoint, _direct) = endpoint_and_client(
-        FIXTURE_SHARD_ID,
-        fixture_body(),
+    let endpoint = test_support::bind(
+        one_shard(FIXTURE_SHARD_ID, fixture_body()),
         signer as Arc<dyn PassSigner>,
-        ephemeral_timeouts(),
     )
     .await;
     let target = endpoint.target().clone();
@@ -1459,7 +1456,7 @@ async fn gated(forward: usize, slots: Option<std::num::NonZeroUsize>) -> Gated {
                         if accepts.fetch_add(1, Ordering::SeqCst) < forward {
                             let target = target.clone();
                             tokio::spawn(async move {
-                                if let Ok(mut upstream) = shekyl_p_loopback::connect(&target).await {
+                                if let Ok(mut upstream) = test_support::connect(&target).await {
                                     let _closed =
                                         tokio::io::copy_bidirectional(&mut socket, &mut upstream).await;
                                 }

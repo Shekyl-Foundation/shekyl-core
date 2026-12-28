@@ -17,9 +17,10 @@ use shekyl_archival_retention::PASS_ANCHOR_DEPTH_BLOCKS;
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSignature};
 use shekyl_p_fetch::{FetchError, NextMove, PFetchClient, Timeouts};
 use shekyl_p_loopback::{
-    endpoint_and_client, fetch_target, fixture_body, fixture_expectation, fixture_prunable,
-    request_header, DiscardTxs, TestEndpoint, TxSink, VerifiedTx, FIXTURE_SHARD_ID, FIXTURE_TXID,
+    client_for, fetch_target, fixture_body, fixture_expectation, fixture_prunable, one_shard,
+    request_header, DiscardTxs, TxSink, VerifiedTx, FIXTURE_SHARD_ID, FIXTURE_TXID,
 };
+use shekyl_p_serve::test_support::{self, TestEndpoint};
 use shekyl_p_serve::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use shekyl_types::BlockHeight;
 
@@ -41,13 +42,9 @@ fn ephemeral_timeouts() -> Timeouts {
 /// A real endpoint holding [`FIXTURE_SHARD_ID`] behind `signer`, and a
 /// client aimed at it through the shim.
 async fn stacks(signer: Arc<dyn PassSigner>) -> (TestEndpoint, PFetchClient) {
-    endpoint_and_client(
-        FIXTURE_SHARD_ID,
-        fixture_body(),
-        signer,
-        ephemeral_timeouts(),
-    )
-    .await
+    let endpoint = test_support::bind(one_shard(FIXTURE_SHARD_ID, fixture_body()), signer).await;
+    let client = client_for(&endpoint, ephemeral_timeouts()).await;
+    (endpoint, client)
 }
 
 /// Records `(txid, prunable)` of every transaction the client hands over.

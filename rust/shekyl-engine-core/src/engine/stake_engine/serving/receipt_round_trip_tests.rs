@@ -23,9 +23,10 @@ use shekyl_archival_retention::PASS_ANCHOR_DEPTH_BLOCKS;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_host::{signer_at_synced_tip, PassKey};
 use shekyl_p_loopback::{
-    endpoint_and_client, fetch_target, fixture_body, fixture_expectation, request_header,
-    DiscardTxs, FetchError, PFetchClient, TestEndpoint, Timeouts, VerifiedShard, FIXTURE_SHARD_ID,
+    client_for, fetch_target, fixture_body, fixture_expectation, one_shard, request_header,
+    DiscardTxs, FetchError, PFetchClient, Timeouts, VerifiedShard, FIXTURE_SHARD_ID,
 };
+use shekyl_p_serve::test_support::{self, TestEndpoint};
 use shekyl_types::BlockHeight;
 
 use super::receipt_key::ResidentReceiptKey;
@@ -53,7 +54,9 @@ fn proving_timeouts() -> Timeouts {
 async fn receipt_endpoint(stake: &StakeEngineHandle, raw: u32) -> (TestEndpoint, PFetchClient) {
     let key: Arc<dyn PassKey> = ResidentReceiptKey::new(stake, slot(raw));
     let signer = signer_at_synced_tip(key, BlockHeight::from_raw(OWN_HEIGHT), TIP_MAX_AGE);
-    endpoint_and_client(FIXTURE_SHARD_ID, fixture_body(), signer, proving_timeouts()).await
+    let endpoint = test_support::bind(one_shard(FIXTURE_SHARD_ID, fixture_body()), signer).await;
+    let client = client_for(&endpoint, proving_timeouts()).await;
+    (endpoint, client)
 }
 
 async fn fetch(

@@ -2871,6 +2871,7 @@ dependencies = [
  "shekyl-network",
  "shekyl-p-host",
  "shekyl-p-loopback",
+ "shekyl-p-serve",
  "shekyl-processor-budget",
  "shekyl-store-codec",
  "shekyl-tx-builder",

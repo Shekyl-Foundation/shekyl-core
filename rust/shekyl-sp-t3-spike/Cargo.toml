@@ -18,7 +18,8 @@ publish = false
 # with (`SF-D8`): this crate is a DISPOSABLE measurement rig, not a production
 # graph, and `scripts/ci/check_p_fetch_dep_cut.py` asserts the feature stays
 # out of every graph that ships.
-shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
+# The endpoint binds at a place the harness makes, as production binds it.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
 # The harness's own async plumbing (bring-up, timed fetches, teardown). The v3
 # onion encoding that used to live here (and its ed25519-dalek/sha3/sha2
 # deps) relocated to `shekyl-tor-control-client::onion_identity` — SPIKE-F-4
@@ -114,6 +115,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 # production client sends. Dev-only: the rig's shipped binaries do not
 # speak SOCKS themselves.
 shekyl-socks = { path = "../shekyl-socks" }
+# The loopback client-leg test binds its endpoint at a place of its own
+# (`test-support`, TEST_ONLY).
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 
 [lints]
 workspace = true

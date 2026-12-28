@@ -49,7 +49,8 @@ use shekyl_archival_fetch_sched::{FetchScheduler, ReadFailure};
 use shekyl_bundle_producer::WitnessRing;
 use shekyl_chain_rules::{CappedEpoch, Claimable, EpochFloor, Settling};
 use shekyl_p_host::DaemonTipCache;
-use shekyl_p_loopback::{endpoint_and_client, PFetchClient, TestEndpoint, Timeouts};
+use shekyl_p_loopback::{client_for, one_shard, PFetchClient, Timeouts};
+use shekyl_p_serve::test_support::{self, TestEndpoint};
 use shekyl_types::archival::{SettlementEpochBlocks, SettlementOutcome};
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
 use tokio::sync::watch;
@@ -134,8 +135,8 @@ async fn serve(
             SLOT,
         );
         let signer = shekyl_p_host::signer_over_tip(Arc::clone(tip), key);
-        let (endpoint, client) =
-            endpoint_and_client(shard.to_raw(), body, signer, timeouts()).await;
+        let endpoint = test_support::bind(one_shard(shard.to_raw(), body), signer).await;
+        let client = client_for(&endpoint, timeouts()).await;
         (
             Serving {
                 _endpoint: endpoint,
@@ -149,8 +150,8 @@ async fn serve(
         ));
         let signer =
             shekyl_p_host::signer_over_tip(Arc::clone(tip), key as Arc<dyn shekyl_p_host::PassKey>);
-        let (endpoint, client) =
-            endpoint_and_client(shard.to_raw(), body, signer, timeouts()).await;
+        let endpoint = test_support::bind(one_shard(shard.to_raw(), body), signer).await;
+        let client = client_for(&endpoint, timeouts()).await;
         (
             Serving {
                 _endpoint: endpoint,

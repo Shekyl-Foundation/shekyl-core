@@ -109,8 +109,7 @@ use shekyl_tor_control_client::control::{
 use shekyl_types::PSlot;
 use zeroize::Zeroizing;
 
-use shekyl_p_serve::test_support::{self, TestEndpoint};
-use shekyl_p_serve::{BindRefused, TestReceiptKeySigner};
+use shekyl_p_serve::{BindRefused, PServeEndpoint, ServePlace, TestReceiptKeySigner};
 
 use crate::fixture::{FixtureShardProvider, FramedObject};
 use crate::measure::{FailureKind, Observation};
@@ -309,7 +308,7 @@ pub struct Persona {
     /// (`shekyl_p_serve`), bound as production binds it and driven here
     /// with a fixture provider. The spike measures what ships, not a
     /// lookalike.
-    pub endpoint: TestEndpoint,
+    pub endpoint: PServeEndpoint,
     /// What a daemon reads from the bond record before dialling: the
     /// endpoint column and the receipt key (`SF-D13`). Read once here at
     /// bring-up, from the same material the onion was published from.
@@ -519,6 +518,9 @@ pub enum ApparatusError {
     /// tor's reply carried no parseable service id, or published an id other
     /// than the one the derivation predicted.
     NoServiceId,
+    /// The serve endpoint's directory could not be made, or is not this
+    /// account's alone.
+    ServeDir(String),
     /// The serve endpoint could not bind.
     Bind(BindRefused),
     /// Not every persona became reachable within [`PUBLISH_TIMEOUT`].
@@ -556,6 +558,7 @@ impl std::fmt::Display for ApparatusError {
                 f,
                 "ADD_ONION reply carried no service id, or not the derived one"
             ),
+            Self::ServeDir(e) => write!(f, "serve endpoint directory: {e}"),
             Self::Bind(e) => write!(f, "serve endpoint bind failed: {e}"),
             Self::NotReachable => {
                 write!(f, "not every persona became reachable before the deadline")
@@ -701,7 +704,9 @@ impl Apparatus {
                 shekyl_types::BlockHeight::from_raw(APPARATUS_OWN_HEIGHT),
             ));
             let verifying_key = signer.public_key().clone();
-            let endpoint = test_support::try_bind(
+            let place = serve_place(&data_dir, slot, &identity.public_key())?;
+            let endpoint = PServeEndpoint::bind(
+                &place,
                 Arc::new(FixtureShardProvider::with_framed(objects.clone())),
                 signer,
             )
@@ -1275,6 +1280,41 @@ where
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Where persona `slot` binds, as production binds: on a Unix system a
+/// socket in `persona-<slot>-serve` under the apparatus's data directory,
+/// made owner-only and asserted, named for the persona's onion key. The
+/// spike has no chain, so the name's network id is all zero; each persona
+/// has a directory of its own. On Windows, a loopback port.
+#[cfg(unix)]
+fn serve_place(
+    data_dir: &Path,
+    slot: PSlot,
+    onion_key: &[u8; 32],
+) -> Result<ServePlace, ApparatusError> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = data_dir.join(format!("persona-{}-serve", slot.to_raw()));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| ApparatusError::ServeDir(format!("{}: {e}", dir.display())))?;
+    let asserted = shekyl_p_serve::ServeSocketDir::assert(&dir)
+        .map_err(|e| ApparatusError::ServeDir(format!("{}: {e:?}", dir.display())))?;
+    let name = shekyl_p_serve::ServeSocketName::derive(&[0; 16], onion_key);
+    Ok(ServePlace::socket(asserted, name))
+}
+
+/// See the Unix form.
+#[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)]
+fn serve_place(
+    _data_dir: &Path,
+    _slot: PSlot,
+    _onion_key: &[u8; 32],
+) -> Result<ServePlace, ApparatusError> {
+    Ok(ServePlace::loopback())
 }
 
 /// `ADD_ONION` for the persona's endpoint at virtual port 80, as the
