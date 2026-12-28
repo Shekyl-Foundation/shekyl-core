@@ -157,7 +157,10 @@ spells every keyword in lower case (contract 0.61.0), and the harness
 still asked for transfers by `INCOMING`, which `dev` refuses, and compared
 states to upper-case words, which never match. `bf220aac` also has the
 ladder refresh its new wallet before reading it, which `dev` refuses
-while the wallet is behind. The four runs were stopped in the idle step
+while the wallet is behind, and `8027ed5a` and `00036e92` have it wait out
+the few seconds `dev`'s node is behind at each block, which `dev`'s wallet
+RPC also refuses; those two change the ladder alone, and the runs were not
+restarted for them. The four runs were stopped in the idle step
 before the first load step, and resumed from their checkpoints with their
 seeds; the start funding was not repeated. The ladder runs on a channel
 key of its own on each load host, beside the run's six.
