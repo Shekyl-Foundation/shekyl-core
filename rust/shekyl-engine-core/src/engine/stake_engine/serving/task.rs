@@ -12,6 +12,7 @@ use std::time::Duration;
 use shekyl_types::PSlot;
 
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
+use shekyl_operator_alarm::serving_socket::StartReport;
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,
@@ -389,6 +390,7 @@ where
             synced_height: site.synced_height,
             admission: site.admission,
             tip_feed: site.tip_feed,
+            start: site.start,
         },
         cancel_token.clone(),
         lane,
@@ -418,6 +420,12 @@ pub(crate) struct ServingSite {
     /// The tip producer's readings and the request to read now: the start
     /// is held on them, and a wake asks through them ([`super::tip_gate`]).
     pub(crate) tip_feed: TipFeed,
+    /// The starter's report of whether the host could make its serving
+    /// socket (`serve-socket`). The row is the starter's, not this task's:
+    /// a refused start raises it, and only a later start that succeeds
+    /// clears it, so this task ending, held or cancelled, leaves it as it
+    /// stands (Rick, 2026-12-28).
+    pub(crate) start: StartReport,
 }
 
 /// Everything the task publishes *to*, bundled.
@@ -460,6 +468,8 @@ struct ServingSetup {
     admission: &'static Admission,
     /// The tip producer's readings and the request to read now.
     tip_feed: TipFeed,
+    /// The starter's report of how the host's start went.
+    start: StartReport,
 }
 
 async fn run_serving_task<P>(
@@ -485,6 +495,7 @@ async fn run_serving_task<P>(
         synced_height,
         admission,
         mut tip_feed,
+        start,
     } = setup;
     // The serve-set row is this task's. Disk, health and tor each have
     // their own guard, held by the task that reports them. From the moment
@@ -539,7 +550,16 @@ async fn run_serving_task<P>(
         engine,
         hold,
         wakes,
-    }) = start_host(tor, serving, pinner, &alarms, &priority_failures, admission).await
+    }) = start_host(
+        tor,
+        serving,
+        pinner,
+        &alarms,
+        &start,
+        &priority_failures,
+        admission,
+    )
+    .await
     else {
         guard.defuse();
         return;
@@ -918,11 +938,17 @@ struct Started<P: ServeSetPinner> {
 /// runs in a process at a time. A failed start hands what admitted it back.
 /// The timing engine the instance's waits are owned on is started here and
 /// returned with the host, which it outlives.
+///
+/// Whether the serving socket was made is said on the starter's report,
+/// `start`: a refusal raises its row and a host that started clears it.
+/// Every other outcome, a start held or a fault of another kind, leaves
+/// it as it stands.
 async fn start_host<P>(
     tor: TorPlace,
     serving: PersonaServing,
     pinner: P,
     alarms: &OperatorAlarms,
+    start: &StartReport,
     priority_failures: &PriorityFailures,
     admission: &'static Admission,
 ) -> Option<Started<P>>
@@ -952,12 +978,13 @@ where
         PersonaServingHost::start(tor, serving, pinner, priority_failures, predecessor).await;
     let error = match started {
         Ok(host) => {
+            start.started();
             return Some(Started {
                 host,
                 engine,
                 hold,
                 wakes,
-            })
+            });
         }
         Err(StartFailed { error, predecessor }) => {
             hold.hand_back(predecessor);
@@ -989,14 +1016,14 @@ where
         #[cfg(unix)]
         HostError::NoSessionDirectory | HostError::PortLine(_) | HostError::Socket(_) => {
             // The serving socket could not be made (`SERVE_TARGET_SOCKET.md`
-            // §4.6): nothing serves until the operator acts.
+            // §4.6): nothing serves until the operator acts. The board
+            // says the cause keyword; the line says the rule the place
+            // broke, and neither names the path (hard invariant 5). The
+            // serve set's row is not this fault's: the set was never read.
             tracing::warn!(%error, "staking: the serving host did not start");
-            report(
-                alarms,
-                ServeSetObservation::RefreshFailed {
-                    already_pruned: None,
-                },
-            );
+            if let Some(cause) = error.socket_fault() {
+                start.refused(cause);
+            }
             None
         }
         HostError::Pin(_) | HostError::Bind { .. } => {
@@ -1085,3 +1112,9 @@ mod tests {
 #[cfg(test)]
 #[path = "task_lifecycle.rs"]
 pub(crate) mod lifecycle_tests;
+
+/// What the starter holds across the task's life: its lane claim and the
+/// serving-socket row.
+#[cfg(test)]
+#[path = "task_starter.rs"]
+mod starter_tests;

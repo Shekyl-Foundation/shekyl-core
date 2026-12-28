@@ -31,7 +31,7 @@ const BEYOND_THIS_SUITE: Duration = Duration::from_secs(60 * 60);
 /// production state — a market bond whose record holds no shard reports
 /// exactly this — so the lifecycle can be driven end to end without
 /// fabricating segments.
-struct EmptySetPinner {
+pub(super) struct EmptySetPinner {
     store: Arc<LeafStore>,
     fail: bool,
 }
@@ -84,7 +84,7 @@ impl EmptySetPinner {
     }
 }
 
-fn pinner(fail: bool) -> EmptySetPinner {
+pub(super) fn pinner(fail: bool) -> EmptySetPinner {
     EmptySetPinner {
         store: Arc::new(LeafStore::open_ephemeral().expect("store")),
         fail,
@@ -172,7 +172,7 @@ impl ServeSetPinner for WedgingPinner {
 /// as the instance is started (it does not await readiness), and the
 /// instance refuses the binary before every launch, so this drives a
 /// *successful* host start with no Tor at all.
-fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
+pub(super) fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
     let bogus = dir.path().join("not-tor");
     std::fs::write(&bogus, b"not a tor binary").expect("write");
     let tor_file =
@@ -187,7 +187,9 @@ fn churning_tor(dir: &tempfile::TempDir) -> TorPlace {
 
 /// A persona of its own: a fresh onion, so its serving socket's name is
 /// its own, in a directory of the test's own inside `dir`.
-fn serving_identity(sockets: &crate::engine::test_support::TestServing) -> PersonaServing {
+pub(super) fn serving_identity(
+    sockets: &crate::engine::test_support::TestServing,
+) -> PersonaServing {
     PersonaServing {
         slot: shekyl_types::PSlot::from_raw(0),
         identity: OnionIdentity::from_keypair(OnionKeypair::ephemeral().expect("OS CSPRNG")),
@@ -216,7 +218,7 @@ fn serving_identity(sockets: &crate::engine::test_support::TestServing) -> Perso
 /// No standoff and a cadence far longer than the test: the board must be
 /// correct on the strength of the post-start report alone, never because a
 /// refresh tick rescued it.
-fn immediate() -> ServingConfig {
+pub(super) fn immediate() -> ServingConfig {
     ServingConfig {
         launch_window: Duration::ZERO,
         refresh_cadence: BEYOND_THIS_SUITE,
@@ -227,14 +229,14 @@ fn immediate() -> ServingConfig {
 /// A path that exists on the test machine's filesystem — the probe
 /// must resolve rather than report `Unreadable` and muddy what the
 /// lifecycle cases assert about the serve-set.
-fn store_path() -> PathBuf {
+pub(super) fn store_path() -> PathBuf {
     std::env::temp_dir()
 }
 
 /// Where the fixture wallet was opened: `store_fs_path`, synced at height 0.
 /// The fixture pinner's record is read at height 0, so it counts as caught up.
-fn site(store_fs_path: PathBuf) -> ServingSite {
-    site_on(store_fs_path, Admission::for_test())
+fn site(store_fs_path: PathBuf, alarms: &Arc<OperatorAlarms>) -> ServingSite {
+    site_on(store_fs_path, Admission::for_test(), alarms)
 }
 
 /// [`site`], on an admission the test shares between hosts.
@@ -242,9 +244,13 @@ fn site(store_fs_path: PathBuf) -> ServingSite {
 /// Its tip feed has no producer: the fixture cache is stamped, so the
 /// start is not held, and a case about the hold builds its own feed
 /// ([`site_fed`]).
-fn site_on(store_fs_path: PathBuf, admission: &'static Admission) -> ServingSite {
+pub(super) fn site_on(
+    store_fs_path: PathBuf,
+    admission: &'static Admission,
+    alarms: &Arc<OperatorAlarms>,
+) -> ServingSite {
     let (_no_producer, tip_feed) = crate::engine::stake_engine::serving::tip_gate::tip_channel();
-    site_fed(store_fs_path, admission, tip_feed)
+    site_fed(store_fs_path, admission, tip_feed, alarms)
 }
 
 /// [`site_on`], reading a tip feed the test produces on.
@@ -252,6 +258,7 @@ fn site_fed(
     store_fs_path: PathBuf,
     admission: &'static Admission,
     tip_feed: crate::engine::stake_engine::serving::tip_gate::TipFeed,
+    alarms: &Arc<OperatorAlarms>,
 ) -> ServingSite {
     ServingSite {
         store_fs_path,
@@ -261,6 +268,7 @@ fn site_fed(
         }),
         admission,
         tip_feed,
+        start: shekyl_operator_alarm::serving_socket::StartReport::new(Arc::clone(alarms)),
     }
 }
 
@@ -274,7 +282,7 @@ fn start_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::Operato
 }
 
 /// Whether the serve-set row is armed: the host is up.
-async fn host_is_up(alarms: &OperatorAlarms) -> bool {
+pub(super) async fn host_is_up(alarms: &OperatorAlarms) -> bool {
     settle_until(alarms, |b| {
         b.condition(AlarmCondition::ServeSetIntegrity).arming() == Arming::Armed
     })
@@ -296,13 +304,13 @@ const TOR_UNPROVEN: shekyl_operator_alarm::OperatorAlarm =
         cause: Some(shekyl_operator_alarm::DegradedCause::Unproven),
     };
 
-fn claim() -> LaneClaim {
+pub(super) fn claim() -> LaneClaim {
     ServingLane::new()
         .try_claim(shekyl_types::PSlot::from_raw(0))
         .expect("a fresh lane is claimable")
 }
 
-async fn settle_until(
+pub(super) async fn settle_until(
     alarms: &OperatorAlarms,
     want: impl Fn(&shekyl_operator_alarm::AlarmBoard) -> bool,
 ) -> bool {
@@ -332,7 +340,7 @@ async fn the_board_stops_saying_not_serving_as_soon_as_the_host_is_up() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -385,7 +393,7 @@ async fn a_start_is_held_until_the_daemon_gives_a_tip() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site_fed(store_path(), admission, feed),
+        site_fed(store_path(), admission, feed, &alarms),
         claim(),
     );
     let held = OperatorAlarm::ServingHeld {
@@ -468,7 +476,7 @@ async fn a_start_cancelled_while_held_leaves_the_admission_free() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site_fed(store_path(), admission, feed),
+        site_fed(store_path(), admission, feed, &alarms),
         claim(),
     );
     assert!(
@@ -484,60 +492,6 @@ async fn a_start_cancelled_while_held_leaves_the_admission_free() {
     let _admitted = admission
         .claim()
         .expect("a cancelled hold cost the process its admission");
-}
-
-/// **The lane holds one host at a time, and reads down only once its host
-/// is proven gone** (`SINGLE_STAKE_ENTRY.md` SV-Q4). A failed start gives
-/// the lane back down; a host that ran gives it back down only after its
-/// shutdown proved its Tor gone.
-///
-/// Red edit: drop the `lane.host_ended(..)` after `hold.settle(..)` in
-/// `run_serving_task` and the lane reads unproven here instead of down.
-#[tokio::test]
-async fn the_lane_is_down_after_a_failed_start_and_after_a_proven_shutdown() {
-    let dir = tempfile::tempdir().expect("tmp");
-    let sockets = crate::engine::test_support::TestServing::new();
-    let alarms = Arc::new(OperatorAlarms::new());
-    let admission = Admission::for_test();
-    let lane = ServingLane::new();
-
-    let failed = spawn_serving_task(
-        churning_tor(&dir),
-        serving_identity(&sockets),
-        pinner(true),
-        Arc::clone(&alarms),
-        immediate(),
-        site_on(store_path(), admission),
-        lane.try_claim(shekyl_types::PSlot::from_raw(0))
-            .expect("a fresh lane is claimable"),
-    );
-    assert!(
-        lane.try_claim(shekyl_types::PSlot::from_raw(0)).is_err(),
-        "a second host may not start while the first task holds the lane"
-    );
-    failed.shutdown().await;
-    assert!(
-        lane.is_down(),
-        "a start that published nothing frees the lane"
-    );
-
-    let served = spawn_serving_task(
-        churning_tor(&dir),
-        serving_identity(&sockets),
-        pinner(false),
-        Arc::clone(&alarms),
-        immediate(),
-        site_on(store_path(), admission),
-        lane.try_claim(shekyl_types::PSlot::from_raw(0))
-            .expect("free after the failed start"),
-    );
-    assert!(host_is_up(&alarms).await, "the second host started");
-    assert!(!lane.is_down(), "a serving host holds the lane");
-    served.shutdown().await;
-    assert!(
-        lane.is_down() && !lane.is_unproven(),
-        "a host shut down through its task proves its Tor gone"
-    );
 }
 
 /// **The posture snapshot is the live serving truth, and absent before
@@ -560,7 +514,7 @@ async fn the_posture_and_cut_totals_track_the_host_and_clear_on_shutdown() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -636,7 +590,7 @@ async fn a_persona_has_no_posture_until_its_bond_is_mined() {
             refresh_cadence: CADENCE,
             ..immediate()
         },
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
     assert!(host_is_up(&alarms).await, "the host never came up");
@@ -697,7 +651,7 @@ async fn shutdown_completes_while_a_refresh_is_wedged_on_the_actor() {
             refresh_cadence: CADENCE,
             ..immediate()
         },
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -751,7 +705,7 @@ async fn shutdown_completes_while_the_post_start_read_is_wedged() {
         },
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -797,7 +751,7 @@ async fn a_started_host_observes_disk_headroom() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -847,7 +801,7 @@ async fn a_started_host_watches_its_serve_health() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -893,7 +847,7 @@ async fn an_unreadable_disk_path_disarms_without_killing_the_task() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(dir.path().join("no-such-directory")),
+        site(dir.path().join("no-such-directory"), &alarms),
         claim(),
     );
 
@@ -933,7 +887,7 @@ async fn a_failed_start_lands_on_the_board() {
         pinner(true),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
 
@@ -977,7 +931,7 @@ async fn a_second_host_starts_on_the_first_ones_shutdown() {
             pinner(false),
             Arc::clone(&alarms),
             immediate(),
-            site_on(store_path(), admission),
+            site_on(store_path(), admission, &alarms),
             claim(),
         );
         assert!(host_is_up(&alarms).await, "the {round} host did not start");
@@ -1015,7 +969,7 @@ async fn a_second_host_is_refused_while_the_first_serves() {
             pinner(false),
             Arc::clone(alarms),
             immediate(),
-            site_on(store_path(), admission),
+            site_on(store_path(), admission, alarms),
             claim(),
         )
     };
@@ -1074,7 +1028,7 @@ async fn a_start_after_an_abandoned_hold_raises_the_transport_alarm() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site_on(store_path(), admission),
+        site_on(store_path(), admission, &alarms),
         claim(),
     );
     let raised = settle_until(&alarms, |b| {
@@ -1136,7 +1090,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site_on(store_path(), admission),
+        site_on(store_path(), admission, &alarms),
         claim(),
     );
     let raised = settle_until(&alarms, |b| {
@@ -1175,7 +1129,7 @@ async fn a_tor_directory_open_to_another_account_is_said_as_itself() {
         pinner(false),
         Arc::clone(&next_alarms),
         immediate(),
-        site_on(store_path(), admission),
+        site_on(store_path(), admission, &next_alarms),
         claim(),
     );
     assert!(

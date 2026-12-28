@@ -521,6 +521,7 @@ operator_alarm	keyword		pending-funds-integrity
 operator_alarm	keyword		serve-persona
 operator_alarm	keyword		serve-start
 operator_alarm	keyword		serve-awake
+operator_alarm	keyword		serve-socket
 operator_alarm	keyword		armed
 operator_alarm	keyword		disarmed
 operator_alarm	keyword		transport-unready
@@ -555,6 +556,7 @@ operator_alarm	keyword		onion-unreachable
 operator_alarm	keyword		serve-persona-ambiguous
 operator_alarm	keyword		serve-held
 operator_alarm	keyword		serve-slept
+operator_alarm	keyword		serve-socket-refused
 operator_alarm	keyword		outbound-blocked
 operator_alarm	keyword		directory-unreachable
 operator_alarm	keyword		clock-skew
@@ -577,6 +579,10 @@ operator_alarm	keyword		degraded
 operator_alarm	keyword		behind
 operator_alarm	keyword		peerless
 operator_alarm	keyword		unread
+operator_alarm	keyword		session-missing
+operator_alarm	keyword		path-long
+operator_alarm	keyword		path-byte
+operator_alarm	keyword		path-taken
 operator_alarm_acknowledge	method		operator_alarm_acknowledge
 operator_alarm_acknowledge	parameter	operator alarm	incident
 operator_alarm_acknowledge	field	operator alarm	acknowledged

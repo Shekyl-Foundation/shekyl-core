@@ -88,7 +88,8 @@ pub mod tor;
 
 pub use daemon_tip::{DaemonTipCache, ReadBegan, Stamp};
 pub use host::{
-    HostError, PersonaServing, PersonaServingHost, ServeCounters, ServeSocketPlace, StartFailed,
+    HostError, PersonaServing, PersonaServingHost, ServeCounters, ServeSocketFault,
+    ServeSocketPlace, StartFailed,
 };
 pub use runtime::{PriorityFailures, SERVING_BLOCKING, SERVING_WORKERS};
 pub use serve_set::{

@@ -19,7 +19,7 @@ use crate::reply::Replies;
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_rpc::types::{
     AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
-    OperatorAlarmResult, ServeHoldCauseView, TransportCauseView,
+    OperatorAlarmResult, ServeHoldCauseView, ServeSocketCauseView, TransportCauseView,
 };
 
 use super::{format_amount, require_open};
@@ -163,6 +163,7 @@ fn condition_name(condition: AlarmConditionView) -> &'static str {
         AlarmConditionView::ServePersona => "Which stake is serving",
         AlarmConditionView::ServeStart => "Starting to serve your stake",
         AlarmConditionView::ServeAwake => "This computer staying awake",
+        AlarmConditionView::ServeSocket => "The staking service's connection to Tor",
     }
 }
 
@@ -313,6 +314,56 @@ fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
         AlarmView::ServeSlept { .. } => "This machine slept while serving. Reads during the \
             sleep and just after it are missed, and missed reads can cost an epoch's reward."
             .to_owned(),
+        AlarmView::ServeSocketRefused { cause } => format!(
+            "the staking service did not start: {}. Your staking address stays down until it \
+             does, and checks of your stake are missed meanwhile.",
+            serve_socket_cause(cause)
+        ),
+    }
+}
+
+/// Why the staking service could not make the connection its Tor reaches it
+/// on. No path: the wire carries none (its name is derived from the onion),
+/// so the words name the folder by what chose it.
+fn serve_socket_cause(cause: ServeSocketCauseView) -> &'static str {
+    match cause {
+        ServeSocketCauseView::SessionMissing(()) => {
+            "this account has no session folder to make its connection in; run the wallet \
+             in a login session, or start it with rpc-socket-file in a folder only your \
+             account can open"
+        }
+        ServeSocketCauseView::PathLong(()) => {
+            "the folder it makes its connection in has a name too long for this system; \
+             start the wallet with rpc-socket-file in a folder with a shorter name"
+        }
+        ServeSocketCauseView::PathByte(()) => {
+            "the name of the folder it makes its connection in has a character Tor cannot \
+             take, where only A-Z, a-z, 0-9, '/', '.', '_' and '-' can go; start the wallet \
+             with rpc-socket-file in a folder named with those alone"
+        }
+        ServeSocketCauseView::Exposed(()) => {
+            "another account on this computer can open the folder it makes its connection \
+             in (your session folder, or rpc-socket-file's); make that folder private to \
+             your account, then reopen the wallet"
+        }
+        ServeSocketCauseView::HeldElsewhere(()) => {
+            "another program on this computer is already serving this stake; close the \
+             other copy of this wallet, then reopen this one"
+        }
+        ServeSocketCauseView::PathTaken(()) => {
+            "something the wallet will not remove has the name it makes its connection \
+             under; close every other copy of this wallet, then reopen this one, and \
+             report it if it stays"
+        }
+        ServeSocketCauseView::Unusable(()) => {
+            "the folder it makes its connection in (your session folder, or \
+             rpc-socket-file's) cannot be used; check that it is a folder, not a link, and \
+             your account's, and the wallet tries again at the next block"
+        }
+        ServeSocketCauseView::Internal(()) => {
+            "a fault in the wallet; close this program and start it again, and please \
+             report it"
+        }
     }
 }
 

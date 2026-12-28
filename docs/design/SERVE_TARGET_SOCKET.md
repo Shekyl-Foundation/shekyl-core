@@ -589,14 +589,30 @@ one, and the host carries that one:
 | When | The type the host carries | What the operator is told |
 | --- | --- | --- |
 | The account has no runtime directory (FreeBSD run as a person; Linux with no session) | one new `HostError` variant. Nothing has been built yet, so no existing refusal names it | that there is none, and the ways forward the platform has, as `RT-O10` words them |
-| The path does not fit the port line: too long for `sun_path`, or a byte outside §4.1's set | `PortLinePath`'s constructor error, one `HostError` variant. Length and character are the same decision | the constructor's reason: the length and the limit, or the byte |
-| The directory is not this account's alone; a live socket answers; something else is at the path; the bind or the mode change failed | one `HostError` variant carrying the socket crate's `OwnerSocketRefusal` (`Directory`, `Path(SocketRefusal)`, `Socket`). Those arms already exist and move with the helpers (§4.8) | the refusal's own text |
+| The path does not fit the port line: too long for `sun_path`, or a byte outside §4.1's set | `PortLinePath`'s constructor error, one `HostError` variant. Length and character are the same decision | the constructor's reason: the limit, or the characters a port line carries. Neither the path's length nor the failing byte or its place (Rick, 2026-12-28) |
+| The directory is not this account's alone; a live socket answers; something else is at the path; the bind or the mode change failed | one `HostError` variant carrying the socket crate's `OwnerSocketRefusal` (`Directory`, `Path(SocketRefusal)`, `Socket`). Those arms already exist and move with the helpers (§4.8) | the refusal's kind, never its text: an I/O error by its kind alone, and the free text of an unknown or unremoved socket dropped, because that text can hold the directory |
 | Tor refuses the port line | `DaemonTorPublishError`, which the supervisor already says on a failed `ADD_ONION` (`Said::NotPublished`). The socket is up; this is not a bind failure and not a `HostError` | Tor's status, as a publish failure |
 
 Whether any start failure reaches a wallet code, and under which
 number, is settled in the build's pre-flight against the wallet
 contract as it then stands. A code reads the variant above, or the
 `OwnerSocketRefusal` arm inside it. It does not grow a parallel list.
+
+**The alarm (ruled 2026-12-28).** A refused socket raises
+`serve-socket-refused {cause}` on the board's `serve-socket` row. The
+cause is one keyword, read from the variant above
+(`HostError::socket_fault`): `session-missing`, `path-long`,
+`path-byte`, `exposed`, `held-elsewhere`, `path-taken`, `unusable` or
+`internal`. The alarm carries the keyword alone, and no log line names
+the path, the socket or the directory (hard invariant 5). The row is
+owned by what starts the serving task, not by the task. The starter
+makes the report (`serving_socket::StartReport`) and hands it to the
+task, which says on it whether the host made its socket. A refused
+start raises the row. Only a later start that succeeds clears it, or
+the wallet opened again with a fresh board; the task ending does not.
+The staking service owns the row the same way: it starts the host, so
+it makes the report. A Tor that refuses the port line is not this
+alarm (the last row above).
 
 ### 4.7 `SH-10` — PROPOSED: only the host's own Tor, and how it gets in
 
@@ -1057,7 +1073,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
      a path too long). The cutover gives the serve target's start its
      own alarm, carrying the variant of §4.6, as a Tor instance that
      does not start has one. That is a change to the wallet contract and
-     has a GUI half;
+     has a GUI half. Built in the cutover: `serve-socket-refused
+     {cause}` on the starter's `serve-socket` row, wallet contract
+     0.65.0 (§4.6's last paragraph);
    - the service directories named in `STAKING_SERVICE.md` and held to
      §4.3's bound and its characters. Named there in §3, under "Its
      runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:

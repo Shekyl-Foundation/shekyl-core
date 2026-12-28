@@ -259,6 +259,14 @@ where
             stake.bodies.clone(),
         );
 
+        // The serving-socket row is this starter's (Rick, 2026-12-28): the
+        // report is made here and handed to the task, which says on it
+        // whether the host made its socket. The task ending does not clear
+        // it; the next start that succeeds does, and a reopened wallet has
+        // a fresh board.
+        let start =
+            shekyl_operator_alarm::serving_socket::StartReport::new(std::sync::Arc::clone(&alarms));
+
         Ok(Some(spawn_serving_task(
             tor,
             PersonaServing {
@@ -313,6 +321,9 @@ where
                 synced_height,
                 admission: super::admission::Admission::of_process(),
                 tip_feed,
+                // This start's report on the serving-socket row, which is
+                // the starter's and outlives the task it spawns.
+                start,
             },
             lane,
         )))

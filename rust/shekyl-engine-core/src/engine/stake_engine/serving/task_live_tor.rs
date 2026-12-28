@@ -227,7 +227,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
     assert!(
@@ -375,7 +375,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        super::site_fed(store_path(), Admission::for_test(), feed),
+        super::site_fed(store_path(), Admission::for_test(), feed, &alarms),
         claim(),
     );
     assert!(
@@ -541,7 +541,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
     let ends = tokio::time::Instant::now() + Duration::from_secs(seconds);

@@ -100,6 +100,7 @@ pub mod serve_health;
 pub mod serve_set;
 pub mod serving_awake;
 pub mod serving_persona;
+pub mod serving_socket;
 pub mod serving_start;
 pub mod tor_posture;
 
@@ -230,6 +231,17 @@ pub enum AlarmCondition {
     /// until the epoch it happened in settles, through every healthy
     /// reading of the rows beside it, and through the host stopping.
     ServingAwake,
+    /// Whether the serving host could make its socket
+    /// (`SERVE_TARGET_SOCKET.md` §4.6).
+    ///
+    /// A start whose socket cannot be made does not start, and nothing in
+    /// the wallet mends it: the directory, the path or what is at it is
+    /// the operator's to fix. Its own condition because the start's own
+    /// row is the serving task's, which its end clears and a held start
+    /// rewrites, and this alarm stands until a later start succeeds or the
+    /// wallet is opened again (Rick, 2026-12-28). It is written by what
+    /// starts the serving task ([`RowWatch::Starter`]), not by the task.
+    ServingSocket,
 }
 
 /// Who watches a row.
@@ -259,6 +271,11 @@ pub enum RowWatch {
     Open,
     /// The onion producer: whether the checks of the stake can reach it.
     Onion,
+    /// What starts the serving task: the wallet's engine, or the staking
+    /// service's serving half. It hears how each start went
+    /// ([`serving_socket`]). No task runs it, so no [`CheckGuard`] covers it,
+    /// and the task ending, the host going down, does not change it.
+    Starter,
 }
 
 /// Which cadence leg parks a cadence row when that leg panics.
@@ -315,6 +332,7 @@ impl AlarmCondition {
         Self::ServingPersona,
         Self::ServingStart,
         Self::ServingAwake,
+        Self::ServingSocket,
     ];
 
     /// How many conditions there are: the length of [`Self::ALL`], and the
@@ -342,6 +360,7 @@ impl AlarmCondition {
             Self::ServingPersona => 10,
             Self::ServingStart => 11,
             Self::ServingAwake => 12,
+            Self::ServingSocket => 13,
         }
     }
 
@@ -363,6 +382,7 @@ impl AlarmCondition {
             Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
             Self::ServingPersona => Some(RowWatch::Open),
             Self::OnionReachability => Some(RowWatch::Onion),
+            Self::ServingSocket => Some(RowWatch::Starter),
         }
     }
 
@@ -377,7 +397,7 @@ impl AlarmCondition {
             Some(RowWatch::Health) => Some(CheckOwner::Health),
             Some(RowWatch::Tor) => Some(CheckOwner::Tor),
             Some(RowWatch::Onion) => Some(CheckOwner::Onion),
-            Some(RowWatch::Open) | None => None,
+            Some(RowWatch::Open | RowWatch::Starter) | None => None,
         }
     }
 
@@ -397,7 +417,7 @@ impl AlarmCondition {
                 | RowWatch::Tor
                 | RowWatch::Onion,
             ) => true,
-            Some(RowWatch::Cadence(_) | RowWatch::Open) | None => false,
+            Some(RowWatch::Cadence(_) | RowWatch::Open | RowWatch::Starter) | None => false,
         }
     }
 }
@@ -900,6 +920,14 @@ pub enum OperatorAlarm {
         /// does not yet know where the chain is.
         epoch: Option<u64>,
     },
+    /// The serving host did not start: its socket could not be made, and
+    /// nothing serves until the operator acts. The cause is the keyword
+    /// alone: no path, no socket name and no directory, because the name is
+    /// derived from the onion (hard invariant 5).
+    ServeSocketRefused {
+        /// Why the socket was not made.
+        cause: ServeSocketFault,
+    },
 }
 
 /// Why a serving host's start is held ([`OperatorAlarm::ServingHeld`]).
@@ -994,7 +1022,11 @@ impl OperatorAlarm {
             // Ends when the epoch the machine woke in settles. Nothing
             // re-detects a past sleep at a start, so it cannot latch (see
             // the variant).
-            | Self::SleptWhileServing { .. } => AlarmLifetime::Episode,
+            | Self::SleptWhileServing { .. }
+            // Ends at a later start that succeeds; the wallet's next open
+            // starts on an empty board, and a start refused again raises it
+            // again.
+            | Self::ServeSocketRefused { .. } => AlarmLifetime::Episode,
             // Ends when a probe comes back through the onion with the
             // directories holding its descriptor, or on a disarm reason
             // (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 6): no route, the
@@ -1030,6 +1062,7 @@ impl OperatorAlarm {
             Self::ServingPersonaAmbiguous { .. } => AlarmCondition::ServingPersona,
             Self::ServingHeld { .. } => AlarmCondition::ServingStart,
             Self::SleptWhileServing { .. } => AlarmCondition::ServingAwake,
+            Self::ServeSocketRefused { .. } => AlarmCondition::ServingSocket,
         }
     }
 }
@@ -1058,6 +1091,8 @@ pub use board::{AlarmBoard, CheckGuard, ConditionState, IncidentId, OperatorAlar
 /// Why a persona's Tor instance ended or did not start
 /// ([`DegradedCause::Ended`]).
 pub use shekyl_p_host::InstanceFault;
+/// Why the serving socket was not made ([`OperatorAlarm::ServeSocketRefused`]).
+pub use shekyl_p_host::ServeSocketFault;
 /// The fault a degraded transport names ([`DegradedCause::Named`]).
 pub use shekyl_p_host::TransportFault;
 

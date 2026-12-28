@@ -313,6 +313,98 @@ impl HostError {
             Self::NoSessionDirectory | Self::PortLine(_) | Self::Socket(_) => None,
         }
     }
+
+    /// Why the serving socket was not made, which is what the operator's
+    /// board says of a refused start (`serve-socket-refused`); `None` for
+    /// every other error, and always on Windows, which serves over TCP
+    /// loopback.
+    #[must_use]
+    pub fn socket_fault(&self) -> Option<ServeSocketFault> {
+        match self {
+            Self::Pin(_) | Self::Bind { .. } | Self::Tor(_) => None,
+            #[cfg(unix)]
+            Self::NoSessionDirectory => Some(ServeSocketFault::SessionMissing),
+            #[cfg(unix)]
+            Self::PortLine(error) => Some(ServeSocketFault::of_port_line(error)),
+            #[cfg(unix)]
+            Self::Socket(refusal) => Some(ServeSocketFault::of_refusal(refusal)),
+        }
+    }
+}
+
+/// Why the serving socket was not made (`SERVE_TARGET_SOCKET.md` §4.6), in
+/// the operator's terms: one keyword each, and no path, socket name or
+/// directory in any of them (hard invariant 5; Rick, 2026-12-28).
+///
+/// Four are the keywords the persona's Tor already uses for the same fault
+/// ([`crate::InstanceFault`]), each with its one meaning: [`Self::Exposed`]
+/// a directory the wallet uses is open to other accounts,
+/// [`Self::HeldElsewhere`] another program holds what this wallet would
+/// serve from, [`Self::Unusable`] a directory the wallet needs cannot be
+/// used, and [`Self::Internal`] a fault in the wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeSocketFault {
+    /// The account has no session directory, and no directory for the
+    /// socket was named.
+    SessionMissing,
+    /// The socket's path is longer than this system's socket address holds.
+    PathLong,
+    /// The socket's directory has a byte the onion's port line cannot carry.
+    PathByte,
+    /// Other accounts can enter the socket's directory.
+    Exposed,
+    /// A live server answers at the socket's path. The name is derived
+    /// from the onion, so it is this persona served by another program on
+    /// this computer.
+    HeldElsewhere,
+    /// Something at the socket's path is kept: not a socket, another
+    /// account's socket, or a socket whose server did not say whether it
+    /// is gone.
+    PathTaken,
+    /// The socket's directory cannot be used: it is missing, unreadable, a
+    /// link, not a directory or another account's; or making, binding or
+    /// listening on the socket failed, or a stale socket there could not be
+    /// removed.
+    Unusable,
+    /// A path that is not absolute, or one with no directory. The wallet
+    /// makes both places absolute itself, so this is a fault in the wallet.
+    Internal,
+}
+
+#[cfg(unix)]
+impl ServeSocketFault {
+    fn of_port_line(error: &PortLinePathError) -> Self {
+        match error {
+            PortLinePathError::TooLong { .. } => Self::PathLong,
+            PortLinePathError::Byte => Self::PathByte,
+            PortLinePathError::NotAbsolute => Self::Internal,
+        }
+    }
+
+    fn of_refusal(refusal: &OwnerSocketRefusal) -> Self {
+        use shekyl_os_account::directory::AccountAloneFault;
+        use shekyl_owner_socket::SocketRefusal;
+        match refusal {
+            OwnerSocketRefusal::NoDirectory => Self::Internal,
+            OwnerSocketRefusal::Directory(AccountAloneFault::OthersCanEnter { .. }) => {
+                Self::Exposed
+            }
+            // Another server bound the path between the decision and this
+            // bind: the same fact as one that answered the probe.
+            OwnerSocketRefusal::Socket(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                Self::HeldElsewhere
+            }
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(_))
+            | OwnerSocketRefusal::Path(SocketRefusal::NotRemoved(_))
+            | OwnerSocketRefusal::Socket(_) => Self::Unusable,
+            OwnerSocketRefusal::Path(SocketRefusal::Answers) => Self::HeldElsewhere,
+            OwnerSocketRefusal::Path(
+                SocketRefusal::NotASocket
+                | SocketRefusal::NotThisAccounts(_)
+                | SocketRefusal::Unknown(_),
+            ) => Self::PathTaken,
+        }
+    }
 }
 
 /// A start that failed, with what admitted it handed back: no Tor of this
@@ -981,6 +1073,103 @@ mod refusal_words_tests {
             let line = HostError::Socket(refusal).to_string();
             assert!(!line.contains("/run"), "{line}");
             assert!(!line.contains("shekyl-serve-"), "{line}");
+        }
+    }
+
+    /// Every way the socket is refused says its one cause keyword. The
+    /// cases are every arm of the refusal, so a new arm without a place
+    /// here is a new arm whose keyword nobody chose. Red edit: map
+    /// `OthersCanEnter` to `Unusable`, or the late bind's `AddrInUse` to
+    /// `Unusable`.
+    #[test]
+    fn each_refusal_says_its_one_cause() {
+        use shekyl_os_account::directory::{AccountAloneFault, DirectoryFault};
+        use shekyl_tor_control_client::control::PortLinePathError;
+
+        use super::ServeSocketFault as F;
+
+        let walk = |fault| {
+            HostError::Socket(OwnerSocketRefusal::Directory(AccountAloneFault::Walk(
+                fault,
+            )))
+        };
+        let cases = [
+            (HostError::NoSessionDirectory, F::SessionMissing),
+            (
+                HostError::PortLine(PortLinePathError::TooLong { limit: 107 }),
+                F::PathLong,
+            ),
+            (HostError::PortLine(PortLinePathError::Byte), F::PathByte),
+            (
+                HostError::PortLine(PortLinePathError::NotAbsolute),
+                F::Internal,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::NoDirectory),
+                F::Internal,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Directory(
+                    AccountAloneFault::OthersCanEnter { mode: 0o755 },
+                )),
+                F::Exposed,
+            ),
+            (walk(DirectoryFault::Missing), F::Unusable),
+            (
+                walk(DirectoryFault::Unreadable(Error::from(
+                    ErrorKind::PermissionDenied,
+                ))),
+                F::Unusable,
+            ),
+            (walk(DirectoryFault::SymbolicLink), F::Unusable),
+            (walk(DirectoryFault::NotADirectory), F::Unusable),
+            (
+                walk(DirectoryFault::OwnedBy {
+                    uid: 0,
+                    account: 1000,
+                }),
+                F::Unusable,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::Answers)),
+                F::HeldElsewhere,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Socket(Error::from(
+                    ErrorKind::AddrInUse,
+                ))),
+                F::HeldElsewhere,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::NotASocket)),
+                F::PathTaken,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::NotThisAccounts(0))),
+                F::PathTaken,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::Unknown(
+                    String::new(),
+                ))),
+                F::PathTaken,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::NotRemoved(
+                    String::new(),
+                ))),
+                F::Unusable,
+            ),
+            (
+                HostError::Socket(OwnerSocketRefusal::Socket(Error::from(
+                    ErrorKind::PermissionDenied,
+                ))),
+                F::Unusable,
+            ),
+        ];
+        for (error, cause) in cases {
+            assert_eq!(error.socket_fault(), Some(cause), "{error:?}");
+            assert_eq!(error.tor_fault(), None, "{error:?}");
         }
     }
 }
