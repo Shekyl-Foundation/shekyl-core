@@ -220,6 +220,41 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(600);
 /// only while the send buffer is small: see [`send_buffer::SEND_BUFFER_BYTES`].
 const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Whether a write that finds no room is bounded by [`WRITE_STALL_TIMEOUT`].
+///
+/// [`Self::Ruled`] is that bound. [`Self::Off`] leaves the write to
+/// [`WRITE_TIMEOUT`] alone, so the serve-pace probe can record a pause the
+/// ruled bound would cut (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`).
+///
+/// This type is public only in a test or `bench-internals` build. The
+/// shipped server's stall rule is private and has no `Off`. The accept
+/// loop passes [`Self::Ruled`]. Only [`serve_accepted`] takes a
+/// caller-chosen value, and that function exists in the same builds as
+/// `Off` (rule 125: a feature does not add a variant to a public enum
+/// that also exists without it).
+#[cfg(any(test, feature = "bench-internals"))]
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StallBound {
+    /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
+    Ruled,
+    /// No per-write bound. [`WRITE_TIMEOUT`] alone.
+    Off,
+}
+
+/// The shipped stall rule.
+///
+/// One write that finds no room waits at most [`WRITE_STALL_TIMEOUT`].
+/// The accept loop is the only caller, and it passes [`Self::Ruled`].
+/// A test or `bench-internals` build replaces this type with a public one
+/// that also has `Off`.
+#[cfg(not(any(test, feature = "bench-internals")))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StallBound {
+    /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
+    Ruled,
+}
+
 /// Internal read/write granularity for the shard body.
 ///
 /// **Not wire framing.** The body's framing is the provider's
@@ -391,9 +426,16 @@ impl PServeEndpoint {
                     // must produce no log line and no differing response,
                     // or the failure itself becomes an observable. `.ok()`
                     // rather than `let _ =` so the discard is explicit.
-                    handle_connection(stream, provider, signer, probes, &connection_writer)
-                        .await
-                        .discard();
+                    handle_connection(
+                        stream,
+                        provider,
+                        signer,
+                        probes,
+                        &connection_writer,
+                        StallBound::Ruled,
+                    )
+                    .await
+                    .discard();
                     // Held for the whole connection, so the slot reopens
                     // only once the shard has finished sending. What bounds
                     // that hold against a hostile peer is
@@ -553,6 +595,7 @@ async fn handle_connection<S>(
     signer: Arc<dyn PassSigner>,
     probes: Option<Probes>,
     counters: &ServeCounterWriter,
+    stall: StallBound,
 ) -> ConnectionDone
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -593,11 +636,11 @@ where
     // dropped the write, so the connection returns the bound's error and
     // skips the drain. A write that returned — a stall cut included — is
     // drained, then propagated.
-    let written = match write_whole_response_bounded(&mut stream, resolved, signer, counters).await
-    {
-        ResponseBound::WholeResponseCut(_) => return ConnectionDone::WholeResponseCut,
-        ResponseBound::Returned(written) => written,
-    };
+    let written =
+        match write_whole_response_bounded(&mut stream, resolved, signer, counters, stall).await {
+            ResponseBound::WholeResponseCut(_) => return ConnectionDone::WholeResponseCut,
+            ResponseBound::Returned(written) => written,
+        };
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
     // into an RST. A stall cut is a returned write, so it drains too.
@@ -731,7 +774,10 @@ impl ConnectionDone {
 ///
 /// The serve-pace probe's socket holder (`SERVE_TARGET_SOCKET.md` §10 item 2).
 /// No reachability probe: the holder is not a persona dialling itself.
-/// Not part of the shipped surface: `bench-internals` and tests only.
+/// `stall` is [`StallBound::Ruled`], the accept loop's rule, or
+/// [`StallBound::Off`], the pause measurement. This function and `Off`
+/// exist in the same builds: tests and `bench-internals`. The shipped
+/// server has neither.
 #[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 pub async fn serve_accepted<S>(
@@ -739,11 +785,12 @@ pub async fn serve_accepted<S>(
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterReader,
+    stall: StallBound,
 ) -> ConnectionDone
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    handle_connection(stream, provider, signer, None, &counters.writer()).await
+    handle_connection(stream, provider, signer, None, &counters.writer(), stall).await
 }
 
 /// How [`write_whole_response_bounded`] left the response.
@@ -781,10 +828,11 @@ async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
+    stall: StallBound,
 ) -> ResponseBound {
     match tokio::time::timeout(
         WRITE_TIMEOUT,
-        write_response(stream, resolved, signer, counters),
+        write_response(stream, resolved, signer, counters, stall),
     )
     .await
     {
@@ -1029,6 +1077,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
+    stall: StallBound,
 ) -> io::Result<WroteBody> {
     let Held {
         mut body,
@@ -1036,15 +1085,15 @@ async fn write_response<S: AsyncWrite + Unpin>(
         fields,
     } = match resolved {
         Resolved::Invalid => {
-            write_bounded(stream, render_bad_request().as_bytes(), counters).await?;
+            write_bounded(stream, render_bad_request().as_bytes(), counters, stall).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::NotHeld => {
-            write_bounded(stream, render_not_found().as_bytes(), counters).await?;
+            write_bounded(stream, render_not_found().as_bytes(), counters, stall).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::Unavailable => {
-            write_bounded(stream, render_unavailable().as_bytes(), counters).await?;
+            write_bounded(stream, render_unavailable().as_bytes(), counters, stall).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::Held(held) => held,
@@ -1058,7 +1107,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
     // the write count.)
     let (mut running, head) = response_head(body.len(), RECEIPT_ENVELOPE_LEN, fields.nonce())
         .ok_or_else(|| io::Error::other("response head"))?;
-    write_bounded(stream, &head, counters).await?;
+    write_bounded(stream, &head, counters, stall).await?;
     loop {
         // The store read is synchronous redb and the fold is a hash over
         // the chunk, so both cross to the blocking pool together: this
@@ -1075,7 +1124,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
         body = returned;
         running = digest;
         match folded {
-            Folded::Bytes(bytes) => write_bounded(stream, &bytes, counters).await?,
+            Folded::Bytes(bytes) => write_bounded(stream, &bytes, counters, stall).await?,
             Folded::End => break,
             Folded::PastLength => {
                 // Do not write a byte the head did not declare, and sign
@@ -1109,11 +1158,12 @@ async fn write_response<S: AsyncWrite + Unpin>(
             stream,
             &[REFUSAL_TRAILER_BYTE; RECEIPT_ENVELOPE_LEN],
             counters,
+            stall,
         )
         .await?;
         return Ok(WroteBody::RefusalTrailer);
     };
-    write_bounded(stream, &signature, counters).await?;
+    write_bounded(stream, &signature, counters, stall).await?;
     counters.record_served();
     Ok(WroteBody::Served)
 }
@@ -1308,19 +1358,32 @@ pub fn read_and_fold_in_memory(
 /// ([`ServeCounterReader::stall_cut_count`]), so every response write is
 /// one the count sees: a write that does not go through this function is
 /// not bounded either.
+#[cfg_attr(
+    any(test, feature = "bench-internals"),
+    doc = "\n[`StallBound::Off`] drops the per-write bound for the pause measurement; the write is then bounded only by the caller's [`WRITE_TIMEOUT`]."
+)]
 async fn write_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     mut bytes: &[u8],
     counters: &ServeCounterWriter,
+    stall: StallBound,
 ) -> io::Result<()> {
     while !bytes.is_empty() {
-        let Ok(written) = tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes)).await
-        else {
-            counters.record_stall_cut();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "response write stalled",
-            ));
+        let written = match stall {
+            StallBound::Ruled => {
+                let Ok(written) =
+                    tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes)).await
+                else {
+                    counters.record_stall_cut();
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "response write stalled",
+                    ));
+                };
+                written
+            }
+            #[cfg(any(test, feature = "bench-internals"))]
+            StallBound::Off => stream.write(bytes).await,
         };
         let accepted = written?;
         if accepted == 0 {
