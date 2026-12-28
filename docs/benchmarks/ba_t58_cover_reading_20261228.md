@@ -136,7 +136,7 @@ No send waits on the lock.
 
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
-here before the run. **Named 2026-12-28:** `shekyl-dev` `25768e71`, which
+here before the run. **Named 2026-12-28:** `shekyl-dev` `3aa47886`, which
 holds `capture.py`, the reducer and its fixtures.
 
 - **What it captures** is unchanged from `CBS-E1`: `tcpdump`'s one-line
@@ -198,7 +198,9 @@ none is used in a watcher's score.
 above. It reads the capture and socket log, the measurement build's lines
 filtered to the size tap and the two relay lines (`labels.log`), the send
 loop's log, and the segments of this host's run (`steps.tsv`). `reduce.py`
-gives each link's texture, clearnet's included. The definitions of
+gives each link's texture on the same capture, from the same segments
+(`segments.tsv`): `clearnet`, and Tor's outside links as `tor_outside`;
+its `tor` is the loopback, for coverage only. The definitions of
 `CBS-E1` stand for bytes, sent, slot, window, attribution and coverage.
 What follows is added or changed.
 
@@ -259,7 +261,8 @@ for fluff" line: from then the node offers that send to every peer as a
 relayed transaction, and the tap does not tell it from another's.
 `start` is one span a build on a host, with no other cycle to fit on: its
 threshold is set on the same build's load steps, every cycle, and its
-figures have no cycle range.
+figures have no cycle range. A load step logged in fewer than two cycles
+on a host gives no figure.
 
 **What is reported.** For each host, build and load step, and for
 `start`:
@@ -270,7 +273,9 @@ figures have no cycle range.
    `stemmed` send whose message's first cell is in that segment. A send is
    caught when a burst it is `own` in passes the threshold. Sends whose
    only bursts are `mixed`, and sends in no burst, are counted as not
-   caught, and each share is stated beside.
+   caught, and each share is stated beside. Beside it too: the catch when
+   any burst holding a send, `mixed` included, passes, since a watcher
+   that flags a mixed burst has caught the send in it.
 2. **What.** How often the watcher tells a transaction from a block, and
    from sync: the Mann-Whitney AUC, with ties counted half, of `relayed`
    and `own` bursts against `block` bursts and against `sync` bursts, by
@@ -313,7 +318,11 @@ reducer must tell them apart:
 - **nothing:** own bursts are drawn from the same sizes, spacing and order
   as the others. No score catches more than about what the false-alarm
   rate allows. The same draw is run again with a `start` span, which must
-  be judged on the load steps' threshold and catch no more.
+  be judged on the load steps' threshold and catch no more, and with one
+  cycle logged, which must give no figure.
+
+Beside the fixtures, the parser reads lines in the daemon's own log
+format, and `reduce.py` runs on a fixture's capture.
 
 "Nearly all" is at least 95 in 100. "About what the false-alarm rate
 allows" is at most three times the share of a fixture's non-own bursts an
