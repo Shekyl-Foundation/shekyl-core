@@ -34,8 +34,8 @@ use super::*;
 const WALLET: &str = "funding-time";
 /// `STAKE_AMOUNT_CANNOT_BOND` on the wire: the reply's data names what can.
 const STAKE_AMOUNT_CANNOT_BOND: i64 = -29546;
-/// `WALLET_NOT_SYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
-/// `OUTPUT_NOT_YET_SPENDABLE`: the funding's build asks for blocks.
+/// `WALLET_UNSYNCED`, `SPEND_UNAVAILABLE_REBUILDING` and
+/// `OUTPUT_TOO_FRESH`: the funding's build asks for blocks.
 const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
 /// Blocks mined in one round while the stake waits on the chain.
 const MINE_BATCH: u64 = 16;

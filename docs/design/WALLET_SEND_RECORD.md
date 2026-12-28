@@ -319,7 +319,7 @@ only, never the read path.
   (`save_state`) under one write guard before the bytes can leave; only
   that save mints the `DurableTxBytes` the submitter takes
   (`dispatch_durability.rs`). A failed save undoes the record under the
-  same guard and sends nothing (`-29120 SAVE_NOT_WRITABLE` when the
+  same guard and sends nothing (`-29120 SAVE_UNWRITABLE` when the
   wallet's folder, file or drive is not writable, and one code per other
   cause, `-29128` to `-29134`, a save Windows cannot confirm and a network
   drive among them). The verdict's
