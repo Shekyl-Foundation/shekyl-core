@@ -764,6 +764,12 @@ async fn a_finding_names_the_epoch_its_chain_was_read_in() {
     let arc = Arc::new(RwLock::new(engine));
     let read_in = shekyl_archival_retention::settlement_epoch_at_height(CHAIN_COUNT);
     let tip = shekyl_archival_retention::SettlementSchedule::effective().open_height(read_in + 1);
+    // The persona whose exit waits for the finding: stopped, still bonded.
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
 
     let mut leg = EpochClaimLeg {
         engine: Arc::downgrade(&arc),
