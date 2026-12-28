@@ -262,6 +262,17 @@ none is used in a watcher's score.
   and no relay line by the end of the run); `rejected` by the daemon;
   `failed before submit`; `not joined` (a relay line, but no tap message
   that meets the rule).
+  A send is judged only when it was due more than 60 s before the end;
+  `prepare.py` leaves the rest out and says how many. Each group is
+  counted on its own: `held` is never counted as joined.
+- **Amended 2026-12-28, the run's last minute:** the labels stop at the
+  end and the send loop's log was copied whole, so a send in the last
+  seconds had its stem line after the labels and was called `held`. What
+  had been read: the rehearsal's send groups, structure only, at about
+  22:55Z. Three hosts each had one `held` send; each was the last one
+  before the snapshot, and the node had stemmed it 0.6 to 0.7 s after its
+  submit, after the window. No other send was held. The reducer is
+  re-named at `shekyl-dev` `c08ae3ed`.
 - **Other traffic's labels.** Every sent message on the tap is labelled by
   its class, and a `tx_relay` message by whether its ids are an own send's.
   A message of no own send is `relayed`.
