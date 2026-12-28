@@ -524,7 +524,9 @@ pub struct ProveItem {
 pub struct OfferedBody {
     /// The block blob.
     pub block: Vec<u8>,
-    /// Listed transactions, whole encodings, in the block's order.
+    /// Listed transactions, whole encodings, in the block's order. An
+    /// announced block's may leave out any the pool shows: the entry fills
+    /// those, and answers the rest missing (`runs::fill`).
     pub txs: Vec<Vec<u8>>,
     /// The bundle references beside the block, undecoded. Empty when the
     /// block admits no bundle.
@@ -605,7 +607,7 @@ pub enum Outcome {
     },
     /// Deeper than the cap. Nothing was stored.
     BeyondCap,
-    /// An announced block is missing transactions.
+    /// Listed transactions neither the arrival carried nor the pool shows.
     MissingBodies {
         /// The missing indices.
         indices: Vec<u64>,
