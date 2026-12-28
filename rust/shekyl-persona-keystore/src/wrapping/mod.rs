@@ -9,19 +9,21 @@
 //! The install chooses the store once, by the version of systemd it finds,
 //! makes the key there and records what it made ([`install`]). The half
 //! opens its [`BlockStore`] and reads that record ([`BlockStore::wrapping_store`]);
-//! it never works the store out again, so an upgrade of systemd across 250
+//! it never works the store out again, so an upgrade of systemd across 251
 //! or 256 does not stop it (ruled 2026-12-27). The three stores:
 //!
 //! - **systemd 256 and later:** a credential scoped to the half's account.
 //!   `systemd-creds` encrypts and decrypts on standard input and standard
 //!   output ([`systemd`]). This module writes and reads the file.
-//! - **250 to 255:** the unit's `LoadCredentialEncrypted=` credential, in
+//! - **251 to 255:** the unit's `LoadCredentialEncrypted=` credential, in
 //!   systemd's encrypted credential directory under a name of the half's
 //!   unit ([`unit_credential_file`]). The install writes it the same way.
 //!   The half reads systemd's decrypted copy at
 //!   `/run/credentials/<unit>/wrapping-key`, never through the service
 //!   manager's environment (rule 83).
-//! - **below 250, and where there is no systemd:** a key file.
+//! - **below 251, and where there is no systemd:** a key file. systemd 250
+//!   has encrypted credentials but no `systemd-creds has-tpm2`, which the
+//!   install needs to choose the binding (ruled 2026-12-28).
 //!
 //! Every file is created whole, owned before its name exists, and read
 //! through the key-file reader. The install holds the directory from the
@@ -66,11 +68,11 @@ pub const RECORD_FILE: &str = "wrapping-store";
 pub const ACCOUNT_CREDENTIAL_FILE: &str = "wrapping-key.cred";
 
 /// systemd's directory of encrypted credentials, where a unit's
-/// `LoadCredentialEncrypted=` credential is kept (systemd 250 to 255). The
+/// `LoadCredentialEncrypted=` credential is kept (systemd 251 to 255). The
 /// install makes it, the superuser's alone, when it is absent.
 pub const UNIT_CREDENTIAL_DIRECTORY: &str = "/etc/credstore.encrypted";
 
-/// The encrypted credential the half's unit loads (systemd 250 to 255),
+/// The encrypted credential the half's unit loads (systemd 251 to 255),
 /// named for the unit so two halves on one host do not share a file. The
 /// unit names this path in full: `LoadCredentialEncrypted=wrapping-key:`
 /// and the path. It is the superuser's; the half never reads it.
@@ -93,8 +95,10 @@ pub const CREDENTIAL_NAME: &str = "wrapping-key";
 /// The oldest systemd whose credential can be scoped to an account.
 pub const FIRST_ACCOUNT_CREDENTIAL_SYSTEMD: u32 = 256;
 
-/// The oldest systemd with encrypted credentials.
-pub const FIRST_UNIT_CREDENTIAL_SYSTEMD: u32 = 250;
+/// The oldest systemd whose unit credential the install makes. 250 added
+/// encrypted credentials; 251 added `systemd-creds has-tpm2`, which the
+/// install needs to choose the binding (ruled 2026-12-28).
+pub const FIRST_UNIT_CREDENTIAL_SYSTEMD: u32 = 251;
 
 /// The record's first line: its format and version.
 const RECORD_HEADER: &str = "shekyl-wrapping-store 1";
@@ -192,7 +196,7 @@ pub enum WrappingStore {
         /// What the credential is bound to.
         binding: CredentialBinding,
     },
-    /// systemd 250 to 255: the unit's `LoadCredentialEncrypted=` credential,
+    /// systemd 251 to 255: the unit's `LoadCredentialEncrypted=` credential,
     /// which systemd decrypts at the unit's start into
     /// `/run/credentials/<unit>/wrapping-key`.
     UnitCredential {
@@ -570,7 +574,6 @@ pub enum DetectError {
         why: String,
     },
     /// `systemd-creds has-tpm2` did not answer yes, no or partial: `why`.
-    /// systemd 250 has no such command, so its install stops here.
     #[error(
         "`systemd-creds has-tpm2` (systemd {version}) did not say whether there is a TPM: {why}"
     )]
@@ -595,7 +598,7 @@ pub struct Host {
 /// What the install finds on this host. Only the install asks; the half
 /// reads the record. There is no systemd when its marker directory,
 /// `/run/systemd/system`, is absent. Where there is, its version is
-/// `systemctl --version`'s, and from 250 on the TPM is `systemd-creds
+/// `systemctl --version`'s, and from 251 on the TPM is `systemd-creds
 /// has-tpm2`'s first word: `yes`, or `no` or `partial` for none systemd can
 /// use.
 ///

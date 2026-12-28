@@ -141,16 +141,17 @@ fn mode(path: &Path) -> u32 {
 }
 
 /// The install chooses by systemd's version alone: 256 and later scope a
-/// credential to the account, 250 to 255 load it into the unit, and below
-/// 250, or with no systemd, a key file. The TPM chooses the binding, never
+/// credential to the account, 251 to 255 load it into the unit, and below
+/// 251, or with no systemd, a key file: 250 has no `has-tpm2`. The TPM chooses the binding, never
 /// the store. Red edit: take 255 for the account credential.
 #[test]
 fn the_store_follows_systemds_version() {
     let cases = [
         (None, false, WrappingStore::KeyFile),
         (Some(249), true, WrappingStore::KeyFile),
+        (Some(250), true, WrappingStore::KeyFile),
         (
-            Some(250),
+            Some(251),
             false,
             WrappingStore::UnitCredential {
                 unit: unit(),
@@ -507,7 +508,7 @@ fn an_absent_account_credential_is_absent_and_nothing_runs() {
     assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
 }
 
-/// The unit credential (systemd 250 to 255). The install encrypts a
+/// The unit credential (systemd 251 to 255). The install encrypts a
 /// credential the unit loads, scoped to no account, into systemd's
 /// encrypted credential directory under the unit's name, making that
 /// directory this account's alone when it is absent; nothing of it is in
@@ -651,7 +652,7 @@ fn systemds_version_is_read_from_its_first_line() {
 
 /// The install's host reading. No systemd is its marker directory absent,
 /// and then nothing is run. Where it is present, the version is `systemctl
-/// --version`'s, and from 250 on the TPM is `has-tpm2`'s first word, whose
+/// --version`'s, and from 251 on the TPM is `has-tpm2`'s first word, whose
 /// exit status is the set of what is missing (systemd's source, 251 to
 /// 255), so a failure and "no" can share it: `yes` is a TPM, `no` and
 /// `partial` none. Red edit: read the TPM from the exit status.
@@ -687,23 +688,23 @@ fn the_install_reads_the_host() {
         );
     }
 
-    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 249 (249.11)'");
+    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 250 (250.3)'");
     let before = calls(programs.path(), "systemd-creds").len();
     assert_eq!(
         systemd::detect(&tools).expect("read"),
-        host(Some(249), false)
+        host(Some(250), false)
     );
     assert_eq!(
         calls(programs.path(), "systemd-creds").len(),
         before,
-        "below 250 there is no credential to bind, so no TPM is asked for"
+        "below 251 there is no credential to bind, so no TPM is asked for"
     );
 }
 
 /// A probe that fails is a refusal naming it, never "no systemd" or "no
 /// TPM": systemd's marker present and `systemctl` absent, failing, or
-/// naming no version; `has-tpm2` refused as an unknown command (systemd
-/// 250 has none), killed, silent, or writing past its limit. Red edits:
+/// naming no version; `has-tpm2` refused as an unknown command, killed,
+/// silent, or writing past its limit. Red edits:
 /// take a failed `systemctl` for no systemd; take a failed `has-tpm2` for
 /// no TPM.
 #[test]
@@ -728,7 +729,7 @@ fn a_probe_that_fails_refuses_the_install() {
         );
     }
 
-    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 250 (250.3)'");
+    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 251 (251.4)'");
     for body in [
         "echo 'Unknown command verb has-tpm2.' >&2; exit 1",
         "kill -9 $$",
@@ -737,7 +738,7 @@ fn a_probe_that_fails_refuses_the_install() {
     ] {
         tools.systemd_creds = stand_in(programs.path(), "systemd-creds", body);
         match systemd::detect(&tools) {
-            Err(DetectError::Tpm { version: 250, .. }) => {}
+            Err(DetectError::Tpm { version: 251, .. }) => {}
             other => panic!("{body:?}: expected the TPM probe's refusal, got {other:?}"),
         }
     }
