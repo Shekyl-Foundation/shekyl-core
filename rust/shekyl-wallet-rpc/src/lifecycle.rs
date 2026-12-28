@@ -360,7 +360,7 @@ pub(crate) async fn open_named(
         }
         let base = wallet_base(&state.wallet_dir, &name);
         if !keys_path_from(&base).exists() {
-            return Err(WalletRpcError::WalletFileNotFound);
+            return Err(WalletRpcError::WalletFileMissing);
         }
         state.tenant.begin_opening();
         (
@@ -456,7 +456,7 @@ async fn take_and_close_tenant(
         let (name, shared, tasks) = state
             .tenant
             .take_open()
-            .ok_or(WalletRpcError::WalletNotOpen)?;
+            .ok_or(WalletRpcError::WalletClosed)?;
         (name, shared, tasks, tor_file)
     };
     tasks.shutdown().await;
@@ -903,16 +903,16 @@ pub(crate) async fn stake(
     // domain code (re-invoke, nothing written) — never as an internal fault.
     let (shared, name, has_scan) = {
         let state = tenants.lock().await;
-        let shared = state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?;
+        let shared = state.tenant.engine().ok_or(WalletRpcError::WalletClosed)?;
         // The wallet the gate checked, or none: a close and an open since
         // the gate would otherwise stake from a wallet it never checked.
         if !std::sync::Arc::ptr_eq(&shared, gated.engine()) {
-            return Err(WalletRpcError::WalletNotOpen);
+            return Err(WalletRpcError::WalletClosed);
         }
         let name = state
             .tenant
             .open_name()
-            .ok_or(WalletRpcError::WalletNotOpen)?
+            .ok_or(WalletRpcError::WalletClosed)?
             .to_owned();
         (shared, name, state.tenant.has_pscan())
     };
@@ -984,7 +984,7 @@ async fn reopen_with_stake_intent(
             state.network,
             state.daemon.clone(),
             state.tor_file.clone(),
-            state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)?,
+            state.tenant.engine().ok_or(WalletRpcError::WalletClosed)?,
         )
     };
 
@@ -1680,7 +1680,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let tenants = tenants_in(dir.path());
 
-        // Not open yet: WalletNotOpen.
+        // Not open yet: WalletClosed.
         let err = stake(
             &tenants,
             &json!({ "amount": STAKE, "password": "pw" }),
@@ -1688,7 +1688,7 @@ mod tests {
         )
         .await
         .expect_err("no wallet open");
-        assert!(matches!(err, crate::error::WalletRpcError::WalletNotOpen));
+        assert!(matches!(err, crate::error::WalletRpcError::WalletClosed));
 
         create_wallet(
             &tenants,
