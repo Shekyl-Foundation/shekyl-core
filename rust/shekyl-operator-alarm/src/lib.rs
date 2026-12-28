@@ -98,9 +98,9 @@ pub mod disk;
 pub mod onion;
 pub mod serve_health;
 pub mod serve_set;
+pub mod serve_socket;
 pub mod serving_awake;
 pub mod serving_persona;
-pub mod serving_socket;
 pub mod serving_start;
 pub mod tor_posture;
 
@@ -241,7 +241,7 @@ pub enum AlarmCondition {
     /// rewrites, and this alarm stands until a later start succeeds or the
     /// wallet is opened again (Rick, 2026-12-28). It is written by what
     /// starts the serving task ([`RowWatch::Starter`]), not by the task.
-    ServingSocket,
+    ServeSocket,
 }
 
 /// Who watches a row.
@@ -273,7 +273,7 @@ pub enum RowWatch {
     Onion,
     /// What starts the serving task: the wallet's engine, or the staking
     /// service's serving half. It hears how each start went
-    /// ([`serving_socket`]). No task runs it, so no [`CheckGuard`] covers it,
+    /// ([`serve_socket`]). No task runs it, so no [`CheckGuard`] covers it,
     /// and the task ending, the host going down, does not change it.
     Starter,
 }
@@ -332,7 +332,7 @@ impl AlarmCondition {
         Self::ServingPersona,
         Self::ServingStart,
         Self::ServingAwake,
-        Self::ServingSocket,
+        Self::ServeSocket,
     ];
 
     /// How many conditions there are: the length of [`Self::ALL`], and the
@@ -360,7 +360,7 @@ impl AlarmCondition {
             Self::ServingPersona => 10,
             Self::ServingStart => 11,
             Self::ServingAwake => 12,
-            Self::ServingSocket => 13,
+            Self::ServeSocket => 13,
         }
     }
 
@@ -382,7 +382,7 @@ impl AlarmCondition {
             Self::TransportLiveness | Self::VanguardIntegrity => Some(RowWatch::Tor),
             Self::ServingPersona => Some(RowWatch::Open),
             Self::OnionReachability => Some(RowWatch::Onion),
-            Self::ServingSocket => Some(RowWatch::Starter),
+            Self::ServeSocket => Some(RowWatch::Starter),
         }
     }
 
@@ -1062,7 +1062,7 @@ impl OperatorAlarm {
             Self::ServingPersonaAmbiguous { .. } => AlarmCondition::ServingPersona,
             Self::ServingHeld { .. } => AlarmCondition::ServingStart,
             Self::SleptWhileServing { .. } => AlarmCondition::ServingAwake,
-            Self::ServeSocketRefused { .. } => AlarmCondition::ServingSocket,
+            Self::ServeSocketRefused { .. } => AlarmCondition::ServeSocket,
         }
     }
 }

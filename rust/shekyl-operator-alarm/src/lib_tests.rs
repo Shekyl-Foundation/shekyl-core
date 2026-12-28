@@ -272,7 +272,7 @@ fn every_condition_is_listed_once() {
             AlarmCondition::ServingPersona => 10,
             AlarmCondition::ServingStart => 11,
             AlarmCondition::ServingAwake => 12,
-            AlarmCondition::ServingSocket => 13,
+            AlarmCondition::ServeSocket => 13,
         }
     }
     for (at, condition) in AlarmCondition::ALL.iter().copied().enumerate() {
@@ -411,7 +411,7 @@ fn host_down_covers_the_serving_rows_only() {
             | AlarmCondition::ClaimForfeiture
             | AlarmCondition::PendingFundsIntegrity
             | AlarmCondition::ServingPersona
-            | AlarmCondition::ServingSocket => Arming::Armed,
+            | AlarmCondition::ServeSocket => Arming::Armed,
         };
         assert_eq!(arming, expect, "{condition:?}");
     }

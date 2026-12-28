@@ -265,7 +265,7 @@ where
         // it; the next start that succeeds does, and a reopened wallet has
         // a fresh board.
         let start =
-            shekyl_operator_alarm::serving_socket::StartReport::new(std::sync::Arc::clone(&alarms));
+            shekyl_operator_alarm::serve_socket::StartReport::new(std::sync::Arc::clone(&alarms));
 
         Ok(Some(spawn_serving_task(
             tor,

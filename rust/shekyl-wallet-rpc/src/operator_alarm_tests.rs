@@ -131,7 +131,7 @@ async fn every_producers_condition_reaches_the_reply() {
     );
     shekyl_operator_alarm::serving_awake::slept(&alarms);
     // The starter's report of a start that could not make its socket.
-    shekyl_operator_alarm::serving_socket::StartReport::new(Arc::clone(&alarms))
+    shekyl_operator_alarm::serve_socket::StartReport::new(Arc::clone(&alarms))
         .refused(shekyl_operator_alarm::ServeSocketFault::HeldElsewhere);
 
     // The serving task's three.

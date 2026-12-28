@@ -12,7 +12,7 @@ use std::time::Duration;
 use shekyl_types::PSlot;
 
 use shekyl_operator_alarm::serve_set::{apply as report, ServeSetObservation};
-use shekyl_operator_alarm::serving_socket::StartReport;
+use shekyl_operator_alarm::serve_socket::StartReport;
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms};
 use shekyl_p_host::{
     HostError, PersonaServing, PersonaServingHost, PinError, PinnedServeSet, PriorityFailures,

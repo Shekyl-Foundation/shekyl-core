@@ -80,7 +80,7 @@ mod socket_row {
     fn socket_alarm(alarms: &OperatorAlarms) -> Option<shekyl_operator_alarm::OperatorAlarm> {
         alarms
             .board()
-            .condition(AlarmCondition::ServingSocket)
+            .condition(AlarmCondition::ServeSocket)
             .live()
             .map(shekyl_operator_alarm::RaisedAlarm::alarm)
     }
@@ -123,7 +123,7 @@ mod socket_row {
             claim(),
         );
         let raised = settle_until(&alarms, |b| {
-            b.condition(AlarmCondition::ServingSocket).live().is_some()
+            b.condition(AlarmCondition::ServeSocket).live().is_some()
         })
         .await;
         assert!(raised, "a refused socket said nothing");
@@ -157,7 +157,7 @@ mod socket_row {
         assert_eq!(
             alarms
                 .board()
-                .condition(AlarmCondition::ServingSocket)
+                .condition(AlarmCondition::ServeSocket)
                 .arming(),
             Arming::Armed
         );
@@ -165,7 +165,7 @@ mod socket_row {
         assert_eq!(
             alarms
                 .board()
-                .condition(AlarmCondition::ServingSocket)
+                .condition(AlarmCondition::ServeSocket)
                 .arming(),
             Arming::Armed,
             "the row stays the starter's after the host is gone"

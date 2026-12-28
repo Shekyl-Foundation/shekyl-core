@@ -21,7 +21,7 @@ use crate::{AlarmCondition, OperatorAlarm, OperatorAlarms, ServeSocketFault};
 
 /// How one start of the serving host went, as its starter hears it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServingSocketObservation {
+pub enum ServeSocketObservation {
     /// The socket could not be made, so the host did not start.
     Refused {
         /// Why.
@@ -32,13 +32,13 @@ pub enum ServingSocketObservation {
 }
 
 /// Map one reading onto the board.
-pub fn apply(alarms: &OperatorAlarms, observation: ServingSocketObservation) {
-    alarms.arm(AlarmCondition::ServingSocket);
+pub fn apply(alarms: &OperatorAlarms, observation: ServeSocketObservation) {
+    alarms.arm(AlarmCondition::ServeSocket);
     match observation {
-        ServingSocketObservation::Refused { cause } => {
+        ServeSocketObservation::Refused { cause } => {
             alarms.raise(OperatorAlarm::ServeSocketRefused { cause });
         }
-        ServingSocketObservation::Started => alarms.clear(AlarmCondition::ServingSocket),
+        ServeSocketObservation::Started => alarms.clear(AlarmCondition::ServeSocket),
     }
 }
 
@@ -58,12 +58,12 @@ impl StartReport {
 
     /// The socket could not be made, for `cause`.
     pub fn refused(&self, cause: ServeSocketFault) {
-        apply(&self.alarms, ServingSocketObservation::Refused { cause });
+        apply(&self.alarms, ServeSocketObservation::Refused { cause });
     }
 
     /// The host started.
     pub fn started(&self) {
-        apply(&self.alarms, ServingSocketObservation::Started);
+        apply(&self.alarms, ServeSocketObservation::Started);
     }
 }
 
@@ -80,7 +80,7 @@ mod tests {
     use crate::{Arming, DisarmedReason, HoldCause, RaisedAlarm};
 
     fn state(alarms: &OperatorAlarms) -> crate::ConditionState {
-        alarms.board().condition(AlarmCondition::ServingSocket)
+        alarms.board().condition(AlarmCondition::ServeSocket)
     }
 
     /// A wallet that never starts a host leaves the row unreported, never

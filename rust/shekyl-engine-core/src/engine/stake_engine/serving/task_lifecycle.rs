@@ -268,7 +268,7 @@ fn site_fed(
         }),
         admission,
         tip_feed,
-        start: shekyl_operator_alarm::serving_socket::StartReport::new(Arc::clone(alarms)),
+        start: shekyl_operator_alarm::serve_socket::StartReport::new(Arc::clone(alarms)),
     }
 }
 

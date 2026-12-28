@@ -606,7 +606,7 @@ cause is one keyword, read from the variant above
 `internal`. The alarm carries the keyword alone, and no log line names
 the path, the socket or the directory (hard invariant 5). The row is
 owned by what starts the serving task, not by the task. The starter
-makes the report (`serving_socket::StartReport`) and hands it to the
+makes the report (`serve_socket::StartReport`) and hands it to the
 task, which says on it whether the host made its socket. A refused
 start raises the row. Only a later start that succeeds clears it, or
 the wallet opened again with a fresh board; the task ending does not.

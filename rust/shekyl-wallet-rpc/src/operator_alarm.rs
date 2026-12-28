@@ -130,7 +130,7 @@ fn condition_view(condition: AlarmCondition) -> AlarmConditionView {
         AlarmCondition::ServingPersona => AlarmConditionView::ServePersona,
         AlarmCondition::ServingStart => AlarmConditionView::ServeStart,
         AlarmCondition::ServingAwake => AlarmConditionView::ServeAwake,
-        AlarmCondition::ServingSocket => AlarmConditionView::ServeSocket,
+        AlarmCondition::ServeSocket => AlarmConditionView::ServeSocket,
     }
 }
 
