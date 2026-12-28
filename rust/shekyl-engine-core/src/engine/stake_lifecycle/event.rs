@@ -1,0 +1,268 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The world events the owner admits (`STAKE_LIFECYCLE.md` §5.4), and the
+//! identities that tie a result to the round, save or ask it answers.
+//!
+//! Every random draw a cell needs arrives in the event that needs it, drawn by
+//! the owner from the OS (TABLES "How to read a cell"), so `step` draws
+//! nothing and a table test replays a cell exactly.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlanWait, RecordKind};
+use shekyl_engine_state::UnfundedStake;
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
+use shekyl_units::AtomicUnits;
+
+/// A user ask. The owner answers each exactly once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct AskId(pub(crate) u64);
+
+/// A round the owner started (a gather, a funding, a proof).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct RoundId(pub(crate) u64);
+
+/// The sequence of a file save (`S1(n)`, `S2(n)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct SaveSeq(pub(crate) u64);
+
+/// One opening of the open stake. A gather result and a confirm name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct OpeningId(pub(crate) u64);
+
+/// One funding round of the open stake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct FundingId(pub(crate) u64);
+
+/// A world event, before admission (§6.0).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WorldEvent {
+    /// `U1`: a stake request, its own checks passed.
+    Stake { ask: AskId, stake: UnfundedStake },
+    /// `U2`: the owner agrees to `amount` for the opening they saw.
+    Confirm {
+        ask: AskId,
+        opening: OpeningId,
+        amount: AtomicUnits,
+    },
+    /// `U3`: `stake cancel`.
+    Cancel { ask: AskId },
+    /// `U4`: `unstake` of the persona at `slot`.
+    Unstake { ask: AskId, slot: PSlot },
+    /// `U6`: clear the outcomes of `kind` through `through`.
+    Acknowledge {
+        ask: AskId,
+        kind: RecordKind,
+        through: BlockHeight,
+    },
+    /// `L2`: the wallet closes; rounds end.
+    Close,
+    /// `L3`: the owner stops.
+    Shutdown,
+    /// The scan swept; the gather looks again (today `ScanSwept`).
+    Poke,
+    /// `T1`: the persona scan's tick.
+    Tick(Box<Tick>),
+    /// `G1`, `G2`: the gather's result.
+    Gathered {
+        opening: OpeningId,
+        result: GatherResult,
+    },
+    /// `F1`, `F2`: the funding's build.
+    FundingBuilt {
+        funding: FundingId,
+        result: FundingBuild,
+    },
+    /// `F3`: the funding's submit settled.
+    FundingSettled { slot: PSlot, fate: FundingSent },
+    /// `F4`: the funding was re-anchored before its submit.
+    FundingRebound { slot: PSlot, funding_tx: TxHash },
+    /// `K1`, `K2`: a proof round's result.
+    Proved { round: RoundId, result: ProofResult },
+    /// `N1` to `N5`: the node's answer to a submit.
+    Answered {
+        slot: PSlot,
+        kind: RecordKind,
+        answer: NodeAnswer,
+    },
+    /// `S1`, `S2`: a file save's outcome.
+    Saved { seq: SaveSeq, ok: bool },
+    /// `D1`, `D2`: the ledger owner's answer to a park.
+    Ledger { slot: PSlot, ok: bool },
+    /// `D3`: the funding fates of the plans at `P1` and `P12`.
+    Fates(BTreeMap<PSlot, FundingFateSeen>),
+    /// `D4`: the reference block a round is anchored to.
+    Reference {
+        round: RoundId,
+        block: ReferenceBlock,
+    },
+    /// `E1`: the serving lane is down (the predecessor stopped serving),
+    /// with the entry gap drawn for a waiting plan.
+    ServingDown { gap: BlockCount },
+}
+
+/// The block a proof round's reference is anchored to (`D4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReferenceBlock {
+    pub(crate) height: BlockHeight,
+    pub(crate) hash: [u8; 32],
+}
+
+/// What a gather pass came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GatherResult {
+    /// `G1`: every shard is held.
+    Held {
+        /// What the stake needs now, before the padding.
+        need: AtomicUnits,
+        /// Earlier stakes' coins are still returning, including coins still
+        /// on the exit keys.
+        funds_returning: bool,
+    },
+    /// `G2`: a shard has no holder.
+    Unheld,
+}
+
+/// What a funding build came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FundingBuild {
+    /// `F1`: built; the plan it records, its draws taken by the owner.
+    Built { plan: PendingBondPlan },
+    /// `F2`: the balance cannot fund it.
+    Short,
+}
+
+/// `F3`'s closed set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FundingSent {
+    Sent,
+    InFlight,
+    NotSent,
+    NotFollowed,
+}
+
+/// `D3`'s reading of one plan's funding send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FundingFateSeen {
+    /// The send may still land; `resend` once a session.
+    Pending,
+    /// The send confirmed.
+    Landed,
+    /// The send can no longer land.
+    Unfunded,
+}
+
+/// `K1`'s closed set and `K2`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProofResult {
+    /// `K1` signed: the record's bytes, proved at `reference_height`.
+    Signed {
+        tx_bytes: Vec<u8>,
+        reference_height: BlockHeight,
+    },
+    /// `K1` wait.
+    Wait(PlanWait),
+    /// `K1` gap: an entry gap of this many blocks.
+    Gap(BlockCount),
+    /// `K1` unbondable.
+    Unbondable,
+    /// `K2`.
+    Failed,
+}
+
+/// The node's answer to a submit (`pscan/offer.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeAnswer {
+    /// `N1`: admitted (broadcast, or already in the chain).
+    Admitted,
+    /// `N2`: unjudged (queued, retryable, ambiguous).
+    Unjudged,
+    /// `N3`: refused with a terminal cause.
+    Refused(shekyl_engine_state::pending_post_block::TerminalCause),
+    /// `N4`: refused as another persona's.
+    OtherPersona,
+    /// `N5`: not sent; the transport refused before the wire.
+    NotSent,
+}
+
+/// `T1`: one persona-scan sweep, carrying the evidence in §5.4's order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tick {
+    /// The daemon-claimed tip.
+    pub(crate) tip: ChainCount,
+    /// How far the sealed scan has covered, if it has.
+    pub(crate) scanned_through: Option<BlockHeight>,
+    /// `C1`: personas whose post the scan confirmed.
+    pub(crate) confirmed_posts: BTreeSet<PCanonicalId>,
+    /// Each persona's unspent outputs the sealed scan holds, by slot (`C2`,
+    /// `C3`, `C5`, `C7`, `C10`).
+    pub(crate) coins: BTreeMap<PSlot, BTreeMap<GlobalOutputIndex, AtomicUnits>>,
+    /// `C4`: a plan's funding output found, by slot.
+    pub(crate) funding_found: BTreeMap<PSlot, FundingFound>,
+    /// `C6`: personas the scan retired.
+    pub(crate) retired: BTreeSet<PCanonicalId>,
+    /// `C9`, `C10`: personas with a pending release the scan matched
+    /// (`P10` to `P11`).
+    pub(crate) released: BTreeSet<PCanonicalId>,
+    /// `C11`: personas whose bonded total read zero, final.
+    pub(crate) final_zero: BTreeSet<PCanonicalId>,
+    /// The time conditions each plan's cell reads, by slot.
+    pub(crate) plan_times: BTreeMap<PSlot, PlanTime>,
+    /// `C9`: stopped personas whose release cooldown has elapsed.
+    pub(crate) release_ready: BTreeSet<PSlot>,
+    /// What each bonded persona's claim source said, by slot: the reading
+    /// claims first compares (§6.6). A slot with no reading has none, and its
+    /// release and its drain wait for one (rule 43).
+    pub(crate) claims: BTreeMap<PSlot, ClaimStanding>,
+    /// The dispersal delay of this tick's one send, drawn by the owner.
+    pub(crate) dispersal: BlockCount,
+}
+
+impl Tick {
+    /// Every persona's unspent outputs, as one set.
+    pub(crate) fn live(&self) -> BTreeSet<GlobalOutputIndex> {
+        self.coins
+            .values()
+            .flat_map(|coins| coins.keys().copied())
+            .collect()
+    }
+}
+
+/// One persona's claims, as its claim source was read (`STAKE_LIFECYCLE.md`
+/// §4, claims first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClaimStanding {
+    /// An epoch is settled and unclaimed on the chain that was read.
+    pub(crate) owed: bool,
+    /// The settlement epoch that chain was read in: the epoch of the block
+    /// that would connect next on it.
+    pub(crate) read_in: u64,
+}
+
+/// `C4`: the output a plan's funding send paid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FundingFound {
+    pub(crate) gindexes: Vec<GlobalOutputIndex>,
+    pub(crate) funded_through: BlockHeight,
+}
+
+/// The time conditions of one plan or unsent post this tick
+/// (`bond_plan.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlanTime {
+    /// The plan's due count.
+    pub(crate) due_at: ChainCount,
+    /// The plan is at or past its due.
+    pub(crate) due: bool,
+    /// Its entry gap, if any, has passed.
+    pub(crate) gap_reached: bool,
+    /// A limited wait has passed the plan's maximum.
+    pub(crate) waited_out: bool,
+    /// An unsent post's reference has aged.
+    pub(crate) aged: bool,
+}

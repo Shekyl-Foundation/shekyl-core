@@ -1,0 +1,320 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The persisted record and the state, each made from the other
+//! (`STAKE_LIFECYCLE.md` `SLO-3`, §6.0 "Spawn" step 1).
+//!
+//! The owner decodes the record into the state once, at `L1`, and encodes the
+//! state into it at every save. An in-flight stage is encoded as the saved
+//! stage its row in §5.2 names, so after a restart it resumes from there.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use shekyl_engine_state::pending_post_block::{
+    PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostParts, PendingPostState,
+    PendingRelease,
+};
+use shekyl_types::{PCanonicalId, PSlot};
+
+use super::event::Tick;
+use super::state::{
+    Counters, Drained, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost, Stage, State,
+    Wallet,
+};
+
+/// What `L1` carries besides the file: the ledger's and the scan's facts
+/// the spawn task asked for (§6.0 "Spawn"), so the handler asks nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LoadFacts {
+    /// The ledger's bonded slots, each with its persona.
+    pub(crate) bonded: BTreeMap<PSlot, PCanonicalId>,
+    /// The ledger's stops, among the bonded slots.
+    pub(crate) stopped: BTreeSet<PSlot>,
+    /// The scan's pending releases: personas whose release confirmed.
+    pub(crate) released: BTreeSet<PCanonicalId>,
+    /// The persona serving at open, from the chain.
+    pub(crate) active: Option<PSlot>,
+}
+
+/// Why the file and the facts do not make a state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum LoadError {
+    /// Two stakes in the file name one slot.
+    #[error("the pending file holds two stakes for one slot")]
+    SlotTwice,
+    /// A record names a persona with no stake and no bond.
+    #[error("the pending file holds a record for a persona the wallet does not hold")]
+    UnknownPersona,
+    /// Two records of one kind name one persona.
+    #[error("the pending file holds two records of one kind for one persona")]
+    RecordTwice,
+}
+
+/// Decode `block` and `facts` into the state, before the snapshot pass.
+pub(super) fn decode(
+    block: PendingPostBlock,
+    facts: &LoadFacts,
+    snapshot: &Tick,
+) -> Result<State, LoadError> {
+    let PendingPostParts {
+        unfunded,
+        plans,
+        ended_plans,
+        slashed_exits,
+        posts,
+        claims,
+        drains,
+        releases,
+        outcomes,
+    } = block.into_parts();
+
+    let mut next = Counters::default();
+    let open = match unfunded {
+        Some(stake) => Open::Gathering(OpenStake {
+            stake,
+            opening: next.opening(),
+            approved: false,
+            need: None,
+        }),
+        None => Open::None,
+    };
+
+    let mut personas: BTreeMap<PSlot, Persona> = BTreeMap::new();
+    fn put(
+        personas: &mut BTreeMap<PSlot, Persona>,
+        slot: PSlot,
+        id: PCanonicalId,
+        stage: Stage,
+    ) -> Result<(), LoadError> {
+        if personas.contains_key(&slot) {
+            return Err(LoadError::SlotTwice);
+        }
+        personas.insert(
+            slot,
+            Persona {
+                id,
+                stage,
+                park: None,
+            },
+        );
+        Ok(())
+    }
+    for plan in plans {
+        let (slot, id) = (plan.p_slot, plan.persona);
+        let stage = if plan.funding_gindexes.is_empty() {
+            Stage::Unresolved {
+                plan,
+                funding: None,
+                resent: false,
+            }
+        } else {
+            Stage::Planned(plan)
+        };
+        put(&mut personas, slot, id, stage)?;
+    }
+    for post in posts {
+        let (slot, id) = (post.p_slot, post.persona);
+        let stage = match post.state {
+            PendingPostState::Pending => Stage::Unsent(post),
+            PendingPostState::Dispatched { .. } => Stage::Sent(SentPost { post, heard: None }),
+        };
+        put(&mut personas, slot, id, stage)?;
+    }
+    for ended in ended_plans {
+        let (slot, id) = (ended.p_slot, ended.persona);
+        put(&mut personas, slot, id, Stage::Ended(ended))?;
+    }
+    for exit in slashed_exits {
+        let (slot, id) = (exit.p_slot, exit.persona);
+        put(&mut personas, slot, id, Stage::Slashed(exit))?;
+    }
+    for (slot, id) in &facts.bonded {
+        if personas.contains_key(slot) {
+            // A post the scan has not matched yet: the snapshot pass moves it.
+            continue;
+        }
+        let stage = if facts.released.contains(id) {
+            Stage::Exited
+        } else if facts.stopped.contains(slot) {
+            Stage::Stopped
+        } else {
+            Stage::Bonded
+        };
+        put(&mut personas, *slot, *id, stage)?;
+    }
+
+    let slot_of: BTreeMap<PCanonicalId, PSlot> =
+        personas.iter().map(|(slot, p)| (p.id, *slot)).collect();
+    let mut records = BTreeMap::new();
+    let sealed = claims
+        .into_iter()
+        .map(|c| (Kind::Claim, sealed_claim(c)))
+        .chain(drains.into_iter().map(|d| (Kind::Drain, sealed_drain(d))))
+        .chain(
+            releases
+                .into_iter()
+                .map(|r| (Kind::Release, sealed_release(r))),
+        );
+    for (kind, sealed) in sealed {
+        let slot = *slot_of
+            .get(&sealed.persona)
+            .ok_or(LoadError::UnknownPersona)?;
+        if records
+            .insert((slot, kind), Record::Sealed(sealed))
+            .is_some()
+        {
+            return Err(LoadError::RecordTwice);
+        }
+    }
+
+    Ok(State {
+        open,
+        personas,
+        records,
+        wallet: Wallet {
+            active: facts.active,
+            outcomes,
+            synced: snapshot.scanned_through,
+            tip: snapshot.tip,
+        },
+        save: None,
+        next,
+        closed: false,
+    })
+}
+
+fn sealed_claim(c: PendingEmissionClaim) -> Sealed {
+    let PendingEmissionClaim {
+        persona,
+        tx_bytes,
+        spent_gindexes,
+        state,
+        reference_height,
+        terminal,
+    } = c;
+    Sealed {
+        persona,
+        tx_bytes,
+        gindexes: spent_gindexes,
+        state,
+        reference_height,
+        terminal,
+        heard: None,
+    }
+}
+
+fn sealed_drain(d: PendingDrain) -> Sealed {
+    let PendingDrain {
+        persona,
+        tx_bytes,
+        funding_gindexes,
+        state,
+        reference_height,
+        terminal,
+    } = d;
+    Sealed {
+        persona,
+        tx_bytes,
+        gindexes: funding_gindexes,
+        state,
+        reference_height,
+        terminal,
+        heard: None,
+    }
+}
+
+fn sealed_release(r: PendingRelease) -> Sealed {
+    let PendingRelease {
+        persona,
+        tx_bytes,
+        funding_gindexes,
+        state,
+        reference_height,
+        terminal,
+    } = r;
+    Sealed {
+        persona,
+        tx_bytes,
+        gindexes: funding_gindexes,
+        state,
+        reference_height,
+        terminal,
+        heard: None,
+    }
+}
+
+/// Encode the state into the record a save seals.
+pub(super) fn encode(state: &State) -> PendingPostBlock {
+    let mut parts = PendingPostParts {
+        unfunded: match &state.open {
+            Open::None => None,
+            Open::Gathering(open) | Open::Building { stake: open, .. } => Some(open.stake.clone()),
+        },
+        outcomes: state.wallet.outcomes.clone(),
+        ..PendingPostParts::default()
+    };
+    for persona in state.personas.values() {
+        match &persona.stage {
+            Stage::Unresolved { plan, .. } | Stage::Planned(plan) | Stage::Proving { plan, .. } => {
+                parts.plans.push(plan.clone());
+            }
+            Stage::Unsent(post)
+            | Stage::Resigning { post, .. }
+            | Stage::Sent(SentPost { post, .. }) => {
+                parts.posts.push(post.clone());
+            }
+            Stage::Ended(ended) | Stage::Drained(Drained::Plan(ended)) => {
+                parts.ended_plans.push(ended.clone());
+            }
+            Stage::Slashed(exit) | Stage::Drained(Drained::Slashed(exit)) => {
+                parts.slashed_exits.push(exit.clone());
+            }
+            // The ledger and the scan hold these.
+            Stage::Bonded | Stage::Stopped | Stage::Exited | Stage::Drained(Drained::Released) => {}
+        }
+    }
+    for ((_, kind), record) in &state.records {
+        let Record::Sealed(sealed) = record else {
+            // A round in flight is not saved; it resumes as `R0`.
+            continue;
+        };
+        let Sealed {
+            persona,
+            tx_bytes,
+            gindexes,
+            state: dispatch,
+            reference_height,
+            terminal,
+            heard: _,
+        } = sealed.clone();
+        match kind {
+            Kind::Claim => parts.claims.push(PendingEmissionClaim {
+                persona,
+                tx_bytes,
+                spent_gindexes: gindexes,
+                state: dispatch,
+                reference_height,
+                terminal,
+            }),
+            Kind::Drain => parts.drains.push(PendingDrain {
+                persona,
+                tx_bytes,
+                funding_gindexes: gindexes,
+                state: dispatch,
+                reference_height,
+                terminal,
+            }),
+            Kind::Release => parts.releases.push(PendingRelease {
+                persona,
+                tx_bytes,
+                funding_gindexes: gindexes,
+                state: dispatch,
+                reference_height,
+                terminal,
+            }),
+        }
+    }
+    PendingPostBlock::from_parts(parts)
+}

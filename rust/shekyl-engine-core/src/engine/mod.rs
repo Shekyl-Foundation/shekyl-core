@@ -343,12 +343,21 @@ pub(crate) mod rescan;
 mod retire_walk;
 pub(crate) mod scan_floor;
 pub(crate) mod sealing_keys;
+// Hosted by the stake engine in a later commit of this change; until then
+// only its table tests build it, and what the host reads is unread.
 /// Largest-first measured against the send path's change floor.
 #[cfg(test)]
 mod selector_replay;
 pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
+#[cfg(test)]
+#[expect(
+    dead_code,
+    unused_imports,
+    reason = "the stake engine hosts the owner in a later commit of this change"
+)]
+mod stake_lifecycle;
 pub mod sync;
 // The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the
 // pre-derived personas `P`, not the seed, and the open stake.

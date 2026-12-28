@@ -667,6 +667,98 @@ pub(crate) struct PendingPostBody {
     releases: Vec<PendingRelease>,
 }
 
+/// What [`PendingPostBlock`] holds, as plain data: the stake owner decodes
+/// the block into this once and builds the block from it at every save
+/// (`STAKE_LIFECYCLE.md` `SLO-3`). It decides nothing.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct PendingPostParts {
+    /// The stake whose shards are being gathered, with nothing funded yet.
+    pub unfunded: Option<UnfundedStake>,
+    /// The live planned stakes, not yet signed.
+    pub plans: Vec<PendingBondPlan>,
+    /// Plans that ended without a bond, their drain owed.
+    pub ended_plans: Vec<EndedPlan>,
+    /// Personas slashed to zero, their drain or retirement owed.
+    pub slashed_exits: Vec<SlashedExit>,
+    /// The live pending posts.
+    pub posts: Vec<PendingBondPost>,
+    /// The live pending emission claims.
+    pub claims: Vec<PendingEmissionClaim>,
+    /// The live pending drains.
+    pub drains: Vec<PendingDrain>,
+    /// The live pending releases.
+    pub releases: Vec<PendingRelease>,
+    /// How records ended.
+    pub outcomes: Vec<StakingOutcome>,
+}
+
+impl std::fmt::Debug for PendingPostParts {
+    /// Redacted as [`PendingPostBlock`] is.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PendingPostParts(<redacted>)")
+    }
+}
+
+impl PendingPostBlock {
+    /// The block holding `parts`, at this build's version.
+    #[must_use]
+    pub fn from_parts(parts: PendingPostParts) -> Self {
+        let PendingPostParts {
+            unfunded,
+            plans,
+            ended_plans,
+            slashed_exits,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes,
+        } = parts;
+        Self {
+            version: PENDING_POST_VERSION,
+            generation: 0,
+            unfunded,
+            plans,
+            ended_plans,
+            slashed_exits,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes,
+        }
+    }
+
+    /// What the block holds.
+    #[must_use]
+    pub fn into_parts(self) -> PendingPostParts {
+        let Self {
+            version: _,
+            generation: _,
+            unfunded,
+            plans,
+            ended_plans,
+            slashed_exits,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes,
+        } = self;
+        PendingPostParts {
+            unfunded,
+            plans,
+            ended_plans,
+            slashed_exits,
+            posts,
+            claims,
+            drains,
+            releases,
+            outcomes,
+        }
+    }
+}
+
 impl std::fmt::Debug for PendingPostBlock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PendingPostBlock")

@@ -1,0 +1,672 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A persona's cells while its bond is in flight, `P1` to `P7`
+//! (`STAKE_LIFECYCLE_TABLES.md` §6.2).
+
+use super::*;
+
+/// `P1 Unresolved`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn unresolved(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut plan: PendingBondPlan,
+    funding: Option<super::super::event::FundingId>,
+    resent: bool,
+    event: PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, at, .. } => {
+            // A submit still in flight ends first; the send journal settles
+            // one already under way, so the withdrawal never lands between
+            // the record and the send.
+            let mut step = end_plan(
+                state,
+                slot,
+                persona,
+                &plan,
+                UnsentEnding::Withdrawn,
+                at,
+                Some(ask),
+            );
+            if let Some(funding) = funding {
+                step.now.insert(0, Effect::EndFunding { funding });
+            }
+            step
+        }
+        PersonaEvent::Fates => Step::effects(vec![Effect::AskFates { slots: vec![slot] }]),
+        PersonaEvent::FundingFound(found) => {
+            plan.funding_gindexes = found.gindexes;
+            plan.funded_through = found.funded_through;
+            set_stage(state, slot, Stage::Planned(plan));
+            Change::new(slot, persona).save()
+        }
+        PersonaEvent::FundingRebound { funding_tx } => {
+            plan.funding_tx = funding_tx;
+            set_stage(
+                state,
+                slot,
+                Stage::Unresolved {
+                    plan,
+                    funding,
+                    resent,
+                },
+            );
+            let mut change = Change::new(slot, persona);
+            change
+                .commit
+                .push(Effect::RebindSaved { slot, saved: true });
+            change.undo.push(Effect::RebindSaved { slot, saved: false });
+            change.save()
+        }
+        PersonaEvent::FundingSettled { fate, at } => match fate {
+            // `C4` may already have moved it to `P2`; this does not move it.
+            FundingSent::Sent | FundingSent::InFlight => Step::none(),
+            FundingSent::NotSent | FundingSent::NotFollowed => end_plan(
+                state,
+                slot,
+                persona,
+                &plan,
+                UnsentEnding::Unfunded,
+                at,
+                None,
+            ),
+        },
+        PersonaEvent::Fate { fate, at } => match fate {
+            FundingFateSeen::Pending if !resent => {
+                set_stage(
+                    state,
+                    slot,
+                    Stage::Unresolved {
+                        plan,
+                        funding,
+                        resent: true,
+                    },
+                );
+                Step::effects(vec![Effect::ResendFunding { slot }])
+            }
+            FundingFateSeen::Pending | FundingFateSeen::Landed => Step::none(),
+            FundingFateSeen::Unfunded => end_plan(
+                state,
+                slot,
+                persona,
+                &plan,
+                UnsentEnding::Unfunded,
+                at,
+                None,
+            ),
+        },
+        // None can name a persona with no reserved funding.
+        PersonaEvent::SpentElsewhere { .. }
+        | PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => {
+            cannot_arise("an unresolved plan has no post and no round")
+        }
+    }
+}
+
+/// `P2 Planned`.
+pub(super) fn planned(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut plan: PendingBondPlan,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, at, .. } => end_plan(
+            state,
+            slot,
+            persona,
+            &plan,
+            UnsentEnding::Withdrawn,
+            *at,
+            Some(*ask),
+        ),
+        PersonaEvent::SpentElsewhere { at } => end_plan(
+            state,
+            slot,
+            persona,
+            &plan,
+            UnsentEnding::SpentElsewhere,
+            *at,
+            None,
+        ),
+        PersonaEvent::Due { time, tip } => {
+            let at = tip.tip().unwrap_or(BlockHeight::from_raw(0));
+            if time.waited_out {
+                return end_plan(
+                    state,
+                    slot,
+                    persona,
+                    &plan,
+                    UnsentEnding::WaitedOut,
+                    at,
+                    None,
+                );
+            }
+            if !time.due {
+                return Step::none();
+            }
+            let other_serves = state.wallet.active.is_some_and(|active| active != slot);
+            if other_serves {
+                let changed = plan.wait != Some(PlanWait::PredecessorServing)
+                    || plan.entry_gap != Some(EntryGap::AwaitingDrop);
+                if !changed {
+                    return Step::none();
+                }
+                plan.wait = Some(PlanWait::PredecessorServing);
+                plan.entry_gap = Some(EntryGap::AwaitingDrop);
+                set_stage(state, slot, Stage::Planned(plan));
+                return Change::new(slot, persona).save();
+            }
+            if !time.gap_reached {
+                return Step::none();
+            }
+            let round = state.next.round();
+            state.wallet.active = Some(slot);
+            set_stage(
+                state,
+                slot,
+                Stage::Proving {
+                    plan: plan.clone(),
+                    round,
+                    started_at: *tip,
+                    due_at: time.due_at,
+                },
+            );
+            Step::effects(vec![
+                Effect::BeginServing { slot },
+                Effect::AskReference { round },
+                Effect::StartRound {
+                    round,
+                    slot,
+                    what: RoundKind::Post { plan },
+                },
+            ])
+        }
+        PersonaEvent::ServingDown { gap, tip } => {
+            if plan.entry_gap != Some(EntryGap::AwaitingDrop) {
+                return Step::none();
+            }
+            plan.entry_gap = Some(EntryGap::Until(tip.saturating_add(*gap)));
+            set_stage(state, slot, Stage::Planned(plan));
+            Change::new(slot, persona).save()
+        }
+        PersonaEvent::Fate { .. } | PersonaEvent::Fates | PersonaEvent::Close => Step::none(),
+        PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => {
+            cannot_arise("a planned stake is not bonded, sent, proving or parked")
+        }
+    }
+}
+
+/// `P3 Proving`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn proving(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut plan: PendingBondPlan,
+    round: super::super::event::RoundId,
+    started_at: ChainCount,
+    due_at: ChainCount,
+    event: PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, at, .. } => {
+            // The prover skips the proof if it has not started; a late answer
+            // is dropped (`SLO-C1`, `SLO-C4`).
+            let mut step = end_plan(
+                state,
+                slot,
+                persona,
+                &plan,
+                UnsentEnding::Withdrawn,
+                at,
+                Some(ask),
+            );
+            step.now.insert(0, Effect::EndRound { round });
+            step
+        }
+        PersonaEvent::Proved {
+            round: seen,
+            result,
+            tip,
+            at,
+        } => {
+            if seen != round {
+                return Step::none();
+            }
+            match result {
+                ProofResult::Signed {
+                    tx_bytes,
+                    reference_height,
+                } => {
+                    if tip != started_at {
+                        // The tip moved while it was proved: the next tick
+                        // signs again.
+                        set_stage(state, slot, Stage::Planned(plan));
+                        return Step::none();
+                    }
+                    let post = PendingBondPost {
+                        p_slot: slot,
+                        persona: persona.id,
+                        tx_bytes,
+                        posture: plan.posture.clone(),
+                        due: due_at,
+                        funded_through: plan.funded_through,
+                        funding_gindexes: plan.funding_gindexes.clone(),
+                        state: PendingPostState::Pending,
+                        reference_height,
+                        terminal: None,
+                        wait: None,
+                    };
+                    set_stage(state, slot, Stage::Unsent(post));
+                    // The undo is `P2`, the plan with its reservation.
+                    let mut prior = persona;
+                    prior.stage = Stage::Planned(plan);
+                    Change::new(slot, prior).save()
+                }
+                ProofResult::Wait(wait) => {
+                    plan.wait = Some(wait);
+                    if wait == PlanWait::PredecessorServing {
+                        plan.entry_gap = Some(EntryGap::AwaitingDrop);
+                    }
+                    set_stage(state, slot, Stage::Planned(plan));
+                    Change::new(slot, persona).save()
+                }
+                ProofResult::Gap(gap) => {
+                    plan.entry_gap = Some(EntryGap::Until(tip.saturating_add(gap)));
+                    set_stage(state, slot, Stage::Planned(plan));
+                    Change::new(slot, persona).save()
+                }
+                ProofResult::Unbondable => end_plan(
+                    state,
+                    slot,
+                    persona,
+                    &plan,
+                    UnsentEnding::Unbondable,
+                    at,
+                    None,
+                ),
+                ProofResult::Failed => {
+                    plan.wait = Some(PlanWait::AssemblyFailed);
+                    set_stage(state, slot, Stage::Planned(plan));
+                    Change::new(slot, persona).save()
+                }
+            }
+        }
+        PersonaEvent::Reference { round: seen, block } if seen == round => {
+            Step::effects(vec![Effect::HandReference { round, block }])
+        }
+        PersonaEvent::Reference { .. } => Step::none(),
+        PersonaEvent::SpentElsewhere { at } => {
+            let mut step = end_plan(
+                state,
+                slot,
+                persona,
+                &plan,
+                UnsentEnding::SpentElsewhere,
+                at,
+                None,
+            );
+            step.now.insert(0, Effect::EndRound { round });
+            step
+        }
+        PersonaEvent::Close => {
+            set_stage(state, slot, Stage::Planned(plan));
+            Step::effects(vec![Effect::EndRound { round }])
+        }
+        PersonaEvent::ServingDown { .. } | PersonaEvent::Fate { .. } | PersonaEvent::Fates => {
+            Step::none()
+        }
+        PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a proving plan has no post and no park"),
+    }
+}
+
+/// `P5 Unsent`.
+pub(super) fn unsent(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut post: PendingBondPost,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
+        PersonaEvent::SpentElsewhere { at } => end_unsent(
+            state,
+            slot,
+            persona,
+            &post,
+            UnsentEnding::SpentElsewhere,
+            *at,
+        ),
+        PersonaEvent::EndDate { disposition, at } => {
+            post_end_date(state, slot, persona, &post, *disposition, *at, Vec::new())
+        }
+        PersonaEvent::Aged { tip } => {
+            let round = state.next.round();
+            set_stage(
+                state,
+                slot,
+                Stage::Resigning {
+                    post,
+                    round,
+                    started_at: *tip,
+                },
+            );
+            Step::effects(vec![
+                Effect::AskReference { round },
+                Effect::StartRound {
+                    round,
+                    slot,
+                    what: RoundKind::Resign,
+                },
+            ])
+        }
+        PersonaEvent::Select { delay, tip } => {
+            post.state = PendingPostState::Dispatched {
+                at: *tip,
+                attempts: 1,
+            };
+            let tx_bytes = post.tx_bytes.clone();
+            set_stage(
+                state,
+                slot,
+                Stage::Sent(SentPost {
+                    post,
+                    heard: Some(Heard::Unjudged),
+                }),
+            );
+            let mut change = Change::new(slot, persona);
+            change.commit.push(Effect::Submit {
+                slot,
+                kind: RecordKind::Post,
+                tx_bytes,
+                delay: *delay,
+            });
+            change.save()
+        }
+        // A post the scan confirmed before its offer was saved: the bond is
+        // on the chain (the seal-before-send crash case).
+        PersonaEvent::Confirmed => confirmed(state, slot, persona),
+        PersonaEvent::Close
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates => Step::none(),
+        PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("an unsent post has no round and no park"),
+    }
+}
+
+/// `P6 Resigning`.
+pub(super) fn resigning(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut post: PendingBondPost,
+    round: super::super::event::RoundId,
+    started_at: ChainCount,
+    event: PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Proved {
+            round: seen,
+            result,
+            tip,
+            at,
+        } => {
+            if seen != round {
+                return Step::none();
+            }
+            match result {
+                ProofResult::Signed {
+                    tx_bytes,
+                    reference_height,
+                } => {
+                    if tip != started_at {
+                        set_stage(state, slot, Stage::Unsent(post));
+                        return Step::none();
+                    }
+                    let mut prior = persona;
+                    prior.stage = Stage::Unsent(post.clone());
+                    post.tx_bytes = tx_bytes;
+                    post.reference_height = reference_height;
+                    post.wait = None;
+                    set_stage(state, slot, Stage::Unsent(post));
+                    Change::new(slot, prior).save()
+                }
+                ProofResult::Wait(wait) => {
+                    post.wait = Some(wait);
+                    set_stage(state, slot, Stage::Unsent(post));
+                    Change::new(slot, persona).save()
+                }
+                ProofResult::Failed => {
+                    post.wait = Some(PlanWait::AssemblyFailed);
+                    set_stage(state, slot, Stage::Unsent(post));
+                    Change::new(slot, persona).save()
+                }
+                ProofResult::Unbondable => {
+                    end_unsent(state, slot, persona, &post, UnsentEnding::Unbondable, at)
+                }
+                // A post never sent was signed with its onion already up:
+                // only a plan takes the gap.
+                ProofResult::Gap(_) => {
+                    set_stage(state, slot, Stage::Unsent(post));
+                    cannot_arise("a re-sign answered with an entry gap")
+                }
+            }
+        }
+        PersonaEvent::Reference { round: seen, block } if seen == round => {
+            Step::effects(vec![Effect::HandReference { round, block }])
+        }
+        PersonaEvent::Reference { .. } => Step::none(),
+        PersonaEvent::Unstake { ask, .. } => refuse(ask, Refusal::BondConfirming),
+        PersonaEvent::SpentElsewhere { at } => {
+            let mut step = end_unsent(
+                state,
+                slot,
+                persona,
+                &post,
+                UnsentEnding::SpentElsewhere,
+                at,
+            );
+            step.now.insert(0, Effect::EndRound { round });
+            step
+        }
+        PersonaEvent::Close => {
+            set_stage(state, slot, Stage::Unsent(post));
+            Step::effects(vec![Effect::EndRound { round }])
+        }
+        PersonaEvent::ServingDown { .. } | PersonaEvent::Fate { .. } | PersonaEvent::Fates => {
+            Step::none()
+        }
+        PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a re-sign holds an unsent post only"),
+    }
+}
+
+/// `C1`: the scan confirmed the post. Remove it, save; the commit is `P8`,
+/// and the persona serves.
+pub(super) fn confirmed(state: &mut State, slot: PSlot, persona: Persona) -> Step {
+    set_stage(state, slot, Stage::Bonded);
+    let mut change = Change::new(slot, persona);
+    if rules::serving_ok(state, slot) {
+        change.commit.push(Effect::BeginServing { slot });
+        change.active = Some(state.wallet.active);
+        state.wallet.active = Some(slot);
+    } else {
+        // A persona begins at its due only once the one before it stopped
+        // (SV-Q7), so a second serving persona cannot arise (§6.6).
+        change.now.push(Effect::Defect {
+            what: "a confirmed bond while another persona serves (one serving persona)",
+        });
+    }
+    change.save()
+}
+
+/// `P7 Sent`.
+pub(super) fn sent_post(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut sent: SentPost,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
+        PersonaEvent::Answered { answer } => match answer {
+            NodeAnswer::Admitted => {
+                sent.heard = Some(Heard::Admitted);
+                set_stage(state, slot, Stage::Sent(sent));
+                Step::none()
+            }
+            NodeAnswer::Unjudged | NodeAnswer::NotSent => {
+                sent.heard = Some(Heard::Unjudged);
+                set_stage(state, slot, Stage::Sent(sent));
+                Step::none()
+            }
+            NodeAnswer::Refused(cause) => {
+                if sent.post.terminal.is_some() {
+                    return Step::none();
+                }
+                sent.post.terminal = Some(*cause);
+                set_stage(state, slot, Stage::Sent(sent));
+                Change::new(slot, persona).save()
+            }
+            // The post's own cell: nothing was admitted, and it is held to
+            // its end date (`SLO-C6` is the three records).
+            NodeAnswer::OtherPersona => Step::none(),
+        },
+        PersonaEvent::Confirmed => confirmed(state, slot, persona),
+        PersonaEvent::EndDate { disposition, at } => post_end_date(
+            state,
+            slot,
+            persona,
+            &sent.post,
+            *disposition,
+            *at,
+            Vec::new(),
+        ),
+        PersonaEvent::Select { delay, tip: _ } => {
+            if sent.heard != Some(Heard::Unjudged) || sent.post.terminal.is_some() {
+                return Step::none();
+            }
+            if let PendingPostState::Dispatched { attempts, .. } = &mut sent.post.state {
+                *attempts = attempts.saturating_add(1);
+            }
+            let tx_bytes = sent.post.tx_bytes.clone();
+            set_stage(state, slot, Stage::Sent(sent));
+            let mut change = Change::new(slot, persona);
+            change.commit.push(Effect::Submit {
+                slot,
+                kind: RecordKind::Post,
+                tx_bytes,
+                delay: *delay,
+            });
+            change.save()
+        }
+        PersonaEvent::Close
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a sent post has no round and no park"),
+    }
+}
+
+/// Note a persona slashed to zero, saved: `P13`.
+pub(super) fn note_slashed(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    at: BlockHeight,
+) -> Step {
+    let exit = SlashedExit {
+        p_slot: slot,
+        persona: persona.id,
+        noted_at: at,
+    };
+    set_stage(state, slot, Stage::Slashed(exit));
+    let mut change = Change::new(slot, persona);
+    change.now.extend(end_serving(state, slot));
+    change.save()
+}

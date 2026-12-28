@@ -1,0 +1,315 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A persona's cells once bonded or ended, `P8` to `P14`, and the ledger
+//! park (`STAKE_LIFECYCLE_TABLES.md` §6.2, §6.0).
+
+use super::*;
+
+/// `P8 Bonded`.
+pub(super) fn bonded(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => {
+            if let Some(p) = state.personas.get_mut(&slot) {
+                p.park = Some(PersonaPark::Stop { ask: *ask });
+            }
+            Step::effects(vec![Effect::Ledger {
+                slot,
+                ask: LedgerAsk::RecordStop,
+            }])
+        }
+        // A final zero while serving (`SLO-C11`).
+        PersonaEvent::FinalZero { at } => note_slashed(state, slot, persona, *at),
+        PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Released
+        | PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a bonded persona has no post and no park"),
+    }
+}
+
+/// `P10 Stopped`.
+pub(super) fn stopped(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
+        PersonaEvent::FinalZero { at } => note_slashed(state, slot, persona, *at),
+        // The release confirmed and paid the exit keys: no persona drain
+        // starts.
+        PersonaEvent::Released => {
+            set_stage(state, slot, Stage::Exited);
+            Step::none()
+        }
+        PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::Retired
+        | PersonaEvent::NoCoins
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a stopped persona has no post and no park"),
+    }
+}
+
+/// `P11 Exited`.
+pub(super) fn exited(
+    state: &mut State,
+    slot: PSlot,
+    _persona: Persona,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
+        PersonaEvent::NoCoins => {
+            set_stage(state, slot, Stage::Drained(Drained::Released));
+            Step::none()
+        }
+        PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::Retired
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("an exited persona has no post and no park"),
+    }
+}
+
+/// `P12 Ended`.
+pub(super) fn ended_plan(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    mut ended: EndedPlan,
+    event: PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(ask, Refusal::ExitInProgress),
+        PersonaEvent::FundingFound(found) => {
+            if ended.awaiting_funding.is_none() {
+                return Step::none();
+            }
+            ended.funding_gindexes = found.gindexes;
+            ended.funded_through = ended.funded_through.max(found.funded_through);
+            ended.awaiting_funding = None;
+            set_stage(state, slot, Stage::Ended(ended));
+            Change::new(slot, persona).save()
+        }
+        PersonaEvent::Fate {
+            fate: FundingFateSeen::Unfunded,
+            ..
+        } => {
+            if ended.awaiting_funding.is_none() {
+                return Step::none();
+            }
+            ended.awaiting_funding = None;
+            set_stage(state, slot, Stage::Ended(ended));
+            Change::new(slot, persona).save()
+        }
+        PersonaEvent::NoCoins => {
+            set_stage(state, slot, Stage::Drained(Drained::Plan(ended)));
+            Step::none()
+        }
+        PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Retired
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("an ended plan has no post and no park"),
+    }
+}
+
+/// `P13 Slashed`.
+pub(super) fn slashed(
+    state: &mut State,
+    slot: PSlot,
+    _persona: Persona,
+    exit: SlashedExit,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
+        PersonaEvent::NoCoins => {
+            set_stage(state, slot, Stage::Drained(Drained::Slashed(exit)));
+            Step::none()
+        }
+        PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Retired
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a slashed persona has no post and no park"),
+    }
+}
+
+/// `P14 Drained`.
+pub(super) fn drained_persona(
+    state: &mut State,
+    slot: PSlot,
+    _persona: Persona,
+    _drained: Drained,
+    event: &PersonaEvent,
+) -> Step {
+    match event {
+        // `admit` delivers these only when the persona is not active and
+        // holds no funding: park the retirement.
+        PersonaEvent::Retired | PersonaEvent::NoCoins => {
+            if let Some(p) = state.personas.get_mut(&slot) {
+                p.park = Some(PersonaPark::Retire);
+            }
+            Step::effects(vec![Effect::Ledger {
+                slot,
+                ask: LedgerAsk::Retire,
+            }])
+        }
+        PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
+        PersonaEvent::Fate { .. }
+        | PersonaEvent::Fates
+        | PersonaEvent::ServingDown { .. }
+        | PersonaEvent::Close
+        | PersonaEvent::Released
+        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::SpentElsewhere { .. } => Step::none(),
+        PersonaEvent::Confirmed
+        | PersonaEvent::EndDate { .. }
+        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingSettled { .. }
+        | PersonaEvent::FundingRebound { .. }
+        | PersonaEvent::Due { .. }
+        | PersonaEvent::Aged { .. }
+        | PersonaEvent::Select { .. }
+        | PersonaEvent::Proved { .. }
+        | PersonaEvent::Reference { .. }
+        | PersonaEvent::Answered { .. }
+        | PersonaEvent::Ledger { .. } => cannot_arise("a drained persona has no post and no park"),
+    }
+}
+
+/// A persona with a ledger ask in flight (`P9`, `P15`).
+pub(super) fn parked(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    park: PersonaPark,
+    event: PersonaEvent,
+) -> Step {
+    match (park, event) {
+        (PersonaPark::Stop { ask }, PersonaEvent::Ledger { ok }) => {
+            let p = state
+                .personas
+                .get_mut(&slot)
+                .expect("the persona was read above");
+            p.park = None;
+            if !ok {
+                return Step::effects(vec![Effect::Answer {
+                    ask,
+                    answer: Answer::Refused(Refusal::Ledger),
+                }]);
+            }
+            p.stage = Stage::Stopped;
+            // The persona never serves again this session. Claim rounds run
+            // on (`SLO-C2`).
+            let mut effects = end_serving(state, slot);
+            effects.push(answer(ask, Done::Stopped));
+            Step::effects(effects)
+        }
+        (PersonaPark::Retire, PersonaEvent::Ledger { ok }) => {
+            if !ok {
+                if let Some(p) = state.personas.get_mut(&slot) {
+                    p.park = None;
+                }
+                return Step::none();
+            }
+            // Drop the ended plan or the slashed exit with the persona, as
+            // one file save.
+            state.personas.remove(&slot);
+            let mut prior = persona;
+            prior.park = None;
+            Change::new(slot, prior).save()
+        }
+        (PersonaPark::Stop { .. } | PersonaPark::Retire, PersonaEvent::Unstake { ask, .. }) => {
+            refuse(ask, Refusal::ExitInProgress)
+        }
+        // A tick is admitted as the parked stage, and nothing in it changes
+        // a parked persona: a final zero seen while the stop is saved is
+        // seen again by the next tick, at `P10`, and a retiring persona
+        // waits for its commit.
+        (PersonaPark::Stop { .. } | PersonaPark::Retire, _) => Step::none(),
+    }
+}

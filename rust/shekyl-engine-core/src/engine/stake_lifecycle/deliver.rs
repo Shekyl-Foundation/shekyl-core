@@ -1,0 +1,187 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The deliveries `admit` makes of a world event (`STAKE_LIFECYCLE.md`
+//! §5.6, §6.0): each names one machine, and each machine's event type is the
+//! set §5.6 delivers to it, so an event that never arrives is not an arm.
+
+use shekyl_engine_state::pending_post_block::EndDateDisposition;
+use shekyl_engine_state::UnfundedStake;
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
+use shekyl_units::AtomicUnits;
+
+use super::effect::Refusal;
+use super::event::{
+    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
+    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveSeq,
+};
+use super::state::Kind;
+
+/// One delivery: a machine, and its event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Delivery {
+    /// The open stake (`O`).
+    Open(OpenEvent),
+    /// The persona at a slot (`P`).
+    Persona(PSlot, PersonaEvent),
+    /// A persona's record of a kind (`R`).
+    Record(PSlot, Kind, RecordEvent),
+    /// The wallet's own facts (`W`).
+    Wallet(WalletEvent),
+    /// The file-save slot.
+    Saved { seq: SaveSeq, ok: bool },
+}
+
+/// What reaches `O` (§5.6: `U1`–`U3`, `G1`, `G2`, `F1`, `F2`, `poke`, a
+/// `U4` for a persona that does not exist yet, the bond park's `D1`/`D2`,
+/// `L1`–`L3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum OpenEvent {
+    /// `U1`. `refusal` is what the other personas' states refuse it with
+    /// (TABLES §6.1), decided by `admit`.
+    Stake {
+        ask: AskId,
+        stake: UnfundedStake,
+        refusal: Option<super::effect::Refusal>,
+    },
+    /// `U2`.
+    Confirm {
+        ask: AskId,
+        opening: OpeningId,
+        amount: AtomicUnits,
+    },
+    /// `U3`, with the scan's synced height.
+    Cancel {
+        ask: AskId,
+        synced: Option<BlockHeight>,
+    },
+    /// `U4` for a persona that has no stake yet.
+    Unstake { ask: AskId },
+    /// `L1`: start the gather of a loaded unfunded stake.
+    Load,
+    /// `L2`, `L3`.
+    Close,
+    /// `poke`.
+    Poke,
+    /// `G1`, `G2`.
+    Gathered {
+        opening: OpeningId,
+        result: GatherResult,
+    },
+    /// `F1`, `F2`, with the tip `F2`'s ending is written at.
+    FundingBuilt {
+        funding: FundingId,
+        result: FundingBuild,
+        at: BlockHeight,
+    },
+    /// `D1`, `D2` of the bond park.
+    Ledger { ok: bool },
+}
+
+/// What reaches a persona's `P` (§5.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PersonaEvent {
+    /// `U4`, with the tip an ending is written at.
+    /// `U4`; `refusal` is the file-save slot's (§6.0), when it has one.
+    Unstake {
+        ask: AskId,
+        at: BlockHeight,
+        refusal: Option<Refusal>,
+    },
+    /// `C1`: the scan confirmed the post.
+    Confirmed,
+    /// `C3`: the post's end date passed, and how it ends there.
+    EndDate {
+        disposition: EndDateDisposition,
+        at: BlockHeight,
+    },
+    /// `C4`: the funding's output found.
+    FundingFound(FundingFound),
+    /// `C5`: a waiting row's funding spent elsewhere.
+    SpentElsewhere { at: BlockHeight },
+    /// `C6`: the scan retired the persona.
+    Retired,
+    /// `C7`: the persona holds none of its coins.
+    NoCoins,
+    /// `C10` on `P10`: the release confirmed.
+    Released,
+    /// `C11`: the bonded total read zero, final.
+    FinalZero { at: BlockHeight },
+    /// `due`, with the plan's time conditions and the tip.
+    Due { time: PlanTime, tip: ChainCount },
+    /// `aged`: an unsent post's reference aged, at this tip.
+    Aged { tip: ChainCount },
+    /// `select`: this tick's one send, after `delay`, at this tip.
+    Select { delay: BlockCount, tip: ChainCount },
+    /// `fates`: ask the funding fates.
+    Fates,
+    /// `D3`.
+    Fate {
+        fate: FundingFateSeen,
+        at: BlockHeight,
+    },
+    /// `F3`.
+    FundingSettled { fate: FundingSent, at: BlockHeight },
+    /// `F4`.
+    FundingRebound { funding_tx: TxHash },
+    /// `K1`, `K2` of the persona's round, with the tip it arrived at.
+    Proved {
+        round: RoundId,
+        result: ProofResult,
+        tip: ChainCount,
+        at: BlockHeight,
+    },
+    /// `D4` of the persona's round.
+    Reference {
+        round: RoundId,
+        block: ReferenceBlock,
+    },
+    /// `N1`–`N5` for the post.
+    Answered { answer: NodeAnswer },
+    /// `D1`, `D2` of the persona's park.
+    Ledger { ok: bool },
+    /// `E1`, with the entry gap drawn.
+    ServingDown { gap: BlockCount, tip: ChainCount },
+    /// `L2`, `L3`.
+    Close,
+}
+
+/// What reaches a record's `R` (§5.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum RecordEvent {
+    /// `C8`, `C9`, `C10` once §6.6 lets it start: the inputs to reserve.
+    Start { reserved: Vec<GlobalOutputIndex> },
+    /// `K1`, `K2`.
+    Proved { round: RoundId, result: ProofResult },
+    /// `D4`.
+    Reference {
+        round: RoundId,
+        block: ReferenceBlock,
+    },
+    /// `N1`–`N5`.
+    Answered { answer: NodeAnswer },
+    /// `C2`: every reserved input is spent.
+    Settled,
+    /// `C3`: the end date passed, and how the record ends there.
+    EndDate {
+        disposition: EndDateDisposition,
+        at: BlockHeight,
+    },
+    /// `select`: offered again, after `delay`, at this tip.
+    Select { delay: BlockCount, tip: ChainCount },
+    /// `L2`, `L3`.
+    Close,
+}
+
+/// What reaches `W` (§6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WalletEvent {
+    /// `U6`.
+    Acknowledge {
+        ask: AskId,
+        kind: shekyl_engine_state::pending_post_block::RecordKind,
+        through: BlockHeight,
+    },
+}

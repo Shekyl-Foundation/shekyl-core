@@ -1,0 +1,597 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Admission (`STAKE_LIFECYCLE.md` §6.0): a world event becomes an ordered
+//! list of work, each delivery naming one machine.
+//!
+//! A tick is not one delivery. It expands in §5.4's order, and each stage of
+//! it is read from the state the stage before it left, so a plan `C5` ended
+//! receives no `due`, and evidence for a record a delivery removed is not
+//! made. The stages wait behind a save like any delivery.
+
+use shekyl_engine_state::pending_post_block::{
+    end_date, end_date_disposition, every_reserved_spent, EndDateDisposition, EntryGap, RecordKind,
+};
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
+
+use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent};
+use super::event::{Tick, WorldEvent};
+use super::rules;
+use super::state::{Heard, Kind, Open, PersonaPark, Record, Stage, State};
+
+/// The age past which a record's reference is too old to land.
+use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
+
+/// One piece of work in the owner's queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    /// A delivery to one machine.
+    Deliver(Delivery),
+    /// A stage of a tick, read from the state when it reaches the head.
+    Tick(std::sync::Arc<Tick>, TickStage),
+}
+
+/// The stages of `T1`, in §5.4's order: `C1` to `C5`, then each plan's
+/// `due`, `aged` or `select`, then `C6` to `C11`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TickStage {
+    Confirmed,
+    Settled,
+    EndDates,
+    FundingFound,
+    SpentElsewhere,
+    Plans,
+    Retired,
+    NoCoins,
+    Releases,
+    Drains,
+    FinalZero,
+}
+
+impl TickStage {
+    const ORDER: [Self; 11] = [
+        Self::Confirmed,
+        Self::Settled,
+        Self::EndDates,
+        Self::FundingFound,
+        Self::SpentElsewhere,
+        Self::Plans,
+        Self::Retired,
+        Self::NoCoins,
+        Self::Releases,
+        Self::Drains,
+        Self::FinalZero,
+    ];
+}
+
+/// The height an ending is written at: the tip, `count − 1`, as the wire
+/// reports heights (`HEIGHT_SEMANTICS.md`). Every ending is of a persona the
+/// chain carries a funding or a bond for, so the empty count's `0` is
+/// unreachable where it is written.
+fn ending_height(count: shekyl_types::ChainCount) -> BlockHeight {
+    count.tip().unwrap_or(BlockHeight::ZERO)
+}
+
+/// The work `event` admits, against `state`.
+pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
+    let deliver = |d: Delivery| vec![Work::Deliver(d)];
+    let at = ending_height(state.wallet.tip);
+    match event {
+        WorldEvent::Stake { ask, stake } => deliver(Delivery::Open(OpenEvent::Stake {
+            ask,
+            stake,
+            refusal: rules::stake_refusal(state),
+        })),
+        WorldEvent::Confirm {
+            ask,
+            opening,
+            amount,
+        } => deliver(Delivery::Open(OpenEvent::Confirm {
+            ask,
+            opening,
+            amount,
+        })),
+        WorldEvent::Cancel { ask } => deliver(Delivery::Open(OpenEvent::Cancel {
+            ask,
+            synced: state.wallet.synced,
+        })),
+        WorldEvent::Unstake { ask, slot } => {
+            if state.personas.contains_key(&slot) {
+                deliver(Delivery::Persona(
+                    slot,
+                    PersonaEvent::Unstake {
+                        ask,
+                        at,
+                        refusal: rules::unstake_refusal(state, slot),
+                    },
+                ))
+            } else {
+                deliver(Delivery::Open(OpenEvent::Unstake { ask }))
+            }
+        }
+        WorldEvent::Acknowledge { ask, kind, through } => {
+            deliver(Delivery::Wallet(WalletEvent::Acknowledge {
+                ask,
+                kind,
+                through,
+            }))
+        }
+        WorldEvent::Close | WorldEvent::Shutdown => {
+            let mut work = vec![Work::Deliver(Delivery::Open(OpenEvent::Close))];
+            work.extend(
+                state
+                    .personas
+                    .keys()
+                    .map(|slot| Work::Deliver(Delivery::Persona(*slot, PersonaEvent::Close))),
+            );
+            work.extend(state.records.keys().map(|(slot, kind)| {
+                Work::Deliver(Delivery::Record(*slot, *kind, RecordEvent::Close))
+            }));
+            work
+        }
+        WorldEvent::Poke => match state.open {
+            Open::Gathering(_) => deliver(Delivery::Open(OpenEvent::Poke)),
+            Open::None | Open::Building { .. } => Vec::new(),
+        },
+        WorldEvent::Tick(tick) => {
+            let tick = std::sync::Arc::new(*tick);
+            TickStage::ORDER
+                .iter()
+                .map(|stage| Work::Tick(std::sync::Arc::clone(&tick), *stage))
+                .collect()
+        }
+        WorldEvent::Gathered { opening, result } => {
+            deliver(Delivery::Open(OpenEvent::Gathered { opening, result }))
+        }
+        WorldEvent::FundingBuilt { funding, result } => {
+            deliver(Delivery::Open(OpenEvent::FundingBuilt {
+                funding,
+                result,
+                at,
+            }))
+        }
+        WorldEvent::FundingSettled { slot, fate } => match state.personas.get(&slot) {
+            Some(p) if matches!(p.stage, Stage::Unresolved { .. } | Stage::Planned(_)) => deliver(
+                Delivery::Persona(slot, PersonaEvent::FundingSettled { fate, at }),
+            ),
+            // No persona at `P1` (`SLO-C4`).
+            Some(_) | None => Vec::new(),
+        },
+        WorldEvent::FundingRebound { slot, funding_tx } => match state.personas.get(&slot) {
+            Some(p) if matches!(p.stage, Stage::Unresolved { .. }) => deliver(Delivery::Persona(
+                slot,
+                PersonaEvent::FundingRebound { funding_tx },
+            )),
+            Some(_) | None => Vec::new(),
+        },
+        WorldEvent::Proved { round, result } => {
+            let tip = state.wallet.tip;
+            match holder_of(state, round) {
+                Some(Holder::Persona(slot)) => deliver(Delivery::Persona(
+                    slot,
+                    PersonaEvent::Proved {
+                        round,
+                        result,
+                        tip,
+                        at,
+                    },
+                )),
+                Some(Holder::Record(slot, kind)) => deliver(Delivery::Record(
+                    slot,
+                    kind,
+                    RecordEvent::Proved { round, result },
+                )),
+                // A round no machine holds (`SLO-C4`).
+                None => Vec::new(),
+            }
+        }
+        WorldEvent::Reference { round, block } => match holder_of(state, round) {
+            Some(Holder::Persona(slot)) => deliver(Delivery::Persona(
+                slot,
+                PersonaEvent::Reference { round, block },
+            )),
+            Some(Holder::Record(slot, kind)) => deliver(Delivery::Record(
+                slot,
+                kind,
+                RecordEvent::Reference { round, block },
+            )),
+            None => Vec::new(),
+        },
+        WorldEvent::Answered { slot, kind, answer } => match kind {
+            RecordKind::Post => match state.personas.get(&slot) {
+                Some(p) if matches!(p.stage, Stage::Sent(_)) => {
+                    deliver(Delivery::Persona(slot, PersonaEvent::Answered { answer }))
+                }
+                // An answer for something no longer offered.
+                Some(_) | None => Vec::new(),
+            },
+            RecordKind::Claim | RecordKind::Drain | RecordKind::Release => {
+                let kind = match kind {
+                    RecordKind::Claim => Kind::Claim,
+                    RecordKind::Drain => Kind::Drain,
+                    RecordKind::Release | RecordKind::Post => Kind::Release,
+                };
+                match state.records.get(&(slot, kind)) {
+                    Some(Record::Sealed(_)) => deliver(Delivery::Record(
+                        slot,
+                        kind,
+                        RecordEvent::Answered { answer },
+                    )),
+                    Some(Record::Proving { .. }) | None => Vec::new(),
+                }
+            }
+        },
+        WorldEvent::Saved { seq, ok } => deliver(Delivery::Saved { seq, ok }),
+        WorldEvent::Ledger { slot, ok } => {
+            if let Open::Building {
+                park: Some(park), ..
+            } = &state.open
+            {
+                if park.plan.p_slot == slot {
+                    return deliver(Delivery::Open(OpenEvent::Ledger { ok }));
+                }
+            }
+            match state.personas.get(&slot) {
+                Some(p) if p.park.is_some() => {
+                    deliver(Delivery::Persona(slot, PersonaEvent::Ledger { ok }))
+                }
+                Some(_) | None => Vec::new(),
+            }
+        }
+        WorldEvent::Fates(fates) => fates
+            .into_iter()
+            .filter(|(slot, _)| {
+                state
+                    .personas
+                    .get(slot)
+                    .is_some_and(|p| matches!(p.stage, Stage::Unresolved { .. } | Stage::Ended(_)))
+            })
+            .map(|(slot, fate)| {
+                Work::Deliver(Delivery::Persona(slot, PersonaEvent::Fate { fate, at }))
+            })
+            .collect(),
+        WorldEvent::ServingDown { gap } => {
+            let tip = state.wallet.tip;
+            state
+                .personas
+                .iter()
+                .filter(|(_, p)| {
+                    matches!(&p.stage, Stage::Planned(plan) if plan.entry_gap == Some(EntryGap::AwaitingDrop))
+                })
+                .map(|(slot, _)| {
+                    Work::Deliver(Delivery::Persona(
+                        *slot,
+                        PersonaEvent::ServingDown { gap, tip },
+                    ))
+                })
+                .collect()
+        }
+    }
+}
+
+/// Which machine holds a round.
+enum Holder {
+    Persona(PSlot),
+    Record(PSlot, Kind),
+}
+
+fn holder_of(state: &State, round: super::event::RoundId) -> Option<Holder> {
+    for (slot, p) in &state.personas {
+        match &p.stage {
+            Stage::Proving { round: r, .. } | Stage::Resigning { round: r, .. } if *r == round => {
+                return Some(Holder::Persona(*slot));
+            }
+            _ => {}
+        }
+    }
+    state
+        .records
+        .iter()
+        .find_map(|((slot, kind), record)| match record {
+            Record::Proving { round: r, .. } if *r == round => Some(Holder::Record(*slot, *kind)),
+            Record::Proving { .. } | Record::Sealed(_) => None,
+        })
+}
+
+/// The deliveries of one tick stage, read from `state` now.
+pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<Delivery> {
+    let at = ending_height(tick.tip);
+    let live = tick.live();
+    let covered = |through: BlockHeight| tick.scanned_through.is_some_and(|s| s >= through);
+    let ended_by_date = |reference: BlockHeight| {
+        tick.scanned_through
+            .is_some_and(|s| s >= end_date(reference, REFERENCE_MAX_AGE))
+    };
+    // A parked persona is admitted as its parked stage, and takes no tick
+    // delivery that would change it (§6.0).
+    let unparked = |slot: &PSlot| state.personas.get(slot).is_some_and(|p| p.park.is_none());
+    let personas = state.personas.iter().filter(|(slot, _)| unparked(slot));
+    match stage {
+        TickStage::Confirmed => personas
+            .filter(|(_, p)| tick.confirmed_posts.contains(&p.id))
+            .filter(|(_, p)| matches!(p.stage, Stage::Unsent(_) | Stage::Sent(_)))
+            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::Confirmed))
+            .collect(),
+        TickStage::Settled => state
+            .records
+            .iter()
+            .filter_map(|((slot, kind), record)| match record {
+                Record::Sealed(sealed) if every_reserved_spent(&sealed.gindexes, &live) => {
+                    Some(Delivery::Record(*slot, *kind, RecordEvent::Settled))
+                }
+                Record::Sealed(_) | Record::Proving { .. } => None,
+            })
+            .collect(),
+        TickStage::EndDates => {
+            let posts = personas.filter_map(|(slot, p)| {
+                let post = match &p.stage {
+                    Stage::Unsent(post) => post,
+                    Stage::Sent(sent) => &sent.post,
+                    _ => return None,
+                };
+                ended_by_date(post.reference_height).then(|| {
+                    Delivery::Persona(
+                        *slot,
+                        PersonaEvent::EndDate {
+                            disposition: end_date_disposition(
+                                RecordKind::Post,
+                                &post.funding_gindexes,
+                                post.terminal,
+                                &live,
+                            ),
+                            at,
+                        },
+                    )
+                })
+            });
+            let records = state
+                .records
+                .iter()
+                .filter_map(|((slot, kind), record)| match record {
+                    Record::Sealed(sealed) if ended_by_date(sealed.reference_height) => {
+                        let disposition = end_date_disposition(
+                            kind.record_kind(),
+                            &sealed.gindexes,
+                            sealed.terminal,
+                            &live,
+                        );
+                        // A settled record is `C2`'s, read before this.
+                        matches!(disposition, EndDateDisposition::Release(_)).then(|| {
+                            Delivery::Record(*slot, *kind, RecordEvent::EndDate { disposition, at })
+                        })
+                    }
+                    Record::Sealed(_) | Record::Proving { .. } => None,
+                });
+            posts.chain(records).collect()
+        }
+        TickStage::FundingFound => personas
+            .filter_map(|(slot, p)| {
+                let awaiting = match &p.stage {
+                    Stage::Unresolved { .. } => true,
+                    Stage::Ended(ended) => ended.awaiting_funding.is_some(),
+                    _ => false,
+                };
+                let found = tick.funding_found.get(slot)?;
+                awaiting
+                    .then(|| Delivery::Persona(*slot, PersonaEvent::FundingFound(found.clone())))
+            })
+            .collect(),
+        TickStage::SpentElsewhere => personas
+            .filter_map(|(slot, p)| {
+                let (gindexes, through): (&[GlobalOutputIndex], BlockHeight) = match &p.stage {
+                    Stage::Planned(plan) | Stage::Proving { plan, .. } => {
+                        (&plan.funding_gindexes, plan.funded_through)
+                    }
+                    Stage::Unsent(post) | Stage::Resigning { post, .. } => {
+                        (&post.funding_gindexes, post.funded_through)
+                    }
+                    _ => return None,
+                };
+                (covered(through) && gindexes.iter().any(|g| !live.contains(g))).then_some(
+                    Delivery::Persona(*slot, PersonaEvent::SpentElsewhere { at }),
+                )
+            })
+            .collect(),
+        TickStage::Plans => plans(state, tick),
+        TickStage::Retired => personas
+            .filter(|(_, p)| tick.retired.contains(&p.id))
+            .filter(|(slot, p)| retirable(state, tick, **slot, &p.stage))
+            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::Retired))
+            .collect(),
+        TickStage::NoCoins => personas
+            .filter(|(slot, p)| holds_no_coins(state, tick, **slot, &p.stage))
+            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::NoCoins))
+            .collect(),
+        TickStage::Releases => {
+            let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
+                tick.tip.next_height().to_raw(),
+            );
+            let mut out = Vec::new();
+            for (slot, p) in personas {
+                if !matches!(p.stage, Stage::Stopped) {
+                    continue;
+                }
+                if tick.released.contains(&p.id) {
+                    out.push(Delivery::Persona(*slot, PersonaEvent::Released));
+                    continue;
+                }
+                if !tick.release_ready.contains(slot)
+                    || rules::record_live(state, *slot, Kind::Release)
+                    || !rules::claims_first(
+                        state,
+                        *slot,
+                        tick.claims.get(slot).copied(),
+                        release_epoch,
+                    )
+                {
+                    continue;
+                }
+                let inputs = coins_of(tick, *slot);
+                if rules::inputs_free(state, &inputs) {
+                    out.push(Delivery::Record(
+                        *slot,
+                        Kind::Release,
+                        RecordEvent::Start { reserved: inputs },
+                    ));
+                }
+            }
+            out
+        }
+        TickStage::Drains => {
+            let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
+                tick.tip.next_height().to_raw(),
+            );
+            let mut out = Vec::new();
+            for (slot, p) in personas {
+                // A released persona's coins are on the exit keys: no persona
+                // drain starts (`SLO-C5`).
+                if !matches!(p.stage, Stage::Ended(_) | Stage::Slashed(_)) {
+                    continue;
+                }
+                let inputs = coins_of(tick, *slot);
+                if inputs.is_empty()
+                    || rules::record_live(state, *slot, Kind::Drain)
+                    || !rules::claims_first(
+                        state,
+                        *slot,
+                        tick.claims.get(slot).copied(),
+                        release_epoch,
+                    )
+                    || !rules::inputs_free(state, &inputs)
+                {
+                    continue;
+                }
+                out.push(Delivery::Record(
+                    *slot,
+                    Kind::Drain,
+                    RecordEvent::Start { reserved: inputs },
+                ));
+            }
+            out
+        }
+        TickStage::FinalZero => personas
+            .filter(|(_, p)| tick.final_zero.contains(&p.id))
+            .filter(|(_, p)| matches!(p.stage, Stage::Bonded | Stage::Stopped))
+            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::FinalZero { at }))
+            .collect(),
+    }
+}
+
+/// The persona's own coins the scan holds, in index order.
+fn coins_of(tick: &Tick, slot: PSlot) -> Vec<GlobalOutputIndex> {
+    tick.coins
+        .get(&slot)
+        .map(|coins| coins.keys().copied().collect())
+        .unwrap_or_default()
+}
+
+/// `C7`'s predicate for each stage that reads it: nothing awaited, the scan
+/// past the funding's block, none of the persona's coins live, no drain in
+/// flight. A persona at `P14` is delivered `C7` to park its retirement.
+fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
+    let covered = |through: BlockHeight| tick.scanned_through.is_some_and(|s| s >= through);
+    let no_coins = coins_of(tick, slot).is_empty();
+    let no_drain = !rules::record_live(state, slot, Kind::Drain);
+    match stage {
+        Stage::Ended(ended) => {
+            ended.awaiting_funding.is_none()
+                && covered(ended.funded_through)
+                && !ended
+                    .funding_gindexes
+                    .iter()
+                    .any(|g| tick.live().contains(g))
+                && no_drain
+        }
+        Stage::Slashed(exit) => covered(exit.noted_at) && no_coins && no_drain,
+        Stage::Exited => no_coins,
+        Stage::Drained(_) => retirable(state, tick, slot, stage),
+        Stage::Unresolved { .. }
+        | Stage::Planned(_)
+        | Stage::Proving { .. }
+        | Stage::Unsent(_)
+        | Stage::Resigning { .. }
+        | Stage::Sent(_)
+        | Stage::Bonded
+        | Stage::Stopped => false,
+    }
+}
+
+/// Whether a drained persona may be retired: not serving, and holding no
+/// funding.
+fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
+    matches!(stage, Stage::Drained(_))
+        && state.wallet.active != Some(slot)
+        && coins_of(tick, slot).is_empty()
+        && !state
+            .personas
+            .get(&slot)
+            .is_some_and(|p| matches!(p.park, Some(PersonaPark::Retire)))
+}
+
+/// After `C5`: each plan's `due`, each aged post's `aged`, the tick's one
+/// `select` among the posts, each live record's re-offer, and `fates` for
+/// every `P1` persona.
+fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
+    let tip = tick.tip;
+    let mut out = Vec::new();
+    let mut candidates: Vec<(BlockHeight, shekyl_types::PCanonicalId, PSlot)> = Vec::new();
+    for (slot, p) in state.personas.iter().filter(|(_, p)| p.park.is_none()) {
+        let time = tick.plan_times.get(slot).copied();
+        match &p.stage {
+            Stage::Unresolved { .. } => out.push(Delivery::Persona(*slot, PersonaEvent::Fates)),
+            Stage::Planned(_) => {
+                if let Some(time) = time {
+                    out.push(Delivery::Persona(*slot, PersonaEvent::Due { time, tip }));
+                }
+            }
+            Stage::Unsent(post) => {
+                if time.is_some_and(|t| t.aged) {
+                    out.push(Delivery::Persona(*slot, PersonaEvent::Aged { tip }));
+                } else {
+                    candidates.push((post.reference_height, p.id, *slot));
+                }
+            }
+            Stage::Sent(sent) => {
+                if sent.heard == Some(Heard::Unjudged) && sent.post.terminal.is_none() {
+                    candidates.push((sent.post.reference_height, p.id, *slot));
+                }
+            }
+            Stage::Proving { .. }
+            | Stage::Resigning { .. }
+            | Stage::Bonded
+            | Stage::Stopped
+            | Stage::Exited
+            | Stage::Ended(_)
+            | Stage::Slashed(_)
+            | Stage::Drained(_) => {}
+        }
+    }
+    // The lowest reference, then the persona (`pscan/dispatch_select.rs`).
+    candidates.sort();
+    if let Some((_, _, slot)) = candidates.first() {
+        out.push(Delivery::Persona(
+            *slot,
+            PersonaEvent::Select {
+                delay: tick.dispersal,
+                tip,
+            },
+        ));
+    }
+    for ((slot, kind), record) in &state.records {
+        if let Record::Sealed(sealed) = record {
+            if sealed.heard == Some(Heard::Unjudged) && !sealed.refused() {
+                out.push(Delivery::Record(
+                    *slot,
+                    *kind,
+                    RecordEvent::Select {
+                        delay: shekyl_types::BlockCount::from_raw(0),
+                        tip,
+                    },
+                ));
+            }
+        }
+    }
+    out
+}

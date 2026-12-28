@@ -1,0 +1,674 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The table test (`STAKE_LIFECYCLE.md` §9): each delivery against its
+//! decided outcome, run through the same admission as the owner's.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use shekyl_engine_state::pending_post_block::{
+    OutcomeKind, PendingBondPlan, PendingBondPost, PendingPostBlock, PendingPostParts,
+    PendingPostState, PlannedPosture, RecordKind, StakingOutcome,
+};
+use shekyl_engine_state::UnfundedStake;
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
+use shekyl_units::AtomicUnits;
+
+use super::state::{Kind, Open, Record, Stage};
+use super::*;
+
+const SLOT: PSlot = PSlot::from_raw(3);
+
+fn persona(byte: u8) -> PCanonicalId {
+    PCanonicalId::from_bytes([byte; 32])
+}
+
+fn stake(amount: u64) -> UnfundedStake {
+    UnfundedStake {
+        p_slot: SLOT,
+        persona: persona(3),
+        posture: PlannedPosture::SupportCompleteTree,
+        amount: AtomicUnits::from_raw(amount),
+        admissible_from: None,
+    }
+}
+
+fn plan(slot: PSlot, id: PCanonicalId, funding: &[u64]) -> PendingBondPlan {
+    PendingBondPlan {
+        p_slot: slot,
+        persona: id,
+        posture: PlannedPosture::SupportCompleteTree,
+        draw: BlockCount::from_raw(5),
+        planned_at: ChainCount::from_raw(100),
+        funding_tx: TxHash::from_bytes([0x57; 32]),
+        funding_gindexes: funding
+            .iter()
+            .copied()
+            .map(GlobalOutputIndex::from_raw)
+            .collect(),
+        funded_through: BlockHeight::from_raw(90),
+        wait: None,
+        entry_gap: None,
+        admission: None,
+    }
+}
+
+fn empty() -> Lifecycle {
+    let (lifecycle, effects) = Lifecycle::load(
+        PendingPostBlock::empty(),
+        &LoadFacts::default(),
+        Tick::default(),
+    )
+    .expect("an empty file loads");
+    assert!(effects.is_empty(), "an empty wallet does nothing at open");
+    lifecycle
+}
+
+/// The sequence of the one save `effects` starts.
+fn save_of(effects: &[Effect]) -> SaveSeq {
+    let saves: Vec<SaveSeq> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Save { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saves.len(), 1, "one save started: {effects:?}");
+    saves[0]
+}
+
+fn saved_record(effects: &[Effect]) -> PendingPostBlock {
+    effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::Save { record, .. } => Some((**record).clone()),
+            _ => None,
+        })
+        .expect("a save")
+}
+
+fn answers(effects: &[Effect]) -> Vec<Answer> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Answer { answer, .. } => Some(answer.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn acts(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|e| matches!(e, Effect::Submit { .. } | Effect::SubmitFunding { .. }))
+        .count()
+}
+
+/// `U1` at `O0`, saved: the open stake is gathering.
+fn gathering(lifecycle: &mut Lifecycle) -> OpeningId {
+    let effects = lifecycle.handle(WorldEvent::Stake {
+        ask: AskId(1),
+        stake: stake(1_000),
+    });
+    let seq = save_of(&effects);
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::StartGather { opening, .. } => Some(*opening),
+            _ => None,
+        })
+        .expect("the gather starts on the commit")
+}
+
+#[test]
+fn a_stake_request_gathers_only_once_its_save_commits() {
+    let mut lifecycle = empty();
+    let effects = lifecycle.handle(WorldEvent::Stake {
+        ask: AskId(1),
+        stake: stake(1_000),
+    });
+    let seq = save_of(&effects);
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartGather { .. })),
+        "no round before the save commits (SLO-4)"
+    );
+    assert_eq!(answers(&effects), Vec::new(), "answered on the commit");
+    assert!(saved_record(&effects).into_parts().unfunded.is_some());
+
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert!(effects
+        .iter()
+        .any(|e| matches!(e, Effect::StartGather { .. })));
+    assert!(matches!(
+        answers(&effects)[..],
+        [Answer::Done(Done::Saved { .. })]
+    ));
+}
+
+#[test]
+fn a_stake_save_that_fails_refuses_persist_and_leaves_no_open_stake() {
+    let mut lifecycle = empty();
+    let effects = lifecycle.handle(WorldEvent::Stake {
+        ask: AskId(1),
+        stake: stake(1_000),
+    });
+    let seq = save_of(&effects);
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: false });
+    assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::Persist)]);
+    assert_eq!(acts(&effects), 0);
+    assert_eq!(lifecycle.state.open, Open::None);
+}
+
+#[test]
+fn a_second_stake_is_refused_while_one_is_open() {
+    let mut lifecycle = empty();
+    gathering(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Stake {
+        ask: AskId(2),
+        stake: stake(1_000),
+    });
+    assert_eq!(
+        answers(&effects),
+        vec![Answer::Refused(Refusal::BondInFlight)]
+    );
+}
+
+#[test]
+fn a_confirm_of_another_opening_is_superseded_and_one_below_the_need_cannot_bond() {
+    let mut lifecycle = empty();
+    let opening = gathering(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Confirm {
+        ask: AskId(2),
+        opening: OpeningId(opening.0 + 1),
+        amount: AtomicUnits::from_raw(1_000),
+    });
+    assert_eq!(
+        answers(&effects),
+        vec![Answer::Refused(Refusal::Superseded)]
+    );
+
+    lifecycle.handle(WorldEvent::Gathered {
+        opening,
+        result: GatherResult::Held {
+            need: AtomicUnits::from_raw(2_000),
+            funds_returning: false,
+        },
+    });
+    let effects = lifecycle.handle(WorldEvent::Confirm {
+        ask: AskId(3),
+        opening,
+        amount: AtomicUnits::from_raw(1_500),
+    });
+    assert_eq!(
+        answers(&effects),
+        vec![Answer::Refused(Refusal::AmountCannotBond {
+            need: AtomicUnits::from_raw(2_000)
+        })]
+    );
+}
+
+#[test]
+fn a_cancel_needs_a_synced_height_and_writes_its_ending_in_the_save() {
+    let mut lifecycle = empty();
+    gathering(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Cancel { ask: AskId(2) });
+    assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::NotSynced)]);
+
+    lifecycle.handle(WorldEvent::Tick(Box::new(Tick {
+        tip: ChainCount::from_raw(200),
+        scanned_through: Some(BlockHeight::from_raw(199)),
+        ..Tick::default()
+    })));
+    let effects = lifecycle.handle(WorldEvent::Cancel { ask: AskId(3) });
+    let seq = save_of(&effects);
+    let parts = saved_record(&effects).into_parts();
+    assert!(parts.unfunded.is_none());
+    assert_eq!(parts.outcomes.len(), 1);
+    assert_eq!(parts.outcomes[0].outcome, OutcomeKind::Cancelled);
+    assert!(effects
+        .iter()
+        .any(|e| matches!(e, Effect::EndGather { .. })));
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(answers(&effects), vec![Answer::Done(Done::Cancelled)]);
+}
+
+#[test]
+fn a_held_gather_funds_only_an_approved_stake_that_covers_the_need() {
+    let mut lifecycle = empty();
+    let opening = gathering(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Gathered {
+        opening,
+        result: GatherResult::Held {
+            need: AtomicUnits::from_raw(2_000),
+            funds_returning: false,
+        },
+    });
+    assert!(matches!(
+        effects[..],
+        [Effect::GatherShows {
+            shows: GatherShows::NeedsAgreement { .. },
+            ..
+        }]
+    ));
+    let effects = lifecycle.handle(WorldEvent::Confirm {
+        ask: AskId(2),
+        opening,
+        amount: AtomicUnits::from_raw(2_000),
+    });
+    let seq = save_of(&effects);
+    lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    let effects = lifecycle.handle(WorldEvent::Gathered {
+        opening,
+        result: GatherResult::Held {
+            need: AtomicUnits::from_raw(2_000),
+            funds_returning: false,
+        },
+    });
+    assert!(effects
+        .iter()
+        .any(|e| matches!(e, Effect::StartFunding { .. })));
+    assert!(matches!(lifecycle.state.open, Open::Building { .. }));
+}
+
+/// `O2` to `P1`: the built funding parks the bond record; its commit saves the
+/// plan; the plan's commit submits the funding.
+fn funded(lifecycle: &mut Lifecycle) -> (FundingId, SaveSeq) {
+    let opening = gathering(lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Gathered {
+        opening,
+        result: GatherResult::Held {
+            need: AtomicUnits::from_raw(1_000),
+            funds_returning: false,
+        },
+    });
+    let funding = effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::StartFunding { funding, .. } => Some(*funding),
+            _ => None,
+        })
+        .expect("the funding starts");
+    let effects = lifecycle.handle(WorldEvent::FundingBuilt {
+        funding,
+        result: FundingBuild::Built {
+            plan: plan(SLOT, persona(3), &[]),
+        },
+    });
+    assert!(matches!(
+        effects[..],
+        [Effect::Ledger {
+            ask: LedgerAsk::RecordBond,
+            ..
+        }]
+    ));
+    let effects = lifecycle.handle(WorldEvent::Ledger {
+        slot: SLOT,
+        ok: true,
+    });
+    assert_eq!(acts(&effects), 0, "no submit before the plan saves");
+    (funding, save_of(&effects))
+}
+
+#[test]
+fn the_plan_save_submits_the_funding_on_its_commit_and_undoes_to_gathering() {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    assert_eq!(lifecycle.state.open, Open::None);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unresolved { .. }
+    ));
+    let mut undone = empty();
+    let (funding, undo_seq) = funded(&mut undone);
+
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(acts(&effects), 1);
+
+    let effects = undone.handle(WorldEvent::Saved {
+        seq: undo_seq,
+        ok: false,
+    });
+    assert_eq!(acts(&effects), 0);
+    assert!(effects.contains(&Effect::EndFunding { funding }));
+    assert!(matches!(undone.state.open, Open::Gathering(_)));
+    assert!(!undone.state.personas.contains_key(&SLOT));
+}
+
+/// §6.0: a delivery that would start a second save while the slot is full
+/// is held until the slot is empty, then runs. Red edit: start the held
+/// step's save at once in `Lifecycle::run`, and two saves are in flight.
+#[test]
+fn a_second_save_waits_for_the_first_to_answer() {
+    let block = PendingPostBlock::from_parts(PendingPostParts {
+        outcomes: vec![StakingOutcome {
+            kind: RecordKind::Post,
+            persona: persona(9),
+            outcome: OutcomeKind::Cancelled,
+            at_height: BlockHeight::from_raw(50),
+            sent: false,
+        }],
+        ..PendingPostParts::default()
+    });
+    let (mut lifecycle, _) =
+        Lifecycle::load(block, &LoadFacts::default(), Tick::default()).expect("load");
+    let (_, seq) = funded(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Acknowledge {
+        ask: AskId(9),
+        kind: RecordKind::Post,
+        through: BlockHeight::from_raw(100),
+    });
+    assert!(effects.is_empty(), "the clear's save waits for the plan's");
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(acts(&effects), 1, "the plan's commit submits");
+    let next = save_of(&effects);
+    assert_ne!(next, seq, "then the clear's own save starts");
+    let effects = lifecycle.handle(WorldEvent::Saved {
+        seq: next,
+        ok: true,
+    });
+    assert_eq!(answers(&effects), vec![Answer::Done(Done::Acknowledged(1))]);
+}
+
+#[test]
+fn a_closed_owner_acts_on_nothing_more() {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    lifecycle.handle(WorldEvent::Close);
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(
+        acts(&effects),
+        0,
+        "a commit after the close submits nothing"
+    );
+    assert!(lifecycle
+        .handle(WorldEvent::Stake {
+            ask: AskId(2),
+            stake: stake(1),
+        })
+        .is_empty());
+}
+
+/// A wallet whose persona at [`SLOT`] is `stage`, loaded from the ledger.
+fn loaded(stopped: bool) -> Lifecycle {
+    let facts = LoadFacts {
+        bonded: BTreeMap::from([(SLOT, persona(3))]),
+        stopped: if stopped {
+            BTreeSet::from([SLOT])
+        } else {
+            BTreeSet::new()
+        },
+        ..LoadFacts::default()
+    };
+    Lifecycle::load(PendingPostBlock::empty(), &facts, Tick::default())
+        .expect("load")
+        .0
+}
+
+#[test]
+fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
+    let mut lifecycle = loaded(false);
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(1),
+        slot: SLOT,
+    });
+    assert!(matches!(
+        effects[..],
+        [Effect::Ledger {
+            ask: LedgerAsk::RecordStop,
+            ..
+        }]
+    ));
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(2),
+        slot: SLOT,
+    });
+    assert_eq!(
+        answers(&effects),
+        vec![Answer::Refused(Refusal::ExitInProgress)]
+    );
+    let effects = lifecycle.handle(WorldEvent::Ledger {
+        slot: SLOT,
+        ok: true,
+    });
+    assert!(effects.contains(&Effect::EndServing { slot: SLOT }));
+    assert_eq!(answers(&effects), vec![Answer::Done(Done::Stopped)]);
+    assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Stopped);
+}
+
+/// A tick at `tip` in which the stopped persona's release is ready, with
+/// its one coin and `claims` as its claim reading.
+fn release_tick(tip: u64, claims: Option<ClaimStanding>) -> Tick {
+    Tick {
+        tip: ChainCount::from_raw(tip),
+        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
+        coins: BTreeMap::from([(
+            SLOT,
+            BTreeMap::from([(GlobalOutputIndex::from_raw(7), AtomicUnits::from_raw(1))]),
+        )]),
+        release_ready: BTreeSet::from([SLOT]),
+        claims: claims.into_iter().map(|c| (SLOT, c)).collect(),
+        ..Tick::default()
+    }
+}
+
+fn release_started(effects: &[Effect]) -> bool {
+    effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::StartRound {
+                what: RoundKind::Record {
+                    kind: Kind::Release,
+                    ..
+                },
+                ..
+            }
+        )
+    })
+}
+
+/// Claims first (§6.6): the release waits for a claim reading of the epoch it
+/// would connect in that finds nothing owed. Red edit: drop the `read_in`
+/// comparison from `rules::claims_first`, and the stale reading starts it.
+#[test]
+fn a_release_starts_only_on_a_claim_reading_of_its_own_epoch() {
+    let tip = 40_000;
+    let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
+        ChainCount::from_raw(tip).next_height().to_raw(),
+    );
+    for (claims, starts) in [
+        (None, false),
+        (
+            Some(ClaimStanding {
+                owed: true,
+                read_in: release_epoch,
+            }),
+            false,
+        ),
+        (
+            Some(ClaimStanding {
+                owed: false,
+                read_in: release_epoch - 1,
+            }),
+            false,
+        ),
+        (
+            Some(ClaimStanding {
+                owed: false,
+                read_in: release_epoch,
+            }),
+            true,
+        ),
+    ] {
+        let mut lifecycle = loaded(true);
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(tip, claims))));
+        assert_eq!(release_started(&effects), starts, "{claims:?}");
+    }
+}
+
+/// `SLO-C5`: a released persona starts no persona drain; its coins are on
+/// the exit keys.
+#[test]
+fn a_released_persona_starts_no_drain() {
+    let mut lifecycle = loaded(true);
+    let mut tick = release_tick(40_000, None);
+    tick.released = BTreeSet::from([persona(3)]);
+    tick.release_ready.clear();
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick.clone())));
+    assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Exited);
+    let effects2 = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
+    for e in effects.iter().chain(&effects2) {
+        assert!(
+            !matches!(e, Effect::StartRound { .. }),
+            "no round for an exited persona: {e:?}"
+        );
+    }
+}
+
+/// `SLO-C6`: a first send refused as another persona's, or never sent,
+/// removes the record, for all three kinds alike. Red edit: leave the claim
+/// in `R3` on `N4`.
+#[test]
+fn a_record_not_admitted_is_removed_for_every_kind() {
+    for kind in [Kind::Claim, Kind::Drain, Kind::Release] {
+        for answer in [NodeAnswer::OtherPersona, NodeAnswer::NotSent] {
+            let mut lifecycle = loaded(true);
+            lifecycle.state.records.insert(
+                (SLOT, kind),
+                Record::Sealed(super::state::Sealed {
+                    persona: persona(3),
+                    tx_bytes: vec![1, 2, 3],
+                    gindexes: vec![GlobalOutputIndex::from_raw(7)],
+                    state: PendingPostState::Dispatched {
+                        at: ChainCount::from_raw(1),
+                        attempts: 1,
+                    },
+                    reference_height: BlockHeight::from_raw(1),
+                    terminal: None,
+                    heard: Some(super::state::Heard::Unjudged),
+                }),
+            );
+            let effects = lifecycle.handle(WorldEvent::Answered {
+                slot: SLOT,
+                kind: kind.record_kind(),
+                answer,
+            });
+            save_of(&effects);
+            assert!(
+                !lifecycle.state.records.contains_key(&(SLOT, kind)),
+                "{kind:?} {answer:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_a_save_writes_loads_back_as_the_saved_stages() {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    let block = record::encode(&lifecycle.state);
+    let loaded = record::decode(block, &LoadFacts::default(), &Tick::default()).expect("decode");
+    assert!(matches!(
+        loaded.personas[&SLOT].stage,
+        Stage::Unresolved { funding: None, .. }
+    ));
+}
+
+/// `L1`: the spawn's snapshot is the owner's first reading of the chain. Red
+/// edit: decode the wallet with no synced height, and the cancel right after
+/// the load refuses `NotSynced`.
+#[test]
+fn the_snapshot_tick_is_the_first_reading_of_the_chain() {
+    let mut first = empty();
+    gathering(&mut first);
+    let block = record::encode(&first.state);
+    let snapshot = Tick {
+        tip: ChainCount::from_raw(200),
+        scanned_through: Some(BlockHeight::from_raw(199)),
+        ..Tick::default()
+    };
+    let (mut lifecycle, _) = Lifecycle::load(block, &LoadFacts::default(), snapshot).expect("load");
+    assert_eq!(lifecycle.state.wallet.tip, ChainCount::from_raw(200));
+    let effects = lifecycle.handle(WorldEvent::Cancel { ask: AskId(2) });
+    save_of(&effects);
+}
+
+/// §6.0, "While the slot is full": a withdrawal while the plan's save is in
+/// flight is refused `Stage`, not held, and after the commit it withdraws.
+/// Red edit: return `None` from `rules::unstake_refusal`, and the ask is held.
+#[test]
+fn a_withdrawal_during_the_plan_save_is_refused_stage() {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(7),
+        slot: SLOT,
+    });
+    assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::Stage)]);
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(acts(&effects), 1);
+    assert!(answers(&effects).is_empty(), "nothing was held");
+}
+
+/// A wallet whose persona at [`SLOT`] has a sent post, loaded (`P7`).
+fn sent() -> Lifecycle {
+    let block = PendingPostBlock::from_parts(PendingPostParts {
+        posts: vec![PendingBondPost {
+            p_slot: SLOT,
+            persona: persona(3),
+            tx_bytes: vec![9; 4],
+            posture: PlannedPosture::SupportCompleteTree,
+            due: ChainCount::from_raw(150),
+            funded_through: BlockHeight::from_raw(90),
+            funding_gindexes: vec![GlobalOutputIndex::from_raw(11)],
+            state: PendingPostState::Dispatched {
+                at: ChainCount::from_raw(160),
+                attempts: 1,
+            },
+            reference_height: BlockHeight::from_raw(150),
+            terminal: None,
+            wait: None,
+        }],
+        ..PendingPostParts::default()
+    });
+    Lifecycle::load(block, &LoadFacts::default(), Tick::default())
+        .expect("load")
+        .0
+}
+
+/// `C1`: serving begins on the commit of the post's removal, and an undo
+/// leaves no persona serving. Red edit: drop `change.active` in
+/// `persona::confirmed`, and the undone wallet still names the persona.
+#[test]
+fn a_confirmed_bond_serves_only_once_its_save_commits() {
+    let confirm = Tick {
+        tip: ChainCount::from_raw(170),
+        scanned_through: Some(BlockHeight::from_raw(169)),
+        confirmed_posts: BTreeSet::from([persona(3)]),
+        ..Tick::default()
+    };
+    for ok in [true, false] {
+        let mut lifecycle = sent();
+        assert!(matches!(
+            lifecycle.state.personas[&SLOT].stage,
+            Stage::Sent(_)
+        ));
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(confirm.clone())));
+        assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
+        let seq = save_of(&effects);
+        let effects = lifecycle.handle(WorldEvent::Saved { seq, ok });
+        assert_eq!(effects.contains(&Effect::BeginServing { slot: SLOT }), ok);
+        assert_eq!(
+            lifecycle.state.wallet.active,
+            ok.then_some(SLOT),
+            "ok = {ok}"
+        );
+    }
+}
