@@ -168,9 +168,15 @@ on every call, and a sixth set of modules reads the file with no lock.
   the handoff and the stop, and the status read) have no code in the wallet
   or a service binary; the bond watch's adoption (`bond_watch.rs:330`)
   exists and writes the ledger, not the block. Under the ruled design the
-  service's custody half posts, claims and releases; the wallet keeps the
-  slot mark, the funding record and the handoff records
-  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) `STS-Q9`, `STS-Q10`). `SLO-C12`.
+  service owns the plan from the request on, and its custody half runs the
+  output scan, makes the post, claims, releases, and sends a no-bond plan's
+  coins and a fully slashed persona's pair to the exit keys; the wallet
+  stores no staking state and reads it under the status grant. The wallet
+  keeps the slot mark, the record of the funding it sent, each handoff
+  record (slot and service fingerprint), the signed stop or cancel it sends,
+  and the drain of the exit keys
+  ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) `STS-Q8`, `STS-Q9`,
+  `STS-Q10`, `STS-Q15`, `STS-Q16`). `SLO-C12`.
 
 ## 3. The owner
 
@@ -426,19 +432,26 @@ from (`unstake_facade.rs:992`). None changes the state; none is handed back.
 | `S1`, `S2` | every machine in a saving state at that sequence |
 | `U6` | `W` (the outcomes) |
 | `L1`–`L3`, `T1` | every machine, `T1` in the evidence's order |
-| `V1`–`V7` | the named persona's `P` (§6.4) |
+| `V1`–`V7` | the stake request (`O1`), or the stop or handoff it answers (§6.4) |
 
 ### 5.7 The staking service's events
 
-The ruled design ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) `STS-Q9`,
-`STS-Q10`, `STS-Q16`) gives the wallet four exchanges with the custody half:
-which slots it holds, the handoff (with a challenge), the stop (with a
-challenge) and the status read. The post, the claims, the release and the
-slashed persona's stop are the service's own acts, which the wallet learns
-from the chain. So when the service is built, `P5` to `P10` and the claim
-and release records move to it, and the wallet's `P` keeps the plan, the
-funding, the handoff, the stop and the drain of the exit keys. §6.4 decides
-only the cells the ruled items fix; the rest are `SLO-C12`.
+The ruled design ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) `STS-Q8`,
+`STS-Q9`, `STS-Q10`, `STS-Q15`, `STS-Q16`) gives the wallet four exchanges
+with the custody half: which slots it holds, the handoff (with a
+challenge), the stop or cancel (with a challenge) and the status read. The
+service owns the plan from the request on (`STS-Q9`); the output scan, the
+post, the claims, the release, the no-bond transfer and the fully slashed
+persona's stop are its own acts. The wallet stores no staking state and
+reads it under the status grant (`STS-Q8`). So when the service is built,
+`P1` to `P13` and the claim and release records move to it, and the wallet
+keeps only: the slot mark; the record of the funding it sent; each handoff
+record, slot and service fingerprint (`STS-Q10`); the signed stop or cancel
+it sends (`STS-Q16`); and the drain of the exit keys. The handoff comes
+before the funding: the service holds the plan from the request on, and a
+`cancel` before the funding is a signed message to it (`STS-Q9`,
+`STS-Q16`; `STAKING_SERVICE.md` §3). §6.4 decides only the cells the ruled
+items fix; the rest are `SLO-C12`.
 
 ## 6. The tables
 
@@ -731,12 +744,16 @@ gone, and the open's one save (§3, `SLO-5`) comes before any offer.
 
 | State | Event | Decision | Rests on |
 | --- | --- | --- | --- |
-| `O1`, `P1`, `P2` | before a handoff | Ask which slots the service holds (`V6`). | `STS-Q10` (ruled) |
-| any | `V6` names the slot held by another service, no `--replace` | Refuse the handoff, naming that service's fingerprint. | `STS-Q10` (ruled) |
-| any | `V5` | Answer that the service did not answer, naming the endpoint dialled. | `STS-Q8` (ruled) |
-| `P8` | `V3` | As `D1` of a stop: `P10`. | `STS-Q16` (ruled) |
-| any | `V1`, `V2`, `V4`; a handoff or stop left half done; a slot the service holds and the wallet does not know outside a restore; where the handoff sits against the funding | Open: `SLO-C12`. | `IG-Q130`, `IG-Q135` (proposed) |
-| `P8` | `V7` | Today the ledger adopts the persona and the stake engine holds it at the next open (`StakeError::RecoveredPendingReopen`). `SLO-C12`. | — |
+| `O1` | the stake request, before the funding | The handoff comes first: the service holds the plan from the request on, and a `cancel` before the funding is a signed message to it. | `STS-Q9`, `STS-Q16` (ruled); `STAKING_SERVICE.md` §3 |
+| `O1` | before a handoff | Ask which slots the service holds (`V6`). | `STS-Q10` (ruled) |
+| `O1` | a handoff of a slot whose live handoff record names another service's fingerprint, without the person's word that it is gone | Refuse the handoff. The refusal comes from the wallet's own handoff record, not from `V6`: a service answers only for itself. | `STS-Q10` (ruled); the flag, `stake handoff` and the refusal's words naming the fingerprint are `IG-Q135` (proposed) |
+| after a restore of the wallet's files | `V6` | Take the service's answer for the lost handoff records. | `STS-Q10` (ruled); `STAKING_SERVICE.md` §4.9 |
+| any | `V5` | Answer that the wallet cannot reach the service; a stopped service is the service manager's to show. | `STS-Q8` (ruled); the words, with the endpoint dialed, are `IG-Q135` (proposed) |
+| a stop or cancel sent | `V3` | Answer the person; no saved state moves. The stop is read back under the status grant. The stop carries the slot's control key's signature over the service's challenge. | `STS-Q8`, `STS-Q16` (ruled) |
+| a stop or cancel sent | `V4` | The stop stays open. | `STS-Q16` (ruled) |
+| any | `V7` | Check the posted exit-outputs hash against the wallet's own derivation; a mismatch is the alarm. | `STS-F26` (ruled, `STAKING_SERVICE.md` §3) |
+| any | `V7`, what the sighting does to the wallet's records (today the ledger adopts the persona and the stake engine holds it at the next open, `StakeError::RecoveredPendingReopen`) | Open: `SLO-C12`, the wallet's. | — |
+| any | `V1`, `V2`, `V4`'s wire message; a handoff or stop left half done; a slot the service holds and the wallet does not know outside a restore | Open: `SLO-C12`, for the staking service lane. | `IG-Q130`, `IG-Q135` (proposed) |
 
 ### 6.5 The wallet's own facts (`W`)
 
@@ -804,13 +821,18 @@ surprising. The lane's recommendation is first.
   serving keeps serving and earns nothing. Proposed: the tick reads the
   bonded total of every bonded persona, and a final zero moves `P8` to `P13`
   (stop serving, note the slashed exit, drain the pair).
-- **SLO-C12. The service rows.** The cells of §6.4 that rest on proposed
-  items wait for them: the handoff's and the stop's wire messages, a half
-  done exchange, a slot the service holds and the wallet does not know, and
-  where the handoff sits against the funding (before it, in `STAKING_SERVICE.md`
-  §3). Once the service is built, `P5` to `P10` and the claim and release
-  records move to it (§5.7); this table is the wallet's until then. For the
-  staking service lane.
+- **SLO-C12. The service rows.** Three cells of §6.4 rest on proposed
+  items and are for the staking service lane, which poses them in
+  `STAKING_SERVICE.md` and `INPUT_GRAMMAR.md` Part O: the handoff's and the
+  stop's wire messages and their refusals (`V1`, `V2`, `V4`; `IG-Q130`,
+  `IG-Q135`); a handoff or stop left half done; and a slot the service
+  holds that the wallet does not know, outside a restore. One is the
+  wallet's: what the bond watch's sighting (`V7`) does to the wallet's
+  records; its hash check is ruled (`STS-F26`). Once the service is built,
+  `P1` to `P13` and the claim and release records move to it, and the
+  wallet keeps the slot mark, the funding record, the handoff records, the
+  signed stop or cancel and the exit-key drain (§5.7); these tables are the
+  wallet's until then.
 
 ## 8. Questions (`SLO-Q*`)
 
