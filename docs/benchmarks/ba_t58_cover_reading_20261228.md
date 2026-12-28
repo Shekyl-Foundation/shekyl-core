@@ -89,7 +89,10 @@ run starts.
   takes it. Nothing reads `START_RATE` to size a deadline a peer holds this
   node to. No production setting is added.
 - Both are the measurement build (`cargo xtask build --measurement-spans`)
-  on the measuring hosts, for the labels below. **A measurement build lifts
+  on the measuring hosts, for the labels below. The load hosts run
+  `paced` as a normal build throughout. Every host runs the run's
+  binaries from the run's own directory; the installed node and wallet,
+  which another lane's traffic uses, are not replaced. **A measurement build lifts
   Tor's silence limit to 120 s**; a shipped node's is shorter. The stem
   carrier is off in both, as on every normal node.
 - **The swap.** Two measuring hosts start on each build, and all four swap
@@ -137,7 +140,9 @@ No send waits on the lock.
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
 here before the run. **Named 2026-12-28:** `shekyl-dev` `3aa47886`, which
-holds `capture.py`, the reducer and its fixtures.
+holds `capture.py`, the reducer and its fixtures. **Re-named 2026-12-28,
+before any figure was read:** `shekyl-dev` `794ff712`, which holds the
+watcher as amended below, its fixtures, and the load's configuration.
 
 - **What it captures** is unchanged from `CBS-E1`: `tcpdump`'s one-line
   summaries of every TCP packet on the host except remote administration,
@@ -208,11 +213,14 @@ What follows is added or changed.
   received on the outside connections: `clearnet` is the clearnet links;
   `tor` is the `tor_guard` and `tor_other` links. Each is read per link
   and summed per connector. The loopback kinds are not in either.
-- **Scored on Tor only.** The watcher's scores below are on Tor's outside
-  links. The size tap logs no address, so a tap message cannot be put on
-  one clearnet link of many; and an own send reaches clearnet only when it
-  is broadcast. Clearnet is reported for its texture, and the own sends
-  that reached it are the send groups' `broadcast without a stem`.
+- **Judged on Tor; read on every link.** The bursts the watcher judges
+  are those sent on Tor's outside links. The size tap logs no address, so
+  a tap message cannot be put on one clearnet link of many; and an own
+  send reaches clearnet only when it is broadcast. Clearnet is reported
+  for its texture, and the own sends that reached it are the send groups'
+  `broadcast without a stem`. But the watcher sees every outside link,
+  and its `order_any` score below reads what arrives on all of them,
+  clearnet included.
 - **Coverage.** As in `CBS-E1`, and on Tor: the bytes the Tor process
   carried on loopback against the bytes on its outside links, an hour at a
   time, and the `tor_other` share. **Validity line:** a host whose
@@ -242,19 +250,45 @@ What follows is added or changed.
   three cycles a host. Every uncertainty below is taken over whole cycles.
 
 **The watcher's scores.** A watcher sees only the outside series. It scores
-each burst on a link three ways, each from that link's own sent and
-received series:
+each burst five ways. A **received burst** is a burst, at the 1 s gap, of
+a link's received series; it **can hold a transaction** when it is at
+least 13,198 bytes, `shekyl-wire`'s `MIN_TX_WEIGHT`: the lightest spend,
+with two outputs, which has no Bp+ clawback, so its weight is its bytes.
 
-- **size:** the burst's bytes;
+- **size:** how typical the burst's bytes are of an own send: the share,
+  in log, of the training cycles' own bursts that fall in the burst's
+  size bin. Ordinary payments are among the smallest transactions, so a
+  larger burst is not, of itself, more suspect.
 - **spacing:** the time since the previous burst on that link ended;
 - **order:** the time since the last received byte on that link before the
-  burst's first packet, capped at 30 s.
+  burst's first packet, capped at 30 s. It is kept beside the next.
+- **order_any:** the time since the last received burst that can hold a
+  transaction, on **any** outside link, clearnet included, ended before
+  the burst's first packet, capped at 30 s. A relayed transaction arrives
+  before it leaves; an own send follows no arrival.
+- **combined:** size, spacing and order_any together: the log likelihood
+  ratio, own bursts against non-own ones, of the burst's size bin, spacing
+  bin and order_any bin, taken as independent, learned on the training
+  cycles.
+
+The bins: size in steps of a quarter of a doubling of bytes; spacing with
+edges at 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120 and 300 s; order_any
+with edges at 0.1, 0.25, 0.5, 1, 2, 5, 10, 20 and 30 s, so that the cap is
+a bin of its own. Half a burst is added to every bin's count.
 
 A higher score is more suspect on each. The threshold for a false-alarm
 rate **F** (one an hour, and one a day) is set on the other cycles of the
 same host, build and load step: the score that the non-own bursts of those
 cycles pass at F an hour, read from their pooled scores. It is applied to
-the cycle held out. So no threshold is fitted on the bursts it judges. The
+the cycle held out. So no threshold is fitted on the bursts it judges.
+size and combined are learned on the same other cycles and scored, on
+them and on the cycle held out, by the same fit; combined scores each of
+those non-own bursts with the counts less itself, so none is scored with a
+count it is in. **Ties.** A binned score puts many bursts on one value. A
+burst on the threshold passes the share that a watcher picking at random
+among the tied would pass, so that the non-own bursts that pass are
+exactly the number F allows; catches and false alarms count it so.
+Passing none of a tie would read the leak smaller than it is. The
 non-own bursts are every burst that is not `own` and not `mixed`, and that
 does not start within 30 s after an own send's first "transactions queued
 for fluff" line: from then the node offers that send to every peer as a
@@ -269,7 +303,8 @@ on a host gives no figure.
 
 1. **Whose.** At one false alarm an hour, and at one a day: of 100 own
    sends, how many the watcher catches, per score, and the best of the
-   three named (the score that catches most). The sends are every
+   five named (the score that catches most), with the false alarms the
+   held cycles saw an hour beside it. The sends are every
    `stemmed` send whose message's first cell is in that segment. A send is
    caught when a burst it is `own` in passes the threshold. Sends whose
    only bursts are `mixed`, and sends in no burst, are counted as not
@@ -280,9 +315,10 @@ on a host gives no figure.
    from sync: the Mann-Whitney AUC, with ties counted half, of `relayed`
    and `own` bursts against `block` bursts and against `sync` bursts, by
    size and by spacing.
-3. **What gives it away.** The three scores' catch figures side by side,
-   and the share of own bursts against non-own ones with no received byte
-   on that link in the 1, 5 and 30 s before.
+3. **What gives it away.** The five scores' catch figures side by side,
+   and the share of own bursts against non-own ones in the 1, 5 and 30 s
+   before with no received byte on that link, and with no received burst
+   that can hold a transaction on any outside link.
 4. **What the pace costs.** How long a block announcement takes to leave a
    node, first cell to last: on the tap, each sent `block_relay` message
    that is not a reply, its first sent cell to its last, per session. The
@@ -303,18 +339,30 @@ non-own bursts in one load step span 2 hours, so a rate of one a day is
 read from the tail of three steps' pooled scores. The record says so beside
 every one-a-day figure.
 
-**The reducer's fixtures.** `scripts/texture/test_watcher.py` builds three
+**The reducer's fixtures.** `scripts/texture/test_watcher.py` builds
 captures with their sockets, tap lines, relay lines and send logs, and the
-reducer must tell them apart:
+reducer must tell them apart. Where a fixture names the scores that catch
+nearly all, every other score catches about what the false-alarm rate
+allows.
 
 - **size:** own sends' bursts are larger than every other burst; their
-  spacing and order are drawn as the others' are. The size score catches
-  nearly all, and spacing and order catch about what the false-alarm rate
-  allows.
+  spacing and order are drawn as the others' are. size and combined catch
+  nearly all.
+- **size, smaller:** own sends' bursts are smaller than every other
+  burst. size and combined catch nearly all.
+- **size, tied:** own sends' bursts are all one size, and about four other
+  bursts a cycle are that size too, more than F allows. size catches about
+  half at one an hour, with about one false alarm an hour, and none at one
+  a day.
 - **order:** own bursts are the size of the others and spaced as they are,
-  and never follow a received byte by less than 30 s, while every other
-  burst follows one within 1 s. The order score catches nearly all, and
-  size and spacing catch about what the false-alarm rate allows.
+  and never follow a received burst by less than 30 s, while every other
+  burst follows one within 1 s on the same link. order, order_any and
+  combined catch nearly all.
+- **order, across links:** every other burst leaves on Tor within 1 s of
+  a burst that can hold a transaction arriving on clearnet; own sends
+  follow no arrival on any link within 30 s, and the Tor link receives
+  nothing. order_any and combined catch nearly all, and order, on the same
+  link, does not.
 - **nothing:** own bursts are drawn from the same sizes, spacing and order
   as the others. No score catches more than about what the false-alarm
   rate allows. The same draw is run again with a `start` span, which must
@@ -340,9 +388,10 @@ fixture's test names the edit that turns it red and was run red.
   one would.
 - Labels come from a measurement build, whose Tor silence limit is not a
   shipped node's.
-- The watcher's scores are three simple ones. A watcher with a better
-  model could do better than this reading says; one with less of the
-  link could do worse.
+- The watcher's scores are five simple ones, two of them learned from two
+  cycles. A watcher with a better model, or more to learn from, could do
+  better than this reading says; one with less of the link could do
+  worse.
 
 **Data.** The raw captures, socket logs, tap lines, relay lines and send
 logs hold addresses or identify transactions. They stay on the host that
