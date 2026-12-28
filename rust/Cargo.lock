@@ -4504,6 +4504,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-persona-keystore"
+version = "3.1.0"
+dependencies = [
+ "shekyl-crypto-pq",
+ "shekyl-os-account",
+ "shekyl-win-sec",
+ "tempfile",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-portable-storage"
 version = "3.1.0"
 dependencies = [
