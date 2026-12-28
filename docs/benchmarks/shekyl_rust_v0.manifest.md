@@ -187,20 +187,27 @@ source-of-truth for the synthetic transfer shape.
 - For each transfer, classify into exactly one state with the one
   classifier (`TransferDetails::state`, A17): `spent` | `unspendable` |
   `in flight` | `incoming` | `spendable`.
+- The spend rule is resolved once per walk, not per row
+  (`SpendHorizon::rule`, through `with_spend_rule`): the bench's default
+  reorg depth is within the tree's wait, so it runs the tree-only walk
+  (`TreeOnly`); a session that raised its depth past that runs the
+  tree-and-depth walk (`TreeAndDepth`). Each is one body generic over
+  `Rule`, compiled per rule and not inlined into `compute`, so its loop
+  keeps the legs in registers.
 - Predicate evaluation per transfer, in that precedence:
   - `td.spent`, `td.unspendable` and the in-flight lock lookup
     short-circuit.
-  - the readiness rule (`SpendHorizon::ready`):
-    `in_tree_at_reference(td.eligible_height, reference)` at the
-    horizon's one reference block, then the block the session's reorg
-    depth deep (`td.block_height + reorg_depth <= tip`; Rick,
-    2026-12-26).
-- Accumulate per-class running totals in locals, and keep the least
-  first ready tip among the incoming outputs (`SpendHorizon::ready_at`:
-  the later of `first_tip_holding(td.eligible_height)` and
-  `td.block_height + reorg_depth`).
-- After the walk: the wait to that least ready tip, once
-  (`SpendHorizon::wait_until`), and the in-flight sends' outgoing and
+  - the spend rule (`Rule::ready`): the leaf in the horizon's
+    one reference block's tree, `td.eligible_height < reference`
+    (`in_tree_at_reference`); under the tree-and-depth rule also the
+    block the session's reorg depth deep
+    (`td.block_height + reorg_depth <= tip`; Rick, 2026-12-26).
+- Accumulate per-class running totals in locals, and keep the soonest
+  incoming output (`Rule::sooner`): the least eligible height under
+  the tree-only rule, the least first ready tip
+  (`SpendHorizon::ready_at`) under the tree-and-depth rule.
+- After the walk: the wait to that soonest output, once
+  (`Rule::incoming_wait`), and the in-flight sends' outgoing and
   change. With a send in flight, one more pass first finds
   the in-flight inputs a scan has spent; the empty journal skips it.
 - Return the summary.
@@ -216,13 +223,17 @@ source-of-truth for the synthetic transfer shape.
   C++ harness uses (`wallet2_baseline_v0.manifest.md`
   §`BM_balance_compute`).
 
-**The reorg depth's operations (#2078).** The depth comparison on each
-row in the tree and the ready tip on each incoming row are new in the
-hot loop. Instructions at N = 100 / 1,000 / 10,000: 2,090 / 17,228 /
-168,537 before, 2,473 / 20,763 / 203,571 after (+18 to +21 %, about 3.5
-instructions a row). A wait taken per incoming row, as the first build
-of the rule did, cost 4,472 / 38,746 / 381,296. The rise is gated once
-and absorbed by the rolling baseline on the next `dev` rotation.
+**The reorg depth's operations (#2078) and the resolved rule.** The
+depth made the rule per row: the depth comparison on each row in the
+tree and the ready tip on each incoming row, then a per-row test of
+whether the depth binds, which took 10,000 rows from 168,515
+instructions to 264,764. The rule is now resolved once per walk into
+the tree-only or the tree-and-depth walk, and the tree's test is one
+comparison. Instructions at N = 100 / 1,000 / 10,000: 1,946 / 15,508 /
+151,067 at the default depth, from 3,023 / 26,829 / 264,764. With the
+bench's depth raised to 25 blocks, which binds (measured, not a gated
+row): 2,854 / 23,508 / 229,941, from 3,614 / 31,360 / 308,667; the
+depth's comparison and ready tip are paid only there.
 
 **Measurement boundary.** The inner closure is
 `BalanceSummary::compute(black_box(transfers), horizon, black_box(&journal))`
@@ -657,10 +668,11 @@ outside the measured region.
 ledger owner or the curve-tree serve check the owner adds to a
 balance answer.
 
-**The reorg depth's operations (#2078).** The walk gained §2's depth
-comparison and ready tip: 13,534 instructions before, 18,629 after
-(+37.6 %; 30,946 with a wait taken per incoming row). The rise is gated
-once and absorbed by the rolling baseline on the next `dev` rotation.
+**The reorg depth's operations (#2078) and the resolved rule.** The
+walk gained §2's depth comparison and ready tip: 13,534 instructions
+before, 18,629 after (+37.6 %; 30,946 with a wait taken per incoming
+row). With §2's rule resolved once per walk and the tree's one
+comparison, the walk is 13,565, from the rolling baseline's 15,574.
 
 ## 8. `engine_trait_bench_key_account_public_address` *(deferred to Stage 1 KeyEngine PR)*
 
