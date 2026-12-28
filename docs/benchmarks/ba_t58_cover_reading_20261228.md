@@ -24,9 +24,9 @@ perhaps a port that says Shekyl. What a node can hide is what it sends, and
 perhaps a little of when.
 
 With Tor on, the default, this node's own transaction goes to a Tor peer
-first (`plan_relay`), or is held. So the reading is taken on **Tor's
-connections as they leave the machine**, to its guards, and on the
-clearnet connections beside them. The loopback link between the daemon and
+first (`plan_relay`), or is held. So the watcher's scores are taken on
+**Tor's connections as they leave the machine**, to its guards, and the
+clearnet connections beside them are read for their texture. The loopback link between the daemon and
 its own Tor is not something a watcher sees, and it is used only for labels.
 
 1. **Is it worth the effort?** For each build and load step: how many of
@@ -136,7 +136,8 @@ No send waits on the lock.
 
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
-here before the run.
+here before the run. **Named 2026-12-28:** `shekyl-dev` `25768e71`, which
+holds `capture.py`, the reducer and its fixtures.
 
 - **What it captures** is unchanged from `CBS-E1`: `tcpdump`'s one-line
   summaries of every TCP packet on the host except remote administration,
@@ -170,14 +171,14 @@ none is used in a watcher's score.
 - **The size tap** (`rust/shekyl-capped-stream/src/sizes.rs`): one line per
   cell a session sends or receives, with its connector, session number,
   length, kind and message id, and on a message's opening cell its
-  declared length and command class (`Control`, `TxRelay`, `BlockRelay`,
-  `BundleRelay`, `Sync`, `Unknown`).
+  declared length and command class, printed `control`, `tx_relay`,
+  `block_relay`, `bundle_relay`, `sync` or `unknown`.
 - **The relay's lines with transaction ids:** "a stem was sent" and
   "transactions queued for fluff".
 - **The join of an own send.** From the send loop's log: the transaction's
   id, its submit time and its serialized size. Then the first relay line
   that names that id after the submit. Then, on the size tap, the sent
-  `TxRelay` message whose declared length is the encoded length of that
+  `tx_relay` message whose declared length is the encoded length of that
   notice for that size, and whose last cell is the nearest before the relay
   line and no more than 2 s before it. Its first and last sent cells are
   the send's **span**, and its connector is the send's connector.
@@ -189,18 +190,27 @@ none is used in a watcher's score.
   `failed before submit`; `not joined` (a relay line, but no tap message
   that meets the rule).
 - **Other traffic's labels.** Every sent message on the tap is labelled by
-  its class, and a `TxRelay` message by whether its ids are an own send's.
+  its class, and a `tx_relay` message by whether its ids are an own send's.
   A message of no own send is `relayed`.
 
-**The reduction.** `shekyl-dev` `scripts/texture/reduce.py`, run on each
-measuring host, at the commit named above. The definitions of `CBS-E1`
-stand for bytes, sent, slot, window, attribution and coverage. What
-follows is added or changed.
+**The reduction.** `shekyl-dev` `scripts/texture/watcher.py`, beside
+`CBS-E1`'s `reduce.py`, run on each measuring host at the commit named
+above. It reads the capture and socket log, the measurement build's lines
+filtered to the size tap and the two relay lines (`labels.log`), the send
+loop's log, and the segments of this host's run (`steps.tsv`). `reduce.py`
+gives each link's texture, clearnet's included. The definitions of
+`CBS-E1` stand for bytes, sent, slot, window, attribution and coverage.
+What follows is added or changed.
 
 - **The watcher's series.** Per connector, the bytes sent and the bytes
   received on the outside connections: `clearnet` is the clearnet links;
   `tor` is the `tor_guard` and `tor_other` links. Each is read per link
   and summed per connector. The loopback kinds are not in either.
+- **Scored on Tor only.** The watcher's scores below are on Tor's outside
+  links. The size tap logs no address, so a tap message cannot be put on
+  one clearnet link of many; and an own send reaches clearnet only when it
+  is broadcast. Clearnet is reported for its texture, and the own sends
+  that reached it are the send groups' `broadcast without a stem`.
 - **Coverage.** As in `CBS-E1`, and on Tor: the bytes the Tor process
   carried on loopback against the bytes on its outside links, an hour at a
   time, and the `tor_other` share. **Validity line:** a host whose
@@ -209,8 +219,11 @@ follows is added or changed.
 - **Burst.** As in `CBS-E1`, on each outside link's sent series, at a gap
   threshold of 0.1 s and of 1 s. A burst is reported at both; the
   watcher's tables below use 1 s.
-- **What a burst holds.** The tap's sent messages of that connector whose
-  span overlaps the burst's span widened by 1 s each side. A burst is
+- **What a burst holds.** On a `tor_guard` link, the tap's sent Tor
+  messages whose span overlaps the burst's span widened by 1 s each side.
+  A `tor_other` burst is `unlabelled`: it is Tor's own traffic, or a guard
+  the state file does not yet list, and an own send carried there is
+  counted below as in no burst. A burst is
   `own` when it holds an own send and nothing else, `relayed`, `block`,
   `sync`, `control` or `bundle` when it holds messages of that one label
   only, `mixed` when it holds more than one label, and `unlabelled` when it
@@ -221,7 +234,7 @@ follows is added or changed.
   shared epoch, per build. Added:
   - `start`: **the first 30 minutes after each daemon start**, at hour 0
     and at the swap. It is reported on its own and left out of the load
-    steps: someone opening a laptop at a hotel.
+    steps, their hours included: someone opening a laptop at a hotel.
   - A load step's windows count for the build the host was running.
 - **The cycle.** A cycle is one turn of the four load steps. A build has
   three cycles a host. Every uncertainty below is taken over whole cycles.
@@ -240,16 +253,24 @@ rate **F** (one an hour, and one a day) is set on the other cycles of the
 same host, build and load step: the score that the non-own bursts of those
 cycles pass at F an hour, read from their pooled scores. It is applied to
 the cycle held out. So no threshold is fitted on the bursts it judges. The
-non-own bursts are every burst that is not `own` and not `mixed`.
+non-own bursts are every burst that is not `own` and not `mixed`, and that
+does not start within 30 s after an own send's first "transactions queued
+for fluff" line: from then the node offers that send to every peer as a
+relayed transaction, and the tap does not tell it from another's.
+`start` is one span a build on a host, with no other cycle to fit on: its
+threshold is set on the same build's load steps, every cycle, and its
+figures have no cycle range.
 
 **What is reported.** For each host, build and load step, and for
 `start`:
 
 1. **Whose.** At one false alarm an hour, and at one a day: of 100 own
-   sends, how many the watcher catches, per score and for the best of the
-   three. A send is caught when a burst it is `own` in passes the
-   threshold. Sends whose only bursts are `mixed` are counted as not
-   caught, and their share is stated beside.
+   sends, how many the watcher catches, per score, and the best of the
+   three named (the score that catches most). The sends are every
+   `stemmed` send whose message's first cell is in that segment. A send is
+   caught when a burst it is `own` in passes the threshold. Sends whose
+   only bursts are `mixed`, and sends in no burst, are counted as not
+   caught, and each share is stated beside.
 2. **What.** How often the watcher tells a transaction from a block, and
    from sync: the Mann-Whitney AUC, with ties counted half, of `relayed`
    and `own` bursts against `block` bursts and against `sync` bursts, by
@@ -258,7 +279,7 @@ non-own bursts are every burst that is not `own` and not `mixed`.
    and the share of own bursts against non-own ones with no received byte
    on that link in the 1, 5 and 30 s before.
 4. **What the pace costs.** How long a block announcement takes to leave a
-   node, first cell to last: on the tap, each sent `BlockRelay` message
+   node, first cell to last: on the tap, each sent `block_relay` message
    that is not a reply, its first sent cell to its last, per session. The
    tap names a message's class and not its command, so a request for a
    block's missing transactions, and the block's answer to one, are among
@@ -277,7 +298,7 @@ non-own bursts in one load step span 2 hours, so a rate of one a day is
 read from the tail of three steps' pooled scores. The record says so beside
 every one-a-day figure.
 
-**The reducer's fixtures.** `scripts/texture/test_reduce.py` builds three
+**The reducer's fixtures.** `scripts/texture/test_watcher.py` builds three
 captures with their sockets, tap lines, relay lines and send logs, and the
 reducer must tell them apart:
 
@@ -288,12 +309,16 @@ reducer must tell them apart:
 - **order:** own bursts are the size of the others and spaced as they are,
   and never follow a received byte by less than 30 s, while every other
   burst follows one within 1 s. The order score catches nearly all, and
-  size catches about what the false-alarm rate allows.
+  size and spacing catch about what the false-alarm rate allows.
 - **nothing:** own bursts are drawn from the same sizes, spacing and order
   as the others. No score catches more than about what the false-alarm
-  rate allows.
+  rate allows. The same draw is run again with a `start` span, which must
+  be judged on the load steps' threshold and catch no more.
 
-Each fixture's test names the edit that turns it red and was run red.
+"Nearly all" is at least 95 in 100. "About what the false-alarm rate
+allows" is at most three times the share of a fixture's non-own bursts an
+hour that one false alarm an hour is, and no lower than 5 in 100. Each
+fixture's test names the edit that turns it red and was run red.
 
 **What this cannot say.**
 
