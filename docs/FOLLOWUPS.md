@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **A rustdoc failure must not hide the test results (Rick, 2026-12-28).** In `rust-audit-test.yml`'s "Rust: audit, test, determinism" job, the rustdoc step (and the lint steps before it) runs before the test steps, so a failure there skips them. On #2118 a broken doc link stopped the job, and two failing `shekyl-harness-wallet` tests went unseen until the link was fixed. Run the test steps whatever the docs and lint steps decide: the job still fails on either, and no step is added or run twice. Falsify by: one run of a PR with a broken doc link and a failing test reports both.
+  - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R30`: where each check runs, and its cost)
+  - Target: pre-genesis
+
 - **A group address takes the address classes when multisig has a user surface (Rick, 2026-12-27).** A refused address string answers one code per class, -29135 to -29142 (`INPUT_GRAMMAR.md` §16.15, IG-Q140). A group address is no Bech32m string and has no `AddressError`, so one for another network, or with keys no output can be built to, answers `-29100 INVALID_RECIPIENT`. When a person can enter a group address in a wallet, it takes the same classes and codes: another network is `-29136 ADDRESS_OTHER_NETWORK`, and so on for each class that applies to the group payload.
   - Owner: crypto lane, [OKC-Q1](design/PQ_OUTPUT_KEY_CUSTODY.md) slice 2
   - Target: pre-genesis (trigger: multisig gains a user surface)
