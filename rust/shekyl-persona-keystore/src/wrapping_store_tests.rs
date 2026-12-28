@@ -48,6 +48,12 @@ fn store_dir() -> tempfile::TempDir {
 /// and no shell sets it for itself (dash sets a default `PATH` when there
 /// is none). The environment is cleared, so every program the stand-in
 /// runs is named by its path.
+///
+/// This process never opens the program for writing. The script is written
+/// under a name nothing runs and copied to the program's name by `/bin/cp`,
+/// which has exited before anything runs it. Tests run on parallel threads,
+/// and a fork on one inherits every descriptor open on the others until it
+/// execs: a program open for writing in it cannot be run ("Text file busy").
 fn stand_in(dir: &Path, name: &str, body: &str) -> PathBuf {
     assert!(
         std::env::var_os("HOME").is_some(),
@@ -59,7 +65,14 @@ fn stand_in(dir: &Path, name: &str, body: &str) -> PathBuf {
         "#!/bin/sh\necho \"$*\" >> '{log}'\n[ -z \"$HOME\" ] || echo env >> '{log}'\n{body}\n",
         log = log.display()
     );
-    std::fs::write(&path, script).expect("write the stand-in");
+    let source = dir.join(format!("{name}.script"));
+    std::fs::write(&source, script).expect("write the stand-in's script");
+    let copied = std::process::Command::new("/bin/cp")
+        .arg(&source)
+        .arg(&path)
+        .status()
+        .expect("run /bin/cp");
+    assert!(copied.success(), "copy the stand-in into place");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     path
 }
