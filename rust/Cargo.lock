@@ -4421,6 +4421,7 @@ dependencies = [
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-link",
+ "shekyl-mempool",
  "shekyl-miner",
  "shekyl-network",
  "shekyl-p2p-session",

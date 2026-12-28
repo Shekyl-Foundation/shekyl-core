@@ -17,13 +17,16 @@ use std::sync::{Arc, Mutex};
 
 use shekyl_chain_rules::AtHeight;
 use shekyl_chain_store::store::ChainStore;
-use shekyl_chain_sync_runtime::serve::{serve_bodies, serve_headers};
+use shekyl_chain_sync_runtime::serve::{
+    serve_bodies, serve_headers, serve_missing_txs, MissingTxsServed,
+};
 use shekyl_levin::{
-    BlockCompleteEntry, Command, NewCompactBlock, RequestBodies, RequestHeaders, ResponseBodies,
-    ResponseHeaders, TxBlobEntry, HASH_SIZE, HEADERS_RESPONSE_BYTES,
+    BlockCompleteEntry, Command, NewCompactBlock, PortableMap, RequestBodies,
+    RequestCompactMissingTx, RequestHeaders, ResponseBodies, ResponseHeaders, TxBlobEntry,
+    HASH_SIZE, HEADERS_RESPONSE_BYTES,
 };
 use shekyl_types::{BlockHash, BlockHeight};
-use shekyl_wire::{Block, SkeletonTx, TxBody};
+use shekyl_wire::{Block, SkeletonTx, Transaction, TxBody};
 
 use super::cells::{answer, frame, Heard};
 use super::dial::SyncPeer;
@@ -39,6 +42,12 @@ pub struct Seen {
     pub announcements: AtomicUsize,
     /// Anything else the node sent.
     pub other: AtomicUsize,
+    /// Requests for an announced block's missing transactions (2009).
+    pub missing_requests: AtomicUsize,
+    /// The indices each 2009 asked for, in the order asked.
+    pub missing_asked: Mutex<Vec<Vec<u64>>>,
+    /// The bytes of every 2009 answer this peer sent, whole messages.
+    pub missing_answered_bytes: AtomicUsize,
 }
 
 impl Seen {
@@ -58,6 +67,32 @@ impl Seen {
     #[must_use]
     pub fn announced(&self) -> usize {
         self.announcements.load(Ordering::Acquire)
+    }
+
+    /// Requests for missing transactions (2009) so far.
+    #[must_use]
+    pub fn missing(&self) -> usize {
+        self.missing_requests.load(Ordering::Acquire)
+    }
+
+    /// The indices each 2009 so far asked for.
+    #[must_use]
+    pub fn missing_indices(&self) -> Vec<Vec<u64>> {
+        self.missing_asked.lock().expect("asked").clone()
+    }
+
+    /// The bytes of every 2009 answer this peer sent so far.
+    #[must_use]
+    pub fn missing_reply_bytes(&self) -> usize {
+        self.missing_answered_bytes.load(Ordering::Acquire)
+    }
+
+    fn note_missing(&self, request: &RequestCompactMissingTx) {
+        self.missing_asked
+            .lock()
+            .expect("asked")
+            .push(request.missing_tx_indices.clone());
+        self.missing_requests.fetch_add(1, Ordering::AcqRel);
     }
 
     fn note_other(&self, command: Command) {
@@ -128,6 +163,8 @@ pub struct ServingPeer {
     store: Arc<ChainStore>,
     bodies: Bodies,
     tip_work: Option<u128>,
+    /// A 2009 is recorded and not answered: a peer gone silent on it.
+    silent_on_missing: bool,
     seen: Arc<Seen>,
 }
 
@@ -141,6 +178,7 @@ impl ServingPeer {
                 store,
                 bodies,
                 tip_work: None,
+                silent_on_missing: false,
                 seen: Arc::clone(&seen),
             },
             seen,
@@ -153,6 +191,37 @@ impl ServingPeer {
     pub fn stating(mut self, work: u128) -> Self {
         self.tip_work = Some(work);
         self
+    }
+
+    /// Every 2009 is recorded and left unanswered: a peer that goes
+    /// silent on a request for an announced block's transactions.
+    #[must_use]
+    pub fn silent_on_missing(mut self) -> Self {
+        self.silent_on_missing = true;
+        self
+    }
+
+    /// A 2009 answered as the node's own server answers it: the block,
+    /// its references and the transactions asked for, as one 2008.
+    fn missing_txs(&self, heard: &Heard) -> Vec<Vec<u8>> {
+        let request =
+            RequestCompactMissingTx::load(&heard.payload).expect("the node's request decodes");
+        self.seen.note_missing(&request);
+        if self.silent_on_missing {
+            return Vec::new();
+        }
+        match serve_missing_txs(&self.store, &request).expect("the store answers") {
+            MissingTxsServed::Answer(block) => {
+                let frame = answer(heard, Command::NewCompactBlock, &block);
+                self.seen
+                    .missing_answered_bytes
+                    .fetch_add(frame.len(), Ordering::AcqRel);
+                vec![frame]
+            }
+            MissingTxsServed::Refused(refused) => {
+                panic!("the node asked what the store refuses: {refused:?}")
+            }
+        }
     }
 
     fn bodies(&self, request: &RequestBodies) -> ResponseBodies {
@@ -248,6 +317,7 @@ impl SyncPeer for ServingPeer {
                 }
                 vec![frame]
             }
+            Command::RequestCompactMissingTx => self.missing_txs(heard),
             command => {
                 self.seen.note_other(command);
                 Vec::new()
@@ -408,4 +478,61 @@ pub fn announcement(store: &ChainStore, height: u64) -> Vec<u8> {
         current_blockchain_height: count,
     };
     frame(Command::NewCompactBlock, &payload)
+}
+
+/// The block at `height` in `store` as this node's relay announces it: a
+/// 2008 carrying the block and its bundle references, and no transaction.
+///
+/// # Panics
+///
+/// The store does not hold the block.
+#[must_use]
+pub fn compact_announcement(store: &ChainStore, height: u64) -> Vec<u8> {
+    let body = stored_body(store, height);
+    let payload = NewCompactBlock {
+        b: BlockCompleteEntry {
+            pruned: false,
+            block: body.block,
+            block_weight: 0,
+            txs: Vec::new(),
+            bundle_references: body.bundle_references,
+        },
+        current_blockchain_height: height + 1,
+    };
+    frame(Command::NewCompactBlock, &payload)
+}
+
+/// The transactions the block at `height` in `store` lists, whole, in
+/// the block's order.
+///
+/// # Panics
+///
+/// The store does not hold the block, or a transaction is not whole.
+#[must_use]
+pub fn listed_txs(store: &ChainStore, height: u64) -> Vec<Transaction> {
+    stored_body(store, height)
+        .txs
+        .into_iter()
+        .map(|tx| match tx {
+            TxBody::Full(blob) => Transaction::from_bytes(&blob).expect("a stored transaction"),
+            TxBody::Skeleton(_) => panic!("a held block serves whole"),
+        })
+        .collect()
+}
+
+/// The block at `height` in `store`, as the node's body server sends it.
+fn stored_body(store: &ChainStore, height: u64) -> shekyl_wire::BlockBody {
+    let snap = store.begin_read().expect("a read");
+    let block = match snap.block(BlockHeight::from_raw(height)).expect("a read") {
+        AtHeight::Recorded(body) => body.block,
+        AtHeight::AboveTip => panic!("no block at {height}"),
+    };
+    drop(snap);
+    let request = RequestBodies {
+        hashes: vec![*block.hash().as_bytes()],
+    };
+    serve_bodies(store, &request)
+        .expect("the store answers")
+        .bodies
+        .remove(0)
 }
