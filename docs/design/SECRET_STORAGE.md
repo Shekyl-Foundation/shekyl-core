@@ -1,87 +1,431 @@
-# Secret storage — locked pages for the long-lived secret types
+# Secret storage — locked, dump-excluded pages for the long-lived secrets (`LS-`, `SSR-`)
 
-**Status:** OPEN — design round (rule 126) not yet run. Scope ruled by Rick,
-2026-11-08 (`SSR-R1`). The work lands after the alpha.12 cut, and rule 44's
-decoder gate (`SSR-R2`) follows it. `SSR-Q3`, the transaction key,
-is answered ahead of the round (R-21, Rick, 2026-11-15) and built.
+**Status:** OPEN — Round 0 posed 2026-12-28 (rule 126), no question ruled.
+Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`, §1) and posed
+`LS-Q1`…`LS-Q9`; this document holds the findings from the code, the
+measurements, and a pick for each, and no code is written before Rick rules.
+The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
+`SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
+and built, `SSR-Q4` stays open.
 
-This doc is where the round runs. It holds the ruled scope, the inputs and
-the questions the round answers; `SSR-Q3` is the one answered.
+**Read at:** dev `0de9c2be3e`, later than the brief's `8d44a89028`. Every
+`path:N` is at that commit, relative to `rust/` unless it names `docs/` or
+`.cursor/`. Where the brief and the code disagree, the code wins; §12 lists
+each place.
 
-## 1. Ruled scope
+## 1. Ruled scope (Rick, 2026-12-28)
 
-- **`SSR-R1` — the secrets-storage PR.** The long-lived secret types in
-  `shekyl-crypto-pq` apply `mlock` and `madvise(MADV_DONTDUMP)` (and
-  `VirtualLock` on Windows) once, at construction. `x` comes from
-  `derive_output_secrets`, which retires the two rows
-  `docs/ci/secret-byte-locality.tsv` still holds (the `x = ho + b` sites,
-  `SSR-Q4`); the inventory then holds none. The transaction-key rows went
-  with `TxKey` (`SSR-Q3`). This is the implementation
-  [`35-secure-memory`](../../.cursor/rules/35-secure-memory.mdc)'s
-  OS-level section names, and the move
-  [`36-secret-locality`](../../.cursor/rules/36-secret-locality.mdc)'s
-  inventory note names.
-- **`SSR-R2` — rule 44's decoder gate, after `SSR-R1`.** A source scan that
-  refuses an allocation sized by a count read from untrusted bytes with no
-  bound before it
-  ([`44-decoding-untrusted-bytes`](../../.cursor/rules/44-decoding-untrusted-bytes.mdc);
-  ruled by Rick, 2026-11-08). The `unsafe` scoping the same ruling paired
-  with it is not part of `SSR-R2`: it landed in #1629, ahead of `SSR-R1`
-  (Rick, 2026-12-05). Every crate root denies `unsafe_code`, each site
-  allows it on its item or module with a `// SAFETY:` comment per block, and
-  `scripts/ci/check_unsafe_code_denied.py` and clippy's
-  `undocumented_unsafe_blocks` hold that
-  ([`45-rust-lint-checks`](../../.cursor/rules/45-rust-lint-checks.mdc),
-  [`145-rust-lint-checks-core`](../../.cursor/rules/145-rust-lint-checks-core.mdc)).
+- **`LS-R1` — Linux, now.** Each staking-service half's systemd unit carries
+  `MemorySwapMax=0` and no memory limit of its own (STS-F29). It is written
+  with the units, in the staking service's slice 5
+  (`STAKING_SERVICE.md` §8; recorded there as STS-Q7's ruling).
+- **`LS-R2` — every platform, before genesis.** A long-lived secret lives in
+  storage that is locked out of swap and excluded from core dumps, and it
+  gets that by being held in one shared type. No caller calls an OS
+  function for it. Rule 135 already says this; nothing implements it.
+- **`LS-R3` — the keystore slice is corrected.** STS-Q7 and
+  `STAKING_SERVICE.md` §8 slice 4 say `LS-R1` and `LS-R2`; locking is not
+  slice 4's. Done in #2111.
 
-## 2. Inputs
+**Out of scope, and stated so (`LS-R2` does not reach them).** A host's
+hibernation image, a hypervisor's snapshot or live migration of a guest's
+memory, and an operator's choice of encrypted swap. Locked pages are still
+written into a hibernation image and a snapshot. What `LS-R2` buys is that a
+running program's secret never goes to swap and never into a core dump the
+program writes.
 
-- The typed secret wrappers in `shekyl-crypto-pq` (`keys.rs`: `SpendSecret`,
-  `ViewSecret`, `MlKem768DecapKey`, and the rest) and `AllKeysBlob`
-  (`account.rs`), which is built by value and holds every key of one
-  account.
-- The two inventory rows: `shekyl-engine-core` `local_keys.rs` and
-  `stake_engine/helpers.rs`, each reducing the spend secret `b` to form
-  `x = ho + b`.
-- `shekyl_crypto_pq::TxKey` (`tx_key.rs`), whose scalar already sits
-  behind a pointer (`HeapSecret`).
-- `shekyl_process::harden::harden_process()`, which every binary calls
-  first; it covers core dumps, not swap.
+## 2. What the code has today
 
-## 3. Questions for the round
+- **Process hardening** (`shekyl-process/src/harden.rs:104`,
+  `harden_process`), the first statement of every binary: `RLIMIT_CORE` 0 on
+  every Unix; `PR_SET_DUMPABLE` 0 on Linux; `PROC_TRACE_CTL_DISABLE` on
+  FreeBSD, which also writes no core; on macOS the core limit only; on
+  Windows an unhandled-exception filter that ends the process before Windows
+  Error Reporting's fault path, plus `SEM_NOGPFAULTERRORBOX`. This is the dump
+  half of the requirement at process scope. Nothing in the tree locks a page
+  or excludes one from a dump: no `mlock`, `VirtualLock`, `MADV_DONTDUMP` or
+  `MADV_NOCORE` call exists.
+- **`HeapSecret<N>`** (`shekyl-heap-secret/src/lib.rs:41`): a
+  `Box<[u8; N]>` wiped on drop, with `zeroed`, `copied_from`, `as_array`,
+  `as_array_mut` and no `Deref`. The crate root is `#![deny(unsafe_code)]`.
+  It is the nearest thing to the shared type `LS-R2` names: a stable heap
+  address that does not move with its owner.
+- **Rule 145** already lists memory locking among the OS calls that may
+  carry `unsafe`, item- or module-scoped with a `// SAFETY:` comment
+  (`.cursor/rules/145-rust-lint-checks-core.mdc`). Crates that carry it
+  today: `shekyl-win-sec`, `shekyl-process`, `shekyl-tor-control-client`,
+  `shekyl-pow-randomx`, `shekyl-daemon-config`, `shekyl-chain-store` and
+  seven more.
+- **The lock file** has `libc` 0.2.191, `nix` 0.29, `rustix` 1.1.6,
+  `windows-sys` 0.52/0.59/0.60/0.61 and `zeroize` 1.9.2; no `memsec`.
 
-- `SSR-Q1` — Which types are "long-lived"? Name each type that is locked
-  and each that is not, with the reason.
-- `SSR-Q2` — Where the locked bytes live: a type that moves cannot keep its
-  pages locked, so the storage is a stable heap allocation. What owns it,
-  and what happens when locking fails (the process's `RLIMIT_MEMLOCK`, a
-  platform without it)?
-- `SSR-Q3` — **Answered (R-21, Rick, 2026-11-15; built).** One type,
+### 2.1 The inventory (`LS-Q7`'s deliverable)
+
+[`docs/ci/inline-secret-fields.tsv`](../ci/inline-secret-fields.tsv) lists
+every non-test field whose type holds secret bytes inline: 251 fields, each
+with its type, whether a release binary links it, and how long its holder
+keeps it. A `syn` walk of each workspace crate from its root found them (an
+item is test-only when its `cfg` cannot hold with `test` off); each
+lifetime was read from the holder in the code, and every `long` row's
+anchor was checked at the read commit.
+
+| lifetime | fields | in a release binary |
+| --- | --- | --- |
+| long | 47 | 40 (38 in both the core and GUI releases, 2 core only) |
+| one-computation | 120 | |
+| public | 72 | |
+| private-data (the person's, not key material) | 9 | |
+| unsure (no production holder yet) | 3 | |
+
+The long-lived holders, by what holds them:
+
+- **The wallet, for its open life.** The key actor's `LocalKeys`
+  (`engine/local_keys.rs:120`, held in `KeyActor.local`, `key_actor.rs:114`)
+  holds `AllKeysBlob` (spend, view, ML-KEM decapsulation key) **and** a
+  scanner with its own copies of the view scalar, the X25519 key, the ML-KEM
+  key as bytes and again parsed, and the spend secret
+  (`shekyl-scanner/src/view_pair.rs:33`, `scan.rs:775`): the ML-KEM key is
+  held three times. `WalletFile.opened_keys` (`shekyl-engine-file/src/handle.rs:322`)
+  keeps the wallet's 32-byte seed (`cap_content`) and the file key for the
+  session, and `wrap_key_region_2` beside it; `Engine.state_wrap_key`
+  (`engine/sealing_keys.rs:25`).
+- **The wallet, growing.** One `StoredTxKey` per sent transaction, in the
+  ledger's `tx_meta.tx_keys` (`shekyl-engine-state/src/tx_meta_block.rs:239`),
+  kept for outbound proofs and resident while the wallet is open. One
+  `TxKey` per transaction pending (`engine/transfer/types.rs:190`).
+- **Each persona the stake actor holds** (`stake_engine/actor.rs:45`,
+  `held: BTreeMap<PSlot, HeldPersona>`): `PersonaCustodyKeys`
+  (`shekyl-crypto-pq/src/archival_p_halves.rs:604`): spend, view, ML-KEM,
+  two `HybridSecretKey`s (Ed25519 + ML-DSA-65) and the release seed; and
+  `PersonaServingKeys` (`:557`): the receipt key (Ed25519 + FN-DSA-1024) and
+  the onion key. The one serving slot also holds a decoded receipt signer,
+  `FnDsaHybridSigner` (`fn_dsa_hybrid/signer.rs:70`).
+- **Each connection.** The Noise session keys (`shekyl-noise/src/direction.rs:66`,
+  `classed.rs:258`), rekeyed every 1,000 nonces, for the connection's life;
+  the channel's static keypair (`shekyl-rpc-channel/src/identity.rs:29`).
+- **A process's life.** The daemon's onion key
+  (`shekyl-onion-key/src/lib.rs:154`), the operator's SOCKS credential
+  (`shekyl-options/src/kind/mod.rs:191`, `shekyl-socks/src/lib.rs:78`),
+  wallet-rpc's Basic credential (`shekyl-wallet-rpc/src/auth.rs:39`), the
+  body store's key (`shekyl-p-store/src/store.rs:64`).
+- **A multisig wallet's ceremony**, across the waits on other members: the
+  FROST share, the held nonce and SAL parameters, the commitment masks
+  (`shekyl-fcmp/src/frost_sal.rs:438`, `shekyl-frost/src/sign.rs:97`,
+  `shekyl-dkg/src/lib.rs:249`). No engine code holds a `HeldNonceStore`
+  yet; these follow the documented design.
+
+### 2.2 The measurements (2026-12-28)
+
+A throwaway probe (never committed) on each platform read the page size and
+the lock limit, locked one page and read it back, then locked pages one at a
+time until the kernel refused.
+
+| platform | page | lock limit as found | as a service | dump exclusion read back |
+| --- | --- | --- | --- | --- |
+| Linux: Debian 13 (6.12, systemd 257); Ubuntu 26.04 (7.0, systemd 259); Ubuntu 24.04 (6.8, systemd 255), the Pi 4 included | 4,096 | 8 MiB on Debian and Ubuntu 26.04; 1–2 GiB in an Ubuntu 24.04 login session | 8 MiB under every systemd (`DefaultLimitMEMLOCK=8388608`): 2,047 pages past the first; `LimitMEMLOCK=64M` gives 16,383. `MemorySwapMax=0` does not change it | `madvise(MADV_DONTDUMP)`: smaps `VmFlags` `dd`; a locked page shows `lo` and `Locked: 4 kB`, `VmLck` in status |
+| FreeBSD 15.1 | 4,096 | 64 KiB for an account: 16 pages | `limits -C daemon` (as `rc.subr` starts a service): 128 MiB, 16,384 pages locked; `vm.max_user_wired` 3,227,141 | `madvise(MADV_NOCORE)` accepted |
+| Windows Server 2025 | 4,096 | working set 204,800–1,413,120 B: 44 pages, then error 1453 | `SetProcessWorkingSetSize(64 MiB, 128 MiB)` succeeds without privilege, for a login account and for a virtual service account (`NT SERVICE\…`, a real service): 16,378 pages | not measured (`LS-Q5`) |
+| macOS | owed | STS-F29: `mlock` without a limit, `mlockall` `ENOSYS` | owed | owed |
+
+Locking costs 1–13 µs a page. **`memfd_secret`** is on by default on 6.8,
+6.12 and 7.0. Its mapping shows `/secretmem (deleted)`, VmFlags `dd`, no
+`lo`, `Locked: 0`; it is charged to the lock limit (2,048 pages written at
+8 MiB); the `mmap` itself succeeds past the limit; the next page's fault
+kills the process with SIGBUS; `MADV_POPULATE_WRITE` is `EINVAL` on it.
+macOS is owed: the one macOS host was under another lane's quiet soak.
+
+## 3. `LS-Q1` — where the locking code lives
+
+**Problem.** Locking needs `unsafe` (`mmap`/`mlock`/`madvise`,
+`VirtualAlloc`/`VirtualLock`). `shekyl-heap-secret` denies it at its root.
+`LS-R2` wants one shared type, so the code sits under every long-lived
+secret, in the GUI's graph as well as core's.
+
+**Candidates.**
+- (a) A module in `shekyl-heap-secret` with a module-scoped
+  `#[allow(unsafe_code)]`. Rule 145 permits the scope; the crate's purpose
+  changes from "a box that wipes" to "an allocator", and the root `deny`
+  stops saying what the crate is.
+- (b) A new crate, `shekyl-locked-pages`, that alone carries the OS calls,
+  item-scoped with `// SAFETY:`, and offers a safe API; `HeapSecret` and the
+  foreign-key holders are built on it. Rule 126: a new crate is its own
+  change, so it lands as its own PR before the types move onto it.
+- (c) `memsec` 0.7.0, read at source (rule 17): `_malloc` ignores
+  `mlock`'s result (`alloc/mod.rs:172`), `mlock()` ignores `madvise`'s,
+  `mprotect` results are ignored, macOS and Windows have no dump exclusion,
+  the `memfd_secret` path ignores `ftruncate`; it pins `windows-sys` 0.45
+  (a fifth version), `getrandom` 0.2 with `unwrap`, and `static mut`; and
+  every allocation is three guard and metadata pages plus the payload, 16
+  KiB of address for a 32-byte secret. It fails `LS-R2` silently, which is
+  worse than not having it.
+- libsodium is a C library; rule 125 rules it out.
+
+**Pick: (b).** The only candidate that keeps one owner for every OS call of
+this kind and leaves `HeapSecret`'s contract unchanged. Cost: one crate and
+its PR, and `shekyl-heap-secret` takes one dependency.
+
+## 4. `LS-Q2` — one page per secret, or one locked arena
+
+**Problem.** A page is the unit the kernel locks and the platforms' default
+limits are small. Counted from §2.1's holders (each secret type one
+allocation; the decoded FN-DSA-1024 key is 118,640 bytes, an ML-KEM-768
+decapsulation key parsed is 3,168, an ML-DSA-65 key decoded 17,536, read by
+`size_of` at the workspace's pins):
+
+| holder | secrets | bytes | 4 KiB pages: one per secret | arena | 16 KiB pages: one per secret | arena |
+| --- | --- | --- | --- | --- | --- | --- |
+| the wallet, fixed | 12 | 8,256 | 12 | 3 | 12 | 1 |
+| the daemon channel and one session | 8 | 3,392 | 8 | 1 | 8 | 1 |
+| one held persona's custody keys | 8 | 10,624 | 8 | 3 | 8 | 1 |
+| one held persona's serving keys | 3 | 2,465 | 3 | 1 | 3 | 1 |
+| the live receipt signer | 2 | 118,672 | 30 | 29 | 9 | 8 |
+| 100 sent transactions' stored keys | 100 | 3,200 | 100 | 1 | 100 | 1 |
+
+Whole processes, 4 KiB pages:
+
+| process | one per secret | arena | limit as found |
+| --- | --- | --- | --- |
+| desk wallet, no persona, 1,000 sent | 1,020 | 11 | Windows 44, FreeBSD 16, Linux login 2,047 |
+| desk wallet, one serving persona, 100 sent | 161 | 36 | same |
+| desk wallet, 8 personas, 1,000 sent | 1,138 | 66 | same |
+| custody half, 260 slots | 2,088 | 676 | Linux unit 2,047 |
+| custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,047 |
+| serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
+
+**Findings.** One page per secret exceeds the Windows default with a single
+persona, and a custody half's slot count, which no constant bounds, takes
+it past every default. A 16 KiB page (Apple silicon) makes one page per
+secret four times worse in bytes and leaves the arena's count of bytes where
+it is. Under either shape the stored transaction keys are the one class that
+grows without bound, and a custody half's slots are the other.
+
+**Pick: one locked arena per process**, a slab of fixed size classes in
+locked, dump-excluded pages, sized at start and grown by whole locked
+chunks, with every long-lived secret type allocated from it. And, with it,
+take the unbounded class out: a `StoredTxKey` stays sealed in the ledger and
+is opened at the proof that needs it (an outbound proof is a person's
+request, not a hot path). Then a wallet's arena is bounded by its personas,
+and a custody half's by its slots, which the install knows. Cost: an
+allocator (size classes, a free list wiped on free), the ledger's tx-key
+read becomes an open, and a growth path that can be refused (`LS-Q3`).
+
+## 5. `LS-Q3` — when the lock is refused
+
+**Problem.** `mlock`, `VirtualLock` or the dump advice can be refused at
+start (a limit too small) or at growth (a slot added past it). Rule 82:
+the person or operator who sees the failure must be able to act on it.
+
+**Service (a staking half, `shekyld`, wallet-rpc, the tunnel).** The
+operator can act: the install writes the limit (`LimitMEMLOCK=` sized from
+the slots it installs, the `daemon` login class on FreeBSD, the working-set
+minimum on Windows). **Pick: refuse to start**, with an alarm naming the
+limit found and the size needed. **At growth**: refuse the new slot's
+admission with the same alarm; the slots already held keep serving.
+Running unlocked would be a silent downgrade a monitor cannot see.
+
+**Desk wallet (`shekyl-cli`, the GUI).** The person cannot raise a
+kernel limit, and refusing to open their wallet strands their money.
+**Pick: run unlocked and say so**, once at open and in the status read
+("Your keys are not protected from swap on this computer: …"), with the
+size needed, and lock again at the next start that can. The dump half does
+not depend on the limit (`harden_process` holds it at process scope), so
+only the swap half is ever lost. **At growth** (a persona added): same.
+Cost: a status field and two sentences (rule 81: no protocol words; the
+GUI half words them).
+
+## 6. `LS-Q4` — `memfd_secret` on Linux
+
+**Findings.** It removes the pages from the kernel's direct map, which
+`mlock` does not. Against that:
+- While any process holds one, the host cannot hibernate
+  (`mm/secretmem.c` `secretmem_active()`; `kernel/power/hibernate.c`
+  `hibernation_available()` returns false and `hibernate()` refuses). For a
+  desk wallet that is a laptop that silently stops hibernating while the
+  wallet is open (rule 82).
+- On the shipped kernels measured (6.8, 6.12.117, 7.0) the limit is charged
+  at fault, and the page past it kills the process with SIGBUS; the v6.12
+  and v7.0 tags' source still charges at `mmap` with `-EAGAIN`. Changes to
+  its accounting dated 2026 ("properly account locked pages", "keep locked
+  memory accounting until inode eviction", read from commit subjects only)
+  explain the difference. A design on it must survive both, and pre-fault
+  every page in a way that cannot kill the process.
+- systemd's `@system-service` filter omits it (§8), so a unit that uses
+  that filter must name it.
+- A fork inherits a shared mapping; the source sets neither `VM_DONTCOPY`
+  nor `VM_WIPEONFORK`.
+
+**Pick: not now.** `mlock` + `MADV_DONTDUMP` meets `LS-R2`; direct-map
+removal is beyond it. Reopen when a threat in scope reads kernel memory
+through the direct map and the services have a measured accounting
+behaviour on every supported kernel.
+
+## 7. `LS-Q5` — Windows: `VirtualLock` under a virtual service account
+
+**Findings.** A process may lock no more than its working-set minimum less
+a few pages: 44 pages by default. `SetProcessWorkingSetSize` raised it to
+64 MiB without privilege for a login account and for a virtual service
+account running as a real SCM service, and 16,378 pages locked. Windows has
+no per-page core-dump bit; `harden_process`'s filter ends a fault before
+Windows Error Reporting writes, and `WerRegisterExcludedMemoryBlock`
+excludes a block from a WER report.
+
+**Pick:** the arena raises the working-set minimum at start to its size
+plus margin (sized as `LS-Q2`), locks with `VirtualLock`, and registers
+each chunk with `WerRegisterExcludedMemoryBlock`. Owed before the build: a
+measured WER report of a test process with an excluded block, read back.
+
+## 8. `LS-Q9` — `shekyld`, wallet-rpc and the tunnel's units
+
+**Findings** (`contrib/packaging/linux/`). None sets `MemorySwapMax=` or
+`LimitMEMLOCK=`. `shekyl-rpc-tunnel.service` sets
+`SystemCallFilter=@system-service`, and on systemd 257 that set omits
+`@memlock` (`mlock`, `mlock2`, `munlock`) and `memfd_secret` (`madvise` is
+in it): a locking type's first `mlock` there gets the filter's default
+action, which kills the process. wallet-rpc's unit is a user unit
+(`%h`, `%t`), where `MemorySwapMax=` needs the memory controller delegated
+to the user's manager. macOS's `org.shekyl.shekyld.plist` sets only file
+limits.
+
+**Pick:** each carries `LS-R1`'s two lines, and the tunnel's filter adds
+`@memlock` in the same change as the arena. Each holds long-lived secrets
+(§2.1). Owed: wallet-rpc's user unit read on systemd 255 (the floor) with
+`memory.swap.max` read back; `shekyld`'s resident memory on the floor
+device with swap off, since its cache can no longer page out.
+
+## 9. `LS-Q6` — keys expanded from a seed
+
+**Problem.** Several long-lived keys are expansions of a seed. Holding the
+seed and expanding at each use shrinks what is locked; holding the
+expanded key costs pages.
+
+**Measured at the floor** (Raspberry Pi 4, median of 200, twice, three
+minutes apart; the workspace's pins; seeds expanded as `shekyl-crypto-pq`
+does):
+
+| key | expand the seed and use | decode stored bytes and use | held | where it runs |
+| --- | --- | --- | --- | --- |
+| ML-DSA-65 sign | 2.43–2.85 ms (expansion 0.67) | 1.93–2.32 ms | 1.74–1.77 ms | a transaction's or bond's signature |
+| FN-DSA-1024 sign | 169 ms | 1.87 ms | 1.42 ms | a receipt per request served |
+| Ed25519 sign | 0.18 ms | — | 0.09 ms | each hybrid signature's classical half |
+| ML-KEM-768 decapsulate | 0.38 ms | 0.22 ms | 0.22 ms | every candidate output the scan reads |
+
+**Pick: box the expanded key in the arena; expand nothing at use.** FN-DSA's
+expansion is 120 times its sign, on the serving path. ML-KEM's adds 77 % to
+every decapsulation of a scan. ML-DSA's expansion is 0.67 ms, 38 % of a held sign,
+on a signature rare enough to afford it, but it saves only 4 KiB a key,
+and the arena makes pages cheap. The one real choice is the receipt signer: held decoded (29
+pages, 1.42 ms) or held encoded and decoded at each sign (1 page, 1.87 ms,
++0.45 ms a receipt). Pick held decoded: it is one per wallet and on the
+hot path.
+
+**What stays outside, and what covers it.** The one-computation types
+(§2.1's 120 rows: an output's secrets, a handshake's ephemerals, a release
+seed between derivation and use) are not `LS-R2`'s. They are wiped on drop
+(rule 35); `harden_process` keeps them out of a dump; `LS-R1`'s
+`MemorySwapMax=0` keeps a service's out of swap on Linux; a desk wallet's
+can reach swap for the length of one operation.
+
+## 10. `LS-Q7` and `LS-Q8` — the inventory, and the gate that keeps it
+
+`LS-Q7` is §2.1 and its file.
+
+**`LS-Q8`: problem.** Without a gate the next long-lived field is held in a
+plain box. **Pick:** a source scan (`syn`, the same walk) that fails on a
+non-test field with an inline secret type whose (path, item.field) has no
+row in the file, and on a row with no field; it asserts its subject (rule
+47): the crate count walked and the row count are each above a floor, and
+a `long` row whose type is not the arena's fails.
+
+**What a field-type scan cannot see**, and what covers each:
+- Key bytes in a plain `Vec<u8>` or `String`: `HybridSecretKey`'s two
+  public `Vec<u8>` fields (`shekyl-crypto-pq/src/signature.rs:137`), the
+  scanner's `Zeroizing<Vec<u8>>` ML-KEM copy (`view_pair.rs:39`),
+  wallet-rpc's request structs' `String` passwords
+  (`shekyl-wallet-rpc/src/lifecycle.rs:47`). The
+  build converts these to fixed arrays or arena types; the scan then
+  refuses `Zeroizing<Vec<u8>>`/`Zeroizing<String>` fields not in the file.
+- Fields a macro writes: `PersonaServingSeeds` and `PersonaCustodySeeds`
+  (`archival_p_halves.rs:142`, `:157`). The scan lists the macros that emit
+  secret fields and reads their invocations.
+- Secrets inside a foreign type's own heap: `fn_dsa::SigningKey1024`
+  (`DecodedFnDsaKey`, `signer.rs:92`), `ml_kem_768::DecapsKey` in the
+  channel's `StaticKeypair` (`identity.rs:30`) and the handshake's
+  ephemerals, `fips204` keys, `ed25519_dalek::SigningKey`,
+  `x25519_dalek::StaticSecret`. The scan names each foreign secret type,
+  and a field of one is a row like any other.
+- Fields the walk did not reach because they are in `AllKeysBlob`'s
+  constructor-built fields and the persona key structs
+  (`account.rs:407`, `:414`, `:423`; `archival_p_halves.rs:557`, `:604`):
+  the walk saw their wrapper types; the file carries the wrapper's row.
+
+## 11. What the GUI wallet and prism get
+
+- **The GUI wallet** links `shekyl-crypto-pq`, `shekyl-engine-core`,
+  `shekyl-engine-file`, `shekyl-scanner` and `shekyl-rpc-channel`: every
+  long-lived secret of §2.1 marked `core+gui` (38) moves into the arena with
+  no change of its own. It does **not** get: its own Tauri-side holders
+  (`seed_phrase.rs:40` `WalletSeed`, `:45` `SeedBackup`, the session
+  install's password, `engine_session/mod.rs:769`, each held for creation
+  or install only); anything in the webview's JavaScript heap; the
+  `LS-Q3` desk-wallet sentence, which its own words carry. And it must call
+  `harden_process` first, which it does through `shekyl-process`.
+- **prism** depends on no shekyl-core crate: it gets nothing. Its own
+  `SecretSeed` (`prism-signer/src/lib.rs:51`) and `SecretInt` stay under its
+  own rules until it links the arena crate.
+
+## 12. Where the brief and the tree differ
+
+- **The counts.** The brief's per-crate `Zeroizing<[u8;N]>` counts
+  (crypto-pq 61, noise 12, …) are fewer than the tree's at the read commit
+  (crypto-pq 78, noise 19, multisig 10, engine-core 10, scanner 9, plus
+  crates the brief does not list: chain-ingest 6, tx-builder 4,
+  bundle-producer 3, …). Counting rule here: every occurrence of the type
+  in non-test code (fields, signatures and locals), test-only decided by
+  `cfg`; the inventory counts fields only (251).
+- **`SSR-R1` against `LS-R2`.** `SSR-R1` (2026-11-08) had the types in
+  `shekyl-crypto-pq` lock themselves at construction; `LS-R2` asks for one
+  shared type. Rule 135's text is `SSR-R1`'s. Proposed text for rule 135's
+  second bullet, for Rick: "**The long-lived secret types are held in
+  locked storage.** Every long-lived secret type in every crate is
+  allocated from `shekyl-locked-pages`' arena, which locks its pages
+  (`mlock`; `VirtualLock` on Windows) and excludes them from core dumps
+  (`MADV_DONTDUMP`, `MADV_NOCORE`, a WER exclusion) when it maps them. A
+  caller gets the protection by holding the type, never by calling an OS
+  function itself. `docs/ci/inline-secret-fields.tsv` names them."
+- **Rule 135's binaries** list `shekyld`, `shekyl-cli` and
+  `shekyl-wallet-rpc`; `shekyl-rpc-tunnel` and the staking halves hold
+  long-lived secrets too.
+- **FOLLOWUPS** row "The long-lived secret types are not locked…" names
+  `SSR-R1` as its owner and "after the alpha.12 cut" as its blocker; the
+  owner is now `LS-R2`, and the blocker is this round's rulings.
+- **`memfd_secret`'s source and the shipped kernels** (`LS-Q4`).
+
+## 13. Evidence, and what the build brings
+
+Round 0's evidence is the probe read-back above: smaps `Locked:` and the
+`lo`/`dd` flags on Linux, the lock counts on FreeBSD and Windows, and the
+floor's timings. The build brings tests per platform that read the arena's
+pages back as locked and dump-excluded, each failing with the lock (or the
+advice) removed, and the macOS figures.
+
+## 14. The earlier round's ids (`SSR-`)
+
+- `SSR-R1` — **RETIRED 2026-12-28 into `LS-R2`** (one shared type,
+  every platform, before genesis). Its other clause, `x` from
+  `derive_output_secrets` retiring the two `x = ho + b` rows of
+  `docs/ci/secret-byte-locality.tsv`, stays as `SSR-Q4`.
+- `SSR-R2` — rule 44's decoder gate, after this work. Unchanged.
+- `SSR-Q1` — **RETIRED into `LS-Q7`** (which types are long-lived).
+- `SSR-Q2` — **RETIRED into `LS-Q1`, `LS-Q2` and `LS-Q3`** (where the bytes
+  live; what happens when locking fails).
+- `SSR-Q3` — **Answered (R-21, Rick, 2026-11-15; built).**
   `shekyl_crypto_pq::TxKey` (`tx_key.rs`): the transaction's 32-byte seed
-  behind a pointer (the scalar `r` and the KEM root are separately labelled
-  HKDF outputs of it, derived where they are used and wiped after), wiped on drop, never cloned or printed, with no accessor for its
-  bytes. It gives `R` (`public`, `public_bytes`) and builds outputs: every
-  output constructor and the encapsulation re-derivation take `&TxKey`.
-  - Constructors: `random` (every wallet-built transaction and the coinbase
-    template; fallible, `RandomnessUnavailable` when the OS source fails),
-    `from_genesis_seed` (the genesis tool: `GENESIS_TX_SEED`'s frame over
-    the network's `name_id` and the recipients), `from_intent_seed` (a
-    multisig spend), and `seeded`, only under the TEST_ONLY `seeded-rng` feature.
-    Each ends in the one split of the seed.
-  - Two named exits, each its own type. `StoredTxKey` is what the wallet
-    keeps for later OUTBOUND proofs (`store`, opened by `open`): the seed,
-    32 bytes in the record. Any 32 bytes are a seed, so a record opens;
-    whether it is a given transaction's is decided against that
-    transaction's `R` where it is used. `DisclosedTxKey` is what an
-    OUTBOUND proof publishes: the proof's wire format carries the seed, so
-    `disclose` signs with `r` and yields the seed, and the verifier reads
-    it back with `DisclosedTxKey::from_bytes` and checks its scalar against
-    the transaction's `R`.
-  - A caller that builds from one key more than once borrows it (the
-    template, the emission byte-identity test).
-  - No transaction-key row is left in the inventory: every reduction to
-    `r` happens in `shekyl-crypto-pq`.
-- `SSR-Q4` — The `x = ho + b` call sites against `derive_output_secrets`:
-  what each one needs that the function does not yet return.
-- `SSR-Q5` — The tests that observe the locking from outside the process,
-  per platform.
+  behind a pointer, wiped on drop, never cloned or printed, with no
+  accessor for its bytes; `StoredTxKey` is what the wallet keeps for
+  outbound proofs and `DisclosedTxKey` what a proof publishes. No
+  transaction-key row is left in the rule-36 inventory.
+- `SSR-Q4` — **OPEN.** The `x = ho + b` call sites
+  (`engine/local_keys.rs`, `stake_engine/helpers.rs`) against
+  `derive_output_secrets`: what each needs that the function does not yet
+  return. Not in Rick's brief; kept for the build.
+- `SSR-Q5` — **RETIRED into §13** (the tests that observe the locking).
