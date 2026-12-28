@@ -248,7 +248,15 @@ impl BlockStore {
 /// nothing.
 #[cfg(unix)]
 pub(crate) fn judge_directory(dir: &Path) -> Result<(), String> {
-    shekyl_os_account::directory::account_alone(dir, shekyl_os_account::effective_uid())
+    judge_directory_as(dir, shekyl_os_account::effective_uid())
+}
+
+/// Whether only the account `uid` can enter `dir`: the reason it is
+/// refused, or nothing. The install runs as the superuser and judges the
+/// half's directory as the half's account, the account that opens it.
+#[cfg(unix)]
+pub(crate) fn judge_directory_as(dir: &Path, uid: u32) -> Result<(), String> {
+    shekyl_os_account::directory::account_alone(dir, uid)
         .map(drop)
         .map_err(|fault| fault.clause(None))
 }

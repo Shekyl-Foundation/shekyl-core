@@ -770,11 +770,59 @@ fn an_install_refuses_a_directory_others_can_enter() {
     assert!(dir.path().join(RECORD_FILE).symlink_metadata().is_err());
 }
 
+/// The install judges the directory as the half's account, which opens
+/// it, and not as the account running the install, the superuser. A
+/// directory this account owns is refused for another account. Red edit:
+/// judge it as this process's account.
+#[test]
+fn an_install_judges_the_directory_as_the_halfs() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), "exit 9");
+    let half = HalfAccount {
+        uid: me().uid.checked_add(1).expect("another uid"),
+        gid: me().gid,
+    };
+    match install_with(dir.path(), half, &WrappingStore::KeyFile, &tools) {
+        Err(InstallError::Directory { why, .. }) => {
+            assert!(why.contains(&format!("(uid {})", half.uid)), "{why}");
+        }
+        other => panic!("expected the directory refusal, got {other:?}"),
+    }
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+    assert!(dir.path().join(RECORD_FILE).symlink_metadata().is_err());
+    assert!(dir.path().join(KEY_FILE).symlink_metadata().is_err());
+}
+
 /// The install's lock is the directory itself: a second holder blocks,
 /// and dropping the first releases it. The install holds that lock from
 /// its look at the record until the record is written.
+///
+/// A lock belongs to the open file, and a fork on another test's thread
+/// holds a copy of every descriptor open here until it execs, which keeps
+/// the lock past its drop. So this test runs itself again, alone on one
+/// thread in a process of its own, where nothing forks, and checks there.
 #[test]
 fn the_install_lock_is_the_directory() {
+    const ALONE: &str = "SHEKYL_KEYSTORE_LOCK_TEST_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let run = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "wrapping::tests::the_install_lock_is_the_directory",
+                "--test-threads=1",
+            ])
+            .env(ALONE, "1")
+            .output()
+            .expect("run this test alone");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && said.contains("test result: ok. 1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        return;
+    }
     let dir = store_dir();
     let held = lock_directory(dir.path()).expect("lock");
     let again = std::fs::File::open(dir.path()).expect("open");

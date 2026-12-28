@@ -44,7 +44,7 @@ use shekyl_os_account::key_file::{read_key_file, KeyFileError};
 use shekyl_os_account::private_file::{staged_file, Access, Create, CreateError, StagedWrite};
 use zeroize::Zeroizing;
 
-use crate::block_store::{judge_directory, BlockStore};
+use crate::block_store::{judge_directory_as, BlockStore};
 
 mod systemd;
 
@@ -542,8 +542,9 @@ pub fn detect_host() -> Host {
 
 /// Make `store` for the half whose keystore directory is `dir` and whose
 /// account is `account`: a new wrapping key in the store, then the record.
-/// The install runs as the superuser. It holds `dir` until the record's
-/// name exists, and that inode is already the half's, so a crash leaves
+/// The install runs as the superuser, and judges `dir` as `account`'s,
+/// the account that opens it: only that account may enter it. It holds
+/// `dir` until the record's name exists, and that inode is already the half's, so a crash leaves
 /// either no record or a record the half can read. A second install finds
 /// the record and does not replace the key.
 ///
@@ -565,7 +566,7 @@ fn install_with(
     tools: &Tools,
 ) -> Result<(), InstallError> {
     let _held = lock_directory(dir)?;
-    judge_directory(dir).map_err(|why| InstallError::Directory {
+    judge_directory_as(dir, account.uid).map_err(|why| InstallError::Directory {
         dir: dir.to_path_buf(),
         why,
     })?;
