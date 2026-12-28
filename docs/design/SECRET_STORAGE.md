@@ -132,11 +132,12 @@ time until the kernel refused.
 Locking costs 1–13 µs a page. **`memfd_secret`** is on by default on 6.8,
 6.12 and 7.0. Its mapping shows `/secretmem (deleted)`, VmFlags `dd`, no
 `lo`, `Locked: 0`. A 64 MiB `mmap` succeeds whatever the lock limit; the
-pages are then written one at a time. Under an 8 MiB limit (6.12, 7.0) the
-2,049th page's fault kills the process with SIGBUS; under a 64 MiB unit
-limit and under the 1–2 GiB login limits (6.8) all 16,384 pages are
-written. The kill point moves with the lock limit, so it is the limit, not
-the mapping's end. `MADV_POPULATE_WRITE` is `EINVAL` on it. macOS is owed.
+pages are then written one at a time. Run as a system unit on each kernel
+(6.8 on two hosts, 6.12, 7.0): under systemd's 8 MiB limit the 2,049th
+page's fault kills the process with SIGBUS, and under `LimitMEMLOCK=64M`
+all 16,384 pages are written. The same kernel at two limits moves the kill
+point with the limit, so it is the limit, not the mapping's end.
+`MADV_POPULATE_WRITE` is `EINVAL` on it. macOS is owed.
 
 ## 3. `LS-Q1` — where the locking code lives
 
@@ -216,8 +217,12 @@ can be refused (`LS-Q3`).
 `tx_meta.tx_keys` is held in memory while the wallet is open
 (`WalletLedger.tx_meta`, `shekyl-engine-state/src/wallet_ledger.rs:240`),
 so every `StoredTxKey` the wallet has ever made is resident. In the arena
-they cost 32 bytes each: 1,000 sends fill 8 pages, 100,000 fill 782, under
-the Linux unit's 2,047.
+they cost 32 bytes each, 128 a page. A desk wallet holds them, so the
+limits that count are a desk wallet's: with no persona (3 fixed pages),
+FreeBSD's 64 KiB login limit is passed at about 1,660 sends, and an 8 MiB
+Linux login limit at about 261,000. Windows is not bounded by its default:
+the arena raises its own working-set minimum (`LS-Q5`). A FreeBSD wallet
+with one serving persona is past its login limit with no sends at all.
 - (i) Keep them in the arena. No format change; the wallet's arena grows
   by a page per 128 sends.
 - (ii) Keep them out of memory: the ledger loads without them and a proof
@@ -226,10 +231,13 @@ the Linux unit's 2,047.
   block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
   148's inventory.
 
-**Pick: (i).** The growth is a page per 128 sends, and the arena's growth
-path already handles it; (ii) buys back pages a desk wallet can afford at
-the cost of a format change. Reopen if a measured wallet's arena reaches
-its platform's limit through its sent keys.
+**Pick: (i).** Only on FreeBSD does a desk wallet reach its limit through
+its sent keys, and there (ii) does not rescue it: a persona alone passes
+that limit, and the wallet then runs unlocked and says so (`LS-Q3`). On
+Linux and Windows the growth is a page per 128 sends inside what the arena
+already handles. (ii) costs a format change for that one case. Reopen if
+a wallet on Linux, Windows or macOS reaches its limit through its sent
+keys.
 
 ## 5. `LS-Q3` — when the lock is refused
 
@@ -376,6 +384,12 @@ a `long` row whose type is not the arena's fails.
   ephemerals, `fips204` keys, `ed25519_dalek::SigningKey`,
   `x25519_dalek::StaticSecret`. The scan names each foreign secret type,
   and a field of one is a row like any other.
+- Fields typed by a generic or associated scalar: `C::F` in
+  `shekyl-dkg`'s `ThresholdKeys` (`scalar`, `offset`) and
+  `<Ed25519 as Ciphersuite>::F` in `RerandomizedOutput`
+  (`shekyl-fcmp-proofs/src/sal/mod.rs`), which name no secret type. The
+  scan treats a field whose type is a type parameter's or a ciphersuite's
+  `F` as one that needs a row, public or not.
 - Fields the walk did not reach because they are in `AllKeysBlob`'s
   constructor-built fields and the persona key structs
   (`account.rs:407`, `:414`, `:423`; `archival_p_halves.rs:557`, `:604`):
