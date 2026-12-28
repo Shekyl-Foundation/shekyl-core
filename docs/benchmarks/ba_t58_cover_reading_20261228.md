@@ -60,6 +60,16 @@ own report.
 and stagenet has its own genesis and ports and no seeds, so the nodes find
 each other through `p2p-peer`.
 
+**Set up 2026-12-28, before the run.** Each node runs the run's binaries
+from the run's own directory, as a service unit of its own beside the
+host's. The nodes name each other's clearnet addresses in `p2p-peer`. A
+clearnet session does not pass on onion addresses, so the Tor side needs
+seeds of its own: each load host's node keeps one onion for the run
+(`tor-onion-key-file`), and every node names the load hosts' onions in
+`p2p-peer`. The measuring nodes keep the default, an onion new at every
+start. The load hosts mine, with two threads each. Stagenet's genesis is
+`8867ba9e194c155ad0fe1f7bfdf1c613fea362c088aabab4c2766faf81ea8df2`.
+
 **Subject.** Four measuring nodes of the test fleet, each in the default
 setup: managed Tor and clearnet both on.
 
@@ -78,7 +88,11 @@ keep running; stagenet runs beside them in its own data directory.
 
 **The two builds.** Both from one commit of `dev`: the first `dev` commit
 that contains #2127's merge, named by a dated line added here before the
-run starts.
+run starts. **Named 2026-12-28:** `dev` `000647c81e`, #2127's merge. Built
+at toolchain 1.97.1 with `cargo xtask build`, `--measurement-spans` for the
+measuring builds; the floor device built its own. The `unpaced` source
+differs from `dev` by the patch beside this record and nothing else, and
+the two builds' wallet servers are the same bytes.
 
 - **`paced`:** `dev` as it is.
 - **`unpaced`:** `dev` with one line changed, kept beside this record as
@@ -107,12 +121,15 @@ along other nodes' stems (its relay's "a stem was sent" line for a
 transaction it did not originate). During warm-up the stressnet harness
 runs its high-input ladder, 1 to 22 inputs, on all four load hosts. **The
 48 hours start on Rick's go after warm-up**, and count from the first
-daemon start on the run's builds.
+daemon start on the run's builds. The warm-up runs the same builds; at
+the go every measuring node is started again, and the 48 hours count from
+that start.
 
 **The load.** The stressnet harness on each load host with its
 second-iteration settings (`shekyl-dev`
 `stressnet/config/alpha13_fleet_iter2.yaml`) carried into a stagenet
-configuration of its own:
+configuration of its own (`stressnet/config/ba_t58_stagenet.yaml`, at
+`shekyl-dev` `794ff712`, **named 2026-12-28**):
 
 - pointed at stagenet and at `dev`'s current RPC names, as a fresh run,
   not a resumed one;
