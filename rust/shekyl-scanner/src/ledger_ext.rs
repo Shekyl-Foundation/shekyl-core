@@ -54,11 +54,8 @@ pub trait TransferDetailsExt {
     /// design.
     fn from_wallet_output(output: &WalletOutput, block_height: BlockHeight) -> Self;
 
-    /// Set the row's two leaf fields from how the published `0x07` entry
-    /// stands against the key set's derivation
-    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5): `unspendable` and
-    /// `record_differs` together, for every key set, so a row cannot carry
-    /// one without the other.
+    /// Set the row's leaf mark from how the published `0x07` entry stands
+    /// against the key set's derivation (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
     fn take_leaf(&mut self, leaf: LeafPublication);
 }
 
@@ -116,16 +113,14 @@ impl TransferDetailsExt for TransferDetails {
             // pscan funding path as `spendable_height` (GF4b-6,
             // ARCHIVAL_GF4B_BACKING_LINEAGE.md §3.6).
             eligible_height: eligible_height(block_height, output.additional_timelock()),
-            unspendable: None,
-            record_differs: false,
+            leaf_mark: shekyl_engine_state::LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: ReceiveAttribution::default(),
         }
     }
 
     fn take_leaf(&mut self, leaf: LeafPublication) {
-        self.unspendable = leaf.unspendable();
-        self.record_differs = leaf.record_differs();
+        self.leaf_mark = leaf.mark();
     }
 }
 

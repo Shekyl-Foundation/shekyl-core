@@ -308,10 +308,12 @@ pub fn transaction_for_recipient(
     for (position, ()) in tx_key.place(vec![(); n_outputs]) {
         let out = construct_output(
             position,
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            recipient_spend_pub,
-            recipient_anchor,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                recipient_spend_pub,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                *recipient_anchor,
+            ),
             BENCH_AMOUNT,
         )
         // Precondition of this fixture: `recipient_pk` is a valid hybrid KEM
@@ -639,10 +641,12 @@ mod tests {
     fn first_output_data(recipient_pk: &HybridKemPublicKey) -> OutputData {
         construct_output(
             fresh_tx_key().output_positions(1).at(0).unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &fake_spend_key_bytes(),
-            &BENCH_CLAIM_ANCHOR,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &fake_spend_key_bytes(),
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                BENCH_CLAIM_ANCHOR,
+            ),
             BENCH_AMOUNT,
         )
         .expect("construct_output succeeds for valid bench inputs")

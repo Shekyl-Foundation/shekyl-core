@@ -77,10 +77,12 @@ fn real_output(rng: &mut ChaCha20Rng, amount: u64) -> OutputData {
     let tx_secret = TxKey::seeded(Scalar::random(rng).to_bytes());
     construct_output(
         tx_secret.output_positions(1).at(0).unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         amount,
     )
     .expect("construct decoy output")
@@ -100,10 +102,12 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
             .output_positions(usize::try_from(spent_index).unwrap() + 1)
             .at(spent_index)
             .unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount,
     )
     .expect("construct spent output");
@@ -239,10 +243,12 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
             .output_positions(1)
             .at(0)
             .unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount - 1_000_000,
     )
     .expect("construct payment output");

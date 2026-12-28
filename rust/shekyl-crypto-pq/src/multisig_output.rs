@@ -49,8 +49,8 @@ use crate::kem::{HybridKemSecretKey, X25519_KEM_CT_LEN};
 use crate::key_image::KeyImage;
 use crate::keys::SpendPublicKey;
 use crate::leaf_commitment::{
-    pqc_leaf_opening, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
-    PQC_LEAF_POINT_LEN,
+    pqc_leaf_opening, EntryAgreement, PqcLeafCommitment, PqcLeafCommitmentError, PqcLeafEntry,
+    PQC_LEAF_ENTRY_LEN, PQC_LEAF_POINT_LEN,
 };
 use crate::multisig::{multisig_key_hash, MultisigCommittedForm, MULTISIG_KEY_HASH_LEN};
 use crate::output::{
@@ -494,16 +494,15 @@ pub(crate) fn open_multisig_entry(
         .map_err(|_| MultisigReceiveError::GroupSize)?;
     let derived = pqc_leaf_opening(group_combined_ss, output_index, &committed.to_bytes())
         .map_err(|_| MultisigReceiveError::LeafMismatch)?
-        .entry_for(&member.group_anchor, amount)
-        .to_bytes();
-    // Both compares are constant time: the derived entry is a function of
-    // the group's secret scan material.
-    let (derived_point, derived_record) = derived.split_at(PQC_LEAF_POINT_LEN);
-    let (published_point, published_record) = published_leaf.split_at(PQC_LEAF_POINT_LEN);
-    if !bool::from(derived_point.ct_eq(published_point)) {
-        return Err(MultisigReceiveError::LeafMismatch);
-    }
-    let record_differs = !bool::from(derived_record.ct_eq(published_record));
+        .entry_for(&member.group_anchor, amount);
+    // [`PqcLeafEntry::agree`] is the compare a solo scan uses too. A point
+    // that is not the group's is not the group's coin; a record that is
+    // not, beside the group's point, is the coin and marked to be moved.
+    let record_differs = match derived.agree(PqcLeafEntry::from_bytes(*published_leaf)) {
+        EntryAgreement::PointDiffers => return Err(MultisigReceiveError::LeafMismatch),
+        EntryAgreement::Same => false,
+        EntryAgreement::RecordDiffers => true,
+    };
 
     // --- This member's own entry: the group can spend the output either way. ---
 

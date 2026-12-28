@@ -69,15 +69,7 @@ fn built(net: Network, slot: u32, amounts: [u64; RELEASE_OUTPUTS]) -> Vec<Output
         .place(amounts.to_vec())
         .into_iter()
         .map(|(position, amount)| {
-            construct_output(
-                position,
-                dest.x25519_pk(),
-                dest.ml_kem_ek(),
-                dest.spend_pk().as_canonical_bytes(),
-                dest.anchor(),
-                amount,
-            )
-            .expect("an output builds")
+            construct_output(position, dest.recipient(), amount).expect("an output builds")
         })
         .collect()
 }

@@ -1150,53 +1150,68 @@
                             }
                           },
                           {
-                            "name": "unspendable",
+                            "name": "leaf_mark",
                             "ty": {
-                              "name": "Option<T>",
+                              "name": "LeafMark",
                               "ty": {
-                                "Option": {
-                                  "name": "UnspendableReason",
-                                  "ty": {
-                                    "Enum": [
-                                      {
-                                        "name": "PqcLeafMismatch",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "PqcLeafEntryAbsent",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigEntryAbsent",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigGroupSize",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigHashesUndecryptable",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigMemberDecap",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigMemberKeyHash",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigDuplicateKeyHash",
-                                        "ty": "UnitVariant"
-                                      },
-                                      {
-                                        "name": "MultisigLeafMismatch",
-                                        "ty": "UnitVariant"
+                                "Enum": [
+                                  {
+                                    "name": "Spendable",
+                                    "ty": "UnitVariant"
+                                  },
+                                  {
+                                    "name": "RecordDiffers",
+                                    "ty": "UnitVariant"
+                                  },
+                                  {
+                                    "name": "Unspendable",
+                                    "ty": {
+                                      "NewtypeVariant": {
+                                        "name": "UnspendableReason",
+                                        "ty": {
+                                          "Enum": [
+                                            {
+                                              "name": "PqcLeafMismatch",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "PqcLeafEntryAbsent",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigEntryAbsent",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigGroupSize",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigHashesUndecryptable",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigMemberDecap",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigMemberKeyHash",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigDuplicateKeyHash",
+                                              "ty": "UnitVariant"
+                                            },
+                                            {
+                                              "name": "MultisigLeafMismatch",
+                                              "ty": "UnitVariant"
+                                            }
+                                          ]
+                                        }
                                       }
-                                    ]
+                                    }
                                   }
-                                }
+                                ]
                               }
                             }
                           },
@@ -2568,53 +2583,68 @@
                                     }
                                   },
                                   {
-                                    "name": "unspendable",
+                                    "name": "leaf_mark",
                                     "ty": {
-                                      "name": "Option<T>",
+                                      "name": "LeafMark",
                                       "ty": {
-                                        "Option": {
-                                          "name": "UnspendableReason",
-                                          "ty": {
-                                            "Enum": [
-                                              {
-                                                "name": "PqcLeafMismatch",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "PqcLeafEntryAbsent",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigEntryAbsent",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigGroupSize",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigHashesUndecryptable",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigMemberDecap",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigMemberKeyHash",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigDuplicateKeyHash",
-                                                "ty": "UnitVariant"
-                                              },
-                                              {
-                                                "name": "MultisigLeafMismatch",
-                                                "ty": "UnitVariant"
+                                        "Enum": [
+                                          {
+                                            "name": "Spendable",
+                                            "ty": "UnitVariant"
+                                          },
+                                          {
+                                            "name": "RecordDiffers",
+                                            "ty": "UnitVariant"
+                                          },
+                                          {
+                                            "name": "Unspendable",
+                                            "ty": {
+                                              "NewtypeVariant": {
+                                                "name": "UnspendableReason",
+                                                "ty": {
+                                                  "Enum": [
+                                                    {
+                                                      "name": "PqcLeafMismatch",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "PqcLeafEntryAbsent",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigEntryAbsent",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigGroupSize",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigHashesUndecryptable",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigMemberDecap",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigMemberKeyHash",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigDuplicateKeyHash",
+                                                      "ty": "UnitVariant"
+                                                    },
+                                                    {
+                                                      "name": "MultisigLeafMismatch",
+                                                      "ty": "UnitVariant"
+                                                    }
+                                                  ]
+                                                }
                                               }
-                                            ]
+                                            }
                                           }
-                                        }
+                                        ]
                                       }
                                     }
                                   },

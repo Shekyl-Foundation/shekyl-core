@@ -16,7 +16,7 @@ use crate::{
     ledger_block::{BlockchainTip, LedgerBlock, ReorgBlocks},
     staking_block::StakingBlock,
     sync_state_block::SyncStateBlock,
-    transfer::{TransferDetails, SPENDABLE_AGE},
+    transfer::{LeafMark, TransferDetails, SPENDABLE_AGE},
     tx_meta_block::{ScannedPoolTx, TxMetaBlock, TxSecretKey, TxSecretKeys},
 };
 use shekyl_types::{BlockHash, BlockHeight};
@@ -41,8 +41,7 @@ fn mk_transfer(seed: u8, block_height: u64) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(block_height) + SPENDABLE_AGE,
-        unspendable: None,
-        record_differs: false,
+        leaf_mark: LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }

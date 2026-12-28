@@ -80,10 +80,12 @@ pub fn setup(num_outputs: usize, amount_base: u64) -> TestContext {
         let amount = amount_base + index;
         let od = construct_output(
             positions.at(index).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_pubkey,
-            &TEST_CLAIM_ANCHOR,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &spend_pubkey,
+                &pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+            ),
             amount,
         )
         .expect("construct_output");

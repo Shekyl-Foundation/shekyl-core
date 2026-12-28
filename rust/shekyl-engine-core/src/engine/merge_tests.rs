@@ -1600,7 +1600,7 @@ fn the_exit_rows_of_a_batch_join_the_ledger_with_it() {
 #[test]
 fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
     let mut differing = exit_row(0xE1, 1);
-    differing.details.record_differs = true;
+    differing.details.leaf_mark = shekyl_engine_state::LeafMark::RecordDiffers;
     let differing_tx = hex::encode(differing.details.tx_hash);
     let plain = exit_row(0xE2, 1);
     let plain_tx = hex::encode(plain.details.tx_hash);
@@ -1625,7 +1625,7 @@ fn an_exit_row_whose_record_differs_is_logged_with_its_slot_and_transaction() {
     assert!(ledger
         .exit_transfers()
         .iter()
-        .all(|row| row.details.unspendable.is_none()));
+        .all(|row| row.details.unspendable().is_none()));
 }
 
 /// A drain mined later in the batch that carried the release marks the

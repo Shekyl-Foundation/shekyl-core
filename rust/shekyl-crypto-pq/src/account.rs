@@ -466,6 +466,19 @@ impl AllKeysBlob {
         )
     }
 
+    /// This account as the recipient a change output is built to: its
+    /// spend point, the view key's Montgomery image, its encapsulation
+    /// key and its claim anchor, one value.
+    #[must_use]
+    pub fn payment_recipient(&self) -> crate::recipient::SoloRecipient<'_> {
+        crate::recipient::SoloRecipient::mapped(
+            self.spend_pk.as_canonical_bytes(),
+            &self.x25519_pk,
+            &self.ml_kem_ek,
+            self.claim_anchor(),
+        )
+    }
+
     /// The encoded receive address this blob derives. The one
     /// constructor that knows how the blob's public fields become a
     /// [`shekyl_address::ShekylAddress`] — callers do not re-slice.

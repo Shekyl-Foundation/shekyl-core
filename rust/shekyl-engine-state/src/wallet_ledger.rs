@@ -971,6 +971,7 @@ fn abandon_write_left(state: SendState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LeafMark;
     use crate::{
         bookkeeping_block::BOOKKEEPING_BLOCK_VERSION, ledger_block::LEDGER_BLOCK_VERSION,
         staking_block::STAKING_BLOCK_VERSION, sync_state_block::SYNC_STATE_BLOCK_VERSION,
@@ -1251,8 +1252,7 @@ mod tests {
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(block_height)
                 + crate::transfer::SPENDABLE_AGE,
-            unspendable: None,
-            record_differs: false,
+            leaf_mark: LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: crate::ReceiveAttribution::default(),
         }

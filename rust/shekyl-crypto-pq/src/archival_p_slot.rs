@@ -173,6 +173,17 @@ impl ExitDestination {
         &self.anchor
     }
 
+    /// This destination as the recipient an output is built to.
+    #[must_use]
+    pub fn recipient(&self) -> crate::recipient::SoloRecipient<'_> {
+        crate::recipient::SoloRecipient::mapped(
+            self.spend_pk.as_canonical_bytes(),
+            &self.x25519_pk,
+            self.ml_kem_ek.as_slice(),
+            self.anchor,
+        )
+    }
+
     /// Wire width, in the order [`Self::write_to`] lays the fields out: the
     /// spend key, the X25519 key, the encapsulation key, then the anchor.
     pub(super) const WIRE_BYTES: usize = std::mem::size_of::<SpendPublicKey>()

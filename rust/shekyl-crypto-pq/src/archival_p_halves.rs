@@ -741,6 +741,7 @@ impl PersonaCustodyKeys {
         PersonaDestination {
             spend_pk: self.spend_pk,
             view_pk: self.view_pk,
+            view_x25519: self.x25519_pk,
             ml_kem_ek: Box::new(self.ml_kem_ek),
             anchor: self.persona_anchor,
         }

@@ -932,13 +932,15 @@ exit outputs build and slice 2 lands second binds the exit anchor
 
 ### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
 
-**The scan's three outcomes.** The scanner compares the published
-entry's point and its record separately, in constant time
-(`LeafPublication`, `rust/shekyl-scanner/src/leaf_publication.rs`), and
-so does a group's receive check (`open_multisig_entry`,
-`rust/shekyl-crypto-pq/src/multisig_output.rs`). The transaction
-builder checks only the leaf point
-(`rust/shekyl-tx-builder/src/sign.rs:784-793`).
+**The scan's three outcomes.** One compare, [`PqcLeafEntry::agree`]
+(`rust/shekyl-crypto-pq/src/leaf_commitment.rs`), reads the published
+entry's point and its record in constant time. The scanner applies it
+as [`LeafPublication`] (`rust/shekyl-scanner/src/leaf_publication.rs`)
+and stores [`LeafMark`] on the row. A group's receive check
+(`open_multisig_entry`, `rust/shekyl-crypto-pq/src/multisig_output.rs`)
+applies the same compare: another point is not the coin, another record
+beside the group's point is. The transaction builder checks only the
+leaf point (`rust/shekyl-tx-builder/src/sign.rs`).
 
 | The published entry | State | Why |
 | --- | --- | --- |
@@ -948,10 +950,9 @@ builder checks only the leaf point
 
 One policy applies the table for every key set the wallet scans, its
 own, a persona's and a slot's exit keys
-(`LeafPublication::unspendable`, `LeafPublication::record_differs`), and
-one setter writes both fields of a ledger row
-(`TransferDetailsExt::take_leaf`). The third row is the row's
-`record_differs`, never folded into `PqcLeafMismatch`
+(`LeafPublication::mark`), and one setter writes the row's `leaf_mark`
+(`TransferDetailsExt::take_leaf`). The third row is
+`LeafMark::RecordDiffers`, never folded into `PqcLeafMismatch`
 (`LEDGER_BLOCK_VERSION` 20, `WALLET_LEDGER_FORMAT_VERSION` 38). An exit
 row reads it from its details.
 A group's check refuses another point as
@@ -1237,7 +1238,7 @@ the amount.
 | Address and multisig address | One 32-byte field each, in place (§12.1) |
 | Group descriptor, member file | The members' anchors; the member's 32-byte claim seed (§12.3, §12.8) |
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
-| Scanner and ledger | The record-only outcome, `record_differs` on each ledger row and group coin, with their bumps (§12.5) |
+| Scanner and ledger | The record-only outcome: `LeafMark` on a wallet row, `record_differs` on a group coin, with their bumps (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
 | Persona keys | Two anchors per slot, derived at open and cached by the wallet (built, slices 6a and 6b); the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |

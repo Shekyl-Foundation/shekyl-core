@@ -95,10 +95,12 @@ fn make_recipient_output_info(
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        keys.keys.spend_pk.as_canonical_bytes(),
-        &keys.keys.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            keys.keys.spend_pk.as_canonical_bytes(),
+            &keys.keys.x25519_pk,
+            &keys.keys.ml_kem_ek,
+            keys.keys.claim_anchor(),
+        ),
         amount,
     )
     .expect("construct_output succeeds for synthetic recipient");
@@ -158,10 +160,12 @@ fn source_secrets_bundle_returns_deterministic_bundle() {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        keys.keys.spend_pk.as_canonical_bytes(),
-        &keys.keys.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            keys.keys.spend_pk.as_canonical_bytes(),
+            &keys.keys.x25519_pk,
+            &keys.keys.ml_kem_ek,
+            keys.keys.claim_anchor(),
+        ),
         12345,
     )
     .unwrap();
@@ -202,10 +206,12 @@ fn source_secrets_bundle_rejects_low_order_x25519_component() {
             .output_positions(1)
             .at(0)
             .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        keys.keys.spend_pk.as_canonical_bytes(),
-        &keys.keys.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            keys.keys.spend_pk.as_canonical_bytes(),
+            &keys.keys.x25519_pk,
+            &keys.keys.ml_kem_ek,
+            keys.keys.claim_anchor(),
+        ),
         1,
     )
     .unwrap();
@@ -305,10 +311,12 @@ fn source_secrets_bundle_byte_identical_against_legacy_chain() {
     for (output_index, tx_hash) in inputs.iter().copied() {
         let constructed = construct_output(
             shekyl_crypto_pq::TxKey::seeded(TEST_TX_KEY_SECRET).position_at_any_index(output_index),
-            &keys.keys.x25519_pk,
-            &keys.keys.ml_kem_ek,
-            keys.keys.spend_pk.as_canonical_bytes(),
-            &keys.keys.claim_anchor(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                keys.keys.spend_pk.as_canonical_bytes(),
+                &keys.keys.x25519_pk,
+                &keys.keys.ml_kem_ek,
+                keys.keys.claim_anchor(),
+            ),
             12_345u64.wrapping_add(output_index),
         )
         .expect("construct_output succeeds for self-paid synthetic output");
@@ -623,10 +631,12 @@ fn engine_derived_bundle_signs_through_tx_builder_end_to_end() {
                     .output_positions(usize::try_from(output_index).unwrap() + 1)
                     .at(output_index)
                     .unwrap(),
-                &keys.keys.x25519_pk,
-                &keys.keys.ml_kem_ek,
-                &recipient_spend_pk,
-                &keys.keys.claim_anchor(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &recipient_spend_pk,
+                    &keys.keys.x25519_pk,
+                    &keys.keys.ml_kem_ek,
+                    keys.keys.claim_anchor(),
+                ),
                 amount,
             )
             .expect("construct_output succeeds for synthetic recipient");
@@ -1078,10 +1088,12 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
             .output_positions(usize::try_from(input_index).unwrap() + 1)
             .at(input_index)
             .unwrap(),
-        &keys.keys.x25519_pk,
-        &keys.keys.ml_kem_ek,
-        &recipient_spend_pk,
-        &keys.keys.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient_spend_pk,
+            &keys.keys.x25519_pk,
+            &keys.keys.ml_kem_ek,
+            keys.keys.claim_anchor(),
+        ),
         input_amount,
     )
     .expect("construct_output succeeds for synthetic funding output");
@@ -1342,10 +1354,12 @@ fn source_secrets_bundle_diverges_across_distinct_seeds() {
             .output_positions(6)
             .at(5)
             .unwrap(),
-        &keys_a.keys.x25519_pk,
-        &keys_a.keys.ml_kem_ek,
-        keys_a.keys.spend_pk.as_canonical_bytes(),
-        &keys_a.keys.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            keys_a.keys.spend_pk.as_canonical_bytes(),
+            &keys_a.keys.x25519_pk,
+            &keys_a.keys.ml_kem_ek,
+            keys_a.keys.claim_anchor(),
+        ),
         777,
     )
     .unwrap();

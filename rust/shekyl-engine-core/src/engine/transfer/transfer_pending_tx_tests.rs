@@ -218,10 +218,12 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        &test_recipient_spend_pk(),
-        &test_account_blob().claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &test_recipient_spend_pk(),
+            &blob.x25519_pk,
+            &blob.ml_kem_ek,
+            test_account_blob().claim_anchor(),
+        ),
         amount,
     )
     .expect("construct_output for test wallet output");
@@ -315,10 +317,12 @@ fn populate_ledger(
                     .output_positions(usize::try_from(output_index).unwrap() + 1)
                     .at(output_index)
                     .unwrap(),
-                &blob.x25519_pk,
-                &blob.ml_kem_ek,
-                &test_recipient_spend_pk(),
-                &test_account_blob().claim_anchor(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &test_recipient_spend_pk(),
+                    &blob.x25519_pk,
+                    &blob.ml_kem_ek,
+                    test_account_blob().claim_anchor(),
+                ),
                 amount,
             )
             .expect("construct_output for test ledger output");
@@ -828,10 +832,12 @@ async fn funded_ledger_and_unregistered_tree_on(
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &blob.x25519_pk,
-            &blob.ml_kem_ek,
-            &test_recipient_spend_pk(),
-            &test_account_blob().claim_anchor(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &test_recipient_spend_pk(),
+                &blob.x25519_pk,
+                &blob.ml_kem_ek,
+                test_account_blob().claim_anchor(),
+            ),
             amt,
         )
         .expect("construct_output for consistent tree leaf");
@@ -3197,10 +3203,12 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        &test_recipient_spend_pk(),
-        &test_account_blob().claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &test_recipient_spend_pk(),
+            &blob.x25519_pk,
+            &blob.ml_kem_ek,
+            test_account_blob().claim_anchor(),
+        ),
         input_amount,
     )
     .expect("construct funding output");
@@ -3306,10 +3314,12 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
                     .output_positions(usize::try_from(index).unwrap() + 1)
                     .at(index)
                     .unwrap(),
-                &blob.x25519_pk,
-                &blob.ml_kem_ek,
-                &test_recipient_spend_pk(),
-                &test_account_blob().claim_anchor(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &test_recipient_spend_pk(),
+                    &blob.x25519_pk,
+                    &blob.ml_kem_ek,
+                    test_account_blob().claim_anchor(),
+                ),
                 amount,
             )
             .expect("construct change output");

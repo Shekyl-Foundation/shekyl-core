@@ -47,7 +47,7 @@ use std::hint::black_box;
 
 use shekyl_curve_primitives::Commitment;
 use shekyl_engine_state::{
-    transfer::SPENDABLE_AGE, BlockchainTip, LedgerBlock, TransferDetails, WalletLedger,
+    transfer::SPENDABLE_AGE, BlockchainTip, LeafMark, LedgerBlock, TransferDetails, WalletLedger,
 };
 
 fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
@@ -76,8 +76,7 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(height) + SPENDABLE_AGE,
-        unspendable: None,
-        record_differs: false,
+        leaf_mark: LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

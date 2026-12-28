@@ -234,7 +234,7 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
     );
     assert_eq!(ledger.transfers.len(), 1);
     let td = &ledger.transfers[0];
-    assert_eq!(td.unspendable, Some(UnspendableReason::PqcLeafMismatch));
+    assert_eq!(td.unspendable(), Some(UnspendableReason::PqcLeafMismatch));
     assert_eq!(
         td.tx_hash, sender_tx_hash,
         "the row names the sender's transaction (rule 82)"
@@ -278,8 +278,8 @@ fn a_marked_output_reaches_the_ledger_row_spendable_and_in_the_balance() {
     );
     assert_eq!(ledger.transfers.len(), 1);
     let td = &ledger.transfers[0];
-    assert_eq!(td.unspendable, None);
-    assert!(td.record_differs);
+    assert_eq!(td.unspendable(), None);
+    assert!(td.record_differs());
     assert!(spendable_at_far_tip(td, &no_locks()));
     let horizon = shekyl_engine_state::SpendHorizon::at_tip(
         shekyl_types::BlockHeight::from_raw(u64::MAX),

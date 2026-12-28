@@ -32,14 +32,7 @@ fuzz_target!(|data: &[u8]| {
     let output_index = 0u64;
     // R-34: the position comes from the key's order, as a wallet's does.
     let (position, ()) = tx_key.place(vec![()]).into_iter().next().unwrap();
-    let od = match construct_output(
-        position,
-        &pk.x25519,
-        &pk.ml_kem,
-        &spend_key_bytes,
-        &ClaimAnchor::from_wire_unverified([0xa5; 32]),
-        amount,
-    ) {
+    let od = match construct_output(position, shekyl_crypto_pq::recipient::SoloRecipient::mapped(&spend_key_bytes, &pk.x25519, &pk.ml_kem, ClaimAnchor::from_wire_unverified([0xa5; 32])), amount) {
         Ok(od) => od,
         Err(_) => return,
     };

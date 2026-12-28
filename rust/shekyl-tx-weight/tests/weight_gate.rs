@@ -102,10 +102,12 @@ fn enc_field() -> EncryptedOutputField {
     let tx_key = shekyl_crypto_pq::TxKey::random().expect("the OS draws a key");
     shekyl_crypto_pq::output::construct_output(
         tx_key.output_positions(1).at(0).unwrap(),
-        &pk.x25519,
-        &pk.ml_kem,
-        &spend,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &spend,
+            &pk.x25519,
+            &pk.ml_kem,
+            TEST_CLAIM_ANCHOR,
+        ),
         1,
     )
     .expect("an output constructs")

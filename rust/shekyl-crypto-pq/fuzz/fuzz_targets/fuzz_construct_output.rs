@@ -38,14 +38,7 @@ fuzz_target!(|data: &[u8]| {
         Err(_) => return,
     };
 
-    let od = match construct_output(
-        position,
-        &pk.x25519,
-        &pk.ml_kem,
-        &spend_key,
-        &ClaimAnchor::from_wire_unverified([0xa5; 32]),
-        amount,
-    ) {
+    let od = match construct_output(position, shekyl_crypto_pq::recipient::SoloRecipient::mapped(&spend_key, &pk.x25519, &pk.ml_kem, ClaimAnchor::from_wire_unverified([0xa5; 32])), amount) {
         Ok(od) => od,
         Err(_) => return,
     };

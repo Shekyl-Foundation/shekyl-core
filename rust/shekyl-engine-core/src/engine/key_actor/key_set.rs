@@ -210,7 +210,7 @@ pub(crate) struct RecognizedOutput {
     /// The output: its place on the chain, its amount and opening, its key
     /// image, the ciphertext and handle a later spend is built from, and
     /// its leaf standing: a record beside the derived point
-    /// (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`) is `details.record_differs`.
+    /// (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`) is `details.record_differs()()`.
     pub(crate) details: TransferDetails,
 }
 
@@ -414,10 +414,12 @@ mod tests {
                 positions
                     .at(u64::try_from(place).expect("a small index"))
                     .expect("the position exists"),
-                to.x25519_pk(),
-                to.ml_kem_ek(),
-                to.spend_pk().as_canonical_bytes(),
-                to.anchor(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    to.spend_pk().as_canonical_bytes(),
+                    to.x25519_pk(),
+                    to.ml_kem_ek(),
+                    *to.anchor(),
+                ),
                 amount,
             )
             .expect("construct an output to the exit keys");
@@ -520,8 +522,8 @@ mod tests {
             );
             assert_eq!(details.internal_output_index.to_raw(), place_u64);
             assert_eq!(details.block_height, BlockHeight::from_raw(HEIGHT));
-            assert_eq!(details.unspendable, None);
-            assert!(!details.record_differs);
+            assert_eq!(details.unspendable(), None);
+            assert!(!details.record_differs());
             assert_eq!(
                 details.output_handle,
                 Some(signer.output_handle(&details.tx_hash, place_u64))
@@ -595,10 +597,10 @@ mod tests {
             .await
             .expect("the key owner reads the transaction");
         assert_eq!(found.len(), AMOUNTS.len());
-        assert!(found[0].details.record_differs);
-        assert_eq!(found[0].details.unspendable, None);
-        assert!(!found[1].details.record_differs);
-        assert_eq!(found[1].details.unspendable, None);
+        assert!(found[0].details.record_differs());
+        assert_eq!(found[0].details.unspendable(), None);
+        assert!(!found[1].details.record_differs());
+        assert_eq!(found[1].details.unspendable(), None);
     }
 
     // An output published with another leaf point cannot be spent, since a
@@ -611,12 +613,12 @@ mod tests {
             .await
             .expect("the key owner reads the transaction");
         assert_eq!(found.len(), AMOUNTS.len());
-        assert!(!found[0].details.record_differs);
+        assert!(!found[0].details.record_differs());
         assert_eq!(
-            found[0].details.unspendable,
+            found[0].details.unspendable(),
             Some(UnspendableReason::PqcLeafMismatch)
         );
-        assert_eq!(found[1].details.unspendable, None);
+        assert_eq!(found[1].details.unspendable(), None);
     }
 
     // The key owner's longest recognising step and the open's exit-key

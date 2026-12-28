@@ -14,9 +14,8 @@
 //! set the wallet scans: [`LeafPublication::unspendable`] and
 //! [`LeafPublication::record_differs`].
 
-use shekyl_crypto_pq::leaf_commitment::{PQC_LEAF_ENTRY_LEN, PQC_LEAF_POINT_LEN};
-use shekyl_engine_state::UnspendableReason;
-use subtle::ConstantTimeEq;
+use shekyl_crypto_pq::leaf_commitment::{EntryAgreement, PqcLeafEntry, PQC_LEAF_ENTRY_LEN};
+use shekyl_engine_state::{LeafMark, UnspendableReason};
 
 /// How the published `0x07` entry stands against one key set's derivation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,15 +43,22 @@ impl LeafPublication {
         let Some(published) = published else {
             return Self::Absent;
         };
-        if bool::from(published.ct_eq(derived)) {
-            return Self::Matches;
+        match PqcLeafEntry::from_bytes(*derived).agree(PqcLeafEntry::from_bytes(*published)) {
+            EntryAgreement::Same => Self::Matches,
+            EntryAgreement::RecordDiffers => Self::RecordDiffers,
+            EntryAgreement::PointDiffers => Self::PointDiffers,
         }
-        let point_matches =
-            bool::from(published[..PQC_LEAF_POINT_LEN].ct_eq(&derived[..PQC_LEAF_POINT_LEN]));
-        if point_matches {
-            Self::RecordDiffers
-        } else {
-            Self::PointDiffers
+    }
+
+    /// This publication as the ledger stores it. One match, so the row's
+    /// [`LeafMark`] cannot say both unspendable and record-differs.
+    #[must_use]
+    pub fn mark(self) -> LeafMark {
+        match self {
+            Self::Matches => LeafMark::Spendable,
+            Self::RecordDiffers => LeafMark::RecordDiffers,
+            Self::Absent => LeafMark::Unspendable(UnspendableReason::PqcLeafEntryAbsent),
+            Self::PointDiffers => LeafMark::Unspendable(UnspendableReason::PqcLeafMismatch),
         }
     }
 
@@ -63,18 +69,14 @@ impl LeafPublication {
     /// spendable.
     #[must_use]
     pub fn unspendable(self) -> Option<UnspendableReason> {
-        match self {
-            Self::Matches | Self::RecordDiffers => None,
-            Self::Absent => Some(UnspendableReason::PqcLeafEntryAbsent),
-            Self::PointDiffers => Some(UnspendableReason::PqcLeafMismatch),
-        }
+        self.mark().unspendable()
     }
 
     /// The point is this derivation's and the record is not: the output is
     /// owned and spendable, and marked to be moved (§12.5).
     #[must_use]
     pub fn record_differs(self) -> bool {
-        matches!(self, Self::RecordDiffers)
+        self.mark().record_differs()
     }
 }
 

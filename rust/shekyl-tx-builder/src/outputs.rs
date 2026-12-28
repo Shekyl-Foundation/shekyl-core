@@ -44,11 +44,11 @@ use std::borrow::Cow;
 use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::ShekylAddress;
 use shekyl_crypto_pq::claim_key::ClaimAnchor;
-use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::multisig_output::{construct_multisig_output, MultisigOutputData};
 use shekyl_crypto_pq::output::construct_output_with_label_plaintext;
 use shekyl_crypto_pq::output_mask::OutputMask;
 use shekyl_crypto_pq::output_order::{OutputOrder, OutputPosition};
+use shekyl_crypto_pq::recipient::SoloRecipient;
 use shekyl_crypto_pq::{CryptoError, TxKey};
 use shekyl_network::NetworkId;
 use shekyl_units::AtomicUnits;
@@ -63,17 +63,12 @@ use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 /// Who an output pays.
 #[derive(Clone, Copy)]
 pub enum Payee<'a> {
-    /// A single-signer address.
+    /// A single signer. Built by [`Payee::solo`] or [`RecipientKeys::payee`],
+    /// so the spend point, the Montgomery image, the encapsulation key and
+    /// the claim anchor arrive as one [`SoloRecipient`].
     Single {
-        /// The address's spend key (a compressed point).
-        spend_key: &'a [u8; 32],
-        /// The address's view key as an X25519 public key.
-        view_x25519: &'a [u8; 32],
-        /// The address's ML-KEM-768 encapsulation key.
-        ml_kem_ek: &'a [u8],
-        /// The address's claim anchor, which the output's record binds
-        /// (`OKC-D2`).
-        claim_anchor: &'a ClaimAnchor,
+        /// Who the output pays.
+        recipient: SoloRecipient<'a>,
         /// The 8-byte block the output's label encrypts: a payment
         /// request's echo, or the sentinel.
         label_plaintext: &'a [u8; 8],
@@ -90,14 +85,12 @@ pub enum Payee<'a> {
 
 /// A single-signer recipient's keys as its output is built to them.
 ///
-/// An address carries its **Edwards** view key; the KEM's X25519 half
-/// encapsulates to `montgomery(view_pk)`, the parameter-free birational
-/// map the recipient's scanner inverts by using its view scalar as the
-/// Montgomery secret. Passing the Edwards bytes straight through would
-/// encapsulate to a wrong point: the daemon still accepts the transaction
-/// (the sender's own proofs re-derive consistently), but the recipient's
-/// decapsulation fails silently and the output is lost. This type is the
-/// one place a spend maps the key, so no path can skip it.
+/// An address carries its **Edwards** view key. [`SoloRecipient::of_edwards`]
+/// maps it once; this type holds the mapped keys so a [`Payee`] can borrow
+/// them. Passing the Edwards bytes straight through would encapsulate to a
+/// wrong point: the daemon still accepts the transaction (the sender's own
+/// proofs re-derive consistently), but the recipient's decapsulation fails
+/// silently and the output is lost.
 pub struct RecipientKeys<'a> {
     spend_key: [u8; 32],
     view_x25519: [u8; 32],
@@ -120,12 +113,30 @@ impl<'a> RecipientKeys<'a> {
         ml_kem_ek: Cow<'a, [u8]>,
         claim_anchor: ClaimAnchor,
     ) -> Result<Self, CryptoError> {
+        let (view_x25519, claim_anchor) = {
+            let solo =
+                SoloRecipient::of_edwards(&spend_key, view_key, ml_kem_ek.as_ref(), claim_anchor)?;
+            (solo.view_x25519(), solo.claim_anchor())
+        };
         Ok(Self {
             spend_key,
-            view_x25519: ed25519_pk_to_x25519_pk(view_key)?,
+            view_x25519,
             ml_kem_ek,
             claim_anchor,
         })
+    }
+
+    /// The keys of a recipient that is already mapped
+    /// ([`PersonaDestination::recipient`](shekyl_crypto_pq::PersonaDestination::recipient),
+    /// [`SoloRecipient::mapped`]).
+    #[must_use]
+    pub fn from_solo(recipient: SoloRecipient<'a>) -> Self {
+        Self {
+            spend_key: *recipient.spend_key(),
+            view_x25519: recipient.view_x25519(),
+            ml_kem_ek: Cow::Borrowed(recipient.ml_kem_ek()),
+            claim_anchor: recipient.claim_anchor(),
+        }
     }
 
     /// The keys `address` names.
@@ -179,11 +190,26 @@ impl<'a> RecipientKeys<'a> {
     /// `label_plaintext`.
     #[must_use]
     pub fn payee<'p>(&'p self, label_plaintext: &'p [u8; 8]) -> Payee<'p> {
-        Payee::Single {
-            spend_key: &self.spend_key,
-            view_x25519: &self.view_x25519,
-            ml_kem_ek: &self.ml_kem_ek,
-            claim_anchor: &self.claim_anchor,
+        Payee::solo(self.as_solo(), label_plaintext)
+    }
+
+    fn as_solo(&self) -> SoloRecipient<'_> {
+        SoloRecipient::mapped(
+            &self.spend_key,
+            &self.view_x25519,
+            &self.ml_kem_ek,
+            self.claim_anchor,
+        )
+    }
+}
+
+impl<'a> Payee<'a> {
+    /// A single signer: `recipient` is who the output pays, and
+    /// `label_plaintext` is the block its label encrypts.
+    #[must_use]
+    pub fn solo(recipient: SoloRecipient<'a>, label_plaintext: &'a [u8; 8]) -> Self {
+        Self::Single {
+            recipient,
             label_plaintext,
         }
     }
@@ -281,21 +307,10 @@ fn build_output(
 ) -> Result<BuiltOutput, CryptoError> {
     match payee {
         Payee::Single {
-            spend_key,
-            view_x25519,
-            ml_kem_ek,
-            claim_anchor,
+            recipient,
             label_plaintext,
-        } => construct_output_with_label_plaintext(
-            position,
-            view_x25519,
-            ml_kem_ek,
-            spend_key,
-            claim_anchor,
-            amount,
-            label_plaintext,
-        )
-        .map(|constructed| built_output!(&constructed, amount, None)),
+        } => construct_output_with_label_plaintext(position, recipient, amount, label_plaintext)
+            .map(|constructed| built_output!(&constructed, amount, None)),
         Payee::Group { address, network } => {
             let constructed = construct_multisig_output(position, address, amount, network)?;
             let out_idx = u8::try_from(position.index()).map_err(|_| {
@@ -576,13 +591,15 @@ mod tests {
             &tx_key,
             &[
                 Recipient {
-                    payee: Payee::Single {
-                        spend_key: &spend_key,
-                        view_x25519: &single_pk.x25519,
-                        ml_kem_ek: &single_pk.ml_kem,
-                        claim_anchor: &TEST_CLAIM_ANCHOR,
-                        label_plaintext: &label,
-                    },
+                    payee: Payee::solo(
+                        SoloRecipient::mapped(
+                            &spend_key,
+                            &single_pk.x25519,
+                            &single_pk.ml_kem,
+                            TEST_CLAIM_ANCHOR,
+                        ),
+                        &label,
+                    ),
                     amount: 500,
                 },
                 Recipient {

@@ -221,10 +221,12 @@ fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
             .output_positions(usize::try_from(spent_index).unwrap() + 1)
             .at(spent_index)
             .unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount,
     )
     .expect("construct spent output");
@@ -381,19 +383,23 @@ fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
     let change_amount = output_amount - payment_amount;
     let payment = construct_output(
         dest_secret.output_positions(1).at(0).unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         payment_amount,
     )
     .expect("construct payment output");
     let change = construct_output(
         dest_secret.output_positions(2).at(1).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
-        &TEST_CLAIM_ANCHOR,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_amount,
     )
     .expect("construct change output");

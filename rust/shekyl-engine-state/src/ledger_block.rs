@@ -128,11 +128,11 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 ///   no row holds the mask: a spend derives it in the key owner from the
 ///   output's secrets. A version-18 block is refused; pre-genesis does not
 ///   migrate it, and a rescan rebuilds it.
-/// - Version `20` (this version) gives a row `record_differs`: its leaf
-///   point is the key set's and its record is not, so it is owned,
-///   spendable and marked to be moved (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
-///   An exit row reads the mark from its details, where it had its own
-///   `record_differs`. A version-19 block is refused; pre-genesis does not
+/// - Version `20` (this version) gives a row [`crate::LeafMark`]: the
+///   published leaf matches, its record differs (owned, spendable, marked
+///   to be moved), or the output can never be spent
+///   (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5). An exit row reads the mark from
+///   its details. A version-19 block is refused; pre-genesis does not
 ///   migrate it, and a rescan rebuilds it.
 ///
 /// Any field addition / removal / renaming inside the block, or any
@@ -297,7 +297,7 @@ pub struct ExitTransfer {
     /// can publish the output's leaf point with another record beside it
     /// (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`): the registered hash covers
     /// the point and not the record. Such an output is the slot's and
-    /// spendable, and `details.record_differs` marks it to be moved, as it
+    /// spendable, and `details.leaf_mark` marks it to be moved, as it
     /// marks any key set's (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5); the drain to
     /// the Principal moves it.
     pub details: TransferDetails,
@@ -582,6 +582,7 @@ impl LedgerBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LeafMark;
     use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
     use proptest::prelude::*;
     use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
@@ -684,8 +685,7 @@ mod tests {
                 internal_output_index,
             )),
             eligible_height: shekyl_types::BlockHeight::from_raw(100) + SPENDABLE_AGE,
-            unspendable: None,
-            record_differs: false,
+            leaf_mark: LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: crate::ReceiveAttribution::default(),
         }

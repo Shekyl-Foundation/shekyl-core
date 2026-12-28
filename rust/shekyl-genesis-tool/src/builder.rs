@@ -19,10 +19,9 @@
 //! admission would refuse, so the pins cannot drift from the grammar.
 
 use shekyl_address::Network;
-use shekyl_crypto_pq::claim_key::ClaimAnchor;
-use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::output::construct_output;
 use shekyl_crypto_pq::output_order::OutputPosition;
+use shekyl_crypto_pq::recipient::SoloRecipient;
 use shekyl_network::GenesisTimestamp;
 use shekyl_wire::block::{Block, BlockHeader, HEADER_MINOR_VERSION};
 use shekyl_wire::transaction::{Ct, CtBase, Input, Output, Transaction, TxPrefix};
@@ -82,24 +81,16 @@ pub fn build_genesis_tx(
     let mut leaf_blob = Vec::new();
 
     for (i, r) in recipients.iter().enumerate() {
-        // The address carries only the ML-KEM encap key; the X25519 half of
-        // the hybrid KEM target is recovered from the view key via the
-        // Edwards→Montgomery birational map (same recovery the engine's
-        // decode→pay path uses).
-        let x25519_pk = ed25519_pk_to_x25519_pk(&r.address.view_key)
-            .map_err(|e| invalid(format!("recipient {i} view key → X25519: {e:?}")))?;
-
         let index = u64::try_from(i).expect("recipient index fits u64");
         // R-34: genesis places recipient `i` at output `i`. Its outputs are
         // public and its bytes pinned (the golden KAT), so the position is
-        // fixed, not drawn from the key.
+        // fixed, not drawn from the key. The address is the recipient: the
+        // view key is mapped once inside [`SoloRecipient::of_address`].
+        let recipient = SoloRecipient::of_address(&r.address)
+            .map_err(|e| invalid(format!("recipient {i} view key → X25519: {e:?}")))?;
         let od = construct_output(
             OutputPosition::for_block_producer(&tx_key, index),
-            &x25519_pk,
-            &r.address.ml_kem_encap_key,
-            &r.address.spend_key,
-            // The record binds the recipient's address's claim anchor.
-            &ClaimAnchor::from_wire_unverified(r.address.claim_anchor),
+            recipient,
             r.amount,
         )
         .map_err(|e| invalid(format!("construct_output for recipient {i}: {e:?}")))?;

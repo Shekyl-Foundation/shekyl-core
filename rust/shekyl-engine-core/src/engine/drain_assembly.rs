@@ -167,21 +167,49 @@ impl DrainAssemblyError {
 ///
 /// **Not caller-supplied** (T-DS-3): the drain always pays the wallet's *own*
 /// principal address, which the orchestrator resolves engine-side from the
-/// master `LocalKeys` and packs into this value. Carrying only the public
-/// halves (spend key, X25519 view half, ML-KEM encapsulation key) keeps the
-/// message key-shaped-free — the same public triple the transfer path decodes
-/// out of a `ShekylAddress`.
+/// master `LocalKeys` and packs into this value. The four public values are
+/// one [`SoloRecipient`]: the message carries no spend secret.
 #[derive(Clone)]
 pub(crate) struct DrainDestination {
-    /// Principal base spend public key.
-    pub spend_pk: [u8; 32],
-    /// Principal view key's X25519 half (Montgomery), the KEM encapsulation
-    /// target — the transfer path's `ed25519_pk_to_x25519_pk(view_key)`.
-    pub x25519_pk: [u8; 32],
-    /// Principal ML-KEM-768 encapsulation key.
-    pub ml_kem_ek: Vec<u8>,
-    /// Principal claim anchor, which the outputs' records bind.
-    pub claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor,
+    spend_pk: [u8; 32],
+    view_x25519: [u8; 32],
+    ml_kem_ek: Vec<u8>,
+    claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor,
+}
+
+impl DrainDestination {
+    /// The principal `address` is the destination. The view key is mapped
+    /// once, inside [`SoloRecipient::of_address`].
+    pub(crate) fn of_address(
+        address: &shekyl_address::ShekylAddress,
+    ) -> Result<Self, shekyl_crypto_pq::CryptoError> {
+        let recipient = shekyl_crypto_pq::recipient::SoloRecipient::of_address(address)?;
+        Ok(Self::from_recipient(recipient))
+    }
+
+    /// Copy `recipient` into the message. A persona's
+    /// [`shekyl_crypto_pq::PersonaDestination::recipient`] is the usual source
+    /// in a test that pays a well-formed principal.
+    pub(crate) fn from_recipient(
+        recipient: shekyl_crypto_pq::recipient::SoloRecipient<'_>,
+    ) -> Self {
+        Self {
+            spend_pk: *recipient.spend_key(),
+            view_x25519: recipient.view_x25519(),
+            ml_kem_ek: recipient.ml_kem_ek().to_vec(),
+            claim_anchor: recipient.claim_anchor(),
+        }
+    }
+
+    /// This destination as the recipient the builder pays.
+    pub(crate) fn recipient(&self) -> shekyl_crypto_pq::recipient::SoloRecipient<'_> {
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &self.spend_pk,
+            &self.view_x25519,
+            &self.ml_kem_ek,
+            self.claim_anchor,
+        )
+    }
 }
 
 /// Assemble the **full, broadcast-ready** `P`→principal drain transaction
@@ -280,14 +308,9 @@ pub(super) fn prepare_drain(
         .map_err(|e| DrainAssemblyError::build("drain transaction key", e))?;
 
     let sentinel = sentinel_plaintext();
+    let recipient = dest.recipient();
     let recipients = [first, second].map(|amount| Recipient {
-        payee: Payee::Single {
-            spend_key: &dest.spend_pk,
-            view_x25519: &dest.x25519_pk,
-            ml_kem_ek: &dest.ml_kem_ek,
-            claim_anchor: &dest.claim_anchor,
-            label_plaintext: &sentinel,
-        },
+        payee: Payee::solo(recipient, &sentinel),
         amount,
     });
     // The builder places the two at the positions the key derives (R-24).

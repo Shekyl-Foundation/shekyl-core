@@ -215,10 +215,7 @@ pub fn release_outputs_ahead(
             .expect("a placement holds every output it was given");
         Ok(AmountFreeOutput::from_ahead(&solo_output_ahead(
             position,
-            exit.x25519_pk(),
-            exit.ml_kem_ek(),
-            exit.spend_pk().as_canonical_bytes(),
-            exit.anchor(),
+            exit.recipient(),
             &label,
         )?))
     };

@@ -61,7 +61,7 @@ impl LedgerIndexes {
             if held || self.exit_key_images.contains_key(&key_image) {
                 continue;
             }
-            if exit.details.record_differs {
+            if exit.details.record_differs() {
                 // Said once, when the row joins the ledger: a release
                 // offered again adds no row and says nothing.
                 warn!(

@@ -119,10 +119,12 @@ fn scan_output_view_tag_kat() {
                 .output_positions(usize::try_from(v.output_index).unwrap() + 1)
                 .at(v.output_index)
                 .unwrap(),
-            &h32(&v.recipient_x25519_pk),
-            &hv(&v.recipient_ml_kem_ek),
-            &h32(&v.spend_key),
-            &ClaimAnchor::from_wire_unverified(h32(&v.claim_anchor)),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &h32(&v.spend_key),
+                &h32(&v.recipient_x25519_pk),
+                &hv(&v.recipient_ml_kem_ek),
+                ClaimAnchor::from_wire_unverified(h32(&v.claim_anchor)),
+            ),
             v.amount,
         )
         .unwrap_or_else(|e| panic!("vector {i}: construct_output failed: {e:?}"));
@@ -313,10 +315,12 @@ fn gen_scan_output_kat() {
                     .output_positions(usize::try_from(s.output_index).unwrap() + 1)
                     .at(s.output_index)
                     .unwrap(),
-                &s.x25519_pk,
-                &s.ml_kem_ek,
-                &s.spend_key,
-                &ClaimAnchor::from_wire_unverified(s.claim_anchor),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &s.spend_key,
+                    &s.x25519_pk,
+                    &s.ml_kem_ek,
+                    ClaimAnchor::from_wire_unverified(s.claim_anchor),
+                ),
                 s.amount,
             )
             .expect("construct_output");

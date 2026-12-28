@@ -190,16 +190,11 @@ async fn release_paying_the_exit_keys(
     let destination = exit_keys.destination(&anchors);
     let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(master_seed, NETWORK, SLOT));
     let label = sentinel_plaintext();
+    let recipient = destination.recipient();
     let recipients: Vec<Recipient<'_>> = amounts
         .iter()
         .map(|&amount| Recipient {
-            payee: Payee::Single {
-                spend_key: destination.spend_pk().as_canonical_bytes(),
-                view_x25519: destination.x25519_pk(),
-                ml_kem_ek: destination.ml_kem_ek(),
-                claim_anchor: destination.anchor(),
-                label_plaintext: &label,
-            },
+            payee: Payee::solo(recipient, &label),
             amount,
         })
         .collect();
@@ -342,10 +337,10 @@ async fn exit_rows(arc: &Wallet) -> Vec<ExitRow> {
         .iter()
         .map(|row| {
             assert!(
-                !row.details.record_differs,
+                !row.details.record_differs(),
                 "the release's records are its own"
             );
-            assert_eq!(row.details.unspendable, None);
+            assert_eq!(row.details.unspendable(), None);
             (
                 row.slot,
                 row.details.global_output_index.to_raw(),

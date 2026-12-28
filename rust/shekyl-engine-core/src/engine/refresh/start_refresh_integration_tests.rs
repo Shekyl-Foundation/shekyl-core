@@ -1765,10 +1765,12 @@ fn transaction_paying_the_hybrid_wallet(amount: u64) -> shekyl_wire::Transaction
     let tx_key = shekyl_crypto_pq::TxKey::seeded([0x2du8; 32]);
     let constructed = construct_output(
         tx_key.output_positions(1).at(0).unwrap(),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        blob.spend_pk.as_canonical_bytes(),
-        &blob.claim_anchor(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            blob.spend_pk.as_canonical_bytes(),
+            &blob.x25519_pk,
+            &blob.ml_kem_ek,
+            blob.claim_anchor(),
+        ),
         amount,
     )
     .expect("construct an output to the hybrid wallet");
@@ -2061,10 +2063,12 @@ fn release_paying_the_exit_keys(
             positions
                 .at(u64::try_from(place).expect("a small index"))
                 .expect("the position exists"),
-            exit.x25519_pk(),
-            exit.ml_kem_ek(),
-            exit.spend_pk().as_canonical_bytes(),
-            exit.anchor(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                exit.spend_pk().as_canonical_bytes(),
+                exit.x25519_pk(),
+                exit.ml_kem_ek(),
+                *exit.anchor(),
+            ),
             amount,
         )
         .expect("construct an output to the exit keys");

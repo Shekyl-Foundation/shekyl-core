@@ -353,15 +353,7 @@ fn built_release_hash(amounts: [u64; 2]) -> shekyl_types::ExitOutputsHash {
         .into_iter()
         .map(|(position, amount)| {
             AmountFreeOutput::from_output(
-                &construct_output(
-                    position,
-                    exit.x25519_pk(),
-                    exit.ml_kem_ek(),
-                    exit.spend_pk().as_canonical_bytes(),
-                    exit.anchor(),
-                    amount,
-                )
-                .expect("an output builds"),
+                &construct_output(position, exit.recipient(), amount).expect("an output builds"),
             )
         })
         .collect();

@@ -563,10 +563,12 @@ fn coinbase(cx: &TemplateContext<'_>, amount: u64) -> Result<Transaction, Templa
     // change to hide.
     let od = construct_output(
         OutputPosition::for_block_producer(cx.tx_key, 0),
-        &cx.miner.x25519_pk,
-        &cx.miner.ml_kem_ek,
-        &cx.miner.spend_public,
-        &cx.miner.claim_anchor,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &cx.miner.spend_public,
+            &cx.miner.x25519_pk,
+            &cx.miner.ml_kem_ek,
+            cx.miner.claim_anchor,
+        ),
         amount,
     )
     .map_err(TemplateError::Output)?;

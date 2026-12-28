@@ -88,10 +88,12 @@ pub(crate) mod support {
                 .ok_or("input amount overflow")?;
             let constructed = construct_output(
                 positions.at(u64::try_from(i).unwrap()).unwrap(),
-                &keys.keys().x25519_pk,
-                &keys.keys().ml_kem_ek,
-                &recipient,
-                &TEST_CLAIM_ANCHOR,
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &recipient,
+                    &keys.keys().x25519_pk,
+                    &keys.keys().ml_kem_ek,
+                    TEST_CLAIM_ANCHOR,
+                ),
                 amount,
             )
             .map_err(|e| format!("construct_output: {e}"))?;
@@ -171,10 +173,12 @@ pub(crate) mod support {
                     .output_positions(usize::try_from(recipient_output_index + j).unwrap() + 1)
                     .at(recipient_output_index + j)
                     .unwrap(),
-                &keys.keys().x25519_pk,
-                &keys.keys().ml_kem_ek,
-                &recipient,
-                &TEST_CLAIM_ANCHOR,
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &recipient,
+                    &keys.keys().x25519_pk,
+                    &keys.keys().ml_kem_ek,
+                    TEST_CLAIM_ANCHOR,
+                ),
                 amount,
             )
             .map_err(|e| format!("output construct: {e}"))?;

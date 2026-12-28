@@ -110,7 +110,6 @@ async fn persona_payment_destination_names_the_asked_slot() {
 /// recovery.
 #[tokio::test]
 async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
-    use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
@@ -120,10 +119,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
         .await
         .expect("a held persona hands over a payment destination");
 
-    // The keys `first_stake` pays, used as they are: no address in between.
-    let x25519_pk =
-        ed25519_pk_to_x25519_pk(destination.view_pk().as_canonical_bytes()).expect("montgomery");
-
+    // The destination is the recipient: one value, no second map.
     let amount = 50_000u64;
     let output_index = 7u64;
     let constructed = construct_output(
@@ -131,10 +127,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &x25519_pk,
-        destination.ml_kem_ek(),
-        destination.spend_pk().as_canonical_bytes(),
-        destination.anchor(),
+        destination.recipient(),
         amount,
     )
     .expect("construct an output to P's payment destination");
@@ -195,10 +188,12 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &keys.custody.x25519_pk,
-            &keys.custody.ml_kem_ek,
-            keys.custody.spend_pk.as_canonical_bytes(),
-            keys.payment_destination().anchor(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                keys.custody.spend_pk.as_canonical_bytes(),
+                &keys.custody.x25519_pk,
+                &keys.custody.ml_kem_ek,
+                *keys.payment_destination().anchor(),
+            ),
             50_000u64.wrapping_add(output_index),
         )
         .expect("construct_output succeeds for a P-paid synthetic output");
@@ -1936,12 +1931,7 @@ mod drain_assembly_shape {
         // Principal = a different persona's public keys (valid points/encap
         // key), so the payment vout is genuinely NOT a P-space output.
         let principal = derive_bundle(9);
-        let dest = DrainDestination {
-            spend_pk: *principal.custody.spend_pk.as_canonical_bytes(),
-            x25519_pk: principal.custody.x25519_pk,
-            ml_kem_ek: principal.custody.ml_kem_ek.to_vec(),
-            claim_anchor: *principal.payment_destination().anchor(),
-        };
+        let dest = DrainDestination::from_recipient(principal.payment_destination().recipient());
         (funding, tree_ctx, dest, 1_000_000)
     }
 

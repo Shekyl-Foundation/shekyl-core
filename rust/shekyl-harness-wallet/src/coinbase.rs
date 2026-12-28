@@ -47,10 +47,12 @@ fn output(recipient: &Recipient, tx_key: &TxKey, amount: u64) -> OutputData {
     // R-34: a coinbase's one output sits at position 0, fixed.
     construct_output(
         OutputPosition::for_block_producer(tx_key, 0),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
-        &recipient.claim_anchor,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            recipient.claim_anchor,
+        ),
         amount,
     )
     .expect("a harness-derived recipient is a valid output target")

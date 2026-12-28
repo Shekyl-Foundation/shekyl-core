@@ -93,8 +93,7 @@ fn sample_transfer(seed: u64) -> TransferDetails {
             internal_output_index,
         )),
         eligible_height: shekyl_types::BlockHeight::from_raw(100) + SPENDABLE_AGE,
-        unspendable: None,
-        record_differs: false,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

@@ -549,6 +549,9 @@ impl ArchivalPKeys {
 pub struct PersonaDestination {
     spend_pk: SpendPublicKey,
     view_pk: ViewPublicKey,
+    /// The view key's Montgomery image, copied from the same custody
+    /// half that holds `view_pk`. A payment uses this and does not map again.
+    view_x25519: [u8; 32],
     ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
     anchor: ClaimAnchor,
 }
@@ -580,6 +583,19 @@ impl PersonaDestination {
     #[must_use]
     pub fn anchor(&self) -> &ClaimAnchor {
         &self.anchor
+    }
+
+    /// This destination as the recipient an output is built to. The spend
+    /// point, the Montgomery image, the encapsulation key and the anchor
+    /// are this one value.
+    #[must_use]
+    pub fn recipient(&self) -> crate::recipient::SoloRecipient<'_> {
+        crate::recipient::SoloRecipient::mapped(
+            self.spend_pk.as_canonical_bytes(),
+            &self.view_x25519,
+            self.ml_kem_ek.as_slice(),
+            self.anchor,
+        )
     }
 }
 

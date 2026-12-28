@@ -137,8 +137,8 @@ pub struct LocalKeys {
 /// ([`KeyEngineHandle::spawn`](super::key_actor::KeyEngineHandle::spawn))
 /// take.
 ///
-/// Signing pays a send's change to the spend key's bytes as they are
-/// (`sign_bridge::change_spend_pk`). That is sound only for a key that is a
+/// Signing pays a send's change to [`AllKeysBlob::payment_recipient`],
+/// whose spend point is these bytes as they are. That is sound only for a
 /// prime-order point, whose encoding is its own compression. The check is
 /// made here, once, by the only constructor, [`Self::check`], so no path
 /// into the key engine can skip it. The check also builds the wallet's

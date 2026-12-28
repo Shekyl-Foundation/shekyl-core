@@ -96,6 +96,7 @@ use crate::leaf_commitment::{
 };
 use crate::output_mask::OutputMask;
 use crate::output_order::OutputPosition;
+use crate::recipient::SoloRecipient;
 use crate::tx_key::TxKey;
 use crate::CryptoError;
 
@@ -325,21 +326,10 @@ impl std::fmt::Debug for ScannedOutput {
 /// ([`TxKey::rederive_combined_ss`]).
 pub fn construct_output(
     position: OutputPosition<'_>,
-    x25519_pk: &[u8; 32],
-    ml_kem_ek: &[u8],
-    spend_key: &[u8; 32],
-    claim_anchor: &ClaimAnchor,
+    recipient: SoloRecipient<'_>,
     amount: u64,
 ) -> Result<OutputData, CryptoError> {
-    construct_output_with_label_plaintext(
-        position,
-        x25519_pk,
-        ml_kem_ek,
-        spend_key,
-        claim_anchor,
-        amount,
-        &sentinel_plaintext(),
-    )
+    construct_output_with_label_plaintext(position, recipient, amount, &sentinel_plaintext())
 }
 
 /// Like [`construct_output`] but encrypts the supplied 8-byte label plaintext.
@@ -349,22 +339,11 @@ pub fn construct_output(
 /// `outbound_label` chooses it); every other output passes the sentinel.
 pub fn construct_output_with_label_plaintext(
     position: OutputPosition<'_>,
-    x25519_pk: &[u8; 32],
-    ml_kem_ek: &[u8],
-    spend_key: &[u8; 32],
-    claim_anchor: &ClaimAnchor,
+    recipient: SoloRecipient<'_>,
     amount: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputData, CryptoError> {
-    Ok(solo_output_ahead(
-        position,
-        x25519_pk,
-        ml_kem_ek,
-        spend_key,
-        claim_anchor,
-        label_plaintext,
-    )?
-    .with_amount(amount))
+    Ok(solo_output_ahead(position, recipient, label_plaintext)?.with_amount(amount))
 }
 
 /// A solo output before its amount: everything the transaction key, the
@@ -387,14 +366,18 @@ pub(crate) struct SoloOutputAhead {
 /// [`SoloOutputAhead`]).
 pub(crate) fn solo_output_ahead(
     position: OutputPosition<'_>,
-    x25519_pk: &[u8; 32],
-    ml_kem_ek: &[u8],
-    spend_key: &[u8; 32],
-    claim_anchor: &ClaimAnchor,
+    recipient: SoloRecipient<'_>,
     label_plaintext: &[u8; 8],
 ) -> Result<SoloOutputAhead, CryptoError> {
     let output_index = position.index();
-    let core = output_core_ahead(position, x25519_pk, ml_kem_ek, spend_key, label_plaintext)?;
+    let view_x25519 = recipient.view_x25519();
+    let core = output_core_ahead(
+        position,
+        &view_x25519,
+        recipient.ml_kem_ek(),
+        recipient.spend_key(),
+        label_plaintext,
+    )?;
 
     // --- PQC keypair ---
 
@@ -409,7 +392,7 @@ pub(crate) fn solo_output_ahead(
         core,
         pqc_public_key,
         pqc_leaf,
-        claim_anchor: *claim_anchor,
+        claim_anchor: recipient.claim_anchor(),
     })
 }
 
@@ -1851,10 +1834,12 @@ mod tests {
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                test_anchor(),
+            ),
             amount,
         )
         .expect("construct_output should succeed");
@@ -1924,10 +1909,12 @@ mod tests {
                     .output_positions(usize::try_from(idx).unwrap() + 1)
                     .at(idx)
                     .unwrap(),
-                &recipient_pk.x25519,
-                &recipient_pk.ml_kem,
-                &spend_key,
-                &test_anchor(),
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_key,
+                    &recipient_pk.x25519,
+                    &recipient_pk.ml_kem,
+                    test_anchor(),
+                ),
                 amount,
             )
             .unwrap();
@@ -1968,10 +1955,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                test_anchor(),
+            ),
             500,
         )
         .unwrap();
@@ -2020,10 +2009,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                test_anchor(),
+            ),
             1000,
         )
         .unwrap();
@@ -2093,10 +2084,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                test_anchor(),
+            ),
             7777,
         )
         .unwrap();
@@ -2135,10 +2128,12 @@ mod tests {
         let identity = EdwardsPoint::default().compress().to_bytes();
         let result = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &identity,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &identity,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         );
         assert!(result.is_err(), "identity spend key must be rejected");
@@ -2169,10 +2164,7 @@ mod tests {
         let accepted = check_recipient_keys(&prime, &pk.x25519, &pk.ml_kem);
         let built = construct_output(
             position,
-            &pk.x25519,
-            &pk.ml_kem,
-            &prime,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(&prime, &pk.x25519, &pk.ml_kem, test_anchor()),
             100,
         );
         assert!(
@@ -2193,8 +2185,12 @@ mod tests {
         for (spend, x25519, ml_kem) in refusals {
             let checked =
                 check_recipient_keys(&spend, &x25519, &ml_kem).expect_err("this class is refused");
-            let built = construct_output(position, &x25519, &ml_kem, &spend, &test_anchor(), 100)
-                .expect_err("construction refuses the same class");
+            let built = construct_output(
+                position,
+                crate::recipient::SoloRecipient::mapped(&spend, &x25519, &ml_kem, test_anchor()),
+                100,
+            )
+            .expect_err("construction refuses the same class");
             assert_eq!(
                 core::mem::discriminant(&checked),
                 core::mem::discriminant(&built),
@@ -2212,10 +2208,12 @@ mod tests {
         let garbage = [0xFFu8; 32];
         let result = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &garbage,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &garbage,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         );
         assert!(result.is_err(), "garbage spend key must be rejected");
@@ -2233,10 +2231,12 @@ mod tests {
         let tx_key = random_tx_key();
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             0,
         )
         .unwrap();
@@ -2273,10 +2273,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             u64::MAX,
         )
         .unwrap();
@@ -2313,19 +2315,23 @@ mod tests {
 
         let out0 = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
         let out1 = construct_output(
             tx_key.output_positions(2).at(1).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
@@ -2360,10 +2366,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             999,
         )
         .unwrap();
@@ -2516,10 +2524,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             500,
         )
         .unwrap();
@@ -2600,10 +2610,9 @@ mod tests {
         let build = |anchor: &ClaimAnchor, amount: u64| {
             construct_output(
                 tx_key.output_positions(1).at(0).unwrap(),
-                &pk.x25519,
-                &pk.ml_kem,
-                &spend_key,
-                anchor,
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_key, &pk.x25519, &pk.ml_kem, *anchor,
+                ),
                 amount,
             )
             .unwrap()
@@ -2634,19 +2643,23 @@ mod tests {
 
         let out1 = construct_output(
             tx_key.output_positions(8).at(7).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             42,
         )
         .unwrap();
         let out2 = construct_output(
             tx_key.output_positions(8).at(7).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             42,
         )
         .unwrap();
@@ -2708,10 +2721,12 @@ mod tests {
                 .output_positions(usize::try_from(idx).unwrap() + 1)
                 .at(idx)
                 .unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             amount,
         )
         .unwrap();
@@ -2798,10 +2813,12 @@ mod tests {
                     .output_positions(usize::try_from(idx).unwrap() + 1)
                     .at(idx)
                     .unwrap(),
-                &pk.x25519,
-                &pk.ml_kem,
-                &spend_key,
-                &test_anchor(),
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_key,
+                    &pk.x25519,
+                    &pk.ml_kem,
+                    test_anchor(),
+                ),
                 1000,
             )
             .unwrap();
@@ -2900,10 +2917,12 @@ mod tests {
         for (idx, &amount) in amounts.iter().enumerate() {
             let out = construct_output(
                 positions.at(idx as u64).unwrap(),
-                &pk.x25519,
-                &pk.ml_kem,
-                &spend_key,
-                &test_anchor(),
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_key,
+                    &pk.x25519,
+                    &pk.ml_kem,
+                    test_anchor(),
+                ),
                 amount,
             )
             .unwrap();
@@ -2934,10 +2953,12 @@ mod tests {
 
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             12345,
         )
         .unwrap();
@@ -2977,10 +2998,12 @@ mod tests {
                 .output_positions(usize::try_from(idx).unwrap() + 1)
                 .at(idx)
                 .unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             1000,
         )
         .unwrap();
@@ -3073,10 +3096,12 @@ mod tests {
                 .output_positions(usize::try_from(idx).unwrap() + 1)
                 .at(idx)
                 .unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             amount,
         )
         .unwrap();
@@ -3213,10 +3238,12 @@ mod tests {
             .to_bytes();
         let od = construct_output(
             random_tx_key().output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
@@ -3242,19 +3269,23 @@ mod tests {
 
         let out1 = construct_output(
             tx_key1.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
         let out2 = construct_output(
             tx_key2.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
@@ -3318,10 +3349,12 @@ mod tests {
                 .output_positions(usize::try_from(idx).unwrap() + 1)
                 .at(idx)
                 .unwrap(),
-            &x25519_pub,
-            &full_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &x25519_pub,
+                &full_pk.ml_kem,
+                test_anchor(),
+            ),
             amount,
         )
         .unwrap();
@@ -3375,10 +3408,12 @@ mod tests {
                     .output_positions(usize::try_from(idx).unwrap() + 1)
                     .at(idx)
                     .unwrap(),
-                &x25519_pub,
-                &full_pk.ml_kem,
-                &spend_key,
-                &test_anchor(),
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_key,
+                    &x25519_pub,
+                    &full_pk.ml_kem,
+                    test_anchor(),
+                ),
                 amount,
             )
             .unwrap();
@@ -3413,10 +3448,12 @@ mod tests {
             .to_bytes();
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();
@@ -3542,10 +3579,12 @@ mod tests {
             .to_bytes();
         let out = construct_output(
             tx_key.output_positions(1).at(0).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_key,
-            &test_anchor(),
+            crate::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                test_anchor(),
+            ),
             100,
         )
         .unwrap();

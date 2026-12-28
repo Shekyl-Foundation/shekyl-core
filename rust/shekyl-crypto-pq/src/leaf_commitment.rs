@@ -34,6 +34,7 @@ use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_crypto_hash::{cshake256_32, cshake256_64};
 use shekyl_curve_generators::{PQC_LEAF_COMMITMENT_G_K_TABLE, PQC_LEAF_COMMITMENT_J_TABLE};
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::claim_key::{ClaimAnchor, CLAIM_ANCHOR_LEN};
@@ -122,6 +123,38 @@ impl PqcLeafEntry {
         e[PQC_LEAF_POINT_LEN..].copy_from_slice(&self.record);
         e
     }
+
+    /// How `published` stands against this derived entry.
+    ///
+    /// Both compares run, in constant time: a derived entry is a function
+    /// of secret scan material, so a variable-time compare would leak
+    /// where the bytes differ. The branch is the classification
+    /// ([`EntryAgreement`]). A scan and a group's open both call this,
+    /// and each applies its own policy to the result.
+    #[must_use]
+    pub fn agree(self, published: Self) -> EntryAgreement {
+        let point = self.point.ct_eq(&published.point);
+        let record = self.record.ct_eq(&published.record);
+        if bool::from(point & record) {
+            EntryAgreement::Same
+        } else if bool::from(point) {
+            EntryAgreement::RecordDiffers
+        } else {
+            EntryAgreement::PointDiffers
+        }
+    }
+}
+
+/// How a derived [`PqcLeafEntry`] stands against the published one.
+/// [`PqcLeafEntry::agree`] is the one compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryAgreement {
+    /// Point and record are the derived entry.
+    Same,
+    /// The point matches. The record does not.
+    RecordDiffers,
+    /// The point is not the derived point.
+    PointDiffers,
 }
 
 /// The per-output PQC key scalar `k = H_ℓ(hybrid_pk)` as an Ed25519 `Scalar`.
@@ -511,6 +544,21 @@ mod tests {
         let opening = derive_pqc_leaf(&[0xab; 64], 2).unwrap();
         let entry = opening.entry_for(&anchor(9), u64::MAX);
         assert_eq!(entry, opening.with_record(&anchor(9), u64::MAX).entry());
+    }
+
+    /// The one compare: a matching entry, another record beside the same
+    /// point, and another point are three answers.
+    #[test]
+    fn agree_names_the_point_and_the_record() {
+        let opening = derive_pqc_leaf(&[0xab; 64], 2).unwrap();
+        let entry = opening.entry_for(&anchor(9), 40);
+        assert_eq!(entry.agree(entry), EntryAgreement::Same);
+        let other_record = opening.entry_for(&anchor(8), 40);
+        assert_eq!(entry.point, other_record.point);
+        assert_eq!(entry.agree(other_record), EntryAgreement::RecordDiffers);
+        let mut other_point = other_record;
+        other_point.point[0] ^= 1;
+        assert_eq!(entry.agree(other_point), EntryAgreement::PointDiffers);
     }
 
     #[test]

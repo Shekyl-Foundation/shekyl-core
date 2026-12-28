@@ -239,6 +239,44 @@ pub enum UnspendableReason {
     MultisigLeafMismatch,
 }
 
+/// How a kept output stands against the leaf its key set derives
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+///
+/// One value. A row whose record differs is spendable, and an unspendable
+/// row is not also marked to be moved: those two answers cannot be stored
+/// together.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, postcard_schema::Schema,
+)]
+pub enum LeafMark {
+    /// The published entry is this derivation, or the row was not classified
+    /// by a scan (a fixture, an output this wallet built).
+    #[default]
+    Spendable,
+    /// The point is this derivation's and the record is not. Spendable, and
+    /// marked to be moved.
+    RecordDiffers,
+    /// The output can never be spent.
+    Unspendable(UnspendableReason),
+}
+
+impl LeafMark {
+    /// Why the output can never be spent, when it cannot.
+    #[must_use]
+    pub const fn unspendable(self) -> Option<UnspendableReason> {
+        match self {
+            Self::Unspendable(reason) => Some(reason),
+            Self::Spendable | Self::RecordDiffers => None,
+        }
+    }
+
+    /// The point matches and the record does not.
+    #[must_use]
+    pub const fn record_differs(self) -> bool {
+        matches!(self, Self::RecordDiffers)
+    }
+}
+
 /// The public facts of one received output, copied out of its
 /// [`TransferDetails`] for a reader outside the ledger (a transaction
 /// history, a transfer lookup). It carries none of the row's key material,
@@ -259,10 +297,27 @@ pub struct ReceivedOutput {
     pub spent: bool,
     /// The block its spend was mined in, once seen.
     pub spent_height: Option<BlockHeight>,
-    /// Why it cannot be spent, when it cannot.
-    pub unspendable: Option<UnspendableReason>,
+    /// How its published leaf stands. [`LeafMark::record_differs`] is the
+    /// mark to move; [`LeafMark::unspendable`] is why it cannot be spent.
+    pub leaf_mark: LeafMark,
     /// Which payment request it answered, if any.
     pub receive_attribution: ReceiveAttribution,
+}
+
+impl ReceivedOutput {
+    /// Why this output can never be spent, when it cannot.
+    #[inline]
+    #[must_use]
+    pub fn unspendable(&self) -> Option<UnspendableReason> {
+        self.leaf_mark.unspendable()
+    }
+
+    /// The published point is this key set's and the record is not.
+    #[inline]
+    #[must_use]
+    pub fn record_differs(&self) -> bool {
+        self.leaf_mark.record_differs()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -377,21 +432,12 @@ pub struct TransferDetails {
     // ── Engine management ──
     pub fcmp_precomputed_path: Option<FcmpPrecomputedPath>,
 
-    /// Received-but-unspendable classification (`PL-D3` §6.2, rule 82).
-    /// `None` for every output whose published `0x07` entry opened to the
-    /// wallet's own derivation at scan; `Some` names why the output can
-    /// never be spent. Scan-derived, so a rescan re-derives it.
+    /// How the published leaf stands against this key set
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5, `PL-D3` §6.2). Scan-derived, so a
+    /// rescan re-derives it. [`LeafMark::Spendable`] is the row a scan did
+    /// not classify and an output whose entry matched.
     #[serde(default)]
-    pub unspendable: Option<UnspendableReason>,
-
-    /// The published `0x07` entry's leaf point is this key set's, and its
-    /// record is not (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5). The output is the
-    /// wallet's and spendable, since a spend signs for the point; a claim
-    /// after a break would need the record, so the output is marked to be
-    /// moved to a new output of the same key set. `false` for every other
-    /// output, an unspendable one included. Scan-derived, so a rescan
-    /// re-derives it.
-    pub record_differs: bool,
+    pub leaf_mark: LeafMark,
 
     /// Receive-side bookkeeping attribution (FA-8, §5.7.9).
     #[serde(default)]
@@ -399,6 +445,20 @@ pub struct TransferDetails {
 }
 
 impl TransferDetails {
+    /// Why this output can never be spent, when it cannot.
+    #[inline]
+    #[must_use]
+    pub fn unspendable(&self) -> Option<UnspendableReason> {
+        self.leaf_mark.unspendable()
+    }
+
+    /// The published point is this key set's and the record is not.
+    #[inline]
+    #[must_use]
+    pub fn record_differs(&self) -> bool {
+        self.leaf_mark.record_differs()
+    }
+
     /// Whether a send could use this output under `rule`, a resolved
     /// [`SpendHorizon`](crate::SpendHorizon): the
     /// [`Self::state`] classifier's `Spendable` (module
@@ -434,7 +494,7 @@ impl TransferDetails {
             amount: self.amount(),
             spent: self.spent,
             spent_height: self.spent_height,
-            unspendable: self.unspendable,
+            leaf_mark: self.leaf_mark,
             receive_attribution: self.receive_attribution.clone(),
         }
     }
@@ -517,7 +577,7 @@ struct TransferDetailsSchema {
     output_handle: Option<OutputHandle>,
     eligible_height: u64,
     fcmp_precomputed_path: Option<FcmpPrecomputedPath>,
-    unspendable: Option<UnspendableReason>,
+    leaf_mark: LeafMark,
     receive_attribution: ReceiveAttribution,
 }
 
@@ -581,7 +641,7 @@ impl std::fmt::Debug for TransferDetails {
             .field("amount", &self.amount())
             .field("spent", &self.spent)
             .field("eligible_height", &self.eligible_height)
-            .field("unspendable", &self.unspendable)
+            .field("leaf_mark", &self.leaf_mark)
             .finish_non_exhaustive()
     }
 }
@@ -651,8 +711,7 @@ mod tests {
             source_ciphertext: None,
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(110),
-            unspendable: None,
-            record_differs: false,
+            leaf_mark: LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: ReceiveAttribution::default(),
         }

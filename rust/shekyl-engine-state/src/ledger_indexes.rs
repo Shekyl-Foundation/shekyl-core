@@ -529,6 +529,8 @@ fn fixture_transfer(seed: u8, block_height: u64, key_image: Option<KeyImage>) ->
     use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
     use shekyl_curve_primitives::Commitment;
 
+    use crate::LeafMark;
+
     TransferDetails {
         tx_hash: shekyl_types::TxHash::from_bytes([seed; 32]),
         internal_output_index: shekyl_types::OutputIndexInTx::from_raw(u64::from(seed)),
@@ -544,8 +546,7 @@ fn fixture_transfer(seed: u8, block_height: u64, key_image: Option<KeyImage>) ->
         source_ciphertext: None,
         output_handle: None,
         eligible_height: BlockHeight::from_raw(block_height) + crate::transfer::SPENDABLE_AGE,
-        unspendable: None,
-        record_differs: false,
+        leaf_mark: LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }

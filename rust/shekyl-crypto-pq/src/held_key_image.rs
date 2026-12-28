@@ -177,10 +177,12 @@ mod tests {
                     .output_positions(usize::try_from(FIXTURE_OUTPUT).unwrap() + 1)
                     .at(FIXTURE_OUTPUT)
                     .unwrap(),
-                &recipient_pk.x25519,
-                &recipient_pk.ml_kem,
-                &spend_public,
-                &ClaimAnchor::from_wire_unverified([0xa5; 32]),
+                crate::recipient::SoloRecipient::mapped(
+                    &spend_public,
+                    &recipient_pk.x25519,
+                    &recipient_pk.ml_kem,
+                    ClaimAnchor::from_wire_unverified([0xa5; 32]),
+                ),
                 FIXTURE_AMOUNT,
             )
             .unwrap();
