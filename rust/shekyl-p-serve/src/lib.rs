@@ -144,7 +144,7 @@ pub use listen::{
     SERVE_SOCKET_NETWORK_ID_LEN, SERVE_SOCKET_ONION_KEY_LEN,
 };
 #[cfg(unix)]
-pub use listen::{ServeSocketDir, ServeSocketName};
+pub use listen::{ServeSocketDir, ServeSocketName, SocketRefusalWords};
 pub use probe::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable, Probes, PROBE_SLOTS};
 pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, StoreShardProvider};
 #[cfg(any(test, feature = "bench-internals"))]

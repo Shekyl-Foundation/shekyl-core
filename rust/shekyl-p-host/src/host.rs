@@ -350,7 +350,11 @@ impl std::fmt::Display for HostError {
             #[cfg(unix)]
             Self::PortLine(e) => write!(f, "the serving socket's path cannot be published: {e}"),
             #[cfg(unix)]
-            Self::Socket(refusal) => write!(f, "the serving socket was not bound: {refusal:?}"),
+            Self::Socket(refusal) => write!(
+                f,
+                "the serving socket was not bound: {}",
+                shekyl_p_serve::SocketRefusalWords(refusal)
+            ),
             Self::Pin(e) => write!(f, "serving host did not start: {e}"),
             Self::Tor(end) => write!(f, "the persona's Tor did not start: {end:?}"),
         }

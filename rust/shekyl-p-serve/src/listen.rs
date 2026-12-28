@@ -215,7 +215,13 @@ impl std::fmt::Display for BindRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             #[cfg(unix)]
-            Self::Socket(refusal) => write!(f, "the serving socket was not bound: {refusal:?}"),
+            Self::Socket(refusal) => {
+                write!(
+                    f,
+                    "the serving socket was not bound: {}",
+                    SocketRefusalWords(refusal)
+                )
+            }
             Self::Io(error) => write!(f, "the serving listener was not created: {error}"),
         }
     }
@@ -227,6 +233,68 @@ impl std::error::Error for BindRefused {
             #[cfg(unix)]
             Self::Socket(_) => None,
             Self::Io(error) => Some(error),
+        }
+    }
+}
+
+/// What a refused serving socket is, in words that name no path.
+///
+/// The socket's name is derived from the onion, and its directory is the
+/// account's, so neither is said in a log line or an alarm (`SH-4`, hard
+/// invariant 5). The refusal's own free text is never passed on: an
+/// operating-system error is said by its kind, whose words are fixed, and
+/// a probe's or a removal's reason is left out, because the layer below
+/// is free to put a path in either. A refusal that gains an arm is a
+/// compile error here, not a path in a log.
+#[cfg(unix)]
+pub struct SocketRefusalWords<'a>(pub &'a OwnerSocketRefusal);
+
+#[cfg(unix)]
+impl std::fmt::Display for SocketRefusalWords<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use shekyl_os_account::directory::DirectoryFault;
+        use shekyl_owner_socket::SocketRefusal;
+        match self.0 {
+            OwnerSocketRefusal::NoDirectory => f.write_str("its path has no directory"),
+            OwnerSocketRefusal::Directory(AccountAloneFault::OthersCanEnter { mode }) => write!(
+                f,
+                "its directory has mode {mode:04o}, so other accounts can enter it"
+            ),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(fault)) => match fault {
+                DirectoryFault::Missing => f.write_str("its directory does not exist"),
+                DirectoryFault::Unreadable(error) => {
+                    write!(f, "its directory cannot be read ({})", error.kind())
+                }
+                DirectoryFault::SymbolicLink => f.write_str("its directory is a symbolic link"),
+                DirectoryFault::NotADirectory => {
+                    f.write_str("its directory's path is not a directory")
+                }
+                DirectoryFault::OwnedBy { uid, account } => write!(
+                    f,
+                    "its directory is owned by uid {uid}, not by this account (uid {account})"
+                ),
+            },
+            OwnerSocketRefusal::Path(SocketRefusal::Answers) => {
+                f.write_str("a live server answers at its path")
+            }
+            OwnerSocketRefusal::Path(SocketRefusal::NotASocket) => {
+                f.write_str("something other than a socket is at its path, and it is kept")
+            }
+            OwnerSocketRefusal::Path(SocketRefusal::NotThisAccounts(uid)) => write!(
+                f,
+                "a socket another account owns (uid {uid}) is at its path, and it is kept"
+            ),
+            OwnerSocketRefusal::Path(SocketRefusal::Unknown(_)) => f.write_str(
+                "whether a server still holds the socket at its path is not known, and it is kept",
+            ),
+            OwnerSocketRefusal::Path(SocketRefusal::NotRemoved(_)) => {
+                f.write_str("a stale socket at its path could not be removed")
+            }
+            OwnerSocketRefusal::Socket(error) => write!(
+                f,
+                "making, binding or listening on it failed ({})",
+                error.kind()
+            ),
         }
     }
 }
@@ -325,6 +393,52 @@ pub(crate) fn remove_socket(target: &ServeTarget) {
 #[cfg(test)]
 mod tests {
     use super::{ServeSocketName, SERVE_SOCKET_FILE_NAME_LEN};
+
+    /// No refusal's words carry a path, whatever the layer below put in its
+    /// free text: every arm whose refusal holds text or an error is built
+    /// here with a path in it, and none of the words says it (hard
+    /// invariant 5). Red edit: say `Socket`'s error by `{error}` in place of
+    /// its kind.
+    #[cfg(unix)]
+    #[test]
+    fn no_refusal_names_a_path() {
+        use std::io::{Error, ErrorKind};
+
+        use shekyl_os_account::directory::{AccountAloneFault, DirectoryFault};
+        use shekyl_owner_socket::{OwnerSocketRefusal, SocketRefusal};
+
+        use super::{BindRefused, SocketRefusalWords};
+
+        const PATH: &str = "/run/user/1000/shekyl-serve-0123456789abcdef01234567.sock";
+        let held = || Error::new(ErrorKind::WouldBlock, format!("another start held {PATH}"));
+        let refusals = [
+            OwnerSocketRefusal::NoDirectory,
+            OwnerSocketRefusal::Directory(AccountAloneFault::OthersCanEnter { mode: 0o755 }),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(DirectoryFault::Missing)),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(DirectoryFault::Unreadable(
+                held(),
+            ))),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(DirectoryFault::SymbolicLink)),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(DirectoryFault::NotADirectory)),
+            OwnerSocketRefusal::Directory(AccountAloneFault::Walk(DirectoryFault::OwnedBy {
+                uid: 0,
+                account: 1000,
+            })),
+            OwnerSocketRefusal::Path(SocketRefusal::Answers),
+            OwnerSocketRefusal::Path(SocketRefusal::NotASocket),
+            OwnerSocketRefusal::Path(SocketRefusal::NotThisAccounts(0)),
+            OwnerSocketRefusal::Path(SocketRefusal::Unknown(PATH.to_owned())),
+            OwnerSocketRefusal::Path(SocketRefusal::NotRemoved(PATH.to_owned())),
+            OwnerSocketRefusal::Socket(held()),
+        ];
+        for refusal in refusals {
+            let words = SocketRefusalWords(&refusal).to_string();
+            assert!(!words.contains("/run"), "{words}");
+            let refused = BindRefused::Socket(refusal).to_string();
+            assert!(!refused.contains("/run"), "{refused}");
+            assert!(!refused.contains("shekyl-serve-"), "{refused}");
+        }
+    }
 
     /// A connection the Unix listener accepted reports the ruled send
     /// buffer once the accept loop's install has run, before anything is
