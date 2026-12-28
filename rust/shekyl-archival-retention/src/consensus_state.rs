@@ -1374,13 +1374,20 @@ mod tests {
         let mid = schedule.open_height(4) + 10;
         assert_eq!(schedule.connecting_epoch(count(mid)).to_raw(), 4);
         let last = schedule.last_block(4);
-        assert_eq!(schedule.epoch_at_height(last), 4, "premise: the tip is in 4");
+        assert_eq!(
+            schedule.epoch_at_height(last),
+            4,
+            "premise: the tip is in 4"
+        );
         assert_eq!(schedule.connecting_epoch(count(last)).to_raw(), 5);
         assert_eq!(
             connecting_epoch(count(last)),
             schedule.connecting_epoch(count(last))
         );
-        assert_eq!(schedule.connecting_epoch(ChainCount::from_raw(0)).to_raw(), 0);
+        assert_eq!(
+            schedule.connecting_epoch(ChainCount::from_raw(0)).to_raw(),
+            0
+        );
     }
 
     #[test]
