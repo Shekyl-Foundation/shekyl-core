@@ -1119,10 +1119,17 @@ operator sees what it asks for — true of your own node too; see
 
 ### Key behaviours
 
-- When any anonymity mode is active, locally-originated transactions are
-  **only** sent to peers on anonymity networks.
-- If no anonymity peers are available, the transaction is **held** -- it will
-  never be broadcast over a public connection.
+- When any anonymity mode is active, your node offers its own transactions
+  **only** to peers on anonymity networks, as a stem.
+- If no anonymity peer is available at all, the transaction is **held** until
+  one is.
+- If the stem cannot be sent (the peer is not reading) or goes silent (the
+  peer stops passing it on), your node waits a random time and then treats
+  your transaction as it treats any transaction it relays. It tries its second
+  stem when it has one. When that fails too, or there is none, it broadcasts
+  the transaction to all its peers, **clearnet included**. With a single onion
+  peer there is no second stem. The broadcast looks the same as any relayed
+  transaction's whose stem failed.
 - A transaction's send is a burst on your node's Tor connection, and today
   nothing hides it, a relay included (see the note at the top of this
   section).

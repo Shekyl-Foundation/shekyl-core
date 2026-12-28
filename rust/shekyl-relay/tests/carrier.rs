@@ -569,22 +569,27 @@ fn a_verdict_for_a_transaction_the_pool_dropped_records_nothing() {
 }
 
 /// **A stem its session refuses is unsent: it is not sent elsewhere and is
-/// not fluffed, it waits, then takes the timer's path.** (The carrier is
-/// off here.) The successor stops taking bytes. Its session then holds one
-/// stem notice in the connector's queue, cut and finished, and two in its
-/// scheduler, cut into nothing and not yet sent, which is both of the
-/// command's places; the next stem finds no place, and the session stays
-/// open. The stem with no place is not shown and no other peer is tried:
-/// it is under one embargo. At its timer it goes to the other stem; if
-/// that session has no place either, it waits again and its next timer
-/// shows it.
+/// not fluffed, it waits, and it takes the first place its session gives
+/// back.** (The carrier is off here.) The successor stops taking bytes.
+/// Its session then holds one stem notice in the connector's queue, cut
+/// and finished, and two in its scheduler, cut into nothing and not yet
+/// sent, which is both of the command's places; the next stem finds no
+/// place, and the session stays open. The stem with no place is not shown
+/// and no other peer is tried: it waits, under its embargo and in its
+/// successor's queue (`DAEMON_RELAY_PRIVACY.md` §12.12, item 5). When the
+/// successor reads again a place comes back, and the stem that waited
+/// takes it: the successor reads it after the ones that had places, and
+/// nothing is shown. A stem whose session gives no place back before its
+/// timer takes the timer's path
+/// (`a_stem_on_a_session_closed_as_stalled_returns_to_waiting`).
 ///
-/// What edit reds this: fluff in `not_sent` (it is shown before its
-/// timer); try the refreshed stem map's successor at the door in
-/// `dispatch` (the other stem reads it before the timer); or treat the
-/// refusal as the session's end (the successor's row leaves the board).
+/// What edit reds this: fluff in `not_sent` (it is shown); try the
+/// refreshed stem map's successor at the door in `dispatch` (the other
+/// stem reads it); treat the refusal as the session's end (the
+/// successor's row leaves the board); or serve no waiting stem when a
+/// place comes back (`Actor::serve_waiting`: the successor never reads it).
 #[test]
-fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
+fn a_stem_its_session_refuses_waits_and_takes_the_first_place_back() {
     let rig = Rig::build(Build::default());
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
@@ -622,7 +627,6 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
          watched from its hand-over"
     );
     let refused = blob(2 + held);
-    let tx = id_of(&refused);
     sender.inject_blocking(new_transactions(vec![refused.clone()], false));
     support::wait_until("the blob was admitted", || {
         rig.pool.admits().len() == usize::from(2 + held)
@@ -640,8 +644,9 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
         "a refusal is not the session's end"
     );
 
-    // The successor takes bytes again and reads what its session held:
-    // the stems that had a place, and not the refused one.
+    // The successor takes bytes again and reads what its session held,
+    // the stems that had a place, then the one that waited, at the first
+    // place its session gave back.
     successor.stall(false);
     let mut successor = successor;
     let sent: Vec<Vec<u8>> = rig
@@ -649,39 +654,14 @@ fn a_stem_its_session_refuses_waits_and_takes_the_timers_path() {
         .into_iter()
         .flat_map(|batch| batch.txs)
         .collect();
-    let placed: Vec<Vec<u8>> = (2..=1 + held).map(blob).collect();
-    assert_eq!(sent, placed, "the session sent what it took, in order");
-
-    // Its timer moves it on as a stem. The stems the successor took
-    // reach their timers with it, and the other stem's session has its
-    // command's two places for them, in the zone's order. With a place the
-    // other stem reads it as a stem. Without one it waits again, unsent
-    // and unshown, and its next timer shows it.
-    rig.advance(one_embargo());
-    let moved = rig.batches_after_one(&mut [&mut other], "a stem at its timer");
-    assert!(
-        moved[0].iter().all(|batch| !batch.fluff),
-        "the first timer fluffs nothing: {:?}",
-        moved[0]
+    let mut placed: Vec<Vec<u8>> = (2..=1 + held).map(blob).collect();
+    placed.push(refused);
+    assert_eq!(
+        sent, placed,
+        "the session sent what it took, then what waited, in order"
     );
-    assert!(
-        !rig.pool.shown().contains(&tx),
-        "the first timer moves it to the other stem or leaves it waiting; \
-         it is not fluffed yet"
-    );
-    let read_as_stem = moved[0]
-        .iter()
-        .any(|batch| batch.txs == vec![refused.clone()]);
-    if !read_as_stem {
-        assert_eq!(
-            moved[0].len(),
-            PLACES_A_NOTICE,
-            "the other stem's session was full: {:?}",
-            moved[0]
-        );
-        rig.advance(one_embargo());
-        support::wait_until("its next timer shows it", || rig.pool.shown().contains(&tx));
-    }
+    assert!(rig.pool.shown().is_empty(), "nothing is shown");
+    assert!(rig.quiet(&mut other), "no other peer was tried");
     drop((sender, successor, other));
 }
 
