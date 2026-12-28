@@ -362,16 +362,23 @@ never carried as a token:
     `last_block(E₁)`, before the fold that slashed it.
   - *The one condition on the wallet.* Claims first is judged in the epoch
     the release connects in. The evidence names the epoch of the chain state
-    the claim read (the claim source's own settled epoch). The release takes
+    the claim read (the claim source's own settled epoch, the epoch of the
+    next block, `SettlementSchedule::connecting_epoch`). The release takes
     it only when that epoch is at least the release record's own
     (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`). Evidence read earlier
-    was read before `A`'s fold, and at the tip `last_block(A + 1)` the
-    record already reads ready.
+    was read before `A`'s fold. The tip's own epoch does not advance on
+    `last_block(A + 1)`, and the connecting epoch does, so the claim leg
+    and the release leg both wake on it. The claim leg runs first in the
+    tick and reads the fold; the release then takes that reading. At that
+    tip the record's cooldown already reads ready.
   - *Tests.* `every_served_epoch_is_claimable_by_the_first_block_a_release_can_join`
     (every stop height in `A`, on the shipped schedule, both ends of the
     `W₂` band and levered regtest epochs);
     `an_exit_takes_only_claims_read_in_the_epoch_it_connects_in`;
-    `a_finding_names_the_epoch_its_chain_was_read_in`.
+    `a_finding_names_the_epoch_its_chain_was_read_in`;
+    `a_stopped_persona_is_read_again_on_the_fold_block`;
+    `the_release_leg_wakes_on_the_fold_block`;
+    `connecting_epoch_advances_on_the_last_block`.
 - **One live record per kind per persona** (today `SealAdmission::PersonaLive`).
 - **Disjoint reservations.** No output is reserved by two records (today
   `SealAdmission::InputRaced`). A record's reservation is taken in the step
@@ -825,9 +832,11 @@ surprising. All ruled by Rick on 2026-12-27.
   internal-fault alarm.
 - Claims first on the release's own epoch (§4): at the tip
   `last_block(A + c − 1)`, `A` the persona's last served epoch, a claim
-  evaluation from earlier in that epoch does not start the release; one
-  read in the epoch the release connects in does. Red edit: compare the
-  evidence with the tip's epoch. The release starts with `A`'s claim owed.
+  evaluation from earlier in that epoch does not start the release; the
+  claim leg reads the chain again on that block, and one read in the epoch
+  the release connects in does. Red edit: compare the evidence with the
+  tip's epoch, or wake the two legs on the tip's epoch. The release starts
+  with `A`'s claim owed, or waits until the next block.
 - The boundary: the `compile_fail` test, and the gate's own red edit (a
   second decoder of the pending file).
 - The schedule: wallet events on other records leave the post's send block

@@ -36,7 +36,7 @@
 use std::fmt;
 
 use shekyl_archival_retention::{
-    settlement_epoch_at_height, BadInterval, ClaimantBondRecord, CreditPair, EmissionEpochSource,
+    connecting_epoch_at_tip, BadInterval, ClaimantBondRecord, CreditPair, EmissionEpochSource,
     EpochCloseBond, EpochCloseInputs, EpochCloseShard, HoldingsDescriptor, HoldingsKind,
     ShardClose, ShardCloseWire, ShardSet,
 };
@@ -221,12 +221,13 @@ pub struct EmissionClaimSource {
     /// from the same read (IG-Q84): which chain the record describes.
     pub tip_hash: BlockHash,
     /// The daemon's settled-epoch operand (same helper consensus uses),
-    /// **decode-enforced** equal to `settlement_epoch_at_height(chain_height)`
-    /// — so the step-1 window boundaries (which consume this field) and the
+    /// **decode-enforced** equal to [`connecting_epoch_at_tip`] of the tip —
+    /// `settlement_epoch_at_height` of the chain count, the epoch of the next
+    /// block. The step-1 window boundaries (which consume this field) and the
     /// step-7 self-check / on-chain verify (which recompute settled from
-    /// `chain_height`) provably share one boundary basis. Step 1's window
-    /// bounds derive from this via the landed predicate functions — never
-    /// inline boundary arithmetic (§2 step 1).
+    /// `chain_height`) share that one basis. Step 1's window bounds derive
+    /// from this via the landed predicate functions — never inline boundary
+    /// arithmetic (§2 step 1).
     pub current_settled_epoch: u64,
     /// `None` when the daemon has no bond record for `p_id` — the builder
     /// refuses idle (`NoClaimableEpochs`), not an error.
@@ -439,7 +440,9 @@ impl EmissionClaimSource {
         // loud `Malformed` refusal at the untrusted boundary, never a
         // cause-blind whole-batch `SelfCheckFailed` (deflated settled) or a
         // silently-forfeited claimable epoch (inflated settled).
-        let derived_settled = settlement_epoch_at_height(chain_height);
+        // The chain count is the tip plus one. This is the epoch of that
+        // next block, the function a release record and the claim leg use.
+        let derived_settled = connecting_epoch_at_tip(reply.height.0);
         if current_settled_epoch != derived_settled {
             return Err(EmissionSourceError::Malformed(format!(
                 "`settled_epoch` {current_settled_epoch} inconsistent with `height` {} \

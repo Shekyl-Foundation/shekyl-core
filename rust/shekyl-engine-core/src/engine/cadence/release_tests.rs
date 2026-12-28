@@ -452,11 +452,12 @@ async fn sealed_staker(
 }
 
 /// What the epoch-claim leg, which fires first, records of a persona it finds
-/// owed no claim at [`tip`]'s settled epoch.
+/// owed no claim in the connecting epoch of [`tip`]. At [`tip`] that epoch
+/// is the tip's own; the two differ on an epoch's last block.
 async fn claims_settled(arc: &Arc<RwLock<Engine<SoloSigner>>>, slot: u32) {
     arc.read().await.pending_gate.record_no_claim_owed(
         PSlot::from_raw(slot),
-        shekyl_archival_retention::settlement_epoch_at_height(tip()),
+        shekyl_archival_retention::connecting_epoch_at_tip(tip()),
     );
 }
 
@@ -601,6 +602,34 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
     assert!(
         !state.lock().expect("state").warned.is_empty(),
         "a close passed: the quiet is over"
+    );
+}
+
+/// The quiet is through the connecting epoch, which advances on the last
+/// block of a tip epoch, the block a release first connects in. A quiet
+/// stored for the tip's own epoch does not sleep through that block.
+/// Red edit: compare the quiet with the tip's epoch. The fold block is skipped.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_release_leg_wakes_on_the_fold_block() {
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 49).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .await
+        .expect("save the stop");
+    let epoch = shekyl_archival_retention::settlement_epoch_at_height(tip());
+    let fold = shekyl_archival_retention::settlement_epoch_last_block(epoch);
+    assert!(
+        shekyl_archival_retention::connecting_epoch_at_tip(fold) > epoch,
+        "premise: the fold block's next block opens the next epoch"
+    );
+
+    state.lock().expect("state").quiet = Some((epoch, BTreeSet::from([3])));
+    leg.fire(fold).await;
+    assert_eq!(
+        state.lock().expect("state").quiet,
+        None,
+        "the connecting epoch advanced: the fold block is not slept through"
     );
 }
 

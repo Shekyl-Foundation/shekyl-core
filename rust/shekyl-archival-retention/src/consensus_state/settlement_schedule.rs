@@ -96,6 +96,24 @@ impl SettlementSchedule {
         block_height / self.seb()
     }
 
+    /// Settlement epoch of the block that connects on `tip`.
+    ///
+    /// [`Self::epoch_at_height`] of `tip + 1`. A claim source gathered at
+    /// `tip` reports this as its settled epoch, and a release read at `tip`
+    /// judges its cooldown in it: both are the epoch of the next block.
+    /// [`Self::epoch_at_height`] of `tip` itself lags by one on the last
+    /// block of an epoch, which is the block that folds the epoch a release
+    /// first connects in (`STAKE_LIFECYCLE.md` §4, claims first). At the
+    /// last representable height there is no next block, and the epoch of
+    /// `tip` is the one named.
+    #[must_use]
+    pub const fn connecting_epoch(self, tip: u64) -> u64 {
+        match tip.checked_add(1) {
+            Some(next) => self.epoch_at_height(next),
+            None => self.epoch_at_height(tip),
+        }
+    }
+
     /// [`Self::epoch_at_height`] in the typed domain: the settlement epoch
     /// containing `height`. The form a consumer that holds typed heights
     /// (the validator's archival transition, the as-of-height holdings fold)

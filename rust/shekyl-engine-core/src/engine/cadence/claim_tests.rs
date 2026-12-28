@@ -790,6 +790,106 @@ async fn a_finding_names_the_epoch_its_chain_was_read_in() {
     );
 }
 
+/// **The last block of an epoch is read again** (`STAKE_LIFECYCLE.md` §4).
+/// The tip's epoch does not change on that block, and the connecting epoch
+/// does: it is the epoch a release first connects in, and the block folds
+/// the persona's last served epoch. A finding from earlier in the tip epoch
+/// was read before the fold. The leg reads the chain again, records the
+/// connecting epoch, and a second fire at the same tip does not. The forfeit
+/// cursor stays the tip's epoch.
+///
+/// Red edit: drop the fold-block term from the once-per-close return, or ask
+/// the due filter for the tip's epoch. The second fire's finding stays in
+/// the tip's epoch, and the release that connects in the next one has
+/// nothing read after the fold.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_persona_is_read_again_on_the_fold_block() {
+    use crate::engine::emission_claim::test_fixtures::source_at_count;
+
+    let slot = PSlot::from_raw(3);
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 89).await;
+    seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let gate = engine.pending_gate.clone();
+    let schedule = shekyl_archival_retention::SettlementSchedule::effective();
+    let epoch = 3;
+    let mid_tip = schedule.open_height(epoch) + 100;
+    let fold_tip = schedule.last_block(epoch);
+    assert_eq!(
+        shekyl_archival_retention::connecting_epoch_at_tip(mid_tip),
+        epoch,
+        "premise: inside the epoch the next block is in it"
+    );
+    assert_eq!(
+        shekyl_archival_retention::settlement_epoch_at_height(fold_tip),
+        epoch,
+        "premise: the fold block is still in the tip's epoch"
+    );
+    assert_eq!(
+        shekyl_archival_retention::connecting_epoch_at_tip(fold_tip),
+        epoch + 1,
+        "premise: the release connects in the next epoch"
+    );
+
+    engine
+        .daemon()
+        .set_claim_source(&source_at_count(mid_tip + 1, Vec::new(), Vec::new()));
+    let arc = Arc::new(RwLock::new(engine));
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+
+    leg.fire(mid_tip).await;
+    assert_eq!(
+        gate.no_claim_owed(slot, epoch)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(epoch),
+        "a reading inside the epoch stands for that epoch"
+    );
+
+    arc.read().await.daemon().set_claim_source(&source_at_count(
+        fold_tip + 1,
+        Vec::new(),
+        Vec::new(),
+    ));
+    leg.fire(fold_tip).await;
+    assert_eq!(
+        gate.no_claim_owed(slot, epoch + 1)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(epoch + 1),
+        "the fold block is read in the epoch the release connects in"
+    );
+    assert_eq!(
+        state.lock().expect("state").evaluated_at_epoch,
+        Some(epoch),
+        "forfeit still counts the tip's epoch"
+    );
+    assert_eq!(state.lock().expect("state").read_through, Some(epoch + 1));
+
+    // The chain the node would answer has gone backwards. A second fire that
+    // read it would record the earlier epoch. The cursor says the fold was read.
+    arc.read().await.daemon().set_claim_source(&source_at_count(
+        mid_tip + 1,
+        Vec::new(),
+        Vec::new(),
+    ));
+    leg.fire(fold_tip).await;
+    assert_eq!(
+        gate.no_claim_owed(slot, epoch + 1)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(epoch + 1),
+        "the fold was read: the same tip is not read again"
+    );
+}
+
 /// Claim, stop, confirmation, all inside one settled epoch: the stop reopens
 /// the evaluation the claim had completed, and the finding that nothing more
 /// is owed is what the persona's exit waits for. Without it an exit whose

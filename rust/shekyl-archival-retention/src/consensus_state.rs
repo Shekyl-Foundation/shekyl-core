@@ -29,6 +29,13 @@ pub fn settlement_epoch_at_height(block_height: u64) -> u64 {
     SettlementSchedule::effective().epoch_at_height(block_height)
 }
 
+/// [`SettlementSchedule::connecting_epoch`] under the process-latched
+/// schedule. The epoch of the block after `tip`.
+#[must_use]
+pub fn connecting_epoch_at_tip(tip: u64) -> u64 {
+    SettlementSchedule::effective().connecting_epoch(tip)
+}
+
 /// [`SettlementSchedule::last_settled_epoch_as_of_parent`] under the
 /// process-latched schedule.
 #[must_use]
@@ -1351,6 +1358,33 @@ mod tests {
         assert_eq!(settlement_epoch_at_height(0), 0);
         assert_eq!(settlement_epoch_at_height(SETTLEMENT_EPOCH_BLOCKS - 1), 0);
         assert_eq!(settlement_epoch_at_height(SETTLEMENT_EPOCH_BLOCKS), 1);
+    }
+
+    /// The epoch of the next block equals the tip's epoch except on the
+    /// last block of an epoch, where the next block opens the next one.
+    /// That is the block a release first connects in. Red edit: define
+    /// [`SettlementSchedule::connecting_epoch`] as [`SettlementSchedule::epoch_at_height`]
+    /// of the tip. The two assert apart on the last block.
+    #[test]
+    fn connecting_epoch_advances_on_the_last_block() {
+        let schedule = SettlementSchedule::GENESIS;
+        let mid = schedule.open_height(4) + 10;
+        assert_eq!(
+            schedule.connecting_epoch(mid),
+            schedule.epoch_at_height(mid)
+        );
+        let last = schedule.last_block(4);
+        assert_eq!(schedule.epoch_at_height(last), 4);
+        assert_eq!(schedule.connecting_epoch(last), 5);
+        assert_eq!(
+            connecting_epoch_at_tip(last),
+            schedule.connecting_epoch(last)
+        );
+        assert_eq!(
+            schedule.connecting_epoch(u64::MAX),
+            schedule.epoch_at_height(u64::MAX),
+            "no next block: the tip's own epoch"
+        );
     }
 
     #[test]

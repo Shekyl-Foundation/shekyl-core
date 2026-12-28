@@ -37,8 +37,11 @@
 //! the epoch of the chain state it read, and the exit takes it only when that
 //! epoch is the one the exit would connect in or later
 //! (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`): read earlier, it was read
-//! before that fold. After the exit the order holds once more, for a wallet
-//! whose claim could not be sent before it.
+//! before that fold. This leg and the claim leg both wake when that
+//! connecting epoch advances, including on the last block of a tip epoch,
+//! and the claim leg runs first in the tick, so the finding read here on
+//! the fold block was taken after the fold. After the exit the order holds
+//! once more, for a wallet whose claim could not be sent before it.
 //!
 //! **A fully slashed persona** (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
 //! slashed persona exits with no release") has no release: its record's
@@ -421,11 +424,13 @@ async fn record_serving_ends<L: LedgerEngine, D: DaemonEngine>(
 /// re-derives everything from them.
 #[derive(Default)]
 pub(super) struct ReleaseLegState {
-    /// Quiet through this settled epoch while the stops are this set: set
+    /// Quiet through this connecting epoch while the stops are this set: set
     /// when nothing is sealed and every remaining wait (an exit's cooldown, a
     /// dust pool with nothing maturing) lifts only at a close, including when
-    /// nothing is owed at all. A new stop ends it, since that persona's own
-    /// readiness was never read. `None` checks on every advance.
+    /// nothing is owed at all. The connecting epoch is the epoch of the next
+    /// block, so the quiet ends on the last block of a tip epoch, where a
+    /// release first becomes legal. A new stop ends it, since that persona's
+    /// own readiness was never read. `None` checks on every advance.
     quiet: Option<(u64, BTreeSet<u32>)>,
     /// The last fault logged for each slot, so a refusal that repeats on every
     /// advance is logged at warn once and at debug after.
@@ -511,7 +516,10 @@ where
         let weak = Weak::clone(&self.engine);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // The epoch of the next block: the claim leg's finding and this
+            // leg's quiet are both in it, so the last block of a tip epoch
+            // is read rather than slept through.
+            let connecting = shekyl_archival_retention::connecting_epoch_at_tip(tip);
             let Some(engine) = weak.upgrade() else {
                 return;
             };
@@ -547,7 +555,7 @@ where
                 .expect("release leg state lock")
                 .quiet
                 .as_ref()
-                .is_some_and(|(epoch, set)| *epoch >= settled && *set == stopped);
+                .is_some_and(|(epoch, set)| *epoch >= connecting && *set == stopped);
             if quiet {
                 return;
             }
@@ -576,7 +584,7 @@ where
                 !unread && candidates.sealed == 0 && candidates.draining == 0;
             // The claims-first evidence for one persona, or the wait for it.
             let claims_settled = |slot: PSlot| -> Option<NoClaimOwed> {
-                let found = pending_gate.no_claim_owed(slot, settled);
+                let found = pending_gate.no_claim_owed(slot, connecting);
                 if found.is_none() {
                     tracing::debug!(
                         p_slot = slot.index(),
@@ -719,7 +727,7 @@ where
                 }
             }
             state.lock().expect("release leg state lock").quiet =
-                only_close_waits.then_some((settled, stopped));
+                only_close_waits.then_some((connecting, stopped));
         })
     }
 }
