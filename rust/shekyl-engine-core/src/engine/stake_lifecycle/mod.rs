@@ -26,6 +26,7 @@ mod admit;
 mod deliver;
 mod effect;
 mod event;
+mod host;
 mod open;
 mod persona;
 mod record;

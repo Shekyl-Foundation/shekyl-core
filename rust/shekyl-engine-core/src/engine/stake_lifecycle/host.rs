@@ -1,0 +1,187 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The owner's side of the lifecycle: the asks it answers and the saves it
+//! hands to a task (`STAKE_LIFECYCLE.md` §3, `SLO-5`).
+//!
+//! The stake engine holds a [`Host`] and turns each message into one call.
+//! A user's ask gets an [`AskId`] here and is answered here, once. A save's
+//! write runs in a task ([`write`]) over the pending file's
+//! [`PendingSealStore`], and its [`SaveReport`] comes back as one more call.
+//! The save's cause is held only while that call runs: an ask whose save
+//! did not hold is answered with it, as a staking call is answered by its
+//! save's own cause (Rick, 2026-11-19). Every other effect is returned, for
+//! the stake engine to carry out.
+
+use std::collections::BTreeMap;
+
+use shekyl_engine_file::Durability;
+use shekyl_engine_state::pending_post_block::PendingPostBlock;
+
+use crate::engine::error::PersistenceError;
+use crate::engine::pscan::pending_store::PendingSealStore;
+
+use super::{AskId, Done, Effect, Lifecycle, Refusal, SaveOutcome, SaveSeq, WorldEvent};
+
+/// The answer a user's ask receives.
+#[derive(Debug)]
+pub(crate) enum Reply {
+    /// The ask was done.
+    Done(Done),
+    /// The ask was refused, and nothing changed.
+    Refused(Refusal),
+    /// The ask's save did not hold, for this cause; nothing changed.
+    NotSaved(SaveCause),
+}
+
+/// Why a save did not hold.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SaveCause {
+    /// The file's own cause: the write failed, or applied without its
+    /// durability confirmed. Its sentence names the fix.
+    #[error(transparent)]
+    File(PersistenceError),
+    /// The store failed otherwise (the block did not encode).
+    #[error("the pending file's store failed: {0}")]
+    Store(String),
+}
+
+/// A save's write, as its task reports it.
+#[derive(Debug)]
+pub(crate) struct SaveReport {
+    pub(crate) seq: SaveSeq,
+    pub(crate) outcome: SaveOutcome,
+    /// Why the write was not confirmed; `None` for a confirmed one.
+    pub(crate) cause: Option<SaveCause>,
+}
+
+/// Write `record` through `store`: the save task's whole work. A write that
+/// applied without its durability confirmed is
+/// [`SaveOutcome::Unconfirmed`], with the reason as its cause; one that
+/// wrote nothing is [`SaveOutcome::Failed`].
+pub(crate) async fn write<S: PendingSealStore>(
+    store: &S,
+    seq: SaveSeq,
+    record: &PendingPostBlock,
+) -> SaveReport {
+    let (outcome, cause) = match store.save(record).await {
+        Ok(Durability::Confirmed) => (SaveOutcome::Confirmed, None),
+        Ok(Durability::Unconfirmed(why)) => (
+            SaveOutcome::Unconfirmed,
+            Some(SaveCause::File(PersistenceError::DurabilityUnconfirmed(
+                why,
+            ))),
+        ),
+        Err(error) => (
+            SaveOutcome::Failed,
+            Some(match S::save_cause(error) {
+                Ok(file) => SaveCause::File(file),
+                Err(other) => SaveCause::Store(other.to_string()),
+            }),
+        ),
+    };
+    SaveReport {
+        seq,
+        outcome,
+        cause,
+    }
+}
+
+/// The lifecycle, and the asks waiting for its answers.
+#[derive(Debug)]
+pub(crate) struct Host {
+    lifecycle: Lifecycle,
+    waiting: BTreeMap<AskId, tokio::sync::oneshot::Sender<Reply>>,
+    next_ask: u64,
+}
+
+impl Host {
+    /// Host `lifecycle`; `effects` are those its load returned, carried out
+    /// as any call's are.
+    pub(crate) fn new(lifecycle: Lifecycle, effects: Vec<Effect>) -> (Self, Vec<Effect>) {
+        let mut host = Self {
+            lifecycle,
+            waiting: BTreeMap::new(),
+            next_ask: 0,
+        };
+        let effects = host.route(effects, None);
+        (host, effects)
+    }
+
+    /// A user's ask: `ask` makes the event from the id this ask gets. The
+    /// receiver is answered once, when the lifecycle answers.
+    pub(crate) fn ask(
+        &mut self,
+        ask: impl FnOnce(AskId) -> WorldEvent,
+    ) -> (tokio::sync::oneshot::Receiver<Reply>, Vec<Effect>) {
+        let id = AskId(self.next_ask);
+        self.next_ask += 1;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        self.waiting.insert(id, answer);
+        let effects = self.lifecycle.handle(ask(id));
+        (answered, self.route(effects, None))
+    }
+
+    /// An event from the world that is not a user's ask or a save's report.
+    pub(crate) fn event(&mut self, event: WorldEvent) -> Vec<Effect> {
+        let effects = self.lifecycle.handle(event);
+        self.route(effects, None)
+    }
+
+    /// A save's report: the commit or the undo runs, and an ask the undo
+    /// refuses `Persist` is answered with the save's cause.
+    pub(crate) fn saved(&mut self, report: SaveReport) -> Vec<Effect> {
+        let SaveReport {
+            seq,
+            outcome,
+            cause,
+        } = report;
+        let effects = self.lifecycle.handle(WorldEvent::Saved { seq, outcome });
+        if let (SaveOutcome::Unconfirmed, Some(why)) = (outcome, &cause) {
+            tracing::warn!(%why, ?seq, "a staking save applied without its durability confirmed");
+        }
+        self.route(effects, cause)
+    }
+
+    /// Answer the asks among `effects` and return the rest. A `Persist`
+    /// refusal takes `cause`, the one save outcome in hand; one with none
+    /// is a defect, answered as an internal fault.
+    fn route(&mut self, effects: Vec<Effect>, mut cause: Option<SaveCause>) -> Vec<Effect> {
+        let mut rest = Vec::new();
+        for effect in effects {
+            let Effect::Answer { ask, answer } = effect else {
+                rest.push(effect);
+                continue;
+            };
+            let reply = match answer {
+                super::Answer::Done(done) => Reply::Done(done),
+                super::Answer::Refused(Refusal::Persist) => match cause.take() {
+                    Some(cause) => Reply::NotSaved(cause),
+                    None => {
+                        rest.push(Effect::Defect {
+                            what: "a save refusal with no save outcome in hand",
+                        });
+                        Reply::Refused(Refusal::InternalFault)
+                    }
+                },
+                super::Answer::Refused(refusal) => Reply::Refused(refusal),
+            };
+            match self.waiting.remove(&ask) {
+                // An asker that stopped waiting hears nothing.
+                Some(waiting) => {
+                    let _unheard = waiting.send(reply);
+                }
+                None => rest.push(Effect::Defect {
+                    what: "an answer to an ask no one made, or answered twice",
+                }),
+            }
+        }
+        rest
+    }
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;
