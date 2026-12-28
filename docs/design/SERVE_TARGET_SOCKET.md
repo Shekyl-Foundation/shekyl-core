@@ -1148,7 +1148,15 @@ All ruled by Rick on 2026-12-23, on the pull request.
    a second, no stall cut on a circuit that stayed up; at 5,000, no
    stall cut; unshaped, all whole, with a median time no worse than
    today's. The waits for room are recorded and are not part of the
-   bar.
+   bar. At 7,000 a stall cut counts against the bar only when the bytes
+   the requester had received were below `SH-15`'s pace line
+   (`A` = 120 s) at the cut; every stall cut is recorded with that
+   replay. The timeline it reads is the requester's, test-only, and
+   nothing per request is added to the production holder (Rick,
+   2026-12-28). The run is `BA-T67`: the production holder and the
+   probe's socket holder in one session, at least 12 fetches in each
+   arm on each, with the socket holder's waits recorded beside
+   `BA-T64`'s at 16,384 (Rick, 2026-12-28).
 4. `SH-14`, in its own pull request right after the cutover's and
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
    connection only when its other end belongs to the Tor it launched,
@@ -1156,6 +1164,8 @@ All ruled by Rick on 2026-12-23, on the pull request.
    gates alpha.14.
 5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
    2026-12-28), on these conditions. It gates alpha.14.
+   - it has its own acceptance run, with the rule live (Rick,
+     2026-12-28);
    - one test ties the fetch client's `body_stall` to the holder's `P`;
    - `serving_cuts` counts pause cuts and pace cuts apart, under the
      names `pause` and `slow`, worded as "the pause limit" and "the
