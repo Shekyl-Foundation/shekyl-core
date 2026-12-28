@@ -43,6 +43,7 @@ use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
+use crate::engine::pending_post_gate::NoClaimOwed;
 
 use super::actor::{persona_canonical_id, StakeEngine};
 use super::bond_post_assemble::{
@@ -69,6 +70,10 @@ use super::types::*;
 /// - **One persona.** The id travels with the facts, so a caller cannot pair
 ///   persona A's balance and anchors with persona B's slot. Field-by-field
 ///   assembly is what would allow that, and it is not available.
+/// - **Claims first, on the release's own epoch.** The constructor takes the
+///   claims-first evidence, so no readiness exists without it, and readiness
+///   compares the epoch it was read in with the epoch this record was read
+///   in (`STAKE_LIFECYCLE.md` §4).
 ///
 /// [`ServeAnchor`] rather than `Option<u64>` on purpose. The consensus
 /// predicate treats an absent anchor as *permissive*, so a bare
@@ -96,10 +101,15 @@ pub(crate) struct ReleaseRecordState {
     /// `None` when the persona is not stopped or the tip is not read yet
     /// (rule 43), and then no exit is ready.
     ///
-    /// The one fact here that is not the daemon's. It is the wallet's own
-    /// record of when this persona stopped answering reads, and the exit
+    /// One of two facts here that are not the daemon's. It is the wallet's
+    /// own record of when this persona stopped answering reads, and the exit
     /// waits `L + W₂` blocks past it ([`last_passes_recorded`]).
     served_until: Option<BlockHeight>,
+    /// The settlement epoch of the chain state the epoch-claim leg read when
+    /// it found no claim owed ([`NoClaimOwed::read_in`]). The other fact
+    /// that is not the daemon's: the exit waits until it is at least
+    /// `current_settlement_epoch`.
+    claims_read_in: u64,
 }
 
 impl ReleaseRecordState {
@@ -123,9 +133,14 @@ impl ReleaseRecordState {
     /// operand so that no caller can build an exit's readiness without
     /// saying when the persona stopped: a staking service that posts a
     /// persona's `Release` passes its own record of the same fact.
+    ///
+    /// `claims` is the claims-first evidence for the persona, required for
+    /// the same reason: an exit spends the coins a claim would, so no
+    /// readiness is built without saying when its claims were last read.
     pub(crate) fn from_claim_source(
         fetched: &ClaimSourceFor,
         served_until: Option<BlockHeight>,
+        claims: NoClaimOwed,
     ) -> Option<Self> {
         let source = fetched.source();
         let bond = source.bond.as_ref()?;
@@ -137,6 +152,7 @@ impl ReleaseRecordState {
             current_settlement_epoch: source.current_settled_epoch,
             read_at: source.anchor().height,
             served_until,
+            claims_read_in: claims.read_in(),
         })
     }
 
@@ -155,8 +171,9 @@ impl ReleaseRecordState {
     ///
     /// Mirrors the verify arm's record-state checks in the same order, using the
     /// same predicates, so a refusal here and a rejection there cannot disagree
-    /// about *why*. Then, last, the one wait that is not consensus's: the
-    /// persona's last passes (ruled 2026-12-23).
+    /// about *why*. Then, last, the two waits that are not consensus's: the
+    /// persona's last passes (ruled 2026-12-23), and its claims read in the
+    /// epoch the exit would connect in (`STAKE_LIFECYCLE.md` §4).
     pub(crate) fn ensure_exit_ready(&self) -> Result<(), ReleaseNotReady> {
         // FIRST, because it is first at the verifier: `NothingToRelease` is
         // checked before the interval log, the cooldown, or the watermark
@@ -236,6 +253,21 @@ impl ReleaseRecordState {
             return Err(ReleaseNotReady::LastPassesInFlight {
                 served_until,
                 read_at: self.read_at,
+            });
+        }
+
+        // Claims first, on this record's own epoch. The cooldown is the slash
+        // grace plus one epoch (the two pins in `ArchivalParams::validate`),
+        // so the first block an exit can connect in is the block right after
+        // the fold that makes the persona's last served epoch claimable.
+        // Evidence read in an earlier epoch was read before that fold, and
+        // the claim it could not see is still owed; the exit spends the coins
+        // that claim needs. Read in this epoch or later, the evidence counted
+        // every epoch the persona earned in.
+        if self.claims_read_in < self.current_settlement_epoch {
+            return Err(ReleaseNotReady::ClaimsReadInAnEarlierEpoch {
+                claims_read_in: self.claims_read_in,
+                release_epoch: self.current_settlement_epoch,
             });
         }
 

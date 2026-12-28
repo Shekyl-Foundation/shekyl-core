@@ -25,16 +25,20 @@
 //! `ReleaseRecordState::ensure_exit_ready`). From there the cooldown counts
 //! every pass the persona earned.
 //!
-//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1). The
-//! claim, the exit and the drain spend the same two coins, so each step waits
-//! for the claims the persona is owed: the cooldown runs at least one
-//! settlement close past its last served epoch, and with the wait above that
-//! epoch is the last one it earned in, so every epoch it earned is
-//! claimable by the time its `Release` can be legal, and the epoch-claim leg
-//! fires before this one. What this leg waits for is that leg's finding that
-//! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
-//! claim the node refused is owed again. After the exit the order holds once
-//! more, for a wallet whose claim could not be sent before it.
+//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1;
+//! `STAKE_LIFECYCLE.md` §4). The claim, the exit and the drain spend the same
+//! two coins, so each step waits for the claims the persona is owed. The
+//! cooldown is the slash grace plus one epoch, so the first block a `Release`
+//! can connect in is the block right after the fold that makes the persona's
+//! last served epoch claimable, and with the wait above that epoch is the
+//! last one it earned in. What this leg waits for is the epoch-claim leg's
+//! finding that nothing is owed ([`NoClaimOwed`]), not only for a claim
+//! already sent: a claim the node refused is owed again. The finding carries
+//! the epoch of the chain state it read, and the exit takes it only when that
+//! epoch is the one the exit would connect in or later
+//! (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`): read earlier, it was read
+//! before that fold. After the exit the order holds once more, for a wallet
+//! whose claim could not be sent before it.
 //!
 //! **A fully slashed persona** (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
 //! slashed persona exits with no release") has no release: its record's
@@ -96,8 +100,8 @@ enum NextLook {
     NextClose,
     /// A refusal that can lift at any block: a confirming bond post, a claim
     /// that holds the persona's coins, a pair not yet mature, a sealed exit, a syncing daemon, a race with another record, a user
-    /// operation in flight, or the persona's last passes still able to be
-    /// recorded.
+    /// operation in flight, the persona's last passes still able to be
+    /// recorded, or its claims read in an earlier epoch than the exit's.
     NextAdvance,
     /// A fault: a refusal no wait lifts by itself. Logged, and tried again on
     /// the next advance.
@@ -114,7 +118,11 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         // the tip its serving ended at, and that tip is read on an advance.
         ReleaseRequestError::Stake(
             StakeEngineError::ReleaseNotReady(
-                ReleaseNotReady::ServingEndNotRecorded | ReleaseNotReady::LastPassesInFlight { .. },
+                ReleaseNotReady::ServingEndNotRecorded
+                | ReleaseNotReady::LastPassesInFlight { .. }
+                // The claims were read in an earlier epoch: the claim leg
+                // reads the chain again on the next advance.
+                | ReleaseNotReady::ClaimsReadInAnEarlierEpoch { .. },
             )
             | StakeEngineError::Assembly(
                 BondAssemblyError::ReferenceResyncing { .. }

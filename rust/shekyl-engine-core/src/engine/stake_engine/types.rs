@@ -588,6 +588,28 @@ pub(crate) enum ReleaseNotReady {
         /// The block the bond record was read at.
         read_at: BlockHeight,
     },
+
+    /// The claims-first evidence was read in an earlier settlement epoch than
+    /// the one this release would connect in. A release is first legal in the
+    /// block right after the fold that makes its last served epoch claimable
+    /// (the cooldown is the slash grace plus one), so evidence read before
+    /// that fold can have missed that epoch's claim. The exit waits for the
+    /// claim leg to read the chain again (`STAKE_LIFECYCLE.md` §4, claims
+    /// first).
+    ///
+    /// Not a consensus cause: the chain would admit the exit, and the persona
+    /// would then hold no coins to claim its last reward with.
+    #[error(
+        "the claims were read in settlement epoch {claims_read_in}, before epoch \
+         {release_epoch} the release would connect in, so the release waits"
+    )]
+    ClaimsReadInAnEarlierEpoch {
+        /// The settlement epoch of the chain state the claim leg read.
+        claims_read_in: u64,
+        /// The settlement epoch of the block the release would connect in,
+        /// read with the bond record.
+        release_epoch: u64,
+    },
 }
 
 /// Errors surfaced by the StakeEngine handle.

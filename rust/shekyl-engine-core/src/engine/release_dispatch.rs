@@ -548,7 +548,7 @@ where
             .get(&p_slot.index())
             .copied()
             .flatten();
-        let record = ReleaseRecordState::from_claim_source(&fetched, served_until)
+        let record = ReleaseRecordState::from_claim_source(&fetched, served_until, claims)
             .ok_or(ReleaseRequestError::NoBondRecord)?;
 
         // Readiness BEFORE any curve-tree work, with consensus's own
@@ -1066,7 +1066,15 @@ mod tests {
                 last_served: ServeAnchor::OutsideWindow,
             });
             let fetched = ClaimSourceFor::for_test(p_id, source);
-            ReleaseRecordState::from_claim_source(&fetched, served_until).expect("a bond record")
+            ReleaseRecordState::from_claim_source(
+                &fetched,
+                served_until,
+                super::NoClaimOwed::for_test(
+                    shekyl_types::PSlot::from_raw(0),
+                    fetched.source().current_settled_epoch,
+                ),
+            )
+            .expect("a bond record")
         };
         let at = bondless_source().anchor();
 

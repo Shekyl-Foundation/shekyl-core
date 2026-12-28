@@ -7740,11 +7740,23 @@ async fn e2e_release_accepted_and_connected() {
     // the seam posts nothing, and with one it waits `L + W₂` blocks past the
     // tip the persona's serving ended at, so a pass still in flight is
     // recorded before the cooldown is read. The live daemon answers each.
+    // Claims-first evidence read now, in the epoch of the daemon's next
+    // block, the epoch the exit's own record read reports: the persona never
+    // serves, so it is owed no claim.
+    let claims_now = || async {
+        let count = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
+            .await
+            .expect("a synchronized daemon");
+        super::pending_post_gate::NoClaimOwed::for_test(
+            slot,
+            shekyl_archival_retention::settlement_epoch_at_height(count.to_raw()),
+        )
+    };
     let exit_refusal = || async {
         super::Engine::submit_release(
             fixture.arc.clone(),
             &release_rpc,
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await
@@ -7805,7 +7817,7 @@ async fn e2e_release_accepted_and_connected() {
             fixture.arc.clone(),
             &release_rpc,
             // The persona never serves, so it is owed no claim.
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await

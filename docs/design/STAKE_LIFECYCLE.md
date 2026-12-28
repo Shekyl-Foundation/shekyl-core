@@ -329,6 +329,49 @@ never carried as a token:
 - **Claims first.** A persona's release, or a drain of a stopped persona,
   waits while a claim is owed: an epoch settled and unclaimed, or a claim
   record live (today `NoClaimOwed`, `pending_post_gate.rs:162-238`).
+  It does not count an epoch the persona served that has not settled,
+  because none exists when the release or the drain can start. The
+  derivation follows (shown 2026-12-28, at Rick's request).
+  - *The constants.* The slash grace `k` = 1 epoch, the release cooldown
+    `c` = 2 epochs, `SEB` = 10,000 blocks, `W₂ = SEB / 20` = 500 blocks, the
+    pass-anchor lag `L` = 4 blocks (`config/consensus_constants.json`).
+    `ArchivalParams::validate` refuses `c ≤ k` (`CooldownNotPastGrace`) and
+    `c − 1 > k` (`CooldownPastReadableWindow`), so `c = k + 1` on every
+    schedule it admits.
+  - *When an epoch is claimable.* CEN-J23 admits a claim of `E` once
+    `Σwork(E)` exists. `E`'s fold writes it, in the block
+    `slash_deadline_height(E) = last_block(E + k)`. So `E` is claimable from
+    the block at `(E + k + 1)·SEB`.
+  - *When a release can connect.* CEN-J16 admits a release in the block at
+    `h` only if `epoch(h) ≥ A + c`, `A` the last served epoch the record
+    shows. The first such block is at `(A + c)·SEB = (A + k + 1)·SEB`: the
+    block `A` becomes claimable. There is no slack.
+  - *`A` is the last epoch the persona earned in.* A pass can be recorded up
+    to `L + W₂` blocks after the persona's host stops, and consensus admits a
+    release that outruns it; that pass then settles nothing. The wallet
+    waits those blocks before the release (`last_passes_recorded`). A pass
+    drawn at `last_block(A)` is recorded by `last_block(A) + L + W₂`, before
+    `A`'s fold (`L + W₂ ≤ k·SEB`), so `Σwork(A)` counts it. The epochs after
+    `A` are unserved: the host is down.
+  - *The drains.* An ended stake (`P12`) never bonded, so it never served.
+    A persona slashed to zero (`P13`) has no cooldown, but a slash for `E`
+    appends the bad interval `[E, ∞)` (`apply_slash`), and the claim
+    verify credits nothing to an epoch the persona is not a member of
+    (`credited_work_milli`). So it earns nothing from its first slashed
+    epoch `E₁` on. Every epoch before `E₁` settled at
+    `last_block(E₁)`, before the fold that slashed it.
+  - *The one condition on the wallet.* Claims first is judged in the epoch
+    the release connects in. The evidence names the epoch of the chain state
+    the claim read (the claim source's own settled epoch). The release takes
+    it only when that epoch is at least the release record's own
+    (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`). Evidence read earlier
+    was read before `A`'s fold, and at the tip `last_block(A + 1)` the
+    record already reads ready.
+  - *Tests.* `every_served_epoch_is_claimable_by_the_first_block_a_release_can_join`
+    (every stop height in `A`, on the shipped schedule, both ends of the
+    `W₂` band and levered regtest epochs);
+    `an_exit_takes_only_claims_read_in_the_epoch_it_connects_in`;
+    `a_finding_names_the_epoch_its_chain_was_read_in`.
 - **One live record per kind per persona** (today `SealAdmission::PersonaLive`).
 - **Disjoint reservations.** No output is reserved by two records (today
   `SealAdmission::InputRaced`). A record's reservation is taken in the step
@@ -780,6 +823,11 @@ surprising. All ruled by Rick on 2026-12-27.
   any input is reserved, or (the stop at `P8`) reserves none. Red edit:
   let that ask reserve an input. The test fails, and the arm raises the
   internal-fault alarm.
+- Claims first on the release's own epoch (§4): at the tip
+  `last_block(A + c − 1)`, `A` the persona's last served epoch, a claim
+  evaluation from earlier in that epoch does not start the release; one
+  read in the epoch the release connects in does. Red edit: compare the
+  evidence with the tip's epoch. The release starts with `A`'s claim owed.
 - The boundary: the `compile_fail` test, and the gate's own red edit (a
   second decoder of the pending file).
 - The schedule: wallet events on other records leave the post's send block

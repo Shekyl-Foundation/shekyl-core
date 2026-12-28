@@ -648,11 +648,15 @@ where
                     Err(e) => e,
                 };
                 match e.tick_outcome() {
-                    ClaimTickOutcome::Idle => {
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                    // The evidence is of the chain state the claim read, in
+                    // its own epoch, not of this fire's tip: the exit
+                    // compares it with the epoch it would connect in
+                    // (`STAKE_LIFECYCLE.md` §4, claims first).
+                    ClaimTickOutcome::Idle { read_in } => {
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
                     }
-                    ClaimTickOutcome::Deferred(held) => {
+                    ClaimTickOutcome::Deferred { held, read_in } => {
                         tracing::debug!(
                             p_slot = p_slot.index(),
                             held = ?held,
@@ -661,7 +665,7 @@ where
                         );
                         // Not owed: a claim is sent only when its reward
                         // exceeds its fee, so an exit does not wait for this.
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }
                     ClaimTickOutcome::Yield => every_one_completed = false,

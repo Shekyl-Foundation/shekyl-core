@@ -38,7 +38,8 @@ fn exited() -> NoExitOwed {
     NoExitOwed {
         p_canonical_id: PCanonicalId::from_bytes([1; 32]),
         owed: OwedCoins::PersonasOwn {
-            claims: NoClaimOwed::for_test(shekyl_types::PSlot::from_raw(0)),
+            // The drain reads the evidence's persona, not its epoch.
+            claims: NoClaimOwed::for_test(shekyl_types::PSlot::from_raw(0), 0),
         },
     }
 }
@@ -177,7 +178,8 @@ fn a_fully_slashed_personas_drain_spends_its_change_and_last_reward() {
     use shekyl_types::PSlot;
 
     let id = PCanonicalId::from_bytes([1; 32]);
-    let claims = || NoClaimOwed::for_test(PSlot::from_raw(0));
+    // The drain reads the evidence's persona, not its epoch.
+    let claims = || NoClaimOwed::for_test(PSlot::from_raw(0), 0);
     let mut block = PendingPostBlock::empty();
     assert!(
         NoExitOwed::for_slashed(&block, id, claims()).is_none(),

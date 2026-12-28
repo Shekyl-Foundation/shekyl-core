@@ -58,33 +58,43 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         .tick_outcome(),
         ClaimTickOutcome::Yield
     ));
-    assert!(matches!(
-        E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
+    // Both outcomes carry the epoch of the chain state the claim read.
+    assert_eq!(
+        E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs {
+            read_in: 6
+        })))
+        .tick_outcome(),
+        ClaimTickOutcome::Idle { read_in: 6 }
+    );
     // The orchestrator sizes the claim before the actor, so the same two
     // outcomes arrive as `Shape` on the production path.
-    assert!(matches!(
-        E::Claim(O::Shape(C::NoClaimableEpochs)).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
+    assert_eq!(
+        E::Claim(O::Shape(C::NoClaimableEpochs { read_in: 6 })).tick_outcome(),
+        ClaimTickOutcome::Idle { read_in: 6 }
+    );
     let deferred_epochs = vec![(7, 100), (8, 200)];
     for deferred in [
         E::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
             value_deferred: deferred_epochs.clone(),
             total_reward: 300,
             fee: 1_000,
+            read_in: 9,
         }))),
         E::Claim(O::Shape(C::ValueDeferred {
             value_deferred: deferred_epochs.clone(),
             total_reward: 300,
             fee: 1_000,
+            read_in: 9,
         })),
     ] {
-        match deferred.tick_outcome() {
-            ClaimTickOutcome::Deferred(held) => assert_eq!(held, deferred_epochs),
-            _ => panic!("ValueDeferred must classify as Deferred"),
-        }
+        assert_eq!(
+            deferred.tick_outcome(),
+            ClaimTickOutcome::Deferred {
+                held: deferred_epochs.clone(),
+                read_in: 9
+            },
+            "ValueDeferred must classify as Deferred"
+        );
     }
     assert!(matches!(
         E::NotStaker.tick_outcome(),
@@ -731,6 +741,47 @@ async fn with_no_settled_epoch(
     );
     daemon.set_claim_source(&source_at_count(CHAIN_COUNT, Vec::new(), Vec::new()));
     engine.replace_daemon(daemon)
+}
+
+/// **A finding names the epoch of the chain it read, not the fire's tip**
+/// (`STAKE_LIFECYCLE.md` §4, claims first). The wallet's tip has crossed into
+/// the next settlement epoch while its node's chain has not, as after a reorg
+/// to a shorter chain: the claim source it reads is from before the boundary.
+/// The evaluation finds nothing owed on that chain, and its finding stands for
+/// the epoch that chain was read in, not for the tip's. An exit that would
+/// connect in the tip's epoch then waits for a reading of its own epoch.
+///
+/// Red edit: record the fire's `settled` in the leg instead of the outcome's
+/// `read_in`. The finding then stands for the tip's epoch, which the chain it
+/// read had not reached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finding_names_the_epoch_its_chain_was_read_in() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 83).await;
+    seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let read_in = shekyl_archival_retention::settlement_epoch_at_height(CHAIN_COUNT);
+    let tip = shekyl_archival_retention::SettlementSchedule::effective().open_height(read_in + 1);
+
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::new(std::sync::Mutex::new(ClaimLegState::default())),
+    };
+    leg.fire(tip).await;
+    assert_eq!(
+        gate.no_claim_owed(slot, read_in)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(read_in),
+        "the evaluation found nothing owed on the chain it read"
+    );
+    assert_eq!(
+        gate.no_claim_owed(slot, read_in + 1),
+        None,
+        "a finding read in an earlier epoch does not stand for the tip's"
+    );
 }
 
 /// Claim, stop, confirmation, all inside one settled epoch: the stop reopens

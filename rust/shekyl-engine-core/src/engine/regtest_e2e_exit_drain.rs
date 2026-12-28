@@ -120,8 +120,17 @@ async fn release_paying_the_exit_keys(
     let fetched = fetch_claim_source_for(&record_rpc, persona)
         .await
         .expect("the bond record reads");
-    let record =
-        ReleaseRecordState::from_claim_source(&fetched, None).expect("the persona has a record");
+    let record = ReleaseRecordState::from_claim_source(
+        &fetched,
+        None,
+        // Read with the record: the persona never serves, so it is owed
+        // no claim in this or any epoch.
+        crate::engine::pending_post_gate::NoClaimOwed::for_test(
+            slot,
+            fetched.source().current_settled_epoch,
+        ),
+    )
+    .expect("the persona has a record");
     let bonded = record.bonded_total_atomic();
 
     // The exit's own anchor, pair, price and paths
