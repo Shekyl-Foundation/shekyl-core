@@ -1,0 +1,62 @@
+rate 7000 limit 10000 ns1 bytes 3000000 seconds 448.5 rate 6689 longest_gap 2.38
+rate 7000 limit 10000 ns2 bytes 3000000 seconds 448.5 rate 6689 longest_gap 2.38
+rate 7000 limit 10000 ns3 bytes 3000000 seconds 448.5 rate 6689 longest_gap 2.38
+rate 7000 limit 10000 ns4 bytes 3000000 seconds 448.5 rate 6689 longest_gap 2.38
+rate 7000 limit 10000 ns5 bytes 3000000 seconds 448.5 rate 6688 longest_gap 2.38
+rate 7000 limit 10000 ns6 bytes 3000000 seconds 448.6 rate 6688 longest_gap 2.38
+qdisc tbf 8109: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142275 bytes 2091 pkt (dropped 184, overlimits 5212 requeues 0) 
+qdisc tbf 810a: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 146250 bytes 2091 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 810b: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142275 bytes 2091 pkt (dropped 186, overlimits 5215 requeues 0) 
+qdisc tbf 810c: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 146522 bytes 2091 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 810d: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142443 bytes 2095 pkt (dropped 186, overlimits 5229 requeues 0) 
+qdisc tbf 810e: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 146690 bytes 2095 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 810f: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142359 bytes 2093 pkt (dropped 186, overlimits 5221 requeues 0) 
+qdisc tbf 8110: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 146606 bytes 2093 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8111: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142527 bytes 2097 pkt (dropped 177, overlimits 5225 requeues 0) 
+qdisc tbf 8112: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 145718 bytes 2097 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8113: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142863 bytes 2105 pkt (dropped 187, overlimits 5260 requeues 0) 
+qdisc tbf 8114: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 147050 bytes 2105 pkt (dropped 0, overlimits 0 requeues 0) 
+PROOF DONE
+rate 5000 limit 8000 ns1 bytes 3000000 seconds 627.9 rate 4778 longest_gap 2.12
+rate 5000 limit 8000 ns2 bytes 3000000 seconds 628.0 rate 4777 longest_gap 2.12
+rate 5000 limit 8000 ns3 bytes 3000000 seconds 627.9 rate 4778 longest_gap 2.12
+rate 5000 limit 8000 ns4 bytes 3000000 seconds 628.0 rate 4777 longest_gap 2.12
+rate 5000 limit 8000 ns5 bytes 3000000 seconds 627.9 rate 4778 longest_gap 2.12
+rate 5000 limit 8000 ns6 bytes 3000000 seconds 627.9 rate 4777 longest_gap 2.12
+qdisc tbf 8121: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142527 bytes 2097 pkt (dropped 9, overlimits 6274 requeues 0) 
+qdisc tbf 8122: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138182 bytes 2097 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8123: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142723 bytes 2101 pkt (dropped 9, overlimits 6286 requeues 0) 
+qdisc tbf 8124: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138308 bytes 2100 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8125: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142597 bytes 2098 pkt (dropped 9, overlimits 6277 requeues 0) 
+qdisc tbf 8126: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138252 bytes 2098 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8127: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142765 bytes 2102 pkt (dropped 9, overlimits 6289 requeues 0) 
+qdisc tbf 8128: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138350 bytes 2101 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 8129: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142527 bytes 2097 pkt (dropped 9, overlimits 6274 requeues 0) 
+qdisc tbf 812a: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138182 bytes 2097 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 812b: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 3142639 bytes 2099 pkt (dropped 9, overlimits 6280 requeues 0) 
+qdisc tbf 812c: root refcnt 17 rate 40Kbit burst 3000b lat 1s 
+ Sent 138224 bytes 2098 pkt (dropped 0, overlimits 0 requeues 0) 
+PROOF DONE
