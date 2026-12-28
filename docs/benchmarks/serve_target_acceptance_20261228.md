@@ -18,6 +18,18 @@ holder was built at `dev` `0de9c2be3e`.
   holder's two stall cuts both came above `SH-15`'s pace line.
 - **5,000:** missed on both holders, by one stall cut each.
 
+**Ruled (Rick, 2026-12-28):** the cutover is accepted on this run's
+5,000 result, and that arm is not run again, for two reasons:
+
+- no fetch at 5,000 finishes: every one ends at a 600 s rule or
+  earlier, on either holder;
+- the 30 s stall rule that made both cuts is replaced by `SH-15`'s rule
+  before alpha.14.
+
+The unshaped arm is run again alone, on a quiet holder host, before the
+cutover leaves draft, with the holder VM's load and each holder Tor's
+CPU recorded beside it.
+
 ## What was asked
 
 Rick, 2026-12-27 and 2026-12-28. The bar is read on both cutover
@@ -105,15 +117,21 @@ over 5 s, so it was run again alone before the arm, and passed.
 
 ## Results
 
-| Holder | Link | Counted | Whole | Cut at the holder: stall / 600 s | Ended by the requester's bound | Ended in transit | Not reached (run again) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| today's | unshaped | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
-| production | unshaped | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
-| socket | unshaped | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
-| production | 7,000 | 13 | 12 | 0 / 0 | 1 | 2 | 0 |
-| socket | 7,000 | 15 | 13 | 2 / 0 | 0 | 0 | 0 |
-| production | 5,000 | 15 | 0 | 1 / 14 | 0 | 0 | 1 |
-| socket | 5,000 | 15 | 0 | 1 / 14 | 0 | 0 | 0 |
+| Holder | Link | Fetched | Counted | Whole | Cut at the holder: stall / 600 s | Ended by the requester's bound | Ended in transit (not counted) | Not reached (not counted) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| today's | unshaped | 12 | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
+| production | unshaped | 12 | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
+| socket | unshaped | 12 | 12 | 12 | 0 / 0 | 0 | 0 | 0 |
+| production | 7,000 | 15 | 13 | 12 | 0 / 0 | 1 | 2 | 0 |
+| socket | 7,000 | 15 | 15 | 13 | 2 / 0 | 0 | 0 | 0 |
+| production | 5,000 | 16 | 15 | 0 | 1 / 14 | 0 | 0 | 1 |
+| socket | 5,000 | 15 | 15 | 0 | 1 / 14 | 0 | 0 | 0 |
+
+A fetch is counted when it was whole, cut at the holder, or ended by the
+requester's bound. As registered, a fetch ended in transit or not
+reached is not counted, and is run again until 12 are counted. Each
+cutover holder had at least 12 counted in every arm, so none was run
+again for that reason.
 
 A class is read from the holder's totals and, for the socket holder, its
 record of each connection:
@@ -121,8 +139,47 @@ record of each connection:
 - **Cut at the holder:** the holder counted the cut.
 - **Ended in transit:** the requester saw the stream end short and the
   holder counted no cut.
-- **Ended by the requester's bound:** the requester's own body bound
+- **Ended by the requester's bound:** one of the requester's own bounds
   ended the fetch and the holder counted no cut.
+
+**The production holder's three fetches at 7,000 that were not whole:**
+
+| Fetch | Received of 3,002,859 | Last byte at | Ended at | Longest gap between reads | What ended it |
+| --- | --- | --- | --- | --- | --- |
+| ns2 #2 | 1,572,864 | 283.65 s | 283.88 s | 18.9 s | in transit: the circuit was torn down |
+| ns3 #0 | 2,224,404 | 378.18 s | 378.18 s | 12.7 s | in transit: the circuit was torn down |
+| ns3 #1 | 1,317,292 | 262.66 s | 292.67 s | 22.1 s | the requester's 30 s gap limit |
+
+Times are from the fetch's start.
+
+- **ns2 #2 and ns3 #0:** each stream ended while bytes were still
+  arriving. The requester's Tor closed it with reason `DESTROY`, which
+  means its circuit was torn down. The holder's totals moved by no cut of
+  either kind. The run did not record the holder Tor's events, so which
+  hop tore the circuit down is not known. The requester's Tor gave the
+  same reason after two of this run's four holder stall cuts
+  (production at 5,000, ns2 #4; socket holder at 7,000, ns4 #1), so the
+  reason alone does not say which end closed the stream. The holder's
+  totals say it was not the holder's rules.
+- **ns3 #1:** no byte arrived for 30.0 s after the last at 262.66 s, and
+  the requester's 30 s gap limit ended the fetch. That limit is the
+  fetch client's `body_stall`. The longest gap before it was 22.1 s.
+
+**Whether the requester's 30 s gap limit ended any fetch:** it ended
+two:
+
+- the production holder's ns3 #1 at 7,000, above;
+- the socket holder's ns6 #2 at 7,000. The holder's stall rule cut that
+  connection first, 38.3 s after it was accepted. The requester read
+  nothing after its last byte at 24.46 s from the fetch's start, and its
+  gap limit ended the fetch 30.0 s later, at 54.46 s: 50.33 s from its
+  first response byte, the time the replay reads.
+
+It ended no fetch at 5,000. Each 600 s fetch there ended at the
+requester's 600 s whole-body bound, as the holder's 600 s rule cut it.
+Both stall cuts at 5,000 reached the requester before its gap limit ran
+out: the production holder's as `DESTROY`, and the socket holder's as a
+stream the far side ended cleanly (`END`, remote reason `DONE`).
 
 The production holder's totals moved by served +12 and no cut at 7,000,
 and by served 0, stall +1 and whole-response +14 at 5,000. The socket
@@ -151,8 +208,10 @@ cut is the relay's end. The line is 0 before 120 s.
   allowance.
 
 Each socket-holder cut followed a 30 s wait for room on the socket. The
-requester's longest gap between reads in those fetches was 17.6 s,
-30.0 s and 11.7 s. In two of the three, the requester went on receiving
+requester's longest time without a byte in those fetches was 17.6 s
+(ns4 #1 at 7,000), 30.0 s (ns6 #2 at 7,000: its silence after the last
+byte, which its gap limit ended) and 11.7 s (ns6 #1 at 5,000). In two of
+the three, the requester went on receiving
 while the holder waited, so the 30 s the holder waited was not a 30 s
 pause in what the requester received.
 
@@ -192,7 +251,7 @@ two holders served in the same interleaved minutes with no fetch over
 | Unshaped: every fetch whole | met | met |
 | Unshaped: median no worse than today's 12.17 s | met: 7.69 s | missed: 23.78 s |
 | 7,000: no stall cut that counts | met: no stall cut | met: two stall cuts, both above the line |
-| 5,000: no stall cut | missed: one, at 108 s | missed: one, at 474 s, below the line |
+| 5,000: no stall cut | missed: one, at 108 s; accepted (Rick, 2026-12-28) | missed: one, at 474 s, below the line; accepted (Rick, 2026-12-28) |
 
 ## What it does not show
 

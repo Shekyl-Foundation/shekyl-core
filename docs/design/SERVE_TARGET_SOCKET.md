@@ -1179,8 +1179,13 @@ All ruled by Rick on 2026-12-23, on the pull request.
    unshaped, every fetch whole, and the production holder's median
    7.69 s against today's 12.17 s, but the socket holder's 23.78 s; at
    7,000 no stall cut that counts on either holder; at 5,000 one stall
-   cut on each. The 5,000 line and the socket holder's median are
-   missed, and await a ruling.
+   cut on each. The cutover is accepted on that 5,000 result, which is
+   not run again: no fetch at 5,000 finishes, and the 30 s stall rule
+   is replaced by `SH-15`'s before alpha.14 (Rick, 2026-12-28). The
+   socket holder's unshaped median missed the line; the unshaped arm
+   is run again alone on a quiet holder host before the cutover leaves
+   draft, with the holder VM's load and each holder Tor's CPU recorded
+   beside it (Rick, 2026-12-28).
 4. `SH-14`, in its own pull request right after the cutover's and
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
    connection only when its other end belongs to the Tor it launched,
