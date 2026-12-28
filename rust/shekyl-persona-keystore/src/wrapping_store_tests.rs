@@ -43,14 +43,20 @@ fn store_dir() -> tempfile::TempDir {
 }
 
 /// A stand-in program at `dir/name` running `body` under `/bin/sh`. Each
-/// call appends its arguments, and `env` when the environment is not
-/// empty, to `dir/<name>.log`. The environment is cleared, so every
-/// program it runs is named by its path.
+/// call appends its arguments, and `env` when this test's `HOME` reached
+/// it, to `dir/<name>.log`. `HOME` is the witness because the test has it
+/// and no shell sets it for itself (dash sets a default `PATH` when there
+/// is none). The environment is cleared, so every program the stand-in
+/// runs is named by its path.
 fn stand_in(dir: &Path, name: &str, body: &str) -> PathBuf {
+    assert!(
+        std::env::var_os("HOME").is_some(),
+        "the stand-in's environment witness needs this test to have HOME"
+    );
     let path = dir.join(name);
     let log = dir.join(format!("{name}.log"));
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{log}'\n[ -z \"$HOME$PATH\" ] || echo env >> '{log}'\n{body}\n",
+        "#!/bin/sh\necho \"$*\" >> '{log}'\n[ -z \"$HOME\" ] || echo env >> '{log}'\n{body}\n",
         log = log.display()
     );
     std::fs::write(&path, script).expect("write the stand-in");
