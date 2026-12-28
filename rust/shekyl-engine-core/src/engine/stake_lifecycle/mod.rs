@@ -50,8 +50,8 @@ use self::state::{SaveSlot, State};
 pub(crate) use self::effect::{Answer, Done, Effect, GatherShows, LedgerAsk, Refusal, RoundKind};
 pub(crate) use self::event::{
     AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
-    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveSeq, Tick,
-    WorldEvent,
+    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
+    Tick, WorldEvent,
 };
 pub(crate) use self::record::{LoadError, LoadFacts};
 pub(crate) use self::state::Kind;
@@ -136,8 +136,8 @@ impl Lifecycle {
         }
         match event {
             // A save's outcome is never queued: it is what the queue waits on.
-            WorldEvent::Saved { seq, ok } => {
-                let mut effects = self.saved(seq, ok);
+            WorldEvent::Saved { seq, outcome } => {
+                let mut effects = self.saved(seq, outcome);
                 effects.extend(self.run());
                 effects
             }
@@ -168,8 +168,8 @@ impl Lifecycle {
                         self.queue.push_front(Work::Deliver(delivery));
                     }
                 }
-                Work::Deliver(Delivery::Saved { seq, ok }) => {
-                    effects.extend(self.saved(seq, ok));
+                Work::Deliver(Delivery::Saved { seq, outcome }) => {
+                    effects.extend(self.saved(seq, outcome));
                 }
                 Work::Deliver(delivery) => {
                     let mut next = self.state.clone();
@@ -182,12 +182,7 @@ impl Lifecycle {
                     self.state = next;
                     effects.extend(step.now);
                     if let Some(subject) = step.save {
-                        let seq = self.state.next.save();
-                        self.state.save = Some(SaveSlot { seq, subject });
-                        effects.push(Effect::Save {
-                            seq,
-                            record: Box::new(record::encode(&self.state)),
-                        });
+                        effects.push(self.start_save(subject));
                     }
                 }
             }
@@ -195,14 +190,37 @@ impl Lifecycle {
         effects
     }
 
-    /// `S1(seq)` or `S2(seq)`: run the slot's commit or undo.
-    fn saved(&mut self, seq: SaveSeq, ok: bool) -> Vec<Effect> {
+    /// Put `subject` in the empty slot and seal the state as it now is.
+    fn start_save(&mut self, subject: Subject) -> Effect {
+        let seq = self.state.next.save();
+        self.state.save = Some(SaveSlot { seq, subject });
+        Effect::Save {
+            seq,
+            record: Box::new(record::encode(&self.state)),
+        }
+    }
+
+    /// `S1(seq)` or `S2(seq)`: run the slot's commit or undo. A write that
+    /// applied with its durability unconfirmed commits a save that
+    /// authorizes no act. One that authorizes an act is undone, sending
+    /// nothing, and the undone state is written back, so the file holds
+    /// what the owner does; that write authorizes nothing, so its own
+    /// outcome ends there.
+    fn saved(&mut self, seq: SaveSeq, outcome: SaveOutcome) -> Vec<Effect> {
         match self.state.save.take() {
             Some(slot) if slot.seq == seq => {
-                let effects = if ok {
-                    slot.commit()
-                } else {
-                    self.state.undo(slot)
+                let effects = match outcome {
+                    SaveOutcome::Confirmed => slot.commit(),
+                    SaveOutcome::Unconfirmed if !slot.subject.authorizes_act() => slot.commit(),
+                    SaveOutcome::Unconfirmed => {
+                        let mut effects = self.state.undo(slot);
+                        // A closed owner writes nothing more (§6.0).
+                        if !self.state.closed {
+                            effects.push(self.start_save(Subject::write_back()));
+                        }
+                        effects
+                    }
+                    SaveOutcome::Failed => self.state.undo(slot),
                 };
                 if self.state.closed {
                     // A closed owner acts on nothing more: whichever save

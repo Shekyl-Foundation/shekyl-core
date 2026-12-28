@@ -45,6 +45,25 @@ pub(super) struct Undo {
     pub(super) effects: Vec<Effect>,
 }
 
+impl Subject {
+    /// The write of the state as an undo left it, after a write the undo
+    /// took back had applied: it changes nothing, so its commit and its
+    /// undo are empty.
+    pub(super) fn write_back() -> Self {
+        Self {
+            plan: None,
+            commit: Vec::new(),
+            undo: Undo::default(),
+        }
+    }
+
+    /// Whether the commit acts on the world (`SLO-4`): only a confirmed
+    /// write may run it.
+    pub(super) fn authorizes_act(&self) -> bool {
+        self.commit.iter().any(Effect::is_act)
+    }
+}
+
 impl SaveSlot {
     /// Run the save's commit: the slot empties, and its acts are emitted.
     pub(super) fn commit(self) -> Vec<Effect> {

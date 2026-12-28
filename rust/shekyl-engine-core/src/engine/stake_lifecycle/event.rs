@@ -91,7 +91,7 @@ pub(crate) enum WorldEvent {
         answer: NodeAnswer,
     },
     /// `S1`, `S2`: a file save's outcome.
-    Saved { seq: SaveSeq, ok: bool },
+    Saved { seq: SaveSeq, outcome: SaveOutcome },
     /// `D1`, `D2`: the ledger owner's answer to a park.
     Ledger { slot: PSlot, ok: bool },
     /// `D3`: the funding fates of the plans at `P1` and `P12`.
@@ -104,6 +104,21 @@ pub(crate) enum WorldEvent {
     /// `E1`: the serving lane is down (the predecessor stopped serving),
     /// with the entry gap drawn for a waiting plan.
     ServingDown { gap: BlockCount },
+}
+
+/// What a file save's write did (`S1`, `S2`). An applied write whose
+/// durability is unconfirmed commits a save that authorizes no act, and
+/// is undone for one that does, as a broadcast requires a confirmed save
+/// (Rick, 2026-11-18 and 2026-11-19; `dispatch_durability.rs`'s
+/// `require_confirmed` and `accept_applied`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SaveOutcome {
+    /// The write is applied and confirmed durable.
+    Confirmed,
+    /// The write is applied, and its durability is not confirmed.
+    Unconfirmed,
+    /// Nothing was written: the file holds what it held.
+    Failed,
 }
 
 /// The block a proof round's reference is anchored to (`D4`).

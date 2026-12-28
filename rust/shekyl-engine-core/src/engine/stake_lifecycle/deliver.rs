@@ -15,7 +15,7 @@ use shekyl_units::AtomicUnits;
 use super::effect::Refusal;
 use super::event::{
     AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
-    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveSeq,
+    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
 };
 use super::state::Kind;
 
@@ -31,7 +31,7 @@ pub(super) enum Delivery {
     /// The wallet's own facts (`W`).
     Wallet(WalletEvent),
     /// The file-save slot.
-    Saved { seq: SaveSeq, ok: bool },
+    Saved { seq: SaveSeq, outcome: SaveOutcome },
 }
 
 /// What reaches `O` (§5.6: `U1`–`U3`, `G1`, `G2`, `F1`, `F2`, `poke`, a

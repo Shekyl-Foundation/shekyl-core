@@ -289,7 +289,8 @@ witness.
 The owner seals its state in the handler and hands the write to a task, as
 the ledger owner does (`OW-R6`); from package 2 the persistence owner takes
 the write. `saved(n)` and `save failed(n)` come back as events, `n` the
-sequence of the save. One file save is in flight (§6.0). A save that finds
+sequence of the save; a failed save is answered with its own cause, which
+the owner holds while it runs that undo. One file save is in flight (§6.0). A save that finds
 no live entry removes the file (`PendingPostBlock::has_live_entry`).
 Nothing else reads or writes `.wallet.pending` or `.wallet.outcomes`. The
 spawn task puts both, plus the ledger's bonded slots and stops and the
@@ -570,6 +571,14 @@ act (`SLO-4`). A cell that says "on `S1`" is naming this commit, and
 `S2` beside it is the undo. A delivery that would start a second save while the slot
 is full is held by `admit` until the slot is empty. The next tick sees
 the committed state or the undone state.
+
+A write that applied with its durability unconfirmed is `S1` for a save
+whose commit holds no act, and `S2` for one whose commit holds an act
+(`SLO-4`: a submit, a resend, or the go-ahead for the funding's submit),
+since a broadcast requires a confirmed save (`require_confirmed` and
+`accept_applied` today). After that `S2` the undone state is written
+back in the slot, so the file holds what the owner does. That write holds
+no act, so its outcome ends there.
 
 | What is being saved | Commit | Undo | While the slot is full |
 | --- | --- | --- | --- |

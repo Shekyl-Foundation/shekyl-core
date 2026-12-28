@@ -225,7 +225,7 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 }
             }
         },
-        WorldEvent::Saved { seq, ok } => deliver(Delivery::Saved { seq, ok }),
+        WorldEvent::Saved { seq, outcome } => deliver(Delivery::Saved { seq, outcome }),
         WorldEvent::Ledger { slot, ok } => {
             if let Open::Building {
                 park: Some(park), ..

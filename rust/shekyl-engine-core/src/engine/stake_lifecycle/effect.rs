@@ -94,6 +94,36 @@ pub(crate) enum Effect {
     Defect { what: &'static str },
 }
 
+impl Effect {
+    /// Whether this effect acts on the world, as `SLO-4` names an act: a
+    /// send, or the go-ahead for one. A save whose commit holds one runs
+    /// it only on a confirmed write.
+    pub(crate) fn is_act(&self) -> bool {
+        match self {
+            Self::SubmitFunding { .. } | Self::ResendFunding { .. } | Self::Submit { .. } => true,
+            // The funding's submit sends once told its transaction saved.
+            Self::RebindSaved { saved, .. } => *saved,
+            Self::Answer { .. }
+            | Self::Save { .. }
+            | Self::StartGather { .. }
+            | Self::PokeGather { .. }
+            | Self::EndGather { .. }
+            | Self::StartFunding { .. }
+            | Self::EndFunding { .. }
+            | Self::Ledger { .. }
+            | Self::AskFates { .. }
+            | Self::BeginServing { .. }
+            | Self::EndServing { .. }
+            | Self::AskReference { .. }
+            | Self::HandReference { .. }
+            | Self::StartRound { .. }
+            | Self::EndRound { .. }
+            | Self::GatherShows { .. }
+            | Self::Defect { .. } => false,
+        }
+    }
+}
+
 /// What an open stake shows while it is not funded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GatherShows {
@@ -169,7 +199,8 @@ pub(crate) enum Refusal {
     AmountCannotBond { need: AtomicUnits },
     /// The scan has no synced height yet.
     NotSynced,
-    /// The save failed.
+    /// The save failed, or applied unconfirmed when its commit would have
+    /// sent (§6.0). The owner answers it with the save's own cause.
     Persist,
     /// An earlier stake's coins are still returning.
     EndedStakeReturning,
