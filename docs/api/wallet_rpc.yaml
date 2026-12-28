@@ -1097,7 +1097,9 @@ info:
   # 2026-12-25). It no longer touches a persona's own keys, which the
   # release has already emptied. Its reply keeps its shape; swept is what
   # the drain pays this wallet, and another_pool_remains says whether
-  # another slot's exit keys still hold anything. A drain that cannot be
+  # anything is left to collect: another slot's exit keys, or outputs on
+  # this slot the drain did not take (still maturing, waiting on the tree,
+  # in an earlier send, or past the input limit). A drain that cannot be
   # built or sent answers with the send path's own code, as a transfer's
   # does. -29527 COLLECT_SYNCING, -29529 COLLECT_DAEMON_UNREACHABLE and
   # -29557 COLLECT_CLAIMS_OWED are retired: nothing is claimed after a
@@ -5122,9 +5124,10 @@ components:
         `queued` is a drain the daemon holds and has not judged yet; it
         carries the same fields, and the wallet, while it stays open,
         offers the same bytes again until the daemon has judged them.
-        `another_pool_remains` is the completion fact: true means another
-        slot's exit keys still hold anything unspent (maturing, in flight,
-        or too small to move) — call collect_unstaked again later. The
+        `another_pool_remains` is the completion fact: true means something
+        is left to collect, on another slot's exit keys or on this one's
+        (maturing, waiting on the tree, in flight, past the input limit, or
+        too small to move) — call collect_unstaked again later. The
         caller cannot infer it from the payment (normally false: one
         persona stakes at a time). `nothing-left` means the exit keys were
         paid and every output on them is spent: the collection is complete.
@@ -5145,8 +5148,9 @@ components:
             another_pool_remains:
               type: boolean
               description: >
-                Whether any OTHER slot's exit keys still hold anything
-                unspent. false means the collection is complete; true
+                Whether anything is left to collect, on another slot's
+                exit keys or on this one's. false means the collection is
+                complete; true
                 means call collect_unstaked again later.
         - type: object
           required: [status]

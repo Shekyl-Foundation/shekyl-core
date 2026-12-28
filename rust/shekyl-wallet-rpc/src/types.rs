@@ -1662,11 +1662,13 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
 pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
-    /// What this pass pays the wallet's own address: everything the slot's
-    /// exit keys could spend, less the fee.
+    /// What this pass pays the wallet's own address: everything this sweep
+    /// could spend, less the fee.
     pub swept: AtomicUnitsString,
-    /// Whether any OTHER slot's exit keys still hold anything unspent (a
-    /// maturing output, one in flight, or one too small to move counts).
+    /// Whether anything is left to collect: another slot's exit keys, or
+    /// this slot's outputs the sweep did not take (still maturing, waiting
+    /// on the tree, in an earlier send, past the input limit, or too small
+    /// to move).
     /// `false` means the collection is complete; `true` means call
     /// `collect_unstaked` again later.
     pub another_pool_remains: bool,

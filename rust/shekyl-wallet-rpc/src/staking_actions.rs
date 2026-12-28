@@ -112,7 +112,8 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
 /// stake back, to this wallet's own address: the drain the wallet runs by
 /// itself at each chain advance, asked for now (`INPUT_GRAMMAR.md`
 /// IG-Q135). [`CollectUnstakedResult`] carries `another_pool_remains`:
-/// another slot's exit keys can still hold outputs. `nothing-left` means
+/// another slot's exit keys, or this slot's outputs the sweep did not take,
+/// can still be left to collect. `nothing-left` means
 /// the collection is already complete.
 pub(crate) async fn collect_unstaked(
     params: &Value,

@@ -280,9 +280,10 @@ pub(crate) fn show_release(val: &Value) {
 /// The amount is not asked for. A pass spends everything the release paid
 /// that can be spent now, or it refuses. **A success is not always the end
 /// of the lane** —
-/// `another_pool_remains` says whether another released stake still has
-/// funds to collect, and this command says so rather than letting "sent"
-/// read as "done".
+/// `another_pool_remains` says whether released funds are still left to
+/// collect, on another slot or on this one (still maturing, waiting on the
+/// tree, or past one drain's input limit), and this command says so rather
+/// than letting "sent" read as "done".
 pub fn cmd_collect_unstaked(
     rpc: &RpcSession,
     presentation: &Presentation,
@@ -343,10 +344,10 @@ pub(crate) fn show_collect(val: &Value) {
 fn show_what_remains(pass: &SweepPassView) {
     if pass.another_pool_remains {
         crate::out_line!(
-            "This collection is complete, but released funds from \
-             another release still remain."
+            "Some released funds are not collected yet. The wallet \
+             collects them by itself while it is open."
         );
-        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
+        crate::out_line!("Or run \"stake collect\" again once this pass confirms.");
     } else {
         crate::out_line!(
             "Nothing further remains: once this confirms, the \
