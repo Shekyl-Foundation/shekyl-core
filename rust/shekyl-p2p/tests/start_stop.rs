@@ -76,7 +76,7 @@ impl PoolDoor for EmptyPool {
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
-        answer(Box::new(Vec::new));
+        answer(Box::new(|| Box::new(std::iter::empty::<Vec<u8>>())));
     }
     fn shown_then(&self, answer: ShownAnswer) {
         answer(Box::new(Vec::new));
