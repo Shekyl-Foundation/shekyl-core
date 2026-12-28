@@ -1043,7 +1043,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
      result (Rick, 2026-12-27): the socket holder's TCP mode against the
      Windows holder at effective send buffers of 16,384 and 65,536,
      recording the waits for room, the cuts, and how many bytes the
-     kernel accepts past the size asked.
+     kernel accepts past the size asked. Registered as `BA-T66`.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
