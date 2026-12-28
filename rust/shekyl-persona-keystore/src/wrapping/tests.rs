@@ -906,8 +906,10 @@ fn a_link_at_the_staged_name_leaves_its_target_alone() {
     assert_eq!(std::fs::read(&target).expect("read"), b"not the half's");
 }
 
-/// The staged file is the half's, mode `0600`, from its creating handle,
-/// whatever the umask left. Red edit: create it without the owner.
+/// The published file is the half's, mode `0600`. As this account the
+/// owner is the one it would have anyway; the change to another account
+/// needs the superuser and is shown by the install's probe on a real
+/// systemd host (the PR's test notes).
 #[test]
 fn a_published_file_is_the_halfs_with_its_mode() {
     use std::os::unix::fs::MetadataExt;
