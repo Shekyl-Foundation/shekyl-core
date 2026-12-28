@@ -27,7 +27,7 @@ fn persona(byte: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([byte; 32])
 }
 
-pub(super) fn stake(amount: u64) -> UnfundedStake {
+fn stake(amount: u64) -> UnfundedStake {
     UnfundedStake {
         p_slot: SLOT,
         persona: persona(3),
@@ -57,7 +57,7 @@ fn plan(slot: PSlot, id: PCanonicalId, funding: &[u64]) -> PendingBondPlan {
     }
 }
 
-pub(super) fn empty() -> Lifecycle {
+fn empty() -> Lifecycle {
     let (lifecycle, effects) = Lifecycle::load(
         PendingPostBlock::empty(),
         &LoadFacts::default(),
@@ -69,7 +69,7 @@ pub(super) fn empty() -> Lifecycle {
 }
 
 /// The sequence of the one save `effects` starts.
-pub(super) fn save_of(effects: &[Effect]) -> SaveSeq {
+fn save_of(effects: &[Effect]) -> SaveSeq {
     let saves: Vec<SaveSeq> = effects
         .iter()
         .filter_map(|e| match e {
