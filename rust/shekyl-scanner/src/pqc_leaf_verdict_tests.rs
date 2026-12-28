@@ -78,6 +78,20 @@ fn scan_one(wallet: BenchWalletKeys, block: ScannableBlock) -> Option<Unspendabl
     outputs[0].unspendable()
 }
 
+/// Whether `td` is spendable at a tip where maturity is not the question.
+fn spendable_at_far_tip(
+    td: &shekyl_engine_state::TransferDetails,
+    locks: &InFlightSpendLocks,
+) -> bool {
+    shekyl_engine_state::with_spend_rule!(
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(u64::MAX),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
+        |rule| td.is_spendable(rule, locks)
+    )
+}
+
 fn no_locks() -> InFlightSpendLocks {
     SendJournalBlock::empty().spend_locks()
 }
@@ -175,13 +189,7 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
         td.tx_hash, sender_tx_hash,
         "the row names the sender's transaction (rule 82)"
     );
-    assert!(!td.is_spendable(
-        shekyl_engine_state::SpendHorizon::at_tip(
-            shekyl_types::BlockHeight::from_raw(u64::MAX),
-            shekyl_engine_state::MIN_REORG_DEPTH
-        ),
-        &no_locks()
-    ));
+    assert!(!spendable_at_far_tip(td, &no_locks()));
 
     let amount = td.amount();
     let summary = BalanceSummary::compute_all_served(
