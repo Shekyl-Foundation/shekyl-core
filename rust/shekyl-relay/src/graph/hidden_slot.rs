@@ -335,7 +335,7 @@ impl Relay {
             Some(destination) => RelayPlan::OwnEdge(destination),
             None => RelayPlan::NoOwnEdge,
         };
-        self.drop_lanes_without_carrier();
+        self.drop_queues_nothing_serves();
         plan
     }
 }
