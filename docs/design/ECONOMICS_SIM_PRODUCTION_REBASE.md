@@ -7448,6 +7448,36 @@ took 5,331.275 s. The two selected reports matched byte for byte.
   Treat the difference as run variation. The three added small tests
   use the existing jobs.
 
+### 5.52 A4 archive stuffing on market observations
+
+**Predictions, 2026-12-28, before the run.** Start at `94ec6eb8de`.
+Repeat §5.50 on standard baseline traffic. Every estimate assumes
+fresh yearly placement, one honest size at a time, zero operating cost
+and all market holders serving. The attacker alone holds each new
+shard except in the holder sensitivity. Gross income excludes bond,
+claim and release fees. Use the stuffing year's last block for price
+and closure, the reading year's settlement close for relative age and
+its own purse and work for one annual rate. No induced change in the
+median or fee, no interpolation or addition across years.
+
+1. At both ages I expect income over cost above one only for the
+   smallest two campaigns (100 and 1,000 shards) in the 1 → 1 cell,
+   for each of relay, zero-fee miner and floor-paying miner. I expect
+   no such cell for any of the three at later dates, even if a
+   campaign exceeds a miner's one-year capacity.
+2. I expect the first holder count below cost to be two for those
+   early exceptions and one elsewhere, including years 10 and 30,
+   for all sizes and seeds. I expect both directed comparisons to
+   agree at equal years because the shard has just closed.
+3. Following §5.12 I expect enforcement to raise miner cost by less
+   than 10% in year 1, 10–25% in year 10 and 20–40% in year 30.
+   This is the envelope's floor comparison. Q9's reference selection
+   and any change to the fee split are outside this reading.
+4. At each later date I expect age to help relative to a fresh shard
+   at that date, yet annual income to be lower than at creation for
+   every matching role, seed and campaign. The age premium is bounded
+   while the purse shrinks and honest work grows.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
