@@ -61,7 +61,7 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    PServeEndpoint, Resolved, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, SEND_BUFFER_BYTES,
+    PServeEndpoint, Resolved, StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, SEND_BUFFER_BYTES,
     SEND_BUFFER_KERNEL_SCALE, WRITE_CHUNK_BYTES, WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
@@ -266,6 +266,7 @@ async fn serve_to_a_requester_that_accepts(
         resolved,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
         &writer,
+        StallBound::Ruled,
     )
     .await;
     assert!(outcome.is_err(), "the refused write ends the response");

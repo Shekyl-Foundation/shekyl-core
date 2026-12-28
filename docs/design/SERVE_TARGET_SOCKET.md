@@ -19,7 +19,14 @@ Unix socket is run again at send buffers of 32 KiB and 16 KiB before
 the first production commit (`BA-T64`), that `SH-Q4`'s buffer is the
 size that run selects, and what the cutover's acceptance must show
 (§5.2, §10). That run was made on 2026-12-27: no size met the 7,000
-bytes-a-second bar (§10 item 2).
+bytes-a-second bar (§10 item 2). On its result Rick ruled the same day
+that the effective send buffer is 16,384 bytes, amended the acceptance
+bar (§10 item 3), started the Windows measurement over TCP at 16,384
+and 65,536 (§10 item 2), and proposed that the holder cut a requester
+early when it is not progressing, in two parts on the bytes accepted
+from the holder, a pace and a pause (`SH-15`, PROPOSED, §5.5). The
+pause's bound is measured first (`BA-T65`), and the figures go to Rick
+before anything of `SH-15` is built.
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -122,6 +129,7 @@ its proposals:
 | `SH-9` — PROPOSED | No fallback. A start carries the refusal its layer already has: no runtime directory, `PortLinePath`'s constructor, or `OwnerSocketRefusal`. Tor's reply stays a publish error | §4.6 |
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
 | `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
+| `SH-15` — PROPOSED | The holder cuts a requester that is not progressing: the response stays ahead of a line that reaches the whole shard at 600 s (the pace), and no bytes accepted for a measured time ends the connection (the pause), which replaces the 30 s stall bound | §5.5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
 | `SH-13` — PROPOSED; its crate RULED (`SH-Q5`, amended 2026-12-25) | The socket helpers move to a new small crate for the owner-only socket; the pipe's helpers stay in `shekyl-win-sec` | §4.8 |
 | `SH-14` — RULED (`SH-Q2`); verified on Windows, closed (Rick, 2026-12-25) | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
@@ -657,7 +665,9 @@ that uses them today does. The endpoint binds once at start.
 
 ### 5.1 The rule is unchanged
 
-`WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. The
+`WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. `SH-15`
+proposes a rule in place of the 30 s bound (§5.5); until it is ruled
+and built, this one stands. The
 slowest pace this buffer is sized for stays 5,000 bytes a second, a
 whole shard in 600 s (§5.2). That pace was measured against a lab peer
 reading the socket directly. What the stall rule serves through Tor is
@@ -672,15 +682,15 @@ is what was measured, and it does not rest on whether a Unix listener's
 size is inherited on each system.
 
 **RULED (Rick, 2026-12-23; amended 2026-12-27):** `SEND_BUFFER_BYTES`
-becomes the effective buffer, the size §10 item 2's buffer run selects
-(`BA-T64`); it is 64 KiB until the cutover. The size asked for is
+becomes the effective buffer, 16,384 bytes, selected by Rick on §10
+item 2's buffer run (`BA-T64`); it is 64 KiB until the cutover. The size asked for is
 derived for each platform from it: half on Linux, which doubles what is
 asked (`socket(7)`, `SO_SNDBUF`). That division is
 `EffectiveSendBuffer::ask` in `shekyl-p-serve`
 (`SEND_BUFFER_KERNEL_SCALE`): the effective size divided by the
 kernel's scale, and the only ask. The cutover passes the ask it
 returns. The assertion is on the effective size: `SEND_BUFFER_BYTES ≤
-pace × WRITE_STALL_TIMEOUT`, at most 65,536 against 150,000. The
+pace × WRITE_STALL_TIMEOUT`, 16,384 against 150,000. The
 assertion's message and the "slowest pace this buffer is sized for"
 wording follow the selected size (§10 item 3). A test reads `SO_SNDBUF`
 back after binding and fails above `SEND_BUFFER_BYTES`.
@@ -764,6 +774,83 @@ applies where the target is a Unix socket and is deleted there.
   shard and key: same head, same body, same envelope.
 - **The start failures.** One test for each row of §4.6's table.
 
+### 5.5 `SH-15` — PROPOSED: the holder cuts a requester that is not progressing
+
+Rick proposed this rule on 2026-12-27, on `BA-T64`'s result. The 30 s
+stall bound reads the kernel's report of room, and through Tor that
+report follows the holder's Tor and its circuit, not only the requester.
+
+**What the stall bound does today** (Rick, 2026-12-27):
+
+- **A dead requester already closes the socket.** When a requester's
+  circuit is torn down, the holder's Tor closes the stream, and the
+  holder's next write fails. In `BA-T64` one requester's Tor closed its
+  stream when the circuit was destroyed, and the holder's connection
+  ended in the same second (16,384 at 5,000 bytes a second, ns6). A
+  requester that falls silent and leaves its circuit up was not
+  measured.
+- **A requester reading just above 5,000 bytes a second holds a slot
+  for 600 s**, with the stall bound or without it. In `BA-T64` every
+  counted fetch at 5,000 bytes a second of link held its slot to the
+  600 s rule at 16,384, with no stall cut.
+- **The bound cuts honest circuits that pause.** In `BA-T64` at 7,000
+  bytes a second the 32,768 holder cut three of twelve fetches, each an
+  honest requester on a circuit that paused; in one of them the
+  requester went on receiving after the cut. In `BA-T63` the TCP
+  control cut five of twelve.
+
+**The rule.** Two parts, both on the bytes the holder's socket has
+accepted for the response, counted from the response's first write:
+
+1. **Pace.** The response stays ahead of a line that reaches the whole
+   shard at 600 s, after a fixed start allowance `A`: at `t` seconds,
+   at least `S × (t − A) / (600 − A)` bytes accepted, where `S` is the
+   shard's 3,000,000 bytes. A response that falls behind the line ends.
+   A requester taking `r` bytes a second from the start, below the
+   line's pace, is cut at `t = A × S / (S − r × (600 − A))`. The
+   allowance, and the cut for a fetch at 3,000 and at 4,000 bytes a
+   second, are proposed with `BA-T65`'s figures.
+2. **Pause.** No bytes accepted for `P` seconds ends the connection.
+   `P` replaces the 30 s stall bound. It is derived, not picked: the
+   longest pause of an honest fetch that finished, plus a stated
+   margin, measured by `BA-T65` (§10 item 2).
+
+**What it costs in held slots** (`MAX_INFLIGHT`, 64 at once):
+
+| Requester | Today | With `SH-15` |
+| --- | --- | --- |
+| Its circuit torn down | until its Tor closes the stream | the same |
+| Stops reading, circuit up | the time to fill the socket, then 30 s | `P` at most, less when the line reaches its accepted bytes first |
+| Reads below the line's pace, never 30 s without room | 600 s (`BA-T64` at 5,000) | cut when it falls behind the line |
+| Reads just above 5,000 bytes a second | 600 s | 600 s |
+
+**What follows from it.**
+
+- **The fetch client's own bound.** The client gives up on a holder
+  that sends nothing for 30 s (`Timeouts::body_stall`, which mirrors
+  `WRITE_STALL_TIMEOUT`). If `P` is longer, that bound has to move with
+  it, or the client cuts the pauses the holder now allows. `BA-T65`
+  runs its requesters with that bound raised to the whole body's, so
+  a pause is seen whole on both ends.
+- **A longer bound than 30 s.** §9 rejects a longer stall bound,
+  because it fits a timer to one system's window policy and lengthens
+  what a silent connection costs. `P` is not fitted to a window policy:
+  it comes from pauses measured through Tor on the transport the
+  cutover serves over. If it is longer than 30 s, a silent connection
+  costs up to `P` where it costs 30 s today, unless the line ends it
+  first.
+- **Requester progress.** `REQUESTER_PROGRESS.md` would have the
+  requester acknowledge what it reads, and its stall rule (`RQP-4`)
+  reads acknowledgements where this rule reads accepted bytes. This
+  rule needs no change on the wire and does not wait for that round.
+- **Windows.** Both parts read bytes accepted. On Windows over TCP the
+  kernel accepts far past the size asked (§4.2), so the bytes accepted
+  run ahead of what the requester has read. The Windows measurement
+  (§10 item 2) reports how far.
+
+Nothing of `SH-15` is built until Rick rules on `BA-T65`'s figures and
+the proposed `P` and `A`.
+
 ---
 
 ## 6. The hard invariants as one list — `SH-12`, RULED and recorded
@@ -827,8 +914,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
   verified owner-only and unlistable by others, with no bind anywhere
   else (§4.4).
 - **`SH-Q4` — RULED, amended 2026-12-27 — the buffer.**
-  `SEND_BUFFER_BYTES` is the effective buffer, the size `BA-T64`
-  selects (64 KiB until the cutover); the ask is derived per platform;
+  `SEND_BUFFER_BYTES` is the effective buffer, 16,384 bytes, selected
+  by Rick on `BA-T64`'s result (64 KiB until the cutover); the ask is
+  derived per platform;
   the assertion is on the effective size; a test reads it back (§5.2).
 - **`SH-Q5` — RULED, amended 2026-12-25 — where the socket helpers
   live.** A new small crate for the owner-only socket; the pipe's
@@ -936,8 +1024,20 @@ All ruled by Rick on 2026-12-23, on the pull request.
      longest did not: at both sizes the holder found no room for up to
      30 s
      ([`serve_pace_unix_sndbuf_20261227.md`](../benchmarks/serve_pace_unix_sndbuf_20261227.md)).
-     Windows over TCP is a separate measurement: the same buffer sizes
-     against the Windows holder, after the Unix result is in.
+     On that result (Rick, 2026-12-27) the cutover takes 16,384 bytes,
+     and the bar's line on waits over 15 s is withdrawn: in Rick's
+     reading the long waits follow pauses in the circuit, not the
+     buffer. The waits are recorded. The pause bound of §5.5 is measured
+     before it is proposed (Rick, 2026-12-27): the socket holder with its
+     stall rule off, over the Unix socket at 16,384, the requesters'
+     links at 7,000 and at 10,000 bytes a second through a shallow queue
+     that drops, at least 24 fetches at each rate, and each completed
+     fetch's longest pause recorded. Registered as `BA-T65`.
+     Windows over TCP is a separate measurement, started on the Unix
+     result (Rick, 2026-12-27): the socket holder's TCP mode against the
+     Windows holder at effective send buffers of 16,384 and 65,536,
+     recording the waits for room, the cuts, and how many bytes the
+     kernel accepts past the size asked.
 3. One pull request for the cutover, because the producer and its callers
    move together: `ServeTarget` and the Unix listener in `shekyl-p-serve`'s
    new `listen` module; `PortLinePath` beside the renderer; `Owner::forward`
@@ -947,18 +1047,19 @@ All ruled by Rick on 2026-12-23, on the pull request.
    tests of §5.4; invariant 4's comments reworded for the new target.
    The Unix connection drains through the same `close_gracefully` (§5.3).
    `OnionPort::loopback` and
-   `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES` is the
-   size `BA-T64` selects (§5.2). Its comment and its assertion's message
+   `TargetNotLoopback` stay for a TCP onion. `SEND_BUFFER_BYTES` is
+   16,384 bytes (§5.2). Its comment and its assertion's message
    say "the slowest pace this buffer is sized for"; the comment cites the
    acceptance run's figures for the transport the build serves over, and
    names BA-T62 as the TCP figure (the working floor through Tor measured
    between 7,000 and 10,000 bytes a second of link); §1's "the slowest
    pace served" changes to match (Rick, 2026-12-27). Its acceptance is
    `BA-T63`'s arms run again on the cutover's build, on that buffer
-   (Rick, 2026-12-27): at 7,000 bytes a second, no stall cut and no wait
-   for room over 15 s; at 5,000, no stall cut, every fetch ended by the
-   600 s rule; unshaped, all whole, with a median time no worse than
-   today's.
+   (Rick, 2026-12-27; amended the same day on `BA-T64`): at 7,000 bytes
+   a second, no stall cut on a circuit that stayed up; at 5,000, no
+   stall cut; unshaped, all whole, with a median time no worse than
+   today's. The waits for room are recorded and are not part of the
+   bar.
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`

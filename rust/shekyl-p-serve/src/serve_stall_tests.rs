@@ -26,7 +26,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use super::super::{
     render_bad_request, write_bounded, write_whole_response_bounded, Resolved, ResponseBound,
-    WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
+    StallBound, WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::serve_counters::ServeCounterReader;
 use crate::{PassSigner, TestReceiptKeySigner};
@@ -118,7 +118,10 @@ async fn a_peer_that_drains_across_the_bound_keeps_the_write() {
     let bytes = vec![0xcdu8; STALL_PIPE_BYTES * STALL_PIPE_FILLS];
     let counters = ServeCounterReader::zeroed();
     let count = counters.writer();
-    let writer = tokio::spawn(async move { write_bounded(&mut server, &bytes, &count).await });
+    let writer =
+        tokio::spawn(
+            async move { write_bounded(&mut server, &bytes, &count, StallBound::Ruled).await },
+        );
     // The writer fills the pipe and blocks, which arms the clock, before
     // any advance.
     tokio::task::yield_now().await;
@@ -161,7 +164,12 @@ async fn a_late_poll_of_a_writable_socket_is_not_a_stall() {
     let mut cx = Context::from_waker(Waker::noop());
     let counters = ServeCounterReader::zeroed();
     let count = counters.writer();
-    let mut write = std::pin::pin!(write_bounded(&mut server, &bytes, &count));
+    let mut write = std::pin::pin!(write_bounded(
+        &mut server,
+        &bytes,
+        &count,
+        StallBound::Ruled
+    ));
     assert!(
         write.as_mut().poll(&mut cx).is_pending(),
         "the first poll fills the pipe and arms the clock"
@@ -220,7 +228,10 @@ async fn a_peer_that_stops_reading_is_cut_at_the_stall_bound() {
     let bytes = vec![0xefu8; STALL_PIPE_BYTES * STALL_NEVER_READS_FILLS];
     let counters = ServeCounterReader::zeroed();
     let count = counters.writer();
-    let writer = tokio::spawn(async move { write_bounded(&mut server, &bytes, &count).await });
+    let writer =
+        tokio::spawn(
+            async move { write_bounded(&mut server, &bytes, &count, StallBound::Ruled).await },
+        );
     // The writer fills the pipe and arms the clock before any advance.
     // Without this yield the later `is_finished` is false, and an await
     // would auto-advance to a deadline that was never pinned.
@@ -266,7 +277,14 @@ async fn a_response_to_a_peer_that_stops_reading_is_a_counted_cut() {
     let signer: Arc<dyn PassSigner> =
         Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(0)));
     let writer = tokio::spawn(async move {
-        write_whole_response_bounded(&mut server, Resolved::Invalid, signer, &count).await
+        write_whole_response_bounded(
+            &mut server,
+            Resolved::Invalid,
+            signer,
+            &count,
+            StallBound::Ruled,
+        )
+        .await
     });
     tokio::task::yield_now().await;
     tokio::time::advance(past_the_stall_bound()).await;
@@ -330,8 +348,14 @@ async fn a_response_cut_by_the_whole_bound_is_not_a_stall_cut() {
         }
     });
     let started = tokio::time::Instant::now();
-    let outcome =
-        write_whole_response_bounded(&mut server, Resolved::Invalid, signer, &count).await;
+    let outcome = write_whole_response_bounded(
+        &mut server,
+        Resolved::Invalid,
+        signer,
+        &count,
+        StallBound::Ruled,
+    )
+    .await;
     let elapsed = started.elapsed();
     drop(server);
 
@@ -360,4 +384,56 @@ async fn a_response_cut_by_the_whole_bound_is_not_a_stall_cut() {
         "a whole-response cut is not a stall"
     );
     assert_eq!(counters.served_count(), 0);
+}
+
+/// With the stall bound off (the serve-pace probe's pause measurement,
+/// `BA-T65`), a peer that stops reading is not cut at the stall bound,
+/// and the whole-response bound still cuts it, counted there alone.
+///
+/// Red edits: let [`StallBound::Off`] keep the per-write timeout, which
+/// cuts at the stall bound; or let it skip the whole-response bound too,
+/// which never returns.
+#[tokio::test(start_paused = true)]
+async fn with_the_stall_bound_off_only_the_whole_bound_cuts() {
+    let (mut server, _client_never_reads) = tokio::io::duplex(ONE_BYTE_PIPE);
+    let counters = ServeCounterReader::zeroed();
+    let count = counters.writer();
+    let signer: Arc<dyn PassSigner> =
+        Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(0)));
+    let writer = tokio::spawn(async move {
+        write_whole_response_bounded(
+            &mut server,
+            Resolved::Invalid,
+            signer,
+            &count,
+            StallBound::Off,
+        )
+        .await
+    });
+    tokio::task::yield_now().await;
+    tokio::time::advance(past_the_stall_bound()).await;
+    tokio::task::yield_now().await;
+    assert!(
+        !writer.is_finished(),
+        "with the stall bound off, a write waits past it"
+    );
+    assert_eq!(counters.stall_cut_count(), 0);
+
+    let started = tokio::time::Instant::now();
+    let outcome = writer.await.expect("join");
+    let elapsed = started.elapsed() + past_the_stall_bound();
+    let ResponseBound::WholeResponseCut(err) = outcome else {
+        panic!("the whole-response bound cuts a peer that never reads");
+    };
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        elapsed >= WRITE_TIMEOUT,
+        "cut at the whole bound, {elapsed:?}"
+    );
+    assert_eq!(counters.whole_response_cut_count(), 1);
+    assert_eq!(
+        counters.stall_cut_count(),
+        0,
+        "no stall cut with the bound off"
+    );
 }

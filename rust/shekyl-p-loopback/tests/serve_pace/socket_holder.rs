@@ -15,6 +15,7 @@
 //! ```text
 //! SERVE_PACE_TOR=<the pinned tor binary> SERVE_PACE_DIR=<an empty directory> \
 //! SERVE_PACE_TARGET=unix [SERVE_PACE_SEND_BUFFER=<bytes>] \
+//! [SERVE_PACE_STALL_BOUND=ruled|off] \
 //!   cargo test --release --locked -p shekyl-p-loopback \
 //!   --test serve_pace serve_pace_socket_holder -- --ignored --nocapture
 //! ```
@@ -38,7 +39,15 @@
 //! and read back. Without `SERVE_PACE_SEND_BUFFER` it is the size `SH-Q4`
 //! rules (`SERVE_TARGET_SOCKET.md` §5.2), [`send_buffer_effective`].
 //! `SERVE_PACE_SEND_BUFFER` names another effective size in bytes, for
-//! `BA-T64`'s choice between buffers. The size passed to `SO_SNDBUF` is
+//! `BA-T64`'s choice between buffers.
+//!
+//! `SERVE_PACE_STALL_BOUND=off` serves every connection with the
+//! endpoint's stall rule off ([`StallBound::Off`]), so a write waits for
+//! room as long as the circuit takes, bounded only by the whole-response
+//! rule. That is the pause measurement (`SERVE_TARGET_SOCKET.md` §5.5,
+//! `BA-T65`): the longest pause of each fetch that finishes, which the
+//! ruled 30 s bound would cut short. Without it, or with `ruled`, the
+//! rule is the endpoint's. The size passed to `SO_SNDBUF` is
 //! [`EffectiveSendBuffer::ask`]: the effective size divided by the
 //! kernel's scale. The subject of that check is one connection accepted
 //! from the listener about to serve, dropped before the run.
@@ -58,8 +67,8 @@
 //! where a reader waits for it:
 //!
 //! - `holder-info.txt`, as [`crate::holder`] writes it, so the requester
-//!   and its driver are unchanged, with the target and the send buffer
-//!   read back added;
+//!   and its driver are unchanged, with the target, the send buffer
+//!   read back and the stall bound added;
 //! - `conns.tsv`, one line per connection when it ends:
 //!   `CONN id accept_utc_ms end_utc_ms outcome bytes_written
 //!   longest_wait_ms waits_ge_15s waits_ge_20s waits_ge_25s sndbuf`;
@@ -88,7 +97,7 @@ use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::serve::{
     send_buffer_effective, serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer,
-    ACCEPT_ERROR_BACKOFF,
+    StallBound, ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
     HeldShardSource, PassSigner, ServeCounterReader, ShardProvider, StoreShardProvider,
@@ -124,6 +133,28 @@ fn effective_send_buffer_from_env() -> EffectiveSendBuffer {
                 .unwrap_or_else(|err| panic!("SERVE_PACE_SEND_BUFFER {text:?}: {err}"))
         }
         Err(err) => panic!("SERVE_PACE_SEND_BUFFER: {err}"),
+    }
+}
+
+/// `SERVE_PACE_STALL_BOUND`: `ruled`, the endpoint's own stall rule, or
+/// `off`, for the pause measurement (`BA-T65`); without it, `ruled`.
+fn stall_bound_from_env() -> StallBound {
+    match std::env::var("SERVE_PACE_STALL_BOUND") {
+        Err(std::env::VarError::NotPresent) => StallBound::Ruled,
+        Ok(text) => match text.as_str() {
+            "ruled" => StallBound::Ruled,
+            "off" => StallBound::Off,
+            other => panic!("SERVE_PACE_STALL_BOUND is ruled or off, not {other:?}"),
+        },
+        Err(err) => panic!("SERVE_PACE_STALL_BOUND: {err}"),
+    }
+}
+
+/// The word `holder-info.txt` records for `stall`.
+fn stall_bound_word(stall: StallBound) -> &'static str {
+    match stall {
+        StallBound::Ruled => "ruled",
+        StallBound::Off => "off",
     }
 }
 
@@ -250,6 +281,7 @@ impl Totals {
 struct Shared {
     dir: PathBuf,
     send_buffer: EffectiveSendBuffer,
+    stall: StallBound,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: ServeCounterReader,
@@ -554,6 +586,7 @@ async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
         Arc::clone(&shared.provider),
         Arc::clone(&shared.signer),
         &shared.counters,
+        shared.stall,
     )
     .await;
     let waits = recording.into_waits();
@@ -695,12 +728,13 @@ impl Control {
 }
 
 #[test]
-#[ignore = "STS §10 item 2 socket holder (BA-T63, BA-T64): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
+#[ignore = "STS §10 item 2 socket holder (BA-T63, BA-T64, BA-T65): a measurement, run by hand with SERVE_PACE_TOR, SERVE_PACE_DIR and SERVE_PACE_TARGET set"]
 fn serve_pace_socket_holder() {
     let tor_path = env_path("SERVE_PACE_TOR");
     let dir = env_path("SERVE_PACE_DIR");
     let target = Target::from_env();
     let send_buffer = effective_send_buffer_from_env();
+    let stall = stall_bound_from_env();
     assert!(
         tor_path.is_file(),
         "SERVE_PACE_TOR names no file: {}",
@@ -713,7 +747,7 @@ fn serve_pace_socket_holder() {
         .enable_all()
         .build()
         .expect("the probe's runtime");
-    runtime.block_on(hold(tor, dir, target, send_buffer));
+    runtime.block_on(hold(tor, dir, target, send_buffer, stall));
 }
 
 async fn hold(
@@ -721,6 +755,7 @@ async fn hold(
     dir: PathBuf,
     target: Target,
     send_buffer: EffectiveSendBuffer,
+    stall: StallBound,
 ) {
     let body = full_shard_body();
     let bodies = BodyStore::open_ephemeral(StoreKey::from_bytes([0x22; 32])).expect("body store");
@@ -768,6 +803,7 @@ async fn hold(
     let shared = Arc::new(Shared {
         dir: dir.clone(),
         send_buffer,
+        stall,
         provider: Arc::new(provider) as Arc<dyn ShardProvider>,
         signer,
         counters: ServeCounterReader::bench(),
@@ -795,13 +831,15 @@ async fn hold(
         &dir.join("holder-info.txt"),
         &format!(
             "onion {onion}\nendpoint {}\nreceipt_key {}\ntip {TIP}\nshard {FULL_SHARD_ID}\n\
-             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {probe_sndbuf}\n",
+             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {probe_sndbuf}\n\
+             stall_bound {}\n",
             hex(&endpoint),
             hex(&receipt_key),
             body.len(),
             now_ms(),
             target.name(),
             send_buffer.ask().bytes(),
+            stall_bound_word(stall),
         ),
     );
     say("ready: onion uploaded, holder-info.txt written");
