@@ -729,7 +729,7 @@ mod tests {
 
     /// The refusal's words state the rule and carry nothing of the path:
     /// not its length, not the byte that failed, not where it stood (hard
-    /// invariant 5). Red edit: put `bytes.len()` back in the length words.
+    /// invariant 5). Red edit: say a length past the limit in the length words.
     #[cfg(unix)]
     #[test]
     fn a_port_line_refusal_says_the_rule_not_the_path() {

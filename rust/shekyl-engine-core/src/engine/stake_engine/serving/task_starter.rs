@@ -92,8 +92,8 @@ mod socket_row {
     /// told as a failed refresh of the serve set, or if the task's end clears
     /// the row as it clears `serve-start`.
     ///
-    /// Red edit: call `start.started()` from `StartRow`'s drop, and the row is
-    /// clear after the refused task's shutdown.
+    /// Red edit: report a started socket from `StartRow`'s drop, and the row
+    /// is clear after the refused task's shutdown.
     #[tokio::test]
     async fn a_refused_socket_stands_past_its_task_until_a_start_succeeds() {
         use std::os::unix::fs::PermissionsExt;
