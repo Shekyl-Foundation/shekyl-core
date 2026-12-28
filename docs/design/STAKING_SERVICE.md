@@ -1577,9 +1577,12 @@ its own status.
     under `/run/credentials/` and not through the service manager's
     environment (rule 83). Below 250, a key file in the half's account.
     The install makes the credential with `systemd-creds encrypt`, the
-    key on standard input, and records which store and binding it made;
-    the half reads that record and does not choose again (STS-Q7 point
-    1).
+    key on standard input and the ciphertext on standard output, and
+    writes that file itself, the way it writes the key file. The half
+    reads the file and passes the ciphertext back on standard input to
+    `systemd-creds --user decrypt`. Neither call is given a path. The
+    install records which store and binding it made; the half reads that
+    record and does not choose again (STS-Q7 point 1).
   - **Windows:** a key held by the TPM's key storage provider under the
     half's virtual service account, which unwraps the wrapping key at
     each start, as STS-F25 measured. With no TPM, the software key

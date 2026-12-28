@@ -7,7 +7,10 @@
 //! for the daemon configuration's allowlist (`DAEMON_CONFIG_CUTOVER.md`
 //! §2.4): write is permitted only to SYSTEM, Administrators, TrustedInstaller and the
 //! daemon's own account, and any other access-control entry that grants
-//! it refuses, whatever it names.
+//! it refuses, whatever it names. [`keystore_directory`] is the staking
+//! service's store: listing and adding a file are refused too, and a
+//! conditional entry is refused rather than judged from the part this
+//! walk can see.
 //!
 //! The walk reads the DACL's allow entries that apply to the object itself
 //! (inherit-only entries bind children, not it) and the owner, who can
@@ -216,6 +219,105 @@ pub(crate) unsafe fn grantees_of(
         grantees_in(&view, READ_MASK, false),
         grantees_in(&view, WRITE_MASK, true),
     ))
+}
+
+/// Why a staking-service keystore directory is not one only this account,
+/// SYSTEM and Administrators can list or write.
+#[derive(Debug)]
+pub enum KeystoreDirectoryFault {
+    /// The descriptor could not be read.
+    Unreadable(DaclError),
+    /// `principal` can list the names in it.
+    Listed {
+        /// The principal.
+        principal: String,
+    },
+    /// `principal` can add, remove or replace a file in it.
+    Written {
+        /// The principal.
+        principal: String,
+    },
+    /// A conditional or object entry applies to the directory. The plain
+    /// allow entries are then not the whole grant.
+    Conditional,
+}
+
+impl std::fmt::Display for KeystoreDirectoryFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.clause())
+    }
+}
+
+impl std::error::Error for KeystoreDirectoryFault {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Unreadable(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl KeystoreDirectoryFault {
+    /// The operator's clause, for a diagnostic that already names the
+    /// directory.
+    #[must_use]
+    pub fn clause(&self) -> String {
+        match self {
+            Self::Unreadable(error) => error.to_string(),
+            Self::Listed { principal } => format!("{principal} can list it"),
+            Self::Written { principal } => {
+                format!("{principal} can add, remove or replace a file in it")
+            }
+            Self::Conditional => "a conditional access entry applies, so who can list it or \
+                                  add a file cannot be judged"
+                .to_owned(),
+        }
+    }
+}
+
+/// Whether `path` is a directory only this account, SYSTEM and
+/// Administrators can list or write, adding a file included.
+///
+/// A conditional or object entry is refused: this walk does not evaluate
+/// it, so the plain entries are not the whole grant. `MAXIMUM_ALLOWED` in
+/// an allow mask is not such an entry. It is a requested-access bit, not a
+/// right, and an entry whose mask is only that bit grants neither listing
+/// nor adding a file.
+///
+/// # Errors
+///
+/// [`KeystoreDirectoryFault`].
+pub fn keystore_directory(path: &Path) -> Result<(), KeystoreDirectoryFault> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let view =
+        read_descriptor(&wide, SE_FILE_OBJECT).map_err(KeystoreDirectoryFault::Unreadable)?;
+    judge_keystore(&view)
+}
+
+/// [`keystore_directory`] of a descriptor already in hand.
+fn judge_keystore(view: &DescriptorView) -> Result<(), KeystoreDirectoryFault> {
+    if view.opaque {
+        return Err(KeystoreDirectoryFault::Conditional);
+    }
+    if let Some(principal) = other_principal(&grantees_in(view, READ_MASK, true)) {
+        return Err(KeystoreDirectoryFault::Listed { principal });
+    }
+    if let Some(principal) = other_principal(&grantees_in(view, WRITE_MASK, true)) {
+        return Err(KeystoreDirectoryFault::Written { principal });
+    }
+    Ok(())
+}
+
+/// The first principal the walk does not permit.
+fn other_principal(grantees: &[Grantee]) -> Option<String> {
+    grantees.iter().find_map(|grantee| match grantee {
+        Grantee::Permitted => None,
+        Grantee::Other(sid) => Some(sid.clone()),
+    })
 }
 
 /// The grantees in `view` holding a right in `mask`, the owner first when
@@ -522,5 +624,42 @@ mod tests {
         );
         assert!(others(&owned_by(me.clone())).is_empty());
         assert!(others(&owned_by(SidString::from_raw(SYSTEM.to_owned()))).is_empty());
+    }
+
+    /// A keystore directory is this account's alone when the only principals
+    /// are the platform's, and is refused by what another principal can do.
+    /// A conditional entry is refused even with no plain grant beside it:
+    /// the walk cannot see what it allows. `MAXIMUM_ALLOWED` is a requested
+    /// access, not a grant of listing or adding, so an entry that carries
+    /// only that bit does not admit the principal. Red edit: treat that bit
+    /// as full control, and a directory nobody can list is refused; ignore
+    /// `opaque`, and a callback allow passes.
+    #[test]
+    fn a_keystore_directory_is_refused_by_the_grant_it_can_see() {
+        use windows_sys::Win32::System::SystemServices::MAXIMUM_ALLOWED;
+        let users = SidString::from_raw("S-1-5-32-545".to_owned());
+        let allowing = |mask: u32, opaque: bool| DescriptorView {
+            owner: Some(SidString::from_raw(SYSTEM.to_owned())),
+            allowed: Some(vec![(users.clone(), mask)]),
+            denied: Vec::new(),
+            opaque,
+        };
+        assert!(judge_keystore(&allowing(0, false)).is_ok());
+        assert!(
+            judge_keystore(&allowing(MAXIMUM_ALLOWED, false)).is_ok(),
+            "MAXIMUM_ALLOWED grants neither listing nor adding"
+        );
+        assert!(matches!(
+            judge_keystore(&allowing(FILE_READ_DATA | MAXIMUM_ALLOWED, false)),
+            Err(KeystoreDirectoryFault::Listed { principal }) if principal == users.as_str()
+        ));
+        assert!(matches!(
+            judge_keystore(&allowing(FILE_WRITE_DATA, false)),
+            Err(KeystoreDirectoryFault::Written { principal }) if principal == users.as_str()
+        ));
+        assert!(matches!(
+            judge_keystore(&allowing(0, true)),
+            Err(KeystoreDirectoryFault::Conditional)
+        ));
     }
 }

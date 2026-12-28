@@ -150,6 +150,12 @@ pub struct BlockStore {
 }
 
 impl BlockStore {
+    /// The directory the store was opened in. The open judged it.
+    #[cfg(unix)]
+    pub(crate) fn directory(&self) -> &Path {
+        &self.dir
+    }
+
     /// The store in `dir`, which must exist and be this account's alone: on
     /// Unix owned by this account with no permission for its group or
     /// others; on Windows with no principal but this account, SYSTEM and
@@ -241,42 +247,23 @@ impl BlockStore {
 /// Whether only this account can enter `dir`: the reason it is refused, or
 /// nothing.
 #[cfg(unix)]
-fn judge_directory(dir: &Path) -> Result<(), String> {
+pub(crate) fn judge_directory(dir: &Path) -> Result<(), String> {
     shekyl_os_account::directory::account_alone(dir, shekyl_os_account::effective_uid())
         .map(drop)
         .map_err(|fault| fault.clause(None))
 }
 
 /// Whether only this account, SYSTEM and Administrators can list `dir` or
-/// write it: the reason it is refused, or nothing. Listing is refused, as
-/// on Unix, where no other account may enter: the names say which personas
-/// the half holds. Every write right is refused, adding a file included,
-/// unlike the rule for a directory above a file that already exists
-/// (`directory_write_grantees`): a block not yet stored has no file, and a
-/// principal that could add one at its name would keep that block from
-/// ever being stored. Each block file is judged again at its read, by its
-/// handle.
+/// write it: the reason it is refused, or nothing. The grant is
+/// [`shekyl_win_sec::dacl::keystore_directory`]: listing and adding a file
+/// are both refused, and a conditional entry is refused rather than read
+/// as the part of the list this program can see. A link is not a directory.
+/// Each block file is judged again at its read, by its handle.
 #[cfg(windows)]
-fn judge_directory(dir: &Path) -> Result<(), String> {
-    use shekyl_win_sec::dacl::{read_grantees, write_grantees, DaclError, Grantee};
+pub(crate) fn judge_directory(dir: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(dir).map_err(|error| error.to_string())?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err("it is not a directory".to_owned());
     }
-    let other = |grantees: Result<Vec<Grantee>, DaclError>| -> Result<Option<String>, String> {
-        Ok(grantees
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .find_map(|grantee| match grantee {
-                Grantee::Permitted => None,
-                Grantee::Other(sid) => Some(sid),
-            }))
-    };
-    if let Some(sid) = other(read_grantees(dir))? {
-        return Err(format!("{sid} can list it"));
-    }
-    match other(write_grantees(dir))? {
-        None => Ok(()),
-        Some(sid) => Err(format!("{sid} can add, remove or replace a file in it")),
-    }
+    shekyl_win_sec::dacl::keystore_directory(dir).map_err(|fault| fault.clause())
 }

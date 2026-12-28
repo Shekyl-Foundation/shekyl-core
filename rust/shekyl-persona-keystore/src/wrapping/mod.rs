@@ -8,43 +8,47 @@
 //!
 //! The install chooses the store once, by the version of systemd it finds,
 //! makes the key there and records what it made ([`install`]). The half
-//! reads that record and fetches the key ([`fetch_wrapping_key`]); it never
-//! works the store out again, so an upgrade of systemd across 250 or 256
-//! does not stop it (ruled 2026-12-27). The three stores:
+//! opens its [`BlockStore`] and reads that record ([`BlockStore::wrapping_store`]);
+//! it never works the store out again, so an upgrade of systemd across 250
+//! or 256 does not stop it (ruled 2026-12-27). The three stores:
 //!
-//! - **systemd 256 and later:** a credential scoped to the half's account,
-//!   which the half decrypts as that account with
-//!   `systemd-creds --user decrypt` ([`WrappingStore::AccountCredential`]).
-//! - **250 to 255:** the unit's `LoadCredentialEncrypted=` credential, read
-//!   at its fixed path under `/run/credentials/`, never through the service
-//!   manager's environment (rule 83) ([`WrappingStore::UnitCredential`]).
-//! - **below 250, and where there is no systemd:** a key file in the half's
-//!   account ([`WrappingStore::KeyFile`]).
+//! - **systemd 256 and later:** a credential scoped to the half's account.
+//!   `systemd-creds` encrypts and decrypts on standard input and standard
+//!   output ([`systemd`]). This module writes and reads the file.
+//! - **250 to 255:** the unit's `LoadCredentialEncrypted=` credential. The
+//!   install writes it the same way. The half reads systemd's decrypted
+//!   copy at `/run/credentials/<unit>/wrapping-key`, never through the
+//!   service manager's environment (rule 83).
+//! - **below 250, and where there is no systemd:** a key file.
 //!
-//! The key is never a command-line argument, an environment variable, or a
-//! file outside its store: the install hands it to `systemd-creds encrypt`
-//! on standard input, and the half takes it from `systemd-creds`' standard
-//! output or from the store's file. A store that holds no key, as when a
-//! unit's fallback starts with no credential, is [`Fetched::Absent`]; a key
-//! the store refuses is [`Fetched::Refused`]. Neither stops the half, which
-//! stays up to report it and serves nothing (STS-Q7 point 1).
+//! Every file is created whole, owned before its name exists, and read
+//! through the key-file reader. The install holds the directory from the
+//! moment it looks for a record until that record is the half's, so a
+//! second install finds the record and does not replace the key. A store
+//! that holds no key is [`Fetched::Absent`]; a key the store refuses is
+//! [`Fetched::Refused`]. Neither stops the half (STS-Q7 point 1).
 //!
 //! The record, the account's credential and the key file sit in the
 //! keystore's directory beside the blocks, under names no block takes.
-//! The record is the half's account's own file. Whoever can change it is
-//! already in that account, which decrypts the key itself.
 
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io;
 use std::os::unix::fs::{chown, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::ExitStatus;
 
 use shekyl_crypto_pq::archival_p::{
     PersonaBlockError, PersonaWrappingKey, PERSONA_WRAPPING_KEY_BYTES,
 };
 use shekyl_os_account::key_file::{read_key_file, KeyFileError};
-use shekyl_os_account::private_file::{create_whole, Access, CreateError};
+use shekyl_os_account::private_file::{staged_file, Access, Create, CreateError, StagedWrite};
 use zeroize::Zeroizing;
+
+use crate::block_store::{judge_directory, BlockStore};
+
+mod systemd;
+
+use systemd::Tools;
 
 /// The install's record of the store it made.
 pub const RECORD_FILE: &str = "wrapping-store";
@@ -75,12 +79,6 @@ const RECORD_HEADER: &str = "shekyl-wrapping-store 1";
 /// The longest record read. The longest one written is under 400 bytes.
 const RECORD_LIMIT: usize = 512;
 
-/// The most of a program's standard error kept for the alarm.
-const SAID_LIMIT: usize = 1024;
-
-/// The longest unit name systemd accepts.
-const UNIT_NAME_LIMIT: usize = 255;
-
 /// What a credential is bound to (STS-Q7 point 2): the TPM and the host key
 /// with no PCR policy, or the host key alone where there is no TPM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +101,7 @@ impl CredentialBinding {
     }
 
     /// `systemd-creds encrypt`'s `--with-key=`.
-    const fn with_key(self) -> &'static str {
+    pub(super) const fn with_key(self) -> &'static str {
         match self {
             Self::TpmAndHostKey => "host+tpm2",
             Self::HostKey => "host",
@@ -159,6 +157,9 @@ impl UnitName {
     }
 }
 
+/// The longest unit name systemd accepts.
+const UNIT_NAME_LIMIT: usize = 255;
+
 /// Where a half's wrapping key is kept, as the install made it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrappingStore {
@@ -212,6 +213,25 @@ impl WrappingStore {
                 }
             }
             Self::KeyFile => "a key file",
+        }
+    }
+
+    /// The file the install writes for this store.
+    fn file(&self) -> &'static str {
+        match self {
+            Self::AccountCredential { .. } => ACCOUNT_CREDENTIAL_FILE,
+            Self::UnitCredential { .. } => UNIT_CREDENTIAL_FILE,
+            Self::KeyFile => KEY_FILE,
+        }
+    }
+
+    /// Who owns that file. The unit credential is the superuser's: systemd
+    /// reads it when the unit starts, and the half reads the decrypted copy,
+    /// not this file. `None` leaves it with the installing account.
+    fn owned_by(&self, account: HalfAccount) -> Option<HalfAccount> {
+        match self {
+            Self::UnitCredential { .. } => None,
+            Self::AccountCredential { .. } | Self::KeyFile => Some(account),
         }
     }
 
@@ -305,13 +325,8 @@ pub enum RecordError {
     Unit(String),
 }
 
-/// The store the install recorded in `dir`, or `None` when it recorded
-/// none.
-///
-/// # Errors
-///
-/// [`RecordError`] when the record cannot be read or is refused.
-pub fn read_record(dir: &Path) -> Result<Option<WrappingStore>, RecordError> {
+/// The store recorded in `dir`, or `None` when nothing is recorded.
+fn read_record(dir: &Path) -> Result<Option<WrappingStore>, RecordError> {
     let Some(bytes) =
         read_key_file(&dir.join(RECORD_FILE), RECORD_LIMIT).map_err(RecordError::File)?
     else {
@@ -322,6 +337,27 @@ pub fn read_record(dir: &Path) -> Result<Option<WrappingStore>, RecordError> {
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| RecordError::NotText)?;
     WrappingStore::from_record(text).map(Some)
+}
+
+impl BlockStore {
+    /// The store the install recorded here, or `None` when it recorded none.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError`] when the record cannot be read or is refused.
+    pub fn wrapping_store(&self) -> Result<Option<WrappingStore>, RecordError> {
+        read_record(self.directory())
+    }
+
+    /// The half's wrapping key, from the store the install recorded here.
+    #[must_use]
+    pub fn wrapping_key(&self) -> Fetched {
+        self.wrapping_key_with(&Tools::system())
+    }
+
+    fn wrapping_key_with(&self, tools: &Tools) -> Fetched {
+        fetch(self, tools)
+    }
 }
 
 /// What the store gave.
@@ -362,12 +398,23 @@ pub enum Refusal {
         /// How many bytes the store gave.
         found: usize,
     },
+    /// The credential is not one wrapping key's. `found` past
+    /// [`systemd::CREDENTIAL_CIPHERTEXT_LIMIT`] means at least that many,
+    /// and the rest was not read.
+    #[error(
+        "the wrapping credential is {found} bytes; this program reads at most {}",
+        systemd::CREDENTIAL_CIPHERTEXT_LIMIT
+    )]
+    Credential {
+        /// How many bytes were read.
+        found: usize,
+    },
     /// `systemd-creds` would not decrypt the credential, saying `said`.
     #[error("systemd-creds did not decrypt the wrapping key ({status}): {said}")]
     Decrypt {
         /// How it exited.
         status: ExitStatus,
-        /// What it said, at most [`SAID_LIMIT`] bytes.
+        /// What it said.
         said: String,
     },
     /// `systemd-creds` could not be run.
@@ -375,33 +422,8 @@ pub enum Refusal {
     Run(io::Error),
 }
 
-/// The programs and the credential root the stores use. Tests stand in
-/// their own.
-#[derive(Clone, Debug)]
-struct Tools {
-    systemd_creds: PathBuf,
-    systemctl: PathBuf,
-    credentials_root: PathBuf,
-}
-
-impl Tools {
-    fn system() -> Self {
-        Self {
-            systemd_creds: PathBuf::from("/usr/bin/systemd-creds"),
-            systemctl: PathBuf::from("/usr/bin/systemctl"),
-            credentials_root: PathBuf::from("/run/credentials"),
-        }
-    }
-}
-
-/// The half's wrapping key, from the store the install recorded in `dir`,
-/// the keystore's directory.
-#[must_use]
-pub fn fetch_wrapping_key(dir: &Path) -> Fetched {
-    fetch_with(dir, &Tools::system())
-}
-
-fn fetch_with(dir: &Path, tools: &Tools) -> Fetched {
+fn fetch(store: &BlockStore, tools: &Tools) -> Fetched {
+    let dir = store.directory();
     match read_record(dir) {
         Ok(None) => Fetched::Absent(Absent::Record),
         Err(error) => Fetched::Refused(Refusal::Record(error)),
@@ -413,14 +435,12 @@ fn fetch_with(dir: &Path, tools: &Tools) -> Fetched {
                 .join(CREDENTIAL_NAME),
         ),
         Ok(Some(WrappingStore::AccountCredential { .. })) => {
-            decrypt_account(&dir.join(ACCOUNT_CREDENTIAL_FILE), tools)
+            from_account_credential(&dir.join(ACCOUNT_CREDENTIAL_FILE), tools)
         }
     }
 }
 
-/// The key in the file at `path`, judged as a key file (owned by this
-/// account or the superuser, which a systemd credential is, and reachable
-/// by no other).
+/// The key in the file at `path`, judged as a key file.
 fn from_file(path: &Path) -> Fetched {
     match read_key_file(path, PERSONA_WRAPPING_KEY_BYTES) {
         Ok(None) => Fetched::Absent(Absent::Key),
@@ -429,95 +449,26 @@ fn from_file(path: &Path) -> Fetched {
     }
 }
 
-fn key_from(bytes: &[u8]) -> Fetched {
+/// The account credential at `path`: the key-file reader, then
+/// `systemd-creds` over the bytes it returned. A symlink, a wide mode and
+/// a file past the credential limit never reach the program.
+fn from_account_credential(path: &Path, tools: &Tools) -> Fetched {
+    let ciphertext = match read_key_file(path, systemd::CREDENTIAL_CIPHERTEXT_LIMIT) {
+        Ok(None) => return Fetched::Absent(Absent::Key),
+        Ok(Some(bytes)) if bytes.len() > systemd::CREDENTIAL_CIPHERTEXT_LIMIT => {
+            return Fetched::Refused(Refusal::Credential { found: bytes.len() });
+        }
+        Ok(Some(bytes)) => bytes,
+        Err(error) => return Fetched::Refused(Refusal::File(error)),
+    };
+    systemd::decrypt(tools, &ciphertext)
+}
+
+pub(super) fn key_from(bytes: &[u8]) -> Fetched {
     match <&[u8; PERSONA_WRAPPING_KEY_BYTES]>::try_from(bytes) {
         Ok(key) => Fetched::Key(PersonaWrappingKey::from_bytes(key)),
         Err(_) => Fetched::Refused(Refusal::Length { found: bytes.len() }),
     }
-}
-
-/// Decrypt the account's credential at `credential` as this process's
-/// account. The program runs with a cleared environment and its arguments
-/// from the record's fixed names; its output is read into one wiped buffer
-/// one byte longer than the key, and nothing past it is read.
-fn decrypt_account(credential: &Path, tools: &Tools) -> Fetched {
-    match std::fs::symlink_metadata(credential) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Fetched::Absent(Absent::Key)
-        }
-        Err(error) => {
-            return Fetched::Refused(Refusal::File(KeyFileError::Io(
-                credential.to_path_buf(),
-                error,
-            )))
-        }
-        Ok(_) => {}
-    }
-    let child = Command::new(&tools.systemd_creds)
-        .arg("--user")
-        .arg("decrypt")
-        .arg(format!("--name={CREDENTIAL_NAME}"))
-        .arg(credential)
-        .arg("-")
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(error) => return Fetched::Refused(Refusal::Run(error)),
-    };
-    let said = said_by(&mut child);
-    let mut out = Zeroizing::new([0u8; PERSONA_WRAPPING_KEY_BYTES + 1]);
-    let read = child
-        .stdout
-        .take()
-        .map_or(Ok(0), |mut stdout| read_up_to(&mut stdout, &mut out[..]));
-    if read.as_ref().is_ok_and(|&n| n > PERSONA_WRAPPING_KEY_BYTES) {
-        // More than a key: nothing past it is read.
-        drop(child.kill());
-    }
-    let status = child.wait();
-    let said = said.join().unwrap_or_default();
-    let (status, read) = match (status, read) {
-        (Ok(status), Ok(read)) => (status, read),
-        (Err(error), _) | (_, Err(error)) => return Fetched::Refused(Refusal::Run(error)),
-    };
-    if read <= PERSONA_WRAPPING_KEY_BYTES && !status.success() {
-        return Fetched::Refused(Refusal::Decrypt { status, said });
-    }
-    key_from(&out[..read])
-}
-
-/// Read `out.len()` bytes from `from`, or until it ends. The count read.
-fn read_up_to(from: &mut impl Read, out: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < out.len() {
-        match from.read(&mut out[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(filled)
-}
-
-/// What `child` says on its standard error, read beside its output so a
-/// long message cannot stop it: the first [`SAID_LIMIT`] bytes, the rest
-/// read and dropped.
-fn said_by(child: &mut Child) -> std::thread::JoinHandle<String> {
-    let stderr = child.stderr.take();
-    std::thread::spawn(move || {
-        let Some(mut stderr) = stderr else {
-            return String::new();
-        };
-        let mut kept = Vec::new();
-        drop((&mut stderr).take(SAID_LIMIT as u64).read_to_end(&mut kept));
-        drop(io::copy(&mut stderr, &mut io::sink()));
-        String::from_utf8_lossy(&kept).trim_end().to_owned()
-    })
 }
 
 /// The half's account, which owns what the install makes for it.
@@ -532,6 +483,14 @@ pub struct HalfAccount {
 /// Why the install could not make the store.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
+    /// The directory is not one only this account can enter.
+    #[error("the keystore directory {}: {why}", dir.display())]
+    Directory {
+        /// The directory.
+        dir: PathBuf,
+        /// What is wrong with it.
+        why: String,
+    },
     /// A store is already recorded. Moving a half to another binding is a
     /// step of its own, which wraps every block again (ruled 2026-12-27).
     #[error("a wrapping-key store is already recorded in {0}; it is not replaced")]
@@ -544,8 +503,17 @@ pub enum InstallError {
     Encrypt {
         /// How it exited.
         status: ExitStatus,
-        /// What it said, at most [`SAID_LIMIT`] bytes.
+        /// What it said.
         said: String,
+    },
+    /// The ciphertext is not one wrapping key's credential.
+    #[error(
+        "the wrapping credential is {found} bytes; this program reads at most {}",
+        systemd::CREDENTIAL_CIPHERTEXT_LIMIT
+    )]
+    Credential {
+        /// How many bytes `systemd-creds` wrote.
+        found: usize,
     },
     /// A program could not be run, or a file not made.
     #[error("{0}: {1}")]
@@ -569,49 +537,15 @@ pub struct Host {
 /// reads the record.
 #[must_use]
 pub fn detect_host() -> Host {
-    detect_with(&Tools::system())
-}
-
-fn detect_with(tools: &Tools) -> Host {
-    let version = Command::new(&tools.systemctl)
-        .arg("--version")
-        .env_clear()
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| systemd_version(&String::from_utf8_lossy(&out.stdout)));
-    let tpm = version.is_some()
-        && Command::new(&tools.systemd_creds)
-            .arg("has-tpm2")
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-    Host {
-        systemd: version,
-        tpm,
-    }
-}
-
-/// The version `systemctl --version` names on its first line,
-/// `systemd 257 (257.13-1~deb13u1)`.
-fn systemd_version(said: &str) -> Option<u32> {
-    let first = said.lines().next()?;
-    let mut words = first.split_ascii_whitespace();
-    if words.next()? != "systemd" {
-        return None;
-    }
-    words.next()?.parse().ok()
+    systemd::detect(&systemd::Tools::system())
 }
 
 /// Make `store` for the half whose keystore directory is `dir` and whose
 /// account is `account`: a new wrapping key in the store, then the record.
-/// The install runs as the superuser. A crash before the record is written
-/// leaves no record, and the install runs again over what it left.
+/// The install runs as the superuser. It holds `dir` until the record's
+/// name exists, and that inode is already the half's, so a crash leaves
+/// either no record or a record the half can read. A second install finds
+/// the record and does not replace the key.
 ///
 /// # Errors
 ///
@@ -621,7 +555,7 @@ pub fn install(
     account: HalfAccount,
     store: &WrappingStore,
 ) -> Result<(), InstallError> {
-    install_with(dir, account, store, &Tools::system())
+    install_with(dir, account, store, &systemd::Tools::system())
 }
 
 fn install_with(
@@ -630,114 +564,82 @@ fn install_with(
     store: &WrappingStore,
     tools: &Tools,
 ) -> Result<(), InstallError> {
+    let _held = lock_directory(dir)?;
+    judge_directory(dir).map_err(|why| InstallError::Directory {
+        dir: dir.to_path_buf(),
+        why,
+    })?;
     let record = dir.join(RECORD_FILE);
     if std::fs::symlink_metadata(&record).is_ok() {
         return Err(InstallError::Recorded(dir.to_path_buf()));
     }
     let key = PersonaWrappingKey::generate().map_err(InstallError::Key)?;
-    match store {
+    let material = dir.join(store.file());
+    clear_unrecorded(&material)?;
+    let bytes = match store {
+        WrappingStore::KeyFile => {
+            let mut plain = Zeroizing::new(Vec::with_capacity(PERSONA_WRAPPING_KEY_BYTES));
+            key.write_to(&mut *plain)
+                .map_err(|error| InstallError::Io(material.clone(), error))?;
+            plain
+        }
         WrappingStore::AccountCredential { binding } => {
-            let made = dir.join(ACCOUNT_CREDENTIAL_FILE);
-            encrypt(tools, &key, *binding, Some(account.uid), &made)?;
-            own(&made, account)?;
+            systemd::encrypt(tools, &key, *binding, Some(account.uid))?
         }
         WrappingStore::UnitCredential { binding, .. } => {
-            let made = dir.join(UNIT_CREDENTIAL_FILE);
-            encrypt(tools, &key, *binding, None, &made)?;
-            owner_only(&made)?;
+            systemd::encrypt(tools, &key, *binding, None)?
         }
-        WrappingStore::KeyFile => {
-            let made = dir.join(KEY_FILE);
-            let mut bytes = Zeroizing::new(Vec::with_capacity(PERSONA_WRAPPING_KEY_BYTES));
-            key.write_to(&mut *bytes)
-                .map_err(|error| InstallError::Io(made.clone(), error))?;
-            create_afresh(&made, &bytes)?;
-            own(&made, account)?;
+    };
+    publish(&material, &bytes, store.owned_by(account))?;
+    match publish(&record, store.record().as_bytes(), Some(account)) {
+        Err(InstallError::Create(_, CreateError::Exists(_))) => {
+            Err(InstallError::Recorded(dir.to_path_buf()))
         }
+        other => other,
     }
-    create_afresh(&record, store.record().as_bytes())?;
-    own(&record, account)
 }
 
-/// Encrypt `key` into `made` with `systemd-creds encrypt`, the key on its
-/// standard input, under `binding` with no PCR policy, and scoped to `uid`
-/// when given.
-fn encrypt(
-    tools: &Tools,
-    key: &PersonaWrappingKey,
-    binding: CredentialBinding,
-    uid: Option<u32>,
-    made: &Path,
-) -> Result<(), InstallError> {
-    let mut command = Command::new(&tools.systemd_creds);
-    command
-        .arg("encrypt")
-        .arg(format!("--with-key={}", binding.with_key()))
-        .arg(format!("--name={CREDENTIAL_NAME}"));
-    if binding == CredentialBinding::TpmAndHostKey {
-        command.arg("--tpm2-pcrs=");
-    }
-    if let Some(uid) = uid {
-        command.arg(format!("--uid={uid}"));
-    }
-    let io_error = |error| InstallError::Io(made.to_path_buf(), error);
-    let mut child = command
-        .arg("-")
-        .arg(made)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(io_error)?;
-    let said = said_by(&mut child);
-    let written = child.stdin.take().map_or(Ok(()), |mut stdin| {
-        key.write_to(&mut stdin).and_then(|()| stdin.flush())
-    });
-    let status = child.wait().map_err(io_error)?;
-    let said = said.join().unwrap_or_default();
-    encrypt_verdict(status, said, written).map_err(|failure| match failure {
-        EncryptFailure::Refused { status, said } => InstallError::Encrypt { status, said },
-        EncryptFailure::Write(error) => io_error(error),
-    })
+/// The directory, held exclusively until this value drops. The lock is the
+/// directory's own inode (`flock`), so the install adds no lock file. A
+/// process that stops releases it, and the next install retries over
+/// whatever the record does not yet name.
+struct DirectoryLock {
+    _file: File,
 }
 
-/// Why an encrypt failed.
-#[derive(Debug)]
-enum EncryptFailure {
-    /// `systemd-creds` exited unsuccessfully, saying `said`.
-    Refused { status: ExitStatus, said: String },
-    /// The key could not be written to a `systemd-creds` that then exited
-    /// successfully.
-    Write(io::Error),
+fn lock_directory(dir: &Path) -> Result<DirectoryLock, InstallError> {
+    let file = File::open(dir).map_err(|error| InstallError::Io(dir.to_path_buf(), error))?;
+    file.lock()
+        .map_err(|error| InstallError::Io(dir.to_path_buf(), error))?;
+    Ok(DirectoryLock { _file: file })
 }
 
-/// The encrypt's outcome. A program that refuses before it reads its input
-/// closes the pipe, so the key's write fails too, with a broken pipe or not
-/// as the two processes happen to run. The program's own exit and what it
-/// said are therefore the answer whenever it failed, and the write is
-/// judged only when it succeeded.
-fn encrypt_verdict(
-    status: ExitStatus,
-    said: String,
-    written: io::Result<()>,
-) -> Result<(), EncryptFailure> {
-    if !status.success() {
-        return Err(EncryptFailure::Refused { status, said });
-    }
-    written.map_err(EncryptFailure::Write)
-}
-
-/// Create `path` whole with `bytes`, over a file a crash left there before
-/// the record was written.
-fn create_afresh(path: &Path, bytes: &[u8]) -> Result<(), InstallError> {
+/// Remove a key file a crash left before the record existed. The record
+/// itself is never removed: its creation refuses when the name exists.
+fn clear_unrecorded(path: &Path) -> Result<(), InstallError> {
     match std::fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(InstallError::Io(path.to_path_buf(), error))
-        }
-        _ => {}
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(InstallError::Io(path.to_path_buf(), error)),
     }
-    create_whole(path, bytes, Access::OwnerOnly)
+}
+
+/// Create `path` whole with `bytes`. When `owner` is set, the staged inode
+/// is that account's and that change is synced before the name `path`
+/// exists, so the published file is never a root-owned record the next
+/// install would refuse to touch.
+fn publish(path: &Path, bytes: &[u8], owner: Option<HalfAccount>) -> Result<(), InstallError> {
+    let staged_path = staged_file::<Create>(path);
+    let staged = StagedWrite::<Create>::create(path, bytes, Access::OwnerOnly)
+        .map_err(|error| InstallError::Create(path.to_path_buf(), error.into()))?;
+    if let Some(account) = owner {
+        if let Err(error) = own(&staged_path, account).and_then(|()| sync_owned(&staged_path)) {
+            drop(staged.discard());
+            return Err(error);
+        }
+    }
+    staged
+        .commit()
         .map(drop)
         .map_err(|error| InstallError::Create(path.to_path_buf(), error))
 }
@@ -746,14 +648,19 @@ fn create_afresh(path: &Path, bytes: &[u8]) -> Result<(), InstallError> {
 fn own(path: &Path, account: HalfAccount) -> Result<(), InstallError> {
     chown(path, Some(account.uid), Some(account.gid))
         .map_err(|error| InstallError::Io(path.to_path_buf(), error))?;
-    owner_only(path)
-}
-
-fn owner_only(path: &Path) -> Result<(), InstallError> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
         .map_err(|error| InstallError::Io(path.to_path_buf(), error))
 }
 
+/// Sync `path` after [`own`], so the ownership is durable before a rename
+/// publishes the inode.
+fn sync_owned(path: &Path) -> Result<(), InstallError> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|error| InstallError::Io(path.to_path_buf(), error))
+}
+
 #[cfg(test)]
-#[path = "wrapping_store_tests.rs"]
 mod tests;

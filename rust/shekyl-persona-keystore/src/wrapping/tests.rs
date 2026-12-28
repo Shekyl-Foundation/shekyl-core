@@ -13,7 +13,9 @@ use std::os::unix::fs::PermissionsExt;
 use shekyl_crypto_pq::account::Network;
 use shekyl_crypto_pq::archival_p::PersonaBodyStoreKey;
 
+use super::systemd::EncryptFailure;
 use super::*;
+use crate::BlockStore;
 
 const NET: Network = Network::Testnet;
 const UNIT: &str = "shekyl-stakerd.service";
@@ -88,10 +90,10 @@ fn calls(dir: &Path, name: &str) -> Vec<String> {
 /// file, and "decrypts" by printing the file when the name is the one
 /// encrypted with, as the real one checks.
 const CREDS: &str = r#"case "$1" in
- encrypt) for a; do last="$a"; done; /bin/cat > "$last" ;;
+ encrypt) /bin/cat ;;
  --user) [ "$2" = decrypt ] || exit 8
    [ "$3" = "--name=wrapping-key" ] || { echo "Name in credential doesn't match expectations." >&2; exit 1; }
-   /bin/cat "$4" ;;
+   /bin/cat ;;
  has-tpm2) exit 0 ;;
  *) exit 9 ;;
 esac"#;
@@ -102,6 +104,14 @@ fn tools(programs: &Path, creds_body: &str) -> Tools {
         systemctl: stand_in(programs, "systemctl", "exit 9"),
         credentials_root: programs.join("run-credentials"),
     }
+}
+
+fn opened(dir: &tempfile::TempDir) -> BlockStore {
+    BlockStore::open(dir.path()).expect("open")
+}
+
+fn fetched(dir: &tempfile::TempDir, tools: &Tools) -> Fetched {
+    opened(dir).wrapping_key_with(tools)
 }
 
 fn key(fetched: Fetched) -> PersonaWrappingKey {
@@ -283,7 +293,10 @@ fn a_record_longer_than_any_written_is_refused() {
     let record = dir.path().join(RECORD_FILE);
     std::fs::write(&record, vec![b'a'; RECORD_LIMIT + 100]).expect("write");
     std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).expect("chmod");
-    assert!(matches!(read_record(dir.path()), Err(RecordError::TooLong)));
+    assert!(matches!(
+        opened(&dir).wrapping_store(),
+        Err(RecordError::TooLong)
+    ));
 }
 
 /// A half never installed has no record: its key is absent, and no
@@ -294,7 +307,7 @@ fn with_no_record_the_key_is_absent_and_nothing_runs() {
     let programs = store_dir();
     let tools = tools(programs.path(), "exit 0");
     assert!(matches!(
-        fetch_with(dir.path(), &tools),
+        fetched(&dir, &tools),
         Fetched::Absent(Absent::Record)
     ));
     assert!(calls(programs.path(), "systemd-creds").is_empty());
@@ -314,19 +327,19 @@ fn the_key_file_store_gives_back_the_installed_key_and_runs_nothing() {
     assert_eq!(mode(&dir.path().join(KEY_FILE)), 0o600);
     assert_eq!(mode(&dir.path().join(RECORD_FILE)), 0o600);
     assert_eq!(
-        read_record(dir.path()).expect("read"),
+        opened(&dir).wrapping_store().expect("read"),
         Some(WrappingStore::KeyFile)
     );
 
-    let first = key(fetch_with(dir.path(), &tools));
-    let second = key(fetch_with(dir.path(), &tools));
+    let first = key(fetched(&dir, &tools));
+    let second = key(fetched(&dir, &tools));
     assert!(same_key(&first, &second));
     assert!(calls(programs.path(), "systemd-creds").is_empty());
     assert!(calls(programs.path(), "systemctl").is_empty());
 
     std::fs::remove_file(dir.path().join(KEY_FILE)).expect("remove");
     assert!(matches!(
-        fetch_with(dir.path(), &tools),
+        fetched(&dir, &tools),
         Fetched::Absent(Absent::Key)
     ));
 }
@@ -343,7 +356,7 @@ fn a_key_file_of_another_length_is_refused() {
         std::fs::write(&path, vec![7u8; found]).expect("write");
         assert!(
             matches!(
-                fetch_with(dir.path(), &tools),
+                fetched(&dir, &tools),
                 Fetched::Refused(Refusal::Length { found: got }) if got == found
             ),
             "{found}"
@@ -361,7 +374,7 @@ fn a_key_file_others_can_read_is_refused() {
     let path = dir.path().join(KEY_FILE);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(matches!(
-        fetch_with(dir.path(), &tools),
+        fetched(&dir, &tools),
         Fetched::Refused(Refusal::File(KeyFileError::Exposed(..)))
     ));
     assert_eq!(mode(&path), 0o644, "refused, not repaired");
@@ -385,8 +398,8 @@ fn the_account_credential_is_encrypted_and_decrypted_as_measured() {
     let credential = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
     assert_eq!(mode(&credential), 0o600);
 
-    let first = key(fetch_with(dir.path(), &tools));
-    let second = key(fetch_with(dir.path(), &tools));
+    let first = key(fetched(&dir, &tools));
+    let second = key(fetched(&dir, &tools));
     assert!(same_key(&first, &second));
 
     let calls = calls(programs.path(), "systemd-creds");
@@ -395,17 +408,10 @@ fn the_account_credential_is_encrypted_and_decrypted_as_measured() {
         calls,
         [
             format!(
-                "encrypt --with-key=host+tpm2 --name=wrapping-key --tpm2-pcrs= --uid={uid} - {}",
-                credential.display()
+                "encrypt --with-key=host+tpm2 --name=wrapping-key --tpm2-pcrs= --uid={uid} - -"
             ),
-            format!(
-                "--user decrypt --name=wrapping-key {} -",
-                credential.display()
-            ),
-            format!(
-                "--user decrypt --name=wrapping-key {} -",
-                credential.display()
-            ),
+            "--user decrypt --name=wrapping-key - -".to_owned(),
+            "--user decrypt --name=wrapping-key - -".to_owned(),
         ],
         "no call carries the key or an environment"
     );
@@ -439,7 +445,7 @@ fn a_refused_decrypt_keeps_what_systemd_creds_said() {
         programs.path(),
         "echo 'Encrypted file is scoped to a user, but no user selected.' >&2; exit 1",
     );
-    match fetch_with(dir.path(), &refusing) {
+    match fetched(&dir, &refusing) {
         Fetched::Refused(Refusal::Decrypt { status, said }) => {
             assert_eq!(status.code(), Some(1));
             assert_eq!(
@@ -469,7 +475,7 @@ fn a_decrypt_of_another_length_is_refused() {
         );
         assert!(
             matches!(
-                fetch_with(dir.path(), &printing),
+                fetched(&dir, &printing),
                 Fetched::Refused(Refusal::Length { found: got }) if got == found
             ),
             "{printed}"
@@ -491,7 +497,7 @@ fn an_absent_account_credential_is_absent_and_nothing_runs() {
     std::fs::remove_file(dir.path().join(ACCOUNT_CREDENTIAL_FILE)).expect("remove");
     let before = calls(programs.path(), "systemd-creds").len();
     assert!(matches!(
-        fetch_with(dir.path(), &tools),
+        fetched(&dir, &tools),
         Fetched::Absent(Absent::Key)
     ));
     assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
@@ -516,13 +522,10 @@ fn the_unit_credential_is_read_at_its_fixed_path() {
     let made = dir.path().join(UNIT_CREDENTIAL_FILE);
     assert_eq!(
         calls(programs.path(), "systemd-creds"),
-        [format!(
-            "encrypt --with-key=host --name=wrapping-key - {}",
-            made.display()
-        )]
+        ["encrypt --with-key=host --name=wrapping-key - -".to_owned()]
     );
     assert!(matches!(
-        fetch_with(dir.path(), &tools),
+        fetched(&dir, &tools),
         Fetched::Absent(Absent::Key)
     ));
 
@@ -532,8 +535,8 @@ fn the_unit_credential_is_read_at_its_fixed_path() {
     let copy = handed.join(CREDENTIAL_NAME);
     std::fs::copy(&made, &copy).expect("copy");
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o400)).expect("chmod");
-    let first = key(fetch_with(dir.path(), &tools));
-    let second = key(fetch_with(dir.path(), &tools));
+    let first = key(fetched(&dir, &tools));
+    let second = key(fetched(&dir, &tools));
     assert!(same_key(&first, &second));
     assert_eq!(
         calls(programs.path(), "systemd-creds").len(),
@@ -551,12 +554,12 @@ fn an_install_over_a_record_is_refused() {
     let programs = store_dir();
     let tools = tools(programs.path(), CREDS);
     install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
-    let before = key(fetch_with(dir.path(), &tools));
+    let before = key(fetched(&dir, &tools));
     assert!(matches!(
         install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools),
         Err(InstallError::Recorded(_))
     ));
-    let after = key(fetch_with(dir.path(), &tools));
+    let after = key(fetched(&dir, &tools));
     assert!(same_key(&before, &after));
 }
 
@@ -574,7 +577,7 @@ fn a_failed_encrypt_records_nothing() {
         Err(InstallError::Encrypt { said, .. }) => assert_eq!(said, "TPM2 not supported"),
         other => panic!("expected the refusal, got {other:?}"),
     }
-    assert!(matches!(read_record(dir.path()), Ok(None)));
+    assert!(matches!(opened(&dir).wrapping_store(), Ok(None)));
 }
 
 /// A `systemd-creds` that refuses before reading its input breaks the
@@ -589,7 +592,7 @@ fn a_refused_encrypt_is_the_answer_over_a_broken_pipe() {
     let succeeded = ExitStatus::from_raw(0);
     let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe));
     for written in [broken(), Ok(())] {
-        match encrypt_verdict(failed, "TPM2 not supported".to_owned(), written) {
+        match systemd::encrypt_verdict(failed, "TPM2 not supported".to_owned(), written) {
             Err(EncryptFailure::Refused { status, said }) => {
                 assert_eq!(status.code(), Some(1));
                 assert_eq!(said, "TPM2 not supported");
@@ -598,26 +601,26 @@ fn a_refused_encrypt_is_the_answer_over_a_broken_pipe() {
         }
     }
     assert!(matches!(
-        encrypt_verdict(succeeded, String::new(), broken()),
+        systemd::encrypt_verdict(succeeded, String::new(), broken()),
         Err(EncryptFailure::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe
     ));
-    assert!(encrypt_verdict(succeeded, String::new(), Ok(())).is_ok());
+    assert!(systemd::encrypt_verdict(succeeded, String::new(), Ok(())).is_ok());
 }
 
 /// systemd's version is the first line's second word.
 #[test]
 fn systemds_version_is_read_from_its_first_line() {
     assert_eq!(
-        systemd_version("systemd 257 (257.13-1~deb13u1)\n+PAM +AUDIT\n"),
+        systemd::systemd_version("systemd 257 (257.13-1~deb13u1)\n+PAM +AUDIT\n"),
         Some(257)
     );
     assert_eq!(
-        systemd_version("systemd 255 (255.4-1ubuntu8.19)"),
+        systemd::systemd_version("systemd 255 (255.4-1ubuntu8.19)"),
         Some(255)
     );
-    assert_eq!(systemd_version(""), None);
-    assert_eq!(systemd_version("launchd 1"), None);
-    assert_eq!(systemd_version("systemd two"), None);
+    assert_eq!(systemd::systemd_version(""), None);
+    assert_eq!(systemd::systemd_version("launchd 1"), None);
+    assert_eq!(systemd::systemd_version("systemd two"), None);
 }
 
 /// The install's host reading: the version from `systemctl --version`, and
@@ -633,7 +636,7 @@ fn the_install_reads_the_host() {
         "echo 'systemd 255 (255.4-1ubuntu8.19)'",
     );
     assert_eq!(
-        detect_with(&tools),
+        systemd::detect(&tools),
         Host {
             systemd: Some(255),
             tpm: true
@@ -641,7 +644,7 @@ fn the_install_reads_the_host() {
     );
     tools.systemd_creds = stand_in(programs.path(), "systemd-creds", "exit 1");
     assert_eq!(
-        detect_with(&tools),
+        systemd::detect(&tools),
         Host {
             systemd: Some(255),
             tpm: false
@@ -649,10 +652,136 @@ fn the_install_reads_the_host() {
     );
     tools.systemctl = programs.path().join("absent");
     assert_eq!(
-        detect_with(&tools),
+        systemd::detect(&tools),
         Host {
             systemd: None,
             tpm: false
         }
     );
+}
+
+/// A decrypt that fails and also writes past a key is the refusal, with
+/// what `systemd-creds` said. The length is the answer only when the
+/// program succeeded. Red edit: judge the length first.
+#[test]
+fn a_refused_decrypt_that_also_writes_is_the_refusal() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    let refusing = tools(
+        programs.path(),
+        "/usr/bin/head -c 40 /dev/zero; echo 'no' >&2; exit 1",
+    );
+    match fetched(&dir, &refusing) {
+        Fetched::Refused(Refusal::Decrypt { status, said }) => {
+            assert_eq!(status.code(), Some(1));
+            assert_eq!(said, "no");
+        }
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+}
+
+/// A credential another account can read is refused, and `systemd-creds`
+/// is not run. Red edit: decrypt it anyway.
+#[test]
+fn an_account_credential_others_can_read_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let path = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let before = calls(programs.path(), "systemd-creds").len();
+    assert!(matches!(
+        fetched(&dir, &tools),
+        Fetched::Refused(Refusal::File(KeyFileError::Exposed(..)))
+    ));
+    assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
+    assert_eq!(mode(&path), 0o644, "refused, not repaired");
+}
+
+/// A link at the credential's name is refused, not followed, and
+/// `systemd-creds` is not run.
+#[test]
+fn an_account_credential_that_is_a_link_is_not_followed() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let credential = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
+    let elsewhere = store_dir();
+    let target = elsewhere.path().join("credential");
+    std::fs::copy(&credential, &target).expect("copy");
+    std::fs::remove_file(&credential).expect("remove");
+    std::os::unix::fs::symlink(&target, &credential).expect("symlink");
+    let before = calls(programs.path(), "systemd-creds").len();
+    assert!(matches!(
+        fetched(&dir, &tools),
+        Fetched::Refused(Refusal::File(KeyFileError::Exposed(..)))
+    ));
+    assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
+}
+
+/// A credential longer than one wrapping key's envelope is refused unread
+/// past the limit, and `systemd-creds` is not run.
+#[test]
+fn an_account_credential_past_its_limit_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let path = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
+    let found = systemd::CREDENTIAL_CIPHERTEXT_LIMIT + 1;
+    std::fs::write(&path, vec![b'a'; found]).expect("write");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let before = calls(programs.path(), "systemd-creds").len();
+    assert!(matches!(
+        fetched(&dir, &tools),
+        Fetched::Refused(Refusal::Credential { found: got }) if got == found
+    ));
+    assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
+}
+
+/// The install refuses a directory the block store would refuse, and
+/// writes nothing.
+#[test]
+fn an_install_refuses_a_directory_others_can_enter() {
+    let dir = store_dir();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o750)).expect("chmod");
+    let programs = store_dir();
+    let tools = tools(programs.path(), "exit 9");
+    match install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools) {
+        Err(InstallError::Directory { why, .. }) => assert!(why.contains("0750"), "{why}"),
+        other => panic!("expected the directory refusal, got {other:?}"),
+    }
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+    assert!(dir.path().join(RECORD_FILE).symlink_metadata().is_err());
+}
+
+/// The install's lock is the directory itself: a second holder blocks,
+/// and dropping the first releases it. The install holds that lock from
+/// its look at the record until the record is written.
+#[test]
+fn the_install_lock_is_the_directory() {
+    let dir = store_dir();
+    let held = lock_directory(dir.path()).expect("lock");
+    let again = std::fs::File::open(dir.path()).expect("open");
+    assert!(matches!(
+        again.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(held);
+    again.try_lock().expect("the lock released with its holder");
 }
