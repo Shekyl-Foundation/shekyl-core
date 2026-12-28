@@ -1,0 +1,32 @@
+rate 7000 limit 10000 ns1 bytes 3000000 seconds 448.6 rate 6688 longest_gap 2.38
+rate 7000 limit 10000 ns2 bytes 3000000 seconds 448.6 rate 6688 longest_gap 2.38
+rate 7000 limit 10000 ns3 bytes 3000000 seconds 448.6 rate 6688 longest_gap 2.38
+qdisc tbf 80f1: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142947 bytes 2103 pkt (dropped 186, overlimits 5248 requeues 0) 
+qdisc tbf 80f2: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 147194 bytes 2103 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 80f3: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142905 bytes 2102 pkt (dropped 185, overlimits 5243 requeues 0) 
+qdisc tbf 80f4: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 147082 bytes 2103 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 80f5: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 3142989 bytes 2104 pkt (dropped 186, overlimits 5251 requeues 0) 
+qdisc tbf 80f6: root refcnt 17 rate 56Kbit burst 2999b lat 1s 
+ Sent 147236 bytes 2104 pkt (dropped 0, overlimits 0 requeues 0) 
+PROOF DONE
+rate 10000 limit 13000 ns4 bytes 3000000 seconds 314.3 rate 9546 longest_gap 1.97
+rate 10000 limit 13000 ns5 bytes 3000000 seconds 314.3 rate 9546 longest_gap 1.98
+rate 10000 limit 13000 ns6 bytes 3000000 seconds 314.3 rate 9546 longest_gap 1.98
+qdisc tbf 80f7: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 3145555 bytes 2095 pkt (dropped 252, overlimits 5026 requeues 0) 
+qdisc tbf 80f8: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 148154 bytes 2095 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 80f9: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 3145555 bytes 2095 pkt (dropped 252, overlimits 5026 requeues 0) 
+qdisc tbf 80fa: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 148154 bytes 2095 pkt (dropped 0, overlimits 0 requeues 0) 
+qdisc tbf 80fb: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 3145513 bytes 2094 pkt (dropped 234, overlimits 5019 requeues 0) 
+qdisc tbf 80fc: root refcnt 17 rate 80Kbit burst 3000b lat 1s 
+ Sent 148360 bytes 2094 pkt (dropped 0, overlimits 0 requeues 0) 
+PROOF DONE
