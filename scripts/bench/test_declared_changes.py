@@ -334,6 +334,42 @@ class DeclaredRetireTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(report["summary"]["declaration_errors"][0]["why"], "names no row in either capture")
 
+    def test_a_declaration_of_the_other_bench_set_s_row_is_not_judged(self) -> None:
+        # The nightly capture holds only its own set's rows, so a move of a
+        # pull-request row is in neither of its captures. The pull-request
+        # capture judges it; the night lists it (the 2026-12-28 nightly red).
+        night = ("shekyl-chain-ingest", "block_path_full_iai", "g", "crypto_bench_block_connect_full", "r")
+        baseline = _envelope([_iai(*night, 1_000)])
+        pr = _envelope([_iai(*night, 1_000)])
+        baseline["captured_rows"] = pr["captured_rows"] = [
+            "shekyl-chain-ingest::block_path_full_iai",
+            "shekyl-chain-ingest::emission_claim_iai",
+        ]
+        rc, report, _ = _run_declared(
+            baseline,
+            pr,
+            _declarations(_move(TRAIT_ID, 20_580, 25_000), _move(HOT_ID, 1_000, 1_300)),
+        )
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["summary"]["declaration_errors"], [])
+        self.assertEqual(
+            sorted(d["full_id"] for d in report["summary"]["declared_unmeasured"]),
+            sorted([HOT_ID, TRAIT_ID]),
+        )
+
+    def test_a_declaration_of_a_row_in_no_bench_set_still_names_no_row(self) -> None:
+        # Out of this capture's scope, and no set runs it: a typo, refused.
+        pr = _envelope([_iai(*KEEP, 1_000)])
+        pr["captured_rows"] = ["shekyl-crypto-pq::t"]
+        rc, report, _ = _run_declared(
+            _envelope([_iai(*KEEP, 1_000)]),
+            pr,
+            _declarations(_move("shekyl-engine-state/balance_iia/balance/f/r", 1, 2)),
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["summary"]["declared_unmeasured"], [])
+        self.assertEqual(report["summary"]["declaration_errors"][0]["why"], "names no row in either capture")
+
     def test_a_move_of_a_row_the_scoped_capture_did_not_run_is_not_judged(self) -> None:
         pr = _envelope([_iai(*KEEP, 1_000)])
         pr["captured_rows"] = ["shekyl-crypto-pq::t"]
@@ -650,6 +686,7 @@ class NightlyDeclaredTest(unittest.TestCase):
             bench = repo / "scripts" / "bench"
             bench.mkdir(parents=True)
             for name in (
+                "capture_rust_baseline.sh",
                 "compare.py",
                 "declaration.py",
                 "declared_changes.py",
@@ -664,12 +701,18 @@ class NightlyDeclaredTest(unittest.TestCase):
             tonight = _commit(
                 repo,
                 "ingest: the full block's cost\n\n"
-                f"Bench-Move: {'/'.join(full)} 1,000,000 -> 1,300,000 (ruling 2026-12-27)",
+                f"Bench-Move: {'/'.join(full)} 1,000,000 -> 1,300,000 (ruling 2026-12-27)\n"
+                # A pull-request row: in neither nightly capture, so listed,
+                # and judged by the pull-request capture.
+                f"Bench-Move: {TRAIT_ID} 20,580 -> 25,000 (ruling 2026-12-27)",
             )
+            nightly_rows = ["shekyl-chain-ingest::block_path_full_iai", "shekyl-chain-ingest::emission_claim_iai"]
             earlier = _envelope([_iai(*full, 1_000_000)])
             earlier["captured_on"]["git_rev"] = last_night
+            earlier["captured_rows"] = nightly_rows
             later = _envelope([_iai(*full, 1_300_000)])
             later["captured_on"]["git_rev"] = tonight
+            later["captured_rows"] = nightly_rows
             previous = root / "previous"
             previous.mkdir()
             (previous / "shekyl_rust_v0.json").write_text(json.dumps(earlier), encoding="utf-8")
@@ -696,6 +739,7 @@ class NightlyDeclaredTest(unittest.TestCase):
             proc = run()
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("1 declared", proc.stdout)
+            self.assertIn("1 declared but not run", proc.stdout)
             self.assertNotIn("::error::", proc.stdout)
             # The same night with no trailer between the captures is red.
             _git(repo, "commit", "-q", "--amend", "--allow-empty", "-m", "ingest: no declaration")

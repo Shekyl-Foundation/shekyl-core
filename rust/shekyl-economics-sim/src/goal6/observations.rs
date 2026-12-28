@@ -4,7 +4,9 @@
 // BSD-3-Clause
 
 //! Summarize each selected draw while its portfolios are in memory.
-//! A3 reads the exact histogram here. A4 retains its historical inputs.
+//! A3 and A4 read the same exact histogram. Stage 2 retains its controls.
+mod stuffing;
+pub(super) use stuffing::Site;
 mod stranding;
 use super::*;
 use crate::population::{honest_sigma_work_milli, Credit, DQ2H_TAIL};
@@ -88,6 +90,8 @@ pub(super) struct Summary {
     rounding_bound_milli: u64,
     historical_age_zero_milli: u64,
     a3: stranding::Market,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    a4: Vec<stuffing::Campaign>,
 }
 
 impl Summary {
@@ -113,6 +117,7 @@ impl Summary {
         let a3 = stranding::Market::read(market, input, &persona_work_milli)?;
         Ok(Self {
             a3,
+            a4: Vec::new(),
             basis: "fresh_yearly_placement_one_size_zero_operating_cost_staggered_wallet_all_market_holders_serve",
             year: market.year,
             role: market.role,
