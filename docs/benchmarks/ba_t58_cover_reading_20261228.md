@@ -1,0 +1,322 @@
+# `BA-T58` cover reading: what a watcher of a default node's line learns, with today's pace and with none. Registration, 2026-12-28
+
+**State of this record: REGISTERED 2026-12-28.** Nothing has been run.
+Everything under "Registered before the run" is fixed from the moment this
+record is pushed. A change after that is a dated amendment that says what
+had been read by then. Results are added below, in this record.
+
+The brief this serves is Rick's cover-lane brief of 2026-12-27, Part 3: cover
+is near the point of diminishing returns, so one small reading is taken,
+acted on, and the work stops with its limits stated. The reading has no pass
+or fail. It answers two questions: is the pace worth what it costs, and can
+it be done better. It is `BA-T58`
+([`BENCHMARK_ALIGNMENT.md`](../design/BENCHMARK_ALIGNMENT.md)), narrowed by
+that brief to two builds, and it serves `CBS-E5`
+([`COVER_BY_SHAPE.md`](../design/COVER_BY_SHAPE.md)). The record before it
+is [`cbs_e1_link_texture_20261120.md`](cbs_e1_link_texture_20261120.md),
+whose instrument, rules and layout this one follows where it can.
+
+## The question
+
+A watcher sees every outside connection of one node: an ISP, a hotel's
+network, local wifi. It can see that there are encrypted connections, and
+perhaps a port that says Shekyl. What a node can hide is what it sends, and
+perhaps a little of when.
+
+With Tor on, the default, this node's own transaction goes to a Tor peer
+first (`plan_relay`), or is held. So the reading is taken on **Tor's
+connections as they leave the machine**, to its guards, and on the
+clearnet connections beside them. The loopback link between the daemon and
+its own Tor is not something a watcher sees, and it is used only for labels.
+
+1. **Is it worth the effort?** For each build and load step: how many of
+   this node's own sends a watcher catches at a set rate of false alarms;
+   how often it tells a transaction from a block or sync; whether size,
+   spacing or order gives a send away; and what the pace costs a block
+   announcement.
+2. **Can it be done better?** If the reading shows a cheap, clear gain, what
+   it is, what it would cost, and how much of the leak it would close. If it
+   shows none, one line says so.
+
+The same network carries another stressnet round on `dev`'s code, with its
+own report.
+
+## What had been read before this registration
+
+- All of `CBS-E1`'s record, on the earlier wire, before the send scheduler.
+- `CBS-E5`'s rulings of 2026-12-24, and the per-hop times of a block
+  announcement read on the session harness, which are in that section.
+- The flooding check of 2026-12-27
+  ([`DAEMON_RELAY_PRIVACY.md`](../design/DAEMON_RELAY_PRIVACY.md) §12.12,
+  #2127): on the relay rig with no attacker, a stem's both places were
+  often out at the Tor floor under the stressnet mix, and with the queue
+  every own stem left as a stem. Those are rig figures, not a node's line.
+- No capture of a Tor process's own connections has been taken on any
+  node. The reducer's watcher, below, has run only on its own fixtures.
+
+## Registered before the run
+
+**The network.** Stagenet. `dev` cannot talk to `v3.1.0-alpha.13` nodes,
+and stagenet has its own genesis and ports and no seeds, so the nodes find
+each other through `p2p-peer`.
+
+**Subject.** Four measuring nodes of the test fleet, each in the default
+setup: managed Tor and clearnet both on.
+
+- One is reachable from outside. Three are behind a router, and one of
+  those is a floor device (a Raspberry Pi 4). **The floor device is
+  reported on its own line and is not pooled with the others.** Every host
+  has its own line in every table.
+- No measuring host mines, runs a Tor relay, or runs any other Tor or P2P
+  program. A testnet daemon on a measuring host is stopped for the run and
+  put back after.
+- The hosts' identities stay in `shekyl-dev`.
+
+**The load hosts.** Four more fleet hosts in the default setup. They mine
+and run the stressnet harness, and are not captured. Their testnet daemons
+keep running; stagenet runs beside them in its own data directory.
+
+**The two builds.** Both from one commit of `dev`: the first `dev` commit
+that contains #2127's merge, named by a dated line added here before the
+run starts.
+
+- **`paced`:** `dev` as it is.
+- **`unpaced`:** `dev` with one line changed, kept beside this record as
+  `ba_t58_cover_reading_20261228_unpaced.patch`. In
+  `rust/shekyl-link/src/pace.rs`, `START_RATE` is set to
+  `FASTER_THAN_ANY_LINK` (10 Gbit/s). The pace then never binds:
+  same-size cells and turns stay, and a cell leaves as soon as the socket
+  takes it. Nothing reads `START_RATE` to size a deadline a peer holds this
+  node to. No production setting is added.
+- Both are the measurement build (`cargo xtask build --measurement-spans`)
+  on the measuring hosts, for the labels below. **A measurement build lifts
+  Tor's silence limit to 120 s**; a shipped node's is shorter. The stem
+  carrier is off in both, as on every normal node.
+- **The swap.** Two measuring hosts start on each build, and all four swap
+  at 24 hours: the host reachable from outside and the floor device start
+  on `paced`, the other two on `unpaced`. Each build has every load step on
+  every host, and about 1,900 own sends.
+
+**Warm-up.** Before the 48 hours, the network is mined until every
+measuring host's wallet holds the outputs below, mature, and until every
+measuring host holds at least two outbound Tor sessions and has passed
+along other nodes' stems (its relay's "a stem was sent" line for a
+transaction it did not originate). During warm-up the stressnet harness
+runs its high-input ladder, 1 to 22 inputs, on all four load hosts. **The
+48 hours start on Rick's go after warm-up**, and count from the first
+daemon start on the run's builds.
+
+**The load.** The stressnet harness on each load host with its
+second-iteration settings (`shekyl-dev`
+`stressnet/config/alpha13_fleet_iter2.yaml`) carried into a stagenet
+configuration of its own:
+
+- pointed at stagenet and at `dev`'s current RPC names, as a fresh run,
+  not a resumed one;
+- the second iteration's mix and inputs: payment 0.65, several outputs
+  0.15, consolidation 0.15; each further input drawn with chance 0.85, up
+  to 22; wallets topped up from the host's funder;
+- **stakes off:** the stake share is taken out of the mix and the staking
+  lifecycle is off, because the harness still calls the removed `stake_in`
+  (`shekyl-dev` issue 48);
+- the cycle: `idle`, `low`, `typical` and `high`, 120 minutes each, three
+  cycles a day, from a shared epoch, at the iteration's rates (none, 6 and
+  30 an hour per load host, and 716 an hour across the four).
+
+**The rate the harness reaches is reported**, from its own record of
+attempts. The run is not held back to reach 716 an hour.
+
+**The own sends.** Each measuring host runs TRC-1's wallet send loop
+(`infrastructure/trc1/send_loop.py`, `--min-wait 120 --max-wait 240`): one
+send every uniform 120 to 240 seconds, through every segment. Each wallet is funded with at least 40
+outputs: an output spent at one send's gap comes back as change that is
+spendable 16 blocks later (10 to mature and 6 for the reference anchor),
+about 32 minutes at the 120 s block time, in which at most 16 sends start.
+No send waits on the lock.
+
+**Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
+changes this run needs, at a `shekyl-dev` commit named by a dated line
+here before the run.
+
+- **What it captures** is unchanged from `CBS-E1`: `tcpdump`'s one-line
+  summaries of every TCP packet on the host except remote administration,
+  the packet's time, its two endpoints and its TCP payload length. No
+  packet content is read or stored.
+- **Which connections are whose.** Once a second it lists the host's
+  established TCP sockets and classifies them:
+  - `clearnet`: not loopback, with the daemon's P2P port at either end;
+  - `tor_guard`: **new.** A socket of the daemon's managed Tor process (the
+    process named `tor` whose parent is the daemon) to one of its guards.
+    The process and its guards are found by
+    `infrastructure/trc1/guard_sample.py`'s own code, `--tor-process
+    managed`: the primary-guard candidates and every other listed sampled
+    guard of Tor's `state` file, at their addresses in its consensus. It is
+    found again whenever the daemon restarts, so the swap does not lose it;
+  - `tor_other`: **new.** Any other socket of that process that is not
+    loopback: directory fetches, and a guard the state file does not yet
+    list;
+  - `tor_out` and `tor_in`: loopback, as in `CBS-E1`. They are kept for the
+    labels and for coverage, and **are never in a watcher's series**.
+- **Hourly notes** as in `CBS-E1`, with the count of `tor_guard` and
+  `tor_other` sockets.
+- **Preflight** as in `CBS-E1`, and a check that the managed Tor and at
+  least one guard socket are found.
+- **No contact with the daemon** beyond the hourly status read.
+
+**Labels.** From the measurement build's own lines on the measuring hosts,
+joined to the send loop's log. None of them is visible to a watcher and
+none is used in a watcher's score.
+
+- **The size tap** (`rust/shekyl-capped-stream/src/sizes.rs`): one line per
+  cell a session sends or receives, with its connector, session number,
+  length, kind and message id, and on a message's opening cell its
+  declared length and command class (`Control`, `TxRelay`, `BlockRelay`,
+  `BundleRelay`, `Sync`, `Unknown`).
+- **The relay's lines with transaction ids:** "a stem was sent" and
+  "transactions queued for fluff".
+- **The join of an own send.** From the send loop's log: the transaction's
+  id, its submit time and its serialized size. Then the first relay line
+  that names that id after the submit. Then, on the size tap, the sent
+  `TxRelay` message whose declared length is the encoded length of that
+  notice for that size, and whose last cell is the nearest before the relay
+  line and no more than 2 s before it. Its first and last sent cells are
+  the send's **span**, and its connector is the send's connector.
+- **The join's share is stated.** If fewer than 99 % of accepted sends
+  join, the rest are explained before anything further is read.
+- **The send groups:** `stemmed` (joined to a stem line); `broadcast
+  without a stem` (its first relay line is a fluff line); `held` (accepted,
+  and no relay line by the end of the run); `rejected` by the daemon;
+  `failed before submit`; `not joined` (a relay line, but no tap message
+  that meets the rule).
+- **Other traffic's labels.** Every sent message on the tap is labelled by
+  its class, and a `TxRelay` message by whether its ids are an own send's.
+  A message of no own send is `relayed`.
+
+**The reduction.** `shekyl-dev` `scripts/texture/reduce.py`, run on each
+measuring host, at the commit named above. The definitions of `CBS-E1`
+stand for bytes, sent, slot, window, attribution and coverage. What
+follows is added or changed.
+
+- **The watcher's series.** Per connector, the bytes sent and the bytes
+  received on the outside connections: `clearnet` is the clearnet links;
+  `tor` is the `tor_guard` and `tor_other` links. Each is read per link
+  and summed per connector. The loopback kinds are not in either.
+- **Coverage.** As in `CBS-E1`, and on Tor: the bytes the Tor process
+  carried on loopback against the bytes on its outside links, an hour at a
+  time, and the `tor_other` share. **Validity line:** a host whose
+  unattributed share on the daemon's or Tor's sockets is above 1 % is
+  reported as such and not pooled.
+- **Burst.** As in `CBS-E1`, on each outside link's sent series, at a gap
+  threshold of 0.1 s and of 1 s. A burst is reported at both; the
+  watcher's tables below use 1 s.
+- **What a burst holds.** The tap's sent messages of that connector whose
+  span overlaps the burst's span widened by 1 s each side. A burst is
+  `own` when it holds an own send and nothing else, `relayed`, `block`,
+  `sync`, `control` or `bundle` when it holds messages of that one label
+  only, `mixed` when it holds more than one label, and `unlabelled` when it
+  holds none (Tor's own traffic: padding, directory fetches, circuit
+  building). **Mixed bursts are their own group** and are not counted as
+  own sends in any table.
+- **Segments.** As in `CBS-E1`, computed from the harness's config and
+  shared epoch, per build. Added:
+  - `start`: **the first 30 minutes after each daemon start**, at hour 0
+    and at the swap. It is reported on its own and left out of the load
+    steps: someone opening a laptop at a hotel.
+  - A load step's windows count for the build the host was running.
+- **The cycle.** A cycle is one turn of the four load steps. A build has
+  three cycles a host. Every uncertainty below is taken over whole cycles.
+
+**The watcher's scores.** A watcher sees only the outside series. It scores
+each burst on a link three ways, each from that link's own sent and
+received series:
+
+- **size:** the burst's bytes;
+- **spacing:** the time since the previous burst on that link ended;
+- **order:** the time since the last received byte on that link before the
+  burst's first packet, capped at 30 s.
+
+A higher score is more suspect on each. The threshold for a false-alarm
+rate **F** (one an hour, and one a day) is set on the other cycles of the
+same host, build and load step: the score that the non-own bursts of those
+cycles pass at F an hour, read from their pooled scores. It is applied to
+the cycle held out. So no threshold is fitted on the bursts it judges. The
+non-own bursts are every burst that is not `own` and not `mixed`.
+
+**What is reported.** For each host, build and load step, and for
+`start`:
+
+1. **Whose.** At one false alarm an hour, and at one a day: of 100 own
+   sends, how many the watcher catches, per score and for the best of the
+   three. A send is caught when a burst it is `own` in passes the
+   threshold. Sends whose only bursts are `mixed` are counted as not
+   caught, and their share is stated beside.
+2. **What.** How often the watcher tells a transaction from a block, and
+   from sync: the Mann-Whitney AUC, with ties counted half, of `relayed`
+   and `own` bursts against `block` bursts and against `sync` bursts, by
+   size and by spacing.
+3. **What gives it away.** The three scores' catch figures side by side,
+   and the share of own bursts against non-own ones with no received byte
+   on that link in the 1, 5 and 30 s before.
+4. **What the pace costs.** How long a block announcement takes to leave a
+   node, first cell to last: on the tap, each sent `BlockRelay` message
+   that is not a reply, its first sent cell to its last, per session. The
+   tap names a message's class and not its command, so a request for a
+   block's missing transactions, and the block's answer to one, are among
+   these messages too. A request is a block hash and a few indices, one
+   cell. So the figures are given for one-cell messages and for longer
+   ones apart: the median, 90th percentile and maximum, in `idle` and in
+   `high`, by build.
+5. **Coverage, the send groups and the join's share.**
+6. **The load:** per segment, the harness's planned and achieved rates, and
+   the own sends accepted an hour.
+
+**Uncertainty.** Each figure is given with the lowest and highest single
+cycle's value beside the value over pooled cycles. With three cycles a
+host and build, **one false alarm a day is barely resolved**: a cycle's
+non-own bursts in one load step span 2 hours, so a rate of one a day is
+read from the tail of three steps' pooled scores. The record says so beside
+every one-a-day figure.
+
+**The reducer's fixtures.** `scripts/texture/test_reduce.py` builds three
+captures with their sockets, tap lines, relay lines and send logs, and the
+reducer must tell them apart:
+
+- **size:** own sends' bursts are larger than every other burst; their
+  spacing and order are drawn as the others' are. The size score catches
+  nearly all, and spacing and order catch about what the false-alarm rate
+  allows.
+- **order:** own bursts are the size of the others and spaced as they are,
+  and never follow a received byte by less than 30 s, while every other
+  burst follows one within 1 s. The order score catches nearly all, and
+  size catches about what the false-alarm rate allows.
+- **nothing:** own bursts are drawn from the same sizes, spacing and order
+  as the others. No score catches more than about what the false-alarm
+  rate allows.
+
+Each fixture's test names the edit that turns it red and was run red.
+
+**What this cannot say.**
+
+- A test network is thinner than a live one, and its sends are the
+  harness's mix. A link here is quieter than one on a live network.
+- The capture stamps a packet when the host's stack handles it, not when it
+  leaves the host, and sees frames before the card splits them.
+- Tor's guard connection carries every circuit of this node's Tor, the
+  daemon's and Tor's own; the watcher here sees them together, as a real
+  one would.
+- Labels come from a measurement build, whose Tor silence limit is not a
+  shipped node's.
+- The watcher's scores are three simple ones. A watcher with a better
+  model could do better than this reading says; one with less of the
+  link could do worse.
+
+**Data.** The raw captures, socket logs, tap lines, relay lines and send
+logs hold addresses or identify transactions. They stay on the host that
+wrote them, are never copied off and never committed, and are deleted
+once Rick accepts this record. The reducer runs on the host. Only reduced
+tables leave, naming a connection by a local index, and they are added
+beside this record.
+
+## Results
+
+Not yet run.
