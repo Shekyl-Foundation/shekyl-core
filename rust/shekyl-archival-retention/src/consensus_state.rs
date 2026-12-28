@@ -17,6 +17,11 @@ use shekyl_types::BlockHeight;
 mod settlement_schedule;
 pub use settlement_schedule::SettlementSchedule;
 
+mod persona_served_work;
+pub use persona_served_work::{
+    persona_served_work, PersonaServedInputs, PersonaServedWork, PersonaShard,
+};
+
 // The process-latched entry points — [`SettlementSchedule::effective`]'s
 // geometry, for the wallet, the submit verifier and the other callers that
 // hold no rule set. Each is the method of

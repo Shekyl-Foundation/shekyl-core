@@ -722,7 +722,8 @@ mod view;
 
 pub use bond::{
     BondRecord, FirstPayingHeight, HeldShard, HeldShards, Holdings, HoldingsError, RMarket,
-    ReceiptSignPk, SigmaWorkMilli, MAX_BOND_KEY_BYTES, RECEIPT_SIGN_PK_LEN,
+    ReceiptSignPk, ServedCount, ServedCountError, SigmaWorkMilli, MAX_BOND_KEY_BYTES,
+    RECEIPT_SIGN_PK_LEN,
 };
 pub use release::ReleasedRecord;
 pub use section_bytes::{SectionBytes, SECTION_BYTES_MAX};

@@ -7,7 +7,7 @@
 //! closed shard's view.
 
 use crate::hash::HashHex;
-use crate::kinds::{Bytes, Count, Duration, Height, Integer, Micro, Milli, Size};
+use crate::kinds::{BoundedList, Bytes, Count, Duration, Height, Integer, Micro, Milli, Size};
 use crate::nullable::Nullable;
 use shekyl_units::wire::AtomicUnitsString as Amount;
 
@@ -79,6 +79,57 @@ crate::wire_object! {
         pub credit: Vec<Credit>,
         /// The claiming bond's index; `null` for none.
         pub claimant: Nullable<Integer>,
+    }
+}
+
+/// The most epochs a claim source names: the claim window, `W` epochs
+/// below the settled one (`shekyl_types`' `MAX_CLAIM_AGE_W_EPOCHS`).
+/// Derived; `shekyl-daemon-rpc` pins the two equal.
+pub const CLAIM_EPOCH_MAX: usize = 26;
+
+/// The most shards a persona holds, and so the most it is Served on in an
+/// epoch (`shekyl_types`' `MAX_HOLDINGS_SHARDS`,
+/// `CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D7). Derived; `shekyl-daemon-rpc`
+/// pins the two equal.
+pub const CLAIM_SHARD_MAX: usize = 4_096;
+
+/// The most claimed epochs a bond record keeps (`shekyl_types`'
+/// `MAX_CLAIMED_EPOCH_ENTRIES`). Derived; `shekyl-daemon-rpc` pins the two
+/// equal.
+pub const CLAIMED_EPOCH_MAX: usize = 32;
+
+crate::wire_object! {
+    /// A shard the persona was Served on in an epoch, with the two stored
+    /// facts its work reads (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D1).
+    ["shard"]
+    pub struct ServedShard {
+        pub id: Integer,
+        /// The epoch's member count on the shard, the persona among it
+        /// (`archival_r_market`): the count `shard_coverage` names
+        /// `served_count`.
+        pub served_count: Count,
+        /// The shard's close height when `segment` is on.
+        pub freeze_height: Height,
+        /// The shard closed below the epoch's closed-shard count; off, it
+        /// is open and `freeze_height` is not a close.
+        pub segment: bool,
+    }
+}
+
+crate::wire_object! {
+    /// One epoch the persona was a market member at and has not claimed:
+    /// the persona-sized view a claim reads (CVP-D1, CVP-D7).
+    ["epoch"]
+    pub struct EpochView {
+        pub id: Integer,
+        pub closing_height: Height,
+        /// The epoch's stored `Σwork(E)`.
+        pub work: Milli,
+        /// The epoch's stored budget.
+        pub budget: Amount,
+        /// The shards the persona was Served on, by id, ascending: as many
+        /// as its member row counts.
+        pub shard: BoundedList<ServedShard, CLAIM_SHARD_MAX>,
     }
 }
 

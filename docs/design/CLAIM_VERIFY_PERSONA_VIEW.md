@@ -1,7 +1,11 @@
 # The emission claim verified over a persona-sized view
 
-**Status:** OPEN, Round 1 (revised 2026-12-27). Design only: nothing here
-is built until Rick rules on this revision (rule 126). Round 0's three
+**Status:** OPEN, Round 1 (revised 2026-12-27), being built (Rick,
+2026-12-28: the build starts now, both halves in one PR, from `dev`).
+Built so far: `ServedCount` (CVP-D2), the work function and its view
+(`persona_served_work`, `PersonaServedInputs`, `PersonaShard`, CVP-D1)
+and the claim source's per-epoch view on the wire (`EpochView`,
+`ServedShard`, with the CVP-D7 maximums); no reader or writer yet. Round 0's three
 questions are ruled (§9). Rick approved the direction on 2026-12-26 with
 five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
