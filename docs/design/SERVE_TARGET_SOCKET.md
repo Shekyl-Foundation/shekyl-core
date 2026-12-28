@@ -152,8 +152,8 @@ publishes its address as a `SocketAddr` (`serve.rs:307`, `:447`).
 holds the stall rule, is generic over its stream (`serve.rs:1093`).
 
 **The stall rule.** `WRITE_TIMEOUT` is 600 s and `WRITE_STALL_TIMEOUT` is
-30 s (`serve.rs:189`, `:207`). The slowest pace served is a whole shard
-in `WRITE_TIMEOUT`. A constant assertion requires twice
+30 s (`serve.rs:189`, `:207`). The slowest pace the send buffer is
+sized for is a whole shard in `WRITE_TIMEOUT`. A constant assertion requires twice
 `SEND_BUFFER_BYTES` to drain inside the stall bound at that pace
 (`serve.rs:236`); the reasoning in the comment above it is Linux's.
 
@@ -839,7 +839,7 @@ accepted for the response, counted from the response's first write:
 
 **Assumption (Rick, 2026-12-28):** `P` is 120 s on `BA-T65`'s 52
 fetches. Its probe is the alpha.14 testnet's cut counters, which count
-pause cuts and pace cuts apart (§10 item 4).
+pause cuts and pace cuts apart (§10 item 5).
 
 **What `BA-T65` measured** (2026-12-28,
 [`serve_pace_pause_20261228.md`](../benchmarks/serve_pace_pause_20261228.md)):
@@ -882,7 +882,7 @@ longer.
   the client while the holder's socket never waited 6 s. **RULED (Rick,
   2026-12-28): the client's `body_stall` is `P`,** above every client
   gap measured, and one test ties the two, where today "mirrors" is a
-  comment (§10 item 4).
+  comment (§10 item 5).
 - **A longer bound than 30 s.** §9 rejects a longer stall bound,
   because it fits a timer to one system's window policy and lengthens
   what a silent connection costs. `P` is not fitted to a window policy:
@@ -1149,19 +1149,32 @@ All ruled by Rick on 2026-12-23, on the pull request.
    stall cut; unshaped, all whole, with a median time no worse than
    today's. The waits for room are recorded and are not part of the
    bar.
-4. `SH-15`, in its own pull request after the cutover's (Rick,
-   2026-12-28), on these conditions:
+4. `SH-14`, in its own pull request right after the cutover's and
+   before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
+   connection only when its other end belongs to the Tor it launched,
+   and closes any other before reading, on the conditions of §4.2. It
+   gates alpha.14.
+5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
+   2026-12-28), on these conditions. It gates alpha.14.
    - one test ties the fetch client's `body_stall` to the holder's `P`;
-   - `serving_cuts` counts pause cuts and pace cuts apart, and the
-     stall counter is replaced, not aliased; the names are proposed to
-     Rick under the input grammar before the build;
+   - `serving_cuts` counts pause cuts and pace cuts apart, under the
+     names `pause` and `slow`, worded as "the pause limit" and "the
+     start allowance" without their figures, which stay in §5.5;
+     `overrun` is unchanged, and the `stall` row is deleted with no
+     alias (names RULED, Rick, 2026-12-28);
    - `StallBound` is deleted with the 30 s rule; if the probe still
      needs to serve with the pause rule off, the `Off` variant itself
      is gated to test and bench builds;
    - §5.5 gives the cut times a requester actually sees: beside the
      ideal ones, those with the measured lead of accepted over
      delivered bytes, Windows's from `BA-T66` and Unix's from `BA-T64`
-     and `BA-T65`.
+     and `BA-T65`;
+   - `ARCHIVAL_BOND_SIZING.md` is corrected in the same pull request:
+     `served_count` counts responses written whole to the holder's
+     socket, on every platform, so it is an upper limit on responses
+     delivered, and the organic estimate built on it is an upper limit
+     too; the correction gives `BA-T66`'s figure and says a delivered
+     count waits for requester progress (Rick, 2026-12-28).
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`
