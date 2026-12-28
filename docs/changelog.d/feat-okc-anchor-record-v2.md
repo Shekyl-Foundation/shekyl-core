@@ -66,3 +66,12 @@
   6, `PSCAN_STATE_VERSION` 15, `PENDING_POST_VERSION` 26,
   `STAKING_OUTCOMES_VERSION` 2). (`ARCHIVAL_FIREWALL_GATE6.md` §9.5,
   `CONSENSUS_RULE_CENSUS.md` CEN-J11, CEN-J20.)
+- **Every network's genesis is made again on re-issued recipients.** Each
+  recipient's address is re-derived from the seed its custodian holds, so
+  it carries the account's claim anchor; the keys and the allocation are
+  unchanged. `geblock rederive` re-derives a network's recipients file
+  from its custody files, matching each file to the row it was issued for.
+  Every genesis, network id and wire prefix moves, so testnet and stagenet
+  start a new chain. Mainnet's genesis stays provisional until each
+  custodian confirms their address at the ceremony.
+  (`NETWORK_IDENTITY.md` NI-R11, `GENESIS_ALLOCATIONS.md`.)

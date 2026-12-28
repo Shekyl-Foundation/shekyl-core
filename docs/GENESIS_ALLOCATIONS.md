@@ -57,18 +57,20 @@ draws a seed or creates a directory. The pins live in the network table,
 
 Source of truth: [`config/genesis_recipients.mainnet.json`](../config/genesis_recipients.mainnet.json)
 
-**Provisional.** Mainnet's recipients are re-derived by their custodians
-at the genesis ceremony under the current wallet derivation, and this
-table and the pin move with them (NI-R11; `docs/FOLLOWUPS.md`). The
-genesis below is not the one mainnet launches with.
+**Provisional.** These addresses are derived under the current wallet
+derivation from the seeds the custodians hold (`geblock rederive`). At the
+genesis ceremony each custodian confirms their own address and mainnet is
+minted again, and this table and the pin move with it (NI-R11;
+`docs/FOLLOWUPS.md`). The genesis below is not the one mainnet launches
+with.
 
 | # | Label | Amount | Address |
 |---|---|---|---|
-| 1 | Founder allocation 1 | 20,000 SKL | `shekyl1q9y7r7cn8…xqjudqx2ex3q` |
-| 2 | Founder allocation 2 | 20,000 SKL | `shekyl1q8slynhua…mz3c8s48rrt0` |
-| 3 | Founder allocation 3 | 20,000 SKL | `shekyl1q9g0g2vmt…9epsysdwr77m` |
-| 4 | Founder allocation 4 | 20,000 SKL | `shekyl1qyuvwck4v…z32unsvq9jqx` |
-| 5 | Founder allocation 5 | 20,000 SKL | `shekyl1qypaqfqxf…leqzus5pdly4` |
+| 1 | Founder allocation 1 | 20,000 SKL | `shekyl1qycgwpz9h…eh4tnsm5ndd3` |
+| 2 | Founder allocation 2 | 20,000 SKL | `shekyl1q950fy6py…4udwls0q882w` |
+| 3 | Founder allocation 3 | 20,000 SKL | `shekyl1q8ef7krzs…28ullsynf0pa` |
+| 4 | Founder allocation 4 | 20,000 SKL | `shekyl1qx4d333xv…yl8kes4rpvjk` |
+| 5 | Founder allocation 5 | 20,000 SKL | `shekyl1qywezyttw…9m92xsmu9xfg` |
 | 6 | Foundation seed node, Australia | 60 SKL | `shekyl1q8ul5rzve…u9qzkqrxvg9s` |
 | 7 | Foundation seed node, Brazil | 60 SKL | `shekyl1qyfp4s3px…epkfsqpqd4ug` |
 | 8 | Foundation seed node, EU | 60 SKL | `shekyl1qxhkhgdhn…vgfz7qeh5mkc` |
@@ -79,9 +81,9 @@ genesis below is not the one mainnet launches with.
 Genesis identity:
 
 ```text
-tx hash        91ee9cc4f217add7c0bfdfdfbe9010414e8cd40c6ca450c3d30a173da897cff9
+tx hash        26a731da2b84109f2b84ba3a1a32939838019e68dda73781fd9524a9a2873cc8
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       1fa14a4f7846f6e6451fb449ad8abbfaa02d8d5e886478740c6f5abb2e1143ea
+block id       bedfe3b4b26f04623b4a62c98da1362a7736c6d528225f3f3cb8948f01d705ae
 ```
 
 ### stagenet
@@ -105,9 +107,9 @@ Source of truth: [`config/genesis_recipients.stagenet.json`](../config/genesis_r
 Genesis identity:
 
 ```text
-tx hash        6652546468f83732bce47dab79747d330321bfcec2349579aef210271f5c0171
+tx hash        0b3bfe1f6cc1820c491f3e1781f2c00ab6011d0bb358c52c058f0b65e4dbc926
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       8867ba9e194c155ad0fe1f7bfdf1c613fea362c088aabab4c2766faf81ea8df2
+block id       ad6d828326050df0ba9d4140840359aa6001cf36a345147459d63a5edbf8db83
 ```
 
 ### testnet
@@ -131,9 +133,9 @@ Source of truth: [`config/genesis_recipients.testnet.json`](../config/genesis_re
 Genesis identity:
 
 ```text
-tx hash        4edb1095fd0122f46109d0ddcbe5ce0116abb9e8b06e5e0b36ea240ba8eb6510
+tx hash        44f4c2fbd24bbe58662883c7bb8d6f8b5ec32858b24754631d5e0f7ce7aed198
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       014031ca93932f67f46d9526c51ba76eca565e8533f8768e3167187f67f18de0
+block id       3a68e00d16d103702ea658aa63edcb7c4da64e4bf87dd0c3d05073f3179a286e
 ```
 
 ### regtest
@@ -156,9 +158,9 @@ value and exist on no other network.
 Genesis identity:
 
 ```text
-tx hash        a5ca12760a3c9869a3867d3a7b40a88c8260c5bafcbbc3b8a6adf2671cfb7d72
+tx hash        9b2438d706ee7085f67e2d954d8f87fb27121ffb07c07a19e9363d656cbf1153
 minted         1794760828 (2026-11-15 16:40:28 UTC)
-block id       c54053ed3e2e73bf574ed2935eaf51ea3300281fcf173e522ff7659a8b49cd57
+block id       14d750a3e6c51abfb83ada68a1ac32207137d5c21864b98d0eeb9a3e16feb8a8
 ```
 
 Addresses are truncated above for readability only — the full strings are

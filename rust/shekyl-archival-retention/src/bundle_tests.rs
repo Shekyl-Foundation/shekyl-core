@@ -503,27 +503,27 @@ fn the_bundle_commitment_matches_its_vectors() {
     };
     assert_eq!(
         commit(H, 0, &[], &[]),
-        "bcc32aa7aa6dae3573c06b08ed3a0075629125d87b1991693801aceadecdf1d1a1301ed8a3c0a498a4eca251b712b1113713f0f96c71426c6f734b77c9a5aa4a"
+        "2ace46d158f7e30212ea2bd13b960a491b20811698975d41d15f0a4ab3416335e3cfaeb2d54a0b2dda8d774fadbe5dbed2afe02f4ebc723625ed3a66b9d7188c"
     );
     assert_eq!(
         commit(H, 8, &[0x00], &[]),
-        "d7bd4396a46008b57db772cbe962f3f082e2c6add87cf62d7dea5d6b427801f241f5389fe26aa95496c11af525cf54a816a0b9e970d19b593e7bfa3f91d2f3ef"
+        "754b117eb1360f9b22846eb5c69f14da71623a06522512dc68dde759acaa2e279e5aa466932b23c6665f8650400a0c7f57702d9579f08450524c8ec6cc8e90ea"
     );
     assert_eq!(
         commit(H, 1, &[0x01], &record(0).encode()),
-        "23a595c347a0d8246b5035e01ad87ef946812ed664b05a33e2883ed3984c3616228c6c0f9859db3c2609acba2aff5b987d81ad65e9f6dbfb9248daa5f7dadd98"
+        "996dc3fd9977fac363e20847cbb6906e927d0e0028b77ebb72d114a585e23d8cf5fb281547f76a198944601d44eb1cf0bff951e9dae3e067d2ac018d5a03582f"
     );
     assert_eq!(
         commit(H, 12, &[0x01, 0x0A], &three),
-        "924f631b6122964302089c2ac963f5b52b20739eb617d57f30cec80589ab04d47afae4894dd9565c1dccaabb348cdace79f0ea43bed6b1b14c55d9df55d7bbef"
+        "f6481fb8c6003e434b64f567e60f979594a44524dc4b6dd5c68d5ebfc92863c6b0b2fa01f6c9a6e62c69e0e9e85342ce0b3688bdad4c9c08cd499ff9d698f10b"
     );
     assert_eq!(
         commit(BlockHeight::from_raw(1_000_001), 12, &[0x01, 0x0A], &three),
-        "2929639a1d2e0d84b5ecc2fe6cf47e21b6468ade0fae80e130e30263c702c9a8d856e1723efc73e8dd889af28dddeefceb92ac5f5457c13f0c584d32993ed317"
+        "7a3f3dbe85eaae98258fb6cd3ca998211560d504cf742f90cf90cfb67fe2b44aeed5b5c019f0ca5c6c8c6d13b0ea165659bfcff6cb33c7c37a9902391b29f085"
     );
     assert_eq!(
         commit(H, 12, &[0x09, 0x0A], &three),
-        "21a963c7713996a61e0e47b6497bea578b8c64b3c762a2b4d525b7f98c56089a5faf926a9d8187a6d08dce7e3001212f4269b54bd60df34dfde66823a8e8b0b5"
+        "1ea16568c5c1c42a847e6ed2fdb6dcb61ffb837947b0042bcf37b090a759a2de24735d5084e0562f64f23e6cc1aa18039d4a9f4042fc136359d6593e3d15438a"
     );
 }
 

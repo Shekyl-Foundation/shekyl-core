@@ -30,8 +30,8 @@
     "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)"
   ],
   "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_archival_exit_derive_v1 kat_regenerate_archival_exit_derive_v1 -- --ignored --nocapture",
-  "regeneration_decision": "2026-12-24 the release key goes through the transaction seed's split (OKC-Q2): its slot label is shekyl-archival-p-release-tx-seed-v1, 32 bytes, so the release seed, R, the outputs built ahead and their hash move",
+  "regeneration_decision": "2026-12-28 Genesis re-made on the re-issued recipients (OKC-Q1 slice 2): every network id moved",
   "tier1_count": 30,
   "tier2_count": 5,
-  "vectors_sha256_hex": "be0b51c2360158a066bff322612ae455f3c7af7fdb8748777d3ea49a3ae166e7"
+  "vectors_sha256_hex": "771530b273828de1eeb8c8e6b7ba6219086c812dcca141ddbafb1c059d7ee5f9"
 }

@@ -49,13 +49,13 @@ fn the_frames_are_the_oracles() {
     let fields: [&[u8]; 2] = [&counting, &[0xaa; 32]];
     assert_eq!(
         hex(ID_2.frame(&id, fields).as_bytes()),
-        "62d3c8dfec3847377dbb9a3fa3b922583b44e3ca525aa8df36bc12ab907eb945"
+        "80b87a5860c4dd292137cfe43ec46c4146bf941aa35ee64eb4ec458839786b85"
     );
     let wide = ID_2_WIDE.frame(&id, fields);
     assert_eq!(
         hex(wide.as_bytes()),
-        "62d3c8dfec3847377dbb9a3fa3b922583b44e3ca525aa8df36bc12ab907eb945\
-         a99309ed94c4b0391bf73ebb39fb20194e3c3edd805aca75db0b3b6c69152585"
+        "80b87a5860c4dd292137cfe43ec46c4146bf941aa35ee64eb4ec458839786b85\
+         ff28cc0c9728a76c03907d4baaec363ce8aea53f19d9d26e4e3364344d662085"
     );
     assert_eq!(
         hex(NAME_2
