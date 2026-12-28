@@ -501,7 +501,9 @@ count_pattern() {
 # is a NameDomain, framed through the envelope's one cSHAKE site.
 # OKC-Q1 slice 2 (Rick, 2026-12-27): 81 -> 80. shekyl/ek-bind-v2 is a
 # NameDomain; the address tag's own cshake256_32 site goes (-1).
-MECH1_EXPECTED=80
+# Then 80 -> 79: shekyl/archival-p-id-v2 is a NameDomain; the persona
+# id's own cshake256_32 site in archival-retention's id.rs goes (-1).
+MECH1_EXPECTED=79
 mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2

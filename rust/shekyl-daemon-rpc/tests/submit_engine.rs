@@ -153,7 +153,7 @@ fn engine() -> (SubmitEngine, Nudged) {
                 .push((*txid, blob.to_vec()));
         }
     });
-    let engine = SubmitEngine::new(shekyl_network::HARNESS_NETWORK_ID, None, Some(nudge));
+    let engine = SubmitEngine::new(shekyl_network::ChainNetwork::HARNESS, None, Some(nudge));
     (engine, nudged)
 }
 
@@ -1008,7 +1008,7 @@ fn an_emission_carries_its_claim_probe() {
     let parsed =
         parse_submission(&tx_bytes(&emission_tx(1_000_000))).expect("emission clears Phase A");
     let (claimant, epochs) = parsed
-        .probes()
+        .probes(shekyl_network::ChainNetwork::HARNESS.name())
         .emission
         .expect("the emission probe is carried");
     assert_eq!(epochs, vec![11, 12]);

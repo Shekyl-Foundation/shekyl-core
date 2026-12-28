@@ -8074,3 +8074,43 @@ anchors.
 
 **Reopen** only with V4's claim design, if what a claim opens is not
 `(pk, a, amount, r_h)`.
+
+## 2026-12-27 — A persona's id is framed under the network's name (`archival-p-id-v2`); one value carries the network's name and id
+
+**Decision** (Rick, 2026-12-27; `OKC-Q1` slice 2). A persona's public id is
+`P_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [hybrid_sign_pk])`
+read to 32 bytes: the signing envelope's frame over the persona's identity key,
+bound by the network's `name_id`. Every caller passes the network's name; there
+is no default. The registry binds the row `name` at width 32, and the `-v1` row
+leaves the binding ratchet's input-raw section (pin 4 → 3).
+
+The validator takes one value, `ChainNetwork`, holding the network's name and
+its id; the trust pins both, and `validate` and the alt-chain judge compare
+the whole value. `CEN-J11` (a bond post's id is its key's) and `CEN-J20` (the
+emission slot's key derives the vin's id) recompute an id, so both move from
+`tx_form`, which stays bytes-only and takes no name, to the network-bound
+stage, `judge_slot_stateless`, right after the transaction is bound to its
+network and before its signatures. The check still runs before anything is
+stored or counted under the id, and before pool admission or relay, and its
+verdict is unchanged. A transaction wrong in `J11` or `J20` and in a `tx_form`
+row is now named by the `tx_form` row. A lone transaction's pass is kept
+under the whole value: a pass kept under one name is refused under another.
+
+**Why.** The `-v1` id hashed the key alone, so it named no network, and sat in
+the ratchet's input-raw section because the `input:SaltForKey` binding it was
+registered under never held: the key is read off the vin, not derived under
+`salt_for`. Under `-v2` the binding is in the input, as for `ek-bind-v2`.
+
+**What moved.** Every persona id, so every bond record key and every pinned
+value that holds one: `ARCHIVAL_P_DERIVE_V2`'s Tier-2 `p_canonical_id_hex`
+(now recomputed by the Python oracle from the pinned identity key),
+`EMISSION_AUTH_MSG_V1` (field 1 is the persona's id, so the framed inventory is
+pinned per network and every digest moves; the wire does not),
+the emission connect and Gate-4 lifecycle KATs, and the persisted blocks that
+store an id (`STAKING_BLOCK_VERSION` 5 → 6, `PSCAN_STATE_VERSION` 14 → 15,
+`PENDING_POST_VERSION` 25 → 26, `STAKING_OUTCOMES_VERSION` 1 → 2; no
+migration). Every chain captured or forged moves. The harness personas derive
+under mainnet's name.
+
+**Reopen** only with V4's identity design, if a persona's id is no longer a
+hash of its identity key.

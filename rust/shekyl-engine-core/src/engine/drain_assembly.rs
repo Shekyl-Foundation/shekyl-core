@@ -423,7 +423,7 @@ pub(super) fn finish_drain_tx(
         .hybrid_sign_pk
         .to_canonical_bytes()
         .map_err(|e| DrainAssemblyError::build("identity encoding", e))?;
-    let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
+    let persona = p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_pk_bytes);
     // `finalize_bond_tx` is the shared P-1 mint site (bond/claim/drain), so it
     // too returns `BondAssemblyError`; remap into the drain taxonomy for the
     // same reason as Step 4.

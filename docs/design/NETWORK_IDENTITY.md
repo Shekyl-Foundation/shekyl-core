@@ -279,7 +279,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 | shekyl/pqc-leaf-key-v1 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | per-output PQC key scalar k = H(pk) | B | a public pk→scalar map that becomes part of a leaf in that chain's tree |
 | shekyl/pqc-leaf-record-v2 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | the PQC record over pk, the recipient's claim anchor, the amount and r_h, in tx_extra 0x07 | A | the input includes the claim anchor, framed under the network's name |
 | shekyl/archival-serve-credit-response-v1 | `rust/shekyl-archival-retention/src/wire.rs` | the serve-credit signature preimage | A | includes the curve-tree segment subroot and the chain's leaf bytes |
-| shekyl/archival-p-id-v1 | `rust/shekyl-archival-retention/src/id.rs` | P_canonical_id over the persona's hybrid pubkey | A | the persona key is derived under `salt_for(net)` |
+| shekyl/archival-p-id-v2 | `rust/shekyl-archival-retention/src/id.rs` | P_canonical_id over the persona's hybrid pubkey | A | framed under the network's name (`frame(domain, name_id, [hybrid_sign_pk])`) |
 | shekyl/archival-attestation-root-v1 | `rust/shekyl-archival-retention/src/attestation_wire.rs` | a block's root over its pass records | B | recomputed from the block's own records; the header chains to genesis |
 | shekyl/archival-pass-delivery-digest-v1 | `rust/shekyl-archival-retention/src/pass_anchor.rs` | digest of the delivered body, salted by the nonce | B | only signed inside a transcript that carries `anchor_hash` |
 | shekyl/archival-shard-view-hash-v1 | `rust/shekyl-archival-retention/src/shard_view_hash.rs` | visualization seed over a shard's txs | A | folds in each txid |

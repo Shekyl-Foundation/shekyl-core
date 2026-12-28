@@ -135,7 +135,12 @@ impl Engine<SoloSigner> {
                     detail: "persona canonical id encode failed",
                 })
             })?;
-            Ok(shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(&bytes))
+            Ok(
+                shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
+                    &network.name_id(),
+                    &bytes,
+                ),
+            )
         };
         // The bond watch's retired refusal set: probe ids for durably-retired
         // slots are excluded from the watch (their cursor burn is arm #2's,
@@ -666,7 +671,7 @@ impl Engine<SoloSigner> {
             bundles,
             bonded,
             bodies,
-            network: network.network_id(),
+            network: network.chain_network(),
         }))
     }
 
@@ -695,9 +700,10 @@ struct PreparedStakeEngine {
     bundles: std::collections::BTreeMap<PSlot, shekyl_crypto_pq::archival_p::ArchivalPKeys>,
     bonded: std::collections::BTreeSet<PSlot>,
     bodies: shekyl_p_store::BodyStore,
-    /// The id of the wallet's network: the spends the stake engine
-    /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
-    network: shekyl_network::NetworkId,
+    /// The wallet's network: the spends the stake engine assembles sign
+    /// under its id (`NETWORK_IDENTITY.md` NI-Q4), and a persona's id is
+    /// derived under its name.
+    network: shekyl_network::ChainNetwork,
 }
 
 /// S6 (conformance build only): a random source whose every read can fail.

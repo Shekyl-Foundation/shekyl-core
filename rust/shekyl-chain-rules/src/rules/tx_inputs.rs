@@ -22,12 +22,13 @@
 
 use crate::census::CenRow;
 use crate::rules::tx::TxClass;
-use crate::rules::{Rule, TxContext, TxRule, TxScope};
+use crate::rules::{Rule, TxContext, TxNetworkRule, TxRule, TxScope};
 use crate::verdict::{InvalidBlock, Verdict};
 use shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_crypto_pq::multisig::{HYBRID_SCHEME_ID_MULTISIG, MULTISIG_KEY_BLOB_MIN};
 use shekyl_crypto_pq::signature::HYBRID_SCHEME_ID_ED25519_ML_DSA_65;
+use shekyl_network::ChainNetwork;
 use shekyl_wire::transaction::{
     MAX_FCMP_INPUTS, MIN_NON_COINBASE_OUTPUTS, PQC_HYBRID_SINGLE_KEY_LEN, PQC_MAX_PUBLIC_KEY_BLOB,
 };
@@ -327,7 +328,7 @@ mod tx_inputs_tests;
 
 /// The one bond post of a [`TxClass::BondPost`] transaction. H5/H6 have
 /// classified it, so a class of `BondPost` holds exactly one.
-fn the_bond_post<'tx>(cx: &TxContext<'tx>) -> Option<&'tx shekyl_wire::BondPost> {
+fn the_bond_post<'tx, N>(cx: &TxContext<'tx, N>) -> Option<&'tx shekyl_wire::BondPost> {
     if !matches!(cx.class, TxClass::BondPost { .. }) {
         return None;
     }
@@ -340,7 +341,10 @@ fn the_bond_post<'tx>(cx: &TxContext<'tx>) -> Option<&'tx shekyl_wire::BondPost>
 /// CEN-J11: the post's `hybrid_public_key` is canonical-length
 /// ([`PQC_HYBRID_SINGLE_KEY_LEN`]) and its `p_canonical_id` **is the
 /// recompute over it** ([`p_canonical_id_from_hybrid_pubkey`], the function
-/// the C++ called through its FFI, deleted by `DEL-008`).
+/// the C++ called through its FFI, deleted by `DEL-008`), framed under the
+/// network's name. It reads the network, so it runs once the judgement is
+/// bound to one ([`TxNetworkRule`]), before the signatures and before
+/// anything stored or counted under the id.
 /// The hint is what every later read keys on — the fold's record write,
 /// J13's record read, G10's block uniqueness — so a post whose hint names
 /// another persona would insert the poster's key under the other's id;
@@ -352,15 +356,16 @@ impl Rule for J11 {
     const ROW: CenRow = CenRow::J11;
 }
 
-impl TxRule for J11 {
+impl TxNetworkRule for J11 {
     const SCOPE: TxScope = TxScope::NonCoinbase;
 
-    fn check(cx: &TxContext<'_>) -> Verdict<()> {
+    fn check(cx: &TxContext<'_, ChainNetwork>) -> Verdict<()> {
         let Some(post) = the_bond_post(cx) else {
             return Ok(());
         };
         if post.hybrid_public_key.len() != PQC_HYBRID_SINGLE_KEY_LEN
-            || p_canonical_id_from_hybrid_pubkey(&post.hybrid_public_key) != post.p_canonical_id
+            || p_canonical_id_from_hybrid_pubkey(cx.network().name(), &post.hybrid_public_key)
+                != post.p_canonical_id
         {
             return Err(InvalidBlock::new(Self::ROW, cx.locus()));
         }

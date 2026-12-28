@@ -111,10 +111,7 @@ full reward-shape reopen, not a gate-3 patch.
 Keying is **`P_canonical_id`** throughout (emission leg §6.1):
 
 ```text
-P_canonical_id = cSHAKE256(
-  customization = "shekyl/archival-p-id-v1",
-  input         = P_pubkey.canonical_bytes()
-)[0..32]
+P_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [P_pubkey.canonical_bytes()])[0..32]
 ```
 
 The emission leg **reads** these records; it does **not** define gate-2 challenge

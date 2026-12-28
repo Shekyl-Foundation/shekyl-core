@@ -78,7 +78,7 @@ use shekyl_archival_retention::{
     emission_vin_verify_claims_under, p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
     ClaimantBondRecord, EmissionEpochSource, EmissionVerifyContext, EpochCloseInputs,
 };
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::{BlockHeight, CurveTreeRoot, PCanonicalId, SettlementEpoch, ShardId, TxHash};
 
 use crate::archival::{gather_epoch_snapshot, gather_universe, EpochSnapshot, ServedAt};
@@ -457,7 +457,7 @@ pub(crate) struct J25;
 pub struct EmissionProofs {
     txid: TxHash,
     rule_set: RuleSet,
-    network: NetworkId,
+    network: ChainNetwork,
     anchor: CurveTreeRoot,
     tree_depth: u8,
 }
@@ -481,7 +481,7 @@ impl EmissionProofs {
     /// refuses is refused with its proofs still kept. A kept fact is
     /// compared only for a claim the chain still admits.
     fn minted(
-        cx: &TxContext<'_, NetworkId>,
+        cx: &TxContext<'_, ChainNetwork>,
         rule_set: &RuleSet,
         reference: &ReferenceContext,
     ) -> Self {
@@ -551,7 +551,7 @@ impl J25 {
         reason = "the claim, its context, the connecting height the window was checked at, and the kept proofs"
     )]
     fn verify<'id, V: ChainView<'id>>(
-        cx: &TxContext<'_, NetworkId>,
+        cx: &TxContext<'_, ChainNetwork>,
         view: &V,
         rule_set: &RuleSet,
         vin: &ArchivalRewardEmissionVin,
@@ -613,7 +613,7 @@ impl J25 {
         if J22::signable_hash(cx).is_none() {
             return Ok(refuse());
         }
-        let signable = cx.tx.tx_signable(cx.network());
+        let signable = cx.tx.tx_signable(cx.network_id());
         let Some(layers) = reference.tree_depth.checked_add(1) else {
             return Ok(refuse());
         };
@@ -703,7 +703,7 @@ const CLAIM_ROWS: [CenRow; 2] = [CenRow::J23, CenRow::J25];
 /// reads; [`ViewRead::Corrupt`] from the gather's shard-close placement
 /// ([`crate::Corrupt::ShardCloseUnplaced`]).
 pub(crate) fn judge_emission_claim<'id, V: ChainView<'id>>(
-    cx: &TxContext<'_, NetworkId>,
+    cx: &TxContext<'_, ChainNetwork>,
     view: &V,
     rule_set: &RuleSet,
     reference: Option<&ReferenceContext>,
@@ -714,7 +714,7 @@ pub(crate) fn judge_emission_claim<'id, V: ChainView<'id>>(
         let Some(vin) = J19::parse(bytes) else {
             return Ok(Err(InvalidBlock::new(J23::ROW, cx.locus())));
         };
-        let persona = p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey);
+        let persona = p_canonical_id_from_hybrid_pubkey(cx.network().name(), &vin.p_pubkey);
         let connecting = Tip::connecting_height(view.tip().map_err(ViewRead::View)?.as_ref());
         if let Err(expired) = J25::window(cx, rule_set, &vin, connecting) {
             return Ok(Err(expired));

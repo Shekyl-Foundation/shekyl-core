@@ -67,7 +67,7 @@ use shekyl_crypto_pq::signature::{
 };
 use shekyl_crypto_pq::TxKey;
 use shekyl_curve_generators::biased_hash_to_point;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
 use shekyl_tx_builder::{
     open_spend, prove_backing_membership, sign_transaction_with_terms,
@@ -213,7 +213,7 @@ impl ClaimDraws<'_> {
     )]
     fn spend_proofs(
         &self,
-        network: &NetworkId,
+        network: &ChainNetwork,
         signable: shekyl_types::PrefixHash,
         spend_inputs: &[SpendInput],
         output_infos: &[OutputInfo],
@@ -225,7 +225,7 @@ impl ClaimDraws<'_> {
             #[cfg(feature = "forge")]
             Some(seeds) => shekyl_tx_builder::sign_transaction_with_terms_seeded(
                 &seeds.proofs,
-                network,
+                network.id(),
                 signable,
                 spend_inputs,
                 output_infos,
@@ -235,7 +235,7 @@ impl ClaimDraws<'_> {
                 tree,
             ),
             _ => sign_transaction_with_terms(
-                network,
+                network.id(),
                 signable,
                 spend_inputs,
                 output_infos,
@@ -252,7 +252,7 @@ impl ClaimDraws<'_> {
         signed: shekyl_tx_builder::SignedProofs,
         spend_inputs: &[SpendInput],
         layout: SpendLayout,
-        network: &NetworkId,
+        network: &ChainNetwork,
     ) -> Result<shekyl_tx_builder::OpenSpend, shekyl_tx_builder::TxBuilderError> {
         match self.seeds {
             #[cfg(feature = "forge")]
@@ -261,9 +261,9 @@ impl ClaimDraws<'_> {
                 signed,
                 spend_inputs,
                 layout,
-                network,
+                network.id(),
             ),
-            _ => open_spend(signed, spend_inputs, layout, network),
+            _ => open_spend(signed, spend_inputs, layout, network.id()),
         }
     }
 
@@ -351,7 +351,7 @@ pub fn assemble_emission_claim(
     other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
-    network: &NetworkId,
+    network: &ChainNetwork,
     tree: &TreeContext,
 ) -> AssembledClaim {
     assemble_emission_claim_drawing(
@@ -374,7 +374,7 @@ pub fn assemble_emission_claim_drawing(
     other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
-    network: &NetworkId,
+    network: &ChainNetwork,
     tree: &TreeContext,
 ) -> AssembledClaim {
     let draws = ClaimDraws {
@@ -418,7 +418,7 @@ pub fn assemble_emission_claim_breaking_spend_proof(
     other: SpendInput,
     terms: ClaimTerms,
     fee: u64,
-    network: &NetworkId,
+    network: &ChainNetwork,
     tree: &TreeContext,
 ) -> AssembledClaim {
     assemble(
@@ -456,7 +456,7 @@ pub fn claim_signed_under(
     keys: &ArchivalPKeys,
     backing: &SpendInput,
     other: &SpendInput,
-    network: &NetworkId,
+    network: &ChainNetwork,
 ) -> shekyl_wire::Transaction {
     let mut body = claim.clone();
     let at = body
@@ -488,7 +488,7 @@ pub fn claim_signed_under(
         })
         .collect();
     let msgs = vin
-        .auth_msgs(network, &reward_commits, &body.tx_signable(network))
+        .auth_msgs(network, &reward_commits, &body.tx_signable(network.id()))
         .expect("the auth binding messages derive");
     vin.auth_backing =
         sign_emission_backing_for_output(combined64(backing), backing.output_index, &msgs.backing)
@@ -505,7 +505,7 @@ pub fn claim_signed_under(
     // The slots over the re-signed body: the two spends' first, in the
     // prefix's order (descending key image), then the emission slot, the
     // persona's identity key.
-    let hashes: Vec<SigningPayloadHash> = body.pqc_signing_payload_hashes(network);
+    let hashes: Vec<SigningPayloadHash> = body.pqc_signing_payload_hashes(network.id());
     let spends = in_prefix_order([backing, other]);
     assert_eq!(
         hashes.len(),
@@ -551,7 +551,7 @@ enum SpendProof {
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn assemble(
-    network: &NetworkId,
+    network: &ChainNetwork,
     keys: &ArchivalPKeys,
     tx_key: &TxKey,
     backing: SpendInput,
@@ -663,7 +663,7 @@ fn assemble(
     // The transaction's one network-bound message (the signing envelope
     // §2.2), over that prefix and the base the outputs commit.
     let tx_signable = tx_signable_for(
-        network,
+        network.id(),
         signable,
         AtomicUnits::from_raw(fee),
         &tree.reference_block,
@@ -684,7 +684,7 @@ fn assemble(
         .hybrid_sign_pk
         .to_canonical_bytes()
         .expect("the identity key encodes");
-    let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
+    let persona = p_canonical_id_from_hybrid_pubkey(network.name(), &hybrid_pk_bytes);
     let mut vin = ArchivalRewardEmissionVin {
         p_pubkey: hybrid_pk_bytes.clone(),
         holdings: terms.holdings,

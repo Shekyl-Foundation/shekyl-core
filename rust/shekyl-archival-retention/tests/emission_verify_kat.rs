@@ -847,8 +847,8 @@ fn authed_vin(
 }
 
 /// The network the fixture's auths are signed for.
-fn testnet() -> shekyl_network::NetworkId {
-    shekyl_network::Network::Testnet.network_id()
+fn testnet() -> shekyl_network::ChainNetwork {
+    shekyl_network::Network::Testnet.chain_network()
 }
 
 /// Positive path: both hybrid auths verify and the minter yields the sealed
@@ -871,7 +871,7 @@ fn auth_rejects_another_networks_signatures() {
     let (commits, tx_hash) = auth_tx_context();
     let (vin, _, _) = authed_vin(&fx, &commits, &tx_hash);
     for net in shekyl_network::Network::ALL {
-        let verdict = emission_vin_verify_auth(&vin, &commits, &tx_hash, &net.network_id());
+        let verdict = emission_vin_verify_auth(&vin, &commits, &tx_hash, &net.chain_network());
         if net == shekyl_network::Network::Testnet {
             verdict.expect("the network it was signed for accepts");
         } else {
@@ -886,6 +886,26 @@ fn auth_rejects_another_networks_signatures() {
             );
         }
     }
+}
+
+/// Name binding (`archival-p-id-v2`): the claim message's first field is the
+/// persona's id, framed under the network's name, so a verifier holding
+/// testnet's id under another name refuses genuine testnet auths.
+#[test]
+fn auth_rejects_the_same_id_under_another_name() {
+    let fx = Fixture::new(E);
+    let (commits, tx_hash) = auth_tx_context();
+    let (vin, _, _) = authed_vin(&fx, &commits, &tx_hash);
+    let renamed = shekyl_network::ChainNetwork::for_tests(
+        shekyl_network::Network::Mainnet.name_id(),
+        *testnet().id(),
+    );
+    assert!(matches!(
+        emission_vin_verify_auth(&vin, &commits, &tx_hash, &renamed).unwrap_err(),
+        EmissionVerifyError::AuthRejected {
+            role: EmissionAuthRole::Backing
+        }
+    ));
 }
 
 /// Role separation: each signature only verifies under its own Q1

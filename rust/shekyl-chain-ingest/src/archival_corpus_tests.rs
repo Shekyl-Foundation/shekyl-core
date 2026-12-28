@@ -57,6 +57,10 @@ enum Archival {
     },
 }
 
+/// The name the corpus chains' persona ids are framed under: each mines its
+/// own genesis, so is judged under the harness network.
+const NAME: &shekyl_network::NameId = shekyl_network::ChainNetwork::HARNESS.name();
+
 /// Every archival input of the chain at `dir`, in corpus order, with the
 /// persona each names — so the table can say *the claim is the join's
 /// persona* rather than carry two hashes.
@@ -73,8 +77,10 @@ fn enumerate(dir: &Path) -> Vec<(PCanonicalId, Archival)> {
                     for input in &tx.prefix.inputs {
                         match input {
                             Input::BondPost(post) => {
-                                let recomputed =
-                                    p_canonical_id_from_hybrid_pubkey(&post.hybrid_public_key);
+                                let recomputed = p_canonical_id_from_hybrid_pubkey(
+                                    NAME,
+                                    &post.hybrid_public_key,
+                                );
                                 let kind = match &post.kind {
                                     BondPostKind::JoinMarket { .. } => "JoinMarket",
                                     BondPostKind::Other(k) => match RetentionKind::from_u8(*k) {
@@ -99,7 +105,7 @@ fn enumerate(dir: &Path) -> Vec<(PCanonicalId, Archival)> {
                             }
                             Input::ArchivalRewardEmission { .. } => {
                                 let Some(ArchivalKey::Claims { p, epochs }) =
-                                    ArchivalKey::of(input)
+                                    ArchivalKey::of(input, NAME)
                                 else {
                                     panic!(
                                         "{}: an unparseable emission vin at {height}",

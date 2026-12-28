@@ -18,7 +18,8 @@
 //! disagree on what the auths signed over.
 //!
 //! These run in `tx_form` after H22 has required the emission's shape (one
-//! auth per vin, the balance with the mint on the debit slot), so a body
+//! auth per vin, the balance with the mint on the debit slot), J20 once the
+//! judgement is bound to a network, so a body
 //! with no auth for its emission slot is H22's refusal, not J20's; asked
 //! alone, each row still refuses what it cannot judge (J20 and J24 on a
 //! body whose bytes they cannot read), the I5/H10 arrangement.
@@ -35,12 +36,13 @@
 use shekyl_archival_retention::{
     p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin, RewardCommit,
 };
+use shekyl_network::ChainNetwork;
 use shekyl_types::PrefixHash;
 use shekyl_wire::{Ct, Input};
 
 use crate::census::CenRow;
 use crate::rules::tx::TxClass;
-use crate::rules::{Rule, TxContext, TxRule, TxScope};
+use crate::rules::{Rule, TxContext, TxNetworkRule, TxRule, TxScope};
 use crate::verdict::{InvalidBlock, Verdict};
 
 /// The emission vin — its index and its bytes — if the class is
@@ -114,17 +116,19 @@ impl TxRule for J19 {
 /// (CEN-I17/I18) is then **P's**: the claim is signed by the persona whose
 /// record it draws on, the bond post's key-equality pin (CEN-J13) with the
 /// id as the comparable. A slot the body does not carry, or a vin this row
-/// cannot read, is refused here when the row is asked alone.
+/// cannot read, is refused here when the row is asked alone. The id is
+/// framed under the network's name, so the row runs once the judgement is
+/// bound to a network ([`TxNetworkRule`]), with CEN-J11.
 pub(crate) struct J20;
 
 impl Rule for J20 {
     const ROW: CenRow = CenRow::J20;
 }
 
-impl TxRule for J20 {
+impl TxNetworkRule for J20 {
     const SCOPE: TxScope = TxScope::NonCoinbase;
 
-    fn check(cx: &TxContext<'_>) -> Verdict<()> {
+    fn check(cx: &TxContext<'_, ChainNetwork>) -> Verdict<()> {
         let Some((index, bytes)) = the_emission(cx) else {
             return Ok(());
         };
@@ -138,8 +142,9 @@ impl TxRule for J20 {
         let Some(auth) = pqc_auths.get(index) else {
             return refuse();
         };
-        if p_canonical_id_from_hybrid_pubkey(&auth.hybrid_public_key)
-            != p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey)
+        let name = cx.network().name();
+        if p_canonical_id_from_hybrid_pubkey(name, &auth.hybrid_public_key)
+            != p_canonical_id_from_hybrid_pubkey(name, &vin.p_pubkey)
         {
             return refuse();
         }

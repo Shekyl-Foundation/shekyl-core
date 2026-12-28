@@ -117,15 +117,18 @@ use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block: `5`, which is `4` (the bond-watch
-/// probe-id cache, the sighting rows and the stopped slots of 2026-12-10,
+/// Schema version of the staking block: `6`, which is `5` with every
+/// persona id it holds framed under the network's name
+/// (`archival-p-id-v2`, 2026-12-27): the probe-id cache's ids are other
+/// values, in the same layout. `5` was `4` (the bond-watch probe-id cache,
+/// the sighting rows and the stopped slots of 2026-12-10,
 /// `SINGLE_STAKE_ENTRY.md` SV-Q5, each stopped slot carrying the tip its
 /// serving ended at, 2026-12-23) with each persona slot's two claim anchors
 /// (2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). Any field addition /
 /// removal / renaming / retyping bumps this; loads that see a different
-/// version refuse rather than migrate, so a version-4 wallet file is
+/// version refuse rather than migrate, so a version-5 wallet file is
 /// restored from its seed.
-pub const STAKING_BLOCK_VERSION: u32 = 5;
+pub const STAKING_BLOCK_VERSION: u32 = 6;
 
 /// Archival-firewall persona bookkeeping. See module docs for scope,
 /// versioning, the hint-not-truth `bonded_slots` semantics, and the

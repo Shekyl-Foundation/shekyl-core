@@ -190,13 +190,14 @@ fn spawn_actor() -> Result<StakeEngineHandle, String> {
         shekyl_p_store::BodyStore::open_ephemeral(shekyl_p_store::StoreKey::from_bytes([0x5a; 32]))
             .map_err(|e| e.to_string())?;
     // The fire lane scans; it assembles no spend, so no signature is made
-    // under this id.
+    // under this network's id.
+    let net = keys.net().chain_network();
     Ok(StakeEngineHandle::spawn(
         BTreeMap::from([(slot, keys)]),
         BTreeSet::from([slot]),
         Some(slot),
         bodies,
-        [0; 16],
+        net,
         crate::engine::prover_owner::ProverHandle::spawn(),
     ))
 }
@@ -452,6 +453,7 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     let out = crate::engine::pscan::scan_step::run_dual_extractor(
         vec![(SLOT, scanner)],
         &known_personas,
+        &keys.net().name_id(),
         range,
         &blocks,
         &crate::engine::pscan::scan_step::KeyImageWatchSet::new(),

@@ -22,7 +22,7 @@ use crate::rules::tx_emission_against::J26;
 use crate::rules::{Rule, TxContext};
 use crate::verdict::{InvalidBlock, Locus, Verdict};
 use shekyl_crypto_pq::signature::verify_pqc_auth;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::SigningPayloadHash;
 use shekyl_wire::Ct;
 
@@ -157,7 +157,7 @@ pub(crate) fn coverage_without_verified_proof(
 /// whose claim has not moved does not call it
 /// ([`crate::judge_lone_stateless`]).
 pub(crate) fn judge_proofs(
-    cx: &TxContext<'_, NetworkId>,
+    cx: &TxContext<'_, ChainNetwork>,
     claims: &ReferenceClaims,
     coverage: &mut RuleCoverage,
 ) -> Verdict<Option<VerifiedReference>> {
@@ -192,7 +192,7 @@ pub(crate) fn judge_proofs(
         anchor: claim.root,
         tree_depth,
     };
-    if I15::verify(cx.tx, &to_key_slots(cx.tx), &context, cx.network()).is_err() {
+    if I15::verify(cx.tx, &to_key_slots(cx.tx), &context, cx.network_id()).is_err() {
         return Err(InvalidBlock::new(row, cx.locus()));
     }
     record_proof_rows(&cx.class, true, coverage);
@@ -235,11 +235,11 @@ impl I17 {
     /// signed over the pass record instead (CEN-J10), so this row and I18
     /// are vacuous on it by construction, not by exemption.
     pub(crate) fn signed_hashes(
-        cx: &TxContext<'_, NetworkId>,
+        cx: &TxContext<'_, ChainNetwork>,
         coverage: &mut RuleCoverage,
     ) -> Vec<SigningPayloadHash> {
         coverage.insert(Self::ROW);
-        cx.tx.pqc_signing_payload_hashes(cx.network())
+        cx.tx.pqc_signing_payload_hashes(cx.network_id())
     }
 }
 
@@ -281,7 +281,7 @@ impl I18 {
     /// vacuous non-`Fcmp` arm. A refusal leaves it unrecorded, as
     /// [`crate::rules::run_tx`] does for a stateless rule.
     pub(crate) fn check(
-        cx: &TxContext<'_, NetworkId>,
+        cx: &TxContext<'_, ChainNetwork>,
         hashes: &[SigningPayloadHash],
         coverage: &mut RuleCoverage,
     ) -> Verdict<()> {
@@ -300,7 +300,7 @@ impl I18 {
                 &auth.hybrid_public_key,
                 &auth.hybrid_signature,
                 hash,
-                cx.network(),
+                cx.network_id(),
             )
             .is_err()
             {
@@ -324,7 +324,7 @@ impl I18 {
 /// row records at the derivation, the verification row consumes the operand
 /// it yielded.
 pub(crate) fn judge_signatures(
-    cx: &TxContext<'_, NetworkId>,
+    cx: &TxContext<'_, ChainNetwork>,
     coverage: &mut RuleCoverage,
 ) -> Verdict<()> {
     let signed_hashes = I17::signed_hashes(cx, coverage);

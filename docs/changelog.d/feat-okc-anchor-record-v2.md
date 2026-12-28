@@ -54,3 +54,15 @@
   `WALLET_LEDGER_FORMAT_VERSION` 38, `GROUP_LEDGER_BLOCK_VERSION` 3,
   `GROUP_WALLET_LEDGER_FORMAT_VERSION` 3). (`PQ_OUTPUT_KEY_CUSTODY.md`
   §12.5.)
+- **A persona's id is framed under the network's name.** The id is now
+  `frame("shekyl/archival-p-id-v2", name_id, [hybrid_sign_pk])`, so one
+  key gives a different id on every network. The validator checks a bond
+  post's and an emission's id once the transaction is bound to its network,
+  before anything is stored or counted under the id, and before pool
+  admission or relay; a transaction wrong there and in a rule of its own
+  bytes is named by the second. Every persona id moves. The wallet's staking
+  block, persona scan state, pending-post block and staking endings file
+  written by an earlier build are refused and rebuilt (`STAKING_BLOCK_VERSION`
+  6, `PSCAN_STATE_VERSION` 15, `PENDING_POST_VERSION` 26,
+  `STAKING_OUTCOMES_VERSION` 2). (`ARCHIVAL_FIREWALL_GATE6.md` §9.5,
+  `CONSENSUS_RULE_CENSUS.md` CEN-J11, CEN-J20.)

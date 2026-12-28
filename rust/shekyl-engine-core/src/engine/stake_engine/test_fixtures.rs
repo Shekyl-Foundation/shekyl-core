@@ -75,7 +75,7 @@ pub(crate) fn spawn_over_on(
         bonded,
         active.map(PSlot::from_raw),
         ephemeral_body_store(),
-        shekyl_network::HARNESS_NETWORK_ID,
+        shekyl_network::ChainNetwork::HARNESS,
         prover,
     )
 }

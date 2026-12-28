@@ -900,7 +900,7 @@ async fn a_reference_or_target_claim_the_switch_cannot_make_is_a_driver_defect()
                 seed: at.seed,
                 target: at.target,
                 references: &claims,
-                network: shekyl_network::HARNESS_NETWORK_ID,
+                network: shekyl_network::ChainNetwork::HARNESS,
             },
             &FreeHash,
             shekyl_chain_rules::FormAttempt::FIRST,

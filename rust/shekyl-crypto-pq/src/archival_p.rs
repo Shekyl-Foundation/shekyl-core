@@ -500,6 +500,12 @@ pub struct ArchivalPKeys {
 }
 
 impl ArchivalPKeys {
+    /// The network the keys were derived under ([`PersonaCustodyKeys::net`]).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.custody.net()
+    }
+
     /// The bond-record identity public key ([`PersonaCustodyKeys::hybrid_bond_id`]).
     #[must_use]
     pub fn hybrid_bond_id(&self) -> &HybridPublicKey {
@@ -597,9 +603,17 @@ pub struct BondPostKeys<'a> {
     identity_pk: &'a HybridPublicKey,
     bond_spend_pk: &'a HybridPublicKey,
     receipt_pk: &'a FnDsaHybridPublicKey,
+    net: Network,
 }
 
 impl BondPostKeys<'_> {
+    /// The network the keys were derived under: a persona's id is framed
+    /// under its name (`shekyl/archival-p-id-v2`).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
     /// `P`'s public identity (`hybrid_bond_id` / `hybrid_sign_pk`) — the key
     /// the bond record is named by and credit paths authorize against.
     #[must_use]

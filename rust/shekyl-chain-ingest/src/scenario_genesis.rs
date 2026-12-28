@@ -154,6 +154,13 @@ impl<P: Pow> Scenario<P> {
     pub fn network_id(&self) -> NetworkId {
         self.rules.trust().network_id()
     }
+
+    /// The network this chain is judged as, its name with its id
+    /// ([`Self::network_id`]): what a persona's id on it is framed under.
+    #[must_use]
+    pub fn network(&self) -> shekyl_network::ChainNetwork {
+        self.rules.trust().network()
+    }
 }
 
 /// Regtest's table genesis, assembled as the node assembles it.

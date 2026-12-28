@@ -46,7 +46,7 @@ impl InstalledPool {
 
     /// Each source's waiting offers held to `source_budget` bytes.
     pub(crate) fn bounding(source_budget: usize) -> Self {
-        use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
+        use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK};
         use shekyl_chain_store::store::{ChainStore, SnapshotView};
         use shekyl_mempool::owner::{Capacity, OwnerParts};
         static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -59,7 +59,7 @@ impl InstalledPool {
             Arc::new(ChainStore::create(dir.path().join("chain.db"), epoch).expect("a store"));
         let pool = {
             let snap = store.begin_read().expect("a read");
-            shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID)
+            shekyl_mempool::Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK)
                 .expect("an empty pool")
         };
         let budget = shekyl_processor_budget::testing::floor_budget();
@@ -77,7 +77,7 @@ impl InstalledPool {
         .expect("the owner starts");
         crate::submit::install_production(
             owner.doors(),
-            crate::submit::SubmitEngine::new(HARNESS_NETWORK_ID, None, None),
+            crate::submit::SubmitEngine::new(HARNESS_NETWORK, None, None),
         );
         Self {
             owner: Some(owner),

@@ -56,6 +56,7 @@ use shekyl_archival_retention::consensus_state::settlement_epoch_at_height;
 use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin};
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PFundingOutputRecord};
 use shekyl_engine_state::transfer::eligible_height;
+use shekyl_network::NameId;
 use shekyl_scanner::{GuaranteedScanner, ScannableBlock};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, TxHash};
 use shekyl_units::AtomicUnits;
@@ -600,6 +601,9 @@ impl std::error::Error for DualExtractError {
 struct OwnEmissionSlots<'a> {
     transactions: &'a [BoundTx],
     known_personas: &'a BTreeMap<PCanonicalId, u32>,
+    /// The personas' network's `name_id`, which a vin's persona id is
+    /// framed under.
+    name: &'a NameId,
     /// Positionally-paired hash → tx index (32-byte copies only; built
     /// without touching any vin blob).
     idx_by_hash: BTreeMap<TxHash, usize>,
@@ -612,10 +616,12 @@ impl<'a> OwnEmissionSlots<'a> {
         transactions: &'a [BoundTx],
         transaction_hashes: &'a [TxHash],
         known_personas: &'a BTreeMap<PCanonicalId, u32>,
+        name: &'a NameId,
     ) -> Self {
         Self {
             transactions,
             known_personas,
+            name,
             idx_by_hash: transaction_hashes
                 .iter()
                 .enumerate()
@@ -644,7 +650,7 @@ impl<'a> OwnEmissionSlots<'a> {
                 if !r.is_empty() {
                     continue; // trailing bytes → not canonical → rung 3
                 }
-                let id = p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey);
+                let id = p_canonical_id_from_hybrid_pubkey(self.name, &vin.p_pubkey);
                 if let Some(s) = self.known_personas.get(&id) {
                     slots.insert(*s);
                 }
@@ -666,11 +672,13 @@ impl<'a> OwnEmissionSlots<'a> {
 /// their slot ordinals — the id set drives the bond-post match exactly as the
 /// former set-shaped input did, and the slot half attributes a matched
 /// `BondPost` to the recovered output's **own** persona for the GF-4b lineage
-/// classification (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.3); `range` and
-/// `blocks` are aligned (`blocks[i]` at `range.start + i`).
+/// classification (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.3); `name` is the
+/// personas' network's `name_id`, which an emission vin's persona id is
+/// framed under; `range` and `blocks` are aligned (`blocks[i]` at `range.start + i`).
 pub(crate) fn run_dual_extractor(
     mut scanners: Vec<(u32, GuaranteedScanner)>,
     known_personas: &BTreeMap<PCanonicalId, u32>,
+    name: &NameId,
     range: BlockRange,
     blocks: &[ScannableBlock],
     watch: &KeyImageWatchSet,
@@ -744,6 +752,7 @@ pub(crate) fn run_dual_extractor(
             &block.transactions,
             &block.block.transaction_hashes,
             known_personas,
+            name,
         );
 
         // (b) public bond-post match — reads inputs, no secret, no clone.

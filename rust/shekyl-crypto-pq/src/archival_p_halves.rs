@@ -661,6 +661,13 @@ pub struct PersonaCustodyKeys {
 }
 
 impl PersonaCustodyKeys {
+    /// The network the keys were derived under: a persona's id is framed
+    /// under its name (`shekyl/archival-p-id-v2`).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
     /// Build the custody keys from a block's seeds and check each against
     /// the block's stored public half (STS-Q18, requirement 1). A mismatch
     /// refuses the persona and names the key. The carried serving keys,
@@ -718,6 +725,7 @@ impl PersonaCustodyKeys {
             identity_pk: self.hybrid_bond_id(),
             bond_spend_pk: &self.bond_spend_pk,
             receipt_pk: &self.receipt_sign_pk,
+            net: self.net,
         }
     }
 

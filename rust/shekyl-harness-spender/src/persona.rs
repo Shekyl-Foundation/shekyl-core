@@ -163,11 +163,11 @@ impl Persona {
         self.keys.bond_post_keys().receipt_pk().to_receipt_sign_pk()
     }
 
-    /// `P_canonical_id`, derived from the identity key as the verifier
-    /// derives it.
+    /// `P_canonical_id`, derived from the identity key under the name of
+    /// the network the persona was derived for, as the verifier derives it.
     #[must_use]
     pub fn id(&self) -> PCanonicalId {
-        p_canonical_id_from_hybrid_pubkey(&self.identity())
+        p_canonical_id_from_hybrid_pubkey(&self.keys.net().name_id(), &self.identity())
     }
 
     /// The identity key's signature over a slot's signing hash — what the

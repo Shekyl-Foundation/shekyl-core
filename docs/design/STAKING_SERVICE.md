@@ -1460,8 +1460,9 @@ its own status.
 
   **The types** (`shekyl-crypto-pq`, a new module beside
   `archival_p_slot.rs`):
-  - `derive_persona_handoff(master_seed, net, p_slot)` makes both seed
-    sets. It is the wallet's, at the handoff, and uses the slot's labels
+  - `derive_persona_handoff(master_seed, &ExitKeys, &SlotClaimAnchors)`
+    makes both seed sets; the slot and network are the exit keys'. It is
+    the wallet's, at the handoff, and uses the slot's labels
     with no new domain string. `derive_archival_p_keys` becomes "derive
     the seed sets, then build from them", so there is one key-generation
     path.

@@ -1163,7 +1163,7 @@ fn start_pool_owner(
     let pool = {
         let snap = store.begin_read()?;
         let view = SnapshotView::new(&snap);
-        Pool::empty(&view, rules.trust().network_id())
+        Pool::empty(&view, rules.trust().network())
             .map_err(|error| OpenError::Pool(format!("{error:?}")))?
     };
     let events: shekyl_mempool::owner::EventSink = Arc::new({

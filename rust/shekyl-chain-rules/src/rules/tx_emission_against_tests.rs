@@ -71,7 +71,7 @@ fn off_the_emission_class_the_rows_are_recorded_vacuous() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&spend, TxSlot::Lone, &mut coverage)
             .expect("a spend classifies")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         defined(judge_emission_claim(
             &cx,
             &view,
@@ -154,7 +154,7 @@ fn refuses_at_j23(chain: &MockChain) {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("an emission classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             assert_refused(
                 defined(judge_emission_claim(
                     &cx,
@@ -183,7 +183,7 @@ fn j23_refuses_a_vin_it_cannot_read_when_asked_alone() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
             .expect("an emission classifies by its input kind")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         assert_refused(
             defined(judge_emission_claim(
                 &cx,
@@ -229,7 +229,7 @@ fn j25_refuses_a_claim_the_verify_rejects_and_one_with_no_reference() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("an emission classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             assert_refused(
                 defined(judge_emission_claim(
                     &cx,

@@ -176,7 +176,7 @@ async fn release_paying_the_exit_keys(
         derive_archival_p_keys(master_seed, &exit_keys, &anchors).expect("the persona's keys");
     let vin = build_release_vin(keys.bond_post_keys(), bonded).expect("the release input");
     assert_eq!(
-        p_canonical_id_from_hybrid_pubkey(&vin.vin().hybrid_public_key),
+        p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &vin.vin().hybrid_public_key),
         persona,
         "the release is the bonded persona's"
     );

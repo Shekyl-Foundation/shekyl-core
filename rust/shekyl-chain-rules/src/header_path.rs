@@ -482,7 +482,7 @@ mod tests {
                 input.clone(),
                 &judged,
                 &ReferenceClaims::EMPTY,
-                &crate::HARNESS_NETWORK_ID,
+                &crate::HARNESS_NETWORK,
             )
             .expect("the body forms");
             let from_bytes = form(
@@ -492,7 +492,7 @@ mod tests {
                     seed: BlockHash::NULL,
                     target,
                     references: &ReferenceClaims::EMPTY,
-                    network: crate::HARNESS_NETWORK_ID,
+                    network: crate::HARNESS_NETWORK,
                 },
                 &substrate,
                 FormAttempt::FIRST,
@@ -513,7 +513,7 @@ mod tests {
                 moved,
                 &judged,
                 &ReferenceClaims::EMPTY,
-                &crate::HARNESS_NETWORK_ID,
+                &crate::HARNESS_NETWORK,
             ) {
                 Err(refused) => assert_eq!(refused.rule, CenRow::B6),
                 Ok(_) => panic!("a different preimage formed"),
@@ -576,7 +576,7 @@ mod tests {
             deep_candidate,
             &judged,
             &ReferenceClaims::EMPTY,
-            &crate::HARNESS_NETWORK_ID,
+            &crate::HARNESS_NETWORK,
         )
         .expect("the body forms");
         MockChain::default().with_view(|view| {
@@ -622,7 +622,7 @@ mod tests {
             long_candidate,
             &judged,
             &ReferenceClaims::EMPTY,
-            &crate::HARNESS_NETWORK_ID,
+            &crate::HARNESS_NETWORK,
         )
         .expect("the body forms");
         judged_on.with_view(|view| {

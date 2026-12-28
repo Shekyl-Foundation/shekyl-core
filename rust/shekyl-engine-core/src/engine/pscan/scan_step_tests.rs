@@ -45,7 +45,7 @@ fn canonical_id(p: &ArchivalPKeys) -> PCanonicalId {
         .hybrid_bond_id()
         .to_canonical_bytes()
         .expect("hybrid id encodes");
-    p_canonical_id_from_hybrid_pubkey(&bytes)
+    p_canonical_id_from_hybrid_pubkey(&p.net().name_id(), &bytes)
 }
 
 /// A block carrying one output addressed to `recipient`.
@@ -155,6 +155,7 @@ fn funding_sums_owned_outputs_at_the_range_epoch() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -226,6 +227,7 @@ fn unspendable_persona_output_is_not_funding() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -253,6 +255,7 @@ fn a_record_differing_persona_output_is_funding() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[record_differing_funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -291,6 +294,7 @@ fn unspendable_warn_is_loud_but_names_no_persona_or_tx() {
         let res = run_dual_extractor(
             vec![(0, scanner)],
             &BTreeMap::new(),
+            &Network::Regtest.name_id(),
             range(20_001, 20_002),
             &[block],
             &KeyImageWatchSet::new(),
@@ -328,6 +332,7 @@ fn funding_records_sum_to_the_epoch_deltas_and_carry_the_slot_tag() {
     let res = run_dual_extractor(
         vec![(7, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -374,6 +379,7 @@ fn funding_output_match_debug_is_redacted() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -410,6 +416,7 @@ fn bond_post_matches_only_known_canonical_ids() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -467,6 +474,7 @@ fn extractor_carries_the_consensus_release_byte() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -496,6 +504,7 @@ fn dual_extracts_funding_and_bond_post_in_one_block() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(7, 8),
         &[block],
         &KeyImageWatchSet::new(),
@@ -515,6 +524,7 @@ fn rejects_a_range_block_count_mismatch() {
     let err = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(0, 3),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -536,6 +546,7 @@ fn rejects_a_step_over_the_dq6_bound() {
     let err = run_dual_extractor(
         Vec::new(),
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(0, MAX_SCAN_STEP_BLOCKS + 1),
         &[],
         &KeyImageWatchSet::new(),
@@ -567,6 +578,7 @@ fn lineage_bond_post_change_for_own_bond_post_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -613,6 +625,7 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
     let found = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::from([(canonical_id(&p), 0)]),
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -647,6 +660,7 @@ fn lineage_fails_toward_forbidden_for_plain_transfer() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -678,6 +692,7 @@ fn lineage_fails_toward_forbidden_for_another_personas_bond_post() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -717,6 +732,7 @@ fn lineage_emission_reward_for_own_emission_vin_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -743,6 +759,7 @@ fn lineage_fails_toward_forbidden_for_foreign_emission_vin() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -774,6 +791,7 @@ fn lineage_fails_toward_forbidden_for_another_personas_emission_vin() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -811,6 +829,7 @@ fn lineage_fails_toward_forbidden_for_unparseable_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -837,6 +856,7 @@ fn lineage_fails_toward_forbidden_for_unparseable_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -871,6 +891,7 @@ fn lineage_fails_toward_forbidden_for_trailing_bytes_in_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -911,6 +932,7 @@ fn lineage_fails_toward_forbidden_for_emission_vin_in_a_different_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -946,7 +968,8 @@ fn emission_classifier_missing_tx_hash_yields_no_lift() {
     let hash = tx.txid();
     let txs = std::slice::from_ref(&tx);
     let hashes = [hash];
-    let mut slots = OwnEmissionSlots::new(txs, &hashes, &known);
+    let name = Network::Regtest.name_id();
+    let mut slots = OwnEmissionSlots::new(txs, &hashes, &known, &name);
     assert!(
         slots.contains(hash, 0),
         "premise: the hash-paired tx classifies, so the missing hash is \
@@ -955,7 +978,7 @@ fn emission_classifier_missing_tx_hash_yields_no_lift() {
     assert!(slots.contains(hash, 0), "memoized re-query agrees");
 
     // Negative: no hash, no classification — nothing to lift.
-    let mut slots = OwnEmissionSlots::new(txs, &[], &known);
+    let mut slots = OwnEmissionSlots::new(txs, &[], &known, &name);
     assert!(
         !slots.contains(hash, 0),
         "a hash-less tx must not classify (fail toward rung 3)"
@@ -976,6 +999,7 @@ fn spendable_height_plain_transfer_is_the_shared_baseline() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -1009,6 +1033,7 @@ fn spendable_height_coinbase_shaped_timelock_floors() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -1043,6 +1068,7 @@ fn lineage_and_spendable_height_round_trip_the_state_seam() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -1080,6 +1106,7 @@ fn arm_c_matches_watched_key_images_only() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         std::slice::from_ref(&block),
         &watch,
@@ -1096,6 +1123,7 @@ fn arm_c_matches_watched_key_images_only() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         std::slice::from_ref(&block),
         &KeyImageWatchSet::new(),
@@ -1142,6 +1170,7 @@ fn trailing_key_images_collect_after_an_in_step_discovery() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_003),
         &[discovery, later],
         &KeyImageWatchSet::new(),
