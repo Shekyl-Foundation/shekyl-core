@@ -1649,6 +1649,74 @@ mod emission_claim_assembly {
             .expect("claims leg verifies against the paired source");
     }
 
+    /// §6.6, "The prover's order" (`SLO-C3`): a claim round's proof waits
+    /// behind a request in turn asked after it. Behind a running hold, the
+    /// claim's backing proof is queued, then a second hold, in turn; when
+    /// the first hold ends, the second starts and the claim's proof still
+    /// waits. The places and the count change in one step of the prover, so
+    /// the count read once a place is back is the one that step left. Red
+    /// edit: ask the claim's round through `for_round` in place of
+    /// `for_claim_round` (`claim.rs`), and the claim's proof starts first.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_claim_round_waits_behind_a_request_in_turn() {
+        use crate::engine::prover_owner::ProverHandle;
+        use crate::engine::stake_engine::test_fixtures::spawn_over_on;
+
+        let prover = ProverHandle::spawn();
+        let queued = |waiting: usize| {
+            let prover = prover.clone();
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                    while prover.waiting_for_test() != waiting {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the prover's places reach the count");
+            }
+        };
+        let first = prover.hold_for_test().await;
+        queued(0).await;
+        let handle = spawn_over_on(prover.clone(), &[0], &[], None);
+        let shape = DifferentialShape::build();
+        let claim = tokio::spawn({
+            let handle = handle.clone();
+            let message = AssembleEmissionClaim {
+                p_slot: PSlot::from_raw(0),
+                operands: shape.operands(),
+                tree_ctx: shape.tree_ctx.clone(),
+                estimates: DifferentialShape::estimates(),
+                tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
+            };
+            async move { handle.assemble_emission_claim(message).await }
+        });
+        // The claim's backing proof waits behind the first hold.
+        queued(1).await;
+        let second = prover.hold_for_test().await;
+        queued(2).await;
+
+        first.send(()).expect("the first hold waits");
+        // One of the two has started.
+        queued(1).await;
+        assert_eq!(
+            prover.proofs_begun().await,
+            0,
+            "the hold in turn started before the claim's proof"
+        );
+
+        second.send(()).expect("the second hold waits");
+        tokio::time::timeout(std::time::Duration::from_secs(600), claim)
+            .await
+            .expect("the claim ends")
+            .expect("joined")
+            .expect("the claim assembles once its turn comes");
+        assert_eq!(
+            prover.proofs_begun().await,
+            2,
+            "the backing, then the spend"
+        );
+    }
+
     /// The legs a claim's prover randomizes — every byte that two honest
     /// assemblies of one claim legitimately differ in. Zeroed here so the
     /// rest of the transaction can be compared whole.
@@ -2163,7 +2231,6 @@ mod drain_assembly_shape {
     /// waits for.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_round_ended_behind_another_proof_is_never_started() {
-        use crate::engine::prover_owner::PROVER_INBOX;
         use crate::engine::stake_engine::test_fixtures::spawn_over_on;
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
@@ -2172,7 +2239,7 @@ mod drain_assembly_shape {
             let prover = prover.clone();
             async move {
                 tokio::time::timeout(std::time::Duration::from_secs(60), async {
-                    while prover.free_places() != PROVER_INBOX - waiting {
+                    while prover.waiting_for_test() != waiting {
                         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                     }
                 })
@@ -2212,21 +2279,14 @@ mod drain_assembly_shape {
         );
 
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        prover
-            .mark_for_test(
-                crate::engine::prover_owner::ProofClass::InTurn,
-                1,
-                log.clone(),
-            )
+        let heard = prover
+            .mark_for_test(crate::engine::prover_owner::ProofClass::InTurn, 1, log)
             .await;
         release.send(()).expect("the prover waits on its hold");
-        tokio::time::timeout(std::time::Duration::from_secs(60), async {
-            while log.lock().expect("the log").is_empty() {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the mark behind the drain's request runs");
+        tokio::time::timeout(std::time::Duration::from_secs(60), heard)
+            .await
+            .expect("the mark behind the drain's request runs")
+            .expect("the mark ran");
         assert_eq!(
             prover.proofs_begun().await,
             0,
