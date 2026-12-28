@@ -118,15 +118,17 @@ fn asked_since(seen: &Seen, before: usize) -> Vec<Vec<u64>> {
 }
 
 /// A compact block is filled from the bodies the pool shows and only the
-/// rest is asked for (PR2-Q4), over four blocks of one chain, each
-/// announced compact (2008, no transactions) in turn:
+/// rest is asked for (PR2-Q4), over the three blocks of the corpus that
+/// list two or more transactions, each announced compact (2008, no
+/// transactions) in turn:
 ///
 /// 1. Every listed transaction is shown: no 2009, and the block connects.
-/// 2. One is not in the pool: exactly its index is asked.
-/// 3. One is held only as a stem: it is asked for like one never seen.
-/// 4. The asked announcer goes silent while a second announces: one 2009
-///    in all until the first's deadline, then the second is asked, nobody
-///    is closed, and the block connects.
+/// 2. One is held only as a stem: exactly its index is asked, as for one
+///    never seen.
+/// 3. One is not in the pool, and the asked announcer goes silent while a
+///    second announces: one 2009 in all until the first's deadline, each
+///    2009 asks exactly the missing index, then the second is asked,
+///    nobody is closed, and the block connects.
 ///
 /// Red edit: in `finish_announced`, ask the announcer for every index
 /// from what it carried to what its block lists before offering, as dev
@@ -135,17 +137,17 @@ fn asked_since(seen: &Seen, before: usize) -> Vec<Vec<u64>> {
 async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
     logs();
     let (corpus, steps) = full();
-    // The last four blocks that list two or more transactions.
+    // The blocks that list two or more transactions.
     let listing: Vec<u64> = steps
         .iter()
         .enumerate()
         .filter(|(_, step)| step.bodies.len() >= 2)
         .map(|(index, _)| u64::try_from(index).expect("a height fits"))
         .collect();
-    let [first, second, third, fourth] = listing[listing.len() - 4..] else {
-        panic!("the corpus lists four blocks of two or more transactions: {listing:?}");
+    let [first, second, third] = listing[..] else {
+        panic!("the corpus lists three blocks of two or more transactions: {listing:?}");
     };
-    let through = usize::try_from(fourth).expect("an index");
+    let through = usize::try_from(third).expect("an index");
     let start = usize::try_from(first).expect("an index");
     let held = source("fill-e2e-src", &corpus, &steps[..=through]).await;
     let mut node = Node::start_pooled(
@@ -179,7 +181,7 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
         node.state()
     );
     let mut height = first;
-    while height <= fourth {
+    while height <= third {
         let txs = listed_txs(&held.store, height);
         let before = seen.missing();
         if height == first {
@@ -189,12 +191,6 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
             assert!(announced(&node, &held.store, honest, height).await);
             assert!(asked_since(&seen, before).is_empty(), "1: nothing asked");
         } else if height == second {
-            for tx in txs.into_iter().skip(1) {
-                node.pool_shown(tx).await;
-            }
-            assert!(announced(&node, &held.store, honest, height).await);
-            assert_eq!(asked_since(&seen, before), vec![vec![0]], "2: index 0");
-        } else if height == third {
             let mut txs = txs.into_iter();
             let stem = txs.next().expect("two or more");
             let stem_id = stem.txid_parts().hash;
@@ -208,8 +204,8 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
                 node.pool_shown(tx).await;
             }
             assert!(announced(&node, &held.store, honest, height).await);
-            assert_eq!(asked_since(&seen, before), vec![vec![0]], "3: the stem");
-        } else if height == fourth {
+            assert_eq!(asked_since(&seen, before), vec![vec![0]], "2: the stem");
+        } else if height == third {
             for tx in txs.into_iter().skip(1) {
                 node.pool_shown(tx).await;
             }
@@ -221,21 +217,30 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
             assert!(
                 node.wait(LIMIT, |_| quiet.missing() == quiet_before + 1)
                     .await,
-                "4: the first announcer is asked"
+                "3: the first announcer is asked"
             );
             assert!(
                 node.inject(honest, compact_announcement(&held.store, height))
                     .await
             );
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            assert_eq!(seen.missing(), before, "4: one 2009 while one is out");
+            assert_eq!(seen.missing(), before, "3: one 2009 while one is out");
+            assert_eq!(
+                quiet.missing_indices()[quiet_before..],
+                [vec![0]],
+                "3: exactly index 0"
+            );
             assert_eq!(node.count(), height, "not yet connected");
             node.advance(std::time::Duration::from_secs(4_096));
             assert!(
                 node.wait(LIMIT, |node| node.count() == height + 1).await,
-                "4: the second announcer fills it"
+                "3: the second announcer fills it"
             );
-            assert_eq!(asked_since(&seen, before), vec![vec![0]], "4: index 0");
+            assert_eq!(
+                asked_since(&seen, before),
+                vec![vec![0]],
+                "3: exactly index 0"
+            );
             assert_eq!(
                 node.closed(silent),
                 None,
