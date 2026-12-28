@@ -62,16 +62,18 @@ program writes.
 ### 2.1 The inventory (`LS-Q7`'s deliverable)
 
 [`docs/ci/inline-secret-fields.tsv`](../ci/inline-secret-fields.tsv) lists
-every non-test field whose type holds secret bytes inline: 251 fields, each
+every non-test field whose type holds secret bytes inline: 264 fields, each
 with its type, whether a release binary links it, and how long its holder
-keeps it. A `syn` walk of each workspace crate from its root found them (an
-item is test-only when its `cfg` cannot hold with `test` off); each
-lifetime was read from the holder in the code, and every `long` row's
-anchor was checked at the read commit.
+keeps it. A `syn` walk of each workspace crate from its root found 251 (an
+item is test-only when its `cfg` cannot hold with `test` off); the last 13
+rows, each marked in its holder column, were added by hand for fields the
+walk cannot see (§10: a macro's fields, foreign secret types, and fields
+typed by a generic or associated scalar). Each lifetime was read from the holder in the
+code, and every `long` row's anchor was checked at the read commit.
 
 | lifetime | fields | in a release binary |
 | --- | --- | --- |
-| long | 47 | 40 (38 in both the core and GUI releases, 2 core only) |
+| long | 60 | 51 (49 in both the core and GUI releases, 2 core only) |
 | one-computation | 120 | |
 | public | 72 | |
 | private-data (the person's, not key material) | 9 | |
@@ -129,10 +131,12 @@ time until the kernel refused.
 
 Locking costs 1–13 µs a page. **`memfd_secret`** is on by default on 6.8,
 6.12 and 7.0. Its mapping shows `/secretmem (deleted)`, VmFlags `dd`, no
-`lo`, `Locked: 0`; it is charged to the lock limit (2,048 pages written at
-8 MiB); the `mmap` itself succeeds past the limit; the next page's fault
-kills the process with SIGBUS; `MADV_POPULATE_WRITE` is `EINVAL` on it.
-macOS is owed: the one macOS host was under another lane's quiet soak.
+`lo`, `Locked: 0`. A 64 MiB `mmap` succeeds whatever the lock limit; the
+pages are then written one at a time. Under an 8 MiB limit (6.12, 7.0) the
+2,049th page's fault kills the process with SIGBUS; under a 64 MiB unit
+limit and under the 1–2 GiB login limits (6.8) all 16,384 pages are
+written. The kill point moves with the lock limit, so it is the limit, not
+the mapping's end. `MADV_POPULATE_WRITE` is `EINVAL` on it. macOS is owed.
 
 ## 3. `LS-Q1` — where the locking code lives
 
@@ -193,21 +197,39 @@ Whole processes, 4 KiB pages:
 | serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
 
 **Findings.** One page per secret exceeds the Windows default with a single
-persona, and a custody half's slot count, which no constant bounds, takes
-it past every default. A 16 KiB page (Apple silicon) makes one page per
-secret four times worse in bytes and leaves the arena's count of bytes where
-it is. Under either shape the stored transaction keys are the one class that
-grows without bound, and a custody half's slots are the other.
+persona, and a custody half's slot count takes it past every default: a
+search of the staking crates found no constant that caps the slots
+(`STAKING_SERVICE.md`'s 32 is the bond watch's adoption step at each open,
+not a cap). A 16 KiB page (Apple silicon) makes one page per secret four
+times worse in bytes and leaves the arena's count of bytes where it is.
+Under either shape the stored transaction keys are the one class that grows
+with use, and a custody half's slots are the other.
 
 **Pick: one locked arena per process**, a slab of fixed size classes in
 locked, dump-excluded pages, sized at start and grown by whole locked
-chunks, with every long-lived secret type allocated from it. And, with it,
-take the unbounded class out: a `StoredTxKey` stays sealed in the ledger and
-is opened at the proof that needs it (an outbound proof is a person's
-request, not a hot path). Then a wallet's arena is bounded by its personas,
-and a custody half's by its slots, which the install knows. Cost: an
-allocator (size classes, a free list wiped on free), the ledger's tx-key
-read becomes an open, and a growth path that can be refused (`LS-Q3`).
+chunks, with every long-lived secret type allocated from it. A custody
+half's arena is sized from its slots, which the install knows. Cost: an
+allocator (size classes, a free list wiped on free) and a growth path that
+can be refused (`LS-Q3`).
+
+**The stored transaction keys, a choice of their own.** The ledger's
+`tx_meta.tx_keys` is held in memory while the wallet is open
+(`WalletLedger.tx_meta`, `shekyl-engine-state/src/wallet_ledger.rs:240`),
+so every `StoredTxKey` the wallet has ever made is resident. In the arena
+they cost 32 bytes each: 1,000 sends fill 8 pages, 100,000 fill 782, under
+the Linux unit's 2,047.
+- (i) Keep them in the arena. No format change; the wallet's arena grows
+  by a page per 128 sends.
+- (ii) Keep them out of memory: the ledger loads without them and a proof
+  reads the one it needs from the file. The tx keys leave `TxMetaBlock`
+  for a block of their own, which is a persisted-format change: a new
+  block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
+  148's inventory.
+
+**Pick: (i).** The growth is a page per 128 sends, and the arena's growth
+path already handles it; (ii) buys back pages a desk wallet can afford at
+the cost of a format change. Reopen if a measured wallet's arena reaches
+its platform's limit through its sent keys.
 
 ## 5. `LS-Q3` — when the lock is refused
 
@@ -242,13 +264,12 @@ GUI half words them).
   `hibernation_available()` returns false and `hibernate()` refuses). For a
   desk wallet that is a laptop that silently stops hibernating while the
   wallet is open (rule 82).
-- On the shipped kernels measured (6.8, 6.12.117, 7.0) the limit is charged
-  at fault, and the page past it kills the process with SIGBUS; the v6.12
-  and v7.0 tags' source still charges at `mmap` with `-EAGAIN`. Changes to
-  its accounting dated 2026 ("properly account locked pages", "keep locked
-  memory accounting until inode eviction", read from commit subjects only)
-  explain the difference. A design on it must survive both, and pre-fault
-  every page in a way that cannot kill the process.
+- The v6.12 and v7.0 tags' source charges the lock limit at `mmap` and
+  refuses with `-EAGAIN`. The shipped kernels measured (6.8, 6.12.117, 7.0)
+  behave otherwise: the `mmap` succeeds and the first page past the limit
+  kills the process with SIGBUS at its fault (§2.2). Observed; the cause is
+  not established. A design on it must survive both, and pre-fault every
+  page in a way that cannot kill the process.
 - systemd's `@system-service` filter omits it (§8), so a unit that uses
   that filter must name it.
 - A fork inherits a shared mapping; the source sets neither `VM_DONTCOPY`
@@ -300,7 +321,9 @@ expanded key costs pages.
 
 **Measured at the floor** (Raspberry Pi 4, median of 200, twice, three
 minutes apart; the workspace's pins; seeds expanded as `shekyl-crypto-pq`
-does):
+does; built with a plain release profile, without the workspace's
+`overflow-checks = true`, so a release binary's figures may differ
+slightly):
 
 | key | expand the seed and use | decode stored bytes and use | held | where it runs |
 | --- | --- | --- | --- | --- |
@@ -362,7 +385,7 @@ a `long` row whose type is not the arena's fails.
 
 - **The GUI wallet** links `shekyl-crypto-pq`, `shekyl-engine-core`,
   `shekyl-engine-file`, `shekyl-scanner` and `shekyl-rpc-channel`: every
-  long-lived secret of §2.1 marked `core+gui` (38) moves into the arena with
+  long-lived secret of §2.1 marked `core+gui` (49) moves into the arena with
   no change of its own. It does **not** get: its own Tauri-side holders
   (`seed_phrase.rs:40` `WalletSeed`, `:45` `SeedBackup`, the session
   install's password, `engine_session/mod.rs:769`, each held for creation
@@ -381,10 +404,13 @@ a `long` row whose type is not the arena's fails.
   crates the brief does not list: chain-ingest 6, tx-builder 4,
   bundle-producer 3, …). Counting rule here: every occurrence of the type
   in non-test code (fields, signatures and locals), test-only decided by
-  `cfg`; the inventory counts fields only (251).
+  `cfg`; the inventory counts fields only (264: the walk's 251 and 13 by
+  hand).
 - **`SSR-R1` against `LS-R2`.** `SSR-R1` (2026-11-08) had the types in
   `shekyl-crypto-pq` lock themselves at construction; `LS-R2` asks for one
-  shared type. Rule 135's text is `SSR-R1`'s. Proposed text for rule 135's
+  shared type. Rule 135's text is `SSR-R1`'s, and rule 35 (an estate rule)
+  carries the same sentence; changing rule 35 changes `ESTATE_MANIFEST` and
+  the copies in the GUI wallet and prism, a PR in each. Proposed text for rule 135's
   second bullet, for Rick: "**The long-lived secret types are held in
   locked storage.** Every long-lived secret type in every crate is
   allocated from `shekyl-locked-pages`' arena, which locks its pages
@@ -399,6 +425,8 @@ a `long` row whose type is not the arena's fails.
   `SSR-R1` as its owner and "after the alpha.12 cut" as its blocker; the
   owner is now `LS-R2`, and the blocker is this round's rulings.
 - **`memfd_secret`'s source and the shipped kernels** (`LS-Q4`).
+- **prism.** The brief says the GUI wallet and prism hold secrets through
+  these crates; prism's lock file has no shekyl-core crate (§11).
 
 ## 13. Evidence, and what the build brings
 
