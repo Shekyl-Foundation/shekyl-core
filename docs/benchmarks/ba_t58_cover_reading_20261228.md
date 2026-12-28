@@ -238,8 +238,20 @@ none is used in a watcher's score.
   that names that id after the submit. Then, on the size tap, the sent
   `tx_relay` message whose declared length is the encoded length of that
   notice for that size, and whose last cell is the nearest before the relay
-  line and no more than 2 s before it. Its first and last sent cells are
-  the send's **span**, and its connector is the send's connector.
+  line, or after it by at most 10 ms, and no more than 2 s before it. Its
+  first and last sent cells are the send's **span**, and its connector is
+  the send's connector.
+- **Amended 2026-12-28, in the warm-up, before any figure was read: the
+  10 ms after the line.** The relay logs "a stem was sent" when the write
+  ends, and the tap logs the write's last cell from another task, so the
+  two stamps of one write fall in either order. What had been read: the
+  rehearsal's send groups on each host, structure only. 26 of 70 accepted
+  sends had not joined (10 of 17 and 9 of 15 on the two hosts on `paced`,
+  1 of 18 and 1 of 16 on the two on `unpaced`), and each had its own
+  message, of the notice's length, ending 1 to 100 µs after the line. With
+  the 10 ms, every accepted send joined but one still waiting for its relay
+  line when the files were read. The reducer is re-named at `shekyl-dev`
+  `bc515d51`.
 - **The join's share is stated.** If fewer than 99 % of accepted sends
   join, the rest are explained before anything further is read.
 - **The send groups:** `stemmed` (joined to a stem line); `broadcast
