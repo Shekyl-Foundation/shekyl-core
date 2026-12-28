@@ -418,9 +418,9 @@ ARMED_SLOW=(
   # the product unstake and the cadence's release leg paying the slot's
   # exit keys (REGISTERED_EXIT_OUTPUTS.md REO-D4), the scan, a close and
   # reopen, and the cadence's drain leg. No shard fill and no levered
-  # schedule: the walk mines the exit's late-pass wait. Green on a build VM, debug
-  # test build, release daemon, 2026-12-25: 339 s, with the release built
-  # by the test.
+  # schedule: the walk mines the exit's late-pass wait (504 blocks on the
+  # shipped schedule). Green on a build VM, debug test build, release
+  # daemon, 2026-12-28: 1491 s.
   engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
