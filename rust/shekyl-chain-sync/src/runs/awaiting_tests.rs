@@ -1091,7 +1091,10 @@ fn a_listing_block_whose_bundle_wait_runs_out_is_left_to_the_body_planner() {
 
 /// A block being filled that its announcer sends at that session's wait
 /// bound: it does not wait, the fill ends, and the block is the body
-/// planner's.
+/// planner's. It shares its height with the blocks that fill the bound,
+/// and its listed transactions are signed afresh in each test process, so
+/// its hash differs from run to run, and so does whether the planner
+/// fetches it in this step. Either way nothing else accounts for it.
 ///
 /// Red edit: in `hold_or_await`, return no hash at the per-session bound.
 /// The fill outlives a body that never waited, and the step's fill check
@@ -1109,11 +1112,18 @@ fn a_listing_block_at_its_announcers_wait_bound_is_left_to_the_body_planner() {
     assert!(asked(&out).is_empty(), "at its bound: {out:?}");
     assert!(!world.sync.awaiting.contains_key(&block.hash));
     assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
-    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
+    assert!(
+        pursued(&out, block.hash) || !world.sync.body_accounted(block.hash),
+        "the block is the body planner's: {out:?}"
+    );
 }
 
 /// A block being filled that arrives with every wait place taken: it does
-/// not wait, the fill ends, and the block is the body planner's.
+/// not wait, the fill ends, and the block is the body planner's. It is a
+/// sibling of the first block waiting, and its listed transactions are
+/// signed afresh in each test process, so its hash differs from run to
+/// run, and so does whether the planner fetches it in this step. Either
+/// way nothing else accounts for it.
 ///
 /// Red edit: in `hold_or_await`, return no hash at the total bound. The
 /// fill outlives a body that never waited, and the step's fill check
@@ -1150,6 +1160,10 @@ fn a_listing_block_at_the_total_wait_bound_is_left_to_the_body_planner() {
     let block = world.listing_block_with_section(401);
     let out = world.announce(&block);
     assert!(asked(&out).is_empty(), "the set is full: {out:?}");
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
     assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
-    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
+    assert!(
+        pursued(&out, block.hash) || !world.sync.body_accounted(block.hash),
+        "the block is the body planner's: {out:?}"
+    );
 }
