@@ -21,7 +21,6 @@ use shekyl_wire::{BlockBody, TxBody};
 
 use crate::state::SyncState;
 
-/// What the connector hands the model.
 /// Which end dialed a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -31,6 +30,7 @@ pub enum Direction {
     Inbound,
 }
 
+/// What the connector hands the model.
 #[derive(Clone, Debug)]
 pub enum Event<K> {
     /// A handshake completed. `transit` is the connector's declared transit.

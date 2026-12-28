@@ -1167,3 +1167,44 @@ fn a_listing_block_at_the_total_wait_bound_is_left_to_the_body_planner() {
         "the block is the body planner's: {out:?}"
     );
 }
+
+/// A block being filled waits for its bundle body, and its first
+/// announcer stays silent. Sessions that announce it a second later each
+/// join its wait and are asked for the bundle body at once, as the
+/// senders of a block that lists nothing are: the wait is not served one
+/// announcer at a time, each after the last one's wait runs out. Each is
+/// kept as an announcer of the fill too.
+///
+/// Red edit: in `announced_again`, leave out `join_wait` for a block being
+/// filled. Sessions 2 and 3 are only recorded, and no 2016 goes to them.
+#[test]
+fn a_listing_block_with_a_silent_first_announcer_has_the_next_asked_for_its_bundle_body_at_once() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    let block = world.listing_block_with_section(920);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    for session in [2, 3] {
+        let out = world.drive(
+            Event::Announce {
+                session,
+                body: block.body.clone(),
+            },
+            Duration::from_secs(1),
+        );
+        assert_eq!(asked(&out), vec![(session, block.hash, 1)], "{out:?}");
+        assert!(closed(&out).is_empty(), "{out:?}");
+    }
+    let waiting = world.sync.awaiting.get(&block.hash).expect("it waits");
+    assert_eq!(
+        waiting.asked.keys().copied().collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    let fill = world
+        .sync
+        .fills
+        .get(&block.hash)
+        .expect("it is being filled");
+    assert_eq!(fill.announcers, vec![1, 2, 3]);
+}

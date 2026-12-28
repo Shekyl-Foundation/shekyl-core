@@ -921,3 +921,149 @@ fn the_entrys_answer_after_its_announcer_closed_changes_nothing_and_the_next_is_
     assert_eq!(next.len(), 1, "{out:?}");
     assert_eq!((next[0].0, &next[0].1), (2, &vec![1]));
 }
+
+impl World {
+    /// The block announced empty by session 1 and found short, the 2009
+    /// unsent with nobody else to ask, and the block fetched from session
+    /// 1 in a 2013 that goes unanswered: the 2013's id.
+    fn fetched_from_a_silent_session(&mut self) -> u64 {
+        assert_eq!(asked(&self.found_short(vec![1])).len(), 1);
+        let hash = self.hash;
+        let mut out = self.drive(Event::MissingTxsUnasked {
+            session: 1,
+            block: hash,
+        });
+        out.extend(self.drive(Event::Room { seats: 4 }));
+        assert!(self.sync.fills.is_empty(), "the fill ended");
+        out.iter()
+            .find_map(|command| match command {
+                Command::RequestBodies {
+                    session: 1,
+                    id,
+                    request,
+                    ..
+                } if request.hashes.contains(hash.as_bytes()) => Some(*id),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a 2013 to session 1: {out:?}"))
+    }
+
+    /// Session 2, opened after the 2013 went out, announces the block
+    /// empty; the entry finds index 1 missing: the 2009's id, to session 2.
+    fn announced_while_the_2013_is_out(&mut self) -> u64 {
+        self.open(2);
+        let body = self.body(0);
+        let out = self.announce_as(2, body);
+        let (tag, session) = match self.offered_under(&out) {
+            Some(offered) => offered,
+            None => {
+                let room = self.drive(Event::Room { seats: 4 });
+                self.offered_under(&room)
+                    .unwrap_or_else(|| panic!("the announce is offered: {out:?} {room:?}"))
+            }
+        };
+        assert_eq!(session, 2);
+        let out = self.entry(tag, Outcome::MissingBodies { indices: vec![1] });
+        let asked = asked_any(&out);
+        assert_eq!(asked.len(), 1, "{out:?}");
+        assert_eq!((asked[0].0, &asked[0].1), (2, &vec![1]));
+        asked[0].2
+    }
+
+    /// Session 1's answer to the 2013 `request`: the whole block.
+    fn answer_the_2013(&mut self, request: u64) -> Vec<Command<u8>> {
+        use shekyl_levin::PortableMap as _;
+        let bytes = shekyl_levin::ResponseBodies {
+            bodies: vec![self.body(self.txs.len())],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        }
+        .store()
+        .expect("the response encodes");
+        self.drive(Event::Bodies {
+            session: 1,
+            request,
+            bytes,
+        })
+    }
+}
+
+/// The body planner has a 2013 out for the block to a session that stays
+/// silent. Another session's announce is still bound and offered, and the
+/// index the entry finds missing is asked of it in a 2009: a peer that
+/// does not answer a 2013 cannot hold the block from being filled.
+///
+/// Red edit: in `announced_again`, skip a block `body_accounted` counts,
+/// which counts a body span, in place of `body_taken`. Session 2's announce
+/// is dropped: nothing is offered and nothing is asked.
+#[test]
+fn an_announce_while_a_2013_is_out_to_a_silent_session_is_filled() {
+    let mut world = World::new();
+    world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    assert!(world.sync.fills.contains_key(&world.hash));
+}
+
+/// The silent session's 2013 answer arrives while the block is being
+/// filled, its 2009 out to another session: nobody is closed, nothing is
+/// offered, and the fill stays asked. The 2009's reply then fills the
+/// block, offered once.
+///
+/// Red edit: in `on_bodies`, leave out the check for a fill or a body on
+/// the entry's side. The 2013's copy is held and offered beside the fill.
+#[test]
+fn a_late_2013_answer_while_the_block_is_filled_closes_nobody_and_offers_nothing() {
+    let mut world = World::new();
+    let request = world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    let out = world.answer_the_2013(request);
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(!world.sync.held.contains(world.hash));
+    assert!(matches!(
+        world.sync.fills.get(&world.hash).map(|fill| &fill.stage),
+        Some(crate::runs::fill::Stage::Asked { .. })
+    ));
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+    assert_eq!(offered(&out).len(), 1, "{out:?}");
+}
+
+/// The silent session's 2013 answer arrives after the filled block has
+/// connected: nobody is closed, nothing is offered, and nothing is held.
+///
+/// Red edit: in `on_bodies`, leave out the check for a fill or a body on
+/// the entry's side. The 2013's copy of the connected block is held.
+#[test]
+fn a_late_2013_answer_after_the_block_is_filled_closes_nobody_and_offers_nothing() {
+    let mut world = World::new();
+    let request = world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    let (tag, _) = world
+        .offered_under(&out)
+        .expect("the filled block is offered");
+    let out = world.entry(
+        tag,
+        Outcome::Connected {
+            height: BlockHeight::from_raw(8),
+        },
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(world.sync.fills.is_empty(), "the fill ends at the connect");
+    let out = world.answer_the_2013(request);
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(!world.sync.held.contains(world.hash), "nothing is held");
+}

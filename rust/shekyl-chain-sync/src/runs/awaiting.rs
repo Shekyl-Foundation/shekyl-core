@@ -229,30 +229,14 @@ where
         if self.at_wait_bound(session) {
             return Some(block);
         }
-        // A 2016 this session already has out for the block is its ask in
-        // this wait too: its 2017 is still owed, and a second 2016 would
-        // make two requests one (session, block) cannot tell apart.
-        let out_already = self
-            .peers
-            .get(&session)
-            .and_then(|peer| peer.bundle_asks.get(&block).copied());
-        let sender = out_already.unwrap_or(Sender::of(&arrival));
-        if let Some(waiting) = self.awaiting.get_mut(&block) {
-            if waiting.asked.contains_key(&session) {
-                return None;
-            }
-            waiting.asked.insert(session, sender);
-            if out_already.is_none() {
-                // The wait may hold bodies this copy did not carry: ask
-                // for what the wait still lacks.
-                let references = unanswered(&waiting.arrival.body);
-                self.ask(session, block, references, sender, out);
-            }
+        if self.join(session, block, Sender::of(&arrival), out) {
             return None;
         }
         if self.awaiting.len() >= AWAITING_TOTAL {
             return Some(block);
         }
+        let out_already = self.bundle_ask_out(session, block);
+        let sender = out_already.unwrap_or(Sender::of(&arrival));
         if out_already.is_none() {
             self.ask(session, block, missing, sender, out);
         }
@@ -265,6 +249,55 @@ where
             },
         );
         None
+    }
+
+    /// A later announcer of a block being filled joins the block's wait
+    /// for its bundle bodies, as a second sender of any waiting block
+    /// does, within the session's own bound. Nothing when the block does
+    /// not wait or this node is not asking peers.
+    pub(crate) fn join_wait(&mut self, session: K, block: BlockHash, out: &mut Vec<Command<K>>) {
+        if !self.requests() || self.at_wait_bound(session) {
+            return;
+        }
+        self.join(session, block, Sender::Announced, out);
+    }
+
+    /// `session`, which sent `block` as `sender`, joins the block's wait:
+    /// it is asked for what the wait still lacks, unless it is in the wait
+    /// already. `false` when the block does not wait.
+    fn join(
+        &mut self,
+        session: K,
+        block: BlockHash,
+        sender: Sender,
+        out: &mut Vec<Command<K>>,
+    ) -> bool {
+        let out_already = self.bundle_ask_out(session, block);
+        let Some(waiting) = self.awaiting.get_mut(&block) else {
+            return false;
+        };
+        if waiting.asked.contains_key(&session) {
+            return true;
+        }
+        let sender = out_already.unwrap_or(sender);
+        waiting.asked.insert(session, sender);
+        if out_already.is_none() {
+            // The wait may hold bodies this copy did not carry: ask for
+            // what the wait still lacks.
+            let references = unanswered(&waiting.arrival.body);
+            self.ask(session, block, references, sender, out);
+        }
+        true
+    }
+
+    /// The 2016 `session` already has out for `block`, if any. It is the
+    /// session's ask in the block's wait too: its 2017 is still owed, and
+    /// a second 2016 would make two requests one (session, block) cannot
+    /// tell apart.
+    fn bundle_ask_out(&self, session: K, block: BlockHash) -> Option<Sender> {
+        self.peers
+            .get(&session)
+            .and_then(|peer| peer.bundle_asks.get(&block).copied())
     }
 
     /// Whether `session` may not have another block wait on it now: it is

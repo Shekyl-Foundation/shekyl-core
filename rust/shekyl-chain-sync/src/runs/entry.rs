@@ -425,8 +425,11 @@ where
     }
 
     /// A block already in `T` announced by `session`. A block being
-    /// filled keeps `session` as one more announcer to ask; a block whose
-    /// body is held nowhere is bound from this announce.
+    /// filled keeps `session` as one more announcer to ask, and while the
+    /// block waits for its bundle bodies `session` joins that wait. A
+    /// block whose body is not held, offered or accepted is bound from
+    /// this announce: a 2013 out for it does not hold it back, so a peer
+    /// that stays silent on a 2013 cannot keep it from being filled.
     fn announced_again(
         &mut self,
         session: K,
@@ -437,7 +440,8 @@ where
     ) {
         if let Some(fill) = self.fills.get_mut(&hash) {
             fill.announced_by(session);
-        } else if !self.body_accounted(hash) {
+            self.join_wait(session, hash, out);
+        } else if !self.body_taken(hash) {
             self.finish_announced(session, hash, body, now, out);
         }
     }
