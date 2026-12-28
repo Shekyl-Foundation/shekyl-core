@@ -1,0 +1,612 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The wrapping-key stores: the install's choice, its record, and each
+//! store's fetch, with stand-in programs for `systemd-creds` and
+//! `systemctl`. The real programs were measured on systemd 257 with a TPM
+//! and on systemd 255 without one (2026-12-28; the PR's test notes).
+
+use std::os::unix::fs::PermissionsExt;
+
+use shekyl_crypto_pq::account::Network;
+use shekyl_crypto_pq::archival_p::PersonaBodyStoreKey;
+
+use super::*;
+
+const NET: Network = Network::Testnet;
+const UNIT: &str = "shekyl-stakerd.service";
+
+fn unit() -> UnitName {
+    UnitName::new(UNIT).expect("a unit name")
+}
+
+/// This test's own account: what a new directory is made with, so the
+/// install's `chown` is to an owner this account may name.
+fn me() -> HalfAccount {
+    use std::os::unix::fs::MetadataExt;
+    let made = tempfile::tempdir().expect("a temporary directory");
+    let meta = std::fs::metadata(made.path()).expect("metadata");
+    HalfAccount {
+        uid: meta.uid(),
+        gid: meta.gid(),
+    }
+}
+
+/// A keystore directory only this account can enter.
+fn store_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("chmod 0700");
+    dir
+}
+
+/// A stand-in program at `dir/name` running `body` under `/bin/sh`. Each
+/// call appends its arguments, and `env` when the environment is not
+/// empty, to `dir/<name>.log`. The environment is cleared, so every
+/// program it runs is named by its path.
+fn stand_in(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    let log = dir.join(format!("{name}.log"));
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{log}'\n[ -z \"$HOME$PATH\" ] || echo env >> '{log}'\n{body}\n",
+        log = log.display()
+    );
+    std::fs::write(&path, script).expect("write the stand-in");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    path
+}
+
+/// What the stand-in at `dir/name` was called with, one line a call.
+fn calls(dir: &Path, name: &str) -> Vec<String> {
+    std::fs::read_to_string(dir.join(format!("{name}.log")))
+        .map(|log| log.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// A `systemd-creds` that "encrypts" by copying its input to the output
+/// file, and "decrypts" by printing the file when the name is the one
+/// encrypted with, as the real one checks.
+const CREDS: &str = r#"case "$1" in
+ encrypt) for a; do last="$a"; done; /bin/cat > "$last" ;;
+ --user) [ "$2" = decrypt ] || exit 8
+   [ "$3" = "--name=wrapping-key" ] || { echo "Name in credential doesn't match expectations." >&2; exit 1; }
+   /bin/cat "$4" ;;
+ has-tpm2) exit 0 ;;
+ *) exit 9 ;;
+esac"#;
+
+fn tools(programs: &Path, creds_body: &str) -> Tools {
+    Tools {
+        systemd_creds: stand_in(programs, "systemd-creds", creds_body),
+        systemctl: stand_in(programs, "systemctl", "exit 9"),
+        credentials_root: programs.join("run-credentials"),
+    }
+}
+
+fn key(fetched: Fetched) -> PersonaWrappingKey {
+    match fetched {
+        Fetched::Key(key) => key,
+        other => panic!("expected the key, got {other:?}"),
+    }
+}
+
+/// Two keys are the same key when each opens what the other sealed.
+fn same_key(a: &PersonaWrappingKey, b: &PersonaWrappingKey) -> bool {
+    let body = PersonaBodyStoreKey::generate().expect("random");
+    let sealed = body.seal(a, NET).expect("seal");
+    PersonaBodyStoreKey::open(&sealed, b, NET).is_ok()
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+/// The install chooses by systemd's version alone: 256 and later scope a
+/// credential to the account, 250 to 255 load it into the unit, and below
+/// 250, or with no systemd, a key file. The TPM chooses the binding, never
+/// the store. Red edit: take 255 for the account credential.
+#[test]
+fn the_store_follows_systemds_version() {
+    let cases = [
+        (None, false, WrappingStore::KeyFile),
+        (Some(249), true, WrappingStore::KeyFile),
+        (
+            Some(250),
+            false,
+            WrappingStore::UnitCredential {
+                unit: unit(),
+                binding: CredentialBinding::HostKey,
+            },
+        ),
+        (
+            Some(255),
+            true,
+            WrappingStore::UnitCredential {
+                unit: unit(),
+                binding: CredentialBinding::TpmAndHostKey,
+            },
+        ),
+        (
+            Some(256),
+            false,
+            WrappingStore::AccountCredential {
+                binding: CredentialBinding::HostKey,
+            },
+        ),
+        (
+            Some(257),
+            true,
+            WrappingStore::AccountCredential {
+                binding: CredentialBinding::TpmAndHostKey,
+            },
+        ),
+    ];
+    for (systemd, tpm, want) in cases {
+        assert_eq!(
+            WrappingStore::choose(systemd, tpm, unit()),
+            want,
+            "{systemd:?} {tpm}"
+        );
+    }
+}
+
+/// What the status read names for each store (STS-Q7 point 1).
+#[test]
+fn the_status_read_names_the_binding_in_effect() {
+    let shown = |store: WrappingStore| store.binding_shown();
+    assert_eq!(
+        shown(WrappingStore::AccountCredential {
+            binding: CredentialBinding::TpmAndHostKey
+        }),
+        "a credential bound to the TPM and the host key"
+    );
+    assert_eq!(
+        shown(WrappingStore::UnitCredential {
+            unit: unit(),
+            binding: CredentialBinding::HostKey
+        }),
+        "a credential bound to the host key"
+    );
+    assert_eq!(shown(WrappingStore::KeyFile), "a key file");
+}
+
+/// Every store reads back from its record as it was written.
+#[test]
+fn each_record_reads_back_as_written() {
+    for store in [
+        WrappingStore::AccountCredential {
+            binding: CredentialBinding::TpmAndHostKey,
+        },
+        WrappingStore::AccountCredential {
+            binding: CredentialBinding::HostKey,
+        },
+        WrappingStore::UnitCredential {
+            unit: unit(),
+            binding: CredentialBinding::TpmAndHostKey,
+        },
+        WrappingStore::UnitCredential {
+            unit: unit(),
+            binding: CredentialBinding::HostKey,
+        },
+        WrappingStore::KeyFile,
+    ] {
+        let text = store.record();
+        assert!(text.len() < RECORD_LIMIT);
+        assert_eq!(
+            WrappingStore::from_record(&text).expect("reads back"),
+            store
+        );
+    }
+}
+
+/// A record is refused by what is wrong in it, and nothing in it is read as
+/// a default (rule 44). Red edit: read an unknown binding as the host key.
+#[test]
+fn a_record_is_refused_by_what_is_wrong() {
+    let header = RECORD_HEADER;
+    let refused = |text: &str| WrappingStore::from_record(text).expect_err(text);
+    assert!(matches!(
+        refused(&format!("{header}\nstore key-file")),
+        RecordError::Malformed(_)
+    ));
+    assert!(matches!(
+        refused("shekyl-wrapping-store 2\nstore key-file\n"),
+        RecordError::Malformed(_)
+    ));
+    assert!(matches!(
+        refused(&format!("{header}\nstore floppy\n")),
+        RecordError::Store(word) if word == "floppy"
+    ));
+    assert!(matches!(
+        refused(&format!("{header}\nstore account-credential\nbinding none\n")),
+        RecordError::Binding(word) if word == "none"
+    ));
+    assert!(matches!(
+        refused(&format!("{header}\nstore account-credential\n")),
+        RecordError::Missing("binding")
+    ));
+    assert!(matches!(
+        refused(&format!(
+            "{header}\nstore unit-credential\nbinding host-key\nunit {UNIT}\n"
+        )),
+        RecordError::Missing("unit")
+    ));
+    assert!(matches!(
+        refused(&format!("{header}\nstore key-file\nbinding host-key\n")),
+        RecordError::Malformed(_)
+    ));
+    for unit in [
+        "../root.service",
+        "x",
+        ".service",
+        "-x.service",
+        "a/b.service",
+    ] {
+        assert!(matches!(
+            refused(&format!(
+                "{header}\nstore unit-credential\nunit {unit}\nbinding host-key\n"
+            )),
+            RecordError::Unit(_)
+        ));
+    }
+}
+
+/// A record longer than any written is refused, unread past its limit.
+#[test]
+fn a_record_longer_than_any_written_is_refused() {
+    let dir = store_dir();
+    let record = dir.path().join(RECORD_FILE);
+    std::fs::write(&record, vec![b'a'; RECORD_LIMIT + 100]).expect("write");
+    std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert!(matches!(read_record(dir.path()), Err(RecordError::TooLong)));
+}
+
+/// A half never installed has no record: its key is absent, and no
+/// program runs.
+#[test]
+fn with_no_record_the_key_is_absent_and_nothing_runs() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), "exit 0");
+    assert!(matches!(
+        fetch_with(dir.path(), &tools),
+        Fetched::Absent(Absent::Record)
+    ));
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+}
+
+/// The key-file store: the install writes the key and the record, each the
+/// half's account's own and reachable by it alone, and the half reads the
+/// same key back each time. Neither the install nor the fetch runs a
+/// program: the half never works the store out again (ruled 2026-12-27).
+/// Red edit: have the fetch ask `systemctl --version` and choose again.
+#[test]
+fn the_key_file_store_gives_back_the_installed_key_and_runs_nothing() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    assert_eq!(mode(&dir.path().join(KEY_FILE)), 0o600);
+    assert_eq!(mode(&dir.path().join(RECORD_FILE)), 0o600);
+    assert_eq!(
+        read_record(dir.path()).expect("read"),
+        Some(WrappingStore::KeyFile)
+    );
+
+    let first = key(fetch_with(dir.path(), &tools));
+    let second = key(fetch_with(dir.path(), &tools));
+    assert!(same_key(&first, &second));
+    assert!(calls(programs.path(), "systemd-creds").is_empty());
+    assert!(calls(programs.path(), "systemctl").is_empty());
+
+    std::fs::remove_file(dir.path().join(KEY_FILE)).expect("remove");
+    assert!(matches!(
+        fetch_with(dir.path(), &tools),
+        Fetched::Absent(Absent::Key)
+    ));
+}
+
+/// A key file of any other length is refused by its length.
+#[test]
+fn a_key_file_of_another_length_is_refused() {
+    for found in [31, 33] {
+        let dir = store_dir();
+        let programs = store_dir();
+        let tools = tools(programs.path(), CREDS);
+        install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+        let path = dir.path().join(KEY_FILE);
+        std::fs::write(&path, vec![7u8; found]).expect("write");
+        assert!(
+            matches!(
+                fetch_with(dir.path(), &tools),
+                Fetched::Refused(Refusal::Length { found: got }) if got == found
+            ),
+            "{found}"
+        );
+    }
+}
+
+/// A key file another account can read is refused, not repaired.
+#[test]
+fn a_key_file_others_can_read_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    let path = dir.path().join(KEY_FILE);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert!(matches!(
+        fetch_with(dir.path(), &tools),
+        Fetched::Refused(Refusal::File(KeyFileError::Exposed(..)))
+    ));
+    assert_eq!(mode(&path), 0o644, "refused, not repaired");
+}
+
+/// The account credential (systemd 256 and later). The install encrypts
+/// with the key on standard input, scoped to the account, bound with no PCR
+/// policy, under the credential's name; the half decrypts it as itself with
+/// the same name and a cleared environment, and gets the installed key back.
+/// The key is in no argument. Red edits: drop `--tpm2-pcrs=`; decrypt
+/// without `--name`.
+#[test]
+fn the_account_credential_is_encrypted_and_decrypted_as_measured() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::TpmAndHostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let credential = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
+    assert_eq!(mode(&credential), 0o600);
+
+    let first = key(fetch_with(dir.path(), &tools));
+    let second = key(fetch_with(dir.path(), &tools));
+    assert!(same_key(&first, &second));
+
+    let calls = calls(programs.path(), "systemd-creds");
+    let uid = me().uid;
+    assert_eq!(
+        calls,
+        [
+            format!(
+                "encrypt --with-key=host+tpm2 --name=wrapping-key --tpm2-pcrs= --uid={uid} - {}",
+                credential.display()
+            ),
+            format!(
+                "--user decrypt --name=wrapping-key {} -",
+                credential.display()
+            ),
+            format!(
+                "--user decrypt --name=wrapping-key {} -",
+                credential.display()
+            ),
+        ],
+        "no call carries the key or an environment"
+    );
+}
+
+/// A credential bound to the host key alone carries no PCR option.
+#[test]
+fn a_host_key_credential_takes_no_pcr_option() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let calls = calls(programs.path(), "systemd-creds");
+    assert!(calls[0].starts_with("encrypt --with-key=host --name=wrapping-key --uid="));
+}
+
+/// A credential `systemd-creds` will not decrypt is refused, with what it
+/// said for the alarm; the half is not stopped by it.
+#[test]
+fn a_refused_decrypt_keeps_what_systemd_creds_said() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    let refusing = tools(
+        programs.path(),
+        "echo 'Encrypted file is scoped to a user, but no user selected.' >&2; exit 1",
+    );
+    match fetch_with(dir.path(), &refusing) {
+        Fetched::Refused(Refusal::Decrypt { status, said }) => {
+            assert_eq!(status.code(), Some(1));
+            assert_eq!(
+                said,
+                "Encrypted file is scoped to a user, but no user selected."
+            );
+        }
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+}
+
+/// A decrypt that prints anything but 32 bytes is refused by its length,
+/// and nothing past 33 bytes is read. Red edit: accept the first 32 bytes
+/// of a longer output.
+#[test]
+fn a_decrypt_of_another_length_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    for (printed, found) in [(31, 31), (40, 33), (1_000_000, 33)] {
+        let printing = tools(
+            programs.path(),
+            &format!("/usr/bin/head -c {printed} /dev/zero"),
+        );
+        assert!(
+            matches!(
+                fetch_with(dir.path(), &printing),
+                Fetched::Refused(Refusal::Length { found: got }) if got == found
+            ),
+            "{printed}"
+        );
+    }
+}
+
+/// With its credential gone, the account credential's key is absent and
+/// `systemd-creds` is not run.
+#[test]
+fn an_absent_account_credential_is_absent_and_nothing_runs() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    std::fs::remove_file(dir.path().join(ACCOUNT_CREDENTIAL_FILE)).expect("remove");
+    let before = calls(programs.path(), "systemd-creds").len();
+    assert!(matches!(
+        fetch_with(dir.path(), &tools),
+        Fetched::Absent(Absent::Key)
+    ));
+    assert_eq!(calls(programs.path(), "systemd-creds").len(), before);
+}
+
+/// The unit credential (systemd 250 to 255). The install encrypts a
+/// credential the unit loads, scoped to no account; the half reads the
+/// decrypted copy at `/run/credentials/<unit>/wrapping-key`, the path built
+/// from the record and not from the service manager's environment (rule
+/// 83). A unit started with no credential, as its fallback is, finds none.
+/// Red edit: read `$CREDENTIALS_DIRECTORY`.
+#[test]
+fn the_unit_credential_is_read_at_its_fixed_path() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    let store = WrappingStore::UnitCredential {
+        unit: unit(),
+        binding: CredentialBinding::HostKey,
+    };
+    install_with(dir.path(), me(), &store, &tools).expect("install");
+    let made = dir.path().join(UNIT_CREDENTIAL_FILE);
+    assert_eq!(
+        calls(programs.path(), "systemd-creds"),
+        [format!(
+            "encrypt --with-key=host --name=wrapping-key - {}",
+            made.display()
+        )]
+    );
+    assert!(matches!(
+        fetch_with(dir.path(), &tools),
+        Fetched::Absent(Absent::Key)
+    ));
+
+    // What systemd hands the unit: the decrypted key at the fixed path.
+    let handed = tools.credentials_root.join(UNIT);
+    std::fs::create_dir_all(&handed).expect("mkdir");
+    let copy = handed.join(CREDENTIAL_NAME);
+    std::fs::copy(&made, &copy).expect("copy");
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o400)).expect("chmod");
+    let first = key(fetch_with(dir.path(), &tools));
+    let second = key(fetch_with(dir.path(), &tools));
+    assert!(same_key(&first, &second));
+    assert_eq!(
+        calls(programs.path(), "systemd-creds").len(),
+        1,
+        "the fetch runs nothing"
+    );
+}
+
+/// A store already recorded is not replaced: a second install is refused
+/// and the first key still opens what it sealed. Red edit: drop the
+/// record check.
+#[test]
+fn an_install_over_a_record_is_refused() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), CREDS);
+    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    let before = key(fetch_with(dir.path(), &tools));
+    assert!(matches!(
+        install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools),
+        Err(InstallError::Recorded(_))
+    ));
+    let after = key(fetch_with(dir.path(), &tools));
+    assert!(same_key(&before, &after));
+}
+
+/// A failed encrypt leaves no record, so nothing reads a store that was
+/// not made, and keeps what `systemd-creds` said.
+#[test]
+fn a_failed_encrypt_records_nothing() {
+    let dir = store_dir();
+    let programs = store_dir();
+    let tools = tools(programs.path(), "echo 'TPM2 not supported' >&2; exit 1");
+    let store = WrappingStore::AccountCredential {
+        binding: CredentialBinding::TpmAndHostKey,
+    };
+    match install_with(dir.path(), me(), &store, &tools) {
+        Err(InstallError::Encrypt { said, .. }) => assert_eq!(said, "TPM2 not supported"),
+        other => panic!("expected the refusal, got {other:?}"),
+    }
+    assert!(matches!(read_record(dir.path()), Ok(None)));
+}
+
+/// systemd's version is the first line's second word.
+#[test]
+fn systemds_version_is_read_from_its_first_line() {
+    assert_eq!(
+        systemd_version("systemd 257 (257.13-1~deb13u1)\n+PAM +AUDIT\n"),
+        Some(257)
+    );
+    assert_eq!(
+        systemd_version("systemd 255 (255.4-1ubuntu8.19)"),
+        Some(255)
+    );
+    assert_eq!(systemd_version(""), None);
+    assert_eq!(systemd_version("launchd 1"), None);
+    assert_eq!(systemd_version("systemd two"), None);
+}
+
+/// The install's host reading: the version from `systemctl --version`, and
+/// a TPM when `systemd-creds has-tpm2` succeeds. With no systemd, no TPM is
+/// asked for.
+#[test]
+fn the_install_reads_the_host() {
+    let programs = store_dir();
+    let mut tools = tools(programs.path(), CREDS);
+    tools.systemctl = stand_in(
+        programs.path(),
+        "systemctl",
+        "echo 'systemd 255 (255.4-1ubuntu8.19)'",
+    );
+    assert_eq!(
+        detect_with(&tools),
+        Host {
+            systemd: Some(255),
+            tpm: true
+        }
+    );
+    tools.systemd_creds = stand_in(programs.path(), "systemd-creds", "exit 1");
+    assert_eq!(
+        detect_with(&tools),
+        Host {
+            systemd: Some(255),
+            tpm: false
+        }
+    );
+    tools.systemctl = programs.path().join("absent");
+    assert_eq!(
+        detect_with(&tools),
+        Host {
+            systemd: None,
+            tpm: false
+        }
+    );
+}

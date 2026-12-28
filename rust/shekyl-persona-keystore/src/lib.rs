@@ -21,9 +21,24 @@
 //! ends. The slot a block belongs to is the one in its authenticated
 //! header, which `shekyl-crypto-pq` checks against the slot of the file it
 //! was read from (Rick, 2026-12-26); the file name only says where to look.
+//!
+//! On Unix, the half's wrapping key comes from the store the install
+//! recorded ([`fetch_wrapping_key`]): on Linux a systemd credential, chosen
+//! by systemd's version at install ([`WrappingStore::choose`]), and a key
+//! file where there is none. Windows' store, in `shekyl-win-sec`, is the
+//! next PR of slice 4.
 
 #![deny(unsafe_code)]
 
 mod block_store;
+#[cfg(unix)]
+mod wrapping_store;
 
 pub use block_store::{BlockStore, Removed, StoreError, StoredBlock};
+#[cfg(unix)]
+pub use wrapping_store::{
+    detect_host, fetch_wrapping_key, install, read_record, Absent, CredentialBinding, Fetched,
+    HalfAccount, Host, InstallError, RecordError, Refusal, UnitName, WrappingStore,
+    ACCOUNT_CREDENTIAL_FILE, CREDENTIAL_NAME, FIRST_ACCOUNT_CREDENTIAL_SYSTEMD,
+    FIRST_UNIT_CREDENTIAL_SYSTEMD, KEY_FILE, RECORD_FILE, UNIT_CREDENTIAL_FILE,
+};
