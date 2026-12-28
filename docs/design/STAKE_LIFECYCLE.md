@@ -572,17 +572,6 @@ act (`SLO-4`). A cell that says "on `S1`" is naming this commit, and
 is full is held by `admit` until the slot is empty. The next tick sees
 the committed state or the undone state.
 
-A write that applied with its durability unconfirmed is `S2` for a save
-that needs a confirmed one, and `S1` for any other, as today's
-`require_confirmed` and `accept_applied` divide them. A save needs a
-confirmed write when its commit holds an act (`SLO-4`: a submit, a resend,
-or the go-ahead for the funding's submit), since a broadcast requires a
-confirmed save, or when it stops a send: the user's withdrawal of a
-waiting stake, whose lost write would bring the plan back to post at its
-due. After that `S2` the undone state is written back in the slot, so the
-file holds what the owner does. That write needs nothing, so its outcome
-ends there.
-
 | What is being saved | Commit | Undo | While the slot is full |
 | --- | --- | --- | --- |
 | the plan, over the unfunded stake | Submit the funding. Open stake `O0`. Persona `P1`. | The stake is unfunded again. Discard the built funding. `O1{approved}`. The ledger's bond record stays (`SLO-C10`). | `U1` refuses `BondInFlight`. `U2`, `U3`, `U4` refuse `Stage`. |
@@ -594,6 +583,36 @@ ends there.
 that funding. Whichever save completed is what the next `L1` finds. A
 plan whose send was never saved ends `Unfunded` by its fate
 (`FundingFate::of`, `judge_missing`).
+
+A write that applied with its durability unconfirmed may still be lost,
+and the file then holds the state before it. A save needs a confirmed
+write exactly when losing it would let something act that should not: a
+send whose record a lost write would drop, or a user's withdrawal a lost
+write would revert. Each case is read from the record's loss statement in
+rule 148 (`engine-state/pending_post_block`, and
+`engine-state/staking_block` for the stop), not kept as a list here
+(`Subject::needs_confirmed`). An unconfirmed write is `S2` for a save that
+needs a confirmed one, and `S1` for any other. After that `S2` the undone
+state is written back in the slot, so the file holds what the owner does.
+The write-back changes nothing and decides nothing for the user, so it
+needs no confirmed write, and its outcome, whatever it is, ends there.
+
+| Save | Lost, the file holds | Unconfirmed write |
+| --- | --- | --- |
+| the plan, whose commit submits the funding | no plan, after the funding was sent: the wallet no longer holds what it sent (`plans`) | `S2` |
+| the funding's re-anchored transaction (`F4`), whose commit lets the submit send | the old funding, after the new one was sent (`plans`) | `S2` |
+| the post's select, whose commit submits the post | the post unsent, after it was sent (`posts`) | `S2` |
+| a proved record's seal, or a re-offer mark, whose commit submits it | no record of the send, so a second of that kind can be built and sent (`claims`, `drains`, `releases`) | `S2` |
+| the user's withdrawal of a waiting stake | the plan, which posts at its due by itself, against the user (`plans`) | `S2` |
+| the user's stake | no stake, and nothing was funded (`unfunded`) | `S1` |
+| the user's agreement to an amount | the earlier terms, which need the user's agreement again (`unfunded`) | `S1` |
+| the user's cancel of an unfunded stake | the stake, which needs the user's agreement again, so it funds nothing by itself (`unfunded`): harmless | `S1` |
+| the user's acknowledgment of endings | the endings, which show again (`outcomes`) | `S1` |
+| an ending the tick judged from the chain: waited out, unbondable, spent elsewhere, unfunded, slashed, drained | the plan or the persona as it was, which the chain judges the same way again (`plans`, `ended_plans`, `slashed_exits`) | `S1` |
+| a record's answer or end: refused, not sent, settled, or past its end date | the record as it was, never offered again after a load; its end date removes it (`claims`, `drains`, `releases`) | `S1` |
+| the funding found, or the signed post over the plan | the plan, which the scan finds funded again, or which is proved again at its due (`plans`) | `S1` |
+| the write-back | the state before the undone save, which the owner already holds | `S1`, and it ends there |
+| the stop (the ledger owner's save of `stopped_slots`, not this slot's) | no stop: the persona serves again at the next open, against the user's unstake (`staking_block`) | The ledger owner answers it done only on a confirmed write. An unconfirmed one answers the failure (`D2`): the persona keeps serving, and the user's next unstake saves it again |
 
 #### The ledger park
 

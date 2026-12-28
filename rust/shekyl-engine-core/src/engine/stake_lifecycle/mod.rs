@@ -37,6 +37,8 @@ mod state;
 mod wallet;
 
 #[cfg(test)]
+mod save_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::VecDeque;

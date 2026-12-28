@@ -81,7 +81,7 @@ pub(super) fn save_of(effects: &[Effect]) -> SaveSeq {
     saves[0]
 }
 
-fn saved_record(effects: &[Effect]) -> PendingPostBlock {
+pub(super) fn saved_record(effects: &[Effect]) -> PendingPostBlock {
     effects
         .iter()
         .find_map(|e| match e {
@@ -91,7 +91,7 @@ fn saved_record(effects: &[Effect]) -> PendingPostBlock {
         .expect("a save")
 }
 
-fn answers(effects: &[Effect]) -> Vec<Answer> {
+pub(super) fn answers(effects: &[Effect]) -> Vec<Answer> {
     effects
         .iter()
         .filter_map(|e| match e {
@@ -101,7 +101,7 @@ fn answers(effects: &[Effect]) -> Vec<Answer> {
         .collect()
 }
 
-fn acts(effects: &[Effect]) -> usize {
+pub(super) fn acts(effects: &[Effect]) -> usize {
     effects
         .iter()
         .filter(|e| matches!(e, Effect::Submit { .. } | Effect::SubmitFunding { .. }))
@@ -173,64 +173,6 @@ fn a_stake_save_that_fails_refuses_persist_and_leaves_no_open_stake() {
     assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::Persist)]);
     assert_eq!(acts(&effects), 0);
     assert_eq!(lifecycle.state.open, Open::None);
-}
-
-/// An applied write whose durability is not confirmed commits a save that
-/// authorizes no act: the stake's save starts its gather and is answered,
-/// as `accept_applied` takes such a write today. Red edit: undo every
-/// unconfirmed write in `Lifecycle::saved`.
-#[test]
-fn an_unconfirmed_save_that_sends_nothing_commits() {
-    let mut lifecycle = empty();
-    let effects = lifecycle.handle(WorldEvent::Stake {
-        ask: AskId(1),
-        stake: stake(1_000),
-    });
-    let seq = save_of(&effects);
-    let effects = lifecycle.handle(WorldEvent::Saved {
-        seq,
-        outcome: SaveOutcome::Unconfirmed,
-    });
-    assert!(effects
-        .iter()
-        .any(|e| matches!(e, Effect::StartGather { .. })));
-    assert!(matches!(
-        answers(&effects)[..],
-        [Answer::Done(Done::Saved { .. })]
-    ));
-    assert!(lifecycle.state.save.is_none(), "nothing is written back");
-}
-
-/// A save whose commit sends runs it only on a confirmed write (`SLO-4`;
-/// a broadcast requires a confirmed save). On an applied, unconfirmed
-/// write of the plan the funding is not sent: the undo runs, and the
-/// undone state is written back, so the file holds the open stake again
-/// rather than the plan. That write sends nothing, so its own outcome,
-/// whatever it is, ends there. Red edit: commit every unconfirmed write in
-/// `Lifecycle::saved`.
-#[test]
-fn an_unconfirmed_save_that_sends_is_undone_and_written_back() {
-    for last in [SaveOutcome::Unconfirmed, SaveOutcome::Failed] {
-        let mut lifecycle = empty();
-        let (funding, seq) = funded(&mut lifecycle);
-        let effects = lifecycle.handle(WorldEvent::Saved {
-            seq,
-            outcome: SaveOutcome::Unconfirmed,
-        });
-        assert_eq!(acts(&effects), 0, "nothing is sent");
-        assert!(effects.contains(&Effect::EndFunding { funding }));
-        assert!(matches!(lifecycle.state.open, Open::Gathering(_)));
-        assert!(!lifecycle.state.personas.contains_key(&SLOT));
-        let back = saved_record(&effects).into_parts();
-        assert!(back.unfunded.is_some(), "the open stake is written back");
-        assert!(back.plans.is_empty(), "the plan is not");
-
-        let seq = save_of(&effects);
-        let effects = lifecycle.handle(WorldEvent::Saved { seq, outcome: last });
-        assert_eq!(effects, Vec::new(), "{last:?}");
-        assert!(lifecycle.state.save.is_none());
-        assert!(matches!(lifecycle.state.open, Open::Gathering(_)));
-    }
 }
 
 #[test]
@@ -352,7 +294,7 @@ fn a_held_gather_funds_only_an_approved_stake_that_covers_the_need() {
 
 /// `O2` to `P1`: the built funding parks the bond record; its commit saves the
 /// plan; the plan's commit submits the funding.
-fn funded(lifecycle: &mut Lifecycle) -> (FundingId, SaveSeq) {
+pub(super) fn funded(lifecycle: &mut Lifecycle) -> (FundingId, SaveSeq) {
     let opening = gathering(lifecycle);
     let effects = lifecycle.handle(WorldEvent::Gathered {
         opening,
@@ -934,7 +876,7 @@ fn written(ok: bool) -> SaveOutcome {
 
 /// Answer the save `effects` started, `ok`, and return the commit's or the
 /// undo's effects.
-fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: bool) -> Vec<Effect> {
+pub(super) fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: bool) -> Vec<Effect> {
     let seq = save_of(effects);
     lifecycle.handle(WorldEvent::Saved {
         seq,
@@ -944,7 +886,7 @@ fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: bool) -> Vec<E
 
 /// A tick at `tip` in which the plan's funding output 11 is held, found
 /// through height 120, and the plan's time is `time`.
-fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
+pub(super) fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
         scanned_through: Some(BlockHeight::from_raw(tip - 1)),
@@ -989,7 +931,7 @@ fn post_round(effects: &[Effect]) -> Option<RoundId> {
 
 /// A wallet whose plan at [`SLOT`] is due and proving (`P3`), at tip 150.
 /// A persona at [`SLOT`] whose plan's funding is found (`P2`).
-fn planned() -> Lifecycle {
+pub(super) fn planned() -> Lifecycle {
     let mut lifecycle = empty();
     let (_, seq) = funded(&mut lifecycle);
     lifecycle.handle(WorldEvent::Saved {
@@ -1005,37 +947,7 @@ fn planned() -> Lifecycle {
     lifecycle
 }
 
-/// The user's withdrawal of a waiting stake needs a confirmed write, as
-/// `withdraw_plan`'s `require_confirmed` today, though its commit sends
-/// nothing: a lost withdrawal would bring the plan back to post at its
-/// due. On an applied, unconfirmed write the ask is refused `Persist`, the
-/// plan stays, and the plan is written back. Red edit: drop
-/// `stops_a_send` from `Subject::needs_confirmed`.
-#[test]
-fn an_unconfirmed_withdrawal_keeps_the_plan() {
-    for outcome in [SaveOutcome::Confirmed, SaveOutcome::Unconfirmed] {
-        let mut lifecycle = planned();
-        let effects = lifecycle.handle(WorldEvent::Unstake {
-            ask: AskId(7),
-            slot: SLOT,
-        });
-        let seq = save_of(&effects);
-        let effects = lifecycle.handle(WorldEvent::Saved { seq, outcome });
-        let stage = &lifecycle.state.personas[&SLOT].stage;
-        if outcome == SaveOutcome::Confirmed {
-            assert_eq!(answers(&effects), vec![Answer::Done(Done::Withdrawn)]);
-            assert!(matches!(stage, Stage::Ended(_)), "{stage:?}");
-        } else {
-            assert_eq!(answers(&effects), vec![Answer::Refused(Refusal::Persist)]);
-            assert!(matches!(stage, Stage::Planned(_)), "{stage:?}");
-            let back = saved_record(&effects).into_parts();
-            assert_eq!(back.plans.len(), 1, "the plan is written back");
-            assert!(back.ended_plans.is_empty());
-        }
-    }
-}
-
-fn proving_post() -> (Lifecycle, RoundId) {
+pub(super) fn proving_post() -> (Lifecycle, RoundId) {
     let mut lifecycle = planned();
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
     assert!(
@@ -1050,7 +962,7 @@ fn proving_post() -> (Lifecycle, RoundId) {
     (lifecycle, round)
 }
 
-fn signed(spent: u64) -> ProofResult {
+pub(super) fn signed(spent: u64) -> ProofResult {
     ProofResult::Signed {
         tx_bytes: vec![3; 8],
         reference_height: BlockHeight::from_raw(144),

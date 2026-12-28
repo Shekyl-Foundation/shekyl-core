@@ -42,7 +42,6 @@ fn save(
         Vec::new(),
         Subject {
             plan: None,
-            stops_a_send: false,
             commit,
             undo: Undo {
                 record: Some(((slot, kind), prior)),

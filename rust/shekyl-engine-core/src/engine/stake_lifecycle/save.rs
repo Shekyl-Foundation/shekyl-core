@@ -15,8 +15,8 @@
 use shekyl_engine_state::pending_post_block::StakingOutcome;
 use shekyl_types::PSlot;
 
-use super::effect::Effect;
-use super::state::{Kind, Open, Persona, Record, SaveSlot, State};
+use super::effect::{Answer, Effect};
+use super::state::{Kind, Open, Persona, Record, SaveSlot, Stage, State};
 
 /// What a save's commit and undo do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,11 +25,6 @@ pub(super) struct Subject {
     /// it is in flight `U4` at that persona refuses `Stage` (§6.0). `None`
     /// for every other save.
     pub(super) plan: Option<PSlot>,
-    /// The change keeps a send the prior state would make from happening:
-    /// the user's withdrawal of a waiting stake. A lost write would bring
-    /// the plan back, and it would post at its due, so only a confirmed
-    /// write commits it, as `withdraw_plan`'s `require_confirmed` today.
-    pub(super) stops_a_send: bool,
     /// The effects `S1` emits.
     pub(super) commit: Vec<Effect>,
     /// What `S2` restores, and the effects it emits.
@@ -57,16 +52,107 @@ impl Subject {
     pub(super) fn write_back() -> Self {
         Self {
             plan: None,
-            stops_a_send: false,
             commit: Vec::new(),
             undo: Undo::default(),
         }
     }
 
-    /// Whether only a confirmed write may run the commit: it acts on the
-    /// world (`SLO-4`), or it stops a send ([`Self::stops_a_send`]).
+    /// Whether only a confirmed write may run the commit (§6.0). A save
+    /// needs one exactly when losing it would let something act that
+    /// should not, as each field's loss statement in rule 148 says what a
+    /// lost write costs:
+    ///
+    /// - its commit sends (`SLO-4`): a lost write would leave the file
+    ///   without the record of what was sent;
+    /// - it carries the user's decision, and its undo brings back a state
+    ///   that acts by itself at the next open, against that decision: the
+    ///   withdrawal of a waiting stake, whose lost write would post the
+    ///   plan at its due.
+    ///
+    /// A decision whose undo brings back nothing that acts (an agreement,
+    /// a cancel of an unfunded stake, an acknowledgment) commits on an
+    /// applied write.
     pub(super) fn needs_confirmed(&self) -> bool {
-        self.stops_a_send || self.commit.iter().any(Effect::is_act)
+        self.commit.iter().any(Effect::is_act)
+            || (self.decides_for_the_user() && self.undo.acts_after_a_load())
+    }
+
+    /// Whether the commit answers a user's ask as done: the save is the
+    /// user's decision.
+    fn decides_for_the_user(&self) -> bool {
+        self.commit.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Answer {
+                    answer: Answer::Done(_),
+                    ..
+                }
+            )
+        })
+    }
+}
+
+impl Undo {
+    /// Whether what the undo brings back would act by itself once the
+    /// file is loaded again: post, send, or serve, with no one asking.
+    fn acts_after_a_load(&self) -> bool {
+        let open = self.open.as_ref().is_some_and(Open::acts_after_a_load);
+        let persona = self
+            .persona
+            .as_ref()
+            .and_then(|(_, prior)| prior.as_ref())
+            .is_some_and(|prior| prior.stage.acts_after_a_load());
+        let record = self
+            .record
+            .as_ref()
+            .and_then(|(_, prior)| prior.as_ref())
+            .is_some_and(Record::acts_after_a_load);
+        open || persona || record
+    }
+}
+
+impl Open {
+    /// An unfunded stake loads needing the user's agreement again, so it
+    /// funds nothing by itself (rule 148, `unfunded`).
+    fn acts_after_a_load(&self) -> bool {
+        match self {
+            Self::None | Self::Gathering(_) | Self::Building { .. } => false,
+        }
+    }
+}
+
+impl Stage {
+    /// What a persona at this stage does by itself after a load (rule 148,
+    /// `plans`, `posts`, `ended_plans`, `slashed_exits`; `staking_block`
+    /// `stopped_slots`).
+    fn acts_after_a_load(&self) -> bool {
+        match self {
+            // A plan, or a post not yet sent, posts at its due; a bonded
+            // persona serves; a stopped one claims, then releases; an ended
+            // or slashed one is drained.
+            Self::Unresolved { .. }
+            | Self::Planned(_)
+            | Self::Proving { .. }
+            | Self::Unsent(_)
+            | Self::Resigning { .. }
+            | Self::Bonded
+            | Self::Stopped
+            | Self::Ended(_)
+            | Self::Slashed(_) => true,
+            // A sent post is never offered again; an exited or drained
+            // persona only waits for its retirement.
+            Self::Sent(_) | Self::Exited | Self::Drained(_) => false,
+        }
+    }
+}
+
+impl Record {
+    /// A record is never offered again after a load (rule 148, `claims`,
+    /// `drains`, `releases`), and a round in flight is not in the file.
+    fn acts_after_a_load(&self) -> bool {
+        match self {
+            Self::Proving { .. } | Self::Sealed(_) => false,
+        }
     }
 }
 

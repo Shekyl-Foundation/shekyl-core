@@ -76,7 +76,6 @@ pub(super) fn step(state: &mut State, event: WalletEvent) -> Step {
                 Vec::new(),
                 Subject {
                     plan: None,
-                    stops_a_send: false,
                     commit: vec![Effect::Answer {
                         ask,
                         answer: Answer::Done(Done::Acknowledged(cleared)),
