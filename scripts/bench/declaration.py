@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -33,6 +34,39 @@ NO_ROW = "names no row in either capture"
 
 class FileError(Exception):
     """The declarations file is not the schema this module reads."""
+
+
+# A row of the capture script's `BENCHES` or `NIGHTLY_BENCHES` array:
+# `"<crate>:<criterion-target>:<gungraun-target>[:<features>]"`, the
+# criterion field empty for a count-only row.
+_BENCH_ROW = re.compile(r'\s*"([a-z0-9-]+):[a-z0-9_]*:([a-z0-9_]+)(?::[^"]*)?"\s*')
+_BENCH_SET = re.compile(r"^(?:NIGHTLY_)?BENCHES=\(\n(.*?)^\)", re.M | re.S)
+
+
+def bench_set_rows(text: str) -> frozenset[str]:
+    """Every row of every bench set, as `<crate>::<gungraun-target>`.
+
+    `text` is `capture_rust_baseline.sh`. The pull-request set and the
+    nightly set are separate captures, so a row of one is never in the
+    other's envelope. FileError when the script holds no row: the question
+    which capture a row belongs to is then unaskable (rule 47).
+    """
+    rows = frozenset(
+        f"{entry.group(1)}::{entry.group(2)}"
+        for block in _BENCH_SET.findall(text)
+        for line in block.splitlines()
+        if (entry := _BENCH_ROW.fullmatch(line))
+    )
+    if not rows:
+        raise FileError("the capture script's BENCHES arrays hold no row")
+    return rows
+
+
+def row_target(full_id: str) -> str:
+    """The bench row a measurement id belongs to: `<crate>::<gungraun-target>`,
+    the first two parts of `<crate>/<target>/<group>/<function>/<run>`."""
+    crate, _, rest = full_id.partition("/")
+    return f"{crate}::{rest.partition('/')[0]}"
 
 
 @dataclass(frozen=True)
@@ -330,7 +364,8 @@ def classify_declarations(
     base_by_id: dict[str, dict[str, Any]],
     pr_by_id: dict[str, dict[str, Any]],
     crate_moves: dict[str, str],
-    row_in_scope: Callable[[dict[str, Any]], bool],
+    target_in_scope: Callable[[str], bool],
+    bench_rows: frozenset[str],
     class_of: Callable[[str], str],
     tolerance_of: Callable[[str], float | None],
     frozen: dict[str, int],
@@ -342,6 +377,13 @@ def classify_declarations(
     `crate_moves` maps a baseline id to the id this capture uses. Trailers
     are combined in the file's order, which is commit order, so the earliest
     `from` and the latest `to` survive a rename that used both ids.
+
+    `target_in_scope` says whether this capture ran a bench row
+    (`<crate>::<gungraun-target>`). `bench_rows` is every row of every bench
+    set: a declaration whose row is in neither capture because its bench row
+    is another set's (a pull-request row in the nightly capture, or the
+    reverse) is not this capture's to judge. One whose bench row is in no
+    set names no row.
     """
     resolved = [
         replace(trailer, full_id=crate_moves.get(trailer.full_id, trailer.full_id))
@@ -357,9 +399,14 @@ def classify_declarations(
 
     for declaration in combine(resolved):
         full_id = declaration.full_id
-        base_entry = base_by_id.get(moved_to.get(full_id, full_id))
+        base_id = moved_to.get(full_id, full_id)
+        base_entry = base_by_id.get(base_id)
         pr_entry = pr_by_id.get(full_id)
-        if base_entry is not None and pr_entry is None and not row_in_scope(base_entry):
+        if (
+            base_entry is not None
+            and pr_entry is None
+            and not target_in_scope(row_target(base_id))
+        ):
             unmeasured.append(_unmeasured(declaration))
             unmeasured_ids.add(full_id)
             consumed.add(full_id)
@@ -379,6 +426,10 @@ def classify_declarations(
             faults.append(Fault(NEW_ROW, full_id))
             continue
         if base_entry is None and pr_entry is None:
+            target = row_target(full_id)
+            if not target_in_scope(target) and target in bench_rows:
+                unmeasured.append(_unmeasured(declaration))
+                continue
             faults.append(Fault(NO_ROW, full_id))
             continue
         if isinstance(declaration, Retire):

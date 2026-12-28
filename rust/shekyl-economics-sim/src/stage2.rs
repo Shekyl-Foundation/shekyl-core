@@ -776,14 +776,14 @@ const A4_HORIZON_BAND: [u64; 3] = [1, 5, 10];
 
 /// Shards the attacker stuffs in one campaign (the leverage axis they optimise).
 /// The gate takes the **max ROI** over this sweep — the attacker picks the block.
-const A4_DELTA_SWEEP: [u64; 5] = [100, 1_000, 10_000, 50_000, 100_000];
+pub(crate) const A4_DELTA_SWEEP: [u64; 5] = [100, 1_000, 10_000, 50_000, 100_000];
 
 /// Honest holdings per bond. The historical W9 gate reads the first
 /// group. The plateau comparison repeats the same sweep.
 const A4_HONEST_HOLDINGS_BAND: [u64; 3] = [4, 64, 512];
 
 /// Keep the same small attacker grouping in both arms.
-const A4_ATTACKER_HOLDINGS: u64 = 4;
+pub(crate) const A4_ATTACKER_HOLDINGS: u64 = 4;
 
 /// Annual carry for the historical sensitivity only.
 const A4_CARRY_SENSITIVITY: f64 = 0.02;

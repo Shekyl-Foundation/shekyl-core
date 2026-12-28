@@ -12,7 +12,7 @@ use shekyl_staking_sim::{ClaimBatch, ClaimSchedule, MarketYear};
 
 #[derive(Serialize)]
 pub(super) struct Market {
-    epoch_budget_atomic: u64,
+    pub(super) epoch_budget_atomic: u64,
     zero_credit_personas: u64,
     epoch_reward_p10_p50_p90_skl: Option<[f64; 3]>,
     free_entry: Option<ClaimSchedule>,

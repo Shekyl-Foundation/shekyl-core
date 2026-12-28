@@ -320,6 +320,14 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
   comment lists it as declared but not run, and the push to `dev`,
   which captures every row of the set, judges it. Absence from a
   scoped capture is not a retirement.
+- **A row of the other bench set** is not judged by this capture. The
+  pull-request set and the nightly set (`capture_rust_baseline.sh`'s
+  `BENCHES` and `NIGHTLY_BENCHES`) are separate captures, and neither
+  holds the other's rows, so the nightly full-block drift lists a declared
+  pull-request row as declared but not run, and the pull request and the
+  push to `dev` judge it; a declared nightly row is listed there and
+  judged that night. A declaration whose row is in this capture's scope,
+  or in no bench set, and is in neither capture names no row and fails.
 - **The trailer text is untrusted.** The grammar is strict; a reason is
   one line of printable ASCII without `( ) | < > @`, a backslash or a
   backtick, and never `::`. A `Bench-` line the grammar refuses, or one
