@@ -7525,12 +7525,51 @@ U at 33% can reach 10,000. Neither reaches 50,000. The report marks
 each campaign against both budgets. A single packing cannot establish
 how often such room exists.
 
+**Chain capacity in the stuffing year, pending review.** The relay
+buyer also needs block space. Even giving one attacker the entire
+chain, **50,000 and 100,000 shards are unreachable in years 1 and
+10** without raising the median. This applies to both miners and
+relay, at every later reading of those campaigns. The table gives
+upper bounds in whole shards under the fresh yearly assumptions above.
+
+| s | Year-end long-term median (kB) | Every block at median | Allow heavier blocks with median held | Unreachable for all at median | Unreachable for all even with heavier blocks |
+| --- | ---: | ---: | ---: | --- | --- |
+| 1 | 315 | 27,516 | 41,058 | 50,000 and 100,000 | 50,000 and 100,000 |
+| 10 | 324 | 28,304 | 42,233 | 50,000 and 100,000 | 50,000 and 100,000 |
+| 30 | 1,041 | 91,113 | 135,819 | 100,000 | None excluded by this bound |
+
+Use the standard baseline's ESR-6 row in
+[the Stage 2 fixture](../../rust/shekyl-economics-sim/tests/fixtures/stage2_narration.txt).
+It rounds to the nearest 1,000 B. Allow the upper edge M (add 500 B)
+for the whole year. With every block capped at M, divide
+262,800 × (M − 1,386) by 3,000,000 and round down. The simulator
+reserves 1,386 B for coinbase. Counting all remaining weight as
+archival bytes overstates capacity because a spend also has a prefix.
+
+Holding the median does allow some penalized blocks. Keep both
+medians at or below M, including the window ending at year end.
+In each 100-block window, the two middle weights sum to at most
+2M + 1 under `even_pair_median`. The lowest 49 each weigh at most M
+and the highest 49 at most 2M under `block_weight_limit`. That gives
+at most 149M + 1 per window. Use 2,628 disjoint windows and the same
+coinbase and shard deductions. This bounds volume only. The sampled
+prices do not price a year of these heavier blocks.
+
+These are total capacities. Retaining the observed honest archival
+bytes too leaves at most 5,167, 5,203 and 35,770 additional whole
+shards respectively at median weight, or 18,709, 19,132 and 80,475
+with heavier blocks. Subtract the change in Goal 6's cumulative
+`archival_bytes` before rounding. Under that second bound even
+100,000 additional shards in year 30 are unreachable for all three
+attackers. Being below a ceiling does not establish relay admission.
+
 **Annual gross income per shard in SKL, pending review.** Fresh
 yearly markets under the limits above. Compare the same delta at
 age zero and at the relative age reached by the reading year's
 reward close (`shard_age_milli` from the last block of s). At equal
 years no full epoch has passed. Each range gives the extrema over
 the five campaign sizes and nine separate markets, without averaging.
+They include the unreachable sizes above as hypothetical calculations.
 The last three columns divide the held rate by the cost in s. JSON
 also gives each fresh ratio. Zero cost has no ratio or first count
 strictly below cost, both printed as null.
@@ -7552,13 +7591,13 @@ honest closure has the same per-shard work at the same denominator
 and avoids the stuffing outlay. The 22,349 honest closures do not
 establish that anyone could hold them alone.
 
-| Stuffed shards | Annual gross SKL per shard | First count below cost |
-| ---: | ---: | ---: |
-| 100 | 693.27–706.99 | 3 |
-| 1,000 | 679.12–692.28 | 3 |
-| 10,000 | 564.02–573.06 | 3 |
-| 50,000 | 321.69–324.61 | 2 |
-| 100,000 | 209.29–210.52 | 1 |
+| Stuffed shards | Annual gross SKL per shard | First count below cost | Year 1 reach |
+| ---: | ---: | ---: | --- |
+| 100 | 693.27–706.99 | 3 | Within both miners’ budgets |
+| 1,000 | 679.12–692.28 | 3 | Above both miners’ budgets |
+| 10,000 | 564.02–573.06 | 3 | Above both miners’ budgets and the spare space at median weight |
+| 50,000 | 321.69–324.61 | 2 | Unreachable for all, including relay |
+| 100,000 | 209.29–210.52 | 1 | Unreachable for all, including relay |
 
 **Accounting and hand check.** Use t's closed count, H's credited
 work and I's epoch purse. Sum `scarcity_micro` over four shards per
@@ -7581,8 +7620,10 @@ below cost is three.
 **Predictions graded, pending review.** Fresh yearly markets under
 the limits above.
 
-1. **Missed.** All three prices were below annual income through
-   50,000 shards at 1 → 1. The predicted range stopped at 1,000.
+1. **Missed.** At 1 → 1 annual income exceeded all three prices for
+   100, 1,000 and 10,000 shards. The prediction stopped at 1,000.
+   Only 100 fit the sampled miners’ budgets. The apparent surplus at
+   50,000 is hypothetical, unreachable even by relay at fixed median.
    No later positive-cost comparison exceeded one. At 30 → 30,
    U instead had positive gross income against zero stuffing cost.
 2. **Missed.** The first count was three for the first three early
