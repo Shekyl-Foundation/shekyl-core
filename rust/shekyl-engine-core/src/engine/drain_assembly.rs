@@ -168,7 +168,7 @@ impl DrainAssemblyError {
 /// **Not caller-supplied** (T-DS-3): the drain always pays the wallet's *own*
 /// principal address, which the orchestrator resolves engine-side from the
 /// master `LocalKeys` and packs into this value. The four public values are
-/// one [`SoloRecipient`]: the message carries no spend secret.
+/// one [`SoloRecipient`](shekyl_crypto_pq::recipient::SoloRecipient): the message carries no spend secret.
 #[derive(Clone)]
 pub(crate) struct DrainDestination {
     spend_pk: [u8; 32],
@@ -179,7 +179,7 @@ pub(crate) struct DrainDestination {
 
 impl DrainDestination {
     /// The principal `address` is the destination. The view key is mapped
-    /// once, inside [`SoloRecipient::of_address`].
+    /// once, inside [`SoloRecipient::of_address`](shekyl_crypto_pq::recipient::SoloRecipient::of_address).
     pub(crate) fn of_address(
         address: &shekyl_address::ShekylAddress,
     ) -> Result<Self, shekyl_crypto_pq::CryptoError> {
@@ -188,7 +188,7 @@ impl DrainDestination {
     }
 
     /// Copy `recipient` into the message. A persona's
-    /// [`shekyl_crypto_pq::PersonaDestination::recipient`] is the usual source
+    /// [`shekyl_crypto_pq::archival_p::PersonaDestination::recipient`] is the usual source
     /// in a test that pays a well-formed principal.
     pub(crate) fn from_recipient(
         recipient: shekyl_crypto_pq::recipient::SoloRecipient<'_>,

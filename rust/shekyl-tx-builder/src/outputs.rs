@@ -127,7 +127,7 @@ impl<'a> RecipientKeys<'a> {
     }
 
     /// The keys of a recipient that is already mapped
-    /// ([`PersonaDestination::recipient`](shekyl_crypto_pq::PersonaDestination::recipient),
+    /// ([`PersonaDestination::recipient`](shekyl_crypto_pq::archival_p::PersonaDestination::recipient),
     /// [`SoloRecipient::mapped`]).
     #[must_use]
     pub fn from_solo(recipient: SoloRecipient<'a>) -> Self {

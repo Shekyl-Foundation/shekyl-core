@@ -6,7 +6,7 @@
 //! How a published `0x07` entry stands against the entry a key set derives.
 //!
 //! The entry is the leaf point `CM` then the record
-//! ([`PQC_LEAF_POINT_LEN`],
+//! ([`PQC_LEAF_POINT_LEN`](shekyl_crypto_pq::leaf_commitment::PQC_LEAF_POINT_LEN),
 //! [`PQC_LEAF_RECORD_LEN`](shekyl_crypto_pq::leaf_commitment::PQC_LEAF_RECORD_LEN)).
 //! The point is what a spend signs for. The record binds the recipient's
 //! claim anchor and the amount, and a claim after a break would need it

@@ -34,8 +34,8 @@ impl<'a> SoloRecipient<'a> {
     /// A recipient whose view key is already the Montgomery image.
     ///
     /// The four values are one recipient. A destination
-    /// ([`crate::PersonaDestination::recipient`],
-    /// [`crate::ExitDestination::recipient`]) is how a produced key set
+    /// ([`crate::archival_p::PersonaDestination::recipient`],
+    /// [`crate::archival_p::ExitDestination::recipient`]) is how a produced key set
     /// becomes one; this constructor is how a caller that already holds
     /// the image assembles it without mapping again.
     #[must_use]
