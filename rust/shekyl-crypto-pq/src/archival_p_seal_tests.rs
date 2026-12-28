@@ -135,6 +135,29 @@ fn the_body_store_key_round_trips_and_has_no_slot() {
     assert_eq!(format!("{key:?}"), "PersonaWrappingKey([REDACTED])");
 }
 
+/// The install makes a half's wrapping key and hands it to the platform's
+/// store through `write_to`; the half reads it back with `from_bytes`. The
+/// bytes written are the whole key and nothing else, and a key read back
+/// opens what the made one sealed. Two made keys differ. Red edits: write
+/// one byte short, or seed `generate` with zeros.
+#[test]
+fn a_made_wrapping_key_written_and_read_back_opens_its_blocks() {
+    let made = PersonaWrappingKey::generate().expect("random");
+    let mut written = Zeroizing::new(Vec::new());
+    made.write_to(&mut *written).expect("write");
+    assert_eq!(written.len(), PERSONA_WRAPPING_KEY_BYTES);
+    let bytes: &[u8; WRAPPING_KEY_BYTES] = written.as_slice().try_into().expect("32 bytes");
+    let read_back = PersonaWrappingKey::from_bytes(bytes);
+
+    let (_, serving) = blocks(SLOT);
+    let sealed = serving.seal(&made).expect("seal");
+    PersonaServingBlock::open(&sealed, &read_back, NET, SLOT).expect("the read-back key opens it");
+
+    let other = PersonaWrappingKey::generate().expect("random");
+    assert_ne!(made.0.as_array(), other.0.as_array());
+    assert_ne!(made.0.as_array(), &[0u8; WRAPPING_KEY_BYTES]);
+}
+
 #[test]
 fn each_header_field_is_refused_by_name_before_decryption() {
     let key = wrapping_key(4);
