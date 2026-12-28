@@ -21,7 +21,9 @@
 //! [`PACE_STEPS_PER_SECOND`](crate::relay::PACE_STEPS_PER_SECOND) steps,
 //! or `none` for the unthrottled control.
 //!
-//! The client is production's: `PFetchClient` with [`Timeouts::DEFAULT`],
+//! The client is production's: `PFetchClient` with [`Timeouts::DEFAULT`]
+//! (with `SERVE_PACE_CLIENT_STALL=off`, the body's gap bound raised to the
+//! whole body's, for the pause measurement, `BA-T65`),
 //! dialling the holder's onion through a real Tor's SOCKS port, verifying
 //! every segment against the expectation and the countersignature against
 //! the holder's receipt key. The pace is outside it. Each fetch dials a
@@ -123,6 +125,26 @@ fn serve_pace_requester() {
     runtime.block_on(request());
 }
 
+/// `SERVE_PACE_CLIENT_STALL`: `ruled`, the client's own bounds
+/// ([`Timeouts::DEFAULT`]), or `off`, the body's gap bound raised to the
+/// whole body's, for the pause measurement (`BA-T65`): a pause the
+/// holder's rule no longer cuts is then not cut by the client either.
+/// Without it, `ruled`.
+fn timeouts_from_env() -> Timeouts {
+    match std::env::var("SERVE_PACE_CLIENT_STALL") {
+        Err(std::env::VarError::NotPresent) => Timeouts::DEFAULT,
+        Ok(text) => match text.as_str() {
+            "ruled" => Timeouts::DEFAULT,
+            "off" => Timeouts {
+                body_stall: Timeouts::DEFAULT.body_total,
+                ..Timeouts::DEFAULT
+            },
+            other => panic!("SERVE_PACE_CLIENT_STALL is ruled or off, not {other:?}"),
+        },
+        Err(err) => panic!("SERVE_PACE_CLIENT_STALL: {err}"),
+    }
+}
+
 async fn request() {
     let info = holder_info(&env("SERVE_PACE_INFO"));
     let socks: SocketAddr = env("SERVE_PACE_SOCKS").parse().expect("a SOCKS address");
@@ -133,6 +155,7 @@ async fn request() {
         .expect("a parallel count");
     let label = env("SERVE_PACE_LABEL");
     let out_path = env("SERVE_PACE_OUT");
+    let timeouts = timeouts_from_env();
     assert!(count > 0 && parallel > 0, "count and parallel are positive");
 
     let target = Arc::new(FetchTarget {
@@ -170,7 +193,7 @@ async fn request() {
                         *n - 1
                     };
                     let run = relay::open_relay(socks, pace).await;
-                    let client = PFetchClient::with_timeouts(run.addr(), Timeouts::DEFAULT);
+                    let client = PFetchClient::with_timeouts(run.addr(), timeouts);
                     let header = RequestHeader::fresh(anchor, BlockHash::from_bytes(ANCHOR_HASH))
                         .expect("the OS random source");
                     let start = now_ms();

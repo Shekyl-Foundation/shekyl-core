@@ -1,0 +1,72 @@
+clock: holder minus requester, from the accept against the dial end of whole fetches: median -250 ms
+
+16384 unshaped: fetches 12 classes {'whole': 12}
+  holder: conns +12 served +12 stall_cuts +0 whole_response_cuts +0 peer_gone +0 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 1.01 s; waits >= 15/20/25/30 s: [0, 0, 0, 0]; connections with one: [0, 0, 0, 0]
+  whole fetch times: median 10.5 s, 5.8 to 13.2 s
+  first fill less the ask: median 114,772, largest 114,772 (12 connections)
+  refills less the ask: median 49,152, largest 835,584 (261 refills)
+
+16384 7000: fetches 12 classes {'whole': 12}
+  holder: conns +12 served +12 stall_cuts +0 whole_response_cuts +0 peer_gone +0 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 16.23 s; waits >= 15/20/25/30 s: [1, 0, 0, 0]; connections with one: [1, 0, 0, 0]
+  whole fetch times: median 480.9 s, 480.1 to 486.6 s
+  first fill less the ask: median 114,772, largest 114,772 (12 connections)
+  refills less the ask: median 49,152, largest 114,688 (515 refills)
+
+16384 5000: fetches 12 classes {"ended by the requester's bound": 12}
+  holder: conns +12 served +12 stall_cuts +0 whole_response_cuts +0 peer_gone +0 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 22.53 s; waits >= 15/20/25/30 s: [139, 6, 0, 0]; connections with one: [12, 6, 0, 0]
+  first fill less the ask: median 114,772, largest 114,772 (12 connections)
+  refills less the ask: median 49,152, largest 114,688 (516 refills)
+  not whole at the requester: w16384-5000-ns1-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 323,619 bytes
+  not whole at the requester: w16384-5000-ns1-f2-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 323,619 bytes
+  not whole at the requester: w16384-5000-ns1-f3-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 319,137 bytes
+  not whole at the requester: w16384-5000-ns1-f4-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 333,081 bytes
+  not whole at the requester: w16384-5000-ns2-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 327,603 bytes
+  not whole at the requester: w16384-5000-ns2-f2-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 327,603 bytes
+  not whole at the requester: w16384-5000-ns2-f3-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 326,109 bytes
+  not whole at the requester: w16384-5000-ns2-f4-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 343,539 bytes
+  not whole at the requester: w16384-5000-ns3-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 325,611 bytes
+  not whole at the requester: w16384-5000-ns3-f2-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 315,153 bytes
+  not whole at the requester: w16384-5000-ns3-f3-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 317,145 bytes
+  not whole at the requester: w16384-5000-ns3-f4-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 347,025 bytes
+
+65536 unshaped: fetches 12 classes {'whole': 12}
+  holder: conns +12 served +12 stall_cuts +0 whole_response_cuts +0 peer_gone +0 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 0.89 s; waits >= 15/20/25/30 s: [0, 0, 0, 0]; connections with one: [0, 0, 0, 0]
+  whole fetch times: median 9.6 s, 7.9 to 13.0 s
+  first fill less the ask: median 65,620, largest 65,620 (12 connections)
+  refills less the ask: median 0, largest 589,824 (288 refills)
+
+65536 7000: fetches 12 classes {'whole': 11, 'ended in transit': 1}
+  holder: conns +12 served +11 stall_cuts +0 whole_response_cuts +0 peer_gone +1 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 14.78 s; waits >= 15/20/25/30 s: [0, 0, 0, 0]; connections with one: [0, 0, 0, 0]
+  whole fetch times: median 481.5 s, 479.6 to 515.3 s
+  first fill less the ask: median 65,620, largest 65,620 (12 connections)
+  refills less the ask: median 0, largest 65,536 (480 refills)
+  not whole at the requester: w65536-7000-ns6-f4-t1 holder peer-gone:ConnectionReset, requester Stall(Truncated { declared: 3002859, received: 340632 }): written and not delivered 380,264 bytes
+
+65536 5000: fetches 13 classes {"ended by the requester's bound": 10, 'cut at the holder (whole response)': 2, 'not reached': 1}
+  holder: conns +12 served +10 stall_cuts +0 whole_response_cuts +2 peer_gone +0 no_head +0 refused +0
+  join: 12 rows joined of 12 dialled; 12 connections in the arm; unjoined connections []
+  waits: longest 23.09 s; waits >= 15/20/25/30 s: [169, 6, 0, 0]; connections with one: [12, 4, 0, 0]
+  first fill less the ask: median 65,620, largest 65,620 (12 connections)
+  refills less the ask: median 0, largest 65,536 (513 refills)
+  not whole at the requester: w65536-5000-ns4-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 351,507 bytes
+  not whole at the requester: w65536-5000-ns4-f2-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 327,105 bytes
+  not whole at the requester: w65536-5000-ns4-f3-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 357,483 bytes
+  not whole at the requester: w65536-5000-ns4-f4-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 331,089 bytes
+  not whole at the requester: w65536-5000-ns5-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 326,607 bytes
+  not whole at the requester: w65536-5000-ns5-f2-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 341,049 bytes
+  not whole at the requester: w65536-5000-ns5-f3-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 327,603 bytes
+  not whole at the requester: w65536-5000-ns5-f4-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 334,575 bytes
+  not whole at the requester: w65536-5000-ns6-f1-t1 holder whole, requester Stall(BodyTimeout): written and not delivered 357,483 bytes
+  not whole at the requester: w65536-5000-ns6-f2-t1 holder whole-response-cut, requester Stall(BodyTimeout): written and not delivered 453,842 bytes
+  not whole at the requester: w65536-5000-ns6-f3-t2 holder whole, requester Stall(BodyTimeout): written and not delivered 362,463 bytes
+  not whole at the requester: w65536-5000-ns6-f4-t1 holder whole-response-cut, requester Stall(BodyTimeout): written and not delivered 502,964 bytes
