@@ -11,7 +11,7 @@
 //! ([`BackingSet`](crate::engine::backing_set::BackingSet)).
 
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_engine_state::SpendHorizon;
+use shekyl_engine_state::{with_spend_rule, SpendHorizon};
 use shekyl_types::{GlobalOutputIndex, PSlot};
 
 use super::{BondAssemblyError, SpentRecordsDurablyPruned};
@@ -54,7 +54,8 @@ where
         .into_iter()
         .find(|r| r.p_slot == p_slot && r.gindex == gindex)
         .ok_or(BondAssemblyError::PlanFundingGone)?;
-    if !record.ready(horizon) {
+    let ready = with_spend_rule!(horizon, |rule| record.ready(rule));
+    if !ready {
         let in_tree = horizon
             .reference()
             .is_some_and(|r| shekyl_curve_tree::in_tree_at_reference(record.spendable_height, r));
