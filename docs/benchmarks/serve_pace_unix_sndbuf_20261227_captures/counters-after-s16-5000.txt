@@ -1,0 +1,11 @@
+label after-s16-5000
+utc_ms 1798407068347
+conns 36
+served 23
+stall_cuts 1
+whole_response_cuts 11
+peer_gone 1
+no_head 0
+refused 0
+longest_wait_ms 30001
+end

@@ -17,6 +17,7 @@ mod support;
 use std::thread;
 use std::time::Duration;
 
+use shekyl_levin::CAP_RESPONSE_TXPOOL_COMPLEMENT;
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::{CloseKind, Command};
 use shekyl_relay::owner::{Admit, QUESTIONS};
@@ -156,6 +157,36 @@ fn a_complement_request_is_answered_from_the_pool() {
         asked,
         Asked::Complement(known) if known.len() == 2
     )));
+}
+
+/// **A pool many answers deep is walked one answer's worth.** A 2010 that
+/// names little would otherwise make this node copy its whole pool for one
+/// 2018. The pool yields each transaction as the walk reaches it, and the
+/// walk ends at the first transaction left for the next answer, which is
+/// `more`.
+/// Red edit: in `first_batch`, keep walking once the answer is full.
+#[test]
+fn a_pool_many_answers_deep_is_walked_one_answers_worth() {
+    let len = usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT / 4).expect("a length");
+    let pool: Vec<Vec<u8>> = (0..20u8).map(|n| vec![n; len]).collect();
+    let rig = Rig::build(Build::default());
+    rig.pool.set_complement(pool.clone());
+    let mut peer = rig.inbound(1);
+    let (request, cells) = txpool_complement(vec![[1; 32]]);
+    peer.inject_blocking(cells);
+    let answer = rig.read_answer(&mut peer, request);
+    assert!(answer.more, "the pool is many answers deep");
+    assert_eq!(answer.txs.len(), 3, "a quarter of the cap each: three fit");
+    assert_eq!(
+        answer.txs,
+        pool[..3].to_vec(),
+        "one answer's worth, in order"
+    );
+    assert_eq!(
+        rig.pool.complement_reached(),
+        4,
+        "the three the answer carries and the one that closed it"
+    );
 }
 
 /// **A session does not wait on the pool** (`LO-4`). A peer's 2010 is a

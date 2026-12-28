@@ -1,0 +1,11 @@
+label after-s32-5000
+utc_ms 1798406427673
+conns 36
+served 21
+stall_cuts 5
+whole_response_cuts 10
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 30001
+end

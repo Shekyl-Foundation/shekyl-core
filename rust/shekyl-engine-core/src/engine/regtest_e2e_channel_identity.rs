@@ -5,7 +5,7 @@
 
 //! A wallet that holds another real node's bundle (RT-W12 acceptance 3): a
 //! real `shekyld` closes after message 1 because the message was made for
-//! another node, and the wallet server says `-29217 CHANNEL_NOT_RECOGNISED`
+//! another node, and the wallet server says `-29217 CHANNEL_UNRECOGNISED`
 //! with the bundle, network and channel-version advice, once, and does not
 //! dial that node again. The wallet server's side of both identity failures,
 //! this one and a proof the bundle does not verify, is also held against

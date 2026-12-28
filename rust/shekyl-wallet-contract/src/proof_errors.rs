@@ -31,11 +31,11 @@ impl From<ProofsError> for WalletRpcError {
             }
             ProofsError::NoProvableOutputs(detail) => {
                 tracing::info!(detail = %detail, "proof request had no provable outputs");
-                WalletRpcError::ProofNoProvableOutputs
+                WalletRpcError::ProofOutputsEmpty
             }
             ProofsError::TxNotFound(txid) => {
                 tracing::info!(txid = %txid, "proof-named tx unknown to the daemon");
-                WalletRpcError::ProofTxNotFound
+                WalletRpcError::ProofTxUnknown
             }
             ProofsError::TxUnconfirmed(txid) => {
                 tracing::info!(txid = %txid, "reserve locator names a pooled (unconfirmed) tx");
@@ -86,11 +86,11 @@ mod tests {
             ),
             (
                 ProofsError::NoProvableOutputs("x".into()),
-                WalletRpcErrorCode::ProofNoProvableOutputs,
+                WalletRpcErrorCode::ProofOutputsEmpty,
             ),
             (
                 ProofsError::TxNotFound("ab".repeat(32)),
-                WalletRpcErrorCode::ProofTxNotFound,
+                WalletRpcErrorCode::ProofTxUnknown,
             ),
             (
                 ProofsError::TxUnconfirmed("cd".repeat(32)),

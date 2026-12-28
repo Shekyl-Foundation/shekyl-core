@@ -135,13 +135,23 @@ use crate::probe::{recognise, Head, Probes, Recognised};
 use crate::provider::{ShardBody, ShardProvider};
 use crate::serve_counters::{ServeCounterReader, ServeCounterWriter};
 use shekyl_archival_retention::{PassRequestHeader, PassTranscript, PASS_NONCE_LEN};
-use shekyl_types::{BlockHeight, SHARD_LENGTH};
+use shekyl_types::BlockHeight;
 
 // Sibling of this file, not `serve/delivery.rs`: the endpoint stays one
 // module, and the digest type is private to it.
 #[path = "delivery.rs"]
 mod delivery;
 use delivery::{read_and_fold, BodyDigest, Folded};
+
+// Sibling of this file: the endpoint stays one module, and the send buffer's
+// two installs live beside the connection handler.
+#[path = "send_buffer.rs"]
+mod send_buffer;
+use send_buffer::install_listener_send_buffer;
+#[cfg(any(test, feature = "bench-internals"))]
+pub use send_buffer::{
+    EffectiveSendBuffer, EffectiveSendBufferError, InstalledSendBuffer, InstalledSendBufferError,
+};
 
 // The route grammar this endpoint answers — `GET /shard/{id}`, the
 // `application/octet-stream` content type, the request header's name and
@@ -207,74 +217,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(600);
 /// below the daemon (`SH-3`), and that lateness is not a stall.
 ///
 /// The clock can only see what the kernel reports, so it measures the peer
-/// only while the send buffer is small: see [`SEND_BUFFER_BYTES`].
+/// only while the send buffer is small: see [`send_buffer::SEND_BUFFER_BYTES`].
 const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The send buffer asked for on every accepted connection.
-///
-/// A full socket is reported writable again only once enough of its buffer
-/// has drained: on Linux a third, and nothing here relies on less than all
-/// of it. So a buffer has to drain inside [`WRITE_STALL_TIMEOUT`] at the
-/// slowest pace this endpoint serves, or that clock runs out on a peer that
-/// never stopped reading. That pace is a whole shard in [`WRITE_TIMEOUT`],
-/// 5,000 bytes a second, which drains 150,000 bytes in the stall bound.
-/// Linux doubles the size asked for (`socket(7)`, `SO_SNDBUF`), so the
-/// buffer is 131,072 bytes.
-///
-/// Left alone, Linux grows the buffer to 4 MiB, more than a whole shard.
-/// The persona then has most of the body accepted at once and hears nothing
-/// for minutes while a slow circuit drains it.
-///
-/// It is also what keeps the persona from reading, hashing and signing a
-/// shard for a requester that has gone: this end's kernel holds no more than
-/// this ahead of the peer's.
-///
-/// **What it does not bound.** The peer's receive buffer is the peer's. One
-/// that takes a great deal at once makes its kernel grow that buffer, which
-/// then opens its window only after about 260 KB has been read. Such a peer
-/// is still cut if it then reads slower than about 9 KB/s. A Tor held to
-/// 10 KB/s kept the buffer it started with (measured 2026-12-20, #1928).
-const SEND_BUFFER_BYTES: u32 = 64 * 1024;
-
-/// How many times the kernel multiplies the size passed to `SO_SNDBUF`.
-/// Linux doubles it (`socket(7)`). Every other system we ship keeps the
-/// size asked.
-const SEND_BUFFER_KERNEL_SCALE: u32 = if cfg!(target_os = "linux") { 2 } else { 1 };
-
-const _: () = {
-    let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
-    // `as`: a `u32` widened, in a const.
-    assert!(
-        2 * SEND_BUFFER_BYTES as u64 <= pace * WRITE_STALL_TIMEOUT.as_secs(),
-        "the send buffer drains inside the stall bound at the slowest pace served"
-    );
-    assert!(
-        SEND_BUFFER_BYTES.is_multiple_of(SEND_BUFFER_KERNEL_SCALE),
-        "the kernel scale divides the send buffer"
-    );
-};
-
-/// The size to pass to `SO_SNDBUF` so the effective buffer is
-/// [`SEND_BUFFER_BYTES`] (`SH-Q4`).
-///
-/// Linux doubles what is asked, so the asked size is the effective size
-/// divided by [`SEND_BUFFER_KERNEL_SCALE`]. Today's TCP listener still asks
-/// for [`SEND_BUFFER_BYTES`] itself; the Unix-socket cutover is what switches
-/// it. The serve-pace probe asks for this, and reads the effective size back.
-#[cfg(any(test, feature = "bench-internals"))]
-#[doc(hidden)]
-#[must_use]
-pub fn send_buffer_to_ask() -> usize {
-    send_buffer_effective() / usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits")
-}
-
-/// [`SEND_BUFFER_BYTES`] as a `usize`: the effective buffer `SH-Q4` rules.
-#[cfg(any(test, feature = "bench-internals"))]
-#[doc(hidden)]
-#[must_use]
-pub fn send_buffer_effective() -> usize {
-    usize::try_from(SEND_BUFFER_BYTES).expect("the send buffer fits usize")
-}
 
 /// Internal read/write granularity for the shard body.
 ///
@@ -323,16 +267,16 @@ pub const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(10);
 /// Do not add one back.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// An ephemeral loopback listener whose accepted connections have a send
-/// buffer of [`SEND_BUFFER_BYTES`].
+/// An ephemeral loopback listener. Accepted connections inherit a send
+/// buffer of [`send_buffer::SEND_BUFFER_BYTES`] asked, which the kernel
+/// multiplies by [`send_buffer::SEND_BUFFER_KERNEL_SCALE`].
 ///
 /// The size is set on the listening socket, before anyone knows its port.
 /// Accepted sockets inherit it, and setting it turns the kernel's own
 /// sizing off.
 async fn loopback_listener() -> io::Result<TcpListener> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-    let bytes = usize::try_from(SEND_BUFFER_BYTES).expect("64 KiB fits usize");
-    socket2::SockRef::from(&listener).set_send_buffer_size(bytes)?;
+    install_listener_send_buffer(&listener)?;
     Ok(listener)
 }
 

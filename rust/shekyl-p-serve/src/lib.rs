@@ -134,9 +134,9 @@ pub use probe::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable, Pro
 pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, StoreShardProvider};
 #[cfg(any(test, feature = "bench-internals"))]
 pub use serve::{
-    prehead_in_memory, read_and_fold_in_memory, send_buffer_effective, send_buffer_to_ask,
-    serve_accepted, serve_one_in_memory, CompletedResponse, ConnectionDone, HeadMiss,
-    InMemoryServe, ACCEPT_ERROR_BACKOFF,
+    prehead_in_memory, read_and_fold_in_memory, serve_accepted, serve_one_in_memory,
+    CompletedResponse, ConnectionDone, EffectiveSendBuffer, EffectiveSendBufferError, HeadMiss,
+    InMemoryServe, InstalledSendBuffer, InstalledSendBufferError, ACCEPT_ERROR_BACKOFF,
 };
 pub use serve::{
     PServeEndpoint, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, REQUEST_HEADER_NAME,

@@ -49,7 +49,7 @@ pub async fn dispatch(
                     method: method.to_owned(),
                     reason,
                 },
-                None => WalletRpcError::MethodNotFound(method.to_owned()),
+                None => WalletRpcError::MethodUnknown(method.to_owned()),
             },
         );
     };
@@ -226,11 +226,11 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     /// A RESERVED-but-unimplemented method still falls through to
-    /// `MethodNotFound`. Kept alongside the rescan case above: routing
+    /// `MethodUnknown`. Kept alongside the rescan case above: routing
     /// new methods must not blur the line between "designed but not
     /// built" (`-32601`) and "built, but the call is refused". (The
     /// example was `sign_message` until PR-SM-2 implemented it, then
@@ -247,7 +247,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::MethodNotFound);
+        assert_eq!(err.code(), WalletRpcErrorCode::MethodUnknown);
     }
 
     /// The names a Monero client would try for the user freeze are REJECTED
@@ -261,7 +261,7 @@ mod tests {
             let err = dispatch(&tenants, method, &json!({}), KdfParams::default())
                 .await
                 .unwrap_err();
-            assert_eq!(err.code(), WalletRpcErrorCode::MethodNotFound, "{method}");
+            assert_eq!(err.code(), WalletRpcErrorCode::MethodUnknown, "{method}");
             let message = err.message();
             assert!(
                 message.starts_with(&format!("{method} is not offered")),
@@ -287,7 +287,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::MethodNotFound);
+        assert_eq!(err.code(), WalletRpcErrorCode::MethodUnknown);
         let message = err.message();
         assert!(message.starts_with("stake_in is not offered"), "{message}");
         assert!(message.contains("stake funds a new persona"), "{message}");
@@ -306,8 +306,8 @@ mod tests {
                 .unwrap_err();
             assert_eq!(
                 err.code(),
-                WalletRpcErrorCode::WalletNotOpen,
-                "{method} must hit the wallet gate, not MethodNotFound"
+                WalletRpcErrorCode::WalletClosed,
+                "{method} must hit the wallet gate, not MethodUnknown"
             );
         }
     }
@@ -326,11 +326,11 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     /// `verify_message` is SESSION-LESS (SM-R-6): with no wallet open it
-    /// must never answer `WalletNotOpen`. A malformed signature string is
+    /// must never answer `WalletClosed`. A malformed signature string is
     /// the shape-first `-32602` refusal.
     ///
     /// Deliberately the default (current-thread) test flavor: the
@@ -362,7 +362,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     #[tokio::test]
@@ -371,7 +371,7 @@ mod tests {
         let err = dispatch(&tenants, "refresh", &json!({}), KdfParams::default())
             .await
             .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     #[tokio::test]
@@ -397,13 +397,13 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     #[tokio::test]
     async fn check_tx_proof_is_wallet_less_and_gates_on_params_first() {
         // No wallet is open; the wallet-less check must NOT answer
-        // WalletNotOpen. With an undecodable address it refuses -29100
+        // WalletClosed. With an undecodable address it refuses -29100
         // before dialing the (unreachable) test daemon.
         let tenants = test_tenants();
         let err = dispatch(
@@ -419,7 +419,7 @@ mod tests {
 
     /// Both note methods are routed, not RESERVED.
     ///
-    /// The pin that matters is `WalletNotOpen` rather than `MethodNotFound`:
+    /// The pin that matters is `WalletClosed` rather than `MethodUnknown`:
     /// dropping either arm from the table above sends the call to the
     /// `other =>` fallthrough, and every client loses the ability to annotate
     /// or read back a transaction while the crate's tests stay green. The
@@ -438,7 +438,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
 
         let err = dispatch(
             &tenants,
@@ -448,7 +448,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 
     /// The staking actions are routed, not RESERVED: with no
@@ -467,7 +467,7 @@ mod tests {
             let err = dispatch(&tenants, method, &params, KdfParams::default())
                 .await
                 .unwrap_err();
-            assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen, "{method}");
+            assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed, "{method}");
         }
     }
 
@@ -504,7 +504,7 @@ mod tests {
         let err = dispatch(&tenants, "getbalance", &Value::Null, KdfParams::default())
             .await
             .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::MethodNotFound);
+        assert_eq!(err.code(), WalletRpcErrorCode::MethodUnknown);
     }
 
     #[tokio::test]
@@ -513,6 +513,6 @@ mod tests {
         let err = dispatch(&tenants, "get_balance", &json!({}), KdfParams::default())
             .await
             .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::WalletNotOpen);
+        assert_eq!(err.code(), WalletRpcErrorCode::WalletClosed);
     }
 }
