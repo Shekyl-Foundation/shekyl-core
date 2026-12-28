@@ -219,7 +219,7 @@ pub(crate) trait PendingTxEngine: Send + Sync + 'static {
         source: shekyl_engine_state::KeySet,
         to: crate::engine::pending::TxDestination,
         priority: crate::engine::pending::FeePriority,
-    ) -> impl Future<Output = Result<crate::engine::pending::BuiltSweep, SendError>> + Send;
+    ) -> impl Future<Output = Result<crate::engine::transfer::BuiltSweep, SendError>> + Send;
 
     /// Submit the named reservation to the daemon.
     ///

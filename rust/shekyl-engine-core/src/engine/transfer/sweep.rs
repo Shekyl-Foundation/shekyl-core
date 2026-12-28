@@ -35,7 +35,7 @@ use super::super::ledger_spend::SpendView;
 use super::super::output_selector::{
     OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs,
 };
-use super::super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
+use super::super::pending::{FeePriority, PendingTx, TxDestination, TxRecipient, TxRequest};
 use super::super::signer::Signer;
 use super::super::stake_engine::split_across_minimum_outputs;
 use super::super::traits::key::FeeDirective;
@@ -45,6 +45,20 @@ use super::engine::{BuildSelected, LocalPendingTx};
 use super::reserve::PricedSelection;
 use super::support::build_error_kind;
 use super::types::PendingTxState;
+
+/// A sweep the pending-tx engine has built and not submitted.
+///
+/// [`PendingTx`] is the reservation, submitted and discarded as a payment's
+/// is. `candidates_left` is how many of the key set's candidates the input
+/// limit did not take. The next sweep moves them. Zero means this sweep
+/// took every candidate.
+#[derive(Clone, Debug)]
+pub(crate) struct BuiltSweep {
+    /// The reservation.
+    pub(crate) pending: PendingTx,
+    /// Candidates left on the key set.
+    pub(crate) candidates_left: usize,
+}
 
 /// What a build is asked to do.
 pub(crate) enum BuildPlan {

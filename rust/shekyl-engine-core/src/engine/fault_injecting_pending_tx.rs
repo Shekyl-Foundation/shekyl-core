@@ -19,10 +19,9 @@ use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
 use super::error::{PendingTxError, SendError, SubmitError};
-use super::pending::{
-    BuiltSweep, OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest,
-};
+use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
+use super::transfer::BuiltSweep;
 
 /// Composable failure-injection wrapper over any
 /// [`PendingTxEngine`] implementor.

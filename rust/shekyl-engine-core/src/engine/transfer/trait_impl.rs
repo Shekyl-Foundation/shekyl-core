@@ -20,7 +20,7 @@ use super::super::fee_snapshot::FeeSnapshotSource;
 use super::super::held_sends::UnheldSend;
 use super::super::output_selector::OutputSelector;
 use super::super::pending::{
-    BuiltSweep, OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
+    OutstandingReservations, PendingTx, ReservationId, SubmitReceipt, TxHash, TxRequest,
 };
 use super::super::signer::Signer;
 use super::super::submit_lifecycle::{HeldSendFact, HostAnswer, ReleasePersistence, WatchdogHost};
@@ -29,6 +29,7 @@ use super::super::traits::{PendingTxEngine, WipeMark};
 use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::LocalPendingTx;
 use super::sweep::BuildPlan;
+use super::sweep::BuiltSweep;
 use super::types::RescanRequest;
 
 // ============================================================================
