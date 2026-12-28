@@ -118,40 +118,45 @@ impl Port {
     }
 }
 
-/// One answer's worth of `txs`, in order, whose encoded answer is within
-/// `cap`, and whether any transaction one answer could carry was left for
-/// the next. Filled by the answer's exact encoded size
+/// One answer's worth of what the asker lacks, in order, whose encoded
+/// answer is within `cap`, and whether any transaction one answer could
+/// carry was left for the next. Filled by the answer's exact encoded size
 /// ([`ResponseTxpoolComplementSize`]), so at [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]
-/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A blob no
-/// answer can carry is left out, and does not count as more: the pool holds
-/// none, and the asker would otherwise ask for ever.
-fn first_batch(txs: Vec<Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
+/// every transaction of up to `MAX_TX_SIZE` bytes is carried. A transaction
+/// no answer can carry is left out, and does not count as more: the pool
+/// holds none, and the asker would otherwise ask for ever.
+///
+/// `lacking` produces each blob as the walk reaches it. The walk ends at
+/// the first blob another answer could carry, so that blob is produced and
+/// not kept, and nothing after it is reached.
+fn first_batch(lacking: impl IntoIterator<Item = Vec<u8>>, cap: u64) -> (Vec<Vec<u8>>, bool) {
     let mut batch = Vec::new();
     let mut size = ResponseTxpoolComplementSize::EMPTY;
-    let mut more = false;
-    for tx in txs {
-        if ResponseTxpoolComplementSize::EMPTY
-            .with(tx.len())
-            .encoded_len()
-            > cap
-        {
+    for tx in lacking {
+        let len = tx.len();
+        if ResponseTxpoolComplementSize::EMPTY.with(len).encoded_len() > cap {
             continue;
         }
-        let with = size.with(tx.len());
-        if !more && with.encoded_len() <= cap {
-            size = with;
-            batch.push(tx);
-        } else {
-            more = true;
+        let with = size.with(len);
+        if with.encoded_len() > cap {
+            return (batch, true);
         }
+        size = with;
+        batch.push(tx);
     }
-    (batch, more)
+    (batch, false)
+}
+
+/// One 2018 from the transactions `lacking` yields, filled to
+/// [`CAP_RESPONSE_TXPOOL_COMPLEMENT`]. The relay's answer to a 2010.
+pub fn answer_batch(lacking: impl IntoIterator<Item = Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
+    first_batch(lacking, CAP_RESPONSE_TXPOOL_COMPLEMENT)
 }
 
 /// Make the pool's answer to a 2010 into its one 2018, and send it as the
 /// reply `asked` owes. `taken` is held until the reply is queued.
 fn answer_complement(session: &Established, made: MakeComplement, asked: Asked, taken: Taken) {
-    let (txs, more) = first_batch(made(), CAP_RESPONSE_TXPOOL_COMPLEMENT);
+    let (txs, more) = answer_batch(made());
     // One request, one answer: the asker asks again, naming what it now
     // holds, for the next batch.
     let reply = Reply::TxpoolComplement(ResponseTxpoolComplement { txs, more });
