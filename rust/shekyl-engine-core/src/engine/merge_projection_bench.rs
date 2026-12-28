@@ -112,6 +112,7 @@ fn unpopulated_transfer(seed: u64) -> TransferDetails {
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(100) + SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }
