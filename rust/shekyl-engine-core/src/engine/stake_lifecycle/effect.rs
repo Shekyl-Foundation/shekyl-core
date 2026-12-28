@@ -92,6 +92,15 @@ pub(crate) enum Effect {
     /// An invariant was broken: an event `step` treats as a defect. Nothing
     /// changed; the owner raises the internal-fault alarm.
     Defect { what: &'static str },
+    /// A save that needs a confirmed write came back applied and
+    /// unconfirmed, and the owner holds (`STAKE_LIFECYCLE.md` §6.0): staking
+    /// cannot go on until the wallet's storage confirms writes, and a due
+    /// bond post may be missed. The owner raises the operator's alarm.
+    /// Raised once for a hold, however many writes stay unconfirmed in it.
+    HoldRaised,
+    /// A write was confirmed while the owner held: the alarm clears, and
+    /// what the hold kept from starting is built again.
+    HoldCleared,
 }
 
 impl Effect {
@@ -119,7 +128,40 @@ impl Effect {
             | Self::StartRound { .. }
             | Self::EndRound { .. }
             | Self::GatherShows { .. }
-            | Self::Defect { .. } => false,
+            | Self::Defect { .. }
+            | Self::HoldRaised
+            | Self::HoldCleared => false,
+        }
+    }
+
+    /// Whether this effect starts building a funding or a proof, which a
+    /// hold keeps from starting (§6.0): the work whose save would need a
+    /// confirmed write to send what it built.
+    pub(super) fn starts_work(&self) -> bool {
+        match self {
+            Self::StartFunding { .. } | Self::StartRound { .. } | Self::ResendFunding { .. } => {
+                true
+            }
+            Self::Answer { .. }
+            | Self::Save { .. }
+            | Self::StartGather { .. }
+            | Self::PokeGather { .. }
+            | Self::EndGather { .. }
+            | Self::EndFunding { .. }
+            | Self::SubmitFunding { .. }
+            | Self::Ledger { .. }
+            | Self::AskFates { .. }
+            | Self::BeginServing { .. }
+            | Self::EndServing { .. }
+            | Self::AskReference { .. }
+            | Self::HandReference { .. }
+            | Self::RebindSaved { .. }
+            | Self::EndRound { .. }
+            | Self::Submit { .. }
+            | Self::GatherShows { .. }
+            | Self::Defect { .. }
+            | Self::HoldRaised
+            | Self::HoldCleared => false,
         }
     }
 }

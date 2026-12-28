@@ -77,6 +77,15 @@ impl Subject {
             || (self.decides_for_the_user() && self.undo.acts_after_a_load())
     }
 
+    /// Whether the save answers a user's ask, done on its commit or
+    /// refused on its undo: a hold never keeps it from running (§6.0).
+    pub(super) fn answers_an_ask(&self) -> bool {
+        self.commit
+            .iter()
+            .chain(&self.undo.effects)
+            .any(|effect| matches!(effect, Effect::Answer { .. }))
+    }
+
     /// Whether the commit answers a user's ask as done: the save is the
     /// user's decision.
     fn decides_for_the_user(&self) -> bool {

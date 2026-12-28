@@ -42,10 +42,11 @@ mod save_tests;
 mod tests;
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
 
-use self::admit::Work;
+use self::admit::{TickStage, Work};
 use self::deliver::Delivery;
 use self::save::Subject;
 use self::state::{SaveSlot, State};
@@ -97,6 +98,22 @@ pub(crate) struct Lifecycle {
     /// Work admitted and not yet run, in order. The head waits while it
     /// would start a save and the slot is full.
     queue: VecDeque<Work>,
+    /// The hold (§6.0): a save that needs a confirmed write came back
+    /// applied and unconfirmed, and no confirmed write has come since.
+    /// While it holds, nothing starts a funding or a proof, no tick starts
+    /// a save that needs a confirmed write, and each tick writes the state
+    /// as it is, which needs neither. It lives for the session only: the
+    /// file is not where a storage that does not confirm is recorded.
+    hold: Option<Hold>,
+}
+
+/// What a hold keeps.
+#[derive(Debug, Default)]
+struct Hold {
+    /// The last tick that ran in the hold, run again when it clears: a tick
+    /// is the scan's reading as it stands, so running it again is the
+    /// same as its next arrival.
+    tick: Option<Arc<Tick>>,
 }
 
 impl Lifecycle {
@@ -112,6 +129,7 @@ impl Lifecycle {
         let mut lifecycle = Self {
             state,
             queue: VecDeque::new(),
+            hold: None,
         };
         let mut effects = Vec::new();
         lifecycle.enqueue(admit::admit(
@@ -134,6 +152,7 @@ impl Lifecycle {
             self.state.wallet.synced = tick.scanned_through;
         }
         let closing = matches!(event, WorldEvent::Close | WorldEvent::Shutdown);
+        let ticking = matches!(event, WorldEvent::Tick(_));
         if self.state.closed && !matches!(event, WorldEvent::Saved { .. }) {
             return Vec::new();
         }
@@ -147,9 +166,12 @@ impl Lifecycle {
             event => {
                 let work = admit::admit(&self.state, event);
                 self.enqueue(work);
-                let effects = self.run();
+                let mut effects = self.run();
                 if closing {
                     self.state.closed = true;
+                }
+                if ticking {
+                    effects.extend(self.probe());
                 }
                 effects
             }
@@ -164,33 +186,56 @@ impl Lifecycle {
     fn run(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
         while let Some(work) = self.queue.pop_front() {
-            match work {
+            let waits = match work {
                 Work::Tick(tick, stage) => {
+                    if let Some(hold) = &mut self.hold {
+                        hold.tick = Some(Arc::clone(&tick));
+                    }
                     let deliveries = admit::tick_stage(&self.state, &tick, stage);
                     for delivery in deliveries.into_iter().rev() {
-                        self.queue.push_front(Work::Deliver(delivery));
+                        self.queue.push_front(Work::Staged(delivery));
                     }
+                    false
                 }
-                Work::Deliver(Delivery::Saved { seq, outcome }) => {
-                    effects.extend(self.saved(seq, outcome));
-                }
-                Work::Deliver(delivery) => {
-                    let mut next = self.state.clone();
-                    let step = deliver_to(&mut next, delivery.clone());
-                    if step.save.is_some() && self.state.save.is_some() {
-                        // One file save is in flight: the queue waits for it.
-                        self.queue.push_front(Work::Deliver(delivery));
-                        break;
-                    }
-                    self.state = next;
-                    effects.extend(step.now);
-                    if let Some(subject) = step.save {
-                        effects.push(self.start_save(subject));
-                    }
-                }
+                Work::Deliver(delivery) => self.run_one(delivery, false, &mut effects),
+                Work::Staged(delivery) => self.run_one(delivery, true, &mut effects),
+            };
+            if waits {
+                break;
             }
         }
         effects
+    }
+
+    /// Run one delivery; `staged` says a tick's stage made it. Returns
+    /// whether it waits at the head for the slot.
+    fn run_one(&mut self, delivery: Delivery, staged: bool, effects: &mut Vec<Effect>) -> bool {
+        if let Delivery::Saved { seq, outcome } = delivery {
+            effects.extend(self.saved(seq, outcome));
+            return false;
+        }
+        let mut next = self.state.clone();
+        let step = deliver_to(&mut next, delivery.clone());
+        if self.hold.is_some() && held_back(&step, staged) {
+            // Nothing of it runs: what it would start is made again once
+            // the hold clears.
+            return false;
+        }
+        if step.save.is_some() && self.state.save.is_some() {
+            // One file save is in flight: the queue waits for it.
+            self.queue.push_front(if staged {
+                Work::Staged(delivery)
+            } else {
+                Work::Deliver(delivery)
+            });
+            return true;
+        }
+        self.state = next;
+        effects.extend(step.now);
+        if let Some(subject) = step.save {
+            effects.push(self.start_save(subject));
+        }
+        false
     }
 
     /// Put `subject` in the empty slot and seal the state as it now is.
@@ -203,20 +248,39 @@ impl Lifecycle {
         }
     }
 
+    /// The hold's probe, after a tick: write the state as it is, when no
+    /// save is in flight. Its write needs no confirmed one, and its
+    /// outcome is what tells the owner the storage confirms writes again.
+    fn probe(&mut self) -> Vec<Effect> {
+        if self.hold.is_some() && self.state.save.is_none() && !self.state.closed {
+            vec![self.start_save(Subject::write_back())]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// `S1(seq)` or `S2(seq)`: run the slot's commit or undo. A write that
     /// applied with its durability unconfirmed commits a save that does not
     /// need a confirmed one ([`Subject::needs_confirmed`]). One that does is
     /// undone, sending nothing, and the undone state is written back, so the
     /// file holds what the owner does; that write needs nothing, so its own
-    /// outcome ends there.
+    /// outcome ends there. The owner then holds, until a write is confirmed.
     fn saved(&mut self, seq: SaveSeq, outcome: SaveOutcome) -> Vec<Effect> {
         match self.state.save.take() {
             Some(slot) if slot.seq == seq => {
                 let effects = match outcome {
-                    SaveOutcome::Confirmed => slot.commit(),
+                    SaveOutcome::Confirmed => {
+                        let mut effects = slot.commit();
+                        effects.extend(self.clear_hold());
+                        effects
+                    }
                     SaveOutcome::Unconfirmed if !slot.subject.needs_confirmed() => slot.commit(),
                     SaveOutcome::Unconfirmed => {
                         let mut effects = self.state.undo(slot);
+                        if self.hold.is_none() {
+                            self.hold = Some(Hold::default());
+                            effects.push(Effect::HoldRaised);
+                        }
                         // A closed owner writes nothing more (§6.0).
                         if !self.state.closed {
                             effects.push(self.start_save(Subject::write_back()));
@@ -245,6 +309,41 @@ impl Lifecycle {
             }
         }
     }
+
+    /// A confirmed write ends a hold: the alarm clears, and the hold's last
+    /// tick runs again, then the gather is poked, so what the hold kept
+    /// from starting is built again now rather than at the next tick.
+    fn clear_hold(&mut self) -> Vec<Effect> {
+        let Some(hold) = self.hold.take() else {
+            return Vec::new();
+        };
+        if let Some(tick) = hold.tick {
+            self.queue.extend(
+                TickStage::ORDER
+                    .iter()
+                    .map(|stage| Work::Tick(Arc::clone(&tick), *stage)),
+            );
+        }
+        if matches!(self.state.open, state::Open::Gathering(_)) {
+            self.queue
+                .push_back(Work::Deliver(Delivery::Open(deliver::OpenEvent::Poke)));
+        }
+        vec![Effect::HoldCleared]
+    }
+}
+
+/// Whether a hold keeps `step` from running: it starts a funding or a
+/// proof, or a tick's stage made it and its save needs a confirmed write.
+/// A step that answers a user's ask always runs; its own write is tried,
+/// and its outcome answers the user.
+fn held_back(step: &Step, staged: bool) -> bool {
+    let asks = step.now.iter().any(|e| matches!(e, Effect::Answer { .. }))
+        || step.save.as_ref().is_some_and(Subject::answers_an_ask);
+    if asks {
+        return false;
+    }
+    step.now.iter().any(Effect::starts_work)
+        || (staged && step.save.as_ref().is_some_and(Subject::needs_confirmed))
 }
 
 /// One delivery, to the machine it names.

@@ -614,6 +614,34 @@ needs no confirmed write, and its outcome, whatever it is, ends there.
 | the write-back | the state before the undone save, which the owner already holds | `S1`, and it ends there |
 | the stop (the ledger owner's save of `stopped_slots`, not this slot's) | no stop: the persona serves again at the next open, against the user's unstake (`staking_block`) | The ledger owner answers it done only on a confirmed write. An unconfirmed one answers the failure (`D2`): the persona keeps serving, and the user's next unstake saves it again |
 
+#### The hold
+
+A volume that never confirms a write would otherwise build the same
+funding or proof again at every tick, to undo it at every write. So after
+`S2` on an unconfirmed write the owner holds (Rick, 2026-12-28):
+
+- It raises one alarm (`HoldRaised`): staking cannot go on until the
+  wallet's storage confirms writes, and a due bond post may be missed.
+  Another unconfirmed write of a save that needs a confirmed one, while it
+  holds, raises nothing more.
+- Nothing starts a funding or a proof (`StartFunding`, `StartRound`,
+  `ResendFunding`; `Effect::starts_work`), and no tick starts a save that
+  needs a confirmed write. A step held back runs not at all, so its machine
+  stays where it was. A step that answers a user's ask always runs: its
+  own write is tried, and the user is answered by its outcome.
+- Each tick ends with a probe when no save is in flight: the write-back,
+  the state as it is, which needs no confirmed write and no proof.
+- Any confirmed write ends the hold, the probe's or another save's: the
+  alarm clears (`HoldCleared`), the last tick the hold saw runs again, and
+  an open stake that is gathering is poked. What the hold kept from
+  starting is built then, and its save is written and, confirmed, sent.
+
+The hold is the session's, not the file's: a load starts with none, and
+its first unconfirmed write of a save that needs a confirmed one raises it
+again. The tests are `a_hold_raises_its_alarm_once`,
+`a_hold_builds_no_funding_and_no_proof` and
+`the_first_confirmed_probe_clears_the_hold_and_builds_again`.
+
 #### The ledger park
 
 A ledger ask is not a file save. `D1` runs its commit. `D2` runs its undo.

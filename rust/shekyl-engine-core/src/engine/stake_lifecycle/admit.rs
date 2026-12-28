@@ -31,6 +31,10 @@ pub(super) enum Work {
     Deliver(Delivery),
     /// A stage of a tick, read from the state when it reaches the head.
     Tick(std::sync::Arc<Tick>, TickStage),
+    /// A delivery a tick's stage made. It runs as [`Work::Deliver`] does,
+    /// except that a hold keeps it from starting a save that needs a
+    /// confirmed write: the tick after the hold makes it again (§6.0).
+    Staged(Delivery),
 }
 
 /// The stages of `T1`, in §5.4's order: `C1` to `C5`, then each plan's
@@ -52,7 +56,7 @@ pub(super) enum TickStage {
 }
 
 impl TickStage {
-    const ORDER: [Self; 12] = [
+    pub(super) const ORDER: [Self; 12] = [
         Self::Confirmed,
         Self::Settled,
         Self::EndDates,

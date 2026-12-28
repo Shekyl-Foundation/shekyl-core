@@ -909,7 +909,7 @@ pub(super) fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
     }
 }
 
-const DUE: PlanTime = PlanTime {
+pub(super) const DUE: PlanTime = PlanTime {
     due_at: ChainCount::from_raw(150),
     due: true,
     gap_reached: true,
@@ -918,7 +918,7 @@ const DUE: PlanTime = PlanTime {
 };
 
 /// The post round a tick started.
-fn post_round(effects: &[Effect]) -> Option<RoundId> {
+pub(super) fn post_round(effects: &[Effect]) -> Option<RoundId> {
     effects.iter().find_map(|e| match e {
         Effect::StartRound {
             round,

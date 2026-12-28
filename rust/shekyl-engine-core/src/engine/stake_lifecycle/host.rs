@@ -218,8 +218,16 @@ impl Host {
             cause,
         } = report;
         let effects = self.lifecycle.handle(WorldEvent::Saved { seq, outcome });
+        // The hold's start is logged once; its probes, one a tick, are not.
         if let (SaveOutcome::Unconfirmed, Some(why)) = (outcome, &cause) {
-            tracing::warn!(%why, ?seq, "a staking save applied without its durability confirmed");
+            if effects.contains(&Effect::HoldRaised) {
+                tracing::warn!(
+                    %why, ?seq,
+                    "a staking save applied without its durability confirmed; staking holds until a write is confirmed"
+                );
+            } else {
+                tracing::debug!(%why, ?seq, "a staking save applied without its durability confirmed");
+            }
         }
         self.route(effects, cause)
     }
