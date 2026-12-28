@@ -112,6 +112,8 @@ HEADED_FOR_PRODUCTION: dict[str, str] = {
     "shekyl-multisig",
     "shekyl-dkg-dealer": "serai's trusted-dealer key split, which shekyl-fcmp's "
     "frost_sal::dealer_split runs for a new group; ships with shekyl-multisig",
+    "shekyl-persona-keystore": "the staking service's keystore; the two halves' binaries "
+    "link it in slice 5 (STAKING_SERVICE.md section 8)",
 }
 
 # Members no release builds, and why (CF-R26).
