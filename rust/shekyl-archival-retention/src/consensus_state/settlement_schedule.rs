@@ -13,7 +13,7 @@ use core::num::NonZeroU64;
 
 use crate::constants::{effective_settlement_epoch_blocks, SLASH_GRACE_EPOCHS, W2_EPOCH_DIVISOR};
 use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{BlockHeight, SettlementEpoch};
+use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
 
 /// The epoch geometry over one [`SettlementEpochBlocks`]: which epoch a
 /// height sits in, where an epoch opens, closes and is slash-final, and
@@ -96,22 +96,17 @@ impl SettlementSchedule {
         block_height / self.seb()
     }
 
-    /// Settlement epoch of the block that connects on `tip`.
+    /// The settlement epoch of the next block on a chain of `count` blocks:
+    /// [`Self::epoch_at`] of [`ChainCount::next_height`]. The connecting
+    /// epoch is defined here and nowhere else.
     ///
-    /// [`Self::epoch_at_height`] of `tip + 1`. A claim source gathered at
-    /// `tip` reports this as its settled epoch, and a release read at `tip`
-    /// judges its cooldown in it: both are the epoch of the next block.
-    /// [`Self::epoch_at_height`] of `tip` itself lags by one on the last
-    /// block of an epoch, which is the block that folds the epoch a release
-    /// first connects in (`STAKE_LIFECYCLE.md` §4, claims first). At the
-    /// last representable height there is no next block, and the epoch of
-    /// `tip` is the one named.
+    /// A claim source gathered on that chain reports it as its settled
+    /// epoch, and a release built on it connects in it (`STAKE_LIFECYCLE.md`
+    /// §4, claims first). On the last block of an epoch the tip's own epoch
+    /// is one lower; a count names the next block, so it never is.
     #[must_use]
-    pub const fn connecting_epoch(self, tip: u64) -> u64 {
-        match tip.checked_add(1) {
-            Some(next) => self.epoch_at_height(next),
-            None => self.epoch_at_height(tip),
-        }
+    pub const fn connecting_epoch(self, count: ChainCount) -> SettlementEpoch {
+        self.epoch_at(count.next_height())
     }
 
     /// [`Self::epoch_at_height`] in the typed domain: the settlement epoch

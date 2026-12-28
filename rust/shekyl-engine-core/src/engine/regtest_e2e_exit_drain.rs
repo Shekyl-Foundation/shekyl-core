@@ -523,7 +523,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     };
     let mut sent = None;
     for look in 0..LOOKS {
-        leg.fire(daemon.height().await).await;
+        leg.fire(daemon.chain_count().await).await;
         sent = drain_of(&arc).await;
         if sent.is_some() {
             break;
@@ -548,7 +548,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the drain pays everything but its fee"
     );
     // A second look sends no second drain: the first holds the outputs.
-    leg.fire(daemon.height().await).await;
+    leg.fire(daemon.chain_count().await).await;
     assert_eq!(
         arc.read()
             .await

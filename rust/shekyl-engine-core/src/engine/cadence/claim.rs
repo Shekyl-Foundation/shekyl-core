@@ -33,7 +33,7 @@ use super::{CadenceLeg, WeakEngine};
 use shekyl_engine_state::pending_post_block::RecordKind;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{ChainCount, PCanonicalId};
 
 /// Consecutive claim-leg faults before
 /// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
@@ -71,12 +71,6 @@ pub(crate) struct ClaimLegState {
     /// or a pending claim, so those retry on the next chain advance instead
     /// of waiting a close.
     pub(crate) evaluated_at_epoch: Option<u64>,
-    /// The connecting epoch of a reading, on the last block of a tip epoch,
-    /// that covered every stopped claimant. [`Self::evaluated_at_epoch`] is
-    /// the epoch of the wallet's tip and does not advance on that block; the
-    /// connecting epoch does, and that block is where a release first becomes
-    /// legal (`STAKE_LIFECYCLE.md` §4). `None` until such a reading.
-    pub(crate) read_through: Option<u64>,
     /// The stopped slots as of that evaluation. A stop saved since ends its
     /// quiet: the persona may have claimed as a serving one, and its exit
     /// waits for an evaluation that finds nothing owed. A slot that left the
@@ -130,13 +124,9 @@ pub(crate) struct ClaimLegState {
 ///
 /// Fire shape, in order:
 ///
-/// 1. **Once per close:** no-op unless the tip's epoch advanced past the
-///    last completed evaluation, or — on the last block of that epoch — the
-///    connecting epoch has, or a persona was stopped since it (or a prior
-///    fire faulted/yielded — those retry every advance). The connecting
-///    epoch is the epoch of the next block ([`connecting_epoch_at_tip`](
-///    shekyl_archival_retention::connecting_epoch_at_tip)): what a claim
-///    source reports, and the epoch a release connects in.
+/// 1. **Once per close:** no-op unless the settled epoch advanced past the
+///    last completed evaluation, or a persona was stopped since it (or a
+///    prior fire faulted/yielded — those retry every advance).
 /// 2. **Staker, and its claimants:** a non-staker produces no claim
 ///    observations at all (the board reads "not watched", honestly). The
 ///    claimants are the serving persona and every stopped persona still
@@ -269,31 +259,6 @@ fn sweep_held(
     }
     if !new_held.is_empty() {
         s.held.insert(p_slot, new_held);
-    }
-}
-
-/// On the last block of a tip epoch, remember that this reading covered
-/// every stopped claimant in the connecting epoch. The next fire at that
-/// same tip then stays quiet. A reading that did not — the node's chain
-/// was still in the tip's epoch — leaves the cursor, and the next advance
-/// reads again.
-fn note_fold_read(
-    state: &std::sync::Mutex<ClaimLegState>,
-    gate: &super::super::pending_post_gate::PendingPostGate,
-    claimants: &BTreeSet<PSlot>,
-    stopped: &BTreeSet<u32>,
-    settled: u64,
-    connecting: u64,
-) {
-    if connecting <= settled {
-        return;
-    }
-    let covers = claimants
-        .iter()
-        .filter(|slot| stopped.contains(&slot.index()))
-        .all(|slot| gate.no_claim_owed(*slot, connecting).is_some());
-    if covers {
-        state.lock().expect("claim leg state lock").read_through = Some(connecting);
     }
 }
 
@@ -466,18 +431,15 @@ where
         WatchedRows::parked_by(CadencePark::Claim)
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let alarms = Arc::clone(&self.alarms);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            // The epoch of this tip. Forfeit, the alarm and the once-per-close
-            // cursor use it. The connecting epoch is the epoch of the next
-            // block — what a claim source and a release record report — and
-            // it steps forward on the last block of an epoch, where the tip's
-            // own epoch does not.
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
-            let connecting = shekyl_archival_retention::connecting_epoch_at_tip(tip);
+            // The epoch of the next block on this chain: the one a claim
+            // source reports as settled, and the one a release built now
+            // connects in (`connecting_epoch`, defined once).
+            let settled = shekyl_archival_retention::connecting_epoch(count).to_raw();
             // A sleep while serving stands until the epoch the machine woke
             // in has settled, and this leg is what sees epochs close. Before
             // the once-per-close return, and with no engine: the alarm's
@@ -504,15 +466,9 @@ where
                     // Once per close — unless a persona was stopped since, or
                     // the last fire faulted or yielded, which retry on every
                     // advance rather than waiting a close.
-                    // On the last block of the epoch the tip's epoch is
-                    // unchanged, so the cursor above would skip the reading
-                    // a release connecting in the next block needs.
-                    let fold_block = connecting > settled;
-                    let read_the_fold = s.read_through == Some(connecting);
                     if s.consecutive_faults == 0
                         && s.evaluated_at_epoch == Some(settled)
                         && stopped.is_subset(&s.evaluated_stops)
-                        && (!fold_block || read_the_fold)
                     {
                         return;
                     }
@@ -573,14 +529,6 @@ where
                     drop(s);
                     if sweep {
                         evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
-                        note_fold_read(
-                            &state,
-                            &pending_gate,
-                            &claimants,
-                            &stopped,
-                            settled,
-                            connecting,
-                        );
                     }
                     return;
                 }
@@ -588,13 +536,11 @@ where
                     .iter()
                     .filter(|slot| {
                         // A stopped persona is done only once it was found
-                        // owed nothing in the epoch a release would connect
-                        // in: a claim it sent while serving is not that
-                        // finding, and one read earlier in this tip epoch
-                        // was read before the fold.
+                        // owed nothing: a claim it sent while serving is not
+                        // that finding.
                         s.completed.get(slot) != Some(&settled)
                             || (stopped.contains(&slot.index())
-                                && pending_gate.no_claim_owed(**slot, connecting).is_none())
+                                && pending_gate.no_claim_owed(**slot, settled).is_none())
                     })
                     .copied()
                     .collect()
@@ -613,16 +559,7 @@ where
                 return;
             }
             if due.is_empty() {
-                evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
-                note_fold_read(
-                    &state,
-                    &pending_gate,
-                    &claimants,
-                    &stopped,
-                    settled,
-                    connecting,
-                );
-                return;
+                return evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
             }
 
             // Asked once, and only if a persona still has to assemble. A claim
@@ -748,14 +685,6 @@ where
             }
             if every_one_completed {
                 evaluation_complete(&state, &alarms, settled, &claimants, &stopped);
-                note_fold_read(
-                    &state,
-                    &pending_gate,
-                    &claimants,
-                    &stopped,
-                    settled,
-                    connecting,
-                );
             }
         })
     }

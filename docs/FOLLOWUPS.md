@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Type the remaining raw heights and counts in `shekyl-engine-core`'s internal signatures (Rick, 2026-12-28).** #2130 typed the cadence path: `DaemonHealth::count` and `CadenceLeg::fire` take a `ChainCount`, and the connecting epoch is defined once over `ChainCount::next_height`. Elsewhere a raw `u64` still stands for both, and a count read as a tip is off by one block. Known: the body-store leg hands its runner the count, and `Engine::reconcile_bodies` names it `tip` and takes its epoch and its checked height from it; `EmissionClaimSource::chain_height` holds a `ChainCount`; the engine's callers of `settlement_epoch_at_height(u64)`. Falsify by: a sweep listing every `u64` parameter, field and return in the crate's internal signatures that holds a height or a count, each typed `BlockHeight` or `ChainCount` or named as a reason it stays raw.
+  - Owner: wallet lane, [height semantics](design/HEIGHT_SEMANTICS.md)
+  - Target: pre-genesis
+
 - **Hold the node's keywords to the wallet's check (Rick, 2026-12-27).** The wallet RPC publishes its keyword sets to its names table, and the walk gate refuses one that is not lower-case and hyphenated or has one of IG-4's terms as a word ([INPUT_GRAMMAR.md](design/INPUT_GRAMMAR.md) §16.14, #2102). The node's keyword sets (a shard fetch's attempt outcomes, `tx_submit`'s causes and the rest) publish nothing to `docs/generated/rpc_wire_schema.tsv`, so the same check does not reach them. Publish them there as `keyword` rows, and run the form and IG-4 checks over both tables. Falsify by: a node keyword with an underscore or a `not` segment planted in the node's table fails the walk gate.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
   - Target: pre-genesis

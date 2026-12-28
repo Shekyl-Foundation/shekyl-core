@@ -128,7 +128,7 @@ pub use claimed_epochs::{
     MAX_CLAIMED_EPOCH_ENTRIES,
 };
 pub use consensus_state::{
-    as_of_e_served_work, connecting_epoch_at_tip, credited_work_milli, epoch_close_compute,
+    as_of_e_served_work, connecting_epoch, credited_work_milli, epoch_close_compute,
     epoch_close_due_at_height, epoch_close_height, good_through, last_settled_epoch_as_of_parent,
     prune_below_epoch_at_height, r_market_count, settlement_epoch_at_height,
     settlement_epoch_last_block, settlement_epoch_open_height, shard_age_milli,

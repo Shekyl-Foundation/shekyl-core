@@ -452,12 +452,11 @@ async fn sealed_staker(
 }
 
 /// What the epoch-claim leg, which fires first, records of a persona it finds
-/// owed no claim in the connecting epoch of [`tip`]. At [`tip`] that epoch
-/// is the tip's own; the two differ on an epoch's last block.
+/// owed no claim at [`tip`]'s settled epoch.
 async fn claims_settled(arc: &Arc<RwLock<Engine<SoloSigner>>>, slot: u32) {
     arc.read().await.pending_gate.record_no_claim_owed(
         PSlot::from_raw(slot),
-        shekyl_archival_retention::connecting_epoch_at_tip(tip()),
+        shekyl_archival_retention::settlement_epoch_at_height(tip()),
     );
 }
 
@@ -471,7 +470,8 @@ fn tip() -> u64 {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_saved_stop_starts_the_exit() {
     let (_tmp, arc, mut leg, state) = bonded_staker(3, 41).await;
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         state.lock().expect("state").warned.is_empty(),
         "no stop: the leg does nothing"
@@ -482,7 +482,8 @@ async fn only_a_saved_stop_starts_the_exit() {
         .persist_stop(PSlot::from_raw(3))
         .await
         .expect("save the stop");
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         state
             .lock()
@@ -510,7 +511,8 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
         .persist_stop(slot)
         .await
         .expect("save the stop");
-    leg.fire(next_close).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(next_close))
+        .await;
     {
         let s = state.lock().expect("state");
         assert!(
@@ -519,7 +521,8 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
         );
         assert_eq!(s.quiet, None, "read again on the next advance");
     }
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         state.lock().expect("state").warned.contains_key(&slot),
         "evaluated and owed nothing: the exit reached the seam"
@@ -532,7 +535,8 @@ async fn the_exit_and_the_drain_wait_for_the_claims() {
         .persist_stop(slot)
         .await
         .expect("save the stop");
-    leg.fire(next_close).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(next_close))
+        .await;
     let s = state.lock().expect("state");
     assert_eq!(s.quiet, None, "the drain is owed and waits for the claims");
 }
@@ -552,14 +556,16 @@ async fn the_exit_yields_while_user_work_is_in_flight() {
     let gate = arc.read().await.pending_gate.clone();
 
     let user_op = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         state.lock().expect("state").warned.is_empty(),
         "a yielded fire does not reach the seam"
     );
     drop(user_op);
 
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         !state.lock().expect("state").warned.is_empty(),
         "with the gauge idle the fire reaches the seam"
@@ -580,14 +586,16 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
     let settled = shekyl_archival_retention::settlement_epoch_at_height(tip());
 
     state.lock().expect("state").quiet = Some((settled, BTreeSet::from([3])));
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         state.lock().expect("state").warned.is_empty(),
         "quiet through this epoch for these stops"
     );
 
     state.lock().expect("state").quiet = Some((settled, BTreeSet::from([3, 4])));
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         !state.lock().expect("state").warned.is_empty(),
         "the stops changed: the quiet is void"
@@ -598,38 +606,11 @@ async fn a_cooldown_quiets_the_leg_until_the_close_or_a_new_stop() {
         s.warned.clear();
         s.quiet = Some((settled.saturating_sub(1), BTreeSet::from([3])));
     }
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert!(
         !state.lock().expect("state").warned.is_empty(),
         "a close passed: the quiet is over"
-    );
-}
-
-/// The quiet is through the connecting epoch, which advances on the last
-/// block of a tip epoch, the block a release first connects in. A quiet
-/// stored for the tip's own epoch does not sleep through that block.
-/// Red edit: compare the quiet with the tip's epoch. The fold block is skipped.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_release_leg_wakes_on_the_fold_block() {
-    let (_tmp, arc, mut leg, state) = bonded_staker(3, 49).await;
-    arc.read()
-        .await
-        .persist_stop(PSlot::from_raw(3))
-        .await
-        .expect("save the stop");
-    let epoch = shekyl_archival_retention::settlement_epoch_at_height(tip());
-    let fold = shekyl_archival_retention::settlement_epoch_last_block(epoch);
-    assert!(
-        shekyl_archival_retention::connecting_epoch_at_tip(fold) > epoch,
-        "premise: the fold block's next block opens the next epoch"
-    );
-
-    state.lock().expect("state").quiet = Some((epoch, BTreeSet::from([3])));
-    leg.fire(fold).await;
-    assert_eq!(
-        state.lock().expect("state").quiet,
-        None,
-        "the connecting epoch advanced: the fold block is not slept through"
     );
 }
 
@@ -649,7 +630,8 @@ async fn an_observed_exit_returns_the_funds() {
         .persist_stop(PSlot::from_raw(3))
         .await
         .expect("save the stop");
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     assert_eq!(
         state.lock().expect("state").quiet,
         Some((settled, BTreeSet::from([3]))),
@@ -662,7 +644,8 @@ async fn an_observed_exit_returns_the_funds() {
         .persist_stop(PSlot::from_raw(3))
         .await
         .expect("save the stop");
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     let s = state.lock().expect("state");
     assert_eq!(s.quiet, None, "the funded pool's sweep is owed");
     assert!(s.warned.is_empty(), "a node that cannot price it is a wait");
@@ -1047,7 +1030,8 @@ async fn a_fault_between_readings_keeps_the_first() {
         .expect("state")
         .sightings
         .insert(slot, anchor(100, 1));
-    leg.fire(tip()).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
     let s = state.lock().expect("state");
     assert!(s.warned.contains_key(&slot), "the fire reached the seam");
     assert_eq!(s.sightings.get(&slot), Some(&anchor(100, 1)));

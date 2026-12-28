@@ -63,7 +63,7 @@ use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, HeaderSelect};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::shared::Selector;
-use shekyl_types::{BlockCount, BlockHeight, ShardId, TxHash};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId, TxHash};
 use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
 /// `cargo test` runs tests in parallel; spawning multiple daemons concurrently
@@ -1549,6 +1549,14 @@ impl RegtestDaemon {
     /// The chain's block **count**: the tip's height plus one.
     pub(super) async fn height(&self) -> u64 {
         self.status().await.height.0 + 1
+    }
+
+    /// The daemon's chain as a count, built from its tip as production
+    /// builds it (`health_from_daemon_status`): what a cadence leg is fired
+    /// with.
+    pub(super) async fn chain_count(&self) -> ChainCount {
+        ChainCount::with_tip(BlockHeight::from_raw(self.status().await.height.0))
+            .expect("a tip below the last height")
     }
 
     /// The tip's hash, from `daemon_status`: what the chain holds, read
@@ -8174,9 +8182,11 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
     let mut release_fee = None;
     for attempt in 0..24 {
-        let tip = daemon.status().await.height.0;
-        claim_leg.fire(tip).await;
-        release_leg.fire(tip).await;
+        // Fired as the driver fires them: with the daemon's count, built
+        // from its tip.
+        let count = daemon.chain_count().await;
+        claim_leg.fire(count).await;
+        release_leg.fire(count).await;
         let (_, pending) = fixture
             .arc
             .read()
@@ -8251,7 +8261,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     //    the sweep is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
-        claim_leg.fire(daemon.status().await.height.0).await;
+        claim_leg.fire(daemon.chain_count().await).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);

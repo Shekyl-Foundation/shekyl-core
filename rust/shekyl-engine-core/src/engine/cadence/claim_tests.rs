@@ -354,7 +354,8 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
         super::super::super::pending_post_gate::UserPendingPost::CollectUnstaked,
         &pending_gate,
     );
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     {
         let s = state.lock().expect("state");
         assert_eq!(
@@ -368,7 +369,8 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
     // Registration dropped: the same fire proceeds past the skip and
     // reaches the daemon (unreachable here → fault), proving the earlier
     // yield was the foreground gauge and nothing else.
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         1,
@@ -401,8 +403,10 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
     // A completed evaluation for this settled epoch already exists: any
     // tip inside the same epoch is a deterministic no-op.
     state.lock().expect("state").evaluated_at_epoch = Some(settled);
-    leg.fire(tip).await;
-    leg.fire(tip + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + 1))
+        .await;
     {
         let s = state.lock().expect("state");
         assert_eq!(s.consecutive_faults, 0, "same epoch: gated, no attempt");
@@ -413,7 +417,8 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
     // not a new stop, so it reopens nothing. Red edit: compare the two sets
     // for equality, and the leg looks again on every advance.
     state.lock().expect("state").evaluated_stops = [7].into();
-    leg.fire(tip + 2).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + 2))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         0,
@@ -422,7 +427,8 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
 
     // The next settlement close opens the gate (observable on this rig
     // as the daemon round-trip faulting).
-    leg.fire(tip + blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + blocks))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         1,
@@ -463,14 +469,16 @@ async fn the_claim_leg_clears_a_sleep_once_its_epoch_has_settled() {
     // alarm's own check.
     state.lock().expect("state").evaluated_at_epoch = Some(10);
 
-    leg.fire(10 * blocks + 3).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks + 3))
+        .await;
     assert_eq!(
         slept(),
         Some(OperatorAlarm::SleptWhileServing { epoch: Some(10) }),
         "cleared while the epoch the machine woke in was still open"
     );
     state.lock().expect("state").evaluated_at_epoch = Some(11);
-    leg.fire(11 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks))
+        .await;
     assert_eq!(slept(), None, "its epoch settled and the alarm stood");
 }
 
@@ -519,7 +527,8 @@ async fn a_stopped_persona_claims_until_its_drain_is_sent() {
             state: Arc::clone(&state),
         };
         async move {
-            leg.fire(tip).await;
+            leg.fire(crate::engine::test_support::chain_with_tip(tip))
+                .await;
             let s = state.lock().expect("state");
             (s.consecutive_faults, s.evaluated_at_epoch)
         }
@@ -663,18 +672,22 @@ async fn a_later_admission_completes_only_the_close_its_claim_was_sent_for() {
     claim_on_its_way(&state, &OperatorAlarms::new(), 10, slot, &[]);
     gate.offers
         .remember(RecordKind::Claim, id, OfferStanding::Unjudged);
-    leg.fire(10 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks))
+        .await;
     assert_eq!(read(), (0, None), "queued: still due");
     gate.offers
         .remember(RecordKind::Claim, id, OfferStanding::Admitted);
-    leg.fire(10 * blocks + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks + 1))
+        .await;
     assert_eq!(read(), (0, Some(10)), "admitted: this close is done");
 
-    leg.fire(11 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks))
+        .await;
     assert_eq!(read(), (0, Some(10)), "the next close is not claimed by it");
 
     gate.offers.keep_held(&PendingPostBlock::empty());
-    leg.fire(11 * blocks + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks + 1))
+        .await;
     assert_eq!(read(), (1, Some(10)), "its record gone: evaluated again");
 }
 
@@ -700,7 +713,8 @@ async fn a_claimant_completed_this_close_is_not_evaluated_again() {
         alarms: Arc::new(OperatorAlarms::new()),
         state: Arc::clone(&state),
     };
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     let s = state.lock().expect("state");
     assert_eq!(
         s.consecutive_faults, 0,
@@ -776,7 +790,8 @@ async fn a_finding_names_the_epoch_its_chain_was_read_in() {
         alarms: Arc::new(OperatorAlarms::new()),
         state: Arc::new(std::sync::Mutex::new(ClaimLegState::default())),
     };
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert_eq!(
         gate.no_claim_owed(slot, read_in)
             .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
@@ -790,20 +805,18 @@ async fn a_finding_names_the_epoch_its_chain_was_read_in() {
     );
 }
 
-/// **The last block of an epoch is read again** (`STAKE_LIFECYCLE.md` §4).
-/// The tip's epoch does not change on that block, and the connecting epoch
-/// does: it is the epoch a release first connects in, and the block folds
-/// the persona's last served epoch. A finding from earlier in the tip epoch
-/// was read before the fold. The leg reads the chain again, records the
-/// connecting epoch, and a second fire at the same tip does not. The forfeit
-/// cursor stays the tip's epoch.
+/// **The leg reads the epoch of the next block** (`STAKE_LIFECYCLE.md` §4,
+/// claims first). Fired as the driver fires it, with the count built from
+/// the daemon's tip, on a chain whose tip is the last block of epoch `E`,
+/// the leg evaluates in `E + 1`: the epoch a release built on that chain
+/// connects in, and the one the claim source reports. Its finding for the
+/// stopped persona is read in `E + 1`.
 ///
-/// Red edit: drop the fold-block term from the once-per-close return, or ask
-/// the due filter for the tip's epoch. The second fire's finding stays in
-/// the tip's epoch, and the release that connects in the next one has
-/// nothing read after the fold.
+/// Red edit: compute the connecting epoch from the tip
+/// (`epoch_at(count.tip())` in `SettlementSchedule::connecting_epoch`). The
+/// leg then evaluates in `E` on that block.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_persona_is_read_again_on_the_fold_block() {
+async fn the_leg_evaluates_in_the_epoch_of_the_next_block() {
     use crate::engine::emission_claim::test_fixtures::source_at_count;
 
     let slot = PSlot::from_raw(3);
@@ -813,27 +826,16 @@ async fn a_stopped_persona_is_read_again_on_the_fold_block() {
     let gate = engine.pending_gate.clone();
     let schedule = shekyl_archival_retention::SettlementSchedule::effective();
     let epoch = 3;
-    let mid_tip = schedule.open_height(epoch) + 100;
-    let fold_tip = schedule.last_block(epoch);
+    let last = schedule.last_block(epoch);
+    let count = crate::engine::test_support::chain_with_tip(last);
     assert_eq!(
-        shekyl_archival_retention::connecting_epoch_at_tip(mid_tip),
+        shekyl_archival_retention::settlement_epoch_at_height(last),
         epoch,
-        "premise: inside the epoch the next block is in it"
+        "premise: the tip is the last block of the epoch"
     );
-    assert_eq!(
-        shekyl_archival_retention::settlement_epoch_at_height(fold_tip),
-        epoch,
-        "premise: the fold block is still in the tip's epoch"
-    );
-    assert_eq!(
-        shekyl_archival_retention::connecting_epoch_at_tip(fold_tip),
-        epoch + 1,
-        "premise: the release connects in the next epoch"
-    );
-
     engine
         .daemon()
-        .set_claim_source(&source_at_count(mid_tip + 1, Vec::new(), Vec::new()));
+        .set_claim_source(&source_at_count(count.to_raw(), Vec::new(), Vec::new()));
     let arc = Arc::new(RwLock::new(engine));
     arc.read()
         .await
@@ -847,46 +849,17 @@ async fn a_stopped_persona_is_read_again_on_the_fold_block() {
         state: Arc::clone(&state),
     };
 
-    leg.fire(mid_tip).await;
-    assert_eq!(
-        gate.no_claim_owed(slot, epoch)
-            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
-        Some(epoch),
-        "a reading inside the epoch stands for that epoch"
-    );
-
-    arc.read().await.daemon().set_claim_source(&source_at_count(
-        fold_tip + 1,
-        Vec::new(),
-        Vec::new(),
-    ));
-    leg.fire(fold_tip).await;
-    assert_eq!(
-        gate.no_claim_owed(slot, epoch + 1)
-            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
-        Some(epoch + 1),
-        "the fold block is read in the epoch the release connects in"
-    );
+    leg.fire(count).await;
     assert_eq!(
         state.lock().expect("state").evaluated_at_epoch,
-        Some(epoch),
-        "forfeit still counts the tip's epoch"
+        Some(epoch + 1),
+        "the leg evaluates in the epoch of the next block"
     );
-    assert_eq!(state.lock().expect("state").read_through, Some(epoch + 1));
-
-    // The chain the node would answer has gone backwards. A second fire that
-    // read it would record the earlier epoch. The cursor says the fold was read.
-    arc.read().await.daemon().set_claim_source(&source_at_count(
-        mid_tip + 1,
-        Vec::new(),
-        Vec::new(),
-    ));
-    leg.fire(fold_tip).await;
     assert_eq!(
         gate.no_claim_owed(slot, epoch + 1)
             .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
         Some(epoch + 1),
-        "the fold was read: the same tip is not read again"
+        "the finding is read in the epoch a release connects in"
     );
 }
 
@@ -917,7 +890,8 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         alarms,
         state: Arc::clone(&state),
     };
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert_eq!(
         gate.no_claim_owed(slot, settled),
         None,
@@ -929,7 +903,8 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         .persist_stop(slot)
         .await
         .expect("save the stop");
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert!(
         gate.no_claim_owed(slot, settled).is_some(),
         "the exit has its finding inside the same settled epoch"
@@ -962,7 +937,8 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
         state: Arc::clone(&state),
     };
     for _ in 0..CLAIM_FAULT_ALARM_THRESHOLD {
-        leg.fire(CHAIN_COUNT - 1).await;
+        leg.fire(crate::engine::test_support::chain_with_tip(CHAIN_COUNT - 1))
+            .await;
     }
 
     let board = alarms.board();

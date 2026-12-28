@@ -2511,7 +2511,7 @@ async fn submit_already_in_chain_absurd_height_leaves_the_watchdog_horizon_reach
     let config = WatchdogConfig::production();
     let healthy = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 20,
+        count: shekyl_types::ChainCount::from_raw(20),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };

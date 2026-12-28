@@ -15,7 +15,7 @@ use super::*;
 use crate::engine::emission_claim::test_fixtures::source_json;
 use serde_json::{json, Value};
 use shekyl_archival_retention::{
-    connecting_epoch_at_tip, ARCHIVAL_REWARD_AGE_WEIGHT_MILLI, SETTLEMENT_EPOCH_BLOCKS,
+    connecting_epoch, ARCHIVAL_REWARD_AGE_WEIGHT_MILLI, SETTLEMENT_EPOCH_BLOCKS,
 };
 use shekyl_types::BlockHeight;
 
@@ -474,7 +474,11 @@ fn settled_epoch_inconsistent_with_height_is_loud() {
     // The fixture itself is the consistent pair: the settled epoch is the
     // connecting epoch of the wire's height, the epoch of the next block.
     assert_eq!(
-        connecting_epoch_at_tip(fixture()["height"].as_u64().unwrap()),
+        connecting_epoch(
+            ChainCount::with_tip(BlockHeight::from_raw(fixture()["height"].as_u64().unwrap()))
+                .unwrap()
+        )
+        .to_raw(),
         fixture()["settled_epoch"].as_u64().unwrap()
     );
 }
