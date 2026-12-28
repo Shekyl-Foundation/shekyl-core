@@ -42,11 +42,9 @@ impl Credit {
     }
 }
 
-/// Shard age in the scarcity term. Pinned to **0** — the attacker-favouring
-/// floor: `g(age)` only *boosts* older (incumbent) shards' scarcity, enlarging
-/// honest `Σwork` and shrinking the stuffer's capture fraction. Age 0 for both
-/// honest and attacker shards removes that incumbency advantage — the strongest
-/// case for the stuffer (so a passing gate is robust to it).
+/// Historical control only. Pinning both sides to zero removes the
+/// incumbents' age advantage. A held shard can later age past the honest
+/// average, so this does not bound the stuffer's share from above.
 pub const AGE_MILLI: u64 = 0;
 
 /// DQ-2H replica-count tail: `(per-mille of shards, r_market)` bands — a common

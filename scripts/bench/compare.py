@@ -76,8 +76,13 @@
 #   - A retirement passes only when this capture ran the row and the row is
 #     gone. It then leaves `missing_in_pr`. A declaration of a row this
 #     capture did not run, move or retirement, is `declared_unmeasured`:
-#     listed, not judged, and not a retirement.
-#   - A declaration naming no row, a move of a row that is gone or new, a
+#     listed, not judged, and not a retirement. So is a declaration of a
+#     row the other bench set runs (`--bench-script`'s `BENCHES` and
+#     `NIGHTLY_BENCHES`): the pull-request capture and the nightly capture
+#     never hold each other's rows, so neither names that row, and the
+#     capture that runs it judges it.
+#   - A declaration naming no row of this capture's scope or of any bench
+#     set, a move of a row that is gone or new, a
 #     retirement of a row still present, and a trailer the grammar refused
 #     are `declaration_errors`, and they fail. A gone move is that error
 #     alone: it is not also `missing_in_pr`.
@@ -117,7 +122,15 @@ import re
 import sys
 from typing import Any, NamedTuple
 
-from declaration import Classified, FileError, Loaded, Move, classify_declarations, load_path
+from declaration import (
+    Classified,
+    FileError,
+    Loaded,
+    Move,
+    bench_set_rows,
+    classify_declarations,
+    load_path,
+)
 
 
 SCHEMA_VERSION_IN = "shekyl_rust_v0"
@@ -194,6 +207,9 @@ DECLARED_TOLERANCE = {
 # shown, so declarations cannot ratchet a row upward unseen; it is not a
 # second gate.
 FROZEN_BASELINE_DOC = "docs/PERFORMANCE_BASELINE.md"
+# The capture script, beside this one: its `BENCHES` and `NIGHTLY_BENCHES`
+# arrays are the two bench sets, each its own capture.
+CAPTURE_SCRIPT = "capture_rust_baseline.sh"
 
 # `delta_pct` is a fraction of the earlier value: 0.051 is a 5.1% move.
 # The log and the pull-request comment share one rendering of it.
@@ -376,9 +392,13 @@ def compare(
     pr: dict[str, Any],
     loaded: Loaded | None = None,
     frozen: dict[str, int] | None = None,
+    bench_rows: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """`loaded` is `declaration.load` of the trailer file. `frozen` is
-    `frozen_figures` of the frozen-baseline document. Both default empty."""
+    `frozen_figures` of the frozen-baseline document. `bench_rows` is
+    `declaration.bench_set_rows` of the capture script: with none, a
+    declaration whose row is in neither capture names no row. All default
+    empty."""
     frozen = frozen or {}
     base_iai = {_iai_full_id(e): e for e in baseline.get("iai_callgrind", [])}
     pr_iai = {_iai_full_id(e): e for e in pr.get("iai_callgrind", [])}
@@ -409,8 +429,11 @@ def compare(
             f"list of row names: {captured!r}"
         )
 
+    def target_in_scope(target: str) -> bool:
+        return captured == "all" or target in captured
+
     def in_scope(entry: dict[str, Any]) -> bool:
-        return captured == "all" or f"{entry['crate']}::{entry['bench_target']}" in captured
+        return target_in_scope(f"{entry['crate']}::{entry['bench_target']}")
     # `baseline_zero` carries `{full_id, class, pr}` (not just full_id)
     # so the renderer can surface the PR-side measurement alongside
     # the anomaly notice. The other buckets above are
@@ -427,7 +450,8 @@ def compare(
         base_by_id=base_iai,
         pr_by_id=pr_iai,
         crate_moves=moves,
-        row_in_scope=in_scope,
+        target_in_scope=target_in_scope,
+        bench_rows=bench_rows,
         class_of=classify,
         tolerance_of=DECLARED_TOLERANCE.get,
         frozen=frozen,
@@ -825,6 +849,15 @@ def main() -> int:
         ),
     )
     ap.add_argument(
+        "--bench-script",
+        default=None,
+        help=(
+            f"The capture script whose bench sets say which capture runs a row "
+            f"(default: {CAPTURE_SCRIPT} beside this script). Read only when a "
+            "declaration is given."
+        ),
+    )
+    ap.add_argument(
         "--alarm-label",
         default=None,
         help="With --alarm-against, name this comparison on the ::error:: line.",
@@ -853,6 +886,10 @@ def main() -> int:
                 or pathlib.Path(__file__).resolve().parents[2] / FROZEN_BASELINE_DOC
             )
             frozen = frozen_figures(doc.read_text(encoding="utf-8"))
+        bench_rows: frozenset[str] = frozenset()
+        if loaded is not None and loaded.trailers:
+            script = pathlib.Path(args.bench_script or pathlib.Path(__file__).resolve().parent / CAPTURE_SCRIPT)
+            bench_rows = bench_set_rows(script.read_text(encoding="utf-8"))
     except FileNotFoundError as e:
         print(f"[compare] missing input: {e}", file=sys.stderr)
         return 2
@@ -863,7 +900,7 @@ def main() -> int:
         print(f"[compare] {e}", file=sys.stderr)
         return 2
 
-    report = compare(baseline, pr, loaded, frozen)
+    report = compare(baseline, pr, loaded, frozen, bench_rows)
     out_text = json.dumps(report, indent=2, sort_keys=False)
     if args.out == "-":
         print(out_text)
