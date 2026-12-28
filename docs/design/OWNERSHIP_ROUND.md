@@ -129,7 +129,8 @@ nothing: they are functions over the shared engine.
 | The wallet file's cached bytes and lock | `shekyl-engine-file/src/handle.rs:251` | Every save, from every task |
 | The submit driver | `mod.rs:755` | The cadence tick and an RPC resend (`held_sends.rs:295`) |
 | The serving slot | `cadence/mod.rs:170` | Adoption, the liveness leg and teardown (`cadence/serving.rs:89`, `:132`) |
-| The tenant slot, the pending-post gate, the shard alarms | `shekyl-wallet-rpc/src/server.rs:153`; `pending_post_gate.rs:82`; `body_reconcile.rs:129` | Several RPC handlers and engine tasks each. No design doc names any of the three |
+| The tenant slot, the shard alarms | `shekyl-wallet-rpc/src/server.rs:153`; `body_reconcile.rs:129` | Several RPC handlers and engine tasks each. No design doc names either |
+| The pending-post gate and the store behind it | `pending_post_gate.rs:82`; `pscan/pending_store.rs:117` | The stake engine's services, the persona scan's dispatch tick, the claim, drain and release seams, the release leg and the acknowledgement. Its owner is the stake lifecycle owner ([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md), `SLO-`) |
 
 `LocalLedger`'s own doc already says Stage 4 retires it
 (`local_ledger.rs:174-176`).
@@ -233,7 +234,7 @@ own tests. The wallet's packages follow Stage 4's ruled list.
 5. **The pending-tx owner and the submit driver.** `PendingTxState` and the driver move into one actor, and its resend and tick are messages (`OW-F8`, the driver's second holder).
 6. **The engine lock goes.**
    - The registry holds actor handles (Path B) in `shekyl-wallet-rpc`. The GUI wallet converts in a paired PR, because it holds the same type.
-   - The tenant slot, serving slot, pending-post gate and shard alarms each get the owner the change gives them.
+   - The tenant slot, serving slot and shard alarms each get the owner the change gives them.
    - The orchestrators that still run under the engine lock (`orchestrate_drain`, the bond path) stop taking `block_hash_at` closures over a ledger snapshot: those reads become questions to the ledger owner (`OW-R2`), in this package (Rick, 2026-12-25).
 
 **The node:**
