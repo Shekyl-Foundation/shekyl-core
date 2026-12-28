@@ -48,6 +48,8 @@ pub struct Seen {
     pub missing_asked: Mutex<Vec<Vec<u64>>>,
     /// The bytes of every 2009 answer this peer sent, whole messages.
     pub missing_answered_bytes: AtomicUsize,
+    /// The bytes of every 2013 answer this peer sent, whole messages.
+    pub body_answered_bytes: AtomicUsize,
 }
 
 impl Seen {
@@ -85,6 +87,12 @@ impl Seen {
     #[must_use]
     pub fn missing_reply_bytes(&self) -> usize {
         self.missing_answered_bytes.load(Ordering::Acquire)
+    }
+
+    /// The bytes of every 2013 answer this peer sent so far.
+    #[must_use]
+    pub fn body_reply_bytes(&self) -> usize {
+        self.body_answered_bytes.load(Ordering::Acquire)
     }
 
     fn note_missing(&self, request: &RequestCompactMissingTx) {
@@ -311,6 +319,9 @@ impl SyncPeer for ServingPeer {
                     RequestBodies::decode(&heard.payload).expect("the node's request decodes");
                 let response = self.bodies(&request);
                 let frame = answer(heard, Command::ResponseBodies, &response);
+                self.seen
+                    .body_answered_bytes
+                    .fetch_add(frame.len(), Ordering::AcqRel);
                 if let Bodies::Hold(held) = &self.bodies {
                     held.lock().expect("held").push(frame);
                     return Vec::new();

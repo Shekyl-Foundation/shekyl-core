@@ -44,7 +44,8 @@ fn last_listing(steps: &[shekyl_p2p_harness::sync::Step]) -> u64 {
 }
 
 /// The bytes and the time to connect a compact block whose transactions
-/// the node's pool all shows: the 2008, and every 2009 and its answer.
+/// the node's pool all shows: the 2008, every 2009 and its answer, and
+/// every 2013 and its answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "measurement: bytes and time to connect a compact block whose transactions the pool shows"]
 async fn measure_a_full_block_in_the_pool_connects() {
@@ -86,6 +87,7 @@ async fn measure_a_full_block_in_the_pool_connects() {
     }
     let announce = compact_announcement(&held.store, height);
     let announce_bytes = announce.len();
+    let bodies_before = (seen.bodies(), seen.body_reply_bytes());
     let start = Instant::now();
     assert!(node.inject(id, announce).await);
     assert!(
@@ -93,9 +95,16 @@ async fn measure_a_full_block_in_the_pool_connects() {
         "the announced block did not connect"
     );
     let elapsed = start.elapsed();
+    // A body request (2013) sent after the block connected still costs
+    // its bytes: give the planner its turn before counting.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    let body_requests = seen.bodies() - bodies_before.0;
+    let body_bytes = seen.body_reply_bytes() - bodies_before.1;
+    let received = announce_bytes + seen.missing_reply_bytes() + body_bytes;
     eprintln!(
         "compact-fill: height {height}, listed {listed}, connected in {} ms; 2008 {announce_bytes} B; \
-         2009s {} asking {:?}; 2009 answers {} B",
+         2009s {} asking {:?}; 2009 answers {} B; 2013s {body_requests}, answers {body_bytes} B; \
+         received {received} B",
         elapsed.as_millis(),
         seen.missing(),
         seen.missing_indices(),
@@ -129,6 +138,8 @@ fn asked_since(seen: &Seen, before: usize) -> Vec<Vec<u64>> {
 ///    second announces: one 2009 in all until the first's deadline, each
 ///    2009 asks exactly the missing index, then the second is asked,
 ///    nobody is closed, and the block connects.
+///
+/// No block is fetched again by 2013 once it is filled.
 ///
 /// Red edit: in `finish_announced`, ask the announcer for every index
 /// from what it carried to what its block lists before offering, as dev
@@ -184,6 +195,7 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
     while height <= third {
         let txs = listed_txs(&held.store, height);
         let before = seen.missing();
+        let bodies_before = (seen.bodies(), quiet.bodies());
         if height == first {
             for tx in txs {
                 node.pool_shown(tx).await;
@@ -249,6 +261,12 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
         } else {
             assert!(announced(&node, &held.store, honest, height).await);
         }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert_eq!(
+            (seen.bodies(), quiet.bodies()),
+            bodies_before,
+            "{height}: a filled announce is not fetched again by 2013"
+        );
         height += 1;
     }
     node.stop().await;
