@@ -471,11 +471,8 @@ mod tests {
                 shekyl_types::BlockHeight::from_raw(25)
             );
             assert!(
-                !wallet.ledger.transfers[0].is_spendable(
-                    shekyl_engine_state::SpendHorizon::at_tip(
-                        shekyl_types::BlockHeight::from_raw(u64::MAX),
-                        shekyl_engine_state::MIN_REORG_DEPTH
-                    ),
+                !crate::engine::test_support::spendable_at_far_tip(
+                    &wallet.ledger.transfers[0],
                     &locks
                 ),
                 "the replayed funding row is excluded from selection"
