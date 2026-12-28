@@ -45,8 +45,8 @@ pub use shekyl_p2p_session::{
 };
 pub use shekyl_peer_policy::InboundCeiling;
 pub use shekyl_relay::owner::{
-    Admit, Answered, Arrival, Charged, Complement, ComplementAnswer, Intake, PoolDoor, RelayHandle,
-    RelayStopped, SessionDoor, SessionIntake, ShownAnswer, Unsent, VerdictSink,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
+    RelayStopped, SessionDoor, SessionIntake, ShownAnswer, VerdictSink,
 };
 pub use shekyl_relay::{NodeSync, OriginVerdict, TxId};
 pub use shekyl_transport_layer::{

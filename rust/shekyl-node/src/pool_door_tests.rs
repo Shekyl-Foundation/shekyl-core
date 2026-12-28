@@ -8,14 +8,16 @@
 //! is charged before it is parsed (F-A, §5h).
 
 use std::mem::size_of;
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
+use shekyl_levin::{ResponseTxpoolComplementSize, CAP_RESPONSE_TXPOOL_COMPLEMENT};
 use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PoolRead, PoolRow};
 use shekyl_mempool::Pool;
-use shekyl_relay::owner::{Admit, Arrival, Intake, SessionDoor};
+use shekyl_relay::owner::{answer_batch, Admit, Arrival, Intake, SessionDoor};
 use shekyl_relay::TxId;
 use shekyl_types::{TxHash, UnixSeconds};
 use shekyl_units::AtomicUnits;
@@ -30,7 +32,7 @@ use shekyl_wire::transaction::{
 };
 use shekyl_wire::Transaction;
 
-use super::{parse, session_of, Lacking};
+use super::{lacking, parse, session_of};
 
 fn vec_heap<T>(v: &Vec<T>) -> usize {
     v.capacity() * size_of::<T>()
@@ -566,14 +568,12 @@ fn row(n: u8, tx: Transaction) -> PoolRow {
 }
 
 /// A 2010's answer takes the rows its asker does not name, in the pool's
-/// order, and each row's measured length is exactly the bytes it is
-/// written as: the relay sizes the answer by one and writes it from the
-/// other, and an answer over the cap closes the asker's session. A spend
-/// of sixteen outputs carries a Bp+ clawback, so its weight is not its
-/// length.
-/// Red edits: keep a row the asker names; measure a row by its weight.
+/// order, and the bytes it yields are that row's serialization. A spend of
+/// sixteen outputs carries a Bp+ clawback, so its weight is not its length:
+/// the answer is sized by the bytes it writes.
+/// Red edits: keep a row the asker names; size a row by its weight.
 #[test]
-fn a_complement_is_what_the_asker_lacks_measured_as_it_is_written() {
+fn a_complement_is_what_the_asker_lacks_written_as_it_is() {
     let txs = [spend_shape(1, 2), spend_shape(1, 16), spend_shape(2, 16)];
     assert_ne!(
         txs[2].weight(),
@@ -584,18 +584,14 @@ fn a_complement_is_what_the_asker_lacks_measured_as_it_is_written() {
         .zip(txs.iter())
         .map(|(n, tx)| row(n, tx.clone()))
         .collect();
-    let lacking = Lacking {
-        rows,
-        known: [TxId::from_bytes([1; 32])].into_iter().collect(),
-        next: 0,
-    };
-    let mut answered = Vec::new();
-    for unsent in lacking {
-        let len = unsent.serialized_len();
-        let bytes = unsent.serialize();
-        assert_eq!(len, bytes.len(), "measured as it is written");
-        answered.push(bytes);
-    }
+    let walk = lacking(rows, vec![TxId::from_bytes([1; 32])]);
+    let serialized = Arc::clone(&walk.serialized);
+    let answered: Vec<Vec<u8>> = walk.collect();
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        answered.len(),
+        "a row is serialized when it is yielded, and a named row is not"
+    );
     let shown: Vec<Option<usize>> = answered
         .iter()
         .map(|bytes| txs.iter().position(|tx| tx.serialize() == *bytes))
@@ -604,5 +600,73 @@ fn a_complement_is_what_the_asker_lacks_measured_as_it_is_written() {
         shown,
         [Some(0), Some(2)],
         "what the asker lacks, in the pool's order"
+    );
+}
+
+/// A spend whose serialized length is at least `target`. The pad is opaque
+/// `extra`, which the serializer writes verbatim.
+fn spend_at_least(target: usize) -> Transaction {
+    let mut tx = spend_shape(1, 2);
+    tx.prefix.extra.clear();
+    let base = tx.serialized_len();
+    assert!(target > base, "the bare spend is already past the target");
+    tx.prefix.extra = vec![0xA5; target - base];
+    assert!(tx.serialized_len() >= target);
+    tx
+}
+
+/// How many blobs of `len` bytes one answer carries.
+fn carried(len: usize) -> usize {
+    let mut size = ResponseTxpoolComplementSize::EMPTY;
+    let mut n = 0;
+    loop {
+        let with = size.with(len);
+        if with.encoded_len() > CAP_RESPONSE_TXPOOL_COMPLEMENT {
+            return n;
+        }
+        size = with;
+        n += 1;
+    }
+}
+
+/// **A pool many answers deep serializes one answer, and the transaction
+/// that closed it.** Twenty spends, each a quarter of the complement cap.
+/// Three fit in the 2018. The walk serializes those three and the next one,
+/// which is `more`, and does not reach the rest.
+/// Red edits: serialize every row while building the walk; keep walking in
+/// `answer_batch` once the answer is full.
+#[test]
+fn a_pool_many_answers_deep_serializes_one_answer_and_the_transaction_that_closed_it() {
+    let quarter = usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT / 4).expect("a length");
+    let proto = spend_at_least(quarter);
+    let len = proto.serialized_len();
+    let fit = carried(len);
+    assert_eq!(fit, 3, "a quarter of the cap each: three fit");
+    let depth = 20;
+    let rows: PoolRead = (0..depth)
+        .map(|n| {
+            let mut tx = proto.clone();
+            tx.prefix.extra[0] = u8::try_from(n).expect("the pool is smaller than a byte");
+            row(
+                u8::try_from(n).expect("the pool is smaller than a byte"),
+                tx,
+            )
+        })
+        .collect();
+    let expected: Vec<Vec<u8>> = rows.iter().take(fit).map(|r| r.tx.serialize()).collect();
+    let walk = lacking(rows, Vec::new());
+    let serialized = Arc::clone(&walk.serialized);
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        0,
+        "building the walk serializes nothing"
+    );
+    let (batch, more) = answer_batch(walk);
+    assert!(more, "the pool is many answers deep");
+    assert_eq!(batch, expected, "one answer's worth, in order");
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        fit + 1,
+        "the answer's transactions and the one that closed it"
     );
 }

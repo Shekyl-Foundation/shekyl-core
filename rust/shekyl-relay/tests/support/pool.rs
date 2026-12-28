@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use shekyl_p2p_session::SocketId;
 use shekyl_relay::owner::{
-    Admit, Answered, Arrival, Charged, Complement, ComplementAnswer, Intake, PoolDoor, SessionDoor,
-    SessionIntake, ShownAnswer, Unsent,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, ComplementTxs, Intake, PoolDoor,
+    SessionDoor, SessionIntake, ShownAnswer,
 };
 use shekyl_relay::TxId;
 
@@ -40,9 +40,10 @@ pub struct FakePool {
     me: Weak<FakePool>,
     verdicts: Mutex<HashMap<Vec<u8>, Admit>>,
     complement: Mutex<Vec<Vec<u8>>>,
-    /// How many of the complement's transactions an answer measured and
-    /// how many it serialized, over every answer.
-    complement_reads: Arc<ComplementReads>,
+    /// How many of the complement's transactions an answer reached, over
+    /// every answer. A lazy pool serializes a transaction when the answer
+    /// reaches it.
+    reached: Arc<AtomicUsize>,
     shown_ids: Mutex<Vec<TxId>>,
     asked: Mutex<Vec<Asked>>,
     /// Every blob a session's intake took, in order, on the session's task.
@@ -152,7 +153,7 @@ impl FakePool {
             me: me.clone(),
             verdicts: Mutex::new(HashMap::new()),
             complement: Mutex::new(Vec::new()),
-            complement_reads: Arc::new(ComplementReads::default()),
+            reached: Arc::new(AtomicUsize::new(0)),
             shown_ids: Mutex::new(Vec::new()),
             asked: Mutex::new(Vec::new()),
             taken: Mutex::new(Vec::new()),
@@ -228,14 +229,9 @@ impl FakePool {
         *self.complement.lock().expect("complement") = txs;
     }
 
-    /// How many of the complement's transactions the answers measured.
-    pub fn complement_measured(&self) -> usize {
-        self.complement_reads.measured.load(Ordering::SeqCst)
-    }
-
-    /// How many of the complement's transactions the answers serialized.
-    pub fn complement_serialized(&self) -> usize {
-        self.complement_reads.serialized.load(Ordering::SeqCst)
+    /// How many of the complement's transactions the answers reached.
+    pub fn complement_reached(&self) -> usize {
+        self.reached.load(Ordering::SeqCst)
     }
 
     pub fn asked(&self) -> Vec<Asked> {
@@ -335,13 +331,10 @@ impl FakePool {
 
     fn answer_complement(&self, answer: ComplementAnswer) {
         let txs = self.complement.lock().expect("complement").clone();
-        let reads = Arc::clone(&self.complement_reads);
-        answer(Box::new(move || -> Complement {
-            Box::new(txs.into_iter().map(move |bytes| {
-                Box::new(Counted {
-                    bytes,
-                    reads: Arc::clone(&reads),
-                }) as Box<dyn Unsent>
+        let reached = Arc::clone(&self.reached);
+        answer(Box::new(move || -> ComplementTxs {
+            Box::new(txs.into_iter().inspect(move |_| {
+                reached.fetch_add(1, Ordering::SeqCst);
             }))
         }));
     }
@@ -381,31 +374,6 @@ impl PoolDoor for FakePool {
     fn shown_then(&self, answer: ShownAnswer) {
         let ids = self.shown_ids.lock().expect("shown ids").clone();
         answer(Box::new(move || ids));
-    }
-}
-
-/// What the answers did with the complement's transactions.
-#[derive(Default)]
-struct ComplementReads {
-    measured: AtomicUsize,
-    serialized: AtomicUsize,
-}
-
-/// One of the complement's transactions, counting what is done with it.
-struct Counted {
-    bytes: Vec<u8>,
-    reads: Arc<ComplementReads>,
-}
-
-impl Unsent for Counted {
-    fn serialized_len(&self) -> usize {
-        self.reads.measured.fetch_add(1, Ordering::SeqCst);
-        self.bytes.len()
-    }
-
-    fn serialize(self: Box<Self>) -> Vec<u8> {
-        self.reads.serialized.fetch_add(1, Ordering::SeqCst);
-        self.bytes
     }
 }
 

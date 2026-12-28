@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use shekyl_p2p::{
-    Admit, BanSpan, BanTarget, Charged, ClaimCarrier, ClearnetPlan, Complement, ComplementAnswer,
-    CoreSyncData, DialEnd, Established, Intake, LinkLimits, LinkTally, Network, NetworkParts,
-    NetworkPlan, NodeSync, OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival,
-    ProbeSink, SessionDoor, SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets,
-    SupervisorFeeds, SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
+    Admit, BanSpan, BanTarget, Charged, ClaimCarrier, ClearnetPlan, ComplementAnswer, CoreSyncData,
+    DialEnd, Established, Intake, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan,
+    NodeSync, OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
+    SessionDoor, SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
 };
 use shekyl_p2p_session::harness::{handshake_request, Reassembly};
 use shekyl_p2p_session::Command;
@@ -76,7 +76,7 @@ impl PoolDoor for EmptyPool {
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
-        answer(Box::new(|| -> Complement { Box::new(std::iter::empty()) }));
+        answer(Box::new(|| Box::new(std::iter::empty::<Vec<u8>>())));
     }
     fn shown_then(&self, answer: ShownAnswer) {
         answer(Box::new(Vec::new));

@@ -23,10 +23,10 @@ use std::time::{Duration, Instant};
 use shekyl_daemon_rpc::tor_facts::TorHandle;
 use shekyl_p2p::OriginVerdict as RelayVerdict;
 use shekyl_p2p::{
-    Admit, Charged, ClaimCarrier, Complement, ComplementAnswer, CoreSyncData, DialEnd, Established,
-    Intake, LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor,
-    SessionDoor, SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds,
-    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
+    Admit, Charged, ClaimCarrier, ComplementAnswer, CoreSyncData, DialEnd, Established, Intake,
+    LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionDoor,
+    SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds, SyncInbound,
+    SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
@@ -88,7 +88,7 @@ impl PoolDoor for EmptyPool {
     }
     fn shown(&self, _: &TxId) {}
     fn complement(&self, _: Vec<TxId>, answer: ComplementAnswer) {
-        answer(Box::new(|| -> Complement { Box::new(std::iter::empty()) }));
+        answer(Box::new(|| Box::new(std::iter::empty::<Vec<u8>>())));
     }
     fn shown_then(&self, answer: ShownAnswer) {
         answer(Box::new(Vec::new));

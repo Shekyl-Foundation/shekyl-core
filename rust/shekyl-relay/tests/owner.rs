@@ -159,15 +159,14 @@ fn a_complement_request_is_answered_from_the_pool() {
     )));
 }
 
-/// **A pool many answers deep serializes only one answer's
-/// transactions.** A 2010 that names little would otherwise make this node
-/// copy its whole pool for one 2018. The answer is chosen by length, and
-/// only what it carries is serialized; the walk ends at the first
-/// transaction left for the next answer, which is `more`.
-/// Red edit: in `first_batch`, serialize every transaction the asker lacks
-/// before choosing, as `NodePoolDoor::complement` did.
+/// **A pool many answers deep is walked one answer's worth.** A 2010 that
+/// names little would otherwise make this node copy its whole pool for one
+/// 2018. The pool yields each transaction as the walk reaches it, and the
+/// walk ends at the first transaction left for the next answer, which is
+/// `more`.
+/// Red edit: in `first_batch`, keep walking once the answer is full.
 #[test]
-fn a_pool_many_answers_deep_serializes_only_one_answers_transactions() {
+fn a_pool_many_answers_deep_is_walked_one_answers_worth() {
     let len = usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT / 4).expect("a length");
     let pool: Vec<Vec<u8>> = (0..20u8).map(|n| vec![n; len]).collect();
     let rig = Rig::build(Build::default());
@@ -184,14 +183,9 @@ fn a_pool_many_answers_deep_serializes_only_one_answers_transactions() {
         "one answer's worth, in order"
     );
     assert_eq!(
-        rig.pool.complement_serialized(),
-        3,
-        "only what the answer carries is serialized"
-    );
-    assert_eq!(
-        rig.pool.complement_measured(),
+        rig.pool.complement_reached(),
         4,
-        "the walk ends at the first transaction left for the next answer"
+        "the three the answer carries and the one that closed it"
     );
 }
 

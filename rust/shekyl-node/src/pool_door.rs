@@ -34,6 +34,8 @@
 //! and has nothing to forget.
 
 use std::collections::HashSet;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use shekyl_mempool::owner::{
@@ -42,8 +44,8 @@ use shekyl_mempool::owner::{
 };
 use shekyl_mempool::{Admission, Departure, Judged};
 use shekyl_relay::owner::{
-    Admit, Answered, Arrival, Charged, Complement, ComplementAnswer, Intake, PoolDoor, RelayHandle,
-    SessionDoor, SessionIntake, ShownAnswer, Unsent,
+    Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
+    SessionDoor, SessionIntake, ShownAnswer,
 };
 use shekyl_relay::TxId;
 use shekyl_transport_layer::SocketId;
@@ -116,20 +118,12 @@ impl PoolDoor for NodePoolDoor {
     }
 
     fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer) {
-        // The pool hands its read over on its own thread and returns; the
-        // filtering, the measuring and the serializing are the answer's,
-        // where the relay makes it (`LO-4`), and only for what it carries.
+        // The pool hands its read over on its own thread and returns. The
+        // filtering and the serializing run where the relay makes the
+        // answer (`LO-4`), one transaction at a time, and stop when the
+        // answer is full.
         self.node.read_shown_then(Box::new(move |rows: PoolRead| {
-            answer(Box::new(move || -> Complement {
-                Box::new(Lacking {
-                    rows,
-                    // The request names up to `MAX_POOL_TXS` ids and the
-                    // pool shows as many, so each row is a lookup, never a
-                    // scan of the request.
-                    known: known.into_iter().collect(),
-                    next: 0,
-                })
-            }));
+            answer(Box::new(move || Box::new(lacking(rows, known))));
         }));
     }
 
@@ -146,41 +140,47 @@ impl PoolDoor for NodePoolDoor {
     }
 }
 
-/// The rows of a pool read a 2010's asker lacks, in the pool's order,
-/// handed out one at a time as the answer reaches them: a row the answer
-/// does not reach is neither measured nor serialized.
+/// The rows of `rows` whose ids are not in `known`, in the pool's order.
+///
+/// The request names up to `MAX_POOL_TXS` ids and the pool shows as many,
+/// so each row is a lookup, never a scan of the request.
+fn lacking(rows: PoolRead, known: Vec<TxId>) -> Lacking {
+    Lacking {
+        rows,
+        known: known.into_iter().collect(),
+        next: 0,
+        #[cfg(test)]
+        serialized: Arc::new(AtomicUsize::new(0)),
+    }
+}
+
+/// The rows of a pool read a 2010's asker lacks, in the pool's order.
+/// A row is serialized when the answer reaches it. A row the answer does
+/// not reach is not serialized.
 struct Lacking {
     rows: PoolRead,
     known: HashSet<TxId>,
     next: usize,
+    /// How many rows this walk has serialized. The production answer does
+    /// not read it; the tests do, so a walk that serializes the pool before
+    /// it chooses is visible.
+    #[cfg(test)]
+    serialized: Arc<AtomicUsize>,
 }
 
 impl Iterator for Lacking {
-    type Item = Box<dyn Unsent>;
+    type Item = Vec<u8>;
 
     fn next(&mut self) -> Option<Self::Item> {
         while let Some(row) = self.rows.get(self.next) {
-            self.next = self.next.saturating_add(1);
+            self.next += 1;
             if !self.known.contains(&TxId::from_bytes(row.id.to_bytes())) {
-                return Some(Box::new(Shown(Arc::clone(&row.tx))));
+                #[cfg(test)]
+                self.serialized.fetch_add(1, Ordering::SeqCst);
+                return Some(row.tx.serialize());
             }
         }
         None
-    }
-}
-
-/// A transaction the pool shows, as a 2010's answer takes it: its length
-/// and its bytes both come from one encoder, so the answer the relay sizes
-/// is the answer it writes.
-struct Shown(Arc<Transaction>);
-
-impl Unsent for Shown {
-    fn serialized_len(&self) -> usize {
-        self.0.serialized_len()
-    }
-
-    fn serialize(self: Box<Self>) -> Vec<u8> {
-        self.0.serialize()
     }
 }
 

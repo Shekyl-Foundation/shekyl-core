@@ -74,28 +74,17 @@ pub enum Arrival {
 /// Where one offer's answer goes. Called once, on the pool's thread.
 pub type Answered = Box<dyn FnOnce(Admit) + Send>;
 
-/// One transaction the pool shows that a 2010's asker lacks, not yet
-/// serialized. The answer measures it first and makes its bytes only if it
-/// carries it, so a request answers with one 2018's worth of copying
-/// however deep the pool is.
-pub trait Unsent: Send {
-    /// Its serialized length, in bytes: exactly the length of what
-    /// [`Self::serialize`] makes, since the answer is sized by one and
-    /// written from the other.
-    fn serialized_len(&self) -> usize;
-
-    /// Its bytes, made only for a transaction the answer carries.
-    fn serialize(self: Box<Self>) -> Vec<u8>;
-}
-
-/// What the pool shows that a 2010's asker lacks, in the pool's order,
-/// each transaction handed out only as the answer reaches it.
-pub type Complement = Box<dyn Iterator<Item = Box<dyn Unsent>> + Send>;
+/// The serialized transactions a 2010's asker lacks, in the pool's order.
+/// Each blob is produced only as the answer reaches it, so a pool many
+/// answers deep costs one answer's copying and the one transaction that
+/// closed the answer.
+pub type ComplementTxs = Box<dyn Iterator<Item = Vec<u8>> + Send>;
 
 /// The pool's answer to a 2010, not yet made: called, it gives the
-/// transactions the pool showed that the asker lacks, unserialized. The
-/// caller makes it where the work belongs, off the pool's thread.
-pub type MakeComplement = Box<dyn FnOnce() -> Complement + Send>;
+/// transactions the pool showed that the asker lacks, one serialized blob
+/// at a time. The caller makes it where the work belongs, off the pool's
+/// thread.
+pub type MakeComplement = Box<dyn FnOnce() -> ComplementTxs + Send>;
 
 /// Where a 2010's answer goes (`LO-4`). Called once, on the pool's thread
 /// or the caller's: it must be quick and must not block.
@@ -185,9 +174,9 @@ pub trait PoolDoor: Send + Sync {
     fn shown(&self, tx: &TxId);
 
     /// The transactions the pool shows whose ids are not in `known`: what a
-    /// 2010 is answered from. Nothing waits on it (`LO-4`): `answer` is
-    /// called once, later, with the read, and with an empty one if the pool
-    /// has stopped.
+    /// 2010 is answered from, each serialized only as the answer reaches it.
+    /// Nothing waits on it (`LO-4`): `answer` is called once, later, with
+    /// the read, and with an empty one if the pool has stopped.
     fn complement(&self, known: Vec<TxId>, answer: ComplementAnswer);
 
     /// The ids of the transactions the pool shows: what this node's own
