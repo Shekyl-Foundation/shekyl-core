@@ -935,7 +935,7 @@ impl Relay {
     pub fn update_stems<R: RelayRng + ?Sized>(&mut self, rng: &mut R) {
         let (class, rest) = self.partitioned_outbound_ids();
         self.map.merge_outbound(class, rest, rng);
-        self.drop_lanes_without_carrier();
+        self.drop_queues_nothing_serves();
     }
 
     /// Draw a wholly new stem set over `outbound` — what an epoch rollover does.
@@ -964,7 +964,7 @@ impl Relay {
             let outbound = self.outbound_ids();
             self.map = EpochMap::uniform(outbound, self.stems, rng);
         }
-        self.drop_lanes_without_carrier();
+        self.drop_queues_nothing_serves();
     }
 
     /// Begin a new epoch at `now`: re-draw the fluff/stem role and the end time.

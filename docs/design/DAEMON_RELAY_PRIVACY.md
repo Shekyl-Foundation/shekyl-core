@@ -3090,8 +3090,8 @@ the same mechanism: nothing a node does marks a transaction as its own.
    They never decide what becomes of a transaction.
 2. Every stem that was not sent waits in the zone, whatever kept it back:
    a covered successor with no lane (§42.7), a lane that is busy, a
-   session that refused the send, a message the carrier dropped with its
-   session. One function takes them all (`Relay::wait_stem`,
+   session whose places for stem notices are all out, a session that
+   refused the send, a message the carrier dropped with its session. One function takes them all (`Relay::wait_stem`,
    `rust/shekyl-relay/src/graph/embargo.rs`).
 3. It waits under an embargo drawn the way a sent stem's is drawn: its
    successor's connector's floor and memoryless draw, the same for this
@@ -3106,9 +3106,15 @@ the same mechanism: nothing a node does marks a transaction as its own.
    stem path, and the transaction fluffs at that fire: a connector with
    no assessed transit, or a covered session with no lane, which would
    only hold the transaction through a second embargo and fluff it then.
-5. A successor's lane has one waiting queue, and the queue takes turns by
-   source. A source is the session a stem arrived on, and this node is
-   one source like any other. When the lane is free it takes the oldest
+5. Every successor that carries stems has one waiting queue, and the
+   queue takes turns by source. The successor's lane is what it sends
+   through: a covered successor's carrier lane (§42.7), and on the
+   ordinary path, the carrier off, its session's two places for stem
+   notices (`PLACES_A_NOTICE`). It is one mechanism for both, and it
+   stands without the carrier (**changed 2026-12-27**, Rick, the
+   flooding check below). A source is the session a stem arrived on,
+   and this node is one source like any other. When the lane is free,
+   or a place comes back (`Actor::serve_waiting`), it takes the oldest
    waiting stem of the source whose turn it is, and that source goes to
    the back. Within one source, first in, first out. There is no retry
    grid. Every session that has closed is one source with the others
@@ -3118,7 +3124,8 @@ the same mechanism: nothing a node does marks a transaction as its own.
    in the round and the bound of one source. This node's own source
    never departs.
 6. The queue is bounded twice: what one source may have waiting, and what
-   the lane holds in all. A newcomer past either bound takes the path of
+   the lane holds in all. On the ordinary path both bounds are the
+   pool's (below), so in practice no newcomer meets them there. A newcomer past either bound takes the path of
    item 4 at once, own or relayed alike, and the stems of other sources
    stay where they are. A closed session's stem that the shared source
    has no room for takes that path at the close.
@@ -3182,6 +3189,27 @@ sources, each at its own bound. Both bounds are functions of the embargo
 timer and the carrier's cadence and move with them; neither is a
 provisional figure and neither has a ledger row of its own.
 
+**The ordinary path's bounds are the pool's** (2026-12-27). The
+covered lane's bounds come from a cadence: at most one message a
+window, so the count served before an embargo fires has a ceiling.
+The ordinary path has no cadence. A place comes back as soon as the far
+side has read the notice, so the service rate is the link's own, and
+the session's send rate has no fixed ceiling short of its pace's top
+rate (10 Gbit/s): the smallest transaction (about 14 KB, one input and
+two outputs at tree depth 4) crosses that in about 11 µs, so the 481 s
+span serves tens of millions of stems. No count of stems is
+unreachable by service, so service gives no bound. What does bound the
+queue is the pool: a stem waits only while the pool holds its
+transaction (`Relay::release`), and it waits in one queue at a time. So
+on the ordinary path one source's bound and the queue's total are both
+`MAX_POOL_TXS` (30 307, `shekyl-wire`), and the stems waiting in all of
+a node's queues together are at most that many. At about 100 bytes an
+entry that is about 3 MB a node, whatever the number of sessions. The
+bytes are the held rows' and are counted below. A newcomer therefore
+meets the door only when the pool itself is full, and the pool refuses
+it before the relay sees it. Its wait ends at its timer, never at the
+door. The covered lanes keep the cadence bounds above.
+
 **How many sources can map to one lane.** A source's stems go to the
 stem its pin names, and a new source's pin takes the less used of the
 two stems, so about half of a node's sources map to each lane. Inbound
@@ -3242,6 +3270,92 @@ finishes on its session and its embargo runs from its last window, so the
 watch for a successor that swallows the stem begins when the successor
 holds all of it. A one-window stem that finds its lane free is sent
 within one interval, well inside the floor.
+
+**The flooding check: the ordinary path** (Rick, 2026-12-27). The
+question was whether a peer can crowd out this node's own stems on a
+normal node, the carrier off, where a successor's lane is its session's
+two places for stem notices. The tests run the real relay owner with
+the carrier off: once with Tor off (two clearnet stems) and once with
+Tor on (an onion stem and a clearnet one), six inbound peers, and far
+sides that read 10 KiB/s in 1 KiB cells, about the top of the Tor floor
+BA-T62 bracketed (over 7 000 and at most 10 000 B/s).
+Every embargo in these runs is drawn from one fixed word, so every wait
+is the same length: 93 s on the clearnet timer and 205 s on the Tor
+one. The figures show order and which path a stem took, not production
+waits. The gates are `rust/shekyl-relay/tests/stem_crowding.rs`; the
+load reading is `stem_places_load.rs`, run by hand.
+
+| Case | Before item 5 covered the ordinary path | After |
+| --- | --- | --- |
+| 1. One inbound peer keeps sending valid 64 KiB stems to our successor | Tor off: ours broadcast at 184 s, never stemmed; 29 places came back while it waited. Tor on: broadcast at 205 s | Tor off and on: ours a stem on its successor at 15 s, behind 3 stems |
+| 2. The same, with the alternate kept busy too | Tor off: broadcast at 186 s. Tor on: broadcast at 205 s | Tor off and on: a stem on its successor at 14 s |
+| 3. The successor stops reading | the same as after | see below |
+
+A peer could do it. In case 1 a place came back about every 6 s, and
+none was offered to the waiting stem. One attacker alone also made case
+2: its own surplus stems took the timer's path to the other stem and
+kept that session's places out too. Before the change, how the case
+ended depended on the successor's link: at 10 KiB/s ours was broadcast;
+at 20 and 40 KiB/s it waited its whole embargo and took the other stem;
+from 80 KiB/s it was sent at once. Item 5 now covers every successor,
+and the gates hold it: ours leaves as a stem on its successor, before its
+embargo, behind no more than the stems already out and one of the
+peer's turns. The gates were run against three red edits, and each edit
+failed them: a returned place serves no waiting stem; only a covered
+successor queues; a source keeps its turn while it has stems waiting.
+Under each, ours waited out its embargo and was then re-stemmed to the
+other stem or broadcast.
+
+Case 3 is not a crowding and the change does not touch it. A successor
+that stops reading holds the stems it was handed until its session's
+send deadline closes the session, 41 s in these runs. A stem handed to it
+was never delivered, so it waits again, under a new embargo drawn from
+the longest declared transit, because the closed successor's connector
+can no longer be read (item 3). It leaves when that embargo fires: at
+246 s, re-stemmed to the other stem, with Tor off; broadcast at 247 s with
+Tor on. A stem offered while the successor was stalled found no place,
+waited, and took the other stem at its embargo (93 s, Tor off). With Tor
+on it was broadcast at 206 s. With one onion peer, this node's own
+transaction has no second onion stem, so item 4's fire is a broadcast.
+This is the table's first row, Dandelion's ordinary answer to a silent
+successor.
+
+Case 4 has no attacker: 716 transactions an hour, all through this
+node, from the six inbound peers, as Poisson arrivals. Their sizes come
+from the stressnet harness's second-iteration mix (stakes off) at tree
+depth 4, and a shape over the weight limit is sent with fewer inputs.
+This node's own is one every 180 s, for an hour.
+
+| Far sides read | Tor | Item 5 on the ordinary path | Times a stem found both places out | Own over 60 s (of 20) | Own broadcast without a stem (of 20) | Own longest |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 KiB/s | off | no (before) | 826 | 12 | 7 | 189 s |
+| 10 KiB/s | on | no (before) | 800 | 11 | 11 | 209 s |
+| 10 KiB/s | off | yes | 1 357 | 18 | 0 | 188 s |
+| 10 KiB/s | on | yes | 1 302 | 17 | 0 | 176 s |
+| 100 KiB/s | off | yes | 92 | 0 | 0 | 3 s |
+| 100 KiB/s | on | yes | 98 | 0 | 0 | 4 s |
+
+695 stems were offered in the hour, 12 121 bytes a second on average. A
+stem is counted each time it finds both places out, so one stem can be
+counted more than once. At 10 KiB/s that offered load is more than the
+link carries, because every transaction is in the end fluffed to every
+session. Stems then queue behind one another with no attacker at all.
+Before item 5 covered the ordinary path, a waiting stem took no place
+that came back, and at its embargo it was re-stemmed or broadcast: 7 and
+11 of this node's own 20 were broadcast without ever being stemmed.
+With it, none was. More of them wait past a minute, because they wait
+their turn rather than their timer, and they leave as stems. At ten
+times the floor the places are rarely both out, and this node's own
+leaves within seconds. The rig is heavier than production on each link:
+no transaction comes back from elsewhere already fluffed, so every
+relayed stem's embargo fires, and it is re-stemmed once and then
+fluffed.
+
+The accepted limit stands. On the ordinary path, as on a covered lane,
+an attacker with enough separate sources, each keeping a stem waiting
+for one successor, holds each other source's stem back by one place's
+service per source in the round. With enough of them, that outlasts the
+embargo.
 
 ---
 

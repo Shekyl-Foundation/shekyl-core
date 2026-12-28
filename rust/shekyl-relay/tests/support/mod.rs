@@ -84,6 +84,15 @@ pub fn inbound_clearnet(last: u8) -> Endpoint {
     }
 }
 
+/// An onion this node dials: an outbound session on the Tor connector,
+/// one that hides this node's address.
+pub fn outbound_tor(last: u8) -> Endpoint {
+    Endpoint::Tor {
+        key: [last; 32],
+        port: 18_000,
+    }
+}
+
 pub fn outbound_clearnet(last: u8) -> Endpoint {
     Endpoint::Clearnet {
         ip: IpAddr::V4(Ipv4Addr::new(10, 2, 0, last)),
@@ -139,9 +148,15 @@ pub struct Batch {
     pub fluff: bool,
 }
 
-/// The id a blob gets in the fake pool: its first byte repeated.
+/// The id a blob gets in the fake pool: its first 32 bytes, the rest
+/// filled with its first byte. A blob of one byte repeated, as most tests
+/// send, is named by that byte.
 pub fn id_of(blob: &[u8]) -> TxId {
-    TxId::from_bytes([blob[0]; 32])
+    let mut id = [blob[0]; 32];
+    for (to, from) in id.iter_mut().zip(blob) {
+        *to = *from;
+    }
+    TxId::from_bytes(id)
 }
 
 pub fn blob(tag: u8) -> Vec<u8> {
@@ -157,6 +172,7 @@ pub fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
+pub mod crowding;
 pub mod pool;
 use pool::FakePool;
 
@@ -558,8 +574,13 @@ impl Rig {
     /// An outbound session kept by the layer, with the far side answering
     /// the handshake. Returns the far side.
     pub fn outbound(&self, last: u8) -> Wire {
+        self.outbound_to(outbound_clearnet(last))
+    }
+
+    /// An outbound session to `endpoint`, kept by the layer, with the far
+    /// side answering the handshake. Returns the far side.
+    pub fn outbound_to(&self, endpoint: Endpoint) -> Wire {
         let layer = self.layer.clone();
-        let endpoint = outbound_clearnet(last);
         let dial = self
             .runtime
             .spawn(async move { layer.dial(endpoint, DialAim::Keep).await });
