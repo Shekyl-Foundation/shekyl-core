@@ -8,15 +8,19 @@
 //! is charged before it is parsed (F-A, §5h).
 
 use std::mem::size_of;
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread};
+use shekyl_levin::{ResponseTxpoolComplementSize, CAP_RESPONSE_TXPOOL_COMPLEMENT};
+use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PoolRead, PoolRow};
 use shekyl_mempool::Pool;
-use shekyl_relay::owner::{Admit, Arrival, Intake, SessionDoor};
-use shekyl_types::UnixSeconds;
+use shekyl_relay::owner::{answer_batch, Admit, Arrival, Intake, SessionDoor};
+use shekyl_relay::TxId;
+use shekyl_types::{TxHash, UnixSeconds};
+use shekyl_units::AtomicUnits;
 
 use shekyl_chain_rules::harness::fixture;
 use shekyl_mempool::owner::PARSED_HELD_PER_CHARGED_BYTE;
@@ -28,7 +32,7 @@ use shekyl_wire::transaction::{
 };
 use shekyl_wire::Transaction;
 
-use super::{parse, session_of};
+use super::{lacking, parse, session_of};
 
 fn vec_heap<T>(v: &Vec<T>) -> usize {
     v.capacity() * size_of::<T>()
@@ -548,5 +552,114 @@ fn a_transaction_whose_door_closed_first_is_dropped_and_gives_its_charge_back() 
     assert!(
         intake.take(&spend).is_ok(),
         "the charge went back: a message's worth fits again"
+    );
+}
+
+/// A pool row as a read hands it back: `tx` under the id `[n; 32]`.
+fn row(n: u8, tx: Transaction) -> PoolRow {
+    PoolRow {
+        id: TxHash::from_bytes([n; 32]),
+        tx: Arc::new(tx),
+        weight: 0,
+        fee: AtomicUnits::from_raw(0),
+        shown: true,
+        key_images: Arc::from(Vec::new()),
+    }
+}
+
+/// A 2010's answer takes the rows its asker does not name, in the pool's
+/// order, and the bytes it yields are that row's serialization.
+/// Red edit: keep a row the asker names.
+#[test]
+fn a_complement_is_what_the_asker_lacks_written_as_it_is() {
+    let txs = [spend_shape(1, 2), spend_shape(1, 16), spend_shape(2, 16)];
+    let rows: PoolRead = (0u8..)
+        .zip(txs.iter())
+        .map(|(n, tx)| row(n, tx.clone()))
+        .collect();
+    let walk = lacking(rows, vec![TxId::from_bytes([1; 32])]);
+    let serialized = Arc::clone(&walk.serialized);
+    let answered: Vec<Vec<u8>> = walk.collect();
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        answered.len(),
+        "a row is serialized when it is yielded, and a named row is not"
+    );
+    let shown: Vec<Option<usize>> = answered
+        .iter()
+        .map(|bytes| txs.iter().position(|tx| tx.serialize() == *bytes))
+        .collect();
+    assert_eq!(
+        shown,
+        [Some(0), Some(2)],
+        "what the asker lacks, in the pool's order"
+    );
+}
+
+/// A spend whose serialized length is at least `target`. The pad is opaque
+/// `extra`, which the serializer writes verbatim.
+fn spend_at_least(target: usize) -> Transaction {
+    let mut tx = spend_shape(1, 2);
+    tx.prefix.extra.clear();
+    let base = tx.serialized_len();
+    assert!(target > base, "the bare spend is already past the target");
+    tx.prefix.extra = vec![0xA5; target - base];
+    assert!(tx.serialized_len() >= target);
+    tx
+}
+
+/// How many blobs of `len` bytes one answer carries.
+fn carried(len: usize) -> usize {
+    let mut size = ResponseTxpoolComplementSize::EMPTY;
+    let mut n = 0;
+    loop {
+        let with = size.with(len);
+        if with.encoded_len() > CAP_RESPONSE_TXPOOL_COMPLEMENT {
+            return n;
+        }
+        size = with;
+        n += 1;
+    }
+}
+
+/// **A pool many answers deep serializes one answer, and the transaction
+/// that closed it.** Twenty spends, each a quarter of the complement cap.
+/// Three fit in the 2018. The walk serializes those three and the next one,
+/// which is `more`, and does not reach the rest.
+/// Red edits: serialize every row while building the walk; keep walking in
+/// `first_batch` once the answer is full.
+#[test]
+fn a_pool_many_answers_deep_serializes_one_answer_and_the_transaction_that_closed_it() {
+    let quarter = usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT / 4).expect("a length");
+    let proto = spend_at_least(quarter);
+    let len = proto.serialized_len();
+    let fit = carried(len);
+    assert_eq!(fit, 3, "a quarter of the cap each: three fit");
+    let depth = 20;
+    let rows: PoolRead = (0..depth)
+        .map(|n| {
+            let mut tx = proto.clone();
+            tx.prefix.extra[0] = u8::try_from(n).expect("the pool is smaller than a byte");
+            row(
+                u8::try_from(n).expect("the pool is smaller than a byte"),
+                tx,
+            )
+        })
+        .collect();
+    let expected: Vec<Vec<u8>> = rows.iter().take(fit).map(|r| r.tx.serialize()).collect();
+    let walk = lacking(rows, Vec::new());
+    let serialized = Arc::clone(&walk.serialized);
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        0,
+        "building the walk serializes nothing"
+    );
+    let (batch, more) = answer_batch(walk);
+    assert!(more, "the pool is many answers deep");
+    assert_eq!(batch, expected, "one answer's worth, in order");
+    assert_eq!(
+        serialized.load(Ordering::SeqCst),
+        fit + 1,
+        "the answer's transactions and the one that closed it"
     );
 }
