@@ -272,7 +272,12 @@ pub(super) fn proving(
                 ProofResult::Signed {
                     tx_bytes,
                     reference_height,
+                    spent,
                 } => {
+                    if !same_inputs(&spent, &plan.funding_gindexes) {
+                        set_stage(state, slot, Stage::Planned(plan));
+                        return Step::defect("a post's round spent other than its plan's funding");
+                    }
                     if tip != started_at {
                         // The tip moved while it was proved: the next tick
                         // signs again.
@@ -478,7 +483,12 @@ pub(super) fn resigning(
                 ProofResult::Signed {
                     tx_bytes,
                     reference_height,
+                    spent,
                 } => {
+                    if !same_inputs(&spent, &post.funding_gindexes) {
+                        set_stage(state, slot, Stage::Unsent(post));
+                        return Step::defect("a post's round spent other than its plan's funding");
+                    }
                     if tip != started_at {
                         set_stage(state, slot, Stage::Unsent(post));
                         return Step::none();
@@ -669,4 +679,15 @@ pub(super) fn note_slashed(
     let mut change = Change::new(slot, persona);
     change.now.extend(end_serving(state, slot));
     change.save()
+}
+
+/// Whether a signed post spends exactly its plan's funding: the post keeps
+/// the plan's reservation (`K1`), so it may spend nothing else.
+fn same_inputs(
+    spent: &[shekyl_types::GlobalOutputIndex],
+    funding: &[shekyl_types::GlobalOutputIndex],
+) -> bool {
+    let spent: std::collections::BTreeSet<_> = spent.iter().collect();
+    let funding: std::collections::BTreeSet<_> = funding.iter().collect();
+    spent == funding
 }

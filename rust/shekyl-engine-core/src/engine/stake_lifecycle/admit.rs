@@ -45,13 +45,14 @@ pub(super) enum TickStage {
     Plans,
     Retired,
     NoCoins,
+    Claims,
     Releases,
     Drains,
     FinalZero,
 }
 
 impl TickStage {
-    const ORDER: [Self; 11] = [
+    const ORDER: [Self; 12] = [
         Self::Confirmed,
         Self::Settled,
         Self::EndDates,
@@ -60,6 +61,7 @@ impl TickStage {
         Self::Plans,
         Self::Retired,
         Self::NoCoins,
+        Self::Claims,
         Self::Releases,
         Self::Drains,
         Self::FinalZero,
@@ -404,6 +406,26 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             .filter(|(slot, p)| holds_no_coins(state, tick, **slot, &p.stage))
             .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::NoCoins))
             .collect(),
+        // `C8`: a persona owed a claim from `P8` on starts one, reserving
+        // its coins no record holds (§6.6). A claim is owed only once bonded
+        // (`SLO-C3`), and the stop leaves claim rounds running (`SLO-C2`).
+        TickStage::Claims => personas
+            .filter(|(_, p)| claims_from(&p.stage))
+            .filter(|(slot, _)| tick.claims.get(slot).is_some_and(|c| c.owed))
+            .filter(|(slot, _)| !rules::record_live(state, **slot, Kind::Claim))
+            .filter_map(|(slot, _)| {
+                let taken = rules::reserved(state);
+                let free: Vec<GlobalOutputIndex> = coins_of(tick, *slot)
+                    .into_iter()
+                    .filter(|g| !taken.contains(g))
+                    .collect();
+                (!free.is_empty()).then_some(Delivery::Record(
+                    *slot,
+                    Kind::Claim,
+                    RecordEvent::Start { reserved: free },
+                ))
+            })
+            .collect(),
         TickStage::Releases => {
             let release_epoch = shekyl_archival_retention::settlement_epoch_at_height(
                 tick.tip.next_height().to_raw(),
@@ -476,6 +498,23 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             .filter(|(_, p)| matches!(p.stage, Stage::Bonded | Stage::Stopped))
             .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::FinalZero { at }))
             .collect(),
+    }
+}
+
+/// The stages a claim is owed in: bonded, and on after the stop, the release
+/// or the slash, until its coins are drained. Before `P8` no epoch was
+/// served, and a plan that ended unbonded served none.
+fn claims_from(stage: &Stage) -> bool {
+    match stage {
+        Stage::Bonded | Stage::Stopped | Stage::Exited | Stage::Slashed(_) => true,
+        Stage::Unresolved { .. }
+        | Stage::Planned(_)
+        | Stage::Proving { .. }
+        | Stage::Unsent(_)
+        | Stage::Resigning { .. }
+        | Stage::Sent(_)
+        | Stage::Ended(_)
+        | Stage::Drained(_) => false,
     }
 }
 

@@ -672,3 +672,132 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
         );
     }
 }
+
+/// A tick in which the persona at [`SLOT`] holds `coins` and is owed a
+/// claim read in the epoch the next block joins.
+fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
+    let read_in = shekyl_archival_retention::settlement_epoch_at_height(
+        ChainCount::from_raw(tip).next_height().to_raw(),
+    );
+    Tick {
+        tip: ChainCount::from_raw(tip),
+        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
+        coins: BTreeMap::from([(
+            SLOT,
+            coins
+                .iter()
+                .map(|g| (GlobalOutputIndex::from_raw(*g), AtomicUnits::from_raw(1)))
+                .collect(),
+        )]),
+        claims: BTreeMap::from([(
+            SLOT,
+            ClaimStanding {
+                owed: true,
+                read_in,
+            },
+        )]),
+        ..Tick::default()
+    }
+}
+
+/// The claim round a tick started, with its reservation.
+fn claim_round(effects: &[Effect]) -> Option<(RoundId, Vec<GlobalOutputIndex>)> {
+    effects.iter().find_map(|e| match e {
+        Effect::StartRound {
+            round,
+            what:
+                RoundKind::Record {
+                    kind: Kind::Claim,
+                    reserved,
+                },
+            ..
+        } => Some((*round, reserved.clone())),
+        _ => None,
+    })
+}
+
+/// `C8`: a persona owed a claim starts one over its free coins, and the seal
+/// keeps the coins the claim spent. Red edit: seal `reserved` in place of
+/// `spent` in `records::proving`, and the seal holds the unspent coin.
+#[test]
+fn a_claim_reserves_the_free_coins_and_seals_the_spent_ones() {
+    let mut lifecycle = loaded(false);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7, 8]))));
+    let (round, reserved) = claim_round(&effects).expect("the claim starts");
+    assert_eq!(
+        reserved,
+        vec![
+            GlobalOutputIndex::from_raw(7),
+            GlobalOutputIndex::from_raw(8)
+        ]
+    );
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::Signed {
+            tx_bytes: vec![5; 3],
+            reference_height: BlockHeight::from_raw(39_990),
+            spent: vec![GlobalOutputIndex::from_raw(8)],
+        },
+    });
+    assert_eq!(acts(&effects), 0, "the claim submits on its seal's commit");
+    let seq = save_of(&effects);
+    let effects = lifecycle.handle(WorldEvent::Saved { seq, ok: true });
+    assert_eq!(acts(&effects), 1);
+    let Record::Sealed(sealed) = &lifecycle.state.records[&(SLOT, Kind::Claim)] else {
+        panic!("the claim is sealed");
+    };
+    assert_eq!(sealed.gindexes, vec![GlobalOutputIndex::from_raw(8)]);
+}
+
+/// A round that spent an output its reservation does not hold seals nothing,
+/// sends nothing and frees the reservation.
+#[test]
+fn a_claim_that_spent_outside_its_reservation_seals_nothing() {
+    let mut lifecycle = loaded(false);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7]))));
+    let (round, _) = claim_round(&effects).expect("the claim starts");
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::Signed {
+            tx_bytes: vec![5; 3],
+            reference_height: BlockHeight::from_raw(39_990),
+            spent: vec![GlobalOutputIndex::from_raw(9)],
+        },
+    });
+    assert!(effects.iter().any(|e| matches!(e, Effect::Defect { .. })));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
+    assert!(!lifecycle.state.records.contains_key(&(SLOT, Kind::Claim)));
+}
+
+/// `SLO-C3`: a claim is owed only from `P8` on, so a plan in flight starts
+/// none even when the tick says one is owed; and a live claim starts no
+/// second one. Red edit: return `true` for every stage in
+/// `admit::claims_from`.
+#[test]
+fn a_claim_starts_only_from_bonded_and_only_once() {
+    let mut planning = empty();
+    let (_, seq) = funded(&mut planning);
+    planning.handle(WorldEvent::Saved { seq, ok: true });
+    let effects = planning.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7]))));
+    assert_eq!(claim_round(&effects), None);
+
+    let mut bonded = loaded(false);
+    let effects = bonded.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7]))));
+    assert!(claim_round(&effects).is_some());
+    let effects = bonded.handle(WorldEvent::Tick(Box::new(claim_tick(40_001, &[7]))));
+    assert_eq!(claim_round(&effects), None, "one live record per kind");
+}
+
+/// Claims first holds the release while a claim record is live, even on a
+/// reading that finds nothing more owed.
+#[test]
+fn a_release_waits_for_a_live_claim() {
+    let mut lifecycle = loaded(true);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(40_000, &[7]))));
+    assert!(claim_round(&effects).is_some());
+    let mut settled = claim_tick(40_001, &[7]);
+    settled.claims.get_mut(&SLOT).expect("standing").owed = false;
+    settled.release_ready = BTreeSet::from([SLOT]);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(settled)));
+    assert!(!release_started(&effects));
+}

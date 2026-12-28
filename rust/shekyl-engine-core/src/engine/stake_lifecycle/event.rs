@@ -160,10 +160,14 @@ pub(crate) enum FundingFateSeen {
 /// `K1`'s closed set and `K2`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProofResult {
-    /// `K1` signed: the record's bytes, proved at `reference_height`.
+    /// `K1` signed: the record's bytes, proved at `reference_height`,
+    /// spending `spent`, which is within the round's reservation. A claim
+    /// spends some of the coins its round reserved; the seal keeps only
+    /// those, so `C2` settles it once they are spent.
     Signed {
         tx_bytes: Vec<u8>,
         reference_height: BlockHeight,
+        spent: Vec<GlobalOutputIndex>,
     },
     /// `K1` wait.
     Wait(PlanWait),

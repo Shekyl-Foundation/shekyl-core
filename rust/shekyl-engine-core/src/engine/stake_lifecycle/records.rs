@@ -24,7 +24,7 @@ pub(super) fn step(state: &mut State, slot: PSlot, kind: Kind, event: RecordEven
     match state.records.get(&key).cloned() {
         None => absent(state, slot, kind, event),
         Some(Record::Proving { round, reserved }) => {
-            proving(state, slot, kind, round, reserved, event)
+            proving(state, slot, kind, round, &reserved, event)
         }
         Some(Record::Sealed(sealed)) => sealed_record(state, slot, kind, sealed, &event),
     }
@@ -90,7 +90,7 @@ fn proving(
     slot: PSlot,
     kind: Kind,
     round: super::event::RoundId,
-    reserved: Vec<shekyl_types::GlobalOutputIndex>,
+    reserved: &[shekyl_types::GlobalOutputIndex],
     event: RecordEvent,
 ) -> Step {
     match event {
@@ -101,10 +101,17 @@ fn proving(
             ProofResult::Signed {
                 tx_bytes,
                 reference_height,
+                spent,
             } => {
                 let Some(persona) = state.personas.get(&slot).map(|p| p.id) else {
                     return Step::defect("a record proved for a persona the owner does not hold");
                 };
+                if spent.is_empty() || !spent.iter().all(|g| reserved.contains(g)) {
+                    // The round spent an output it was not given: nothing is
+                    // sealed or sent, and the reservation is released.
+                    state.records.remove(&(slot, kind));
+                    return Step::defect("a record's round spent outside its reservation");
+                }
                 let at = state.wallet.tip;
                 let prior_outcomes = state.wallet.outcomes.clone();
                 state.wallet.replace_outcome(kind.record_kind(), &persona);
@@ -113,7 +120,7 @@ fn proving(
                     Record::Sealed(Sealed {
                         persona,
                         tx_bytes: tx_bytes.clone(),
-                        gindexes: reserved,
+                        gindexes: spent,
                         state: PendingPostState::Dispatched { at, attempts: 1 },
                         reference_height,
                         terminal: None,
