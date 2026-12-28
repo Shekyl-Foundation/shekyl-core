@@ -696,12 +696,36 @@ fn encrypt(
     });
     let status = child.wait().map_err(io_error)?;
     let said = said.join().unwrap_or_default();
-    written.map_err(io_error)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(InstallError::Encrypt { status, said })
+    encrypt_verdict(status, said, written).map_err(|failure| match failure {
+        EncryptFailure::Refused { status, said } => InstallError::Encrypt { status, said },
+        EncryptFailure::Write(error) => io_error(error),
+    })
+}
+
+/// Why an encrypt failed.
+#[derive(Debug)]
+enum EncryptFailure {
+    /// `systemd-creds` exited unsuccessfully, saying `said`.
+    Refused { status: ExitStatus, said: String },
+    /// The key could not be written to a `systemd-creds` that then exited
+    /// successfully.
+    Write(io::Error),
+}
+
+/// The encrypt's outcome. A program that refuses before it reads its input
+/// closes the pipe, so the key's write fails too, with a broken pipe or not
+/// as the two processes happen to run. The program's own exit and what it
+/// said are therefore the answer whenever it failed, and the write is
+/// judged only when it succeeded.
+fn encrypt_verdict(
+    status: ExitStatus,
+    said: String,
+    written: io::Result<()>,
+) -> Result<(), EncryptFailure> {
+    if !status.success() {
+        return Err(EncryptFailure::Refused { status, said });
     }
+    written.map_err(EncryptFailure::Write)
 }
 
 /// Create `path` whole with `bytes`, over a file a crash left there before

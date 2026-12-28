@@ -577,6 +577,33 @@ fn a_failed_encrypt_records_nothing() {
     assert!(matches!(read_record(dir.path()), Ok(None)));
 }
 
+/// A `systemd-creds` that refuses before reading its input breaks the
+/// key's pipe, or not, as the two processes happen to run (the build VM saw
+/// the broken pipe in 5 of 30 runs). Its refusal is the answer either way,
+/// and a failed write is reported only when the program succeeded. Red
+/// edit: judge the write first.
+#[test]
+fn a_refused_encrypt_is_the_answer_over_a_broken_pipe() {
+    use std::os::unix::process::ExitStatusExt;
+    let failed = ExitStatus::from_raw(1 << 8);
+    let succeeded = ExitStatus::from_raw(0);
+    let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe));
+    for written in [broken(), Ok(())] {
+        match encrypt_verdict(failed, "TPM2 not supported".to_owned(), written) {
+            Err(EncryptFailure::Refused { status, said }) => {
+                assert_eq!(status.code(), Some(1));
+                assert_eq!(said, "TPM2 not supported");
+            }
+            other => panic!("expected the refusal, got {other:?}"),
+        }
+    }
+    assert!(matches!(
+        encrypt_verdict(succeeded, String::new(), broken()),
+        Err(EncryptFailure::Write(error)) if error.kind() == io::ErrorKind::BrokenPipe
+    ));
+    assert!(encrypt_verdict(succeeded, String::new(), Ok(())).is_ok());
+}
+
 /// systemd's version is the first line's second word.
 #[test]
 fn systemds_version_is_read_from_its_first_line() {
