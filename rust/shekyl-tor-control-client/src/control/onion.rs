@@ -254,6 +254,11 @@ pub struct PortLinePath(String);
 
 /// Why a path cannot be a [`PortLinePath`]. Length and character are the
 /// same decision: the start fails on either before anything is bound.
+///
+/// Neither arm carries the path's length or the byte that failed, or where
+/// it stands: those are facts about the path, which is derived from the
+/// onion, and the refusal reaches the operator's logs (hard invariant 5;
+/// Rick, 2026-12-28). The words state the rule the path broke.
 #[cfg(unix)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortLinePathError {
@@ -262,18 +267,11 @@ pub enum PortLinePathError {
     NotAbsolute,
     /// The path is longer than the socket address holds on this system.
     TooLong {
-        /// The path's length in bytes.
-        bytes: usize,
         /// [`PORT_LINE_PATH_MAX_BYTES`].
         limit: usize,
     },
-    /// A byte outside `A-Z a-z 0-9 / . _ -`, at that offset.
-    Byte {
-        /// The byte.
-        byte: u8,
-        /// Its offset in the path.
-        at: usize,
-    },
+    /// A byte outside `A-Z a-z 0-9 / . _ -`.
+    Byte,
 }
 
 #[cfg(unix)]
@@ -281,13 +279,12 @@ impl std::fmt::Display for PortLinePathError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotAbsolute => f.write_str("the serving socket's path does not start at the root"),
-            Self::TooLong { bytes, limit } => write!(
+            Self::TooLong { limit } => write!(
                 f,
-                "the serving socket's path is {bytes} bytes, longer than the {limit} this system's socket address holds"
+                "the serving socket's path is longer than the {limit} bytes this system's socket address holds"
             ),
-            Self::Byte { byte, at } => write!(
-                f,
-                "the serving socket's path has byte 0x{byte:02x} at offset {at}; only A-Z, a-z, 0-9, '/', '.', '_' and '-' can go in a Tor port line"
+            Self::Byte => f.write_str(
+                "the serving socket's path has a byte a Tor port line cannot carry; only A-Z, a-z, 0-9, '/', '.', '_' and '-' can go in one",
             ),
         }
     }
@@ -311,16 +308,11 @@ impl PortLinePath {
         }
         if bytes.len() > PORT_LINE_PATH_MAX_BYTES {
             return Err(PortLinePathError::TooLong {
-                bytes: bytes.len(),
                 limit: PORT_LINE_PATH_MAX_BYTES,
             });
         }
-        if let Some((at, &byte)) = bytes
-            .iter()
-            .enumerate()
-            .find(|(_, byte)| !Self::carries(**byte))
-        {
-            return Err(PortLinePathError::Byte { byte, at });
+        if !bytes.iter().all(|byte| Self::carries(*byte)) {
+            return Err(PortLinePathError::Byte);
         }
         // Every byte is ASCII, so the bytes are a `str`.
         let text = std::str::from_utf8(bytes).expect("every byte is ASCII");
@@ -717,14 +709,10 @@ mod tests {
             PortLinePath::new(Path::new("run/user/1/s.sock")),
             Err(PortLinePathError::NotAbsolute)
         );
-        for (path, byte, at) in [
-            ("/run/user/1/a,b.sock", b',', 13),
-            ("/run/user/1/a b.sock", b' ', 13),
-            ("/tmp/a:b", b':', 6),
-        ] {
+        for path in ["/run/user/1/a,b.sock", "/run/user/1/a b.sock", "/tmp/a:b"] {
             assert_eq!(
                 PortLinePath::new(Path::new(path)),
-                Err(PortLinePathError::Byte { byte, at }),
+                Err(PortLinePathError::Byte),
                 "{path}"
             );
         }
@@ -734,10 +722,36 @@ mod tests {
         assert_eq!(
             PortLinePath::new(Path::new(&over)),
             Err(PortLinePathError::TooLong {
-                bytes: PORT_LINE_PATH_MAX_BYTES + 1,
                 limit: PORT_LINE_PATH_MAX_BYTES,
             })
         );
+    }
+
+    /// The refusal's words state the rule and carry nothing of the path:
+    /// not its length, not the byte that failed, not where it stood (hard
+    /// invariant 5). Red edit: put `bytes.len()` back in the length words.
+    #[cfg(unix)]
+    #[test]
+    fn a_port_line_refusal_says_the_rule_not_the_path() {
+        use std::path::Path;
+
+        let over = format!("/{}", "a".repeat(PORT_LINE_PATH_MAX_BYTES));
+        let long = PortLinePath::new(Path::new(&over))
+            .expect_err("over the limit")
+            .to_string();
+        assert!(
+            long.contains(&PORT_LINE_PATH_MAX_BYTES.to_string()),
+            "{long}"
+        );
+        assert!(
+            !long.contains(&(PORT_LINE_PATH_MAX_BYTES + 1).to_string()),
+            "{long}"
+        );
+        let byte = PortLinePath::new(Path::new("/run/user/1/a,b.sock"))
+            .expect_err("a comma")
+            .to_string();
+        assert!(!byte.contains("0x2c") && !byte.contains("13"), "{byte}");
+        assert!(byte.contains("A-Z, a-z, 0-9"), "{byte}");
     }
 
     #[test]

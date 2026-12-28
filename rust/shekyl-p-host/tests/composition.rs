@@ -741,14 +741,14 @@ async fn a_socket_path_too_long_for_the_port_line_refuses_the_start() {
     assert!(
         matches!(
             error,
-            HostError::PortLine(PortLinePathError::TooLong { bytes, limit })
-                if bytes > limit && limit == PORT_LINE_PATH_MAX_BYTES
+            HostError::PortLine(PortLinePathError::TooLong { limit })
+                if limit == PORT_LINE_PATH_MAX_BYTES
         ),
         "{error:?}"
     );
 }
 
-/// A byte the port line does not carry refuses the start, naming the byte.
+/// A byte the port line does not carry refuses the start.
 /// Red edit: drop the character check from `PortLinePath::new`.
 #[cfg(unix)]
 #[tokio::test]
@@ -758,10 +758,7 @@ async fn a_socket_path_with_a_byte_the_port_line_does_not_carry_refuses_the_star
     std::fs::create_dir(&spaced).expect("the directory");
     let error = refused_at(ServeSocketPlace::Named(spaced), identity()).await;
     assert!(
-        matches!(
-            error,
-            HostError::PortLine(PortLinePathError::Byte { byte: b' ', .. })
-        ),
+        matches!(error, HostError::PortLine(PortLinePathError::Byte)),
         "{error:?}"
     );
 }
