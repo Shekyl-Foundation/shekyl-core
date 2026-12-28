@@ -70,7 +70,7 @@ impl Trust {
     /// signature's hash binds (NI-Q4). The validator takes this one value,
     /// so the name a persona's id is framed under and the id a signature
     /// binds come from one pin. Under `Trust::UNPINNED` it is
-    /// [`ChainNetwork::HARNESS`]: `HARNESS_NETWORK_ID`, the id every harness
+    /// `ChainNetwork::HARNESS`: `HARNESS_NETWORK_ID`, the id every harness
     /// signer signs under, and mainnet's name.
     #[must_use]
     pub fn network(&self) -> ChainNetwork {
