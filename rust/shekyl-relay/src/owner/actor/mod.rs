@@ -884,6 +884,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     seat.stems.extend(places);
                 }
                 self.verdict(key, verdict);
+                self.serve_waiting(id);
             }
             RelayPlace::Window { token, outcome } => {
                 // Cut or not, the token is home: a window the session
