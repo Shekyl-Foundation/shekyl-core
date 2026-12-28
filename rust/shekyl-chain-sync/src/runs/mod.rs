@@ -443,10 +443,11 @@ where
         {
             self.header_request = None;
         }
-        self.outstanding.drop_session(session);
-        self.held.drop_session(session);
-        self.drop_waiting_from(session);
+        let mut dropped = self.outstanding.drop_session(session);
+        dropped.extend(self.held.drop_session(session));
+        dropped.extend(self.drop_waiting_from(session));
         self.fills_without(session);
+        self.bodies_dropped(dropped);
         self.served.retain(|_, who| *who != session);
     }
 

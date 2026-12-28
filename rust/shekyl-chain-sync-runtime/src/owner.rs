@@ -1377,6 +1377,10 @@ where
     /// layer tells the owners before it delivers anything of the session's.
     fn opened(&mut self, established: Established, places: SyncPlaces<SyncKey>) {
         let session = Session::new(established.id());
+        let direction = match established.direction() {
+            Direction::Outbound => shekyl_chain_sync::Direction::Outbound,
+            Direction::Inbound => shekyl_chain_sync::Direction::Inbound,
+        };
         let transit = match declaration(established.connector().column()).transit_ms() {
             Assessment::Assessed(ms) => Duration::from_millis(u64::from(ms.ms())),
             Assessment::NotAssessed => Duration::ZERO,
@@ -1391,7 +1395,11 @@ where
             tracing::error!(%session, "a session was established twice");
             return;
         }
-        self.event(Event::SessionOpened { session, transit });
+        self.event(Event::SessionOpened {
+            session,
+            transit,
+            direction,
+        });
     }
 
     /// The session `established` names, when this owner holds it. One it
@@ -2561,6 +2569,11 @@ where
                     deadline,
                 }
                 | Command::ArmDraw {
+                    session,
+                    id,
+                    deadline,
+                }
+                | Command::ArmFill {
                     session,
                     id,
                     deadline,

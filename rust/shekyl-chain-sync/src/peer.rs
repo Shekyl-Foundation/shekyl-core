@@ -950,6 +950,8 @@ pub(crate) fn frontier_of(run: &Run) -> Option<(BlockHash, CumulativeDifficulty)
 /// One open peer.
 pub(crate) struct Peer<K> {
     pub transit: Duration,
+    /// Which end dialed the session.
+    pub direction: crate::Direction,
     pub claim: Option<PeerClaim>,
     /// The highest block this peer has named.
     pub frontier: Option<(BlockHeight, BlockHash)>,
@@ -991,9 +993,14 @@ pub(crate) struct Peer<K> {
 }
 
 impl<K> Peer<K> {
-    pub(crate) fn open(transit: Duration, claim: Option<PeerClaim>) -> Self {
+    pub(crate) fn open(
+        transit: Duration,
+        direction: crate::Direction,
+        claim: Option<PeerClaim>,
+    ) -> Self {
         Self {
             transit,
+            direction,
             claim,
             frontier: None,
             draw: HeaderDraw::open(),

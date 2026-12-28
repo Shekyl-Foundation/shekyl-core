@@ -135,9 +135,9 @@ fn asked_since(seen: &Seen, before: usize) -> Vec<Vec<u64>> {
 /// 2. One is held only as a stem: exactly its index is asked, as for one
 ///    never seen.
 /// 3. One is not in the pool, and the asked announcer goes silent while a
-///    second announces: one 2009 in all until the first's deadline, each
-///    2009 asks exactly the missing index, then the second is asked,
-///    nobody is closed, and the block connects.
+///    second announces: one 2009 in all until `ASK_ANOTHER_AFTER` has
+///    passed, then the second is asked as well, each 2009 asks exactly the
+///    missing index, nobody is closed, and the block connects.
 ///
 /// No block is fetched again by 2013 once it is filled.
 ///
@@ -145,7 +145,7 @@ fn asked_since(seen: &Seen, before: usize) -> Vec<Vec<u64>> {
 /// from what it carried to what its block lists before offering, as dev
 /// did. Block 1 sends a 2009 for every index.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
+async fn a_compact_block_is_filled_from_the_pool_and_its_announcers() {
     logs();
     let (corpus, steps) = full();
     // The blocks that list two or more transactions.
@@ -243,7 +243,7 @@ async fn a_compact_block_is_filled_from_the_pool_and_one_announcer() {
                 "3: exactly index 0"
             );
             assert_eq!(node.count(), height, "not yet connected");
-            node.advance(std::time::Duration::from_secs(4_096));
+            node.advance(shekyl_chain_sync::ASK_ANOTHER_AFTER);
             assert!(
                 node.wait(LIMIT, |node| node.count() == height + 1).await,
                 "3: the second announcer fills it"

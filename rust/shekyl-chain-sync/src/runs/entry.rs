@@ -109,6 +109,9 @@ where
                 // The allowance that authorized the offer was already spent.
                 // Freeze it until the entry reports a new one.
                 self.seats = Some(0);
+                if let Some(fill) = self.fills.get_mut(&hash) {
+                    fill.stage = crate::runs::fill::Stage::WithEntry { session };
+                }
                 self.held.insert(arrival);
             }
             Outcome::StoreUnreadable => {
@@ -478,16 +481,22 @@ where
             return;
         }
         if short {
-            self.fills
-                .entry(hash)
-                .or_insert_with(|| Fill::new(session, body.clone()));
+            if let Some(fill) = self.fills.get_mut(&hash) {
+                fill.announced_by(session);
+                return;
+            }
+            self.fills.insert(hash, Fill::new(session, body.clone()));
         }
-        self.offer_announced(session, hash, body, now, out);
+        let dropped = self.offer_announced(session, hash, body, now, out);
+        self.bodies_dropped(dropped);
     }
 
     /// Offer `body`, bound to the header now in `T` as far as it goes, to
     /// the entry, or make it wait for its bundle bodies. The entry fills
-    /// what it does not carry from the bodies the pool shows.
+    /// what it does not carry from the bodies the pool shows. A body the
+    /// entry's side would not take is returned for `bodies_dropped`; a
+    /// block no longer in `T`, or carried as a skeleton, ends its fill.
+    #[must_use]
     pub(super) fn offer_announced(
         &mut self,
         session: K,
@@ -495,21 +504,21 @@ where
         body: &BlockBody,
         now: Instant,
         out: &mut Vec<Command<K>>,
-    ) {
+    ) -> Option<BlockHash> {
         let Some(judged) = self.judged_in_tree(hash) else {
             self.fills.remove(&hash);
-            return;
+            return None;
         };
         let Some(offered) = OfferedBody::from_full(body) else {
             self.fills.remove(&hash);
             if let Some(peer) = self.peers.get_mut(&session) {
                 peer.inventory.skeleton.insert(hash);
             }
-            return;
+            return None;
         };
         let tag = self.next_tag;
         self.next_tag = self.next_tag.saturating_add(1);
-        self.hold_or_await(
+        let dropped = self.hold_or_await(
             BoundArrival {
                 tag,
                 session,
@@ -521,6 +530,7 @@ where
             out,
         );
         self.flush_offers(out);
+        dropped
     }
 
     pub(crate) fn prune_served(&mut self) {

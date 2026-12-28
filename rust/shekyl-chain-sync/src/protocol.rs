@@ -22,6 +22,15 @@ use shekyl_wire::{BlockBody, TxBody};
 use crate::state::SyncState;
 
 /// What the connector hands the model.
+/// Which end dialed a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// This node dialed the peer.
+    Outbound,
+    /// The peer dialed this node.
+    Inbound,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event<K> {
     /// A handshake completed. `transit` is the connector's declared transit.
@@ -30,6 +39,9 @@ pub enum Event<K> {
         session: K,
         /// The connector's declared transit.
         transit: Duration,
+        /// Which end dialed it. An announced block's fill keeps one of its
+        /// places for an outbound session (`runs::fill`).
+        direction: Direction,
     },
     /// The session is gone.
     SessionClosed {
@@ -332,6 +344,18 @@ pub enum Command<K> {
         /// That session's declared transit from the response: a response
         /// another session is sending to a request of the same round is
         /// about that far away.
+        deadline: Instant,
+    },
+    /// Wake the model at `deadline` with `Event::Deadline { session, request:
+    /// id }`: an announced block being filled may ask another announcer
+    /// then (`runs::fill`). One is armed at a time, at the earliest such
+    /// time; the owner delivers it whether or not `session` is still open.
+    ArmFill {
+        /// A session with a 2009 out for the block.
+        session: K,
+        /// The id `Deadline` carries back.
+        id: u64,
+        /// When the next announcer may be asked.
         deadline: Instant,
     },
     /// Bodies along `H*`.

@@ -154,6 +154,7 @@ fn a_second_proof_of_a_connected_block_is_dropped_and_the_next_block_enters() {
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
             );
             sync.step_claim(
@@ -307,6 +308,7 @@ fn an_announcement_of_a_block_already_in_t_is_not_proved_again() {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         let mut claim_out = Vec::new();
@@ -417,6 +419,7 @@ fn announce_listing(listed: usize) -> Vec<Command<u8>> {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     let mut claim_out = Vec::new();

@@ -104,7 +104,7 @@ where
             };
             let tag = self.next_tag;
             self.next_tag = self.next_tag.saturating_add(1);
-            self.hold_or_await(
+            let dropped = self.hold_or_await(
                 BoundArrival {
                     tag,
                     session,
@@ -115,6 +115,7 @@ where
                 now,
                 out,
             );
+            self.bodies_dropped(dropped);
         }
         self.flush_offers(out);
     }

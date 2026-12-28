@@ -141,6 +141,7 @@ fn a_withdrawn_request_is_awaited_no_longer_and_its_replacement_is_judged() {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     sync.step_claim(
@@ -259,6 +260,7 @@ fn a_follow_up_asked_again_replaces_the_first_and_only_its_answer_is_awaited() {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     ] {
         sync.step(event, &view, now, &mut NoDraw, &mut out)

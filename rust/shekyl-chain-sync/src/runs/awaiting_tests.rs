@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use shekyl_archival_retention::{section_root, BundleBody, BundleRef};
 use shekyl_chain_rules::harness::bundle::BundleWorld;
-use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of};
+use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of, listed_on, point_at};
 use shekyl_chain_rules::harness::MockSubstrate;
 use shekyl_chain_rules::{form_header, AtHeight, HeaderRecord, HeaderView, Trust};
 use shekyl_draw_rng::RelayRng;
@@ -92,6 +92,7 @@ impl World {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             Duration::ZERO,
         );
@@ -163,6 +164,41 @@ impl World {
         }
     }
 
+    /// A block on main's tip that lists three transactions and whose
+    /// section names one bundle for height 7, announced with neither: a
+    /// block being filled that also waits for its bundle body.
+    fn listing_block_with_section(&self, nonce: u32) -> Announced {
+        let fixture = chain_of(8);
+        let listed: Vec<_> = (21..24).map(|k| listed_on(&fixture, point_at(k))).collect();
+        let mut block: Block = candidate_on(&fixture, listed).block;
+        let top = self.records.last().expect("eight");
+        block.header.previous = top.hash;
+        block.header.timestamp = top.header.timestamp.saturating_add(120);
+        block.header.nonce = nonce;
+        let world = BundleWorld::with(
+            BlockHeight::from_raw(7),
+            BundleWorld::SEED,
+            0,
+            &fixed(1, 64),
+        );
+        let (reference, bundle): (BundleRef, BundleBody) = world.bundle(&[]);
+        let root = section_root(std::slice::from_ref(&reference)).expect("one reference");
+        block.header.section_root = SectionRoot::from_bytes(root);
+        let hash = PowBlob::read(&block.pow_blob())
+            .expect("preimage")
+            .identity();
+        Announced {
+            body: BlockBody {
+                block: serialized(&block),
+                txs: Vec::new(),
+                bundle_references: vec![reference.encode()],
+                bundle_bodies: Vec::new(),
+            },
+            hash,
+            bundle,
+        }
+    }
+
     /// A block on main's tip whose section names two bundles, for heights
     /// 6 and 7: its body as sent (references only), its hash, and the two
     /// bodies in section order.
@@ -205,6 +241,7 @@ impl World {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             Duration::ZERO,
         );
@@ -418,8 +455,10 @@ impl World {
         after: Duration,
     ) -> Vec<Command<u8>> {
         let mut out = Vec::new();
-        self.sync
+        let dropped = self
+            .sync
             .hold_or_await(arrival, self.start + after, &mut out);
+        self.sync.bodies_dropped(dropped);
         out
     }
 
@@ -1014,4 +1053,103 @@ fn a_block_the_store_completed_is_offered() {
     assert!(closed(&out).is_empty());
     assert_eq!(offered(&out), vec![block.hash]);
     assert!(!world.sync.awaiting.contains_key(&block.hash));
+}
+
+/// Whether `out` goes after `hash` again: a body span names it, its bundle
+/// body is asked for, or it is offered.
+fn pursued(out: &[Command<u8>], hash: BlockHash) -> bool {
+    offered(out).contains(&hash)
+        || asked(out).iter().any(|(_, block, _)| *block == hash)
+        || out.iter().any(|command| {
+            matches!(command, Command::RequestBodies { request, .. }
+                if request.hashes.contains(hash.as_bytes()))
+        })
+}
+
+/// A block being filled whose bundle wait runs out: the fill ends with its
+/// one announcer passed over, nobody is closed, and the block is the body
+/// planner's again within the same step, as a block with the same section
+/// and nothing listed is.
+///
+/// Red edit: in the model's step, leave out handing `expire_waiting`'s
+/// hashes to `bodies_dropped`. The fill outlives its wait, and the step's
+/// fill check fails.
+#[test]
+fn a_listing_block_whose_bundle_wait_runs_out_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    world.open(2);
+    let block = world.listing_block_with_section(900);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    assert!(world.sync.fills.contains_key(&block.hash));
+    let out = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
+    assert!(closed(&out).is_empty(), "{out:?}");
+    assert!(world.sync.awaiting.is_empty(), "the wait is dropped");
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
+}
+
+/// A block being filled that its announcer sends at that session's wait
+/// bound: it does not wait, the fill ends, and the block is the body
+/// planner's.
+///
+/// Red edit: in `hold_or_await`, return no hash at the per-session bound.
+/// The fill outlives a body that never waited, and the step's fill check
+/// fails.
+#[test]
+fn a_listing_block_at_its_announcers_wait_bound_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    world.open(2);
+    for n in 0..AWAITING_PER_SESSION {
+        let block = world.block_with_section(300 + u32::try_from(n).expect("small"));
+        world.announce(&block);
+    }
+    let block = world.listing_block_with_section(399);
+    let out = world.announce(&block);
+    assert!(asked(&out).is_empty(), "at its bound: {out:?}");
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
+}
+
+/// A block being filled that arrives with every wait place taken: it does
+/// not wait, the fill ends, and the block is the body planner's.
+///
+/// Red edit: in `hold_or_await`, return no hash at the total bound. The
+/// fill outlives a body that never waited, and the step's fill check
+/// fails.
+#[test]
+fn a_listing_block_at_the_total_wait_bound_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    let first = world.block_with_section(400);
+    world.announce(&first);
+    let template = world
+        .sync
+        .awaiting
+        .get(&first.hash)
+        .expect("the first block waits")
+        .arrival
+        .clone();
+    let since = world.start;
+    for n in 1..AWAITING_TOTAL {
+        let mut arrival = template.clone();
+        arrival.session = 2 + u8::try_from(n % 4).expect("small");
+        let key = BlockHash::from_bytes([u8::try_from(n).expect("small"); 32]);
+        world.sync.awaiting.insert(
+            key,
+            super::Waiting {
+                asked: std::collections::BTreeMap::from([(
+                    arrival.session,
+                    super::Sender::Announced,
+                )]),
+                arrival,
+                since,
+            },
+        );
+    }
+    let block = world.listing_block_with_section(401);
+    let out = world.announce(&block);
+    assert!(asked(&out).is_empty(), "the set is full: {out:?}");
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
 }

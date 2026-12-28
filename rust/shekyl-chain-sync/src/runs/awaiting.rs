@@ -205,27 +205,29 @@ where
     /// did not carry, make it wait for them and ask the owner (module docs).
     /// A session is asked for a block once; a second session that sends a
     /// waiting block without its bodies is asked too. A block past either
-    /// bound is dropped without an ask; no wait is evicted for it.
+    /// bound is dropped without an ask; no wait is evicted for it. The
+    /// hash of a block dropped so goes to `bodies_dropped`.
+    #[must_use]
     pub(crate) fn hold_or_await(
         &mut self,
         arrival: BoundArrival<K>,
         now: Instant,
         out: &mut Vec<Command<K>>,
-    ) {
+    ) -> Option<BlockHash> {
         let missing = unanswered(&arrival.body);
         if missing.is_empty() {
             self.held.insert(arrival);
-            return;
+            return None;
         }
+        let block = arrival.header.hash();
         // As the transaction path asks 2009 only while requesting: a node
         // that is not asking peers has nothing that would complete a wait.
         if !self.requests() {
-            return;
+            return Some(block);
         }
-        let block = arrival.header.hash();
         let session = arrival.session;
         if self.at_wait_bound(session) {
-            return;
+            return Some(block);
         }
         // A 2016 this session already has out for the block is its ask in
         // this wait too: its 2017 is still owed, and a second 2016 would
@@ -237,7 +239,7 @@ where
         let sender = out_already.unwrap_or(Sender::of(&arrival));
         if let Some(waiting) = self.awaiting.get_mut(&block) {
             if waiting.asked.contains_key(&session) {
-                return;
+                return None;
             }
             waiting.asked.insert(session, sender);
             if out_already.is_none() {
@@ -246,10 +248,10 @@ where
                 let references = unanswered(&waiting.arrival.body);
                 self.ask(session, block, references, sender, out);
             }
-            return;
+            return None;
         }
         if self.awaiting.len() >= AWAITING_TOTAL {
-            return;
+            return Some(block);
         }
         if out_already.is_none() {
             self.ask(session, block, missing, sender, out);
@@ -262,6 +264,7 @@ where
                 asked: BTreeMap::from([(session, sender)]),
             },
         );
+        None
     }
 
     /// Whether `session` may not have another block wait on it now: it is
@@ -309,7 +312,9 @@ where
     /// owner took the ask (module docs). Not the session's answer: it marks
     /// no sender as having sent a body. When no 2016 went out, the session
     /// was not asked after all, so its ask is settled and it leaves the
-    /// wait.
+    /// wait. A wait with no sender left is dropped, and its hash goes to
+    /// `bodies_dropped`.
+    #[must_use]
     pub(crate) fn on_held_bundle_bodies(
         &mut self,
         session: K,
@@ -317,25 +322,24 @@ where
         bodies: Vec<Vec<u8>>,
         asked: bool,
         out: &mut Vec<Command<K>>,
-    ) {
+    ) -> Option<BlockHash> {
         if !asked {
             self.ask_done(session, block);
         }
-        let Some(mut waiting) = self.awaiting.remove(&block) else {
-            return;
-        };
+        let mut waiting = self.awaiting.remove(&block)?;
         waiting.arrival.body.bundle_bodies.extend(bodies);
         if unanswered(&waiting.arrival.body).is_empty() {
             self.complete(block, waiting, out);
-            return;
+            return None;
         }
         if !asked {
             waiting.asked.remove(&session);
             if !waiting.pass_to_another_sender(session) {
-                return;
+                return Some(block);
             }
         }
         self.awaiting.insert(block, waiting);
+        None
     }
 
     /// Every reference of a waiting block has its body: hold it for the
@@ -359,61 +363,76 @@ where
     /// it keeps waiting; or the block waits no longer, and they are
     /// dropped. A session that answered with nothing leaves the wait,
     /// which is then the other senders', and is dropped when there is
-    /// none.
+    /// none; its hash goes to `bodies_dropped`.
+    #[must_use]
     pub(crate) fn on_bundle_bodies(
         &mut self,
         session: K,
         block: BlockHash,
         bodies: Vec<Vec<u8>>,
         out: &mut Vec<Command<K>>,
-    ) {
-        let Some(sender) = self.ask_done(session, block) else {
-            return;
-        };
+    ) -> Option<BlockHash> {
+        let sender = self.ask_done(session, block)?;
         let answered_nothing = bodies.is_empty();
         if answered_nothing && sender == Sender::Announced {
-            // Closing takes the session out of every wait it is in.
+            // Closing takes the session out of every wait it is in, and
+            // hands what that drops to `bodies_dropped` itself.
             self.close(session, CloseCause::BundleBodiesWithheld, out);
-            return;
+            return None;
         }
-        let Some(mut waiting) = self.awaiting.remove(&block) else {
-            return;
-        };
+        let mut waiting = self.awaiting.remove(&block)?;
         if !waiting.asked.contains_key(&session) {
             self.awaiting.insert(block, waiting);
-            return;
+            return None;
         }
         waiting.arrival.body.bundle_bodies.extend(bodies);
         if unanswered(&waiting.arrival.body).is_empty() {
             self.complete(block, waiting, out);
-            return;
+            return None;
         }
         if answered_nothing {
             waiting.asked.remove(&session);
             if !waiting.pass_to_another_sender(session) {
-                return;
+                return Some(block);
             }
         }
         self.awaiting.insert(block, waiting);
+        None
     }
 
     /// Drop every block that has waited [`AWAITING_AGE`] or longer. Not a
     /// refusal, and nobody is closed for it (module docs): the block is
     /// asked for again like any body this node does not hold. A 2016 still
     /// out for it stays out, on its session, until its 2017 or the link
-    /// layer's deadline.
-    pub(crate) fn expire_waiting(&mut self, now: Instant) {
-        self.awaiting
-            .retain(|_, waiting| now.saturating_duration_since(waiting.since) < AWAITING_AGE);
+    /// layer's deadline. The hashes dropped go to `bodies_dropped`.
+    #[must_use]
+    pub(crate) fn expire_waiting(&mut self, now: Instant) -> Vec<BlockHash> {
+        let mut dropped = Vec::new();
+        self.awaiting.retain(|hash, waiting| {
+            let keep = now.saturating_duration_since(waiting.since) < AWAITING_AGE;
+            if !keep {
+                dropped.push(*hash);
+            }
+            keep
+        });
+        dropped
     }
 
     /// The session is gone: a block it sent waits on for its other
-    /// senders, and is dropped when it has none.
-    pub(crate) fn drop_waiting_from(&mut self, session: K) {
-        self.awaiting.retain(|_, waiting| {
+    /// senders, and is dropped when it has none. The hashes dropped go to
+    /// `bodies_dropped`.
+    #[must_use]
+    pub(crate) fn drop_waiting_from(&mut self, session: K) -> Vec<BlockHash> {
+        let mut dropped = Vec::new();
+        self.awaiting.retain(|hash, waiting| {
             waiting.asked.remove(&session);
-            waiting.pass_to_another_sender(session)
+            let keep = waiting.pass_to_another_sender(session);
+            if !keep {
+                dropped.push(*hash);
+            }
+            keep
         });
+        dropped
     }
 }
 

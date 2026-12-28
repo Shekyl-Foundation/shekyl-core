@@ -149,6 +149,7 @@ fn an_answer_already_held_spends_the_session_until_its_claim_changes() {
             Event::SessionOpened {
                 session: 3,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         assert!(headers_asked(&out, 2).is_empty(), "{out:?}");
