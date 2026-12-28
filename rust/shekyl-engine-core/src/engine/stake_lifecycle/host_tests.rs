@@ -6,15 +6,20 @@
 //! The host's tests: each ask answered once, and a save's own cause in the
 //! answer of an ask whose save did not hold.
 
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 use shekyl_engine_file::{Durability, Unconfirmed};
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
-use shekyl_types::{BlockHeight, ChainCount};
+use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot};
+use shekyl_units::AtomicUnits;
 
-use super::super::tests::{empty, save_of, stake};
-use super::super::{Done, Effect, Refusal, Tick, WorldEvent};
-use super::{write, Host, Reply, SaveCause};
+use super::super::state::Stage;
+use super::super::tests::{empty, persona, plan, save_of, stake, SLOT};
+use super::super::{
+    Done, Effect, FundingBuild, GatherResult, Refusal, SaveOutcome, Tick, WorldEvent,
+};
+use super::{spawn, write, Host, LoadSources, Reply, SaveCause, SpawnError};
 use crate::engine::error::PersistenceError;
 use crate::engine::pscan::pending_store::PendingSealStore;
 
@@ -203,4 +208,179 @@ fn an_answer_the_host_cannot_place_is_a_defect() {
         answered.try_recv(),
         Ok(Reply::Refused(Refusal::InternalFault))
     ));
+}
+
+/// The spawn's sources, answered from memory.
+#[derive(Default)]
+struct Sources {
+    pending: Option<PendingPostBlock>,
+    bonded: Vec<PSlot>,
+    stopped: BTreeSet<PSlot>,
+    held: BTreeMap<PSlot, PCanonicalId>,
+    released: BTreeSet<PCanonicalId>,
+}
+
+impl LoadSources for Sources {
+    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
+        Ok(self.pending.clone())
+    }
+
+    async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {
+        Ok(self.bonded.clone())
+    }
+
+    async fn stopped_slots(&self) -> Result<BTreeSet<PSlot>, SpawnError> {
+        Ok(self.stopped.clone())
+    }
+
+    fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId> {
+        self.held.get(&slot).copied()
+    }
+
+    async fn pending_releases(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.released.clone())
+    }
+
+    fn active(&self) -> Option<PSlot> {
+        None
+    }
+
+    async fn snapshot(&self) -> Result<Tick, SpawnError> {
+        Ok(Tick::default())
+    }
+}
+
+/// The spawn reads every source into `L1`: a bond the ledger holds is a
+/// persona at its stage by the ledger's stops, and a bond at a slot whose
+/// keys the wallet does not hold refuses the spawn rather than make a
+/// persona it cannot sign for.
+#[tokio::test]
+async fn the_spawn_reads_every_source_into_its_first_event() {
+    let (host, effects) = spawn(&Sources::default()).await.expect("an empty wallet");
+    assert_eq!(effects, Vec::new());
+    assert!(host.lifecycle.state.personas.is_empty());
+
+    let bonded = Sources {
+        bonded: vec![SLOT, PSlot::from_raw(4)],
+        stopped: BTreeSet::from([PSlot::from_raw(4)]),
+        held: BTreeMap::from([(SLOT, persona(3)), (PSlot::from_raw(4), persona(4))]),
+        ..Sources::default()
+    };
+    let (host, _) = spawn(&bonded).await.expect("both bonds are held");
+    let stages = &host.lifecycle.state.personas;
+    assert!(matches!(stages[&SLOT].stage, Stage::Bonded));
+    assert!(matches!(stages[&PSlot::from_raw(4)].stage, Stage::Stopped));
+
+    let unheld = Sources {
+        bonded: vec![SLOT],
+        ..Sources::default()
+    };
+    assert!(matches!(
+        spawn(&unheld).await,
+        Err(SpawnError::UnheldSlot(slot)) if slot == SLOT
+    ));
+}
+
+/// Carry out `effects` as the stake engine will: each save is written
+/// through `store` and its report handed back to `host`, and every other
+/// effect reaches `world`. An act may reach the world only among the
+/// effects of a confirmed write's report, whose written block holds the
+/// plan it sends (`SLO-4`).
+async fn carry_out(host: &mut Host, store: &Store, effects: Vec<Effect>, world: &mut Vec<Effect>) {
+    let mut queue: VecDeque<(Effect, bool)> = effects.into_iter().map(|e| (e, false)).collect();
+    while let Some((effect, after_confirmed)) = queue.pop_front() {
+        match effect {
+            Effect::Save { seq, record } => {
+                let report = write(store, seq, &record).await;
+                let confirmed = report.outcome == SaveOutcome::Confirmed;
+                queue.extend(host.saved(report).into_iter().map(|e| (e, confirmed)));
+            }
+            other => {
+                if other.is_act() {
+                    assert!(after_confirmed, "an act with no confirmed write: {other:?}");
+                    let written = store.written.lock().expect("the store").clone();
+                    let parts = written.expect("a write before an act").into_parts();
+                    assert_eq!(parts.plans.len(), 1, "the written block holds the plan");
+                }
+                world.push(other);
+            }
+        }
+    }
+}
+
+/// One stake from the ask to the funding's send, through the host and a
+/// store that does `next` on every write: the ask is answered once its save
+/// holds, and the funding reaches the world only after a confirmed write of
+/// the plan. On a volume that never confirms, the stake gathers, and its
+/// plan is undone and written back, so no funding is sent.
+#[tokio::test]
+async fn a_stake_reaches_the_world_only_through_confirmed_saves() {
+    for next in [Next::Confirmed, Next::Unconfirmed] {
+        let store = Store::doing(next);
+        let (mut host, _) = Host::new(empty(), Vec::new());
+        let mut world = Vec::new();
+
+        let (answered, effects) = stake_ask(&mut host);
+        carry_out(&mut host, &store, effects, &mut world).await;
+        assert!(matches!(
+            answered.await.expect("answered"),
+            Reply::Done(Done::Saved { .. })
+        ));
+        let opening = world
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartGather { opening, .. } => Some(*opening),
+                _ => None,
+            })
+            .expect("the gather starts");
+
+        let effects = host.event(WorldEvent::Gathered {
+            opening,
+            result: GatherResult::Held {
+                need: AtomicUnits::from_raw(1_000),
+                funds_returning: false,
+            },
+        });
+        carry_out(&mut host, &store, effects, &mut world).await;
+        let funding = world
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartFunding { funding, .. } => Some(*funding),
+                _ => None,
+            })
+            .expect("the funding starts");
+        let effects = host.event(WorldEvent::FundingBuilt {
+            funding,
+            result: FundingBuild::Built {
+                plan: plan(SLOT, persona(3), &[]),
+            },
+        });
+        carry_out(&mut host, &store, effects, &mut world).await;
+        let effects = host.event(WorldEvent::Ledger {
+            slot: SLOT,
+            ok: true,
+        });
+        carry_out(&mut host, &store, effects, &mut world).await;
+
+        let sent = world
+            .iter()
+            .filter(|e| matches!(e, Effect::SubmitFunding { .. }))
+            .count();
+        match next {
+            Next::Confirmed => assert_eq!(sent, 1),
+            _ => {
+                assert_eq!(sent, 0, "an unconfirmed plan sends nothing");
+                assert!(world.contains(&Effect::EndFunding { funding }));
+                let parts = store
+                    .written
+                    .lock()
+                    .expect("the store")
+                    .clone()
+                    .expect("written")
+                    .into_parts();
+                assert!(parts.plans.is_empty(), "the plan is written back out");
+                assert!(parts.unfunded.is_some());
+            }
+        }
+    }
 }

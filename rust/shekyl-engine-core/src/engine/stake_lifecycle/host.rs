@@ -15,15 +15,20 @@
 //! save's own cause (Rick, 2026-11-19). Every other effect is returned, for
 //! the stake engine to carry out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
+use shekyl_types::{PCanonicalId, PSlot};
 
 use crate::engine::error::PersistenceError;
 use crate::engine::pscan::pending_store::PendingSealStore;
 
-use super::{AskId, Done, Effect, Lifecycle, Refusal, SaveOutcome, SaveSeq, WorldEvent};
+use super::{
+    AskId, Done, Effect, Lifecycle, LoadError, LoadFacts, Refusal, SaveOutcome, SaveSeq, Tick,
+    WorldEvent,
+};
 
 /// The answer a user's ask receives.
 #[derive(Debug)]
@@ -87,6 +92,80 @@ pub(crate) async fn write<S: PendingSealStore>(
         outcome,
         cause,
     }
+}
+
+/// What the spawn task reads before the owner's first event (§6.0,
+/// "Spawn"): each answer goes into `L1`, and the handler asks for none.
+/// The stake engine's spawn answers from the pending file's
+/// [`PendingSealStore`], the ledger owner, its own held keys and the
+/// persona scan.
+pub(crate) trait LoadSources {
+    /// The pending file's sealed block, or `None` for a wallet with none
+    /// ([`PendingSealStore::load`]).
+    fn pending(&self) -> impl Future<Output = Result<Option<PendingPostBlock>, SpawnError>> + Send;
+    /// The ledger's bonded slots, after the open's reconcile.
+    fn bonded_slots(&self) -> impl Future<Output = Result<Vec<PSlot>, SpawnError>> + Send;
+    /// The ledger's stopped slots.
+    fn stopped_slots(&self) -> impl Future<Output = Result<BTreeSet<PSlot>, SpawnError>> + Send;
+    /// The persona whose keys the wallet holds at `slot`.
+    fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId>;
+    /// The personas whose release the persona scan saw confirm.
+    fn pending_releases(
+        &self,
+    ) -> impl Future<Output = Result<BTreeSet<PCanonicalId>, SpawnError>> + Send;
+    /// The persona serving at open, from the chain.
+    fn active(&self) -> Option<PSlot>;
+    /// The persona scan's reading of the chain at open, applied as one tick.
+    fn snapshot(&self) -> impl Future<Output = Result<Tick, SpawnError>> + Send;
+}
+
+/// Why the owner did not start.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SpawnError {
+    /// The pending file did not load.
+    #[error("the pending file did not load: {0}")]
+    Pending(String),
+    /// The ledger owner has stopped: the wallet is closing.
+    #[error("the ledger owner has stopped")]
+    LedgerStopped,
+    /// The persona scan did not answer.
+    #[error("the persona scan did not answer: {0}")]
+    Scan(String),
+    /// The ledger holds a bond at a slot whose keys the wallet does not hold.
+    #[error("the ledger holds a bond at slot {0:?}, whose keys the wallet does not hold")]
+    UnheldSlot(PSlot),
+    /// The file and the facts do not make a state.
+    #[error(transparent)]
+    Load(#[from] LoadError),
+}
+
+/// The spawn: read every source, then load the lifecycle from them, its
+/// first event (`L1`). The effects are those the load returned.
+pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effect>), SpawnError> {
+    let block = sources
+        .pending()
+        .await?
+        .unwrap_or_else(PendingPostBlock::empty);
+    let bonded = sources
+        .bonded_slots()
+        .await?
+        .into_iter()
+        .map(|slot| {
+            sources
+                .persona_of(slot)
+                .map(|id| (slot, id))
+                .ok_or(SpawnError::UnheldSlot(slot))
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let facts = LoadFacts {
+        bonded,
+        stopped: sources.stopped_slots().await?,
+        released: sources.pending_releases().await?,
+        active: sources.active(),
+    };
+    let snapshot = sources.snapshot().await?;
+    let (lifecycle, effects) = Lifecycle::load(block, &facts, snapshot)?;
+    Ok(Host::new(lifecycle, effects))
 }
 
 /// The lifecycle, and the asks waiting for its answers.
