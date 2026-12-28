@@ -1239,7 +1239,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cache | randomx | a RandomX cache: the 256 MiB a seed's hashes are computed from, held by the node's one hasher | |
 | places | cache | the places the hasher has in use for caches, at most three; a count. The quantity the cap bounds: an upper bound on the cache memory, never a reading of it, since a place reserved for a build or one whose cache is being returned counts | |
 | joined | bond, claim | the epoch the bond joined | |
-| closing | epoch, shard | the epoch's closing height | |
+| closing | epoch, shard | the closing height: under `epoch`, the epoch's close; under `shard`, the block whose archival fold closed it (`null` in the claim source's epoch view: still open at that epoch) | |
 | hashing | template, pow | the bytes proof of work hashes | |
 | next | seed | the next seed | |
 | active | mine | the miner is running | |

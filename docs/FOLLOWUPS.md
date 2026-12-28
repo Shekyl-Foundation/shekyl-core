@@ -35,6 +35,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [settlement writer](design/ARCHIVAL_SETTLEMENT_WRITER.md) with [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
+- **Show that `persona_served_work`'s sum fits, or refuse an overflow.** It sums each shard's micro term with `saturating_add` ([CVP-D1](design/CLAIM_VERIFY_PERSONA_VIEW.md), #2132), so a sum past `u64` would clamp, not fail. Either a test at 4,096 shards, each at the largest term `shard_work_micro` returns, shows the largest sum fits, or the function returns an error on overflow and every caller refuses it. To do after the open PRs land (Rick, 2026-12-28). Falsify by that test, or that error, on `dev`.
+  - Owner: `CVP-` — [`CLAIM_VERIFY_PERSONA_VIEW.md`](design/CLAIM_VERIFY_PERSONA_VIEW.md) CVP-D1
+  - Target: pre-genesis
+
 - **Take the holdings off the emission claim, in one round with STS-Q3 (Rick, 2026-12-26).** Ruled in principle, before genesis. Both change the claim's shape: the holdings leave the claim's wire and its signed message, and [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J25's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
   - Owner: the claim's shape round, [STS-Q3](design/STAKING_SERVICE.md) with [CVP-Q1](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis

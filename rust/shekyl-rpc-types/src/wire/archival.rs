@@ -108,11 +108,12 @@ crate::wire_object! {
         /// (`archival_r_market`): the count `shard_coverage` names
         /// `served_count`.
         pub served_count: Count,
-        /// The shard's close height when `segment` is on.
-        pub freeze_height: Height,
-        /// The shard closed below the epoch's closed-shard count; off, it
-        /// is open and `freeze_height` is not a close.
-        pub segment: bool,
+        /// The height of the block that closed the shard
+        /// (`archival_shard_close`), when the shard is below the epoch's
+        /// closed-shard count; `null`: the shard is open at the epoch
+        /// (CVP-D4). `shard_fetch` and `shard_coverage`'s `unfinal` name the
+        /// same height `closing_height`.
+        pub closing_height: Nullable<Height>,
     }
 }
 
