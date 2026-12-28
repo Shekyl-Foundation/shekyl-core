@@ -39,7 +39,7 @@ use shekyl_tx_builder::{SpendProofRequest, TreeContext};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 use shekyl_units::AtomicUnits;
 
-use shekyl_types::{BlockHeight, PCanonicalId};
+use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
@@ -100,6 +100,14 @@ pub(crate) struct ReleaseRecordState {
     /// record of when this persona stopped answering reads, and the exit
     /// waits `L + W₂` blocks past it ([`last_passes_recorded`]).
     served_until: Option<BlockHeight>,
+    /// The hash of the release outputs the record registered (CEN-J38).
+    registered_exit_outputs: ExitOutputsHash,
+    /// The hash the persona's join carried, as the wallet's own scan sighted
+    /// it; `None` when the bond watch has not sighted that join (rule 43).
+    /// The wallet's, like [`Self::served_until`]: the release does not go to
+    /// a join that registered other outputs than the seed gives
+    /// (`STAKING_SERVICE.md` STS-F26), whatever the node says.
+    sighted_exit_outputs: Option<ExitOutputsHash>,
 }
 
 impl ReleaseRecordState {
@@ -123,9 +131,15 @@ impl ReleaseRecordState {
     /// operand so that no caller can build an exit's readiness without
     /// saying when the persona stopped: a staking service that posts a
     /// persona's `Release` passes its own record of the same fact.
+    ///
+    /// `sighted_exit_outputs` is the hash the persona's join carried, as the
+    /// wallet's scan sighted it; `None` when it has not sighted the join.
+    /// Required for the same reason: no caller builds readiness without
+    /// saying what its own scan saw.
     pub(crate) fn from_claim_source(
         fetched: &ClaimSourceFor,
         served_until: Option<BlockHeight>,
+        sighted_exit_outputs: Option<ExitOutputsHash>,
     ) -> Option<Self> {
         let source = fetched.source();
         let bond = source.bond.as_ref()?;
@@ -137,6 +151,8 @@ impl ReleaseRecordState {
             current_settlement_epoch: source.current_settled_epoch,
             read_at: source.anchor().height,
             served_until,
+            registered_exit_outputs: bond.exit_outputs,
+            sighted_exit_outputs,
         })
     }
 
@@ -155,9 +171,14 @@ impl ReleaseRecordState {
     ///
     /// Mirrors the verify arm's record-state checks in the same order, using the
     /// same predicates, so a refusal here and a rejection there cannot disagree
-    /// about *why*. Then, last, the one wait that is not consensus's: the
-    /// persona's last passes (ruled 2026-12-23).
-    pub(crate) fn ensure_exit_ready(&self) -> Result<(), ReleaseNotReady> {
+    /// about *why*. Then the wallet's own: its scan's sighting of the join
+    /// (`STAKING_SERVICE.md` STS-F26), and, last, the one wait that is not
+    /// consensus's: the persona's last passes (ruled 2026-12-23).
+    ///
+    /// `paying` is the hash of the outputs this release pays: the custody
+    /// keys' at assembly, and the seed's at the dispatch, which are one value
+    /// (`ExpectedExitOutputs`).
+    pub(crate) fn ensure_exit_ready(&self, paying: ExitOutputsHash) -> Result<(), ReleaseNotReady> {
         // FIRST, because it is first at the verifier: `NothingToRelease` is
         // checked before the interval log, the cooldown, or the watermark
         // (`verify_release_bond_post` step 3). An earlier revision left this to
@@ -207,6 +228,26 @@ impl ReleaseRecordState {
                 last_served: self.last_served,
                 current_settlement_epoch: self.current_settlement_epoch,
             });
+        }
+
+        // CEN-J38, after J16 as consensus orders it: the outputs this release
+        // pays must hash to the record's (`REGISTERED_EXIT_OUTPUTS.md`
+        // REO-D3). The record is the node's word for it; a node that lies
+        // here can only stop a release it could already refuse to relay.
+        if self.registered_exit_outputs != paying {
+            return Err(ReleaseNotReady::PaysUnregisteredOutputs);
+        }
+
+        // The wallet's own check, from its own scan (STS-F26): a join that
+        // registered other outputs returns its bond to keys this wallet does
+        // not hold, so its release is not sent whatever the node's record
+        // says. A join not sighted yet is not refused here: the record's
+        // check above already holds the release to the seed's outputs.
+        if self
+            .sighted_exit_outputs
+            .is_some_and(|sighted| sighted != paying)
+        {
+            return Err(ReleaseNotReady::JoinRegisteredOtherOutputs);
         }
 
         // LAST, and not consensus's: the chain would admit this exit. The
@@ -374,7 +415,13 @@ impl StakeEngine {
         // ── Step 4: preconditions BEFORE construction — nothing is built for
         // a record that cannot exit, so a refusal never produces a post a
         // caller ignoring the error could broadcast. ──────────────────────
-        msg.record.ensure_exit_ready()?;
+        // The hash of the outputs this release pays, from the custody keys
+        // that build them (`BondSlotKey::BondSpend` below).
+        let paying = keys
+            .custody
+            .exit_outputs_hash()
+            .map_err(|e| BondAssemblyError::build("exit-outputs hash", e))?;
+        msg.record.ensure_exit_ready(paying)?;
 
         // ── Step 5: construct the vin. The constructed value is the SINGLE
         // source of the post: it feeds the debit term, the wire prefix input

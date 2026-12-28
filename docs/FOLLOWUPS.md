@@ -555,6 +555,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) §3
   - Target: pre-genesis
 
+- **A join that registered other outputs raises an alarm the person sees (STS-F26).** The wallet detects such a join at each sighting and at every open, logs it at warn with the slot, and sends no release for it (`REGISTERED_EXIT_OUTPUTS.md` REO-D4, #2097); the person is not yet told. The next PR builds the alarm condition, its wallet RPC view and the GUI half, before the alpha.14 cut (Rick, 2026-12-28). The condition does not clear by itself: the record is permanent, so it stays until the person acknowledges it or the bond is gone. Its text says the bond will pay keys this wallet does not hold and the machine that posted it is not to be trusted. Its name and wire keyword are not ruled. Falsify by a wallet RPC reply on `dev` that names the slot of such a join.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) REO-D4
+  - Target: pre-genesis
+
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
   - Target: pre-genesis
 

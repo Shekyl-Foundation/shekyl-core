@@ -210,7 +210,12 @@ use crate::{
 /// anchors (`STAKING_BLOCK_VERSION` 5, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). A
 /// version-36 wallet file is refused and restored from its seed; pre-genesis
 /// does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 37;
+///
+/// `38` (2026-12-28): each sighting row of the staking block carries the
+/// hash of the release outputs its join registered (`STAKING_BLOCK_VERSION`
+/// 6, `STAKING_SERVICE.md` STS-F26). A version-37 wallet file is refused and
+/// restored from its seed; pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 38;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.

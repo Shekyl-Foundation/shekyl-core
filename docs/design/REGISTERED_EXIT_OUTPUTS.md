@@ -126,11 +126,23 @@ points 1 and 2 RULED again 2026-12-27, on the persona's two halves of
 5. The consensus rule (REO-D3) is a pure check over the chain view. It
    adds no state and keeps no second copy of the record.
 
-The wallet checks the hash twice (STS-F26, RULED 2026-12-27). At open it
-derives the hash it expects for each watched slot and hands the bond
-watch that map; a sighted post whose record carries another hash raises
-an alarm. The release refuses to send when the custody keys' hash
-differs from the record's `exit_outputs`, and raises the same alarm.
+The wallet checks the hash twice (STS-F26, RULED 2026-12-27 and
+2026-12-28). At open it derives the hash it expects for each watched slot
+(`ExpectedExitOutputs`, `engine/bond_watch.rs`). The bond watch keeps, on
+each sighting row, the hash the join carried: a chain fact, so a rescan
+rebuilds it and a reorg drops it with the row (rule 148; the staking
+block is version 6). At each sighting and at every open the wallet
+compares the two, and a join that registered other outputs is logged at
+warn with its slot. Its release is not sent
+(`ReleaseNotReady::JoinRegisteredOtherOutputs`). The release also reads
+the record's `exit_outputs` from the daemon's claim reply (RPC 4.28, the
+reply's persona half), and does not send when the custody keys' hash
+differs from it (`ReleaseNotReady::PaysUnregisteredOutputs`, the CEN-J38
+mirror). A release the node refuses under CEN-J38 ends for the session
+and is not tried again; the refusal is the node's and no chain fact, so
+it is not stored, and the next open checks again. The alarm itself, the
+wallet RPC view and the GUI half are the next PR's, before alpha.14
+(`docs/FOLLOWUPS.md`).
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.

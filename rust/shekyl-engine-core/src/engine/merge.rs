@@ -478,6 +478,19 @@ pub(crate) fn merge_scan_result(
     }
     let newly_adopted =
         super::bond_watch::adopt_bond_sightings(&mut state.ledger.staking, &bond_sightings);
+    // The wallet's check of each join this scan sighted (`STAKING_SERVICE.md`
+    // STS-F26): the hash the row now holds against the one the seed gives
+    // the slot. The rows are the ones the scan wrote, so a row it moved is
+    // judged at the hash of the post it found.
+    state.expected_exit_outputs.warn_differing(
+        state
+            .ledger
+            .staking
+            .bond_sightings
+            .iter()
+            .filter(|(slot, _)| sighted.contains_key(slot)),
+        "sighting",
+    );
     // Session record for the status surface: an adopted persona cannot
     // become operational this session (Model D — no seed, no actor
     // respawn), so the wallet reports staking recovery as pending until

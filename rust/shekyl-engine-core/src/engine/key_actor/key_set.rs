@@ -104,6 +104,11 @@ impl ExitKeySets {
         self.0.get(&slot)
     }
 
+    /// Each slot's exit keys, ascending by slot.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &ExitKeys)> + '_ {
+        self.0.iter().map(|(slot, keys)| (*slot, keys))
+    }
+
     /// The exit keys of `slot`, when the key owner holds them.
     pub(crate) fn of(&self, slot: u32) -> Result<&ExitKeys, KeyEngineError> {
         self.held(slot)

@@ -26,8 +26,8 @@
 
 use std::collections::BTreeMap;
 
-use shekyl_engine_state::StakingBlock;
-use shekyl_types::{BlockHeight, PCanonicalId, TxHash};
+use shekyl_engine_state::{BondSighting, StakingBlock};
+use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId, TxHash};
 use shekyl_wire::transaction::{BondPostKind, Input, Transaction};
 
 use super::error::RefreshError;
@@ -49,6 +49,10 @@ pub(crate) struct BondPostObservation {
     pub(crate) post_kind: u8,
     /// The post's `bonded_total_atomic`: for a JoinMarket, what the bond locks.
     pub(crate) bonded_total: shekyl_units::AtomicUnits,
+    /// A JoinMarket's registered hash of its release's outputs
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1); `None` for every other kind,
+    /// which carries none on the wire.
+    pub(crate) exit_outputs: Option<ExitOutputsHash>,
 }
 
 /// Iterate the bond-post observations in one transaction, in input order.
@@ -64,6 +68,10 @@ pub(crate) fn bond_post_observations(
             p_canonical_id: bp.p_canonical_id,
             post_kind: post_kind_byte(&bp.kind),
             bonded_total: shekyl_units::AtomicUnits::from_raw(bp.bonded_total_atomic),
+            exit_outputs: match &bp.kind {
+                BondPostKind::JoinMarket { exit_outputs, .. } => Some(*exit_outputs),
+                BondPostKind::Other(_) => None,
+            },
         }),
         _ => None,
     })
@@ -116,12 +124,16 @@ pub(crate) fn sightings_in<'a>(
     watch: &'a BTreeMap<PCanonicalId, u32>,
 ) -> impl Iterator<Item = BondSightingObserved> + 'a {
     match_watch(tx, watch).filter_map(move |(obs, slot)| {
-        shekyl_wire::transaction::is_join_market_post_kind(obs.post_kind).then_some(
-            BondSightingObserved {
-                block_height: height,
-                slot,
-            },
-        )
+        if !shekyl_wire::transaction::is_join_market_post_kind(obs.post_kind) {
+            return None;
+        }
+        // A JoinMarket carries the hash by type; the kind byte and the
+        // variant are one fact (`post_kind_byte`).
+        obs.exit_outputs.map(|exit_outputs| BondSightingObserved {
+            block_height: height,
+            slot,
+            exit_outputs,
+        })
     })
 }
 
@@ -180,6 +192,122 @@ pub(crate) fn release_watch_map(staking: &StakingBlock) -> BTreeMap<PCanonicalId
         .iter()
         .map(|(slot, id)| (*id, *slot))
         .collect()
+}
+
+/// What the wallet knows of one slot's registered release outputs: the hash
+/// its seed gives the slot, and the hash its sighted join carried. Each is
+/// `None` when the wallet has none (rule 43): a slot this open derived no
+/// exit keys for, or a join the bond watch has not sighted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExitRegistration {
+    /// The hash the seed gives the slot ([`ExpectedExitOutputs::of`]).
+    pub(crate) expected: Option<ExitOutputsHash>,
+    /// The hash the slot's sighted join registered.
+    pub(crate) sighted: Option<ExitOutputsHash>,
+}
+
+/// The hash of the release outputs each slot's join must register, from
+/// the seed (`STAKING_SERVICE.md` STS-F26).
+///
+/// A slot's release is built under its release key to its exit keys, both
+/// the seed's, so the hash its join registers is the seed's too. The open
+/// derives it for every slot whose exit keys it derives, which covers every
+/// slot the bond watch can sight ([`watch_map`] is the probe-id cache, and
+/// the open's exit-key set holds the cache), and every slot with a bundle.
+/// Never stored: each open derives it again, and a bundle's custody keys
+/// compute the same value (`PersonaCustodyKeys::exit_outputs_hash`).
+///
+/// The wallet compares it with the hash a sighted join carried, at that
+/// sighting and at every open, and the release compares it with the bond
+/// record's. A join that registered other outputs returns its bond to keys
+/// this wallet does not hold: the machine that posted it built that join
+/// wrong, or for someone else.
+#[derive(Clone, Default)]
+pub(crate) struct ExpectedExitOutputs(BTreeMap<u32, ExitOutputsHash>);
+
+impl ExpectedExitOutputs {
+    /// The hash of each slot of `exit_keys`, under `network`'s id: the
+    /// slot's release key from the seed, its two outputs built ahead to its
+    /// exit destination, and their hash.
+    ///
+    /// # Errors
+    ///
+    /// The derivation's own refusal ([`release_outputs_ahead`]): a property
+    /// of the seed and the slot, never of anything a peer sent.
+    ///
+    /// [`release_outputs_ahead`]: shekyl_crypto_pq::exit_outputs::release_outputs_ahead
+    pub(crate) fn derive(
+        master_seed: &[u8; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+        network: shekyl_address::Network,
+        exit_keys: &super::key_actor::key_set::ExitKeySets,
+    ) -> Result<Self, shekyl_crypto_pq::CryptoError> {
+        let network_id = network.network_id();
+        let mut expected = BTreeMap::new();
+        for (slot, exit) in exit_keys.iter() {
+            let tx_key = shekyl_crypto_pq::TxKey::from_release_seed(
+                &shekyl_crypto_pq::archival_p::derive_release_tx_key_seed(
+                    master_seed,
+                    network,
+                    slot,
+                ),
+            );
+            let outputs = shekyl_crypto_pq::exit_outputs::release_outputs_ahead(
+                &tx_key,
+                &exit.destination(),
+            )?;
+            expected.insert(
+                slot,
+                shekyl_crypto_pq::exit_outputs::exit_outputs_hash(&network_id, &outputs),
+            );
+        }
+        Ok(Self(expected))
+    }
+
+    /// The hash `slot`'s join must register; `None` for a slot this open
+    /// derived no exit keys for.
+    pub(crate) fn of(&self, slot: u32) -> Option<ExitOutputsHash> {
+        self.0.get(&slot).copied()
+    }
+
+    /// The slots of `rows` whose sighted join registered a hash other than
+    /// the seed's, ascending. A slot with no expected hash is not judged: the
+    /// open derives one for every slot the watch can sight.
+    pub(crate) fn differing<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (&'a u32, &'a BondSighting)>,
+    ) -> Vec<u32> {
+        rows.into_iter()
+            .filter(|(slot, row)| self.of(**slot).is_some_and(|e| e != row.exit_outputs))
+            .map(|(slot, _)| *slot)
+            .collect()
+    }
+
+    /// Log at warn each slot of `rows` whose join registered other outputs
+    /// ([`Self::differing`]), naming `when` the wallet looked. Returns the
+    /// slots.
+    pub(crate) fn warn_differing<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (&'a u32, &'a BondSighting)>,
+        when: &'static str,
+    ) -> Vec<u32> {
+        let differing = self.differing(rows);
+        for slot in &differing {
+            tracing::warn!(
+                p_slot = *slot,
+                when,
+                "staking: this persona's join registered release outputs this wallet's seed does \
+                 not give it; its bond returns to keys this wallet does not hold, so its release \
+                 is not sent, and the machine that posted the join is not to be trusted"
+            );
+        }
+        differing
+    }
+
+    /// One slot's expected hash, for a test that builds the map by hand.
+    #[cfg(test)]
+    pub(crate) fn of_slots(slots: impl IntoIterator<Item = (u32, ExitOutputsHash)>) -> Self {
+        Self(slots.into_iter().collect())
+    }
 }
 
 /// Extend the persisted probe-id cache to cover the derive-forward window
@@ -274,18 +402,26 @@ pub(crate) fn validate_bond_sightings(
     Ok(())
 }
 
-/// Each slot's earliest sighting in one batch. An untrusted `ScanResult` can
-/// list a slot high-then-low, so the batch is collapsed before any row is
-/// read or recorded against it.
+/// Each slot's earliest sighting in one batch, with the hash its post
+/// carried. An untrusted `ScanResult` can list a slot high-then-low, so the
+/// batch is collapsed before any row is read or recorded against it.
 pub(crate) fn first_sighting_per_slot(
     sightings: &[BondSightingObserved],
-) -> BTreeMap<u32, shekyl_types::BlockHeight> {
-    let mut batch_first: BTreeMap<u32, shekyl_types::BlockHeight> = BTreeMap::new();
+) -> BTreeMap<u32, BondSighting> {
+    let mut batch_first: BTreeMap<u32, BondSighting> = BTreeMap::new();
     for s in sightings {
+        let row = BondSighting {
+            height: s.block_height,
+            exit_outputs: s.exit_outputs,
+        };
         batch_first
             .entry(s.slot)
-            .and_modify(|h| *h = (*h).min(s.block_height))
-            .or_insert(s.block_height);
+            .and_modify(|kept| {
+                if row.height < kept.height {
+                    *kept = row;
+                }
+            })
+            .or_insert(row);
     }
     batch_first
 }
@@ -337,8 +473,8 @@ pub(crate) fn adopt_bond_sightings(
     let batch_first = first_sighting_per_slot(sightings);
     let mut newly_adopted = Vec::new();
     let mut sighted_high: Option<u32> = None;
-    for (&slot, &height) in &batch_first {
-        staking.record_first_sighting(slot, height);
+    for (&slot, &row) in &batch_first {
+        staking.record_first_sighting(slot, row);
         if !staking.bonded_slots.contains(&slot) {
             let pos = staking.bonded_slots.partition_point(|&b| b < slot);
             staking.bonded_slots.insert(pos, slot);
@@ -373,6 +509,7 @@ mod tests {
         crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(height),
             slot,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }
     }
 
@@ -415,7 +552,7 @@ mod tests {
                 .bond_sightings
                 .get(&2)
                 .copied()
-                .map(shekyl_types::BlockHeight::to_raw),
+                .map(|row| row.height.to_raw()),
             Some(130),
             "first-sighting height recorded"
         );
@@ -455,7 +592,7 @@ mod tests {
                 .bond_sightings
                 .get(&0)
                 .copied()
-                .map(shekyl_types::BlockHeight::to_raw),
+                .map(|row| row.height.to_raw()),
             Some(40)
         );
         assert_eq!(staking.bonded_slots, vec![0]);
@@ -466,7 +603,7 @@ mod tests {
                 .bond_sightings
                 .get(&0)
                 .copied()
-                .map(shekyl_types::BlockHeight::to_raw),
+                .map(|row| row.height.to_raw()),
             Some(40)
         );
         adopt_bond_sightings(&mut staking, &[sighting(0, 10)]);
@@ -475,10 +612,84 @@ mod tests {
                 .bond_sightings
                 .get(&0)
                 .copied()
-                .map(shekyl_types::BlockHeight::to_raw),
+                .map(|row| row.height.to_raw()),
             Some(40)
         );
         assert_eq!(staking.bonded_slots, vec![0]);
+    }
+
+    /// A batch that lists a slot twice keeps the earlier post's row, hash
+    /// included: the hash that row carries is the one the join registered,
+    /// never a later post's (`STAKING_SERVICE.md` STS-F26).
+    ///
+    /// Red edit: build each row in `first_sighting_per_slot` with a zero
+    /// hash, and the row loses what the post carried.
+    #[test]
+    fn the_first_sighting_keeps_its_posts_hash() {
+        let post = |slot, height, byte| crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(height),
+            slot,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([byte; 32]),
+        };
+        let rows = super::first_sighting_per_slot(&[post(0, 90, 0x90), post(0, 40, 0x40)]);
+        let row = rows.get(&0).copied().expect("slot 0 sighted");
+        assert_eq!(row.height.to_raw(), 40);
+        assert_eq!(
+            row.exit_outputs,
+            shekyl_types::ExitOutputsHash::from_bytes([0x40; 32])
+        );
+    }
+
+    /// The seed's hash for a slot is the one that slot's bundle registers
+    /// in its join (`PersonaCustodyKeys::exit_outputs_hash`): the open's
+    /// derivation and the join builder's agree for every slot, so a join
+    /// the wallet built itself never reads as another's.
+    ///
+    /// Red edit: derive the release key for `slot + 1` in
+    /// `ExpectedExitOutputs::derive`, and every slot differs.
+    #[test]
+    fn the_seeds_hash_is_every_bundles_registered_hash() {
+        use crate::engine::stake_engine::test_fixtures::{derive_bundle, TEST_SEED};
+        let slots = 0u32..=3;
+        let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(
+            &TEST_SEED,
+            shekyl_address::Network::Mainnet,
+            slots.clone(),
+        )
+        .expect("exit keys derive");
+        let expected = super::ExpectedExitOutputs::derive(
+            &TEST_SEED,
+            shekyl_address::Network::Mainnet,
+            &exit_keys,
+        )
+        .expect("the release outputs derive");
+        for slot in slots {
+            let registered = derive_bundle(slot)
+                .custody
+                .exit_outputs_hash()
+                .expect("the bundle's hash");
+            assert_eq!(expected.of(slot), Some(registered), "slot {slot}");
+        }
+        assert_eq!(expected.of(4), None, "a slot with no exit keys has no hash");
+    }
+
+    /// Only a sighted join whose hash differs from the seed's is named; a
+    /// matching join is not, and neither is a slot the open derived no hash
+    /// for (it is not judged).
+    ///
+    /// Red edit: compare with `==` in `ExpectedExitOutputs::differing`, and
+    /// the matching join is named instead.
+    #[test]
+    fn only_a_join_with_another_hash_differs() {
+        let hash = |byte| shekyl_types::ExitOutputsHash::from_bytes([byte; 32]);
+        let row = |byte| shekyl_engine_state::BondSighting {
+            height: shekyl_types::BlockHeight::from_raw(9),
+            exit_outputs: hash(byte),
+        };
+        let expected = super::ExpectedExitOutputs::of_slots([(0, hash(1)), (1, hash(2))]);
+        let rows = std::collections::BTreeMap::from([(0, row(1)), (1, row(7)), (5, row(7))]);
+        assert_eq!(expected.differing(&rows), vec![1]);
+        assert_eq!(expected.warn_differing(&rows, "test"), vec![1]);
     }
 
     /// The membership check is `contains`, not an order-assuming
@@ -597,7 +808,7 @@ mod tests {
                 [0x5C; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
-            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0xE0; 32]),
         };
         assert_eq!(BOND_POST_KIND_JOINMARKET, 5);
         assert_eq!(super::post_kind_byte(&join), BOND_POST_KIND_JOINMARKET);
@@ -609,6 +820,11 @@ mod tests {
         assert_eq!(sighted.len(), 1);
         assert_eq!(sighted[0].slot, 7);
         assert_eq!(sighted[0].block_height, height);
+        assert_eq!(
+            sighted[0].exit_outputs,
+            shekyl_types::ExitOutputsHash::from_bytes([0xE0; 32]),
+            "the sighting carries the hash the post registered"
+        );
 
         // `Other(0)` is not a value the wire reads; it stands here for the
         // byte, which no filter may take for a JoinMarket any more.

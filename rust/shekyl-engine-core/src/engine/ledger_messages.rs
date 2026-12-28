@@ -139,6 +139,32 @@ impl Message<ServingEnds> for LedgerActor {
     }
 }
 
+/// [`super::LedgerHandle::exit_registration`].
+pub(crate) struct ExitRegistrationOf {
+    slot: u32,
+}
+
+impl Message<ExitRegistrationOf> for LedgerActor {
+    type Reply = Answer<super::super::bond_watch::ExitRegistration>;
+
+    async fn handle(
+        &mut self,
+        msg: ExitRegistrationOf,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
+        Ok(super::super::bond_watch::ExitRegistration {
+            expected: self.state.expected_exit_outputs.of(msg.slot),
+            sighted: self
+                .state
+                .ledger
+                .staking
+                .bond_sightings
+                .get(&msg.slot)
+                .map(|row| row.exit_outputs),
+        })
+    }
+}
+
 /// [`super::LedgerHandle::funding_fates`].
 pub(crate) struct FundingFates {
     txs: BTreeSet<TxHash>,
@@ -613,6 +639,15 @@ impl LedgerHandle {
         &self,
     ) -> Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped> {
         self.ask(ServingEnds).await
+    }
+
+    /// The hash `slot`'s join must register, from the seed, and the hash its
+    /// sighted join carried (`STAKING_SERVICE.md` STS-F26).
+    pub(crate) async fn exit_registration(
+        &self,
+        slot: u32,
+    ) -> Result<super::super::bond_watch::ExitRegistration, LedgerStopped> {
+        self.ask(ExitRegistrationOf { slot }).await
     }
 
     /// Retire `slot`: burn its cursor position, then drop it from the bonded

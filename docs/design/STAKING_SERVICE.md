@@ -444,9 +444,12 @@ finding was read at the ground. Paths under `engine/` are in
   before the post can spend the funding, or post the bond with a hash of
   its own keys and collect it at the exit. From the post on, a bond
   whose record carries the wallet's hash can go only to the exit keys.
-  The wallet's bond watch already sights every post of its personas
-  (STS-F12), so the wallet can check the hash on chain at its next open.
-  The window is ruled accepted (§3).
+  The wallet's bond watch sights every post of its personas (STS-F12)
+  and keeps the hash each join carried, so the wallet checks it against
+  the hash its seed gives at that sighting and at every open, and sends
+  no release for a join that registered other outputs
+  (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The window is ruled accepted
+  (§3).
 - **STS-F27 — the Tor supervisor already tells a newer copy of a
   descriptor from its own.** It fetches a descriptor from the
   directories and reads its revision counter

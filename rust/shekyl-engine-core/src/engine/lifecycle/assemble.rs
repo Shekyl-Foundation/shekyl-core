@@ -279,6 +279,22 @@ impl Engine<SoloSigner> {
                         detail: rederivation_failure_detail(&e),
                     })
                 })?;
+        // The hash each of those slots' joins must register, from the seed
+        // (`STAKING_SERVICE.md` STS-F26), and the wallet's check of every
+        // join it has sighted against it. A join that registered other
+        // outputs is warned of here at every open, and its release is not
+        // sent (`ReleaseNotReady::JoinRegisteredOtherOutputs`).
+        let expected_exit_outputs = crate::engine::bond_watch::ExpectedExitOutputs::derive(
+            master_seed,
+            network,
+            &exit_keys,
+        )
+        .map_err(|e| {
+            OpenError::Key(KeyError::Primitive {
+                detail: rederivation_failure_detail(&e),
+            })
+        })?;
+        expected_exit_outputs.warn_differing(&ledger.staking.bond_sightings, "open");
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the
@@ -436,7 +452,12 @@ impl Engine<SoloSigner> {
         // id; every later one is the owner's answer.
         let opened = crate::engine::refresh::LedgerSnapshot::from_ledger(&ledger.ledger);
         let ledger = crate::engine::ledger_owner::LedgerHandle::spawn(
-            crate::engine::local_ledger::LedgerState::new(ledger, indexes, send_end),
+            crate::engine::local_ledger::LedgerState::new(
+                ledger,
+                indexes,
+                send_end,
+                expected_exit_outputs,
+            ),
             Box::new(crate::engine::pscan::start::SealedFiles::new(
                 std::sync::Arc::clone(&persistence),
                 std::sync::Arc::clone(&state_wrap_key),

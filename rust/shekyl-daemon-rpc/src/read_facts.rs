@@ -19,8 +19,8 @@ use shekyl_archival_retention::ShardCoverageIn;
 use shekyl_chain_rules::EmissionEpochFacts;
 use shekyl_types::archival::HoldingsKind;
 use shekyl_types::{
-    ArchivalLength, BlockHash, BlockHeight, ChainCount, CurveTreeRoot, KeyImage, PCanonicalId,
-    PowHash, SettlementEpoch, ShardId, TxHash,
+    ArchivalLength, BlockHash, BlockHeight, ChainCount, CurveTreeRoot, ExitOutputsHash, KeyImage,
+    PCanonicalId, PowHash, SettlementEpoch, ShardId, TxHash,
 };
 use shekyl_units::AtomicUnits;
 
@@ -140,6 +140,10 @@ pub struct ClaimantBond {
     /// cooldown's window (`release_last_served`); `None` for a record with
     /// no pass inside it.
     pub last_served: Option<u64>,
+    /// The hash of the release's two outputs the join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if its
+    /// outputs hash to it (CEN-J38).
+    pub exit_outputs: ExitOutputsHash,
 }
 
 /// What a persona's claim is built from: the chain count, the settled
