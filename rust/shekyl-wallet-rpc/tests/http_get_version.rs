@@ -1045,7 +1045,7 @@ async fn spawn_in_process_with_lifecycle() {
 /// the still-live wallet.
 /// Before the fix, `close_wallet` cleared the tenant slot before the
 /// `Arc::try_unwrap` liveness check, so a failed close permanently orphaned
-/// the wallet (subsequent queries returned `-29001 WalletNotOpen`).
+/// the wallet (subsequent queries returned `-29001 WalletClosed`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_wallet_racing_inflight_clone_does_not_evict() {
     let dir = TempDir::new().expect("tempdir");

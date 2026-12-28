@@ -331,7 +331,7 @@ impl std::fmt::Debug for Tenant {
 }
 
 /// Clone the open Engine handle under a short tenant-mutex hold, or map the
-/// no-wallet-open case to [`WalletRpcError::WalletNotOpen`].
+/// no-wallet-open case to [`WalletRpcError::WalletClosed`].
 ///
 /// The tenant mutex is released before the caller awaits the Engine lock, so a
 /// long-running RPC never holds the process-level mutex across its work.
@@ -339,7 +339,7 @@ pub(crate) async fn require_open_engine(
     tenants: &tokio::sync::Mutex<TenantState>,
 ) -> Result<SharedEngine, WalletRpcError> {
     let state = tenants.lock().await;
-    state.tenant.engine().ok_or(WalletRpcError::WalletNotOpen)
+    state.tenant.engine().ok_or(WalletRpcError::WalletClosed)
 }
 
 /// The catch-up gate (`ENGINE_CADENCE_DRIVER.md` §3 leg 7), handed by

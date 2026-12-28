@@ -20,7 +20,7 @@
   code, -29135 to -29142, on `build_pending_tx`, the transaction and
   reserve proofs and `verify_message`; `-29100 INVALID_RECIPIENT` stays
   for a request that cannot be paid for another reason. The wallet RPC
-  contract is 0.62.0. (`INPUT_GRAMMAR.md` §16.15, IG-Q140.)
+  contract is 0.63.0. (`INPUT_GRAMMAR.md` §16.15, IG-Q140.)
 - **A persona's and a slot's exit destinations carry their claim anchors.**
   The persona's payment destination holds the persona destination's anchor
   and the exit destination holds the exit keys' anchor, so neither is made

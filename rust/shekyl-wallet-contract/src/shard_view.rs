@@ -107,7 +107,7 @@ impl From<ShardView> for ShardViewResult {
 
 crate::keyword_set! {
     /// Why a daemon does not serve shard views (`-29536`'s `data.cause`).
-    pub enum ShardViewNotOfferedCause {
+    pub enum ShardViewUnservedCause {
         /// The call is outside the wallet's grant on this daemon (`SV-D6`).
         /// The wallet's own node, on a connection that holds the grant,
         /// answers.
@@ -169,8 +169,8 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
             return WalletRpcError::ShardViewBusy { detail };
         }
         ErrorClass::OutsideTheGrant => {
-            return WalletRpcError::ShardViewNotOffered {
-                cause: ShardViewNotOfferedCause::Restricted,
+            return WalletRpcError::ShardViewUnserved {
+                cause: ShardViewUnservedCause::Restricted,
                 detail,
             };
         }
@@ -186,19 +186,19 @@ fn shard_view_refusal(refusal: &Refusal) -> WalletRpcError {
             closing_height,
             final_height,
             height,
-        }) => WalletRpcError::ShardNotFinal {
+        }) => WalletRpcError::ShardUnfinal {
             shard_id: id,
             close_height: closing_height.0,
             final_height: final_height.0,
             current_height: height.0,
         },
-        Some(ShardRefusal::Unheld { id }) => WalletRpcError::ShardNoHolder { shard_id: id },
+        Some(ShardRefusal::Unheld { id }) => WalletRpcError::ShardUnheld { shard_id: id },
         Some(ShardRefusal::Unavailable { id, failed }) => WalletRpcError::ShardUnavailable {
             shard_id: id,
             failed,
         },
-        Some(ShardRefusal::TorOff) => WalletRpcError::ShardViewNotOffered {
-            cause: ShardViewNotOfferedCause::TorOff,
+        Some(ShardRefusal::TorOff) => WalletRpcError::ShardViewUnserved {
+            cause: ShardViewUnservedCause::TorOff,
             detail,
         },
         Some(ShardRefusal::TorDown) => WalletRpcError::ShardNodeTorDown { detail },
@@ -318,11 +318,11 @@ mod tests {
         assert_eq!(unheld.data().unwrap()["shard_id"], 3);
 
         let outside = refused(ErrorClass::OutsideTheGrant, "grant.outside");
-        assert_eq!(outside.code(), WalletRpcErrorCode::ShardViewNotOffered);
+        assert_eq!(outside.code(), WalletRpcErrorCode::ShardViewUnserved);
         assert_eq!(outside.data().unwrap()["cause"], "restricted");
 
         let tor_off = by_method(&ShardRefusal::TorOff);
-        assert_eq!(tor_off.code(), WalletRpcErrorCode::ShardViewNotOffered);
+        assert_eq!(tor_off.code(), WalletRpcErrorCode::ShardViewUnserved);
         assert_eq!(tor_off.data().unwrap()["cause"], "tor-off");
 
         let tor_down = by_method(&ShardRefusal::TorDown);

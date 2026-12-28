@@ -319,7 +319,7 @@ pub(crate) fn show_refresh(val: &Value) {
 /// RESCAN_INCOMPLETE` — arrives after the reset is durable, and the user
 /// needs to be told that.
 const RESCAN_PRE_RESET_REFUSALS: [WalletRpcErrorCode; 4] = [
-    WalletRpcErrorCode::WalletNotOpen,
+    WalletRpcErrorCode::WalletClosed,
     WalletRpcErrorCode::DaemonUnreachable,
     WalletRpcErrorCode::RescanBlocked,
     WalletRpcErrorCode::DaemonSyncing,
