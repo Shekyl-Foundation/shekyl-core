@@ -1,17 +1,17 @@
 # The stake lifecycle owner: Round 0 (`SLO-`)
 
-**Status:** OPEN. Round 0 posed 2026-12-27 by the wallet lane. Every cell of
-§6 is decided below as the lane's proposal. The cells listed in §7 and the
-questions in §8 are Rick's to rule. The staking service lane reviews §5.7 and
-the service rows of §6, since its handover events are rows here. Nothing is
-built from this document until Rick rules.
+**Status:** RULED 2026-12-27. Round 0 posed 2026-12-27 by the wallet lane;
+Rick ruled every cell of §7 and every question of §8 the same day, and
+replaced `SLO-Q2`'s answer (§1). The staking service lane reviewed §5.7 and
+the service rows of §6, and poses the three service cells of `SLO-C12`
+itself. PR B builds from this document.
 
 **Read at:** dev `fc0170b122`. Every `path:N` is at that commit, relative to
 `rust/shekyl-engine-core/src/engine/` unless it names another root.
 
 **Identifiers:** `SLO-F*` findings, `SLO-1` to `SLO-6` the owner's shape,
-`SLO-C*` the cells that are not the code's (each marked decided by the
-owner, or put to Rick), `SLO-Q*` the questions put to Rick.
+`SLO-C*` the cells that are not the code's, `SLO-Q*` the questions, each
+with Rick's ruling.
 Registered in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2.
 
 **Decision authority:** this document records proposals and, once ruled,
@@ -55,6 +55,31 @@ stake on every event.
   gate deleted, in one PR (rule 119).
 - **Order (ruled 2026-12-26, late):** PR A goes alongside CVP's build; PR B
   follows CVP's build PR.
+
+**Ruled 2026-12-27 (Rick), on this document:**
+
+- Every cell of §7 and question of §8, as each states.
+- **The state lives in the owner, not in a public type.** The question was
+  whether the design is "just passing a state handle around an actor". At
+  run time it is not: only the stake engine holds the state. But the type
+  layout first proposed here (`step` and the state's mutators public in
+  `shekyl-engine-state`, held back by a grep gate) is the shared handle in
+  type form: the compiler would let a second holder exist, and only a
+  script would say no. So:
+  1. `shekyl-engine-state` keeps only the persisted record: plain data with
+     its version constant and schema snapshot (rules 118, 142). It has no
+     mutators and no `step`. Its only producer is decoding the file's bytes;
+     its only consumer is encoding them.
+  2. The lifecycle's state, its mutators and `step` live in
+     `shekyl-engine-core`'s `stake_lifecycle` module, private to it. The
+     owner decodes the record into its private state once, at spawn, and
+     encodes it when it seals. Rust's privacy holds the boundary.
+  3. The gate asks one question: who decodes or encodes the pending file.
+     Only the owner may. A `compile_fail` test shows an outside module
+     cannot name the private state.
+  4. `step` stays pure and table-tested in that module, without a runtime.
+
+  This replaces `SLO-Q2`'s first answer and Q2 of the Round 0 brief.
 
 ## 2. The code today
 
@@ -181,7 +206,7 @@ on every call, and a sixth set of modules reads the file with no lock.
 
 ## 3. The owner
 
-### SLO-1. The stake engine is the owner (recommended)
+### SLO-1. The stake engine is the owner (ruled)
 
 `StakeEngine` (`stake_engine/actor.rs:41`) already holds the held personas,
 the active persona, the funding in flight and the proof rounds. A separate
@@ -192,29 +217,32 @@ funding is built in a task of its own. The longest step is `step` itself
 plus a seal of the block: PR B measures it on a Pi 4 and states it in the
 rustdoc (`OW-R2`), against the receipt's 30 s and the inbox's 64.
 
-### SLO-2. `step` lives in `shekyl-engine-state` (recommended)
+### SLO-2. `step` lives in the owner's module (ruled 2026-12-27)
 
-Beside `PendingPostBlock`, the block it transforms, so the table test runs
-with no runtime (rule 118: transform-shaped). `step(state, event) ->
-(state, effects)` is the only way the block changes.
+In `shekyl-engine-core`'s `stake_lifecycle` module, beside the private state
+it transforms. It is pure, so the table test runs with no runtime.
+`step(state, event) -> (state, effects)` is the only way the state changes.
+`shekyl-engine-state` keeps the persisted record alone, as plain data.
 
-### SLO-3. The boundary, and how it is enforced
+### SLO-3. The boundary, and how it is enforced (ruled 2026-12-27)
 
-The brief asks that the pending-post types be `pub(super)` at most. They
-cannot be: `step` and the block are in `shekyl-engine-state`, the actor in
-`shekyl-engine-core`. What enforces the boundary instead (`SLO-Q2`):
+Rust's privacy, not a script:
 
-- `shekyl-engine-state` exports one module, `stake_lifecycle`, holding the
-  state, `step`, the event and effect types, and the owned answers. The
-  state's fields are private, and it is built only by `step` and by the
-  load. The block's mutators become private to that module.
-- A gate (`scripts/ci/`) refuses any module of `shekyl-engine-core` but the
-  stake engine's own naming `PendingPostBlock`, the state type or `step`;
-  `PendingPostStore` and `PendingPostGate` are deleted, so nothing can name
-  them.
-- A `compile_fail` test shows a module outside the stake engine cannot
-  build or change the state, and cannot call a mutator.
-- Deleted with the gate: `PendingPostGate`, `PendingPostStore`,
+- `shekyl-engine-state`'s pending-post block is the persisted record only:
+  plain data, its version constant and its schema snapshot. Its mutators
+  (`fund`, `withdraw_plan`, `seal_post`, `remove_post` and the rest) leave
+  it, and so does every method that decides a stage. Decoding the file's
+  bytes produces it; encoding consumes it.
+- The lifecycle's state, `step`, its mutators, the event and effect types
+  are private to `shekyl-engine-core`'s `stake_lifecycle` module. The owner
+  decodes the record into that state once, at spawn, and encodes it when it
+  seals. The owned answers it sends out are the module's only public types.
+- One gate (`scripts/ci/`): only the owner decodes or encodes the pending
+  file. Any other caller of the decode or the encode, in any crate, fails
+  it.
+- A `compile_fail` test shows a module outside `stake_lifecycle` cannot
+  name the private state.
+- Deleted: `PendingPostGate`, `PendingPostStore`,
   `NoClaimOwed`, `NoExitOwed`, `Covered`, `ReadSeal`, `LoadedSeal`,
   `SealAdmission`, `SealBasis`, `generation`, `raise_generation`,
   `snapshot_generation`, `ForegroundSession`.
@@ -280,8 +308,11 @@ never carried as a token:
 
 `step` dispatches on the event once: the routing table (§5.6) names the
 machine or machines it reaches, and each machine's `match` on (its state,
-the event) has no wildcard arm. Adding a state or an event does not compile
-until each machine it reaches decides it (`SLO-Q3`).
+the event) has no wildcard arm. The rules between machines (these four, and
+the prover's order and the user's drain of `SLO-C3` and `SLO-C5`) live in
+the routing layer, each its own exhaustive `match` over the machine states
+it reads, and each is a row of §6.6. Adding a state or an event does not
+compile until each machine and each rule it reaches decides it (`SLO-Q3`).
 
 ## 5. States and events
 
@@ -579,7 +610,7 @@ the persona's rounds and the state falls back to its saved stage; `S1`,
 
 | Event | Decision |
 | --- | --- |
-| `U4` | End the plan `Withdrawn`, save, `P12` on `S1`; leaving `P3` ends the round, and a proof already running answers late and is dropped (`SLO-C1`, `SLO-C4`). |
+| `U4` | End the round, end the plan `Withdrawn`, save, `P12` on `S1`. The prover skips the proof if it has not started; a late answer is dropped (`SLO-C1`, `SLO-C4`). |
 | `U5` | Refuse `NoExitToCollect`. |
 | `K1` signed | The tip moved since the round started: drop the post, `P2`, signed again next tick (today `Raced`, `bond_due.rs:443-449`). Otherwise the post takes the plan's place and keeps its reservation; save; `P4`. |
 | `K1` wait | Set the wait (and `AwaitingDrop` for `PredecessorServing`); a limited wait past the maximum ends `WaitedOut`; save; `P2` or `P12`. |
@@ -662,7 +693,7 @@ the persona's rounds and the state falls back to its saved stage; `S1`,
 | --- | --- |
 | `U1` (through `O`) | Refuse `EndedStakeReturning`. |
 | `U4` | Refuse `ExitInProgress`. |
-| `U5` | A claim owed (`P11`, `P13` of a stopped persona): refuse `ClaimsOwed`. A drain record of this persona live, its round running or its record offered: answer `PassInFlight` (`SLO-C5`). Otherwise start the drain. |
+| `U5` | A claim owed (`P11`, `P13` of a stopped persona): refuse `ClaimsOwed`. A drain record live and offered: refuse `PassInFlight`, worded so the user knows the drain is already on its way. Otherwise the user's drain: a background drain round of this persona ends, the user's starts (`SLO-C5`). |
 | `T1` | `P12` only: `C4` resolves `awaiting_funding`; `D3` unfunded clears it. `C10` and no drain record: start the background drain `R`. `C7` (no coin of its own left, nothing awaited): `P14`. |
 
 **`P14 Drained`**
@@ -683,11 +714,10 @@ the persona's rounds and the state falls back to its saved stage; `S1`,
 
 ### 6.3 A persona's records (`R`: claim, drain, release)
 
-The predicates of §4 gate every start: one live record per kind, disjoint
-reservations, claims first for a release and for a stopped persona's
-drain. No background round yields to user work: the reservations are
-disjoint, so a user ask selects around them and never fails for a
-background round (`SLO-C3`).
+The rules between machines (§6.6) gate every start: one live record per
+kind, disjoint reservations, claims first for a release and for a stopped
+persona's drain, and a background round's inputs yield to a user request on
+the same persona (`SLO-C3`).
 
 **`R0`**
 
@@ -702,7 +732,7 @@ background round (`SLO-C3`).
 | --- | --- |
 | `K1` | Seal the record (`Pending`), keeping its reservation; save; `R2`. |
 | `K2` | Release the reservation; `R0`; started again on the next tick that owes it. |
-| `U5` on the drain | Answer `PassInFlight`: the drain the user asks for is under way (`SLO-C5`). |
+| `U5` on a background drain | End the round, release, start the user's (`SLO-C5`). |
 | `U4` (the stop) | The round runs on (`SLO-C2`). |
 | `L2`, `L3` | End the round, release; `R0`. |
 | `T1` | Stay. |
@@ -764,88 +794,91 @@ gone, and the open's one save (§3, `SLO-5`) comes before any offer.
 | `U6` | Clear the outcomes of that kind through that height (`spent_elsewhere` included), save; on `S1` answer the count. Idempotent; any state. |
 | An ending in any machine | Write its outcome in the same save as the ending (today `write_ending`). |
 
+### 6.6 The rules between machines
+
+Each is its own exhaustive `match` in the routing layer over the machine
+states it reads (`SLO-Q3`), and each has a test.
+
+| Rule | Reads | Decision |
+| --- | --- | --- |
+| Claims first | the persona's `P`, its claim `R`, the settled epoch | A release, or a stopped persona's drain, does not start while an epoch is settled and unclaimed or a claim record is live; `U5` there is refused `ClaimsOwed`. |
+| One live record per kind per persona | the persona's `R` of that kind | A second round of the kind does not start. |
+| Disjoint reservations | every `R`, `P2` to `P5`, `O3` | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. |
+| A background round's inputs yield to a user request on the same persona | the persona's `P` and `R`, the user ask | A background round does not take inputs a user request on the same persona has asked for (`SLO-C3`). |
+| The prover's order | every round waiting on the prover | A user's proof is queued ahead of background claim proofs not yet started; a running proof is not interrupted (`SLO-C3`). |
+| The user's drain | the persona's drain `R`, `U5` | `U5` ends a background drain round and takes its place; a drain sealed and offered answers `PassInFlight` (`SLO-C5`). |
+| One serving persona | every `P8` | At most one persona serves. |
+
 ## 7. The cells that are not the code's (`SLO-C*`)
 
-Most of these were questions only because the lifecycle's state is shared
-today: rounds in one map keyed by slot, one seal and its lock for every
-writer, a gauge every user operation raises, two stores to reconcile. With
-one owner, each is decided by the shape of §4: a machine per persona and
-per kind, reservations taken and released in the step, rounds as states.
-Those are marked **decided by the owner**, with the shared thing that goes;
-each still has its row in §6 and a test in §9. What remains for Rick is
-marked **for Rick**, the recommendation first.
+Each is a cell whose decision is not the code's, or where the code is
+surprising. All ruled by Rick on 2026-12-27.
 
-- **SLO-C1. Withdrawal while the post is proved. Decided by the owner.**
-  The withdrawal ends the plan; leaving `P3` ends the round, and a proof
-  already running answers late and is dropped (`SLO-C4`); one not started
-  is skipped by the prover. That is the 2026-12-26 text ("the proof runs
-  on, wasted") and the code (`SLO-F1`) at once: the two differed only on
-  who stops the round, which today is the slot-keyed round map
-  (`end_persona` ending every round of the slot). The text in
-  `stake_engine/proving.rs` and `OW-R5` package 3 is corrected with the
-  build.
-- **SLO-C2. A stop and the persona's claim rounds. Decided by the owner.**
-  The stop reaches the persona's `P`; its claim `R` is a machine of its
-  own and runs on, because a stopped persona still owes its claims. Today
-  `end_persona` ends every round of the slot, so the claim is proved again
-  next tick. What goes: the slot-keyed round map.
-- **SLO-C3. The background legs' yield to user work. Decided by the
-  owner.** No claim comes from a user request: claims and releases are the
-  background legs'. Today both refuse to seal while any `stake`, `unstake`
-  or `collect_unstaked` is between assembly and seal, on any persona
-  (`cadence/claim.rs:546`, `ForegroundHold` at `claim_dispatch.rs:464` and
-  `release_dispatch.rs:727`), because a background seal could fail the
-  user's with `InputRaced` (`ENGINE_CADENCE_DRIVER.md` §3). With one owner
-  the reservations are disjoint and taken in the step, so a user ask selects
-  around them and cannot fail for a background round: "user work wins"
-  holds with no yield. What goes: the foreground gauge, `ForegroundSession`
-  and both `ForegroundHold` refusals. The race test runs a user send and a
-  background claim in one tick and both succeed.
-- **SLO-C4. A late result. Decided by the owner.** A result for a round no
-  machine holds is dropped; a built funding is discarded. As today.
-- **SLO-C5. The user's `collect_unstaked` while a drain of the persona is
-  under way. Decided by the owner.** One live record per kind per persona
-  (§4): the drain the user asks for is the one under way, so the answer is
-  `PassInFlight` whether its round runs or its record is offered. Today the
-  drain's seal has no foreground check (`SLO-F3`) and the two drains race
-  to `PersonaLive`. What goes: the second writer.
+- **SLO-C1. Withdrawal while the post is proved: the round ends. RULED.**
+  This is the code's behaviour (`SLO-F1`). The 2026-12-26 text ("ship it,
+  the proof is wasted") was an interim before the owner existed; ending the
+  round frees the prover. The prover skips a proof not started, and a late
+  answer is dropped (`SLO-C4`). PR B corrects the text in
+  `stake_engine/proving.rs`; `OW-R5` package 3 is corrected here.
+- **SLO-C2. A stop does not end the persona's claim rounds. RULED.** A stop
+  ends serving; the claim rounds run on, since the stopped persona still
+  owes them and claims go first. Today `end_persona` ends every round of
+  the slot, so the claim is proved again next tick.
+- **SLO-C3. A background claim yields only to a user request on the same
+  persona, and user proofs go first at the prover. RULED.** No claim comes
+  from a user request: claims and releases are the background legs'. Today
+  both refuse to seal while any `stake`, `unstake` or `collect_unstaked` is
+  between assembly and seal, on any persona (`cadence/claim.rs:546`,
+  `ForegroundHold` at `claim_dispatch.rs:464` and
+  `release_dispatch.rs:727`), so that a background seal never surfaces
+  `InputRaced` to the user (`ENGINE_CADENCE_DRIVER.md` §3). Only the same
+  persona's coins can collide, so the inputs rule is the same persona's
+  only (§6.6). In this table that case has no cell that reaches it: a
+  user's `collect_unstaked` is refused `ClaimsOwed` while a claim is owed,
+  and a stop leaves the claim running (`SLO-C2`); the rule is held as a
+  row so a later cell cannot break it. "User work wins" also covers the
+  prover: a user's proof is queued ahead of background claim proofs not yet
+  started, and a running proof is not interrupted. Without it a 22-input
+  claim proof (83.6 s on a Pi 4) delays another persona's user request.
+  The foreground gauge and both `ForegroundHold` refusals go with the gate.
+- **SLO-C4. A late result is dropped. RULED.** A round's result for a round
+  no machine holds is dropped; a built funding is discarded; the prover
+  skips requests whose asker is gone. As today.
+- **SLO-C5. The user's drain wins over the background drain of the same
+  persona. RULED.** The user's `collect_unstaked` ends the background round
+  and takes its place; a background drain already sealed and offered
+  answers `PassInFlight`, worded so the user knows the drain is already on
+  its way. Today the drain's seal has no foreground check (`SLO-F3`), and
+  the two meet at `PersonaLive`.
 - **SLO-C6. A first send refused as another persona's, or never sent,
-  removes the record for all three kinds. For Rick.** Today only the
-  release does (`SLO-F4`). Nothing reached the wire, so nothing can land;
-  keeping a claim or a drain to its end date holds its persona's coins for
-  up to 100 blocks for nothing.
-- **SLO-C7. The bond schedule reads no wallet activity. Decided by the
-  owner.** The post's selection and send wait only on their own record's
-  save. Today another writer's unconfirmed save uncovers the seal and
-  blocks the post, and the dispatch waits on the gate's lock and the
-  engine's (`SLO-F7`). What goes: the shared seal's coverage and the locks.
-  What still moves the schedule is the chain's (the tip moving while the
-  post is proved) and the request's own (`planned_at`). A test pins that
-  wallet activity on other records leaves the post's send block unchanged.
+  removes the record for all three kinds. RULED.** Today only the release
+  does (`SLO-F4`). Nothing was admitted, so nothing can land; keeping a
+  claim or a drain to its end date holds its persona's coins for up to 100
+  blocks for nothing.
+- **SLO-C7. The bond schedule waits only on its own record's save. RULED.**
+  Privacy, mission priority 2. A failed save of another record does not
+  delay the post, and there is no lock to wait on (`SLO-F7`). What still
+  moves the schedule is the chain's (the tip moving while the post is
+  proved) and the request's own (`planned_at`). A test pins that wallet
+  activity on other records leaves the post's send block unchanged.
 - **SLO-C8. Pause and resume are the close and the open, not user verbs.
-  For Rick.** A user pause would add a state (a saved stake whose gather is
-  held) for nothing the close does not do. New verbs are the input grammar
-  round's.
-- **SLO-C9. "Wipe" is a persona's retirement. For Rick.** The only key wipe
-  is `RetireBondedPersona`, which runs at `P14`, after the drain: a persona
-  with a drain round cannot be retired, so "wipe while a drain proves"
-  cannot arise. A wallet wipe does not exist.
-- **SLO-C10. A bond record the ledger saved when the plan's save failed.
-  Follows `SLO-Q4`.** It exists because the bond record and the plan are in
-  two stores; today the open's phantom sweep reconciles them
-  (`reconcile_phantom_bonded_slots`, `stake_persist.rs:279`). If the
-  lifecycle's records move to the owner, both are one save and the sweep
-  goes; if they stay, the record survives and the sweep stays.
+  RULED.** A user pause would add a state for nothing the close does not
+  do. New verbs are the input grammar round's.
+- **SLO-C9. "Wipe" is a persona's retirement. RULED, with its test.** The
+  only key wipe is `RetireBondedPersona`, which runs at `P14`, after the
+  drain, so "wipe while a drain proves" cannot arise; the test shows it. A
+  wallet wipe does not exist.
+- **SLO-C10. A bond record the ledger saved survives a plan save that
+  failed. RULED.** As today. The persona is held, not funded; the next stake
+  uses a new persona. The open's phantom sweep drops the record
+  (`reconcile_phantom_bonded_slots`, `stake_persist.rs:279`).
 - **SLO-C11. A bonded persona slashed to zero while serving is stopped and
-  its pair drained. Ruled for the service (`STAKING_SERVICE.md` `STS-Q15`),
-  applied to the wallet.** `STS-Q15` has the service stop a fully slashed
-  persona on the evidence the wallet uses and send its pair to the exit
-  keys. Today the wallet reads the zero total only for a stopped persona
-  (`cadence/release.rs:722`), so one slashed while serving keeps serving and
-  earns nothing. The tick reads the bonded total of every bonded persona,
-  and a final zero moves `P8` to `P13` (stop serving, note the slashed exit,
-  drain the pair).
-- **SLO-C12. The service rows.** Three cells of §6.4 rest on proposed
+  its pair drained. RULED.** Today the zero total is read only for a stopped
+  persona (`cadence/release.rs:722`), so one slashed while serving keeps
+  serving and earns nothing. The tick checks every bonded persona, and a
+  final zero moves `P8` to `P13` (stop serving, note the slashed exit, drain
+  the pair), as `STAKING_SERVICE.md` `STS-Q15` has the service do.
+- **SLO-C12. The service rows. RULED: the split confirmed.** Three cells of §6.4 rest on proposed
   items and are for the staking service lane, which poses them in
   `STAKING_SERVICE.md` and `INPUT_GRAMMAR.md` Part O: the handoff's and the
   stop's wire messages and their refusals (`V1`, `V2`, `V4`; `IG-Q130`,
@@ -860,54 +893,38 @@ marked **for Rick**, the recommendation first.
 
 ## 8. Questions (`SLO-Q*`)
 
-- **SLO-Q1. Which actor owns it. Ruled in the brief (Rick, 2026-12-26):
-  the stake engine** (`SLO-1`). The longest step is measured on a Pi 4 in
-  PR B and stated in the rustdoc, against the receipt's 30 s.
-- **SLO-Q2. The boundary.** The types cannot be `pub(super)` across two
-  crates. Recommended: one `stake_lifecycle` module in `shekyl-engine-state`
-  with a private state and private mutators, a gate refusing any other
-  engine-core module that names them, and a `compile_fail` test (`SLO-3`).
-- **SLO-Q3. One match, or one per machine.** The brief asks for one match
-  on (state, event). The state is a product (§4); one match over the product
-  is every combination of four machines. Recommended: one `match` per
-  machine, each with no wildcard arm, and the routing table as one more
-  exhaustive `match` on the event.
-- **SLO-Q4. Where the lifecycle's records live.** This is the one
-  structural question: the lifecycle's facts are in three stores today
-  (`SLO-F11`). The ledger's staking block holds the bonded slots, the stop,
-  the serving ends and the retirement, under the ledger owner; the persona
-  scan's seal holds the funding records, the confirmed posts, the pending
-  releases and the persona's own coins, under the scan's task;
-  `.wallet.pending` holds the plans and records. Recommended: by rule 48's
-  kinds. The wallet's own records of its staking decisions (the bonded
-  slot, the stop, the serving end, the retirement, the funding record, the
-  pending release) move to the owner's one file, written by one save; the
-  views of the chain (the confirmed posts, the persona's own coins) stay
-  the persona scan's and arrive in its tick (`T1`). Cost: the ledger's and
-  the staking block's versions and the persona scan seal's change, with
-  snapshots and no migration; the production files that name these facts
-  (27 today) ask the owner instead; the phantom sweep and the ledger
-  owner's staking messages go (`SLO-C10`). The other side keeps them where
-  they are and has the owner ask the ledger owner, its answers as events
-  (`D1`, `D2`): no file changes, and the two-store reconcile stays. Under
-  the staking service (`STS-Q8`) all of it leaves the wallet; in one owner
-  that is one handover.
-- **SLO-Q5. The file.** In-flight states are not saved, and the generation
-  counter goes, so `.wallet.pending` changes once: `generation` is removed
-  (`PENDING_POST_VERSION` 26, its snapshot, no migration). A slashed exit
-  keeps its list. No new stage needs a field. If `SLO-Q4` moves the
-  wallet's staking records here, they join in the same bump.
-- **SLO-Q6. The package's number.** `OW-R5`'s item 12 is the node's session
-  owner (#2088), and 13 the link budget; the brief, `OW-R5` package 3's text
-  and `stake_engine/proving.rs` call this owner package 12. Recommended: 14,
-  placed after 3 in the wallet's order (1, 3, 14, 2, 4, 5, 6), and the two
-  texts point at it.
-- **SLO-Q7. When the owner exists.** Recommended: it spawns at every
-  open, staker or not, so one owner answers every staking question and no
-  second path answers "no stakes" beside it; an owner with nothing to hold
-  is idle. Today `start_pscan_if_staker` decides whether the stake engine
-  runs (`stake_facade.rs:173`), and the reads answer without it when it
-  does not.
+- **SLO-Q1. Which actor owns it. RULED: the stake engine** (`SLO-1`). The
+  longest step is measured on a Pi 4 in PR B and stated in the rustdoc,
+  against the receipt's 30 s.
+- **SLO-Q2. The boundary. RULED 2026-12-27, replacing the first answer.**
+  The state lives in the owner, not in a public type (§1, `SLO-2`,
+  `SLO-3`): `shekyl-engine-state` keeps the persisted record as plain data;
+  the state, its mutators and `step` are private to `shekyl-engine-core`'s
+  `stake_lifecycle` module; the gate asks only who decodes or encodes the
+  pending file; a `compile_fail` test.
+- **SLO-Q3. One match per machine, plus the routing match. RULED, with a
+  condition.** The collisions (`SLO-C3`, `SLO-C5`, claims first, one
+  persona one stage) are the cases between machines, so they cannot fall
+  in the gaps: each rule between machines lives in the routing layer as its
+  own exhaustive `match` over the machine states it reads, listed as a row
+  (§6.6). The property test covers the invariants across machines.
+- **SLO-Q4. The stop and the bond record stay with the ledger owner.
+  RULED.** Rule 48, one owner per fact. The stake owner learns them as
+  events (`D1`, `D2`) or answers.
+- **SLO-Q5. The file. RULED.** In-flight states are not saved and the
+  generation counter goes, so `.wallet.pending` changes once:
+  `PENDING_POST_VERSION` 26, its snapshot, no migration code. A slashed
+  exit keeps its list; no new stage needs a field. PR B checks `dev` for
+  the number when it takes it.
+- **SLO-Q6. The package's number. RULED: 14**, in the wallet's order 1, 3,
+  14, 2, 4, 5, 6 (`OW-R5`, corrected here).
+- **SLO-Q7. When the owner starts. RULED: always.** The stake engine
+  starts with every wallet; its empty state answers "no stakes" because it
+  has none, not because it is not running. Whether to run the persona scan
+  is the owner's own decision, from its own state and the ledger's bonded
+  slots. `start_pscan_if_staker` (`stake_facade.rs:173`), the start
+  condition outside the owner, goes. Cost: one idle actor, and loading
+  `.wallet.pending` when it exists.
 
 ## 9. Tests (PR B)
 
@@ -919,11 +936,16 @@ marked **for Rick**, the recommendation first.
   ended or retired persona has nothing in flight but its claims and its
   drain.
 - The races patched so far are cells with tests: withdrawal while proving
-  (`P3`, `U4`), cancel while a funding builds (`O2`, `U3`), stop with rounds
-  in flight (`P8`, `U4`; `SLO-C2`), the claim against a user send (`SLO-C3`:
-both succeed in one tick),
-  a late proof after its round ended (`SLO-C4`), and the retirement against
-  a drain (`SLO-C9`, unreachable).
+  (`P3`, `U4`; `SLO-C1`), cancel while a funding builds (`O2`, `U3`), stop
+  with rounds in flight (`P8`, `U4`; `SLO-C2`), the claim against a user
+  send (`SLO-C3`), the user's drain against a background drain
+  (`SLO-C5`), a late proof after its round ended (`SLO-C4`), and the
+  retirement against a drain (`SLO-C9`, unreachable).
+- Each rule of §6.6 has its own test. The prover's order: a user's proof
+  asked while a background claim proof waits is made first; one asked
+  while it runs waits for it.
+- The boundary: the `compile_fail` test, and the gate's own red edit (a
+  second decoder of the pending file).
 - The schedule: wallet events on other records leave the post's send block
   unchanged (`SLO-C7`).
 - Each test has a red edit. The owner's longest step on a Pi 4 is stated in
@@ -934,8 +956,9 @@ both succeed in one tick),
 - [`OWNERSHIP_ROUND.md`](OWNERSHIP_ROUND.md) §3.2's row for the pending-post
   gate names this document; package 6's sentence on the gate is removed
   (this PR).
-- The package's number, and the text in `OW-R5` package 3 and
-  `stake_engine/proving.rs`, follow `SLO-Q6` and `SLO-C1` (PR B).
+- `OW-R5` gains package 14, this owner, in the wallet's order 1, 3, 14,
+  2, 4, 5, 6, and package 3's sentence on the withdrawal follows `SLO-C1`
+  (this PR). `stake_engine/proving.rs`'s text follows both (PR B).
 - [`STAKING_SERVICE.md`](STAKING_SERVICE.md) is not changed here; §6.4 cites
   it.
 
