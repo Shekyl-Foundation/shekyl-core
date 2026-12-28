@@ -170,9 +170,11 @@ fn funding_sums_owned_outputs_at_the_range_epoch() {
     assert!(res.bond_post_matches.is_empty());
 }
 
-/// [`funding_block`] with one byte of the `0x07` entry's record half
-/// flipped; the KEM ciphertexts and tx pubkey are reused so the output
-/// still recovers — received but unspendable (PL-D3 §6.2).
+/// [`funding_block`] with the `0x07` entry's point replaced by another
+/// point (the basepoint); the KEM ciphertexts and tx pubkey are reused so
+/// the output still recovers — received but unspendable (PL-D3 §6.2,
+/// `PQ_OUTPUT_KEY_CUSTODY.md` §12.5: another point is unspendable, another
+/// record only marks the output to be moved).
 fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
     use shekyl_crypto_pq::kem::HYBRID_KEM_CT_LEN;
     use shekyl_scanner::extra::Extra;
@@ -188,7 +190,8 @@ fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
             .map(<[u8]>::to_vec)
             .collect();
         let mut leaf_blob = extra.pqc_leaf_entries().expect("fixture 0x07").to_vec();
-        leaf_blob[63] ^= 0x01;
+        leaf_blob[..32]
+            .copy_from_slice(curve25519_dalek::constants::ED25519_BASEPOINT_COMPRESSED.as_bytes());
         let mut tampered = Extra::for_hybrid_transfer(keys[0], kem_cts);
         tampered.push_pqc_leaf_entries(leaf_blob);
         tx.prefix.extra = tampered.serialize();
@@ -197,7 +200,7 @@ fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
 }
 
 /// PL-D3 §6.2 on the persona path: an owned output whose published `0x07`
-/// entry does not open to the persona's derivation is received but
+/// point is not the persona's derivation is received but
 /// unspendable — it contributes neither an epoch delta nor a funding
 /// record.
 #[test]

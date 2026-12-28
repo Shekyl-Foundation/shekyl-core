@@ -233,8 +233,10 @@ fn a_group_level_failure_is_lost_to_everyone() {
         assert_eq!(refused.reach(), RefusalReach::Everyone);
     }
 
+    // A byte of the leaf point. Another record beside the group's point is
+    // not a refusal (§12.5; `another_record_is_every_members_coin_marked`).
     let mut p = pay(&g);
-    p.leaf[PQC_LEAF_ENTRY_LEN - 1] ^= 1;
+    p.leaf[0] ^= 1;
     for i in 0..N {
         let refused = refusal(receive_group_output(
             &keys(&g),
@@ -246,6 +248,26 @@ fn a_group_level_failure_is_lost_to_everyone() {
             GroupRefusalReason::Check(MultisigReceiveError::LeafMismatch)
         );
         assert_eq!(refused.reach(), RefusalReach::Everyone);
+    }
+}
+
+/// Another record beside the group's leaf point is every member's coin,
+/// marked to be moved (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5), and an honest
+/// one is not marked.
+#[test]
+fn another_record_is_every_members_coin_marked() {
+    let g = group();
+    let honest = pay(&g);
+    let mut p = pay(&g);
+    p.leaf[PQC_LEAF_ENTRY_LEN - 1] ^= 1;
+    for i in 0..N {
+        let marked = |p: &Paid| match receive_group_output(&keys(&g), &member(&g, i), &on_chain(p))
+        {
+            Some(GroupReceived::Coin(receipt)) => receipt.record_differs(),
+            other => panic!("member {i}: expected a coin, got {other:?}"),
+        };
+        assert!(!marked(&honest), "member {i}");
+        assert!(marked(&p), "member {i}");
     }
 }
 

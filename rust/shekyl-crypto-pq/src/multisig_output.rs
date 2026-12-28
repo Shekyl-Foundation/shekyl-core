@@ -330,8 +330,10 @@ pub enum MultisigReceiveError {
     /// as published. Every member can see the decrypted list.
     #[error("two of the entry's key hashes are the same hash")]
     DuplicateKeyHash,
-    /// The published leaf entry does not open to the committed form built
+    /// The published leaf point does not open to the committed form built
     /// from the decrypted hashes: a hash for some other member is wrong.
+    /// A record that differs beside the derived point is not this refusal
+    /// ([`OpenedGroupEntry::record_differs`]).
     #[error("the output's leaf does not commit to the entry's key hashes")]
     LeafMismatch,
 }
@@ -401,14 +403,28 @@ pub struct MultisigEntryView<'a> {
     pub enc_key_hashes: &'a [u8],
 }
 
+/// What a member's check of an output the group can spend returns: the
+/// committed form, which a spend reveals, and whether the published record
+/// differs beside the derived point (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+pub(crate) struct OpenedGroupEntry {
+    /// The committed form the leaf point binds.
+    pub(crate) committed_form: MultisigCommittedForm,
+    /// The point is the group's and the record is not: the output is the
+    /// group's and spendable, and marked to be moved.
+    pub(crate) record_differs: bool,
+}
+
 /// Check, as one member, that an output the group owns can be spent by the
 /// group as published (`docs/PQC_MULTISIG.md` §8). Returns the committed
-/// form, which a spend reveals.
+/// form, which a spend reveals, and the record's standing.
 ///
 /// The group-level checks run first, and every member reaches the same
 /// verdict on them: the entry is for a group of this size, the key hashes
 /// decrypt under the group secret, no hash repeats, and the published leaf
-/// commits to the committed form the hashes make. Only then does this
+/// point commits to the committed form the hashes make. A record that
+/// differs beside that point refuses nothing: the group's spend signs for
+/// the point, and the record is reported ([`OpenedGroupEntry`]), never
+/// folded into [`MultisigReceiveError::LeafMismatch`]. Only then does this
 /// member check its own entry: its ciphertext decapsulates and the hash at
 /// its index is its key's. So a refusal from the second half
 /// ([`MultisigReceiveError::reach`] is [`RefusalReach::ThisMember`]) is
@@ -432,7 +448,7 @@ pub(crate) fn open_multisig_entry(
     member: &MultisigMemberView<'_>,
     entry: &MultisigEntryView<'_>,
     published_leaf: &[u8; PQC_LEAF_ENTRY_LEN],
-) -> Result<MultisigCommittedForm, MultisigReceiveError> {
+) -> Result<OpenedGroupEntry, MultisigReceiveError> {
     let n = member.n_total;
     if entry.n != n || member.member_index >= n {
         return Err(MultisigReceiveError::GroupSize);
@@ -476,12 +492,18 @@ pub(crate) fn open_multisig_entry(
 
     let committed = MultisigCommittedForm::new(member.m_required, std::mem::take(&mut *key_hashes))
         .map_err(|_| MultisigReceiveError::GroupSize)?;
-    let leaf = pqc_leaf_opening(group_combined_ss, output_index, &committed.to_bytes())
+    let derived = pqc_leaf_opening(group_combined_ss, output_index, &committed.to_bytes())
         .map_err(|_| MultisigReceiveError::LeafMismatch)?
-        .entry_for(&member.group_anchor, amount);
-    if !bool::from(leaf.to_bytes().ct_eq(published_leaf)) {
+        .entry_for(&member.group_anchor, amount)
+        .to_bytes();
+    // Both compares are constant time: the derived entry is a function of
+    // the group's secret scan material.
+    let (derived_point, derived_record) = derived.split_at(PQC_LEAF_POINT_LEN);
+    let (published_point, published_record) = published_leaf.split_at(PQC_LEAF_POINT_LEN);
+    if !bool::from(derived_point.ct_eq(published_point)) {
         return Err(MultisigReceiveError::LeafMismatch);
     }
+    let record_differs = !bool::from(derived_record.ct_eq(published_record));
 
     // --- This member's own entry: the group can spend the output either way. ---
 
@@ -498,7 +520,10 @@ pub(crate) fn open_multisig_entry(
     if !bool::from(own_hash.ct_eq(&committed.key_hashes()[usize::from(member.member_index)])) {
         return Err(MultisigReceiveError::MemberKeyHash);
     }
-    Ok(committed)
+    Ok(OpenedGroupEntry {
+        committed_form: committed,
+        record_differs,
+    })
 }
 
 /// This member's own `0x0D` ciphertext, which is all [`sign_multisig_member_auth`]

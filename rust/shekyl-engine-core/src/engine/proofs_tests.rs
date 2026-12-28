@@ -274,6 +274,7 @@ fn row(tag: u8, amount: u64, eligible: u64) -> shekyl_engine_state::TransferDeta
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(eligible),
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

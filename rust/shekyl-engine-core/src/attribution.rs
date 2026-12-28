@@ -343,6 +343,7 @@ mod tests {
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(0),
             unspendable: None,
+            record_differs: false,
             fcmp_precomputed_path: None,
             receive_attribution: ReceiveAttribution::Matched(PaymentRequestId(rid)),
         });

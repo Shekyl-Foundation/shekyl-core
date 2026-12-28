@@ -41,6 +41,7 @@ fn td(gindex: u64, amount: u64, mined: u64) -> TransferDetails {
         output_handle: None,
         eligible_height: BlockHeight::from_raw(mined) + SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

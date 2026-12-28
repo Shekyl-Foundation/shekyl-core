@@ -31,6 +31,7 @@ fn row(gindex: u64, eligible: u64) -> TransferDetails {
         output_handle: None,
         eligible_height: BlockHeight::from_raw(eligible),
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }

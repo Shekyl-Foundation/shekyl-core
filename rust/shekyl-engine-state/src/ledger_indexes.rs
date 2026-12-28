@@ -545,6 +545,7 @@ fn fixture_transfer(seed: u8, block_height: u64, key_image: Option<KeyImage>) ->
         output_handle: None,
         eligible_height: BlockHeight::from_raw(block_height) + crate::transfer::SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }

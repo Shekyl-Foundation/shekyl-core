@@ -360,7 +360,8 @@ pub struct RecoveredWalletOutput {
     pub(crate) label_plaintext: [u8; 8],
     /// How the published `0x07` entry stands against this key set's
     /// derivation. Public classification, not secret. [`Self::unspendable`]
-    /// is the own-keys policy of this fact, so the two cannot disagree.
+    /// and [`Self::record_differs`] are the one policy of this fact, so they
+    /// cannot disagree with it.
     #[zeroize(skip)]
     pub(crate) leaf: LeafPublication,
 }
@@ -384,12 +385,15 @@ impl RecoveredWalletOutput {
     pub fn leaf(&self) -> LeafPublication {
         self.leaf
     }
-    /// The own-keys reading of [`Self::leaf`] (`PL-D3` §6.2): a matching
-    /// entry is spendable, and every other publication is kept and never
-    /// spent. A scan under another key set's policy reads [`Self::leaf`]
-    /// and does not copy this.
+    /// Why the output can never be spent, when it cannot
+    /// ([`LeafPublication::unspendable`]).
     pub fn unspendable(&self) -> Option<UnspendableReason> {
-        self.leaf.own_keys_reason()
+        self.leaf.unspendable()
+    }
+    /// Whether the output is owned with a record that is not this key
+    /// set's, and so marked to be moved ([`LeafPublication::record_differs`]).
+    pub fn record_differs(&self) -> bool {
+        self.leaf.record_differs()
     }
     pub fn key_image(&self) -> &KeyImage {
         &self.key_image
@@ -698,9 +702,10 @@ impl Receive for SoloReceive {
         }
 
         // PL-D3 §6.2: the sender published `CM ‖ record` for this output.
-        // The publication is the fact ([`LeafPublication`]). The own-keys
-        // policy, applied where the row is built, is what keeps a
-        // non-matching entry unspendable.
+        // The publication is the fact ([`LeafPublication`]). Its policy
+        // (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5), applied where the row is
+        // built, keeps an entry with another point unspendable and marks
+        // one with another record to be moved.
         let derived_entry = recovered.leaf_entry(&self.anchor).to_bytes();
         let leaf = LeafPublication::of(&derived_entry, extra.pqc_leaf_entry(o));
 

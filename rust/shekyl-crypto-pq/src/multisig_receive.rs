@@ -128,6 +128,7 @@ pub struct GroupReceipt {
     source_ml_kem_ct: Vec<u8>,
     leaf_point: [u8; PQC_LEAF_POINT_LEN],
     committed_form: MultisigCommittedForm,
+    record_differs: bool,
     own_x25519_ct: [u8; X25519_KEM_CT_LEN],
     own_ml_kem_ct: Vec<u8>,
 }
@@ -187,6 +188,13 @@ impl GroupReceipt {
     #[must_use]
     pub fn committed_form(&self) -> &MultisigCommittedForm {
         &self.committed_form
+    }
+    /// The published record differs beside the group's leaf point
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5): the coin is the group's and
+    /// spendable, and marked to be moved.
+    #[must_use]
+    pub fn record_differs(&self) -> bool {
+        self.record_differs
     }
     /// This member's own `0x0D` X25519 ciphertext.
     #[must_use]
@@ -316,7 +324,7 @@ pub fn receive_group_output(
     let (Some(n), Some(&(own_x25519_ct, own_ml_kem_ct))) = (n, own) else {
         return refused(GroupRefusalReason::Check(MultisigReceiveError::GroupSize));
     };
-    let committed_form = match open_multisig_entry(
+    let opened = match open_multisig_entry(
         &recovered.combined_ss,
         output.output_index,
         recovered.amount,
@@ -330,7 +338,7 @@ pub fn receive_group_output(
         },
         published_leaf,
     ) {
-        Ok(form) => form,
+        Ok(opened) => opened,
         Err(err) => return refused(GroupRefusalReason::Check(err)),
     };
     let leaf_point: [u8; PQC_LEAF_POINT_LEN] = published_leaf[..PQC_LEAF_POINT_LEN]
@@ -347,7 +355,8 @@ pub fn receive_group_output(
         source_x25519_ct: *output.source_x25519_ct,
         source_ml_kem_ct: output.source_ml_kem_ct.to_vec(),
         leaf_point,
-        committed_form,
+        committed_form: opened.committed_form,
+        record_differs: opened.record_differs,
         own_x25519_ct: *own_x25519_ct,
         own_ml_kem_ct: own_ml_kem_ct.to_vec(),
     }))

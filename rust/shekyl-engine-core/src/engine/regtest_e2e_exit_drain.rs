@@ -341,7 +341,10 @@ async fn exit_rows(arc: &Wallet) -> Vec<ExitRow> {
         .exit_transfers()
         .iter()
         .map(|row| {
-            assert!(!row.record_differs, "the release's records are its own");
+            assert!(
+                !row.details.record_differs,
+                "the release's records are its own"
+            );
             assert_eq!(row.details.unspendable, None);
             (
                 row.slot,

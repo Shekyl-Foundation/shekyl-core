@@ -42,6 +42,7 @@ fn mk_transfer(seed: u8, block_height: u64) -> TransferDetails {
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(block_height) + SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }

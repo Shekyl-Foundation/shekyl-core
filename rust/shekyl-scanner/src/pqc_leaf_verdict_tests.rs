@@ -3,16 +3,19 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! `PL-D3` §6.2 scan-time verification (`FCMP_SPEND_LINKABILITY.md`): the
-//! scanner compares the transaction's published `0x07` entry (`CM ‖ record`)
-//! for each owned output with the wallet's own derivation and classifies a
-//! mismatch — or a missing entry — as received-but-unspendable. The verdict
-//! reaches the persisted row (`TransferDetails::unspendable`), which
-//! `is_spendable` and the balance projection read.
+//! `PL-D3` §6.2 scan-time verification (`FCMP_SPEND_LINKABILITY.md`) and
+//! its three outcomes (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5): the scanner
+//! compares the transaction's published `0x07` entry (`CM ‖ record`) for
+//! each owned output with the wallet's own derivation. A matching entry is
+//! owned; a missing entry or another point is received-but-unspendable;
+//! another record beside the derived point is owned, spendable and marked
+//! to be moved. The verdict reaches the persisted row
+//! (`TransferDetails::unspendable`, `TransferDetails::record_differs`),
+//! which `is_spendable` and the balance projection read.
 //!
-//! Three variants of one real, recoverable output: the honest entry (the
-//! fixture writes the real `CM ‖ record`), a tampered entry (one byte of the
-//! record flipped), and no `0x07` field at all.
+//! Variants of one real, recoverable output: the honest entry (the fixture
+//! writes the real `CM ‖ record`), a byte of the record flipped, another
+//! point, a short entry, and no `0x07` field at all.
 
 use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_engine_state::{
@@ -75,18 +78,27 @@ fn scan_under(wallet: BenchWalletKeys, block: ScannableBlock, anchor: ClaimAncho
     scanner.scan(block).expect("scan succeeds")
 }
 
-fn scan_one(wallet: BenchWalletKeys, block: ScannableBlock) -> Option<UnspendableReason> {
+/// The scan's verdict on one output: why it can never be spent, and
+/// whether it is marked to be moved.
+type Verdict = (Option<UnspendableReason>, bool);
+
+/// Owned and spendable, not marked.
+const OWNED: Verdict = (None, false);
+/// Owned and spendable, marked to be moved (§12.5).
+const MARKED: Verdict = (None, true);
+
+fn scan_one(wallet: BenchWalletKeys, block: ScannableBlock) -> Verdict {
     one_verdict(scan(wallet, block))
 }
 
-fn one_verdict(scanned: Timelocked) -> Option<UnspendableReason> {
+fn one_verdict(scanned: Timelocked) -> Verdict {
     let outputs = scanned.into_inner();
     assert_eq!(
         outputs.len(),
         1,
         "the output is the wallet's in every variant"
     );
-    outputs[0].unspendable()
+    (outputs[0].unspendable(), outputs[0].record_differs())
 }
 
 fn no_locks() -> InFlightSpendLocks {
@@ -97,12 +109,12 @@ fn no_locks() -> InFlightSpendLocks {
 fn honest_entry_is_spendable() {
     let wallet = make_bench_wallet();
     let block = honest_block(&wallet);
-    assert_eq!(scan_one(wallet, block), None);
+    assert_eq!(scan_one(wallet, block), OWNED);
 }
 
 /// The scanner's anchor reaches the record it derives: the honest block,
 /// scanned by a scanner holding another anchor, reads as a record that
-/// differs beside the same point, as a tampered record does.
+/// differs beside the same point, as a flipped record byte does.
 #[test]
 fn a_scanner_with_another_anchor_reads_the_record_as_differing() {
     let wallet = make_bench_wallet();
@@ -115,12 +127,12 @@ fn a_scanner_with_another_anchor_reads_the_record_as_differing() {
             block,
             ClaimAnchor::from_wire_unverified(other)
         )),
-        Some(UnspendableReason::PqcLeafMismatch)
+        MARKED
     );
 }
 
 #[test]
-fn tampered_record_is_received_but_unspendable() {
+fn another_record_is_owned_and_marked_to_be_moved() {
     let wallet = make_bench_wallet();
     let mut block = honest_block(&wallet);
     rewrite_leaf_field(&mut block, |mut blob| {
@@ -129,10 +141,7 @@ fn tampered_record_is_received_but_unspendable() {
         blob[63] ^= 0x01;
         Some(blob)
     });
-    assert_eq!(
-        scan_one(wallet, block),
-        Some(UnspendableReason::PqcLeafMismatch)
-    );
+    assert_eq!(scan_one(wallet, block), MARKED);
 }
 
 #[test]
@@ -150,7 +159,7 @@ fn tampered_point_is_received_but_unspendable() {
     });
     assert_eq!(
         scan_one(wallet, block),
-        Some(UnspendableReason::PqcLeafMismatch)
+        (Some(UnspendableReason::PqcLeafMismatch), false)
     );
 }
 
@@ -161,7 +170,7 @@ fn absent_entry_is_received_but_unspendable() {
     rewrite_leaf_field(&mut block, |_| None);
     assert_eq!(
         scan_one(wallet, block),
-        Some(UnspendableReason::PqcLeafEntryAbsent)
+        (Some(UnspendableReason::PqcLeafEntryAbsent), false)
     );
 }
 
@@ -172,19 +181,24 @@ fn short_entry_is_received_but_unspendable() {
     rewrite_leaf_field(&mut block, |blob| Some(blob[..32].to_vec()));
     assert_eq!(
         scan_one(wallet, block),
-        Some(UnspendableReason::PqcLeafEntryAbsent)
+        (Some(UnspendableReason::PqcLeafEntryAbsent), false)
     );
 }
 
-/// The verdict lands on the persisted row and governs spendability and the
-/// balance projection: retained (in `total`, its transaction named), never
-/// spendable.
+/// Another point's verdict lands on the persisted row and governs
+/// spendability and the balance projection: retained (in `total`, its
+/// transaction named), never spendable.
 #[test]
 fn verdict_reaches_the_ledger_row_and_the_balance() {
     let wallet = make_bench_wallet();
     let mut block = honest_block(&wallet);
     rewrite_leaf_field(&mut block, |mut blob| {
-        blob[40] ^= 0x80;
+        // A byte of the point: another record is owned (below).
+        blob[..32].copy_from_slice(
+            &curve25519_dalek::constants::ED25519_BASEPOINT_POINT
+                .compress()
+                .to_bytes(),
+        );
         Some(blob)
     });
     let sender_tx_hash = block.block.transaction_hashes[0];
@@ -225,4 +239,45 @@ fn verdict_reaches_the_ledger_row_and_the_balance() {
     assert_eq!(summary.unspendable, amount, "beside the balance");
     assert_eq!(summary.balance(), AtomicUnits::ZERO, "never in it");
     assert_eq!(summary.spendable, AtomicUnits::ZERO);
+}
+
+/// Another record's mark lands on the persisted row: the output is owned,
+/// spendable and in the balance, and marked to be moved (§12.5).
+/// Red edit: drop the `record_differs` line from `take_leaf`.
+#[test]
+fn a_marked_output_reaches_the_ledger_row_spendable_and_in_the_balance() {
+    let wallet = make_bench_wallet();
+    let mut block = honest_block(&wallet);
+    rewrite_leaf_field(&mut block, |mut blob| {
+        blob[63] ^= 0x01;
+        Some(blob)
+    });
+    let outputs = scan(wallet, block);
+
+    let mut ledger = LedgerBlock::empty();
+    let mut indexes = LedgerIndexes::default();
+    indexes.process_scanned_outputs(
+        &mut ledger,
+        shekyl_types::BlockHeight::from_raw(7),
+        shekyl_types::BlockHash::from_bytes([0x22u8; 32]),
+        outputs,
+    );
+    assert_eq!(ledger.transfers.len(), 1);
+    let td = &ledger.transfers[0];
+    assert_eq!(td.unspendable, None);
+    assert!(td.record_differs);
+    let horizon = shekyl_engine_state::SpendHorizon::at_tip(
+        shekyl_types::BlockHeight::from_raw(u64::MAX),
+        shekyl_engine_state::MIN_REORG_DEPTH,
+    );
+    assert!(td.is_spendable(horizon, &no_locks()));
+
+    let amount = td.amount();
+    let summary = BalanceSummary::compute_all_served(
+        &ledger.transfers,
+        horizon,
+        &shekyl_engine_state::SendJournalBlock::empty(),
+    );
+    assert_eq!(summary.unspendable, AtomicUnits::ZERO);
+    assert_eq!(summary.balance(), amount, "counted (§12.5)");
 }

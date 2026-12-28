@@ -210,7 +210,13 @@ use crate::{
 /// anchors (`STAKING_BLOCK_VERSION` 5, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). A
 /// version-36 wallet file is refused and restored from its seed; pre-genesis
 /// does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 37;
+///
+/// `38` (2026-12-27): a ledger row keeps whether its record differs beside
+/// its key set's leaf point, the mark that it is to be moved
+/// (`LEDGER_BLOCK_VERSION` 20, `PQ_OUTPUT_KEY_CUSTODY.md` §12.5). A
+/// version-37 wallet file is refused and restored from its seed;
+/// pre-genesis does not migrate it.
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 38;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -1230,6 +1236,7 @@ mod tests {
             eligible_height: shekyl_types::BlockHeight::from_raw(block_height)
                 + crate::transfer::SPENDABLE_AGE,
             unspendable: None,
+            record_differs: false,
             fcmp_precomputed_path: None,
             receive_attribution: crate::ReceiveAttribution::default(),
         }
@@ -1365,7 +1372,6 @@ mod tests {
             crate::KeySet::ExitSlot(slot) => w.ledger.exit_transfers.push(crate::ExitTransfer {
                 slot,
                 details: spent,
-                record_differs: false,
             }),
         }
         w.ledger.tip = Some(crate::BlockchainTip::new(

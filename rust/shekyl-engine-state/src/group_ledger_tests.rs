@@ -217,12 +217,25 @@ fn a_refusal_records_its_reason_and_reach() {
     assert_eq!(this_member.kind(), GroupRefusalKind::LostToThisMember);
     assert!(this_member.counts_in_group_balance());
 
-    let leaf = refused(
-        receive_as(&g, 1, |_, leaf| leaf[PQC_LEAF_ENTRY_LEN - 1] ^= 1),
-        place(10),
-    );
+    // A byte of the leaf point; another record is a coin (below).
+    let leaf = refused(receive_as(&g, 1, |_, leaf| leaf[0] ^= 1), place(10));
     assert_eq!(leaf.reason(), UnspendableReason::MultisigLeafMismatch);
     assert_eq!(leaf.kind(), GroupRefusalKind::LostToEveryone);
+}
+
+/// A coin whose record differs beside the group's point keeps the mark
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5), and an honest coin does not.
+/// Red edit: `record_differs: false` in `GroupCoin::received`.
+#[test]
+fn a_coin_keeps_whether_its_record_differs() {
+    let g = group();
+    let honest = coin(receive_as(&g, 0, |_, _| {}), place(11));
+    assert!(!honest.record_differs());
+    let marked = coin(
+        receive_as(&g, 0, |_, leaf| leaf[PQC_LEAF_ENTRY_LEN - 1] ^= 1),
+        place(12),
+    );
+    assert!(marked.record_differs());
 }
 
 /// Every refusal maps to its own persisted reason, and its reach to its

@@ -932,31 +932,33 @@ exit outputs build and slice 2 lands second binds the exit anchor
 
 ### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
 
-**The scan's three outcomes.** Today the scanner compares the 64-byte
-entry as one unit (`rust/shekyl-scanner/src/scan.rs:644-655`), as does
-a group's receive check, which turns any difference into
-`MultisigReceiveError::LeafMismatch`
-(`open_multisig_entry`, `rust/shekyl-crypto-pq/src/multisig_output.rs:473`),
-and the transaction builder checks only the leaf point
-(`rust/shekyl-tx-builder/src/sign.rs:784-793`). The record is read by
-no live check, so an output whose record alone is wrong is spendable.
+**The scan's three outcomes.** The scanner compares the published
+entry's point and its record separately, in constant time
+(`LeafPublication`, `rust/shekyl-scanner/src/leaf_publication.rs`), and
+so does a group's receive check (`open_multisig_entry`,
+`rust/shekyl-crypto-pq/src/multisig_output.rs`). The transaction
+builder checks only the leaf point
+(`rust/shekyl-tx-builder/src/sign.rs:784-793`).
 
 | The published entry | State | Why |
 | --- | --- | --- |
-| Equal to the wallet's derivation | Owned | As today |
-| Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it, as today |
+| Equal to the wallet's derivation | Owned | |
+| Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it |
 | The point equal, the record different | Owned, and marked to be moved | The live spend works; a claim after a break would not |
 
-#2060 makes the split for exit outputs alone: the scanner still says
-`PqcLeafMismatch` for both kinds of mismatch and adds
-`RecoveredOutput::leaf_record_alone_differs()`, and the key owner turns a
-record-only mismatch into a spendable exit row with
-`ExitTransfer.record_differs` set (`LEDGER_BLOCK_VERSION` 17). The
-wallet's own rows and a group's have no split. The build makes the
-third row one persisted state for every key set the wallet scans and
-for a group's receive check, never folded into `PqcLeafMismatch` or
-`LeafMismatch`, with its version bump (rule 142); on exit rows it
-replaces `record_differs`, a ledger-block bump of its own.
+One policy applies the table for every key set the wallet scans, its
+own, a persona's and a slot's exit keys
+(`LeafPublication::unspendable`, `LeafPublication::record_differs`), and
+one setter writes both fields of a ledger row
+(`TransferDetailsExt::take_leaf`). The third row is the row's
+`record_differs`, never folded into `PqcLeafMismatch`
+(`LEDGER_BLOCK_VERSION` 20, `WALLET_LEDGER_FORMAT_VERSION` 38). An exit
+row reads it from its details.
+A group's check refuses another point as
+`MultisigReceiveError::LeafMismatch` and returns another record as the
+group's coin with `record_differs` set, which the group ledger keeps
+(`GroupCoin::record_differs`, `GROUP_LEDGER_BLOCK_VERSION` 3,
+`GROUP_WALLET_LEDGER_FORMAT_VERSION` 3).
 
 **The balance counts it.** It is spendable, and it is the user's.
 
@@ -1235,7 +1237,7 @@ the amount.
 | Address and multisig address | One 32-byte field each, in place (§12.1) |
 | Group descriptor, member file | The members' anchors; the member's 32-byte claim seed (§12.3, §12.8) |
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
-| Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
+| Scanner and ledger | The record-only outcome, `record_differs` on each ledger row and group coin, with their bumps (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
 | Persona keys | Two anchors per slot, derived at open and cached by the wallet (built, slices 6a and 6b); the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |

@@ -48,8 +48,8 @@ use shekyl_crypto_pq::{
     handle::derive_output_handle,
     CryptoError,
 };
-use shekyl_engine_state::{ExitTransfer, TransferDetails, UnspendableReason};
-use shekyl_scanner::{scan::Scanner, LeafPublication, TransferDetailsExt, ViewPair};
+use shekyl_engine_state::{ExitTransfer, TransferDetails};
+use shekyl_scanner::{scan::Scanner, TransferDetailsExt, ViewPair};
 use shekyl_types::{BlockHeight, TxHash};
 use shekyl_wire::transaction::Transaction;
 use zeroize::Zeroizing;
@@ -208,12 +208,10 @@ impl OutputCandidates {
 /// One output a key set owns, as the row the ledger keeps for it.
 pub(crate) struct RecognizedOutput {
     /// The output: its place on the chain, its amount and opening, its key
-    /// image, and the ciphertext and handle a later spend is built from.
+    /// image, the ciphertext and handle a later spend is built from, and
+    /// its leaf standing: a record beside the derived point
+    /// (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`) is `details.record_differs`.
     pub(crate) details: TransferDetails,
-    /// The transaction published this output's leaf point with another
-    /// record beside it (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`). Reported,
-    /// and the output stays spendable: `details.unspendable` is `None`.
-    pub(crate) record_differs: bool,
 }
 
 impl RecognizedOutput {
@@ -222,7 +220,6 @@ impl RecognizedOutput {
         ExitTransfer {
             slot,
             details: self.details,
-            record_differs: self.record_differs,
         }
     }
 }
@@ -259,32 +256,6 @@ fn exit_scanner(keys: &ExitKeys, anchor: &ClaimAnchor) -> Result<Scanner, KeyEng
     })?;
     let spend_secret = Zeroizing::new(*keys.spend_sk().as_canonical_bytes());
     Ok(Scanner::new(pair, spend_secret, *anchor))
-}
-
-/// What an exit-key scan keeps of a [`LeafPublication`] (`REO-Q3`).
-struct ExitLeaf {
-    /// The release published another record beside the derived point.
-    record_differs: bool,
-    /// Why the output cannot be spent, when this publication is not one
-    /// an exit output spends.
-    unspendable: Option<UnspendableReason>,
-}
-
-/// The exit-key policy. A record that differs beside the derived point is
-/// reported and stays spendable. Every other publication is the own-keys
-/// refusal: the point is what a spend signs for, and a missing entry is
-/// not a point.
-fn exit_leaf(publication: LeafPublication) -> ExitLeaf {
-    match publication {
-        LeafPublication::RecordDiffers => ExitLeaf {
-            record_differs: true,
-            unspendable: None,
-        },
-        other => ExitLeaf {
-            record_differs: false,
-            unspendable: other.own_keys_reason(),
-        },
-    }
 }
 
 /// The outputs of `candidates` that `keys` own, as ledger rows. `anchor`
@@ -328,16 +299,11 @@ pub(crate) fn recognize_exit_outputs(
                 &details.tx_hash,
                 details.internal_output_index.to_raw(),
             ));
-            // The exit-key policy (`REO-Q3`): a record beside the derived
-            // point is reported and stays spendable. Every other
-            // publication is the own-keys refusal. The scan's own-keys
-            // answer is not copied and then undone.
-            let standing = exit_leaf(output.leaf());
-            details.unspendable = standing.unspendable;
-            RecognizedOutput {
-                details,
-                record_differs: standing.record_differs,
-            }
+            // The one leaf policy (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5), as
+            // for every key set: a record beside the derived point
+            // (`REO-Q3`) is owned, spendable and marked to be moved.
+            details.take_leaf(output.leaf());
+            RecognizedOutput { details }
         })
         .collect())
 }
@@ -388,6 +354,7 @@ impl Message<RecognizeOutputs> for KeyActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_engine_state::UnspendableReason;
 
     use shekyl_crypto_pq::archival_p::{derive_slot_claim_anchors, ExitDestination};
     use shekyl_crypto_pq::output::construct_output;
@@ -554,7 +521,7 @@ mod tests {
             assert_eq!(details.internal_output_index.to_raw(), place_u64);
             assert_eq!(details.block_height, BlockHeight::from_raw(HEIGHT));
             assert_eq!(details.unspendable, None);
-            assert!(!row.record_differs);
+            assert!(!details.record_differs);
             assert_eq!(
                 details.output_handle,
                 Some(signer.output_handle(&details.tx_hash, place_u64))
@@ -619,8 +586,8 @@ mod tests {
         ));
     }
 
-    // `REO-Q3`: an output published with another record beside its own
-    // leaf point is reported and stays spendable.
+    // `REO-Q3`, §12.5: an output published with another record beside its
+    // own leaf point is owned, stays spendable and is marked to be moved.
     #[tokio::test]
     async fn an_output_with_another_record_is_reported_and_stays_spendable() {
         let found = key_owner()
@@ -628,15 +595,15 @@ mod tests {
             .await
             .expect("the key owner reads the transaction");
         assert_eq!(found.len(), AMOUNTS.len());
-        assert!(found[0].record_differs);
+        assert!(found[0].details.record_differs);
         assert_eq!(found[0].details.unspendable, None);
-        assert!(!found[1].record_differs);
+        assert!(!found[1].details.record_differs);
         assert_eq!(found[1].details.unspendable, None);
     }
 
     // An output published with another leaf point cannot be spent, since a
-    // spend signs for the point: it is kept and marked, and not reported
-    // as a record that differs.
+    // spend signs for the point: it is kept and marked unspendable, and not
+    // marked as a record that differs.
     #[tokio::test]
     async fn an_output_with_another_leaf_point_is_kept_unspendable() {
         let found = key_owner()
@@ -644,7 +611,7 @@ mod tests {
             .await
             .expect("the key owner reads the transaction");
         assert_eq!(found.len(), AMOUNTS.len());
-        assert!(!found[0].record_differs);
+        assert!(!found[0].details.record_differs);
         assert_eq!(
             found[0].details.unspendable,
             Some(UnspendableReason::PqcLeafMismatch)

@@ -77,6 +77,7 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(height) + SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

@@ -42,3 +42,15 @@
   open pays about 830 ms a slot for this on the floor device, and later
   opens only for a slot newly reached. (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4,
   §12.10; `FCMP_SPEND_LINKABILITY.md` §6.2.)
+- **An output whose record alone is wrong is the wallet's, and marked to
+  be moved.** The scan compares an output's published leaf point and its
+  record apart. A missing entry or another point is kept and never spent,
+  as before; another record beside the wallet's own point is now owned,
+  spendable and counted in the balance, and its ledger row is marked to be
+  moved, for every key set the wallet scans and for a group's coins. A
+  slot's exit outputs carry the same mark in place of their own flag.
+  Wallet and group ledger files written by an earlier build are refused
+  and restored from their seed (`LEDGER_BLOCK_VERSION` 20,
+  `WALLET_LEDGER_FORMAT_VERSION` 38, `GROUP_LEDGER_BLOCK_VERSION` 3,
+  `GROUP_WALLET_LEDGER_FORMAT_VERSION` 3). (`PQ_OUTPUT_KEY_CUSTODY.md`
+  §12.5.)

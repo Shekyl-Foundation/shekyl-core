@@ -55,6 +55,7 @@ fn output(seed: u8) -> TransferDetails {
         output_handle: None,
         eligible_height: BlockHeight::from_raw(100) + SPENDABLE_AGE,
         unspendable: None,
+        record_differs: false,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }
@@ -306,7 +307,6 @@ fn wallet_with_an_exit_output() -> WalletLedger {
         .push(shekyl_engine_state::ExitTransfer {
             slot: 3,
             details: output(2),
-            record_differs: false,
         });
     wallet
 }
@@ -405,7 +405,6 @@ fn only_a_slot_with_a_spendable_exit_output_is_named_for_the_drain() {
         .push(shekyl_engine_state::ExitTransfer {
             slot: 3,
             details: output(2),
-            record_differs: false,
         });
     assert!(
         super::exit_slots_holding_of(&unscanned, shekyl_engine_state::MIN_REORG_DEPTH).is_empty()

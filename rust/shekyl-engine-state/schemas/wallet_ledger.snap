@@ -2842,13 +2842,6 @@
                                 ]
                               }
                             }
-                          },
-                          {
-                            "name": "record_differs",
-                            "ty": {
-                              "name": "bool",
-                              "ty": "Bool"
-                            }
                           }
                         ]
                       }

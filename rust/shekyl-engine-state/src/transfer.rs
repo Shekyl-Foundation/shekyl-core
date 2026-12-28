@@ -384,6 +384,15 @@ pub struct TransferDetails {
     #[serde(default)]
     pub unspendable: Option<UnspendableReason>,
 
+    /// The published `0x07` entry's leaf point is this key set's, and its
+    /// record is not (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5). The output is the
+    /// wallet's and spendable, since a spend signs for the point; a claim
+    /// after a break would need the record, so the output is marked to be
+    /// moved to a new output of the same key set. `false` for every other
+    /// output, an unspendable one included. Scan-derived, so a rescan
+    /// re-derives it.
+    pub record_differs: bool,
+
     /// Receive-side bookkeeping attribution (FA-8, §5.7.9).
     #[serde(default)]
     pub receive_attribution: ReceiveAttribution,
@@ -642,6 +651,7 @@ mod tests {
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(110),
             unspendable: None,
+            record_differs: false,
             fcmp_precomputed_path: None,
             receive_attribution: ReceiveAttribution::default(),
         }

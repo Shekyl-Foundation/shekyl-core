@@ -39,6 +39,7 @@ use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 
 use crate::{
     balance::BalanceSummary, multisig_scan::GroupScanned, output::WalletOutput, scan::Timelocked,
+    LeafPublication,
 };
 
 /// Extension methods for [`TransferDetails`] that depend on scanner-only types.
@@ -52,6 +53,13 @@ pub trait TransferDetailsExt {
     /// not hold the `view_secret` required by `derive_output_handle`, by
     /// design.
     fn from_wallet_output(output: &WalletOutput, block_height: BlockHeight) -> Self;
+
+    /// Set the row's two leaf fields from how the published `0x07` entry
+    /// stands against the key set's derivation
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5): `unspendable` and
+    /// `record_differs` together, for every key set, so a row cannot carry
+    /// one without the other.
+    fn take_leaf(&mut self, leaf: LeafPublication);
 }
 
 impl TransferDetailsExt for TransferDetails {
@@ -109,9 +117,15 @@ impl TransferDetailsExt for TransferDetails {
             // ARCHIVAL_GF4B_BACKING_LINEAGE.md §3.6).
             eligible_height: eligible_height(block_height, output.additional_timelock()),
             unspendable: None,
+            record_differs: false,
             fcmp_precomputed_path: None,
             receive_attribution: ReceiveAttribution::default(),
         }
+    }
+
+    fn take_leaf(&mut self, leaf: LeafPublication) {
+        self.unspendable = leaf.unspendable();
+        self.record_differs = leaf.record_differs();
     }
 }
 
@@ -171,10 +185,10 @@ impl LedgerIndexesExt for LedgerIndexes {
             if ki.as_bytes() != &[0u8; 32] {
                 td.key_image = Some(ki);
             }
-            // PL-D3 §6.2: the scan-time received-but-unspendable verdict
-            // travels onto the persisted row, where `is_spendable` and the
-            // balance projection read it.
-            td.unspendable = output.unspendable();
+            // PL-D3 §6.2, §12.5: the scan's leaf standing travels onto the
+            // persisted row, where `is_spendable` and the balance projection
+            // read it.
+            td.take_leaf(output.leaf());
             batch.push(td);
         }
 
