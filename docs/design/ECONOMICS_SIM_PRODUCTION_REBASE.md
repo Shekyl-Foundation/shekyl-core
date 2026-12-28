@@ -7704,6 +7704,15 @@ Each group's work rounds once. As in J, this conditions on service
 without simulating admission of every additional bond. The two ages
 refer to the attacker's shards. Both read the same response counts.
 
+In each `immediate` row, `first_holder_count_below_cost` repeats
+J's threshold for the same campaign, age and price. It is the first
+**total holder count, including the attacker**, at which annual income
+falls below cost. The search starts at one. Zero cost gives null.
+Each rank's payout and `income_over_cost` use one plus the honest count
+in `minimum_p10_p50_p90`. For example, 596 responding holders give
+a payout at 597 total holders. If J's threshold is three, it remains
+three at every rank.
+
 Every annual rate below assumes fresh yearly placement, one honest
 size at a time, zero operating cost and all holders serving. Gross
 income excludes bond, claim and release fees. Hold the honest path
