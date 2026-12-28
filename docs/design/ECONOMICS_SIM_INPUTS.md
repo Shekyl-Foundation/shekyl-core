@@ -92,7 +92,7 @@ would affect a criterion or a separate result.
 fee form with its consensus minimum and actual split to stakers.
 E `FeeModel::SECTION_12_14_CONTROL` pairs a 0.1 SKL ordinary fee with
 a separate stuffer admission rate of 300 atomic units per weight unit.
-A4 isolates the extra pool from moving the share curve. A constant
+Historical Stage 2 A4 isolates the extra pool from moving the share curve. A constant
 share makes that increment zero by construction. Separate it from
 the overall return after fees, bond cost and any other resulting pay.
 The old control's late-tail 1.5864 at 512 holdings (Rebase §5.43)
@@ -116,8 +116,8 @@ priced population. There is no model of continuing incumbents.
 | --- | --- | --- | --- | --- |
 | 1 | M | 10 | Continue fee traces and measure residual movement | Done in #2067 |
 | 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Done in #2079 |
-| 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Implemented here, readings pending review |
-| 4 | J | 8 | Rebuild A4 archive stuffing on the observations and report both fresh and aged attacker shards | Open |
+| 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Done in #2085 |
+| 4 | J | 8 | [Measure A4 archive stuffing on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) at fresh and attained ages | Implemented here, readings pending review |
 | 5 | K | 6 | Bracket the A4 replication delay with immediate replication and no replication | Open |
 | 6 | L | 9 | Sweep attacker holdings from one shard through the production maximum per bond and measure rounding loss | Open |
 | 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
@@ -147,14 +147,23 @@ OQ probes or A2. Ruling 9 concerns the attacker's size in L.
 | E `distribution` (OQ-1) | `ARCHIVER_CLASSES` gives weights and sizes for pool shares under different splitting and plateau rules. Age is zero and the probe supplies its own replication levels. | Outside ruling 8. Ruling 9 does not replace this distribution probe. |
 | E `redistribution` (A2) | Crosses `ARCHIVER_CLASSES` with its own scarcity bands and uses the age-zero D1 scorings for work, rewards and dilution. | Outside ruling 8. No December 22 row replaces A2's historical mix. |
 
-**Attacker age in J.** Hold the honest placement and the number of
-serving holders fixed. Print attacker work and captured share at age
-zero and at the age reached by a shard held through the stated horizon.
-Use the production relative age at each settlement close. Age zero
-gives the lowest age weight for the stuffed shard. The historical
-control also set honest shards to age zero, which removed their age
-advantage. Keep that control separate. Label the aged case as conditional
-on continued holding. Fresh yearly placement cannot establish persistence.
+**Attacker age in J, updated 2026-12-28.** The fixed honest placement
+assumption is superseded. Price at the last block of stuffing year s.
+For every selected reading year t at or after s, use t's fresh yearly
+placement, closed shard count, honest credited work and epoch purse.
+Both years range over 1, 10 and 30. Each reading keeps one honest
+holding size and seed, zero operating cost and all market holders
+serving. Compare age zero with the relative age at t's reward close
+of a shard closed at the end of s. This conditions on continued
+holding without modelling persistence. The two ages coincide for s = t.
+Each figure covers one year's income at that rate. Never sum the cells.
+
+**Historical A4 control.** The Stage 2 report retains the rising-share
+sweep, `DQ2H_TAIL`, age zero on both sides and the plateau comparison.
+Age zero minimizes the attacker's age weight. A held shard can age
+past the honest average. J measures gross capture from the existing
+purse, before attacker transaction fees. The holder sensitivity adds
+serving bonds in groups of four without assigning a response time.
 
 **Ruling 6 covers two timings.** K varies when other holders replicate
 the stuffed shard. G varies the first year included in A1 clearance.
@@ -517,7 +526,7 @@ already classified still requires reviewing the changed row.
 | `profiles` | A3 classes and A4 work profiles. See the decision list above. |
 | `timing` | A1 ramp and A4 response times. See the decision list above. |
 | `attacker` | A4 grouping and historical 2% carry sensitivity. See the decision list above. |
-| `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. EUP §4 and the A3, A4 and miner sweeps above. |
+| `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. Rebase §5.52 pairs the existing A4 sizes and 10% and 33% miner shares with the three observed years. See also EUP §4 and the sweeps above. |
 | `recapture` | One of 100 holders is the middle recapture sensitivity only. |
 | `draws` | Issue, packing and service controls. Includes the historical maturity scenarios, retry stresses, service-time sweep and measured capacity controls of Rebase §5.41. |
 | `lag` | Bundle return delay. See the decision list above. |
