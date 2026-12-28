@@ -359,6 +359,36 @@ fn exactly_the_index_the_entry_found_missing_is_asked() {
     );
 }
 
+/// A block being filled is not the body planner's: while its 2009 is out,
+/// and while the merged body is offered, no 2013 fetches it again. Dev
+/// fetched every announced block a second time this way, right after the
+/// 2009's answer, from the same peer.
+///
+/// Red edit: leave `fills` out of `body_accounted`. The planner fetches
+/// the block while its 2009 is out.
+#[test]
+fn a_block_being_filled_is_not_fetched_by_a_2013() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert!(!fetched(&out, hash), "{out:?}");
+    let planned = world.drive(Event::Room { seats: 4 });
+    assert!(!fetched(&planned, hash), "the 2009 is out: {planned:?}");
+    let replied = world.drive(Event::MissingTxs {
+        session: 1,
+        block: hash,
+        txs: world.txs[1..2].to_vec(),
+    });
+    assert!(!fetched(&replied, hash), "{replied:?}");
+    assert!(
+        world.offer_in(&replied).is_some(),
+        "offered again: {replied:?}"
+    );
+    let planned = world.drive(Event::Room { seats: 4 });
+    assert!(!fetched(&planned, hash), "the body is offered: {planned:?}");
+}
+
 /// A second session announces the block while the first's 2009 is out,
 /// and a third while the block is at the entry: one 2009 in all.
 ///
@@ -485,6 +515,9 @@ fn a_reply_that_does_not_match_closes_its_sender_and_the_next_is_asked() {
 }
 
 /// A reply short of the indices asked closes its sender the same way.
+///
+/// Red edit: in `G2::listed_at`, leave out the count check. The short
+/// reply binds, nobody is closed, and the block is offered again.
 #[test]
 fn a_reply_short_of_the_indices_asked_closes_its_sender() {
     let mut world = World::new();
