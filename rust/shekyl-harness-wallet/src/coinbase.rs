@@ -10,16 +10,18 @@
 //!
 //! The tx secret is a function of the height ([`tx_key`]), so for one
 //! recipient at one height the output key, the view tag, the KEM
-//! ciphertexts and the PQC leaf entry are fixed whatever the amount — the
-//! amount moves exactly three fields: the amount itself, the commitment
-//! and the encrypted amount. [`repay`] re-derives those three and touches
-//! nothing else, which is what lets a pricer settle a fixture's coinbase
-//! after the fact without rebuilding the block around it.
+//! ciphertexts and the leaf entry's point are fixed whatever the amount.
+//! The amount moves exactly four fields: the amount itself, the
+//! commitment, the encrypted amount, and the leaf entry's record, which
+//! binds the amount (`PQ_OUTPUT_KEY_CUSTODY.md` §12.10). [`repay`]
+//! re-derives those four and touches nothing else, which is what lets a
+//! pricer settle a fixture's coinbase after the fact without rebuilding
+//! the block around it.
 
 use shekyl_crypto_pq::output::{construct_output, OutputData};
 use shekyl_crypto_pq::output_order::OutputPosition;
 use shekyl_crypto_pq::TxKey;
-use shekyl_wire::tx_extra::{self, COINBASE_NONCE_BYTES, CONFORMING_DRAW_COMMITMENT};
+use shekyl_wire::tx_extra::{self, TxExtraField, COINBASE_NONCE_BYTES, CONFORMING_DRAW_COMMITMENT};
 use shekyl_wire::{Ct, CtBase, Input, Output, Transaction, TxPrefix};
 
 use crate::Recipient;
@@ -150,20 +152,25 @@ pub fn paid(tx: &Transaction) -> Option<Paid> {
 }
 
 /// Re-pay output `0` of a coinbase built by [`paying`] with `amount`:
-/// the amount, the commitment and the encrypted amount are re-derived
-/// for the height the coinbase claims; the key, the view tag, the label
-/// and the `extra` do not depend on the amount and are left as they
-/// stand.
+/// the amount, the commitment, the encrypted amount and the record half of
+/// output `0`'s leaf entry in `extra` are re-derived for the height the
+/// coinbase claims; the key, the view tag, the label, the leaf entry's
+/// point and the rest of `extra` do not depend on the amount and are left
+/// as they stand.
 ///
 /// Returns `false`, having written nothing, when `tx` is not shaped as a
-/// coinbase with an output — no `Input::Gen` first, no output, or a
-/// `Ct` that is not `Null` with a committed base for output `0`. Such a
-/// transaction has nothing this function can price.
+/// coinbase with an output — no `Input::Gen` first, no output, a `Ct`
+/// that is not `Null` with a committed base for output `0`, or an `extra`
+/// with no leaf entry for output `0`. Such a transaction has nothing this
+/// function can price.
 pub fn repay(tx: &mut Transaction, recipient: &Recipient, amount: u64) -> bool {
     let Some(Input::Gen(height)) = tx.prefix.inputs.first() else {
         return false;
     };
-    let height = *height;
+    let od = output(recipient, &tx_key(*height), amount);
+    let Some(extra) = with_first_leaf_entry(&tx.prefix.extra, &od.pqc_leaf.entry_bytes()) else {
+        return false;
+    };
     let Some(first) = tx.prefix.outputs.first_mut() else {
         return false;
     };
@@ -175,11 +182,24 @@ pub fn repay(tx: &mut Transaction, recipient: &Recipient, amount: u64) -> bool {
     else {
         return false;
     };
-    let od = output(recipient, &tx_key(height), amount);
     first.amount = amount;
     *commitment = od.commitment;
     *enc_amount = od.enc_amount_wire().to_bytes();
+    tx.prefix.extra = extra;
     true
+}
+
+/// `extra` with output `0`'s leaf entry replaced by `entry`, every other
+/// field as it was; `None` when `extra` does not parse or carries no leaf
+/// entry for output `0`.
+fn with_first_leaf_entry(extra: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
+    let mut fields = tx_extra::parse(extra).ok()?;
+    let leaf = fields.iter_mut().find_map(|field| match field {
+        TxExtraField::PqcLeafEntries(blob) => Some(blob),
+        _ => None,
+    })?;
+    leaf.get_mut(..entry.len())?.copy_from_slice(entry);
+    tx_extra::serialize(&fields).ok()
 }
 
 #[cfg(test)]
@@ -188,7 +208,7 @@ mod tests {
     use crate::MinerWallet;
 
     #[test]
-    fn repay_moves_exactly_the_three_amount_fields() {
+    fn repay_moves_exactly_the_four_amount_fields() {
         let who = MinerWallet::harness().recipient();
         let built = paying(who, 7, 67, 500);
         let mut repaid = paying(who, 7, 67, 0);
@@ -211,13 +231,27 @@ mod tests {
     }
 
     #[test]
-    fn a_different_amount_leaves_the_key_and_extra_fixed() {
+    fn a_different_amount_moves_only_the_leaf_record_in_extra() {
+        use shekyl_crypto_pq::leaf_commitment::PQC_LEAF_POINT_LEN;
         let who = MinerWallet::harness().recipient();
         let a = paying(who, 3, 63, 1);
         let b = paying(who, 3, 63, 2);
         assert_eq!(a.prefix.outputs[0].key, b.prefix.outputs[0].key);
         assert_eq!(a.prefix.outputs[0].view_tag, b.prefix.outputs[0].view_tag);
-        assert_eq!(a.prefix.extra, b.prefix.extra);
+        let (fa, fb) = (
+            tx_extra::parse(&a.prefix.extra).expect("parses"),
+            tx_extra::parse(&b.prefix.extra).expect("parses"),
+        );
+        assert_eq!(fa.len(), fb.len());
+        for (x, y) in fa.iter().zip(&fb) {
+            match (x, y) {
+                (TxExtraField::PqcLeafEntries(x), TxExtraField::PqcLeafEntries(y)) => {
+                    assert_eq!(x[..PQC_LEAF_POINT_LEN], y[..PQC_LEAF_POINT_LEN]);
+                    assert_ne!(x[PQC_LEAF_POINT_LEN..], y[PQC_LEAF_POINT_LEN..]);
+                }
+                _ => assert_eq!(x, y),
+            }
+        }
         assert_ne!(a.ct, b.ct);
     }
 
@@ -227,5 +261,11 @@ mod tests {
         let mut no_outputs = paying(who, 1, 61, 0);
         no_outputs.prefix.outputs.clear();
         assert!(!repay(&mut no_outputs, who, 9));
+
+        let mut no_leaf = paying(who, 1, 61, 0);
+        no_leaf.prefix.extra.clear();
+        let cleared = no_leaf.clone();
+        assert!(!repay(&mut no_leaf, who, 9));
+        assert_eq!(no_leaf, cleared, "a declined repay writes nothing");
     }
 }

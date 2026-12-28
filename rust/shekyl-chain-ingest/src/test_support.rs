@@ -247,9 +247,9 @@ pub fn at(height: u64) -> usize {
 /// `reward`: what CEN-F18 owes it, priced by [`reward_for`] over the tree
 /// the block extends (a block nothing will judge may pass `0`). The
 /// coinbase is re-paid through the harness wallet ([`repay`]), so its
-/// commitment and encrypted amount are the amount's: a bare amount write
-/// over the fixture's commitment would be an output no scanner recovers
-/// and no spend can prove.
+/// commitment, encrypted amount and leaf record are the amount's: a bare
+/// amount write over the fixture's commitment would be an output no
+/// scanner recovers and no spend can prove.
 pub fn block_with_nonce(
     root: CurveTreeRoot,
     height: u64,
