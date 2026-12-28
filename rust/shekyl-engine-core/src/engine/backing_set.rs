@@ -45,7 +45,7 @@ use shekyl_archival_bond_builder::{NotAPair, PersonaPair};
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_tree::WidePath;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_engine_state::SpendHorizon;
+use shekyl_engine_state::{with_spend_rule, SpendHorizon};
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PSlot};
 
 use crate::engine::bond_assembly::{FundingInputContext, SpentRecordsDurablyPruned};
@@ -164,7 +164,8 @@ impl BackingSet {
         let pair = PersonaPair::designate(self.records, |r| r.gindex)
             .map_err(|NotAPair { coins }| PersonaPairError::NotAPair { coins })?;
         let coins = [&pair.backing, &pair.other];
-        if !coins.iter().all(|r| r.ready(horizon)) {
+        let ready = with_spend_rule!(horizon, |rule| coins.iter().all(|coin| coin.ready(rule)));
+        if !ready {
             let wait = coins
                 .iter()
                 .map(|r| horizon.wait(r.height, r.spendable_height))
