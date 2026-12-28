@@ -125,6 +125,14 @@ daemon start on the run's builds. The warm-up runs the same builds; at
 the go every measuring node is started again, and the 48 hours count from
 that start.
 
+**The rehearsal, added 2026-12-28 in the warm-up, before any figure was
+read.** Each measuring host runs the capture and the send loop as at the
+go, into files of their own that are not the run's, and the reducers run
+on them for their structure only: links found, bursts, sends joined to
+tap messages, received bursts per link. No catch share or false alarm is
+read from the rehearsal. It found the two reducer faults named under the
+instrument below.
+
 **The load.** The stressnet harness on each load host with its
 second-iteration settings (`shekyl-dev`
 `stressnet/config/alpha13_fleet_iter2.yaml`) carried into a stagenet
@@ -143,6 +151,17 @@ configuration of its own (`stressnet/config/ba_t58_stagenet.yaml`, at
   cycles a day, from a shared epoch, at the iteration's rates (none, 6 and
   30 an hour per load host, and 716 an hour across the four).
 
+**Re-named 2026-12-28, in the warm-up, before any figure was read:** the
+harness at `shekyl-dev` `b5819a7e`, then `bf220aac`. `dev`'s wallet RPC
+spells every keyword in lower case (contract 0.61.0), and the harness
+still asked for transfers by `INCOMING`, which `dev` refuses, and compared
+states to upper-case words, which never match. `bf220aac` also has the
+ladder refresh its new wallet before reading it, which `dev` refuses
+while the wallet is behind. The four runs were stopped in the idle step
+before the first load step, and resumed from their checkpoints with their
+seeds; the start funding was not repeated. The ladder runs on a channel
+key of its own on each load host, beside the run's six.
+
 **The rate the harness reaches is reported**, from its own record of
 attempts. The run is not held back to reach 716 an hour.
 
@@ -152,7 +171,8 @@ send every uniform 120 to 240 seconds, through every segment. Each wallet is fun
 outputs: an output spent at one send's gap comes back as change that is
 spendable 16 blocks later (10 to mature and 6 for the reference anchor),
 about 32 minutes at the 120 s block time, in which at most 16 sends start.
-No send waits on the lock.
+No send waits on the lock. Each wallet holds 45 outputs of 20 SKL, from
+three fan-outs of 15 paid by a load host's funder.
 
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
@@ -160,6 +180,22 @@ here before the run. **Named 2026-12-28:** `shekyl-dev` `3aa47886`, which
 holds `capture.py`, the reducer and its fixtures. **Re-named 2026-12-28,
 before any figure was read:** `shekyl-dev` `794ff712`, which holds the
 watcher as amended below, its fixtures, and the load's configuration.
+**Re-named 2026-12-28, in the warm-up, before any figure was read:**
+`shekyl-dev` `e32e3d02`. Two faults the rehearsal found:
+
+- the reducers counted a send as accepted only when the send loop logged
+  `ACCEPTED`, and `dev` logs `accepted`, so the watcher would have found
+  no own send. Both spellings now count, so earlier captures reduce as
+  they did;
+- nothing wrote the watcher's labels, sizes and steps. `prepare.py` does,
+  on the host: the node's log lines of the three kinds the watcher reads,
+  from the first start to the end; each accepted send's size, as the
+  length of the body the node returns for it; and the registered cycle
+  over each build's span, cycles numbered from 1 within the build, with a
+  `start` row for the 30 minutes after each daemon start. A send whose
+  size the node cannot give is reported.
+
+The reducers run on the hosts under `numpy` 2.3.5.
 
 - **What it captures** is unchanged from `CBS-E1`: `tcpdump`'s one-line
   summaries of every TCP packet on the host except remote administration,
