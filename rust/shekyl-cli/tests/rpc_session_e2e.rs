@@ -158,7 +158,7 @@ fn send_lifecycle_errors_are_typed_end_to_end() {
         .to_owned();
     rpc.call("close_wallet", json!({})).expect("close");
 
-    // No wallet open: -29001 WalletNotOpen.
+    // No wallet open: -29001 WalletClosed.
     let err = rpc
         .call(
             "build_pending_tx",
@@ -168,7 +168,7 @@ fn send_lifecycle_errors_are_typed_end_to_end() {
             }),
         )
         .expect_err("no wallet open");
-    assert_eq!(err.code(), Some(-29001), "typed WalletNotOpen, got {err}");
+    assert_eq!(err.code(), Some(-29001), "typed WalletClosed, got {err}");
 
     rpc.call("open_wallet", json!({ "name": "w", "password": "pw" }))
         .expect("open_wallet");
