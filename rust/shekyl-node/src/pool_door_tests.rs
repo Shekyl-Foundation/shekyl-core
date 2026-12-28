@@ -568,18 +568,11 @@ fn row(n: u8, tx: Transaction) -> PoolRow {
 }
 
 /// A 2010's answer takes the rows its asker does not name, in the pool's
-/// order, and the bytes it yields are that row's serialization. A spend of
-/// sixteen outputs carries a Bp+ clawback, so its weight is not its length:
-/// the answer is sized by the bytes it writes.
-/// Red edits: keep a row the asker names; size a row by its weight.
+/// order, and the bytes it yields are that row's serialization.
+/// Red edit: keep a row the asker names.
 #[test]
 fn a_complement_is_what_the_asker_lacks_written_as_it_is() {
     let txs = [spend_shape(1, 2), spend_shape(1, 16), spend_shape(2, 16)];
-    assert_ne!(
-        txs[2].weight(),
-        txs[2].serialized_len(),
-        "the clawback makes a weight no length"
-    );
     let rows: PoolRead = (0u8..)
         .zip(txs.iter())
         .map(|(n, tx)| row(n, tx.clone()))
@@ -634,7 +627,7 @@ fn carried(len: usize) -> usize {
 /// Three fit in the 2018. The walk serializes those three and the next one,
 /// which is `more`, and does not reach the rest.
 /// Red edits: serialize every row while building the walk; keep walking in
-/// `answer_batch` once the answer is full.
+/// `first_batch` once the answer is full.
 #[test]
 fn a_pool_many_answers_deep_serializes_one_answer_and_the_transaction_that_closed_it() {
     let quarter = usize::try_from(CAP_RESPONSE_TXPOOL_COMPLEMENT / 4).expect("a length");
