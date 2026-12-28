@@ -291,6 +291,24 @@ fn a_record_is_refused_by_what_is_wrong() {
     }
 }
 
+/// A unit name is taken only when its unit credential's file can be
+/// named: the longest one taken, with `.wrapping-key` and the staged
+/// `.creating`, fits a file name's 255 bytes, and one byte more is
+/// refused. Red edit: take systemd's 255 bytes as `UNIT_NAME_LIMIT`.
+#[test]
+fn a_unit_name_is_taken_only_when_its_credential_can_be_named() {
+    let stem = |len: usize| "a".repeat(len - ".service".len());
+    let longest = format!("{}.service", stem(UNIT_NAME_LIMIT));
+    let unit = UnitName::new(&longest).expect("the longest name taken");
+    let staged =
+        unit_credential_name(&unit).len() + shekyl_os_account::private_file::CREATING_SUFFIX.len();
+    assert!(staged <= FILE_NAME_LIMIT, "{staged} bytes");
+    assert!(matches!(
+        UnitName::new(&format!("{}.service", stem(UNIT_NAME_LIMIT + 1))),
+        Err(RecordError::Unit(_))
+    ));
+}
+
 /// A record longer than any written is refused, unread past its limit.
 #[test]
 fn a_record_longer_than_any_written_is_refused() {
@@ -687,6 +705,21 @@ fn the_install_reads_the_host() {
             "{said}"
         );
     }
+
+    // From systemd 258 on, `systemd-creds has-tpm2` first logs that it now
+    // redirects to `systemd-analyze` (`creds.c`, `log_notice`): on standard
+    // error, which the probe does not read.
+    tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 259 (259.1)'");
+    tools.systemd_creds = stand_in(
+        programs.path(),
+        "systemd-creds",
+        "echo \"The 'systemd-creds has-tpm2' command has been replaced by \
+         'systemd-analyze has-tpm2'. Redirecting invocation.\" >&2; echo yes",
+    );
+    assert_eq!(
+        systemd::detect(&tools).expect("read"),
+        host(Some(259), true)
+    );
 
     tools.systemctl = stand_in(programs.path(), "systemctl", "echo 'systemd 250 (250.3)'");
     let before = calls(programs.path(), "systemd-creds").len();

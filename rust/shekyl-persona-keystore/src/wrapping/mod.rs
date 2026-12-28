@@ -158,10 +158,11 @@ impl CredentialBinding {
 pub struct UnitName(String);
 
 impl UnitName {
-    /// `name`, when it is a service unit's name systemd would accept: at
-    /// most 255 bytes, ending `.service`, of letters, digits and `:_.@-`,
-    /// and not starting with `.` or `-`. A path separator cannot appear, so
-    /// the credential's path stays under `/run/credentials/`.
+    /// `name`, when it is a service unit's name systemd would accept, short
+    /// enough that its unit credential's file can be named: at most
+    /// [`UNIT_NAME_LIMIT`] bytes, ending `.service`, of letters, digits and
+    /// `:_.@-`, and not starting with `.` or `-`. A path separator cannot
+    /// appear, so the credential's path stays under `/run/credentials/`.
     pub fn new(name: &str) -> Result<Self, RecordError> {
         let stem = name.strip_suffix(".service").unwrap_or("");
         let well_formed = name.len() <= UNIT_NAME_LIMIT
@@ -184,8 +185,17 @@ impl UnitName {
     }
 }
 
-/// The longest unit name systemd accepts.
-const UNIT_NAME_LIMIT: usize = 255;
+/// The longest unit name the keystore takes: systemd's 255 bytes, less
+/// what the unit credential's file name adds to it while it is written
+/// (`.wrapping-key`, then the staged `.creating`), so that name stays
+/// within a file name's 255 bytes.
+const UNIT_NAME_LIMIT: usize = FILE_NAME_LIMIT
+    - 1
+    - CREDENTIAL_NAME.len()
+    - shekyl_os_account::private_file::CREATING_SUFFIX.len();
+
+/// The longest file name Linux takes, in bytes (`NAME_MAX`).
+const FILE_NAME_LIMIT: usize = 255;
 
 /// Where a half's wrapping key is kept, as the install made it.
 #[derive(Clone, Debug, PartialEq, Eq)]
