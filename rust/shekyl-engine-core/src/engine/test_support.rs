@@ -1232,6 +1232,22 @@ pub(crate) fn horizon_at(tip: u64) -> shekyl_engine_state::SpendHorizon {
     shekyl_engine_state::SpendHorizon::anchored(tip, tip, shekyl_engine_state::MIN_REORG_DEPTH)
 }
 
+/// Whether `td` is spendable at a tip where maturity is not the question.
+/// For a test of what the in-flight locks exclude, where every output is
+/// past its maturity.
+pub(crate) fn spendable_at_far_tip(
+    td: &shekyl_engine_state::TransferDetails,
+    locks: &shekyl_engine_state::InFlightSpendLocks,
+) -> bool {
+    shekyl_engine_state::with_spend_rule!(
+        shekyl_engine_state::SpendHorizon::at_tip(
+            shekyl_types::BlockHeight::from_raw(u64::MAX),
+            shekyl_engine_state::MIN_REORG_DEPTH,
+        ),
+        |rule| td.is_spendable(rule, locks)
+    )
+}
+
 /// (one owner: a field added to the record is applied there once, and the
 /// in-crate suites and the `test-helpers` downstream consumers share it).
 /// `spendable_height` is derived through the same shared X5 maturity math the

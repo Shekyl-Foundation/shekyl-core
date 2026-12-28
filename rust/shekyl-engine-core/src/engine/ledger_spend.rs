@@ -28,8 +28,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::{
-    DispatchHeights, JournalRecipient, KeySet, OutputState, SendInputRef, SpendHorizon,
-    TransferDetails, TxSecretKey, WalletLedger,
+    with_spend_rule, DispatchHeights, JournalRecipient, KeySet, OutputState, Rule, SendInputRef,
+    SpendHorizon, TransferDetails, TxSecretKey, WalletLedger,
 };
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
@@ -180,12 +180,25 @@ pub(crate) fn spend_facts_of(
     horizon: SpendHorizon,
     gate: &TreeSpendGate,
 ) -> Vec<SpendFact> {
+    with_spend_rule!(horizon, |rule| spend_facts_under(
+        wallet, source, rule, gate
+    ))
+}
+
+/// [`spend_facts_of`]'s walk under one resolved rule.
+fn spend_facts_under<R: Rule>(
+    wallet: &WalletLedger,
+    source: KeySet,
+    rule: R,
+    gate: &TreeSpendGate,
+) -> Vec<SpendFact> {
+    let horizon = rule.horizon();
     let locks = wallet.spend_locks();
     wallet
         .ledger
         .outputs_of(source)
         .filter_map(|td| {
-            let class = match td.state(horizon, &locks) {
+            let class = match td.state(rule, &locks) {
                 OutputState::Spendable if gate.serves(horizon, td) => SpendClass::Ready,
                 OutputState::Spendable => SpendClass::Rebuilding,
                 OutputState::Incoming => SpendClass::Incoming {
@@ -238,8 +251,22 @@ fn hold_inputs_of(
             reason: "the chain moved under the selection",
         });
     }
-    let locks = wallet.spend_locks();
     let found = transfers_by_gindex(wallet, source, &picks.iter().map(|(g, _)| *g).collect());
+    with_spend_rule!(horizon, |rule| hold_inputs_under(
+        wallet, picks, &found, rule, gate
+    ))
+}
+
+/// [`hold_inputs_of`]'s re-check of each pick under one resolved rule.
+fn hold_inputs_under<R: Rule>(
+    wallet: &WalletLedger,
+    picks: &[(GlobalOutputIndex, AtomicUnits)],
+    found: &HashMap<GlobalOutputIndex, &TransferDetails>,
+    rule: R,
+    gate: &TreeSpendGate,
+) -> Result<Vec<AssembleInput>, SendError> {
+    let horizon = rule.horizon();
+    let locks = wallet.spend_locks();
     picks
         .iter()
         .map(|(gindex, amount)| {
@@ -247,7 +274,7 @@ fn hold_inputs_of(
                 reason: "a selected input left the ledger during selection",
             })?;
             let spendable = td.amount() == *amount
-                && td.state(horizon, &locks) == OutputState::Spendable
+                && td.state(rule, &locks) == OutputState::Spendable
                 && gate.serves(horizon, td);
             if !spendable {
                 return Err(SendError::BuildInvariant {
@@ -728,13 +755,19 @@ fn exit_slots_holding_of(wallet: &WalletLedger, reorg_depth: BlockCount) -> BTre
     let Some(tip) = wallet.ledger.height() else {
         return BTreeSet::new();
     };
-    let horizon = SpendHorizon::at_tip(tip, reorg_depth);
+    with_spend_rule!(SpendHorizon::at_tip(tip, reorg_depth), |rule| {
+        exit_slots_holding_under(wallet, rule)
+    })
+}
+
+/// [`exit_slots_holding_of`]'s walk under one resolved rule.
+fn exit_slots_holding_under<R: Rule>(wallet: &WalletLedger, rule: R) -> BTreeSet<u32> {
     let locks = wallet.spend_locks();
     wallet
         .ledger
         .exit_transfers()
         .iter()
-        .filter(|held| held.details.state(horizon, &locks) == OutputState::Spendable)
+        .filter(|held| held.details.state(rule, &locks) == OutputState::Spendable)
         .map(|held| held.slot)
         .collect()
 }
