@@ -416,6 +416,7 @@ impl Node {
             spend_public: address.spend,
             x25519_pk: address.x25519,
             ml_kem_ek: address.ml_kem.clone(),
+            claim_anchor: address.claim_anchor,
         });
         let miner_address = mine_address
             .map(|address| MiningAddress::decode(&address.text, nettype))

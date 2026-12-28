@@ -319,6 +319,7 @@ pub fn receive_group_output(
     let committed_form = match open_multisig_entry(
         &recovered.combined_ss,
         output.output_index,
+        recovered.amount,
         member,
         &MultisigEntryView {
             out_idx: entry.out_idx,

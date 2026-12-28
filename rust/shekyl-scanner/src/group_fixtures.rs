@@ -110,6 +110,9 @@ impl TestGroup {
                 self.address.m_required(),
                 self.member_sks[usize::from(i)].clone(),
                 self.network_id(),
+                shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                    *self.address.group_anchor(),
+                ),
             ),
         )
     }

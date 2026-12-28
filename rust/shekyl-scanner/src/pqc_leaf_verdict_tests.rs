@@ -14,6 +14,7 @@
 //! fixture writes the real `CM ‖ record`), a tampered entry (one byte of the
 //! record flipped), and no `0x07` field at all.
 
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_engine_state::{
     InFlightSpendLocks, LedgerBlock, LedgerIndexes, SendJournalBlock, UnspendableReason,
 };
@@ -23,6 +24,7 @@ use crate::{
     balance::BalanceSummary,
     bench_fixtures::{
         fresh_tx_key, make_bench_wallet, scannable_block_for_recipient, BenchWalletKeys,
+        BENCH_CLAIM_ANCHOR,
     },
     extra::{Extra, ExtraField},
     ledger_ext::LedgerIndexesExt,
@@ -59,17 +61,26 @@ fn rewrite_leaf_field(block: &mut ScannableBlock, f: impl FnOnce(Vec<u8>) -> Opt
 /// Consumes the wallet: `ViewPair` is wipe-on-drop and not `Clone`, and the
 /// scanner takes it by value.
 fn scan(wallet: BenchWalletKeys, block: ScannableBlock) -> Timelocked {
+    scan_under(wallet, block, BENCH_CLAIM_ANCHOR)
+}
+
+/// [`scan`] with a scanner that derives each record over `anchor`.
+fn scan_under(wallet: BenchWalletKeys, block: ScannableBlock, anchor: ClaimAnchor) -> Timelocked {
     let BenchWalletKeys {
         view_pair,
         spend_secret,
         wallet_kem_pk: _,
     } = wallet;
-    let mut scanner = Scanner::new(view_pair, spend_secret);
+    let mut scanner = Scanner::new(view_pair, spend_secret, anchor);
     scanner.scan(block).expect("scan succeeds")
 }
 
 fn scan_one(wallet: BenchWalletKeys, block: ScannableBlock) -> Option<UnspendableReason> {
-    let outputs = scan(wallet, block).into_inner();
+    one_verdict(scan(wallet, block))
+}
+
+fn one_verdict(scanned: Timelocked) -> Option<UnspendableReason> {
+    let outputs = scanned.into_inner();
     assert_eq!(
         outputs.len(),
         1,
@@ -87,6 +98,25 @@ fn honest_entry_is_spendable() {
     let wallet = make_bench_wallet();
     let block = honest_block(&wallet);
     assert_eq!(scan_one(wallet, block), None);
+}
+
+/// The scanner's anchor reaches the record it derives: the honest block,
+/// scanned by a scanner holding another anchor, reads as a record that
+/// differs beside the same point, as a tampered record does.
+#[test]
+fn a_scanner_with_another_anchor_reads_the_record_as_differing() {
+    let wallet = make_bench_wallet();
+    let block = honest_block(&wallet);
+    let mut other = *BENCH_CLAIM_ANCHOR.as_bytes();
+    other[0] ^= 0x01;
+    assert_eq!(
+        one_verdict(scan_under(
+            wallet,
+            block,
+            ClaimAnchor::from_wire_unverified(other)
+        )),
+        Some(UnspendableReason::PqcLeafMismatch)
+    );
 }
 
 #[test]

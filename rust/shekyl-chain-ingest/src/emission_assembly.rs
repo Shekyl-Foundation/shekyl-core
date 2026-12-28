@@ -589,11 +589,13 @@ fn assemble(
     // as the engine's is.
     let vout_amounts = [public_reward, change];
     let label = sentinel_plaintext();
+    let destination = keys.payment_destination();
     let recipients = vout_amounts.map(|amount| Recipient {
         payee: Payee::Single {
             spend_key: keys.custody.spend_pk.as_canonical_bytes(),
             view_x25519: &keys.custody.x25519_pk,
             ml_kem_ek: &keys.custody.ml_kem_ek,
+            claim_anchor: destination.anchor(),
             label_plaintext: &label,
         },
         amount,

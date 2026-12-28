@@ -129,6 +129,9 @@ fn receive_as(
         m_required: M,
         member_kem_secret: &g.member_sks[usize::from(i)],
         network: &NET,
+        group_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+            *g.address.group_anchor(),
+        ),
     };
     receive_group_output(&keys, &member, &on_chain).expect("the output is the group's")
 }

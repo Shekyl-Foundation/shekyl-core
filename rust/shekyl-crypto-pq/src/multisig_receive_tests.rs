@@ -9,6 +9,7 @@
 //! the member's business.
 
 use super::*;
+use crate::claim_key::ClaimAnchor;
 use crate::kem::{HybridKemSecretKey, HybridX25519MlKem, KeyEncapsulation};
 use crate::multisig_output::{construct_multisig_output, MultisigOutputData};
 use crate::TxKey;
@@ -30,6 +31,7 @@ struct Group {
     spend_key: [u8; 32],
     group_sk: HybridKemSecretKey,
     group_dk: MlKemDecapsKey,
+    anchor: ClaimAnchor,
     member_sks: Vec<HybridKemSecretKey>,
 }
 
@@ -61,6 +63,7 @@ fn group() -> Group {
     .unwrap();
     let group_dk = MlKemDecapsKey::from_bytes(&group_sk.ml_kem).unwrap();
     Group {
+        anchor: ClaimAnchor::from_wire_unverified(*address.group_anchor()),
         address,
         b: b.to_bytes(),
         spend_key: (b_point + y_point).compress().to_bytes(),
@@ -86,6 +89,7 @@ fn member(g: &Group, i: u8) -> MultisigMemberView<'_> {
         m_required: M,
         member_kem_secret: &g.member_sks[usize::from(i)],
         network: &NET,
+        group_anchor: g.anchor,
     }
 }
 

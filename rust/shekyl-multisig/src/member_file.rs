@@ -421,6 +421,7 @@ impl MemberFile {
             m_required: address.m_required(),
             member_kem_secret: &self.member_kem_secret,
             network,
+            group_anchor: ClaimAnchor::from_wire_unverified(*address.group_anchor()),
         }
     }
 

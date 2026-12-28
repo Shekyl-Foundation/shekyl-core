@@ -14,6 +14,7 @@ use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
 
 use crate::bench_fixtures::{
     fresh_tx_key, make_bench_wallet, scannable_block_for_recipient, BenchWalletKeys,
+    BENCH_CLAIM_ANCHOR,
 };
 use crate::scan::ScannableBlock;
 use crate::Scanner;
@@ -31,7 +32,7 @@ fn found_in(wallet: BenchWalletKeys, blocks: Vec<ScannableBlock>) -> Vec<usize> 
         spend_secret,
         wallet_kem_pk: _,
     } = wallet;
-    let mut scanner = Scanner::new(view_pair, spend_secret);
+    let mut scanner = Scanner::new(view_pair, spend_secret, BENCH_CLAIM_ANCHOR);
     blocks
         .into_iter()
         .map(|block| {

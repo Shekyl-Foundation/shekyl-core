@@ -74,6 +74,7 @@ fn built(net: Network, slot: u32, amounts: [u64; RELEASE_OUTPUTS]) -> Vec<Output
                 dest.x25519_pk(),
                 dest.ml_kem_ek(),
                 dest.spend_pk().as_canonical_bytes(),
+                dest.anchor(),
                 amount,
             )
             .expect("an output builds")
@@ -233,8 +234,15 @@ fn the_exit_keys_scan_the_built_release() {
             &recovered.recovered_spend_key,
             keys.spend_pk().as_canonical_bytes()
         );
+        // The record binds the exit keys' anchor: the one the destination
+        // carries, which the exit keys' own scan rebuilds the entry with.
+        let anchors = derive_slot_claim_anchors(&MASTER, NET, SLOT);
         assert_eq!(
-            recovered.pqc_leaf.entry_bytes(),
+            recovered.leaf_entry(&anchors.exit()).to_bytes(),
+            output.pqc_leaf.entry_bytes()
+        );
+        assert_ne!(
+            recovered.leaf_entry(&anchors.persona()).to_bytes(),
             output.pqc_leaf.entry_bytes()
         );
         assert!(scan(

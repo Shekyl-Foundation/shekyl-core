@@ -50,6 +50,7 @@ fn output(recipient: &Recipient, tx_key: &TxKey, amount: u64) -> OutputData {
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         &recipient.spend_public,
+        &recipient.claim_anchor,
         amount,
     )
     .expect("a harness-derived recipient is a valid output target")

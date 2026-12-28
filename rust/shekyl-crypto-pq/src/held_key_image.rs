@@ -142,6 +142,7 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::{held_key_image, HeldKeyImage, HoldingSpendKey, KeyImageOutput};
+    use crate::claim_key::ClaimAnchor;
     use crate::kem::{HybridKemSecretKey, HybridX25519MlKem, KeyEncapsulation};
     use crate::output::{
         compute_output_key_image, construct_output, ml_kem_ss_wiped_on_last_prefilter_reject,
@@ -179,6 +180,7 @@ mod tests {
                 &recipient_pk.x25519,
                 &recipient_pk.ml_kem,
                 &spend_public,
+                &ClaimAnchor::from_wire_unverified([0xa5; 32]),
                 FIXTURE_AMOUNT,
             )
             .unwrap();

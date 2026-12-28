@@ -120,10 +120,14 @@ fn a_solo_wallet_does_not_see_the_group_output() {
     let g = group(3, 2);
     let block = group_block(&g, |_| {});
     let wallet = make_bench_wallet();
-    let found = Scanner::new(wallet.view_pair, wallet.spend_secret)
-        .scan(block)
-        .unwrap()
-        .into_inner();
+    let found = Scanner::new(
+        wallet.view_pair,
+        wallet.spend_secret,
+        crate::bench_fixtures::BENCH_CLAIM_ANCHOR,
+    )
+    .scan(block)
+    .unwrap()
+    .into_inner();
     assert!(found.is_empty());
 }
 

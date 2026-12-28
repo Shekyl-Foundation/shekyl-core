@@ -1549,6 +1549,7 @@ impl SpendShape<'_> {
                         spend_key: &paid.spend_public,
                         view_x25519: &paid.x25519_pk,
                         ml_kem_ek: &paid.ml_kem_ek,
+                        claim_anchor: &paid.claim_anchor,
                         label_plaintext: &SENTINEL_PLAINTEXT,
                     },
                     amount,

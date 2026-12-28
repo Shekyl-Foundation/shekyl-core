@@ -286,6 +286,9 @@ fn receive(g: &Group, output: &MultisigOutputData, member: u8) -> GroupReceipt {
             m_required: MEMBERS,
             member_kem_secret: &g.member_sks[usize::from(member)],
             network: &NET_ID,
+            group_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                *g.payload.group_anchor(),
+            ),
         },
         &on_chain,
     );

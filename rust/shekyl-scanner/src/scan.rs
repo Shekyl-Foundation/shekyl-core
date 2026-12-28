@@ -24,6 +24,7 @@ use shekyl_wire::{
 };
 
 use shekyl_crypto_pq::{
+    claim_key::ClaimAnchor,
     kem::{HybridCiphertext, HYBRID_KEM_CT_LEN, ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN},
     key_image::KeyImage,
     output::{compute_output_key_image, scan_output_recover_with_ml_kem_dk},
@@ -624,9 +625,15 @@ pub(crate) trait Receive: Clone + Zeroize {
 }
 
 /// A solo wallet's receive step: recover the output, check it is the
-/// wallet's, check its leaf, compute its key image.
+/// wallet's, check its leaf, compute its key image. `anchor` is the key
+/// set's claim anchor: the record a sender wrote for this wallet binds it
+/// (`shekyl/pqc-leaf-record-v2`), so the entry the scan derives is over it.
 #[derive(Clone, Zeroize)]
-pub(crate) struct SoloReceive;
+pub(crate) struct SoloReceive {
+    /// Public, so not wiped.
+    #[zeroize(skip)]
+    anchor: ClaimAnchor,
+}
 
 impl Receive for SoloReceive {
     type Item = RecoveredWalletOutput;
@@ -694,7 +701,7 @@ impl Receive for SoloReceive {
         // The publication is the fact ([`LeafPublication`]). The own-keys
         // policy, applied where the row is built, is what keeps a
         // non-matching entry unspendable.
-        let derived_entry = recovered.pqc_leaf.entry_bytes();
+        let derived_entry = recovered.leaf_entry(&self.anchor).to_bytes();
         let leaf = LeafPublication::of(&derived_entry, extra.pqc_leaf_entry(o));
 
         let amount = recovered.amount;
@@ -1149,12 +1156,18 @@ impl<R: Receive> InternalScanner<R> {
 pub struct Scanner(InternalScanner<SoloReceive>);
 
 impl Scanner {
-    /// Create a Scanner from a ViewPair and the wallet's spend secret key.
+    /// Create a Scanner from a ViewPair, the wallet's spend secret key and
+    /// the key set's claim anchor.
     ///
     /// The spend secret is needed to compute key images at scan time
-    /// (KI = (ho + b) * Hp(O)).
-    pub fn new(pair: ViewPair, spend_secret: Zeroizing<[u8; 32]>) -> Self {
-        Self(InternalScanner::new(pair, spend_secret, SoloReceive))
+    /// (KI = (ho + b) * Hp(O)); the anchor, to derive the leaf record a
+    /// sender wrote for this key set.
+    pub fn new(pair: ViewPair, spend_secret: Zeroizing<[u8; 32]>, anchor: ClaimAnchor) -> Self {
+        Self(InternalScanner::new(
+            pair,
+            spend_secret,
+            SoloReceive { anchor },
+        ))
     }
 
     /// Scan a block for outputs belonging to this wallet.
@@ -1324,9 +1337,18 @@ pub enum GroupScanOutcome {
 pub struct GuaranteedScanner(InternalScanner<SoloReceive>);
 
 impl GuaranteedScanner {
-    /// Create a GuaranteedScanner from a GuaranteedViewPair and spend secret.
-    pub fn new(pair: GuaranteedViewPair, spend_secret: Zeroizing<[u8; 32]>) -> Self {
-        Self(InternalScanner::new(pair.0, spend_secret, SoloReceive))
+    /// Create a GuaranteedScanner from a GuaranteedViewPair, spend secret
+    /// and the key set's claim anchor (see [`Scanner::new`]).
+    pub fn new(
+        pair: GuaranteedViewPair,
+        spend_secret: Zeroizing<[u8; 32]>,
+        anchor: ClaimAnchor,
+    ) -> Self {
+        Self(InternalScanner::new(
+            pair.0,
+            spend_secret,
+            SoloReceive { anchor },
+        ))
     }
 
     /// Scan a block for outputs belonging to this wallet.
@@ -1434,7 +1456,13 @@ mod gate_tests {
             test_placeholder_ml_kem_dk(),
         )
         .expect("basepoint is torsion-free");
-        InternalScanner::new(pair, Zeroizing::new([0u8; 32]), SoloReceive)
+        InternalScanner::new(
+            pair,
+            Zeroizing::new([0u8; 32]),
+            SoloReceive {
+                anchor: ClaimAnchor::from_wire_unverified([0xa5; 32]),
+            },
+        )
     }
 
     /// Build a non-miner `shekyl-wire` [`Transaction`] with the requested
@@ -1723,7 +1751,13 @@ mod cancel_tests {
             test_placeholder_ml_kem_dk(),
         )
         .expect("basepoint is torsion-free");
-        InternalScanner::new(pair, Zeroizing::new([0u8; 32]), SoloReceive)
+        InternalScanner::new(
+            pair,
+            Zeroizing::new([0u8; 32]),
+            SoloReceive {
+                anchor: ClaimAnchor::from_wire_unverified([0xa5; 32]),
+            },
+        )
     }
 
     /// Mirror of `gate_tests::synthesize_tx`: a non-miner `shekyl-wire`
@@ -1912,7 +1946,13 @@ mod cancel_tests {
             test_placeholder_ml_kem_dk(),
         )
         .expect("basepoint is torsion-free");
-        let mut scanner = InternalScanner::new(pair, Zeroizing::new([0u8; 32]), SoloReceive);
+        let mut scanner = InternalScanner::new(
+            pair,
+            Zeroizing::new([0u8; 32]),
+            SoloReceive {
+                anchor: ClaimAnchor::from_wire_unverified([0xa5; 32]),
+            },
+        );
 
         let header = BlockHeader {
             major_version: 1,

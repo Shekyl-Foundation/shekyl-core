@@ -231,16 +231,35 @@ impl Engine<SoloSigner> {
         // bundles below are built from this set, and only then does it
         // move into the key actor. No message carries one (`key_set`).
         // A refusal before that spawn drops the set and starts no actor.
-        let exit_keys = ExitKeySets::derive(
-            master_seed,
-            network,
-            ledger.staking.persona_id_cache.keys().copied(),
-        )
+        //
+        // Each slot's exit anchor comes with its keys: a release's records
+        // bind it, so recognising what the release paid needs it. It is
+        // read from the anchor cache, or derived here from the seed and
+        // kept (`PQ_OUTPUT_KEY_CUSTODY.md` §12.8): the key owner holds no
+        // seed, and a restore can sight a bond and its release in one
+        // session. A wallet's first open pays for the whole window, about
+        // 830 ms a slot on the floor device; a later open, only for a slot
+        // the cursor has newly reached.
+        let watched: Vec<u32> = ledger.staking.persona_id_cache.keys().copied().collect();
+        let mut watch_anchors_derived = 0usize;
+        let exit_keys = ExitKeySets::derive(master_seed, network, watched, |slot| {
+            let (anchors, derived) = ledger.staking.slot_claim_anchors_or_derive(slot, |slot| {
+                derive_slot_claim_anchors(master_seed, network, slot)
+            });
+            watch_anchors_derived += usize::from(derived);
+            anchors.exit()
+        })
         .map_err(|e| {
             OpenError::Key(KeyError::Primitive {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
+        if watch_anchors_derived > 0 {
+            tracing::info!(
+                derived = watch_anchors_derived,
+                "open: watched slots' claim anchors derived and cached"
+            );
+        }
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the

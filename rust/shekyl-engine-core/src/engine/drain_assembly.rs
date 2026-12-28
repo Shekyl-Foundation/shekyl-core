@@ -180,6 +180,8 @@ pub(crate) struct DrainDestination {
     pub x25519_pk: [u8; 32],
     /// Principal ML-KEM-768 encapsulation key.
     pub ml_kem_ek: Vec<u8>,
+    /// Principal claim anchor, which the outputs' records bind.
+    pub claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor,
 }
 
 /// Assemble the **full, broadcast-ready** `P`→principal drain transaction
@@ -283,6 +285,7 @@ pub(super) fn prepare_drain(
             spend_key: &dest.spend_pk,
             view_x25519: &dest.x25519_pk,
             ml_kem_ek: &dest.ml_kem_ek,
+            claim_anchor: &dest.claim_anchor,
             label_plaintext: &sentinel,
         },
         amount,

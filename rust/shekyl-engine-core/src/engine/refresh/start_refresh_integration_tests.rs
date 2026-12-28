@@ -1768,6 +1768,7 @@ fn transaction_paying_the_hybrid_wallet(amount: u64) -> shekyl_wire::Transaction
         &blob.x25519_pk,
         &blob.ml_kem_ek,
         blob.spend_pk.as_canonical_bytes(),
+        &blob.claim_anchor(),
         amount,
     )
     .expect("construct an output to the hybrid wallet");
@@ -2063,6 +2064,7 @@ fn release_paying_the_exit_keys(
             exit.x25519_pk(),
             exit.ml_kem_ek(),
             exit.spend_pk().as_canonical_bytes(),
+            exit.anchor(),
             amount,
         )
         .expect("construct an output to the exit keys");

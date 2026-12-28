@@ -90,6 +90,9 @@ pub(crate) fn construct_vouts_to_base(
     mut capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
+    // The persona's base address: its records bind the persona
+    // destination's anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
+    let destination = keys.payment_destination();
     let recipients: Vec<Recipient<'_>> = amounts
         .iter()
         .map(|&amount| Recipient {
@@ -97,6 +100,7 @@ pub(crate) fn construct_vouts_to_base(
                 spend_key: keys.custody.spend_pk.as_canonical_bytes(),
                 view_x25519: &keys.custody.x25519_pk,
                 ml_kem_ek: &keys.custody.ml_kem_ek,
+                claim_anchor: destination.anchor(),
                 label_plaintext: &label,
             },
             amount,

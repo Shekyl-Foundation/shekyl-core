@@ -98,6 +98,7 @@ use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
 use zeroize::Zeroizing;
 
 use shekyl_crypto_pq::{
+    claim_key::ClaimAnchor,
     kem::{
         HybridKemPublicKey, HybridX25519MlKem, KeyEncapsulation, HYBRID_KEM_CT_LEN,
         ML_KEM_768_CT_LEN,
@@ -115,6 +116,13 @@ use shekyl_types::{BlockHash, CurveTreeRoot, SectionRoot, TxHash};
 /// invariant to the specific amount thanks to constant-time amount
 /// decryption).
 const BENCH_AMOUNT: u64 = 1_000_000;
+
+/// The bench wallet's claim anchor. Every fixture output's leaf record
+/// binds it, and a bench's [`crate::Scanner::new`] takes it, so a scan of
+/// a fixture derives the record the fixture published and takes the
+/// owned path. Any 32 bytes serve: a scan compares records and never
+/// checks that an anchor is a frame of keys.
+pub const BENCH_CLAIM_ANCHOR: ClaimAnchor = ClaimAnchor::from_wire_unverified([0xa5; 32]);
 
 /// Spend-key secret companion to the [`ViewPair`]. The scanner's
 /// constructor binds the spend-key secret separately from the
@@ -300,6 +308,7 @@ pub fn transaction_for_recipient(
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             recipient_spend_pub,
+            &BENCH_CLAIM_ANCHOR,
             BENCH_AMOUNT,
         )
         // Precondition of this fixture: `recipient_pk` is a valid hybrid KEM
@@ -618,6 +627,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &fake_spend_key_bytes(),
+            &BENCH_CLAIM_ANCHOR,
             BENCH_AMOUNT,
         )
         .expect("construct_output succeeds for valid bench inputs")
@@ -855,7 +865,11 @@ mod tests {
             &fresh_tx_key(),
         );
 
-        let mut scanner = Scanner::new(view_pair, Zeroizing::new(spend_scalar.to_bytes()));
+        let mut scanner = Scanner::new(
+            view_pair,
+            Zeroizing::new(spend_scalar.to_bytes()),
+            BENCH_CLAIM_ANCHOR,
+        );
         let outputs = scanner
             .scan(block)
             .expect("scan succeeds on a well-formed fixture block")
@@ -916,7 +930,11 @@ mod tests {
         let block_first = block.first_output_index;
         let coinbase_outputs = u64::try_from(block.block.miner_transaction.prefix.outputs.len())
             .expect("a count fits u64");
-        let mut scanner = Scanner::new(view_pair, Zeroizing::new(spend_scalar.to_bytes()));
+        let mut scanner = Scanner::new(
+            view_pair,
+            Zeroizing::new(spend_scalar.to_bytes()),
+            BENCH_CLAIM_ANCHOR,
+        );
         let places = |outputs: &[crate::RecoveredWalletOutput]| -> Vec<(u64, [u8; 32])> {
             outputs
                 .iter()

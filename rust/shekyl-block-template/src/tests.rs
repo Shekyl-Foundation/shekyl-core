@@ -43,6 +43,9 @@ use crate::{
 /// once. Every template in a test pays the same miner, so determinism is
 /// the template's and not the keys'.
 fn miner() -> MinerKeys {
+    /// The coinbase's record binds it; any 32 bytes serve.
+    const MINER_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+        shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0x4d; 32]);
     let k = Scalar::from_bytes_mod_order([0x4d; 32]);
     let (pk, _sk) = HybridX25519MlKem
         .keypair_generate()
@@ -51,6 +54,7 @@ fn miner() -> MinerKeys {
         spend_public: EdwardsPoint::mul_base(&k).compress().to_bytes(),
         x25519_pk: pk.x25519,
         ml_kem_ek: pk.ml_kem,
+        claim_anchor: MINER_ANCHOR,
     }
 }
 

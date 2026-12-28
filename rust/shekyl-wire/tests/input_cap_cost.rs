@@ -78,6 +78,11 @@ use shekyl_wire::transaction::weight::{
 use shekyl_wire::transaction::{MAX_FCMP_INPUTS, MAX_TX_SIZE, TX_WEIGHT_LIMIT};
 use shekyl_wire::{BpPlus, Ct, CtBase, Input, Output, Prunable, Transaction, TxPrefix};
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 const COINBASE_LOCK_WINDOW: u64 = shekyl_consensus::COINBASE_LOCK_WINDOW as u64;
 /// Past the depth-2 capacity (684), so the tree is depth 3 — the shape the
 /// membership proof has on any chain older than a day.
@@ -240,6 +245,7 @@ fn tree_with(
             &wallet.x25519_pk,
             &wallet.ml_kem_ek,
             &wallet.spend_public,
+            &TEST_CLAIM_ANCHOR,
             input_amount,
         )
         .expect("construct spent output");
@@ -395,6 +401,7 @@ fn measure(
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         &recipient.spend_public,
+        &TEST_CLAIM_ANCHOR,
         payment_amount,
     )
     .expect("payment");
@@ -403,6 +410,7 @@ fn measure(
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_amount,
     )
     .expect("change");

@@ -307,6 +307,9 @@ where
             spend_pk: primary.spend_key,
             x25519_pk,
             ml_kem_ek: primary.ml_kem_encap_key.clone(),
+            claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                primary.claim_anchor,
+            ),
         };
 
         // Three independent reads, joined: the persona identity (a pure actor

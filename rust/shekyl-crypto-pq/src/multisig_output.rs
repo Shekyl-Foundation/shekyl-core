@@ -41,6 +41,7 @@ use shekyl_network::NetworkId;
 use subtle::ConstantTimeEq;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use crate::claim_key::ClaimAnchor;
 use crate::derivation::{derive_multisig_key_hashes_key, derive_output_secrets};
 use crate::encrypted_output_field::EncryptedOutputField;
 use crate::error::CryptoError;
@@ -48,7 +49,7 @@ use crate::kem::{HybridKemSecretKey, X25519_KEM_CT_LEN};
 use crate::key_image::KeyImage;
 use crate::keys::SpendPublicKey;
 use crate::leaf_commitment::{
-    pqc_leaf_commitment, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
+    pqc_leaf_opening, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
     PQC_LEAF_POINT_LEN,
 };
 use crate::multisig::{multisig_key_hash, MultisigCommittedForm, MULTISIG_KEY_HASH_LEN};
@@ -268,10 +269,12 @@ pub fn construct_multisig_output(
     let committed = MultisigCommittedForm::new(address.m_required(), key_hashes)
         .map_err(|_| CryptoError::InvalidKeyMaterial)?;
     let n = committed.n_total();
-    let pqc_leaf = pqc_leaf_commitment(&core.combined_ss.0, output_index, &committed.to_bytes())
-        .map_err(|e| {
-            CryptoError::KeyGenerationFailed(format!("multisig leaf commitment: {e:?}"))
-        })?;
+    // The record binds the group's anchor, read off its address as a
+    // sender reads a solo recipient's (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3).
+    let group_anchor = ClaimAnchor::from_wire_unverified(*address.group_anchor());
+    let pqc_leaf = pqc_leaf_opening(&core.combined_ss.0, output_index, &committed.to_bytes())
+        .map_err(|e| CryptoError::KeyGenerationFailed(format!("multisig leaf commitment: {e:?}")))?
+        .with_record(&group_anchor, amount);
 
     let key = derive_multisig_key_hashes_key(&core.combined_ss.0, output_index);
     let plaintext = Zeroizing::new(committed.key_hashes().concat());
@@ -374,6 +377,9 @@ pub struct MultisigMemberView<'a> {
     pub member_kem_secret: &'a HybridKemSecretKey,
     /// The chain's network id (the key hashes bind it).
     pub network: &'a NetworkId,
+    /// The group's claim anchor, the one its address carries: the record
+    /// of every output paid to the group binds it.
+    pub group_anchor: ClaimAnchor,
 }
 
 /// One output's `0x0D` entry, as the scanner hands it to one member.
@@ -410,7 +416,8 @@ pub struct MultisigEntryView<'a> {
 /// sign for it (R-35).
 ///
 /// `group_combined_ss` is the group KEM secret recovered for this output,
-/// and `published_leaf` the output's `0x07` entry. Crate-private: a wallet
+/// `amount` the amount its commitment was checked at, and `published_leaf`
+/// the output's `0x07` entry. Crate-private: a wallet
 /// receives a group output through
 /// [`crate::multisig_receive::receive_group_output`], whose receipt only
 /// this crate can make.
@@ -421,6 +428,7 @@ pub struct MultisigEntryView<'a> {
 pub(crate) fn open_multisig_entry(
     group_combined_ss: &[u8; 64],
     output_index: u64,
+    amount: u64,
     member: &MultisigMemberView<'_>,
     entry: &MultisigEntryView<'_>,
     published_leaf: &[u8; PQC_LEAF_ENTRY_LEN],
@@ -468,9 +476,10 @@ pub(crate) fn open_multisig_entry(
 
     let committed = MultisigCommittedForm::new(member.m_required, std::mem::take(&mut *key_hashes))
         .map_err(|_| MultisigReceiveError::GroupSize)?;
-    let leaf = pqc_leaf_commitment(group_combined_ss, output_index, &committed.to_bytes())
-        .map_err(|_| MultisigReceiveError::LeafMismatch)?;
-    if !bool::from(leaf.entry_bytes().ct_eq(published_leaf)) {
+    let leaf = pqc_leaf_opening(group_combined_ss, output_index, &committed.to_bytes())
+        .map_err(|_| MultisigReceiveError::LeafMismatch)?
+        .entry_for(&member.group_anchor, amount);
+    if !bool::from(leaf.to_bytes().ct_eq(published_leaf)) {
         return Err(MultisigReceiveError::LeafMismatch);
     }
 
@@ -772,7 +781,7 @@ pub fn recover_group_spend(
         .to_bytes();
     let spend = compute_output_key_image(&ss.0, source.output_index, key.b, &hp_of_output)
         .map_err(GroupSpendError::KeyImage)?;
-    let leaf = pqc_leaf_commitment(
+    let leaf = pqc_leaf_opening(
         &ss.0,
         source.output_index,
         &source.committed_form.to_bytes(),

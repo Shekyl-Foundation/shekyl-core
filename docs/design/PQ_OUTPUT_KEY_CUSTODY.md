@@ -176,9 +176,8 @@ function name: that document, the decision log, `AUDIT_SCOPE.md`,
 
 ### `OKC-F6` — the record binds no amount (RULED 2026-12-23: the `-v2` record binds it)
 
-Adjacent, and raised because the same clock freezes it. The record is
-`cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)`
-(`leaf_commitment.rs:152`). A hidden amount is bound on chain only by
+Adjacent, and raised because the same clock freezes it. A record over
+`pk ‖ r_h` alone binds no amount. A hidden amount is bound on chain only by
 its Pedersen commitment, which an adversary who breaks discrete log
 opens to any value
 ([`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §4.2). The
@@ -1187,26 +1186,31 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
   addendum), and an ML-DSA-65 one of a few milliseconds, on a path the
   Argon2 KDF already dominates.
 - **A slot's anchors are computed at open and cached** (ruled
-  2026-12-26). At open the wallet derives both anchors of every slot it
-  watches that the cache lacks: the bonded slots and the lookahead, the
-  cursor's slot and the two after it (`ARCHIVAL_PERSONA_LOOKAHEAD`, the
-  slots the open already derives a bundle for). It keeps them in the
+  2026-12-26 and 2026-12-27). At open the wallet derives both anchors of
+  every slot it watches that the cache lacks. Two sets are watched. The
+  release watch is the probe window and the cursor, 33 slots in a wallet
+  that has bonded none: recognising what a release paid a slot's exit
+  keys means rebuilding each record over the exit anchor, the key owner
+  holds no seed, and a restore can sight a bond and its release in one
+  session, so each such slot's exit anchor is held with its exit keys
+  from the open on (ruled 2026-12-27). The bundle set is the bonded slots
+  and the lookahead, the cursor's slot and the two after it
+  (`ARCHIVAL_PERSONA_LOOKAHEAD`). The wallet keeps the anchors in the
   staking block as a cache, rule 48's cache kind: recomputed when empty,
   never the only copy, since each anchor is a function of the seed. A
   slot costs two SLH-DSA-192s key generations, about 830 ms on the floor
-  device (rule 176). A first open with an empty cache therefore costs
-  about 2.5 s for the three lookahead slots and 830 ms more for each
-  bonded slot; later opens cost nothing until the cursor moves, and then
-  one slot. The first-open cost is accepted (Rick, 2026-12-26). The two
-  derivations are slice 6a's. Slice 6b pairs them
-  (`derive_slot_claim_anchors`,
-  `rust/shekyl-crypto-pq/src/archival_p_slot.rs`) and adds the open-time
-  pass and the cache: the staking block's `slot_claim_anchors`, filled
-  after the open has derived the slots' bundles
-  (`rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`). A wallet
-  that is not a staker derives no bundle and caches no anchor. The cache's
-  readers, the slice 2 record and the staking service's handoff, are not
-  built yet.
+  device (rule 176). A new wallet's first open therefore costs about
+  27 s for the release watch's 33 slots, and about 830 ms more for each
+  slot of the bundle set outside it; later opens cost nothing until the
+  cursor moves, and then one slot. The first-open cost is accepted (Rick,
+  2026-12-26 for the bundle set, 2026-12-27 for the release watch). The
+  two derivations are slice 6a's; `derive_slot_claim_anchors`
+  (`rust/shekyl-crypto-pq/src/archival_p_slot.rs`) pairs them, and the
+  open's pass and the cache, `slot_claim_anchors`, are in
+  `rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`. The cache's
+  readers are the exit-key scan, the persona bundles' destinations, and,
+  through them, the record of every output paid to a persona or an exit
+  destination.
 - **The claim keys sign nothing in v3.** When V4 designs the claim, the
   wallet derives a claim key from the seed for that signature and drops
   it, as message signing does today

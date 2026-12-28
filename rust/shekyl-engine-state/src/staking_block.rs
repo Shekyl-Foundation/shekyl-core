@@ -177,12 +177,14 @@ pub struct StakingBlock {
     /// and the exit keys' (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4), keyed by slot.
     /// A cache (rule 48): each anchor is a function of the seed, so this is
     /// never the only copy, and an empty map is filled again at the next
-    /// open. The open derives the anchors of every slot it derives a bundle
-    /// for, the bonded slots and the lookahead, that the map lacks, before
-    /// it derives that bundle ([`Self::slot_claim_anchors_or_derive`]); a
-    /// slot costs two SLH-DSA-192s
-    /// key generations, about 830 ms on the floor device, so a later open
-    /// pays only for a slot the cursor has newly reached. Rows are never
+    /// open. The open derives the anchors of every slot it watches that
+    /// the map lacks ([`Self::slot_claim_anchors_or_derive`]): the release
+    /// watch's slots, whose exit anchors the key owner holds to recognise
+    /// a release, and the bonded slots and the lookahead, before it derives
+    /// their bundles. A slot costs two SLH-DSA-192s key generations, about
+    /// 830 ms on the floor device, so a new wallet's first open pays about
+    /// 27 s for the release watch's 33 slots, and a later open only for a
+    /// slot the cursor has newly reached. Rows are never
     /// dropped: an anchor does not go stale, and a retired slot's outputs
     /// still bind it. A slot that enters the set mid-session has no row
     /// until the next open.

@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use shekyl_address::{MultisigAddressPayload, Network, PaymentAddress, ShekylAddress};
 use shekyl_bulletproofs::Bulletproof;
 use shekyl_crypto_pq::account::AllKeysBlob;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::TxKey;
@@ -200,25 +201,28 @@ fn recipient_keys(
     destination: &TxDestination,
     network: Network,
 ) -> Result<PaymentKeys<'_>, KeyEngineError> {
-    let (spend_key, view_key, ml_kem_ek): (_, _, Cow<'_, [u8]>) = match destination {
+    let (spend_key, view_key, ml_kem_ek, claim_anchor): (_, _, Cow<'_, [u8]>, _) = match destination
+    {
         TxDestination::Address(address) => {
             let decoded = decode_recipient(address, network)?;
             (
                 decoded.spend_key,
                 decoded.view_key,
                 Cow::Owned(decoded.ml_kem_encap_key),
+                ClaimAnchor::from_wire_unverified(decoded.claim_anchor),
             )
         }
         TxDestination::OwnPersona(persona) => (
             *persona.spend_pk().as_canonical_bytes(),
             *persona.view_pk().as_canonical_bytes(),
             Cow::Borrowed(persona.ml_kem_ek().as_slice()),
+            *persona.anchor(),
         ),
         // A group's address is its keys: the builder encapsulates to the
         // group's KEM key and each member's (`Payee::Group`).
         TxDestination::Group(group) => return Ok(PaymentKeys::Group(group.address())),
     };
-    RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek)
+    RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek, claim_anchor)
         .map(PaymentKeys::Single)
         .map_err(|source| refused_output(payee, &source))
 }
@@ -561,6 +565,9 @@ pub(crate) fn prepare_tx(
         .map(|(payee, payment)| recipient_keys(payee, &payment.destination, network))
         .collect::<Result<Vec<_>, _>>()?;
     let change_pk = change_spend_pk(keys);
+    // The change pays the account's own address, so its record binds the
+    // account's own anchor, the one the account's scan rebuilds it with.
+    let change_anchor = keys.claim_anchor();
     let sentinel = sentinel_plaintext();
     let network_id = network.network_id();
     let mut recipients: Vec<Recipient<'_>> = payment_outputs
@@ -579,6 +586,7 @@ pub(crate) fn prepare_tx(
                 spend_key: &change_pk,
                 view_x25519: &keys.x25519_pk,
                 ml_kem_ek: &keys.ml_kem_ek,
+                claim_anchor: &change_anchor,
                 label_plaintext: &sentinel,
             },
             amount: change_amount,
@@ -793,7 +801,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(shekyl_crypto_hash::keccak256(&transcript)),
-            "3c582cdb9713baf99c3ef953a73a3ff9b3042d1cbdfbb2ced827dd0c871e4ba0"
+            "dd8a5e59a30534d748bcf3fa0b833983368a7911763499bb42efb53f2de0ad63"
         );
     }
 
@@ -993,6 +1001,7 @@ mod tests {
             &keys.keys().x25519_pk,
             &keys.keys().ml_kem_ek,
             &change_pk,
+            &keys.keys().claim_anchor(),
             AMOUNT,
         )
         .expect("construct change output");
@@ -1093,6 +1102,7 @@ mod tests {
             &recipient_x25519,
             &decoded.ml_kem_encap_key,
             &decoded.spend_key,
+            &shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(decoded.claim_anchor),
             AMOUNT,
         )
         .expect("construct payment output");
@@ -1127,6 +1137,7 @@ mod tests {
             &decoded.view_key,
             &decoded.ml_kem_encap_key,
             &decoded.spend_key,
+            &shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(decoded.claim_anchor),
             AMOUNT,
         )
         .expect("construct output to the wrong point (daemon-acceptable)");

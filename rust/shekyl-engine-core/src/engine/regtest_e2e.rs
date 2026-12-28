@@ -4042,10 +4042,14 @@ async fn e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx() {
     let (kem_pk, _kem_sk) = HybridX25519MlKem
         .keypair_generate()
         .expect("hybrid KEM keypair generation");
+    /// The coinbase's record binds it. Nothing scans the coinbase here.
+    const MINER_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+        shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0x5d; 32]);
     let miner = MinerKeys {
         spend_public: EdwardsPoint::mul_base(&spend_secret).compress().to_bytes(),
         x25519_pk: kem_pk.x25519,
         ml_kem_ek: kem_pk.ml_kem,
+        claim_anchor: MINER_ANCHOR,
     };
     let params = EconomicParams::default();
     let rule_set = RuleSet::GENESIS;

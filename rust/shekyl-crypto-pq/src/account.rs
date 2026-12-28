@@ -453,12 +453,17 @@ impl AllKeysBlob {
     }
 
     /// The account's claim anchor — the fifth classical field, sliced out
-    /// of `classical_address_bytes` as [`Self::msg_sign_pk`] is.
+    /// of `classical_address_bytes` as [`Self::msg_sign_pk`] is. The fill
+    /// wrote it from the account's own claim keys, so it is the name frame
+    /// of those keys: the anchor a payment to this account's address binds,
+    /// and the one its scan rebuilds the record with.
     #[must_use]
-    pub fn claim_anchor(&self) -> &[u8; shekyl_address::CLAIM_ANCHOR_LEN] {
-        shekyl_address::ClassicalFields::parse(&self.classical_address_bytes)
-            .expect("blob fill writes a well-formed classical segment")
-            .claim_anchor
+    pub fn claim_anchor(&self) -> crate::claim_key::ClaimAnchor {
+        crate::claim_key::ClaimAnchor::from_wire_unverified(
+            *shekyl_address::ClassicalFields::parse(&self.classical_address_bytes)
+                .expect("blob fill writes a well-formed classical segment")
+                .claim_anchor,
+        )
     }
 
     /// The encoded receive address this blob derives. The one

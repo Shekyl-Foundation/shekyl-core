@@ -111,6 +111,7 @@ impl<P: Pow> Scenario<P> {
             spend_public: recipient.spend_public,
             x25519_pk: recipient.x25519_pk,
             ml_kem_ek: recipient.ml_kem_ek.clone(),
+            claim_anchor: recipient.claim_anchor,
         };
         scenario.wallet = miner;
         scenario

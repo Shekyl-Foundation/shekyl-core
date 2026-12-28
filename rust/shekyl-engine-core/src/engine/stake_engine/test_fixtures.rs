@@ -121,6 +121,7 @@ pub(crate) fn constructed_record_with_entry(
         &keys.custody.x25519_pk,
         &keys.custody.ml_kem_ek,
         keys.custody.spend_pk.as_canonical_bytes(),
+        keys.payment_destination().anchor(),
         amount,
     )
     .expect("fixture output constructs");

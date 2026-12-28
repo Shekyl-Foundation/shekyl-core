@@ -24,7 +24,9 @@
 //!   * **scanner pin** — run the real scanner entry
 //!     [`scan_output_recover_with_ml_kem_dk`] (universal ML-KEM decap from the
 //!     frozen ciphertext, then `view_tag` compare, then recovery) and assert it
-//!     recovers the exact amount and spend pubkey that were committed.
+//!     recovers the exact amount and spend pubkey that were committed, and
+//!     that its leaf opening, at the recipient's anchor and that amount,
+//!     makes the published `0x07` entry.
 //!
 //! The recipient keypair is frozen as an *input* (minted once via the
 //! `#[ignore]`d `gen_scan_output_kat` generator below — no deterministic-keypair
@@ -34,6 +36,7 @@
 
 use std::path::{Path, PathBuf};
 
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::kem::{HybridX25519MlKem, KeyEncapsulation, MlKemDecapsKey};
 use shekyl_crypto_pq::output::{construct_output, scan_output_recover_with_ml_kem_dk};
 use shekyl_crypto_pq::TxKey;
@@ -47,6 +50,11 @@ struct Vector {
     recipient_ml_kem_ek: String,
     recipient_ml_kem_dk: String,
     spend_key: String,
+    /// The recipient's claim anchor, which the record binds (`OKC-D2`).
+    /// Absent only in a fixture written before the `-v2` record, which the
+    /// regenerator reads for its other inputs.
+    #[serde(default)]
+    claim_anchor: String,
     amount: u64,
     output_index: u64,
     // ── expected captured output (deterministic fn of the inputs) ─────────
@@ -114,6 +122,7 @@ fn scan_output_view_tag_kat() {
             &h32(&v.recipient_x25519_pk),
             &hv(&v.recipient_ml_kem_ek),
             &h32(&v.spend_key),
+            &ClaimAnchor::from_wire_unverified(h32(&v.claim_anchor)),
             v.amount,
         )
         .unwrap_or_else(|e| panic!("vector {i}: construct_output failed: {e:?}"));
@@ -194,6 +203,14 @@ fn scan_output_view_tag_kat() {
             v.spend_key,
             "vector {i}: recovered spend pubkey"
         );
+        assert_eq!(
+            hex::encode(
+                rec.leaf_entry(&ClaimAnchor::from_wire_unverified(h32(&v.claim_anchor)))
+                    .to_bytes()
+            ),
+            v.pqc_leaf,
+            "vector {i}: the scan's leaf entry"
+        );
     }
 }
 
@@ -226,9 +243,13 @@ fn gen_scan_output_kat() {
         ml_kem_ek: Vec<u8>,
         ml_kem_dk: Vec<u8>,
         spend_key: [u8; 32],
+        claim_anchor: [u8; 32],
         amount: u64,
         output_index: u64,
     }
+
+    // The anchor a fixture written before the `-v2` record is given.
+    const FIRST_ANCHOR: [u8; 32] = [0xa5; 32];
 
     // Prefer the committed inputs (reproducible regen); mint only if absent.
     let specs: Vec<Spec> = match std::fs::read_to_string(fixture_path())
@@ -245,6 +266,11 @@ fn gen_scan_output_kat() {
                 ml_kem_ek: hv(&v.recipient_ml_kem_ek),
                 ml_kem_dk: hv(&v.recipient_ml_kem_dk),
                 spend_key: h32(&v.spend_key),
+                claim_anchor: if v.claim_anchor.is_empty() {
+                    FIRST_ANCHOR
+                } else {
+                    h32(&v.claim_anchor)
+                },
                 amount: v.amount,
                 output_index: v.output_index,
             })
@@ -270,6 +296,7 @@ fn gen_scan_output_kat() {
                         ml_kem_ek: pk.ml_kem,
                         ml_kem_dk: sk.ml_kem.clone(),
                         spend_key,
+                        claim_anchor: FIRST_ANCHOR,
                         amount,
                         output_index,
                     }
@@ -289,6 +316,7 @@ fn gen_scan_output_kat() {
                 &s.x25519_pk,
                 &s.ml_kem_ek,
                 &s.spend_key,
+                &ClaimAnchor::from_wire_unverified(s.claim_anchor),
                 s.amount,
             )
             .expect("construct_output");
@@ -299,6 +327,7 @@ fn gen_scan_output_kat() {
                 recipient_ml_kem_ek: hex::encode(&s.ml_kem_ek),
                 recipient_ml_kem_dk: hex::encode(&s.ml_kem_dk),
                 spend_key: hex::encode(s.spend_key),
+                claim_anchor: hex::encode(s.claim_anchor),
                 amount: s.amount,
                 output_index: s.output_index,
                 output_key: hex::encode(out.output_key),
@@ -321,8 +350,10 @@ fn gen_scan_output_kat() {
             recipient keypair + construct_output inputs and the resulting captured \
             output; tests/scan_output_kat.rs asserts construct_output reproduces the \
             output byte-for-byte (view_tag included) and scan_output_recover_with_ml_kem_dk \
-            recovers the committed amount + spend pubkey. pqc_leaf is the 64-byte 0x07 entry \
-            CM || record (PL-D3 / PL-D3a). Regenerate (armed, rule 50) with \
+            recovers the committed amount + spend pubkey, and that its leaf opening at \
+            claim_anchor and the amount makes pqc_leaf, the 64-byte 0x07 entry \
+            CM || record (PL-D3 / PL-D3a; the record binds the anchor and the amount, \
+            OKC-D2). Regenerate (armed, rule 50) with \
             `SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p \
             shekyl-crypto-pq --test scan_output_kat -- --ignored gen_scan_output_kat`."
             .into(),

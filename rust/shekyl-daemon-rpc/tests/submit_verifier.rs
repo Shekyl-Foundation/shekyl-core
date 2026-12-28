@@ -86,6 +86,11 @@ use shekyl_wire::{Ct, CtBase, PqcAuth, Prunable, Transaction};
 
 use submit_fixtures::tx_bytes;
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 /// Coinbase lock window: the genesis coinbase drains into the tree at
 /// reference heights `>= COINBASE_LOCK_WINDOW + 1` (fcmp_spend_e2e's
 /// derivation, sourced from the consensus constant).
@@ -524,6 +529,7 @@ fn build_funding_setup() -> FundingSetup {
                 &wallet.x25519_pk,
                 &wallet.ml_kem_ek,
                 &wallet.spend_public,
+                &TEST_CLAIM_ANCHOR,
                 INPUT_AMOUNT,
             )
             .expect("construct spent output")
@@ -690,6 +696,7 @@ fn build_fixture() -> SpendFixture {
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         &recipient.spend_public,
+        &TEST_CLAIM_ANCHOR,
         payment_amount,
     )
     .expect("construct payment output");
@@ -698,6 +705,7 @@ fn build_fixture() -> SpendFixture {
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_amount,
     )
     .expect("construct change output");
@@ -881,6 +889,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_a_amount,
     )
     .expect("construct change output a");
@@ -889,6 +898,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_b_amount,
     )
     .expect("construct change output b");
@@ -1233,6 +1243,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_a_amount,
     )
     .expect("construct change output a");
@@ -1241,6 +1252,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         &wallet.x25519_pk,
         &wallet.ml_kem_ek,
         &wallet.spend_public,
+        &TEST_CLAIM_ANCHOR,
         change_b_amount,
     )
     .expect("construct change output b");

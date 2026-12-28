@@ -197,6 +197,7 @@ async fn release_paying_the_exit_keys(
                 spend_key: destination.spend_pk().as_canonical_bytes(),
                 view_x25519: destination.x25519_pk(),
                 ml_kem_ek: destination.ml_kem_ek(),
+                claim_anchor: destination.anchor(),
                 label_plaintext: &label,
             },
             amount,

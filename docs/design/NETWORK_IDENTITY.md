@@ -107,7 +107,7 @@ signed_hash(i) = frame64("shekyl/fcmp-spend-signing-v2", id,
 
 **The registry's bindings and the gate (NI-Q9; ruled 2026-11-04 and 2026-11-05).** Every production row of [`CRYPTO_DOMAIN_REGISTRY.tsv`](CRYPTO_DOMAIN_REGISTRY.tsv) carries a `binding`, a `width` and a `role`:
 
-- **Binding,** one of six, each from a closed list: `id`; `name`; `input:<type>` (its input holds a value already network-bound: `TxSignableHash`, `SigningPayloadHash`, a `frame` output (`Framed32` or `Framed64`, by width), `BlockHash`, `TxId`, the FCMP++ tree root or anchor, a key derived under `salt_for`, an RPC daemon's `StaticPublic` bundle, or the `Mac1Tag` made under its key; `BlockHeader` is refused); `derived:<CEN rule>` (every verifier recomputes it from its own chain under the named census rule); `local:<why>` (`wallet-file-key`, `p-store-key`, `store-codec`, `per-output-secret`, `display-only`, `host-tor-client`, `key-intermediate`, `verifier-randomness`, `checksum`); `enclosed-by:<row>` (third-party internals, fixed public parameters and the six SAL hedged nonces only). `shekyl/network-name-v1` and `shekyl/p2p-network-id-v1` are the two binding derivations.
+- **Binding,** one of six, each from a closed list: `id`; `name`; `input:<type>` (its input holds a value already network-bound: `TxSignableHash`, `SigningPayloadHash`, a `frame` output (`Framed32` or `Framed64`, by width), `BlockHash`, `TxId`, the FCMP++ tree root or anchor, a key derived under `salt_for`, an RPC daemon's `StaticPublic` bundle, the `Mac1Tag` made under its key, or a `ClaimAnchor`, the name frame of two claim keys; `BlockHeader` is refused); `derived:<CEN rule>` (every verifier recomputes it from its own chain under the named census rule); `local:<why>` (`wallet-file-key`, `p-store-key`, `store-codec`, `per-output-secret`, `display-only`, `host-tor-client`, `key-intermediate`, `verifier-randomness`, `checksum`); `enclosed-by:<row>` (third-party internals, fixed public parameters and the six SAL hedged nonces only). `shekyl/network-name-v1` and `shekyl/p2p-network-id-v1` are the two binding derivations.
 - **Width,** the bytes the row's consumers read; **role,** `signed` (a post-quantum or hybrid signature's content), `auth` (its verification is evidence of authorship or authenticity) or `plain`.
 
 The gate (`rust/shekyl-crypto-pq/tests/domain_binding.rs`) parses the code with `syn` and refuses: a value off the closed lists; a cSHAKE `id` or `name` row that is not an `IdDomain` or `NameDomain` constant of that kind and width, or such a constant whose row says otherwise; an HKDF `name` row defined away from `salt_for`; a Noise handshake whose prologue is not built from a `&NetworkId`; an `input:<type>` row unless every production function that applies its domain constant carries the type, through a parameter, a typed binding, a field of one of those types, a same-file function it calls, or another method of the same type (a slice, a `Vec`, an array or a tuple of the type carries it); `local` on a `signed` or `auth` row; `derived:` naming no census row; `enclosed-by` on a Shekyl-owned row; `signed` content narrower than 64 bytes; and any Rust source holding a label from the registry's retired-after-genesis section, which is empty before genesis. Each check has a control that feeds it a bad row or source and asserts the refusal.
@@ -253,13 +253,13 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 - **B, cannot cross networks:** it is local to one process, file or group, or it is bound to a chain object that a check elsewhere holds to this network.
 - **C, replayable:** none.
 
-**Counts:** A = 57, B = 74, C = 0. NI-F11 (four emission rows) and NI-F13 (three rows) are RULED and built (NI-R14, NI-R15). Four B rows, the SAL and FROST transcripts (NI-F12), are B through enclosure, not through their own input; §A.8 brings that back for a ruling.
+**Counts:** A = 58, B = 73, C = 0. NI-F11 (four emission rows) and NI-F13 (three rows) are RULED and built (NI-R14, NI-R15). Four B rows, the SAL and FROST transcripts (NI-F12), are B through enclosure, not through their own input; §A.8 brings that back for a ruling.
 
 **The rule for choosing (NI-R15):** anything derived from keys or addresses binds the network's **name** (`shekyl/<network>`), since keys and addresses exist before any genesis (NI-R10); anything signed or proved against the chain binds its genesis-derived **id**. Either sits at a fixed position, ahead of any variable-length field, in the hash input, never in the customization string (NI-R13).
 
 | Mechanism | Rows | A | B |
 |---|---|---|---|
-| 1 cSHAKE256 | 56 | 33 | 23 |
+| 1 cSHAKE256 | 56 | 34 | 22 |
 | 2 HKDF | 44 | 15 | 29 |
 | 3 FROST | 4 | 0 | 4 |
 | 4 Blake2b | 8 | 0 | 8 |
@@ -277,7 +277,7 @@ Guards that compare a configured network with a recorded one (the marker, the mi
 | shekyl/archival-serve-challenge-leaf-v2 | `rust/shekyl-archival-retention/src/challenge.rs` | challenge leaf index | A | the input includes `prev_block_hash` |
 | shekyl/archival-serve-challenge-fire-v1 | `rust/shekyl-archival-retention/src/challenge.rs` | beacon fire height | A | the input includes `block_hash_at_seal` |
 | shekyl/pqc-leaf-key-v1 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | per-output PQC key scalar k = H(pk) | B | a public pk→scalar map that becomes part of a leaf in that chain's tree |
-| shekyl/pqc-leaf-record-v1 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | the PQC record over pk and r_h, in tx_extra 0x07 | B | carried inside one tx, so the txid binds it |
+| shekyl/pqc-leaf-record-v2 | `rust/shekyl-crypto-pq/src/leaf_commitment.rs` | the PQC record over pk, the recipient's claim anchor, the amount and r_h, in tx_extra 0x07 | A | the input includes the claim anchor, framed under the network's name |
 | shekyl/archival-serve-credit-response-v1 | `rust/shekyl-archival-retention/src/wire.rs` | the serve-credit signature preimage | A | includes the curve-tree segment subroot and the chain's leaf bytes |
 | shekyl/archival-p-id-v1 | `rust/shekyl-archival-retention/src/id.rs` | P_canonical_id over the persona's hybrid pubkey | A | the persona key is derived under `salt_for(net)` |
 | shekyl/archival-attestation-root-v1 | `rust/shekyl-archival-retention/src/attestation_wire.rs` | a block's root over its pass records | B | recomputed from the block's own records; the header chains to genesis |

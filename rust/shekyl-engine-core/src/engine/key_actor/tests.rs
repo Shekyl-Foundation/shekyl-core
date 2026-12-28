@@ -95,6 +95,7 @@ fn build_output_paid_to(recipient: &AllKeysBlob, output_index: u64, amount: u64)
         &recipient.x25519_pk,
         &recipient.ml_kem_ek,
         recipient.spend_pk.as_canonical_bytes(),
+        &recipient.claim_anchor(),
         amount,
     )
     .expect("construct_output succeeds for synthetic output");

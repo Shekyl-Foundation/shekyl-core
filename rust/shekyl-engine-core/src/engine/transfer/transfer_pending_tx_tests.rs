@@ -94,7 +94,7 @@ fn test_payment_address() -> String {
         test_recipient_spend_pk(),
         *blob.view_pk.as_canonical_bytes(),
         *blob.msg_sign_pk(),
-        *blob.claim_anchor(),
+        *blob.claim_anchor().as_bytes(),
         blob.ml_kem_ek.to_vec(),
     )
     .encode()
@@ -221,6 +221,7 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
         &blob.x25519_pk,
         &blob.ml_kem_ek,
         &test_recipient_spend_pk(),
+        &test_account_blob().claim_anchor(),
         amount,
     )
     .expect("construct_output for test wallet output");
@@ -317,6 +318,7 @@ fn populate_ledger(
                 &blob.x25519_pk,
                 &blob.ml_kem_ek,
                 &test_recipient_spend_pk(),
+                &test_account_blob().claim_anchor(),
                 amount,
             )
             .expect("construct_output for test ledger output");
@@ -829,6 +831,7 @@ async fn funded_ledger_and_unregistered_tree_on(
             &blob.x25519_pk,
             &blob.ml_kem_ek,
             &test_recipient_spend_pk(),
+            &test_account_blob().claim_anchor(),
             amt,
         )
         .expect("construct_output for consistent tree leaf");
@@ -3215,6 +3218,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         &blob.x25519_pk,
         &blob.ml_kem_ek,
         &test_recipient_spend_pk(),
+        &test_account_blob().claim_anchor(),
         input_amount,
     )
     .expect("construct funding output");
@@ -3323,6 +3327,7 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
                 &blob.x25519_pk,
                 &blob.ml_kem_ek,
                 &test_recipient_spend_pk(),
+                &test_account_blob().claim_anchor(),
                 amount,
             )
             .expect("construct change output");

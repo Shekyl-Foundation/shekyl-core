@@ -110,10 +110,13 @@ The 4th scalar's derivation, implemented once in
   derives `K = k·G_k` from the key the spend reveals, and the circuit proves
   `K + r·J = CM` for the spent leaf (`circuit.rs` `first_layer`).
 - Beside `CM`, the output's `0x07` entry carries the post-quantum record
-  `cSHAKE256("shekyl/pqc-leaf-record-v1", hybrid_pk ‖ r_h)` with
+  `cSHAKE256("shekyl/pqc-leaf-record-v2", hybrid_pk ‖ a ‖ amount_le_u64 ‖ r_h)`
+  with `a` the recipient's claim anchor and
   `r_h = HKDF-Expand(combined_ss, "shekyl-pqc-leaf-record-blind" ‖ idx_le64)`
-  (`PL-D3a`): checked by nothing live, Keccak-chained into the block, and
-  what a transparent claim (`PL-D5`, reserved) would open.
+  (`PL-D3a`, `OKC-D2`): no live spend reads it; the recipient's scan
+  rebuilds it with its own anchor and the amount
+  (`design/PQ_OUTPUT_KEY_CUSTODY.md` §12.5); Keccak-chained into the block,
+  it is what a claim after a break (`PL-D5`, reserved) would open.
 
 ---
 

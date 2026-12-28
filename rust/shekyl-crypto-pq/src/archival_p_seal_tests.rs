@@ -358,6 +358,7 @@ fn built_release_hash(amounts: [u64; 2]) -> shekyl_types::ExitOutputsHash {
                     exit.x25519_pk(),
                     exit.ml_kem_ek(),
                     exit.spend_pk().as_canonical_bytes(),
+                    exit.anchor(),
                     amount,
                 )
                 .expect("an output builds"),

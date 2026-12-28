@@ -5,6 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::{
     kem::{HybridX25519MlKem, KeyEncapsulation, ML_KEM_768_CT_LEN},
     output::{construct_output, scan_output_recover},
@@ -36,6 +37,7 @@ fuzz_target!(|data: &[u8]| {
         &pk.x25519,
         &pk.ml_kem,
         &spend_key_bytes,
+        &ClaimAnchor::from_wire_unverified([0xa5; 32]),
         amount,
     ) {
         Ok(od) => od,

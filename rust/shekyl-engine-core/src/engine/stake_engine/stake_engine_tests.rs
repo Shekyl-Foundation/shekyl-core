@@ -133,6 +133,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
         &x25519_pk,
         destination.ml_kem_ek(),
         destination.spend_pk().as_canonical_bytes(),
+        destination.anchor(),
         amount,
     )
     .expect("construct an output to P's payment destination");
@@ -196,6 +197,7 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
             &keys.custody.x25519_pk,
             &keys.custody.ml_kem_ek,
             keys.custody.spend_pk.as_canonical_bytes(),
+            keys.payment_destination().anchor(),
             50_000u64.wrapping_add(output_index),
         )
         .expect("construct_output succeeds for a P-paid synthetic output");
@@ -1930,6 +1932,7 @@ mod drain_assembly_shape {
             spend_pk: *principal.custody.spend_pk.as_canonical_bytes(),
             x25519_pk: principal.custody.x25519_pk,
             ml_kem_ek: principal.custody.ml_kem_ek.to_vec(),
+            claim_anchor: *principal.payment_destination().anchor(),
         };
         (funding, tree_ctx, dest, 1_000_000)
     }

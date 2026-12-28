@@ -603,6 +603,7 @@ mod check_workflows {
                     &keys.x25519_pk,
                     &keys.ml_kem_ek,
                     keys.spend_pk.as_canonical_bytes(),
+                    &keys.claim_anchor(),
                     amount,
                 )
                 .expect("construct_output succeeds for synthetic outputs")

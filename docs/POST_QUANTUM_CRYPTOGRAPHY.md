@@ -527,7 +527,8 @@ fast wallet scanning.
 
 **cSHAKE256 customizations on the leaf path (`PL-D3`; registry mechanism 1):**
 `shekyl/pqc-leaf-key-v1` (`k = H_ℓ(pqc_pk)`: 64-byte read reduced mod l) and
-`shekyl/pqc-leaf-record-v1` (`record = cSHAKE256(pqc_pk ‖ r_h)`, 32 B).
+`shekyl/pqc-leaf-record-v2` (`record = cSHAKE256(pqc_pk ‖ a ‖ amount_le_u64 ‖ r_h)`,
+32 B; `a` the recipient's claim anchor, `OKC-D2`).
 
 **Secondary derivation (ML-KEM shared secret only, wire pre-filter — FA-6):**
 

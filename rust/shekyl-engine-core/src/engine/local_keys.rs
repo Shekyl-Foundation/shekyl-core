@@ -198,6 +198,7 @@ impl CheckedKeys {
         Ok(Scanner::new(
             pair,
             Zeroizing::new(*keys.spend_sk.as_canonical_bytes()),
+            keys.claim_anchor(),
         ))
     }
 

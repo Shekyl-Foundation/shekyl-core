@@ -17,6 +17,7 @@
 
 use zeroize::Zeroize;
 
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::kem::HybridKemSecretKey;
 use shekyl_crypto_pq::multisig_output::MultisigMemberView;
 use shekyl_crypto_pq::multisig_receive::{
@@ -35,12 +36,13 @@ pub struct MultisigMemberScan {
     m_required: u8,
     member_kem_secret: HybridKemSecretKey,
     network: [u8; 16],
+    group_anchor: ClaimAnchor,
 }
 
 impl MultisigMemberScan {
     /// A member's scan context: its index, the group's size and threshold,
-    /// its own hybrid KEM secret, and the chain's network id (the key
-    /// hashes bind it).
+    /// its own hybrid KEM secret, the chain's network id (the key hashes
+    /// bind it), and the group's claim anchor (the leaf record binds it).
     #[must_use]
     pub fn new(
         member_index: u8,
@@ -48,6 +50,7 @@ impl MultisigMemberScan {
         m_required: u8,
         member_kem_secret: HybridKemSecretKey,
         network: [u8; 16],
+        group_anchor: ClaimAnchor,
     ) -> Self {
         Self {
             member_index,
@@ -55,6 +58,7 @@ impl MultisigMemberScan {
             m_required,
             member_kem_secret,
             network,
+            group_anchor,
         }
     }
 }
@@ -171,6 +175,7 @@ impl Receive for MultisigMemberScan {
             m_required: self.m_required,
             member_kem_secret: &self.member_kem_secret,
             network: &self.network,
+            group_anchor: self.group_anchor,
         };
         let group_keys = GroupScanKeys {
             view_x25519: keys.pair.x25519_sk(),

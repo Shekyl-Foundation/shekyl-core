@@ -25,7 +25,7 @@ use shekyl_crypto_pq::kem::{
     HybridKemPublicKey, HybridX25519MlKem, KeyEncapsulation, MlKemDecapsKey, X25519_KEM_CT_LEN,
 };
 use shekyl_crypto_pq::key_image::KeyImage;
-use shekyl_crypto_pq::leaf_commitment::pqc_leaf_commitment;
+use shekyl_crypto_pq::leaf_commitment::pqc_leaf_opening;
 use shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair;
 use shekyl_crypto_pq::multisig_output::{
     construct_multisig_output, MultisigMemberView, MultisigOutputData,
@@ -195,7 +195,7 @@ pub fn scan(file: &MemberFile, out: &MultisigOutputData, index: u64) -> Scanned 
         "the receipt's key image is the scan's"
     );
     let committed_form = receipt.committed_form().to_bytes().to_vec();
-    let leaf = pqc_leaf_commitment(&ss, index, &committed_form).unwrap();
+    let leaf = pqc_leaf_opening(&ss, index, &committed_form).unwrap();
     assert_eq!(
         leaf.point, out.pqc_leaf.point,
         "the member re-derives the published CM"
@@ -266,6 +266,9 @@ pub fn receive(file: &MemberFile, out: &MultisigOutputData, index: u64) -> Group
             m_required: address.m_required(),
             member_kem_secret: file.member_kem_secret(),
             network: &NET,
+            group_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                *address.group_anchor(),
+            ),
         },
         &on_chain,
     );

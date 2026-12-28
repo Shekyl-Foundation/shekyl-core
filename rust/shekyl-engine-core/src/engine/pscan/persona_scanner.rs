@@ -132,7 +132,10 @@ pub(crate) fn guaranteed_scanner_for_persona(
 ) -> Result<GuaranteedScanner, PersonaScanError> {
     let view_pair = archival_guaranteed_view_pair(p_keys)?;
     let spend_secret = Zeroizing::new(*p_keys.custody.spend_sk.as_canonical_bytes());
-    Ok(GuaranteedScanner::new(view_pair, spend_secret))
+    // The records of a payment to `P` bind its persona destination's
+    // claim anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
+    let anchor = *p_keys.payment_destination().anchor();
+    Ok(GuaranteedScanner::new(view_pair, spend_secret, anchor))
 }
 
 #[cfg(test)]

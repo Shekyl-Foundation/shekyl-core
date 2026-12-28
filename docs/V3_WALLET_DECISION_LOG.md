@@ -8039,3 +8039,38 @@ bond into the exit derivations and the registered hash, so two bonds under one
 slot pay different outputs; and it answers gate 6's finding that a new
 pseudonym on the same holdings re-links (T-A1,
 `design/ARCHIVAL_FIREWALL_GATE6.md`).
+
+## 2026-12-27 — The record binds the recipient's claim anchor and the amount (`-v2`); its binding is `input:ClaimAnchor`
+
+**Decision** (Rick, 2026-12-27; `OKC-Q1` slice 2, `design/PQ_OUTPUT_KEY_CUSTODY.md`
+§5.1, §12.2). The record beside `CM` in `tx_extra` `0x07` is
+`cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount_le_u64 ‖ r_h)`, with `a`
+the recipient's claim anchor. A leaf is built in two steps. The opening, `CM`,
+`r`, `r_h` and the guard counter, comes from the shared secret, the index and
+the key. The record comes from the opening, the anchor and the amount. A spend
+and the registered exit outputs read only the opening, so the anchor and the
+amount reach nothing they read. The registry binds the row `input:ClaimAnchor`,
+`ClaimAnchor` joins the closed input list (`design/NETWORK_IDENTITY.md`
+§2.4.1), and the record's row leaves the binding ratchet's pending section
+(pin 5 → 4).
+
+**Why the `derived:` ruling no longer applies.** The `-v1` record was ruled
+`derived:`, a value a claim's verifier recomputes from its own chain, and stayed
+pending because no census rule recomputes it. That was the only binding open to
+it: the `-v1` record had no network-bound input, since `pk` and `r_h` are
+per-output values that name no network. The `-v2` record's input includes the
+anchor, the frame of the recipient's two claim keys under the network's
+`name_id`, so its binding is in its input as any other `input:` row's is. An
+anchor that is not the name frame of its two keys can be written into a record
+but can never be claimed, since a claim's verifier recomputes the frame with the
+network's name_id.
+
+**What moved.** `PQC_LEAF_COMMITMENT_KAT.json` and `PQC_SCAN_OUTPUT_KAT.json`
+are regenerated. Each now holds the anchor and the amount as inputs; in each,
+only the record moves, and the point, the blinds and the counter are
+byte-identical. The registered exit outputs' hash covers the point alone and
+does not move. Every chain captured or forged moves, with the recipients files'
+anchors.
+
+**Reopen** only with V4's claim design, if what a claim opens is not
+`(pk, a, amount, r_h)`.

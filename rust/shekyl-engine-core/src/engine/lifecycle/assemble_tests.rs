@@ -147,7 +147,17 @@ fn a_bundle_carries_the_exit_keys_the_open_already_holds() {
     };
     // Slot 0 is held. The forward window is the cursor and the lookahead,
     // which this set does not hold.
-    let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(&seed, network, [0])
+    // As the open does: the watched slot's exit anchor from the cache,
+    // derived and kept on a miss.
+    let exit_keys =
+        crate::engine::key_actor::key_set::ExitKeySets::derive(&seed, network, [0], |slot| {
+            staking
+                .slot_claim_anchors_or_derive(slot, |slot| {
+                    shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, network, slot)
+                })
+                .0
+                .exit()
+        })
         .expect("slot 0's exit keys");
     let prepared = Engine::<SoloSigner>::prepare_stake_engine_if_staker(
         &seed,

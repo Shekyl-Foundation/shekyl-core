@@ -30,3 +30,15 @@
   anchors under its seal, at layout version 3; a version-2 block is refused,
   and the wallet hands the persona over again. (`PQ_OUTPUT_KEY_CUSTODY.md`
   §12.4.)
+- **An output's leaf record binds its recipient's claim anchor and its
+  amount.** The record half of the published leaf entry is now
+  `cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ anchor ‖ amount ‖ r_h)`, the
+  anchor being the one the paid address carries (a persona's or a slot's
+  exit destination's for a staking payment, the group's for a group
+  output). The leaf point, which a spend signs for, is unchanged. Every
+  scanner derives the record over its key set's anchor, and a group member
+  over the group's. The wallet's open derives, or reads from its cache, the
+  exit anchor of every slot its release watch covers: a new wallet's first
+  open pays about 830 ms a slot for this on the floor device, and later
+  opens only for a slot newly reached. (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4,
+  §12.10; `FCMP_SPEND_LINKABILITY.md` §6.2.)

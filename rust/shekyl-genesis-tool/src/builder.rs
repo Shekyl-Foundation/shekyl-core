@@ -19,6 +19,7 @@
 //! admission would refuse, so the pins cannot drift from the grammar.
 
 use shekyl_address::Network;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::output::construct_output;
 use shekyl_crypto_pq::output_order::OutputPosition;
@@ -97,6 +98,8 @@ pub fn build_genesis_tx(
             &x25519_pk,
             &r.address.ml_kem_encap_key,
             &r.address.spend_key,
+            // The record binds the recipient's address's claim anchor.
+            &ClaimAnchor::from_wire_unverified(r.address.claim_anchor),
             r.amount,
         )
         .map_err(|e| invalid(format!("construct_output for recipient {i}: {e:?}")))?;

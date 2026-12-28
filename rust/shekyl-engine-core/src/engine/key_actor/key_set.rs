@@ -21,7 +21,11 @@
 //! the seed's borrow already is (`lifecycle::assemble`), for the slots the
 //! bond watch covers, and moved into the key owner with the keys blob
 //! ([`ExitKeySets`]). No message carries one. A slot past that window gets
-//! its keys at the next open, as its probe id does.
+//! its keys at the next open, as its probe id does. Each slot's keys come
+//! with the exit keys' claim anchor: the record of an output paid to them
+//! binds it (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4), so recognising one needs
+//! it. The open takes it from the staking block's anchor cache, or derives
+//! it there from the seed.
 //!
 //! # What crosses the mailbox
 //!
@@ -40,6 +44,7 @@ use shekyl_address::Network;
 use shekyl_crypto_pq::{
     account::MASTER_SEED_BYTES,
     archival_p::{derive_exit_keys, ExitKeys},
+    claim_key::ClaimAnchor,
     handle::derive_output_handle,
     CryptoError,
 };
@@ -59,7 +64,14 @@ pub(crate) use shekyl_engine_state::KeySet;
 /// Not `Clone` and no `Debug`: each [`ExitKeys`] wipes its secrets on drop
 /// through its own types, and this map adds nothing that would outlive
 /// them.
-pub(crate) struct ExitKeySets(BTreeMap<u32, ExitKeys>);
+pub(crate) struct ExitKeySets(BTreeMap<u32, HeldExitKeys>);
+
+/// One slot's exit keys and the exit keys' claim anchor. The anchor is
+/// public; the keys wipe their own secrets.
+struct HeldExitKeys {
+    keys: ExitKeys,
+    anchor: ClaimAnchor,
+}
 
 impl ExitKeySets {
     /// No exit keys: the tests of everything else, and the in-thread
@@ -70,13 +82,17 @@ impl ExitKeySets {
         Self(BTreeMap::new())
     }
 
-    /// The exit keys of each of `slots`, derived from the seed.
+    /// The exit keys of each of `slots`, derived from the seed, each with
+    /// its exit anchor from `exit_anchor`.
     ///
     /// An open derives them for the probe window and the cursor, 33
-    /// slots in a wallet that has bonded none. On a Pi 4 that is 17 to
-    /// 21 ms in all, well under a millisecond a slot (release build,
+    /// slots in a wallet that has bonded none. On a Pi 4 the keys are 17
+    /// to 21 ms in all, well under a millisecond a slot (release build,
     /// 2026-12-25; `the_largest_recognising_step_on_this_machine`
-    /// prints it).
+    /// prints it). The open's `exit_anchor` reads the anchor cache, and
+    /// derives a slot it lacks: two SLH-DSA-192s key generations, about
+    /// 830 ms a slot on the floor device, paid once a slot
+    /// (`StakingBlock::slot_claim_anchors`).
     ///
     /// # Errors
     ///
@@ -86,10 +102,18 @@ impl ExitKeySets {
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
         slots: impl IntoIterator<Item = u32>,
+        mut exit_anchor: impl FnMut(u32) -> ClaimAnchor,
     ) -> Result<Self, CryptoError> {
         let mut sets = BTreeMap::new();
         for slot in slots {
-            sets.insert(slot, derive_exit_keys(master_seed, network, slot)?);
+            let keys = derive_exit_keys(master_seed, network, slot)?;
+            sets.insert(
+                slot,
+                HeldExitKeys {
+                    keys,
+                    anchor: exit_anchor(slot),
+                },
+            );
         }
         Ok(Self(sets))
     }
@@ -103,12 +127,21 @@ impl ExitKeySets {
     /// hold.
     #[must_use]
     pub(crate) fn held(&self, slot: u32) -> Option<&ExitKeys> {
-        self.0.get(&slot)
+        self.0.get(&slot).map(|held| &held.keys)
     }
 
     /// The exit keys of `slot`, when the key owner holds them.
     pub(crate) fn of(&self, slot: u32) -> Result<&ExitKeys, KeyEngineError> {
         self.held(slot)
+            .ok_or(KeyEngineError::ExitKeysNotHeld { slot })
+    }
+
+    /// The exit keys of `slot` and their claim anchor, when the key owner
+    /// holds them: what recognising an output paid to them takes.
+    fn with_anchor(&self, slot: u32) -> Result<(&ExitKeys, &ClaimAnchor), KeyEngineError> {
+        self.0
+            .get(&slot)
+            .map(|held| (&held.keys, &held.anchor))
             .ok_or(KeyEngineError::ExitKeysNotHeld { slot })
     }
 }
@@ -194,11 +227,12 @@ impl RecognizedOutput {
     }
 }
 
-/// The scanner for one slot's exit keys.
+/// The scanner for one slot's exit keys, deriving each output's leaf
+/// record over `anchor`, the exit keys' claim anchor.
 ///
 /// Built for one recognising step and dropped after it, which wipes the
 /// copies it holds.
-fn exit_scanner(keys: &ExitKeys) -> Result<Scanner, KeyEngineError> {
+fn exit_scanner(keys: &ExitKeys, anchor: &ClaimAnchor) -> Result<Scanner, KeyEngineError> {
     let spend = CompressedEdwardsY::from_slice(keys.spend_pk().as_canonical_bytes())
         .ok()
         .and_then(|point| point.decompress())
@@ -224,7 +258,7 @@ fn exit_scanner(keys: &ExitKeys) -> Result<Scanner, KeyEngineError> {
         }
     })?;
     let spend_secret = Zeroizing::new(*keys.spend_sk().as_canonical_bytes());
-    Ok(Scanner::new(pair, spend_secret))
+    Ok(Scanner::new(pair, spend_secret, *anchor))
 }
 
 /// What an exit-key scan keeps of a [`LeafPublication`] (`REO-Q3`).
@@ -253,7 +287,9 @@ fn exit_leaf(publication: LeafPublication) -> ExitLeaf {
     }
 }
 
-/// The outputs of `candidates` that `keys` own, as ledger rows.
+/// The outputs of `candidates` that `keys` own, as ledger rows. `anchor`
+/// is the exit keys' claim anchor, which the records of their outputs
+/// bind.
 ///
 /// Runs the scanner's own per-transaction step: the decapsulation, the
 /// ownership compare, the leaf check and the key image a block scan runs
@@ -264,9 +300,10 @@ fn exit_leaf(publication: LeafPublication) -> ExitLeaf {
 /// A key set the scanner refuses, or a transaction it refuses to read.
 pub(crate) fn recognize_exit_outputs(
     keys: &ExitKeys,
+    anchor: &ClaimAnchor,
     candidates: &OutputCandidates,
 ) -> Result<Vec<RecognizedOutput>, KeyEngineError> {
-    let scanner = exit_scanner(keys)?;
+    let scanner = exit_scanner(keys, anchor)?;
     let recovered = scanner
         .scan_transaction(
             candidates.first_output_index,
@@ -340,7 +377,10 @@ impl Message<RecognizeOutputs> for KeyActor {
     ) -> Self::Reply {
         match msg.key_set {
             KeySet::Principal => Err(KeyEngineError::KeySetNotServed),
-            KeySet::ExitSlot(slot) => recognize_exit_outputs(self.exit.of(slot)?, &msg.candidates),
+            KeySet::ExitSlot(slot) => {
+                let (keys, anchor) = self.exit.with_anchor(slot)?;
+                recognize_exit_outputs(keys, anchor, &msg.candidates)
+            }
         }
     }
 }
@@ -410,6 +450,7 @@ mod tests {
                 to.x25519_pk(),
                 to.ml_kem_ek(),
                 to.spend_pk().as_canonical_bytes(),
+                to.anchor(),
                 amount,
             )
             .expect("construct an output to the exit keys");
@@ -476,8 +517,10 @@ mod tests {
             .expect("a test seed derives an account");
         KeyEngineHandle::spawn(
             CheckedKeys::check(blob).expect("a seed derives a valid spend key"),
-            ExitKeySets::derive(&SEED, NETWORK, [SLOT, OTHER_SLOT])
-                .expect("a seed derives exit keys"),
+            ExitKeySets::derive(&SEED, NETWORK, [SLOT, OTHER_SLOT], |slot| {
+                derive_slot_claim_anchors(&SEED, NETWORK, slot).exit()
+            })
+            .expect("a seed derives exit keys"),
             crate::engine::prover_owner::ProverHandle::spawn(),
         )
     }
@@ -625,8 +668,14 @@ mod tests {
         /// bonded none: the probe window and the cursor.
         const SLOTS_AT_OPEN: u32 = crate::engine::stake_engine::ARCHIVAL_PERSONA_PROBE_WINDOW + 1;
 
+        // The open reads each slot's anchor from the cache, and the
+        // cache's cost is its own (`StakingBlock::slot_claim_anchors`), so
+        // this times the keys alone: every slot is handed SLOT's anchor,
+        // derived before the clock starts, and only SLOT's outputs are
+        // recognised below.
+        let anchors = derive_slot_claim_anchors(&SEED, NETWORK, SLOT);
         let started = std::time::Instant::now();
-        let derived = ExitKeySets::derive(&SEED, NETWORK, 0..SLOTS_AT_OPEN)
+        let derived = ExitKeySets::derive(&SEED, NETWORK, 0..SLOTS_AT_OPEN, |_| anchors.exit())
             .expect("a seed derives exit keys");
         let derive_ms = started.elapsed().as_millis();
         assert!(derived.of(SLOTS_AT_OPEN - 1).is_ok());
@@ -634,7 +683,7 @@ mod tests {
 
         let amounts = [1_000_000u64; MAX_OUTPUT_CANDIDATES];
         let tx = transaction_paying(
-            &exit_keys(SLOT).destination(&derive_slot_claim_anchors(&SEED, NETWORK, SLOT)),
+            &exit_keys(SLOT).destination(&anchors),
             &amounts,
             Published::AsDerived,
         );

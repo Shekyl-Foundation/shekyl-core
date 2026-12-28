@@ -43,6 +43,7 @@ use std::borrow::Cow;
 
 use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::ShekylAddress;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_crypto_pq::multisig_output::{construct_multisig_output, MultisigOutputData};
 use shekyl_crypto_pq::output::construct_output_with_label_plaintext;
@@ -70,6 +71,9 @@ pub enum Payee<'a> {
         view_x25519: &'a [u8; 32],
         /// The address's ML-KEM-768 encapsulation key.
         ml_kem_ek: &'a [u8],
+        /// The address's claim anchor, which the output's record binds
+        /// (`OKC-D2`).
+        claim_anchor: &'a ClaimAnchor,
         /// The 8-byte block the output's label encrypts: a payment
         /// request's echo, or the sentinel.
         label_plaintext: &'a [u8; 8],
@@ -98,11 +102,13 @@ pub struct RecipientKeys<'a> {
     spend_key: [u8; 32],
     view_x25519: [u8; 32],
     ml_kem_ek: Cow<'a, [u8]>,
+    claim_anchor: ClaimAnchor,
 }
 
 impl<'a> RecipientKeys<'a> {
-    /// A recipient with spend key `spend_key`, Edwards view key `view_key`
-    /// and ML-KEM-768 encapsulation key `ml_kem_ek`.
+    /// A recipient with spend key `spend_key`, Edwards view key `view_key`,
+    /// ML-KEM-768 encapsulation key `ml_kem_ek` and claim anchor
+    /// `claim_anchor`.
     ///
     /// # Errors
     ///
@@ -112,11 +118,13 @@ impl<'a> RecipientKeys<'a> {
         spend_key: [u8; 32],
         view_key: &[u8; 32],
         ml_kem_ek: Cow<'a, [u8]>,
+        claim_anchor: ClaimAnchor,
     ) -> Result<Self, CryptoError> {
         Ok(Self {
             spend_key,
             view_x25519: ed25519_pk_to_x25519_pk(view_key)?,
             ml_kem_ek,
+            claim_anchor,
         })
     }
 
@@ -130,6 +138,7 @@ impl<'a> RecipientKeys<'a> {
             address.spend_key,
             &address.view_key,
             Cow::Borrowed(&address.ml_kem_encap_key),
+            ClaimAnchor::from_wire_unverified(address.claim_anchor),
         )
     }
 
@@ -174,6 +183,7 @@ impl<'a> RecipientKeys<'a> {
             spend_key: &self.spend_key,
             view_x25519: &self.view_x25519,
             ml_kem_ek: &self.ml_kem_ek,
+            claim_anchor: &self.claim_anchor,
             label_plaintext,
         }
     }
@@ -274,12 +284,14 @@ fn build_output(
             spend_key,
             view_x25519,
             ml_kem_ek,
+            claim_anchor,
             label_plaintext,
         } => construct_output_with_label_plaintext(
             position,
             view_x25519,
             ml_kem_ek,
             spend_key,
+            claim_anchor,
             amount,
             label_plaintext,
         )
@@ -519,6 +531,10 @@ mod tests {
     use shekyl_crypto_pq::label::sentinel_plaintext;
     use shekyl_wire::tx_extra::{check_tx_extra_shape, parse, ExtraSubject};
 
+    /// The claim anchor the single-signer payee here is paid under. Nothing
+    /// here scans the output, so any 32 bytes serve.
+    const TEST_CLAIM_ANCHOR: ClaimAnchor = ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
     const NET: NetworkId = [0x4E; 16];
 
     fn kem_bytes(pk: &HybridKemPublicKey) -> Vec<u8> {
@@ -564,6 +580,7 @@ mod tests {
                         spend_key: &spend_key,
                         view_x25519: &single_pk.x25519,
                         ml_kem_ek: &single_pk.ml_kem,
+                        claim_anchor: &TEST_CLAIM_ANCHOR,
                         label_plaintext: &label,
                     },
                     amount: 500,

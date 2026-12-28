@@ -15,7 +15,8 @@
 //!   C = z*G + amount*H
 //!   enc_amount = amount_le XOR k_amount[..8]
 //!   pqc_kp = ML-DSA-65.KeyGen(ml_dsa_seed)
-//!   pqc_leaf = { CM = H_ℓ(hybrid_pk)·G_k + r·J, record = cSHAKE256(pk ‖ r_h) }   (PL-D3 / PL-D3a)
+//!   pqc_leaf = { CM = H_ℓ(hybrid_pk)·G_k + r·J,                                     (PL-D3)
+//!                record = cSHAKE256(pk ‖ a ‖ amount_le_u64 ‖ r_h) }   a = the recipient's claim anchor (PL-D3a, OKC-D2)
 //!
 //! Scanning (recipient, FA-6):
 //!   ml_kem_ss = ML-KEM.Decap(ml_kem_dk, kem_ct.ml_kem)  [every output]
@@ -78,6 +79,7 @@ pub(crate) fn ml_kem_ss_wiped_on_last_prefilter_reject() -> bool {
 #[cfg(test)]
 pub(crate) const VIEW_TAG_MISS_SAMPLES: usize = 64;
 
+use crate::claim_key::ClaimAnchor;
 use crate::derivation::{
     derive_kem_seed, derive_output_opening, derive_output_secrets, derive_view_tag_prefilter,
     keygen_from_seed, OutputSecrets,
@@ -89,7 +91,9 @@ use crate::kem::{
 };
 use crate::keys::{prime_order_edwards, SpendPublicKey};
 use crate::label::{decrypt_label_plaintext, encrypt_label_plaintext, sentinel_plaintext};
-use crate::leaf_commitment::{pqc_leaf_commitment, PqcLeafCommitment};
+use crate::leaf_commitment::{
+    pqc_leaf_opening, PqcLeafCommitment, PqcLeafEntry, PqcLeafOpening, PQC_LEAF_POINT_LEN,
+};
 use crate::output_mask::OutputMask;
 use crate::output_order::OutputPosition;
 use crate::tx_key::TxKey;
@@ -212,7 +216,7 @@ impl OutputData {
             enc_label: self.enc_label,
             kem_x25519: &self.kem_ciphertext_x25519,
             kem_ml_kem: &self.kem_ciphertext_ml_kem,
-            pqc_leaf: &self.pqc_leaf,
+            pqc_leaf_point: &self.pqc_leaf.point,
         }
     }
 }
@@ -228,7 +232,9 @@ pub(crate) struct AmountIndependent<'a> {
     pub enc_label: EncryptedOutputField,
     pub kem_x25519: &'a [u8; 32],
     pub kem_ml_kem: &'a [u8],
-    pub pqc_leaf: &'a PqcLeafCommitment,
+    /// The leaf point alone: the record reads the amount and the anchor,
+    /// so it is not among these bytes.
+    pub pqc_leaf_point: &'a [u8; PQC_LEAF_POINT_LEN],
 }
 
 // CLIPPY: omitted fields are intentionally redacted (secrets or bulky ciphertexts).
@@ -272,10 +278,20 @@ pub struct ScannedOutput {
     pub pqc_public_key: Vec<u8>,
     /// ML-DSA-65 secret key for this output.
     pub pqc_secret_key: Vec<u8>,
-    /// The PQC leaf commitment the recipient re-derives (`PL-D3`); the wallet
-    /// compares its `point ‖ record` with the published `0x07` entry and treats a
-    /// mismatch as received-but-unspendable (round doc §6.2).
-    pub pqc_leaf: PqcLeafCommitment,
+    /// The PQC leaf opening the recipient re-derives (`PL-D3`); the entry it
+    /// compares with the published `0x07` entry is [`Self::leaf_entry`]
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+    pub pqc_leaf: PqcLeafOpening,
+}
+
+impl ScannedOutput {
+    /// The `0x07` entry this output should carry if it was built for the
+    /// holder of `anchor`, at the amount the scan verified against the
+    /// commitment.
+    #[must_use]
+    pub fn leaf_entry(&self, anchor: &ClaimAnchor) -> PqcLeafEntry {
+        self.pqc_leaf.entry_for(anchor, self.amount)
+    }
 }
 
 // CLIPPY: pqc_public_key intentionally omitted (bulky, derivable from pqc_secret_key).
@@ -312,6 +328,7 @@ pub fn construct_output(
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
+    claim_anchor: &ClaimAnchor,
     amount: u64,
 ) -> Result<OutputData, CryptoError> {
     construct_output_with_label_plaintext(
@@ -319,6 +336,7 @@ pub fn construct_output(
         x25519_pk,
         ml_kem_ek,
         spend_key,
+        claim_anchor,
         amount,
         &sentinel_plaintext(),
     )
@@ -334,18 +352,26 @@ pub fn construct_output_with_label_plaintext(
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
+    claim_anchor: &ClaimAnchor,
     amount: u64,
     label_plaintext: &[u8; 8],
 ) -> Result<OutputData, CryptoError> {
-    Ok(
-        solo_output_ahead(position, x25519_pk, ml_kem_ek, spend_key, label_plaintext)?
-            .with_amount(amount),
-    )
+    Ok(solo_output_ahead(
+        position,
+        x25519_pk,
+        ml_kem_ek,
+        spend_key,
+        claim_anchor,
+        label_plaintext,
+    )?
+    .with_amount(amount))
 }
 
 /// A solo output before its amount: everything the transaction key, the
 /// position, the recipient and the label fix. [`Self::with_amount`] adds the
-/// commitment and the encrypted amount, the only two parts that take it.
+/// commitment, the encrypted amount and the leaf's record, the only three
+/// parts that take it. The recipient's claim anchor is held for the record,
+/// which reads nothing else that is not here already.
 ///
 /// [`construct_output_with_label_plaintext`] is this and then the amount, so
 /// what is computed ahead of an amount ([`Self::amount_independent`]) is what
@@ -353,7 +379,8 @@ pub fn construct_output_with_label_plaintext(
 pub(crate) struct SoloOutputAhead {
     core: OutputCoreAhead,
     pqc_public_key: Vec<u8>,
-    pqc_leaf: PqcLeafCommitment,
+    pqc_leaf: PqcLeafOpening,
+    claim_anchor: ClaimAnchor,
 }
 
 /// Everything of a solo output that does not take its amount (see
@@ -363,6 +390,7 @@ pub(crate) fn solo_output_ahead(
     x25519_pk: &[u8; 32],
     ml_kem_ek: &[u8],
     spend_key: &[u8; 32],
+    claim_anchor: &ClaimAnchor,
     label_plaintext: &[u8; 8],
 ) -> Result<SoloOutputAhead, CryptoError> {
     let output_index = position.index();
@@ -381,6 +409,7 @@ pub(crate) fn solo_output_ahead(
         core,
         pqc_public_key,
         pqc_leaf,
+        claim_anchor: *claim_anchor,
     })
 }
 
@@ -394,7 +423,7 @@ impl SoloOutputAhead {
             enc_label: self.core.enc_label,
             kem_x25519: &self.core.kem_ciphertext_x25519,
             kem_ml_kem: &self.core.kem_ciphertext_ml_kem,
-            pqc_leaf: &self.pqc_leaf,
+            pqc_leaf_point: &self.pqc_leaf.point,
         }
     }
 
@@ -410,7 +439,7 @@ impl SoloOutputAhead {
             kem_ciphertext_x25519: core.kem_ciphertext_x25519,
             kem_ciphertext_ml_kem: core.kem_ciphertext_ml_kem.clone(),
             pqc_public_key: self.pqc_public_key,
-            pqc_leaf: self.pqc_leaf,
+            pqc_leaf: self.pqc_leaf.with_record(&self.claim_anchor, amount),
             y: core.secrets.y,
             z: core.secrets.z,
             k_amount: core.secrets.k_amount,
@@ -1130,7 +1159,19 @@ pub struct RecoveredOutput {
     pub combined_ss: [u8; 64],
     pub pqc_public_key: Vec<u8>,
     pub pqc_secret_key: Vec<u8>,
-    pub pqc_leaf: PqcLeafCommitment,
+    /// The leaf opening the scan re-derives; [`Self::leaf_entry`] is the
+    /// entry it makes.
+    pub pqc_leaf: PqcLeafOpening,
+}
+
+impl RecoveredOutput {
+    /// The `0x07` entry this output should carry if it was built for the
+    /// holder of `anchor`, at the amount the scan verified against the
+    /// commitment (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+    #[must_use]
+    pub fn leaf_entry(&self, anchor: &ClaimAnchor) -> PqcLeafEntry {
+        self.pqc_leaf.entry_for(anchor, self.amount)
+    }
 }
 
 // CLIPPY: omitted fields are secrets intentionally redacted for safe debug output.
@@ -1725,7 +1766,7 @@ fn keygen_from_seed_bytes(ml_dsa_seed: &[u8; 32]) -> Result<(Vec<u8>, Vec<u8>), 
     Ok((pk_bytes, sk_bytes))
 }
 
-/// Build the output's PQC leaf commitment from the full hybrid public key
+/// Build the output's PQC leaf opening from the full hybrid public key
 /// (Ed25519 + ML-DSA) — the same canonical bytes the spend reveals in
 /// `tx.pqc_auths[i].hybrid_public_key`, so the verifier's `K = k·G_k` opens it.
 ///
@@ -1738,7 +1779,7 @@ fn compute_pqc_leaf(
     ml_dsa_pk_bytes: &[u8],
     combined_ss: &[u8],
     output_index: u64,
-) -> Result<PqcLeafCommitment, CryptoError> {
+) -> Result<PqcLeafOpening, CryptoError> {
     use crate::signature::HybridPublicKey;
     use ed25519_dalek::SigningKey;
 
@@ -1754,7 +1795,7 @@ fn compute_pqc_leaf(
         .to_canonical_bytes()
         .map_err(|e| CryptoError::KeyGenerationFailed(format!("hybrid PK encoding: {e}")))?;
 
-    pqc_leaf_commitment(combined_ss, output_index, &pk_bytes)
+    pqc_leaf_opening(combined_ss, output_index, &pk_bytes)
         .map_err(|e| CryptoError::KeyGenerationFailed(format!("PQC leaf commitment guard: {e:?}")))
 }
 
@@ -1763,6 +1804,12 @@ mod tests {
     use super::*;
     use crate::kem::{HybridX25519MlKem, KeyEncapsulation};
     use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
+
+    /// A recipient's claim anchor for outputs whose record no test here
+    /// reads against a derived one.
+    fn test_anchor() -> ClaimAnchor {
+        ClaimAnchor::from_wire_unverified([0xa5; 32])
+    }
 
     fn random_tx_key() -> TxKey {
         TxKey::random().expect("the OS draws a key")
@@ -1807,6 +1854,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             amount,
         )
         .expect("construct_output should succeed");
@@ -1846,7 +1894,7 @@ mod tests {
             "PQC pk must match"
         );
         assert_eq!(
-            scanned.pqc_leaf.entry(),
+            scanned.leaf_entry(&test_anchor()),
             out.pqc_leaf.entry(),
             "PQC leaf entry must match"
         );
@@ -1879,6 +1927,7 @@ mod tests {
                 &recipient_pk.x25519,
                 &recipient_pk.ml_kem,
                 &spend_key,
+                &test_anchor(),
                 amount,
             )
             .unwrap();
@@ -1922,6 +1971,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             500,
         )
         .unwrap();
@@ -1973,6 +2023,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             1000,
         )
         .unwrap();
@@ -2045,6 +2096,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             7777,
         )
         .unwrap();
@@ -2086,6 +2138,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &identity,
+            &test_anchor(),
             100,
         );
         assert!(result.is_err(), "identity spend key must be rejected");
@@ -2114,7 +2167,14 @@ mod tests {
         let position = tx_key.output_positions(1).at(0).unwrap();
 
         let accepted = check_recipient_keys(&prime, &pk.x25519, &pk.ml_kem);
-        let built = construct_output(position, &pk.x25519, &pk.ml_kem, &prime, 100);
+        let built = construct_output(
+            position,
+            &pk.x25519,
+            &pk.ml_kem,
+            &prime,
+            &test_anchor(),
+            100,
+        );
         assert!(
             accepted.is_ok() && built.is_ok(),
             "a key the check accepts still encapsulates: {accepted:?} / {built:?}"
@@ -2133,7 +2193,7 @@ mod tests {
         for (spend, x25519, ml_kem) in refusals {
             let checked =
                 check_recipient_keys(&spend, &x25519, &ml_kem).expect_err("this class is refused");
-            let built = construct_output(position, &x25519, &ml_kem, &spend, 100)
+            let built = construct_output(position, &x25519, &ml_kem, &spend, &test_anchor(), 100)
                 .expect_err("construction refuses the same class");
             assert_eq!(
                 core::mem::discriminant(&checked),
@@ -2155,6 +2215,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &garbage,
+            &test_anchor(),
             100,
         );
         assert!(result.is_err(), "garbage spend key must be rejected");
@@ -2175,6 +2236,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             0,
         )
         .unwrap();
@@ -2214,6 +2276,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             u64::MAX,
         )
         .unwrap();
@@ -2253,6 +2316,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -2261,6 +2325,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -2298,6 +2363,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             999,
         )
         .unwrap();
@@ -2359,7 +2425,7 @@ mod tests {
         let r = Scalar::from_bytes_mod_order(out.pqc_leaf.blind);
         let cm = k_point + (*shekyl_curve_generators::PQC_LEAF_COMMITMENT_J * r);
         assert_eq!(
-            scanned.pqc_leaf.entry(),
+            scanned.leaf_entry(&test_anchor()),
             out.pqc_leaf.entry(),
             "scanner PQC leaf must match sender PQC leaf"
         );
@@ -2438,7 +2504,7 @@ mod tests {
     #[test]
     fn pqc_leaf_matches_hybrid_pk() {
         use crate::kem::combine_shared_secrets;
-        use crate::leaf_commitment::{derive_pqc_leaf, pqc_leaf_commitment};
+        use crate::leaf_commitment::{derive_pqc_leaf, pqc_leaf_opening};
 
         let kem = HybridX25519MlKem;
         let (pk, sk) = kem.keypair_generate().unwrap();
@@ -2453,6 +2519,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             500,
         )
         .unwrap();
@@ -2475,7 +2542,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            scanned.pqc_leaf.entry(),
+            scanned.leaf_entry(&test_anchor()),
             out.pqc_leaf.entry(),
             "scanner PQC leaf must match sender PQC leaf"
         );
@@ -2494,7 +2561,7 @@ mod tests {
         let derived = derive_pqc_leaf(&combined_ss.0, 0).unwrap();
         assert_eq!(
             out.pqc_leaf.entry(),
-            derived.entry(),
+            derived.entry_for(&test_anchor(), 500),
             "PQC leaf must match derive_pqc_leaf"
         );
 
@@ -2502,7 +2569,7 @@ mod tests {
         // (the old bug). Built from the REAL combined_ss and the same index, so
         // the blind r cancels by construction — the control below proves it —
         // and the point inequality can only come from the key axis.
-        let ml_only = pqc_leaf_commitment(&combined_ss.0, 0, &out.pqc_public_key).unwrap();
+        let ml_only = pqc_leaf_opening(&combined_ss.0, 0, &out.pqc_public_key).unwrap();
         assert_eq!(
             ml_only.blind, out.pqc_leaf.blind,
             "control: r derives from (combined_ss, index) alone, so the \
@@ -2520,6 +2587,41 @@ mod tests {
 
     // ── Phase 1 tests: determinism, rederive, proof_secrets, key image ──
 
+    /// `OKC-D9`: the recipient's anchor and the amount reach the record and
+    /// nothing else of the leaf; the anchor reaches nothing else the output
+    /// carries.
+    #[test]
+    fn the_anchor_and_the_amount_reach_only_the_record() {
+        let (pk, _sk) = HybridX25519MlKem.keypair_generate().unwrap();
+        let tx_key = random_tx_key();
+        let spend_key = (G * Scalar::random(&mut rand::rngs::OsRng))
+            .compress()
+            .to_bytes();
+        let build = |anchor: &ClaimAnchor, amount: u64| {
+            construct_output(
+                tx_key.output_positions(1).at(0).unwrap(),
+                &pk.x25519,
+                &pk.ml_kem,
+                &spend_key,
+                anchor,
+                amount,
+            )
+            .unwrap()
+        };
+        let base = build(&test_anchor(), 500);
+        let other_anchor = build(&ClaimAnchor::from_wire_unverified([0x3c; 32]), 500);
+        let other_amount = build(&test_anchor(), 501);
+        for other in [&other_anchor, &other_amount] {
+            assert_eq!(other.output_key, base.output_key);
+            assert_eq!(other.pqc_leaf.point, base.pqc_leaf.point);
+            assert_eq!(other.pqc_leaf.blind, base.pqc_leaf.blind);
+            assert_eq!(other.pqc_leaf.record_blind, base.pqc_leaf.record_blind);
+            assert_ne!(other.pqc_leaf.record, base.pqc_leaf.record);
+        }
+        assert_eq!(other_anchor.commitment, base.commitment);
+        assert_eq!(other_anchor.enc_amount_wire(), base.enc_amount_wire());
+    }
+
     #[test]
     fn construct_output_is_deterministic() {
         let kem = HybridX25519MlKem;
@@ -2535,6 +2637,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             42,
         )
         .unwrap();
@@ -2543,6 +2646,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             42,
         )
         .unwrap();
@@ -2607,6 +2711,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             amount,
         )
         .unwrap();
@@ -2696,6 +2801,7 @@ mod tests {
                 &pk.x25519,
                 &pk.ml_kem,
                 &spend_key,
+                &test_anchor(),
                 1000,
             )
             .unwrap();
@@ -2797,6 +2903,7 @@ mod tests {
                 &pk.x25519,
                 &pk.ml_kem,
                 &spend_key,
+                &test_anchor(),
                 amount,
             )
             .unwrap();
@@ -2830,6 +2937,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             12345,
         )
         .unwrap();
@@ -2872,6 +2980,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             1000,
         )
         .unwrap();
@@ -2967,6 +3076,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             amount,
         )
         .unwrap();
@@ -3106,6 +3216,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -3134,6 +3245,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -3142,6 +3254,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -3208,6 +3321,7 @@ mod tests {
             &x25519_pub,
             &full_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             amount,
         )
         .unwrap();
@@ -3264,6 +3378,7 @@ mod tests {
                 &x25519_pub,
                 &full_pk.ml_kem,
                 &spend_key,
+                &test_anchor(),
                 amount,
             )
             .unwrap();
@@ -3301,6 +3416,7 @@ mod tests {
             &recipient_pk.x25519,
             &recipient_pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();
@@ -3429,6 +3545,7 @@ mod tests {
             &pk.x25519,
             &pk.ml_kem,
             &spend_key,
+            &test_anchor(),
             100,
         )
         .unwrap();

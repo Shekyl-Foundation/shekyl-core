@@ -5,6 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::{kem::ML_KEM_768_EK_LEN, output::construct_output, TxKey};
 
 // Exercises construct_output with arbitrary (potentially malformed) KEM public key bytes.
@@ -51,6 +52,7 @@ fuzz_target!(|data: &[u8]| {
         &x25519_pk,
         ml_kem_ek,
         &spend_key,
+        &ClaimAnchor::from_wire_unverified([0xa5; 32]),
         amount,
     );
 
@@ -62,6 +64,7 @@ fuzz_target!(|data: &[u8]| {
             &x25519_pk,
             short_ek,
             &spend_key,
+            &ClaimAnchor::from_wire_unverified([0xa5; 32]),
             amount,
         );
     }
@@ -74,6 +77,7 @@ fuzz_target!(|data: &[u8]| {
             &x25519_pk,
             long_ek,
             &spend_key,
+            &ClaimAnchor::from_wire_unverified([0xa5; 32]),
             amount,
         );
     }
