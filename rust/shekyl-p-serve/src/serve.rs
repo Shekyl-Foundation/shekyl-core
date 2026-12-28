@@ -212,18 +212,18 @@ const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether a write that finds no room is bounded by [`WRITE_STALL_TIMEOUT`].
 ///
-/// The accept loop serves every connection [`StallBound::Ruled`]. The other
-/// arm exists only under test or `bench-internals`, for the serve-pace
-/// probe's pause measurement (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`): it
-/// records how long an honest circuit leaves the socket without room, which
-/// the ruled bound would cut short. [`WRITE_TIMEOUT`] bounds both.
+/// The accept loop serves every connection [`StallBound::Ruled`].
+/// [`StallBound::Off`] is constructed only under test or `bench-internals`,
+/// through [`serve_accepted`], for the serve-pace probe's pause measurement
+/// (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`): it records how long an honest
+/// circuit leaves the socket without room, which the ruled bound would cut
+/// short. [`WRITE_TIMEOUT`] bounds both.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StallBound {
     /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
     Ruled,
     /// No bound on one write; [`WRITE_TIMEOUT`] alone.
-    #[cfg(any(test, feature = "bench-internals"))]
     Off,
 }
 
@@ -1510,9 +1510,8 @@ pub fn read_and_fold_in_memory(
 /// one the count sees: a write that does not go through this function is
 /// not bounded either.
 ///
-/// [`StallBound::Off`] drops the per-write bound for the pause
-/// measurement; the write is then bounded only by the caller's
-/// [`WRITE_TIMEOUT`].
+/// [`StallBound::Off`] drops the per-write bound for the pause measurement;
+/// the write is then bounded only by the caller's [`WRITE_TIMEOUT`].
 async fn write_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     mut bytes: &[u8],
@@ -1533,7 +1532,6 @@ async fn write_bounded<S: AsyncWrite + Unpin>(
                 };
                 written
             }
-            #[cfg(any(test, feature = "bench-internals"))]
             StallBound::Off => stream.write(bytes).await,
         };
         let accepted = written?;
