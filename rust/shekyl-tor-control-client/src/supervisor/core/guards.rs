@@ -288,8 +288,9 @@ impl Core {
     }
 
     /// The pin was confirmed at `now`. `next_expiry` is the set's earliest
-    /// expiry, read beside the wall `wall` (Unix seconds, rounded down).
-    /// `None` is a set the clock does not rotate.
+    /// expiry ([`GuardExpiry`]: whole seconds, rounded up), read beside the
+    /// wall `wall` (Unix seconds, rounded down). `None` is a set the clock
+    /// does not rotate.
     pub(super) fn guards_pinned(
         &mut self,
         now: u64,
@@ -371,9 +372,9 @@ impl Core {
     }
 
     /// The sample read the consensus's `valid-after` and the wall (Unix
-    /// seconds). A pin waiting for a new consensus is asked when it has
-    /// one; a set whose expiry the wall has passed is rotated, however
-    /// little awake time went by.
+    /// seconds, rounded down). A pin waiting for a new consensus is asked
+    /// when it has one; a set whose [`GuardExpiry`] that wall has reached
+    /// is rotated, however little awake time went by.
     pub(super) fn guards_on_consensus(&mut self, valid_after: u64, wall: u64) -> Vec<Action> {
         self.valid_after = Some(valid_after);
         let Some(guards) = self.guards_mut() else {
