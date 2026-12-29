@@ -557,10 +557,7 @@ privacy is **recipient hiding on the output set**, not hidden reward mathematics
 Consensus archival state maps **`P_canonical_id`** → `ArchivalBondRecord`.
 
 ```text
-P_canonical_id = cSHAKE256(
-  customization = "shekyl/archival-p-id-v1",
-  input         = P_pubkey.canonical_bytes()
-)[0..32]
+P_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [P_pubkey.canonical_bytes()])[0..32]
 ```
 
 (Same discipline as `StakeId` / foundation pubkey commitments — [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §3.3.3.)

@@ -154,34 +154,6 @@ impl Message<SubscribeServing> for StakeEngine {
     }
 }
 
-/// Report the public identity of the **held** persona at `p_slot` — a pure
-/// projection, like [`ActivePersona`]: the serving slot is unchanged. The
-/// claim request path (CB-3) uses this to derive the claimant's canonical id
-/// from actor-held state; a claim is a read-and-sign operation and changes
-/// nothing about which persona serves. An unheld slot is
-/// [`StakeEngineError::LookaheadExhausted`], exactly as at the mint boundary.
-pub(crate) struct PersonaIdentityOf {
-    pub p_slot: PSlot,
-}
-
-impl Message<PersonaIdentityOf> for StakeEngine {
-    type Reply = Result<PersonaIdentity, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: PersonaIdentityOf,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        if self.held.contains_key(&msg.p_slot) {
-            Ok(self.identity_of(msg.p_slot))
-        } else {
-            Err(StakeEngineError::LookaheadExhausted {
-                requested: msg.p_slot,
-            })
-        }
-    }
-}
-
 /// Mint the persona's **onion serving credential** — the SH-2b handoff.
 ///
 /// Returns an [`OnionIdentity`], built from the persona's onion keypair, and
@@ -201,7 +173,7 @@ impl Message<PersonaIdentityOf> for StakeEngine {
 /// the expanded bytes *is* the persona on the network, so every copy is named
 /// where it is made.
 ///
-/// A read-only projection like [`PersonaIdentityOf`]. An unheld slot is
+/// A read-only projection like [`ActivePersona`]. An unheld slot is
 /// [`StakeEngineError::LookaheadExhausted`], as at every other slot boundary.
 pub(crate) struct PersonaOnionIdentityOf {
     pub p_slot: PSlot,

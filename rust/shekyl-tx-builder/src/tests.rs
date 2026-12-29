@@ -20,6 +20,11 @@ use shekyl_types::{BlockHash, CurveTreeRoot, PrefixHash, SigningPayloadHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::MIN_NON_COINBASE_OUTPUTS;
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 fn dummy_leaf_entry() -> LeafSlot {
     LeafSlot {
         output_key: [1u8; 32],
@@ -73,9 +78,12 @@ pub(crate) fn enc_fields() -> (EncryptedOutputField, EncryptedOutputField) {
             .output_positions(1)
             .at(0)
             .unwrap(),
-        &pk.x25519,
-        &pk.ml_kem,
-        &spend,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &spend,
+            &pk.x25519,
+            &pk.ml_kem,
+            TEST_CLAIM_ANCHOR,
+        ),
         1,
     )
     .expect("an output constructs");
@@ -657,14 +665,13 @@ fn extra_output_term_raises_required_total() {
 fn duplicate_o_c_pair_selects_the_openable_leaf() {
     use crate::sign::prove_input_from_spend;
     use crate::SPEND_SLOT_SCHEME;
-    use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf_with_key;
+    use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
     use shekyl_fcmp::{PqcKeyScalar, PqcLeafScalar};
 
     let inp = dummy_spend_input(100);
     let combined: [u8; 64] = inp.combined_ss[..64].try_into().unwrap();
-    let derived =
-        derive_pqc_leaf_with_key(&combined, inp.output_index).expect("fixture leaf derives");
-    let derived_cm_x = PqcLeafScalar::from_commitment_point(&derived.commitment.point)
+    let derived = derive_pqc_leaf(&combined, inp.output_index).expect("fixture leaf derives");
+    let derived_cm_x = PqcLeafScalar::from_commitment_point(&derived.point)
         .expect("derived commitment decompresses")
         .0;
 
@@ -683,13 +690,10 @@ fn duplicate_o_c_pair_selects_the_openable_leaf() {
     with_both.path = path(&[wrong_duplicate, openable], 0, 1);
     let prove_input = prove_input_from_spend(0, &with_both, [0u8; 32])
         .expect("the openable duplicate must be selected");
-    assert_eq!(
-        prove_input.for_prover.pqc_leaf_commitment,
-        derived.commitment.point
-    );
+    assert_eq!(prove_input.for_prover.pqc_leaf_commitment, derived.point);
     assert_eq!(
         prove_input.pqc_key,
-        PqcKeyScalar::from_pqc_auth(SPEND_SLOT_SCHEME.id(), &derived.public_key)
+        PqcKeyScalar::from_pqc_auth(SPEND_SLOT_SCHEME.id(), derived.public_key())
             .expect("the leaf's public key is a spend slot")
     );
 

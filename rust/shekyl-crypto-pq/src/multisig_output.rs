@@ -41,6 +41,7 @@ use shekyl_network::NetworkId;
 use subtle::ConstantTimeEq;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use crate::claim_key::ClaimAnchor;
 use crate::derivation::{derive_multisig_key_hashes_key, derive_output_secrets};
 use crate::encrypted_output_field::EncryptedOutputField;
 use crate::error::CryptoError;
@@ -48,8 +49,8 @@ use crate::kem::{HybridKemSecretKey, X25519_KEM_CT_LEN};
 use crate::key_image::KeyImage;
 use crate::keys::SpendPublicKey;
 use crate::leaf_commitment::{
-    pqc_leaf_commitment, PqcLeafCommitment, PqcLeafCommitmentError, PQC_LEAF_ENTRY_LEN,
-    PQC_LEAF_POINT_LEN,
+    pqc_leaf_opening, EntryAgreement, PqcLeafCommitment, PqcLeafCommitmentError, PqcLeafEntry,
+    PQC_LEAF_ENTRY_LEN, PQC_LEAF_POINT_LEN,
 };
 use crate::multisig::{multisig_key_hash, MultisigCommittedForm, MULTISIG_KEY_HASH_LEN};
 use crate::output::{
@@ -268,10 +269,12 @@ pub fn construct_multisig_output(
     let committed = MultisigCommittedForm::new(address.m_required(), key_hashes)
         .map_err(|_| CryptoError::InvalidKeyMaterial)?;
     let n = committed.n_total();
-    let pqc_leaf = pqc_leaf_commitment(&core.combined_ss.0, output_index, &committed.to_bytes())
-        .map_err(|e| {
-            CryptoError::KeyGenerationFailed(format!("multisig leaf commitment: {e:?}"))
-        })?;
+    // The record binds the group's anchor, read off its address as a
+    // sender reads a solo recipient's (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3).
+    let group_anchor = ClaimAnchor::from_wire_unverified(*address.group_anchor());
+    let pqc_leaf = pqc_leaf_opening(&core.combined_ss.0, output_index, &committed.to_bytes())
+        .map_err(|e| CryptoError::KeyGenerationFailed(format!("multisig leaf commitment: {e:?}")))?
+        .with_record(&group_anchor, amount);
 
     let key = derive_multisig_key_hashes_key(&core.combined_ss.0, output_index);
     let plaintext = Zeroizing::new(committed.key_hashes().concat());
@@ -327,8 +330,10 @@ pub enum MultisigReceiveError {
     /// as published. Every member can see the decrypted list.
     #[error("two of the entry's key hashes are the same hash")]
     DuplicateKeyHash,
-    /// The published leaf entry does not open to the committed form built
+    /// The published leaf point does not open to the committed form built
     /// from the decrypted hashes: a hash for some other member is wrong.
+    /// A record that differs beside the derived point is not this refusal
+    /// ([`OpenedGroupEntry::record_differs`]).
     #[error("the output's leaf does not commit to the entry's key hashes")]
     LeafMismatch,
 }
@@ -374,6 +379,9 @@ pub struct MultisigMemberView<'a> {
     pub member_kem_secret: &'a HybridKemSecretKey,
     /// The chain's network id (the key hashes bind it).
     pub network: &'a NetworkId,
+    /// The group's claim anchor, the one its address carries: the record
+    /// of every output paid to the group binds it.
+    pub group_anchor: ClaimAnchor,
 }
 
 /// One output's `0x0D` entry, as the scanner hands it to one member.
@@ -395,14 +403,28 @@ pub struct MultisigEntryView<'a> {
     pub enc_key_hashes: &'a [u8],
 }
 
+/// What a member's check of an output the group can spend returns: the
+/// committed form, which a spend reveals, and whether the published record
+/// differs beside the derived point (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+pub(crate) struct OpenedGroupEntry {
+    /// The committed form the leaf point binds.
+    pub(crate) committed_form: MultisigCommittedForm,
+    /// The point is the group's and the record is not: the output is the
+    /// group's and spendable, and marked to be moved.
+    pub(crate) record_differs: bool,
+}
+
 /// Check, as one member, that an output the group owns can be spent by the
 /// group as published (`docs/PQC_MULTISIG.md` §8). Returns the committed
-/// form, which a spend reveals.
+/// form, which a spend reveals, and the record's standing.
 ///
 /// The group-level checks run first, and every member reaches the same
 /// verdict on them: the entry is for a group of this size, the key hashes
 /// decrypt under the group secret, no hash repeats, and the published leaf
-/// commits to the committed form the hashes make. Only then does this
+/// point commits to the committed form the hashes make. A record that
+/// differs beside that point refuses nothing: the group's spend signs for
+/// the point, and the record is reported ([`OpenedGroupEntry`]), never
+/// folded into [`MultisigReceiveError::LeafMismatch`]. Only then does this
 /// member check its own entry: its ciphertext decapsulates and the hash at
 /// its index is its key's. So a refusal from the second half
 /// ([`MultisigReceiveError::reach`] is [`RefusalReach::ThisMember`]) is
@@ -410,7 +432,8 @@ pub struct MultisigEntryView<'a> {
 /// sign for it (R-35).
 ///
 /// `group_combined_ss` is the group KEM secret recovered for this output,
-/// and `published_leaf` the output's `0x07` entry. Crate-private: a wallet
+/// `amount` the amount its commitment was checked at, and `published_leaf`
+/// the output's `0x07` entry. Crate-private: a wallet
 /// receives a group output through
 /// [`crate::multisig_receive::receive_group_output`], whose receipt only
 /// this crate can make.
@@ -421,10 +444,11 @@ pub struct MultisigEntryView<'a> {
 pub(crate) fn open_multisig_entry(
     group_combined_ss: &[u8; 64],
     output_index: u64,
+    amount: u64,
     member: &MultisigMemberView<'_>,
     entry: &MultisigEntryView<'_>,
     published_leaf: &[u8; PQC_LEAF_ENTRY_LEN],
-) -> Result<MultisigCommittedForm, MultisigReceiveError> {
+) -> Result<OpenedGroupEntry, MultisigReceiveError> {
     let n = member.n_total;
     if entry.n != n || member.member_index >= n {
         return Err(MultisigReceiveError::GroupSize);
@@ -468,11 +492,17 @@ pub(crate) fn open_multisig_entry(
 
     let committed = MultisigCommittedForm::new(member.m_required, std::mem::take(&mut *key_hashes))
         .map_err(|_| MultisigReceiveError::GroupSize)?;
-    let leaf = pqc_leaf_commitment(group_combined_ss, output_index, &committed.to_bytes())
-        .map_err(|_| MultisigReceiveError::LeafMismatch)?;
-    if !bool::from(leaf.entry_bytes().ct_eq(published_leaf)) {
-        return Err(MultisigReceiveError::LeafMismatch);
-    }
+    let derived = pqc_leaf_opening(group_combined_ss, output_index, &committed.to_bytes())
+        .map_err(|_| MultisigReceiveError::LeafMismatch)?
+        .entry_for(&member.group_anchor, amount);
+    // [`PqcLeafEntry::agree`] is the compare a solo scan uses too. A point
+    // that is not the group's is not the group's coin; a record that is
+    // not, beside the group's point, is the coin and marked to be moved.
+    let record_differs = match derived.agree(PqcLeafEntry::from_bytes(*published_leaf)) {
+        EntryAgreement::PointDiffers => return Err(MultisigReceiveError::LeafMismatch),
+        EntryAgreement::Same => false,
+        EntryAgreement::RecordDiffers => true,
+    };
 
     // --- This member's own entry: the group can spend the output either way. ---
 
@@ -489,7 +519,10 @@ pub(crate) fn open_multisig_entry(
     if !bool::from(own_hash.ct_eq(&committed.key_hashes()[usize::from(member.member_index)])) {
         return Err(MultisigReceiveError::MemberKeyHash);
     }
-    Ok(committed)
+    Ok(OpenedGroupEntry {
+        committed_form: committed,
+        record_differs,
+    })
 }
 
 /// This member's own `0x0D` ciphertext, which is all [`sign_multisig_member_auth`]
@@ -772,7 +805,7 @@ pub fn recover_group_spend(
         .to_bytes();
     let spend = compute_output_key_image(&ss.0, source.output_index, key.b, &hp_of_output)
         .map_err(GroupSpendError::KeyImage)?;
-    let leaf = pqc_leaf_commitment(
+    let leaf = pqc_leaf_opening(
         &ss.0,
         source.output_index,
         &source.committed_form.to_bytes(),

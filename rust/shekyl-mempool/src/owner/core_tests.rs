@@ -217,7 +217,7 @@ fn parts(
         crate::Limits {
             max_weight: u64::MAX,
         },
-        shekyl_chain_rules::HARNESS_NETWORK_ID,
+        shekyl_chain_rules::HARNESS_NETWORK,
     );
     for (tx, record) in planted {
         let _txid = pool.plant(tx, record);

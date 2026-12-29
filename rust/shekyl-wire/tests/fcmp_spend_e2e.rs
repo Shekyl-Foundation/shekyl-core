@@ -88,6 +88,11 @@ use shekyl_types::{SigningPayloadHash, TxSignableHash};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::{BpPlus, Ct, CtBase, Input, Output, Prunable, Transaction, TxPrefix};
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 /// Coinbase lock window: a coinbase output created at height `h` matures — i.e.
 /// drains into the tree — at height `h + COINBASE_LOCK_WINDOW`. The genesis
 /// (height 0) coinbase is therefore a tree member at any reference height `>=
@@ -216,9 +221,12 @@ fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
             .output_positions(usize::try_from(spent_index).unwrap() + 1)
             .at(spent_index)
             .unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount,
     )
     .expect("construct spent output");
@@ -375,17 +383,23 @@ fn spend_from_real_tree(spent_index: u64, shape: ChunkShape) {
     let change_amount = output_amount - payment_amount;
     let payment = construct_output(
         dest_secret.output_positions(1).at(0).unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         payment_amount,
     )
     .expect("construct payment output");
     let change = construct_output(
         dest_secret.output_positions(2).at(1).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_amount,
     )
     .expect("construct change output");

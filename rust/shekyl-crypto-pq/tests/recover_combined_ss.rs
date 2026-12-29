@@ -35,6 +35,7 @@ use curve25519_dalek::{
     scalar::Scalar,
 };
 
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::error::CryptoError;
 use shekyl_crypto_pq::kem::{
     HybridCiphertext, HybridKemPublicKey, HybridKemSecretKey, HybridX25519MlKem, KeyEncapsulation,
@@ -83,9 +84,12 @@ fn scan_output_recover_prefix_byte_identical() {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &recipient_pk.x25519,
-        &recipient_pk.ml_kem,
-        &spend_key,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &spend_key,
+            &recipient_pk.x25519,
+            &recipient_pk.ml_kem,
+            ClaimAnchor::from_wire_unverified([0xa5; 32]),
+        ),
         amount,
     )
     .expect("construct_output");
@@ -136,9 +140,12 @@ fn distinct_outputs_yield_distinct_combined_ss() {
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &recipient_pk.x25519,
-            &recipient_pk.ml_kem,
-            &spend_key,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &spend_key,
+                &recipient_pk.x25519,
+                &recipient_pk.ml_kem,
+                ClaimAnchor::from_wire_unverified([0xa5; 32]),
+            ),
             1_000 * (output_index + 1),
         )
         .expect("construct_output");

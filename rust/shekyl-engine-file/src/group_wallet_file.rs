@@ -365,6 +365,7 @@ mod tests {
             2,
             [0x31; 32],
             [0x32; 32],
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0x31; HYBRID_KEM_PUBKEY_LEN],
             (1..=N)
                 .map(|k| vec![0x31 + k; HYBRID_KEM_PUBKEY_LEN])
@@ -409,6 +410,7 @@ mod tests {
             2,
             [0x31; 32],
             [0x32; 32],
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0x31; HYBRID_KEM_PUBKEY_LEN],
             (1..=N)
                 .map(|k| vec![0x31 + k; HYBRID_KEM_PUBKEY_LEN])

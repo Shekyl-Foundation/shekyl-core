@@ -5,6 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::{kem::ML_KEM_768_EK_LEN, output::construct_output, TxKey};
 
 // Exercises construct_output with arbitrary (potentially malformed) KEM public key bytes.
@@ -46,35 +47,17 @@ fuzz_target!(|data: &[u8]| {
 
     let spend_key = SPEND_KEY;
 
-    let _ = construct_output(
-        position,
-        &x25519_pk,
-        ml_kem_ek,
-        &spend_key,
-        amount,
-    );
+    let _ = construct_output(position, shekyl_crypto_pq::recipient::SoloRecipient::mapped(&spend_key, &x25519_pk, ml_kem_ek, ClaimAnchor::from_wire_unverified([0xa5; 32])), amount);
 
     // Also test with wrong-length ML-KEM key (truncated)
     if data.len() >= 80 + 100 {
         let short_ek = &data[80..80 + 100];
-        let _ = construct_output(
-            position,
-            &x25519_pk,
-            short_ek,
-            &spend_key,
-            amount,
-        );
+        let _ = construct_output(position, shekyl_crypto_pq::recipient::SoloRecipient::mapped(&spend_key, &x25519_pk, short_ek, ClaimAnchor::from_wire_unverified([0xa5; 32])), amount);
     }
 
     // Also test with oversized ML-KEM key
     if data.len() >= 80 + ML_KEM_768_EK_LEN + 64 {
         let long_ek = &data[80..80 + ML_KEM_768_EK_LEN + 64];
-        let _ = construct_output(
-            position,
-            &x25519_pk,
-            long_ek,
-            &spend_key,
-            amount,
-        );
+        let _ = construct_output(position, shekyl_crypto_pq::recipient::SoloRecipient::mapped(&spend_key, &x25519_pk, long_ek, ClaimAnchor::from_wire_unverified([0xa5; 32])), amount);
     }
 });

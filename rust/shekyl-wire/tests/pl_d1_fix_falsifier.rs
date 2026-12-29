@@ -60,6 +60,11 @@ use shekyl_tx_builder::{sign_pqc_auths, tx_prefix_hash_from_parts, SpendInput};
 use shekyl_types::SigningPayloadHash;
 use shekyl_units::AtomicUnits;
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 const COINBASE_LOCK_WINDOW: u64 = shekyl_consensus::COINBASE_LOCK_WINDOW as u64;
 /// Past the depth-2 capacity (`38 * 18 = 684`) so both branch layers exist.
 const TREE_OUTPUTS: usize = 700;
@@ -72,9 +77,12 @@ fn real_output(rng: &mut ChaCha20Rng, amount: u64) -> OutputData {
     let tx_secret = TxKey::seeded(Scalar::random(rng).to_bytes());
     construct_output(
         tx_secret.output_positions(1).at(0).unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         amount,
     )
     .expect("construct decoy output")
@@ -94,9 +102,12 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
             .output_positions(usize::try_from(spent_index).unwrap() + 1)
             .at(spent_index)
             .unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount,
     )
     .expect("construct spent output");
@@ -232,9 +243,12 @@ fn pl_d1_revealed_key_does_not_identify_the_spent_output() {
             .output_positions(1)
             .at(0)
             .unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         input_amount - 1_000_000,
     )
     .expect("construct payment output");

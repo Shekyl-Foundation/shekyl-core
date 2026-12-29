@@ -27,6 +27,7 @@ fn test_address() -> ShekylAddress {
         [0xAA; 32],
         [0xBB; 32],
         [0xEE; 48],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![0xCC; 1184],
     )
 }
@@ -272,7 +273,7 @@ fn row(tag: u8, amount: u64, eligible: u64) -> shekyl_engine_state::TransferDeta
         }),
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(eligible),
-        unspendable: None,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }
@@ -292,7 +293,8 @@ fn a_reserve_proof_includes_money_still_incoming() {
     let incoming = row(2, 200, tip - 1);
     let in_flight = row(4, 400, 10);
     let mut unspendable = row(5, 500, 10);
-    unspendable.unspendable = Some(UnspendableReason::PqcLeafMismatch);
+    unspendable.leaf_mark =
+        shekyl_engine_state::LeafMark::Unspendable(UnspendableReason::PqcLeafMismatch);
     let mut spent = row(6, 600, 10);
     spent.spent = true;
 
@@ -599,9 +601,12 @@ mod check_workflows {
             .map(|(i, &amount)| {
                 construct_output(
                     positions.at(u64::try_from(i).unwrap()).unwrap(),
-                    &keys.x25519_pk,
-                    &keys.ml_kem_ek,
-                    keys.spend_pk.as_canonical_bytes(),
+                    shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                        keys.spend_pk.as_canonical_bytes(),
+                        &keys.x25519_pk,
+                        &keys.ml_kem_ek,
+                        keys.claim_anchor(),
+                    ),
                     amount,
                 )
                 .expect("construct_output succeeds for synthetic outputs")

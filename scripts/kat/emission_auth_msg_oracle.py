@@ -4,8 +4,9 @@
 # BSD-3-Clause
 """Independent oracle for the emission auth digests (NETWORK_IDENTITY.md NI-F11).
 
-`docs/test_vectors/EMISSION_AUTH_MSG_V1/vectors.json` pins the emission vin
-fixture's framed field inventory (`expected.auth_msg_framed_hex`, fields 1-9 of
+`docs/test_vectors/EMISSION_AUTH_MSG_V1/vectors.json` pins, per network, the
+emission vin fixture's framed field inventory
+(`expected.auth_msg_framed_by_network`, fields 1-9 of
 `ArchivalRewardEmissionVin::auth_msg`) and, per network and role, the 64-byte
 digest the two hybrid auths sign:
 
@@ -13,24 +14,34 @@ digest the two hybrid auths sign:
                            [field 1, ..., field 9])[..64]
 
 the signing envelope's frame (§2.2, §2.6, §2.7) with `network_id` the network's
-16-byte genesis-derived id at position 0, field 8 the transaction's
-`tx_signable` and field 9 the backing's wire bytes. The frame's input is
-`network_id || framed`, so the digest is recomputed from the pinned framed
-bytes.
+16-byte genesis-derived id at position 0, field 1 the persona's id framed under
+the network's name,
+
+    P_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [p_pubkey])[..32]
+
+field 8 the transaction's `tx_signable` and field 9 the backing's wire bytes.
+The frame's input is `network_id || framed`, so the digest is recomputed from
+the pinned framed bytes.
 This script recomputes every digest from the framed bytes through
 `stdlib_cshake.py`, which shares nothing with the Rust and is anchored before
 use. It anchors the framed bytes too:
-- fields 1-8, hashed alone under the `-v2` customizations, which carried no id,
-  must give the two digests the file pinned before NI-F11 (written out below),
-  so that part of the inventory is the one pinned independently of this change;
+- field 1 must be the fixture key's id under the network's name, computed here;
+- fields 2-9 must be the same bytes for every network;
+- fields 2-8, behind the fixture key's id under the prior unnamed formula
+  (`cSHAKE256(p_pubkey, S = "shekyl/archival-p-id-v1")[..32]`) and hashed alone
+  under the `-v2` customizations, which carried no id, must give the two
+  digests the file pinned before NI-F11 (written out below), so that part of
+  the inventory is the one pinned independently of these changes;
 - field 9 must be the backing section this script builds from the fixture's
   description by the wire layout (`varint(len) || proof || pseudo_out ||
   varint(len) || backing_pubkey || tree_depth`).
 
-Modes: with no flag it checks the pinned digests and ids (exit 0, 1 on a
-mismatch, 2 when the file has no framed bytes to check, rule 47). With
-`--write` it writes `expected.auth_msgs_by_network` and `network_ids` from the
-framed bytes. Run with `python3 -I`; stdlib only.
+Modes: with no flag it checks the pinned framed bytes, digests and ids (exit 0,
+1 on a mismatch, 2 when the file has no framed bytes to check, rule 47). With
+`--write` it writes `expected.auth_msg_framed_by_network`,
+`expected.auth_msgs_by_network` and `network_ids`, each network's field 1
+computed here and fields 2-9 taken from the pinned bytes. Run with
+`python3 -I`; stdlib only.
 
 Usage: python3 -I scripts/kat/emission_auth_msg_oracle.py [--write]
 """
@@ -115,10 +126,27 @@ def backing_section(backing: dict) -> bytes:
     )
 
 
-def digests(framed: bytes) -> dict:
-    fields = [field for _, field in unframe(framed)]
+P_ID_DOMAIN = b"shekyl/archival-p-id-v2"
+# The persona id's formula before it carried the network's name: what field 1
+# held when the prior digests below were pinned.
+PRIOR_P_ID_DOMAIN = b"shekyl/archival-p-id-v1"
+
+
+def p_id(name: str, p_pubkey: bytes) -> bytes:
+    """The persona's id under the network's name (`archival-p-id-v2`)."""
+    return cs.frame(P_ID_DOMAIN, cs.name_id(name), [p_pubkey], 32)
+
+
+def with_field1(framed: bytes, field1: bytes) -> bytes:
+    """`framed` with its first field replaced by `field1`."""
+    (_, old), *_ = unframe(framed)
+    return cs.framed(field1) + framed[8 + len(old):]
+
+
+def digests(framed_by_network: dict) -> dict:
     out = {}
     for name in cs.NETWORKS:
+        fields = [field for _, field in unframe(framed_by_network[name])]
         nid = cs.network_id(name)
         out[name] = {
             role: cs.frame(custom, nid, fields, 64).hex()
@@ -133,28 +161,34 @@ def main() -> int:
     args = parser.parse_args()
     cs.anchor()
     doc = json.loads(VECTORS.read_text())
-    framed_hex = doc.get("expected", {}).get("auth_msg_framed_hex")
-    if not framed_hex:
+    pinned = doc.get("expected", {}).get("auth_msg_framed_by_network")
+    if not pinned:
         print("the vector file has no framed bytes", file=sys.stderr)
         return 2
-    framed = bytes.fromhex(framed_hex)
-    field9_at, field9 = unframe(framed)[8]
+    p_pubkey = repeated(doc["fixture"]["p_pubkey"])
+    # Fields 2-9 are network-blind: any network's pinned bytes carry them.
+    some = bytes.fromhex(next(iter(pinned.values())))
+    framed = {name: with_field1(some, p_id(name, p_pubkey)) for name in cs.NETWORKS}
+    prior = with_field1(some, cs.cshake256(p_pubkey, 32, s=PRIOR_P_ID_DOMAIN))
+    field9_at, field9 = unframe(prior)[8]
     if field9 != backing_section(doc["fixture"]["backing"]):
         print("field 9 is not the fixture's backing section", file=sys.stderr)
         return 1
-    for custom, pinned in PRIOR_V2.items():
-        if cs.cshake256(framed[:field9_at], 64, s=custom).hex() != pinned:
+    for custom, prior_pin in PRIOR_V2.items():
+        if cs.cshake256(prior[:field9_at], 64, s=custom).hex() != prior_pin:
             print(
                 f"the framed bytes do not give the prior {custom.decode()} digest",
                 file=sys.stderr,
             )
             return 1
+    framed_hex = {name: framed[name].hex() for name in cs.NETWORKS}
     computed = digests(framed)
     ids = {name: cs.network_id(name).hex() for name in cs.NETWORKS}
     customizations = {role: custom.decode() for role, custom in CUSTOMIZATIONS.items()}
     if args.write:
         doc["customizations"] = customizations
         doc["network_ids"] = ids
+        doc["expected"]["auth_msg_framed_by_network"] = framed_hex
         doc["expected"]["auth_msgs_by_network"] = computed
         VECTORS.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
         print(f"wrote {len(cs.NETWORKS)} networks x 2 roles to {VECTORS.relative_to(cs.ROOT)}")
@@ -164,6 +198,8 @@ def main() -> int:
         bad.append("customizations")
     if doc.get("network_ids") != ids:
         bad.append("network_ids")
+    if pinned != framed_hex:
+        bad.append("expected.auth_msg_framed_by_network")
     if doc["expected"].get("auth_msgs_by_network") != computed:
         bad.append("expected.auth_msgs_by_network")
     if bad:

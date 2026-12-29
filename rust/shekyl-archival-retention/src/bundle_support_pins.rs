@@ -35,7 +35,7 @@ fn a_support_bit_is_in_the_commitment_preimage() {
     let supported = twelve_with_one_support();
     assert_eq!(
         hex(bundle_commitment(&testnet(), &supported, &three).as_bytes()),
-        "1751828521b8e67c4ff7c19ed69f932020e027f94e45d42855597341d82174c45a090abcefbe2b75afdec8c048a026d7293e01f60ef88459be525491d769a670"
+        "cfa9d1132320dc94187e625ca60c8ff516c5e745e85dde33f6de9c47e4fb40be53c1220fda871c4ce07e45de0aa299afc05b33af93782095ec889cbf9250b507"
     );
     assert_ne!(
         bundle_commitment(&testnet(), &kept_at(H, 12, &[0x01, 0x0A]), &three),

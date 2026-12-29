@@ -323,6 +323,6 @@ fn install_submit(doors: &DoorMaker, rules: ChainRules, relay: RelayHandle, stem
         Arc::new(move |txid: TxHash| facts_origin(&relay, txid));
     shekyl_daemon_rpc::submit::install_production(
         doors.clone(),
-        SubmitEngine::new(rules.trust().network_id(), Some(origins), Some(stem)),
+        SubmitEngine::new(rules.trust().network(), Some(origins), Some(stem)),
     );
 }

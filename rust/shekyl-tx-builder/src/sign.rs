@@ -30,7 +30,7 @@ use std::num::NonZeroUsize;
 use rand_core::{CryptoRng, OsRng, RngCore};
 use zeroize::Zeroizing;
 
-use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf_with_key;
+use shekyl_crypto_pq::leaf_commitment::derive_pqc_leaf;
 use shekyl_crypto_pq::output::spend_key_image;
 use shekyl_crypto_pq::output::EncryptedOutputField;
 use shekyl_ct_balance::{verify_ct_balance, InputTerm, OutputTerm, PseudoOutBlinds};
@@ -766,19 +766,18 @@ pub(crate) fn prove_input_from_spend(
                 ),
             })?,
     );
-    let derived = derive_pqc_leaf_with_key(&combined64, input.output_index).map_err(|e| {
+    let pqc_leaf = derive_pqc_leaf(&combined64, input.output_index).map_err(|e| {
         TxBuilderError::PqcLeafDerivation {
             index,
             detail: e.to_string(),
         }
     })?;
-    let pqc_key = PqcKeyScalar::from_pqc_auth(SPEND_SLOT_SCHEME.id(), &derived.public_key)
+    let pqc_key = PqcKeyScalar::from_pqc_auth(SPEND_SLOT_SCHEME.id(), pqc_leaf.public_key())
         .ok_or_else(|| {
             TxBuilderError::MembershipSelfCheck(format!(
                 "input {index}: the PQC public key is not well formed for a spend slot"
             ))
         })?;
-    let pqc_leaf = derived.commitment;
     let derived_x = PqcLeafScalar::from_commitment_point(&pqc_leaf.point).ok_or_else(|| {
         TxBuilderError::PqcLeafDerivation {
             index,

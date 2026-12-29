@@ -168,6 +168,7 @@ use crate::rule_set::RuleSet;
 use crate::rules::Rule;
 use crate::verdict::{Locus, TxSlot, Verdict};
 use crate::view::ChainView;
+use shekyl_network::ChainNetwork;
 
 /// CEN-L7: the archival connect-writers, as the verdict's transition. What
 /// the C++ hooks refused with a `throw` — a bond post, serve credit or
@@ -199,11 +200,17 @@ impl Rule for L7 {
 /// `Ok(Ok(delta))` records CEN-L7 in `coverage`. `Ok(Err(_))` is a refusal
 /// at an input's locus. `Err(_)` is the view's fault or a [`Corrupt`]
 /// state the folds exposed. `count_memo` is the connecting block's hash
-/// and the memo keyed by it.
+/// and the memo keyed by it. `network` is the block's: an emission's
+/// persona id is framed under its name.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the connecting block's facts, the network and the coverage"
+)]
 pub(crate) fn transition<'id, V: ChainView<'id>>(
     view: &V,
     connecting: BlockHeight,
     rule_set: &RuleSet,
+    network: &ChainNetwork,
     candidate: &Candidate,
     accrual: AtomicUnits,
     count_memo: &mut count::CountMemo<'_>,
@@ -220,7 +227,7 @@ pub(crate) fn transition<'id, V: ChainView<'id>>(
                 slot: TxSlot::Listed(n),
                 input: i,
             };
-            if let Err(refusal) = transition.apply_input(view, input, locus)? {
+            if let Err(refusal) = transition.apply_input(view, network.name(), input, locus)? {
                 return Ok(Err(refusal));
             }
         }

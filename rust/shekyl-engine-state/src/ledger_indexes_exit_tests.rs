@@ -15,7 +15,6 @@ fn exit(seed: u8, block_height: u64, slot: u32) -> ExitTransfer {
     ExitTransfer {
         slot,
         details: mk_transfer(seed, block_height, Some(ki(seed))),
-        record_differs: false,
     }
 }
 

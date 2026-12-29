@@ -776,6 +776,20 @@ every stateless row precedes every view-bound row, so a block wrong in
 both is named by the stateless row (a coinbase whose extra does not parse
 is CEN-I19's at the miner slot, where the C++ names B4).
 
+**The network-bound rows (2026-12-27, `archival-p-id-v2`).** A persona's
+id is framed under the network's name (`frame("shekyl/archival-p-id-v2",
+name_id, [hybrid_sign_pk])`), so the two rows that recompute one — CEN-J11
+(the bond post's id is its key's) and CEN-J20 (the emission slot's key is
+the vin's persona) — need the network, and `tx_form` stays bytes-only with
+no name parameter. They are `TxNetworkRule`s: `judge_slot_stateless` binds
+the derived context to the caller's `ChainNetwork` (`TxContext::on_network`;
+one value carries the network's name and id) after `tx_form`, and runs both
+(`rules::run_tx_on_network`) before the signature sequence, before anything
+is stored or counted under the id. A transaction wrong in J11 or J20 and in
+a `tx_form` row is named by the `tx_form` row. `form` and the pool reach
+them through that one function, and a kept `StatelessPass` stands only
+under the same whole `ChainNetwork` (`standing_under`).
+
 **Every verification that needs no store runs in `form` — the third
 claim (2026-10-16, the switch PR's round 3).** Measured first: on the
 floor device a cap-depth switch whose promoted blocks each list one spend

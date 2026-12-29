@@ -1,7 +1,8 @@
 {
   "description": "C-1 connect-arm extraction KAT: wire blob + shekyl_archival_emission_vin_extract outputs",
   "emission_vin": {
-    "p_canonical_id_hex": "c21338ec86ee69f237b8d3bbb97b55e7fa18db8f01502c9f594fdae8a2dce8c0",
+    "p_canonical_id_hex": "2ae2f4380aabb57754beecfe09a26c1313219cfdd61948fca8cab66c8d730146",
+    "p_canonical_id_name_hex": "5e6f51beafca4a33dbc98267574fc1c8",
     "reward_amount_plain": [
       500,
       700

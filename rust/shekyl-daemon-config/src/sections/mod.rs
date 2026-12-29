@@ -268,6 +268,9 @@ pub struct MineAddress {
     pub x25519: [u8; 32],
     /// The ML-KEM encapsulation key.
     pub ml_kem: Vec<u8>,
+    /// The claim anchor the address carries, which a coinbase's record
+    /// binds.
+    pub claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor,
 }
 
 /// The miner's section.
@@ -753,6 +756,9 @@ fn mine_section(r: &mut Reader<'_>, network: Network) -> Mine {
                     spend: decoded.spend_key,
                     view: decoded.view_key,
                     x25519,
+                    claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                        decoded.claim_anchor,
+                    ),
                     ml_kem: decoded.ml_kem_encap_key,
                 }),
                 Err(error) => {

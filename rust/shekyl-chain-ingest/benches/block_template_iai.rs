@@ -121,6 +121,10 @@ fn operands(corpus: &[u8]) -> Operands {
                 .to_bytes(),
             x25519_pk: pk.x25519,
             ml_kem_ek: pk.ml_kem,
+            // The coinbase's record binds it; any 32 bytes serve.
+            claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                [0x4d; 32],
+            ),
         },
         // Pinned, so the instruction count does not move with the OS.
         tx_key: TxKey::seeded([0x77; 32]),
