@@ -2390,7 +2390,8 @@ async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
     assert!(
         carried.iter().any(|h| h.as_bytes() == txid.as_bytes()),
         "the accepted spend {txid} must be carried by the block that \
-         connected at height {after}; that block carries {carried:?}"
+         connected at height {after}; that block carries {carried:?}; daemon log tail:\n{}",
+        daemon.log_tail()
     );
 
     // The mined spend leaves the pool at the reconcile that follows its
