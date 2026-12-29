@@ -1104,7 +1104,7 @@ info:
   # another reason. A client that matched -29100 for a bad address adds
   # the eight arms. api_version stays 1.
   #
-  # 0.64.0 (follows 0.63.0): a release pays the stake's exit keys
+  # 0.65.0 (follows 0.64.0): a release pays the stake's exit keys
   # (STAKING_SERVICE.md §7), so collect_unstaked drains those to this
   # wallet's own address: the drain the wallet runs by itself at each
   # chain advance, asked for now (INPUT_GRAMMAR.md IG-Q135, ruled
@@ -1120,7 +1120,7 @@ info:
   # release (STS-Q14), and the send path's codes answer the rest. -29526's
   # data.cause keeps one word, pending; raced is retired. api_version
   # stays 1.
-  version: 0.64.0
+  version: 0.65.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1569,7 +1569,7 @@ components:
         # -29557 COLLECT_CLAIMS_OWED are RETIRED (never reuse): they answered
         # the collection that drained a released persona's own keys. A
         # release pays the exit keys, and the collection drains those on the
-        # send path, whose codes answer its refusals (0.64.0).
+        # send path, whose codes answer its refusals (0.65.0).
         # -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
         # plaintext daemon address on another computer, and RT-W12 deleted
         # the plaintext target. Recorded here so it is never reallocated.
@@ -2461,12 +2461,12 @@ components:
                                           holds the exit keys' outputs
                                           (data.cause "pending": wait for
                                           it to settle). "raced" is
-                                          retired (0.64.0)
+                                          retired (0.65.0)
           -29527 (RETIRED — never reuse)  was COLLECT_SYNCING. The
                                           collection drains the exit keys on
                                           the send path, whose codes answer
                                           a reference that cannot anchor
-                                          (0.64.0); the number is retired,
+                                          (0.65.0); the number is retired,
                                           not freed
           -29528 (RETIRED — never reuse)  was UNSTAKE_LOCAL_NODE_REQUIRED. RT-W12
                                           deleted the plaintext daemon
@@ -2477,7 +2477,7 @@ components:
                                           The collection's daemon queries
                                           are the send path's, whose codes
                                           answer an unreachable daemon
-                                          (0.64.0); the number is retired,
+                                          (0.65.0); the number is retired,
                                           not freed
           -29530 STAKE_STATE_UNREADABLE   open (staker): the sealed staking-scan
                                           state would not load; a staker does
@@ -2663,7 +2663,7 @@ components:
                                           claim owed comes before the
                                           release (STS-Q14), and the
                                           collection spends the exit keys,
-                                          which no claim spends (0.64.0);
+                                          which no claim spends (0.65.0);
                                           the number is retired, not freed
           -29558 SHARD_NODE_TOR_DOWN      get_shard_view: the
                                           daemon runs with Tor on and its own
