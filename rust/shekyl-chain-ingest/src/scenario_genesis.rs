@@ -111,6 +111,7 @@ impl<P: Pow> Scenario<P> {
             spend_public: recipient.spend_public,
             x25519_pk: recipient.x25519_pk,
             ml_kem_ek: recipient.ml_kem_ek.clone(),
+            claim_anchor: recipient.claim_anchor,
         };
         scenario.wallet = miner;
         scenario
@@ -152,6 +153,13 @@ impl<P: Pow> Scenario<P> {
     #[must_use]
     pub fn network_id(&self) -> NetworkId {
         self.rules.trust().network_id()
+    }
+
+    /// The network this chain is judged as, its name with its id
+    /// ([`Self::network_id`]): what a persona's id on it is framed under.
+    #[must_use]
+    pub fn network(&self) -> shekyl_network::ChainNetwork {
+        self.rules.trust().network()
     }
 }
 

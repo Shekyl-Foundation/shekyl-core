@@ -25,8 +25,9 @@ SHAKE256 and NIST SP 800-185's cSHAKE256 samples #3 and #4).
 
 What it cannot recompute without an ML-KEM / ML-DSA / FN-DSA / SLH-DSA
 implementation (the ML-KEM keys, the hybrid signing keys, the message-signing
-key, ``p_canonical_id``) stays self-pinned; each manifest lists those under
-``oracle_self_pinned``. Its primitives are anchored before use: the HKDF
+key) stays self-pinned; each manifest lists those under
+``oracle_self_pinned``. ``p_canonical_id`` is recomputed from the pinned
+identity key: the envelope frame under the network's name. Its primitives are anchored before use: the HKDF
 against RFC 5869 test case 1, Ed25519 against RFC 8032 test 1, the
 Edwards-to-Montgomery map against the base point (u = 9).
 
@@ -53,6 +54,7 @@ ADDRESS_DIR = "ADDRESS_DERIVATION_V3"
 ARCHIVAL_DIR = "ARCHIVAL_P_DERIVE_V2"
 EXIT_DIR = "ARCHIVAL_EXIT_DERIVE_V1"
 EXIT_OUTPUTS_DOMAIN = b"shekyl/release-exit-outputs-v1"
+P_CANONICAL_ID_DOMAIN = b"shekyl/archival-p-id-v2"
 # Amount-free output encoding, the same widths the Rust record sums.
 # Independent of the Rust consts: a width drift fails the length check below.
 _OUTPUT_KEY_LEN = 32
@@ -90,7 +92,7 @@ VIEW_INFO = b"shekyl-ed25519-view"
 KEM_INFO = b"shekyl-ml-kem-768"
 MLKEM_CHACHA_SEED_PREFIX = b"shekyl-mlkem-chacha-seed"
 ADDRESS_VERSION_V1 = 0x01
-CLASSICAL_ADDRESS_LEN = 1 + 32 + 32 + 48  # version, spend, view, SLH-DSA-192s pk
+CLASSICAL_ADDRESS_LEN = 1 + 32 + 32 + 48 + 32  # version, spend, view, SLH-DSA-192s pk, claim anchor
 ML_KEM_768_EK_LEN = 1184
 ML_KEM_768_DK_LEN = 2400
 
@@ -457,6 +459,13 @@ def check_archival(c: Checker, vectors: dict) -> set[str]:
         c.eq(vid + " spend_pk", spend_pk, exp["spend_pk_hex"])
         c.eq(vid + " view_pk", view_pk, exp["view_pk_hex"])
         c.eq(vid + " x25519_pk", ed25519_to_x25519(view_pk), exp["x25519_pk_hex"])
+        # The persona's id: the envelope frame of the pinned identity key
+        # under the network's name (`archival-p-id-v2`).
+        c.eq(
+            vid + " p_canonical_id",
+            cs.frame(P_CANONICAL_ID_DOMAIN, cs.name_id(net), [bytes.fromhex(exp["hybrid_sign_pk_hex"])], 32),
+            exp["p_canonical_id_hex"],
+        )
     return networks
 
 

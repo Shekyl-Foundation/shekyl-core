@@ -40,6 +40,7 @@ fn a_personas_keys_are_the_same_on_every_architecture() {
     let keys = derive_archival_p_keys(
         &[0x51; 64],
         &derive_exit_keys(&[0x51; 64], Network::Regtest, 3).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&[0x51; 64], Network::Regtest, 3),
     )
     .expect("derives");
     let mut public = Vec::new();
@@ -90,6 +91,7 @@ fn a_seeded_ml_dsa_signature_is_the_same_on_every_architecture() {
     let keys = derive_archival_p_keys(
         &[0x52; 64],
         &derive_exit_keys(&[0x52; 64], Network::Regtest, 1).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&[0x52; 64], Network::Regtest, 1),
     )
     .expect("derives");
     let signature = HybridEd25519MlDsa

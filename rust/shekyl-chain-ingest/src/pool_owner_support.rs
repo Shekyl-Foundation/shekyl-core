@@ -40,7 +40,7 @@ pub(crate) fn pool_owner(store: &Arc<ChainStore>, wall: UnixSeconds) -> OwnerThr
 /// network, and the pool's limits when a test sets its own.
 pub(crate) struct Under {
     pub(crate) rules: ChainRules,
-    pub(crate) network: shekyl_network::NetworkId,
+    pub(crate) network: shekyl_network::ChainNetwork,
     pub(crate) limits: Option<shekyl_mempool::Limits>,
     /// What one source may hold waiting, in bytes.
     pub(crate) source_budget: usize,
@@ -59,7 +59,7 @@ impl Under {
     pub(crate) fn harness() -> Self {
         Self {
             rules: RULES,
-            network: shekyl_network::HARNESS_NETWORK_ID,
+            network: shekyl_network::ChainNetwork::HARNESS,
             limits: None,
             source_budget: 1 << 20,
             budget: floor_budget(),

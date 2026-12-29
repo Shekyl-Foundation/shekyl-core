@@ -53,9 +53,9 @@ const CENSUS: &str = include_str!("../../../docs/design/CONSENSUS_RULE_CENSUS.md
 
 /// The ratchet's pinned section sizes. Lower a pin when a row leaves; a
 /// raise is a new hole and needs a ruling.
-const INPUT_RAW_EXPECTED: usize = 5;
+const INPUT_RAW_EXPECTED: usize = 3;
 const UNFRAMED_EXPECTED: usize = 2;
-const PENDING_EXPECTED: usize = 5;
+const PENDING_EXPECTED: usize = 4;
 
 /// The two rows that derive the bindings themselves (§2.4): `name_id` from
 /// the name, and the network id from the genesis hash.
@@ -74,7 +74,7 @@ const HEDGED_NONCES: [&str; 6] = [
 
 /// `input:<type>` (§2.4, closed) and the Rust type a site must take for it.
 /// `None`: no type exists yet, so every such row is in the ratchet.
-const INPUT_TYPES: [(&str, Option<&str>); 10] = [
+const INPUT_TYPES: [(&str, Option<&str>); 11] = [
     ("TxSignableHash", Some("TxSignableHash")),
     ("SigningPayloadHash", Some("SigningPayloadHash")),
     ("Framed32", Some("Framed32")),
@@ -85,6 +85,7 @@ const INPUT_TYPES: [(&str, Option<&str>); 10] = [
     ("SaltForKey", None),
     ("StaticPublic", Some("StaticPublic")),
     ("Mac1Tag", Some("Mac1Tag")),
+    ("ClaimAnchor", Some("ClaimAnchor")),
 ];
 
 /// `local:<why>` (§2.4, closed).

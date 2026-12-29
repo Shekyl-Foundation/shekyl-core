@@ -19,7 +19,7 @@
 //! is sent again when its sender's embargo fires, and the wallet offers its
 //! own unbroadcast sends again.
 
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -250,7 +250,7 @@ pub struct Pool {
     /// Taken at [`Pool::empty`]; admission, reconcile, and a template
     /// selection over this pool read it here rather than taking it again
     /// beside the rule set.
-    network: NetworkId,
+    network: ChainNetwork,
 }
 
 /// A tip the pool judged against, and the fork-choice work through it.
@@ -283,13 +283,13 @@ impl Pool {
     /// The chain view's.
     pub fn empty<'id, V: ChainView<'id>>(
         chain: &V,
-        network: NetworkId,
+        network: ChainNetwork,
     ) -> Result<Self, Fault<V::Fault>> {
         Ok(Self::with_limits(Limits::at(chain)?, network))
     }
 
     /// An empty pool under `limits`.
-    pub(crate) fn with_limits(limits: Limits, network: NetworkId) -> Self {
+    pub(crate) fn with_limits(limits: Limits, network: ChainNetwork) -> Self {
         Self {
             key_images: KeyImages::default(),
             shown_images: KeyImages::default(),
@@ -304,7 +304,7 @@ impl Pool {
 
     /// The network this pool judges under.
     #[must_use]
-    pub const fn network(&self) -> &NetworkId {
+    pub const fn network(&self) -> &ChainNetwork {
         &self.network
     }
 

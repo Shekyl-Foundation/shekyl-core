@@ -33,14 +33,14 @@ async fn mature(scenario: &mut Scenario<FreeHash>, chain: &mut Vec<Mined>, spend
 #[tokio::test]
 async fn the_change_split_keeps_the_value_in_the_output_it_names() {
     let mut scenario = Scenario::open("change-split");
-    let network = scenario.network_id();
+    let network = scenario.network();
     let wallet = scenario.wallet();
     let owner = Owner::miner(wallet);
     let mut chain = scenario.mine(maturity()).await;
 
     // The genesis coinbase, spent into equal outputs, every one owned.
     let at = connecting(&chain);
-    let mut spender = Spender::on(network, &chain);
+    let mut spender = Spender::on(*network.id(), &chain);
     let rate = scenario.connecting_default_rate().await;
     let sized =
         spender.spend_coinbase_paying(wallet, BlockHeight::ZERO, at, SIZING_FEE, MAX_OUTPUTS);

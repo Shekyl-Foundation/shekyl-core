@@ -450,21 +450,29 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
     }
     let records = block.archival.records();
     assert_eq!(records.len(), 2, "one insert per join");
-    assert_eq!(records[0].persona(), &first.id());
+    // The writes are in persona-key order, which is not the listing's: find
+    // each persona's.
+    let record_of = |persona: shekyl_types::PCanonicalId| {
+        records
+            .iter()
+            .find(|write| write.persona() == &persona)
+            .unwrap_or_else(|| panic!("a record for {persona:?}"))
+            .record()
+            .clone()
+    };
+    let joined = record_of(first.id());
     assert_eq!(
-        records[0].record().receipt_sign_pk,
-        key,
+        joined.receipt_sign_pk, key,
         "the record carries exactly the key the post committed"
     );
-    assert_eq!(records[0].record().bond_spend_pk, first.bond_spend());
-    assert_eq!(records[0].record().hybrid_pubkey, first.identity());
-    assert_eq!(records[1].persona(), &second.id());
+    assert_eq!(joined.bond_spend_pk, first.bond_spend());
+    assert_eq!(joined.hybrid_pubkey, first.identity());
+    let joined_second = record_of(second.id());
     assert_eq!(
-        records[1].record().receipt_sign_pk,
+        joined_second.receipt_sign_pk,
         second.receipt_key(),
         "each record carries its own persona's key"
     );
-    let joined = records[0].record().clone();
     assert_eq!(
         scenario.bond_record(first.id()).await.expect("read"),
         Some(joined.clone()),
@@ -472,7 +480,7 @@ async fn a_join_markets_receipt_key_is_the_records_and_a_release_leaves_it() {
     );
     assert_eq!(
         scenario.bond_record(second.id()).await.expect("read"),
-        Some(records[1].record().clone()),
+        Some(joined_second),
     );
     spender.push(&block);
 

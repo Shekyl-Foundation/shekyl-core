@@ -57,11 +57,12 @@ impl Message<ScanStep> for StakeEngine {
         // surface the join failure (`ScanJoin`) and the extraction failure
         // (`ScanStep`) via their `#[from]` conversions — structured, not
         // stringified.
+        let name = *self.network.name();
         let DualExtractOutput {
             mut result,
             trailing_key_images,
         } = tokio::task::spawn_blocking(move || {
-            run_dual_extractor(scanners, &known_personas, range, &blocks, &watch)
+            run_dual_extractor(scanners, &known_personas, &name, range, &blocks, &watch)
         })
         .await??;
         // Close arm (c)'s in-step blind spot: derive this step's discoveries

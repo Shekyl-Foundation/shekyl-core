@@ -250,10 +250,10 @@ pub(crate) fn assemble_tx_to_sign(
     let mut outputs = Vec::with_capacity(request.recipients.len() + 1);
     for recipient in &request.recipients {
         outputs.push(TxOutputContext::Payment {
-            dest: OutputDestination {
+            dest: Box::new(OutputDestination {
                 destination: recipient.destination.clone(),
                 rid: recipient.rid,
-            },
+            }),
             amount: recipient.amount_atomic_units.to_raw(),
         });
     }

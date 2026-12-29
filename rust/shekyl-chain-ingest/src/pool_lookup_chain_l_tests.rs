@@ -108,7 +108,7 @@ struct Pair {
 impl Pair {
     fn empty(store: &ChainStore, rules: &ChainRules) -> Self {
         at_tip(store, rules, |view, _| {
-            let network = rules.trust().network_id();
+            let network = rules.trust().network();
             Self {
                 told: Pool::empty(view, network).expect("the limits read"),
                 never: Pool::empty(view, network).expect("the limits read"),
@@ -384,7 +384,7 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
     ))
     .unwrap_or_else(|fault| panic!("the forged corpus: {fault}"));
 
-    let network = rules.trust().network_id();
+    let network = rules.trust().network();
     let mut seen = Seen::default();
     let mut pools: Option<Pair> = None;
     let mut rival: Option<Transaction> = None;
@@ -402,7 +402,7 @@ async fn over_chain_l_a_reconcile_by_lookup_leaves_the_pool_the_door_does() {
                 if let Some(pair) = pools.as_mut() {
                     if rival.is_none() {
                         rival = at_tip(&store, &rules, |_, at| {
-                            rival_of(&candidate, &seen, parent, network, &at)
+                            rival_of(&candidate, &seen, parent, *network.id(), &at)
                         });
                         if let Some(rival) = &rival {
                             pair.offer(&store, &rules, std::slice::from_ref(rival), &mut tally);

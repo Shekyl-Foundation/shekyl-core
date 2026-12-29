@@ -40,7 +40,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_crypto_pq::account::{normalize_seed, MASTER_SEED_BYTES, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors, ArchivalPKeys,
+};
 use shekyl_crypto_pq::kem::HybridKemPublicKey;
 use shekyl_scanner::bench_fixtures::{
     bound, build_typical_case_scannable_block, fixture_prunable, fresh_tx_key,
@@ -97,7 +99,12 @@ fn persona() -> Result<ArchivalPKeys, String> {
     let master = master_seed();
     let exit = derive_exit_keys(&master, Network::Regtest, SLOT)
         .map_err(|e| format!("derive exit keys: {e}"))?;
-    derive_archival_p_keys(&master, &exit).map_err(|e| format!("derive persona: {e}"))
+    derive_archival_p_keys(
+        &master,
+        &exit,
+        &derive_slot_claim_anchors(&master, Network::Regtest, SLOT),
+    )
+    .map_err(|e| format!("derive persona: {e}"))
 }
 
 /// A funding block carrying one output addressed to the harness persona.
@@ -110,6 +117,7 @@ fn funding_block(keys: &ArchivalPKeys) -> ScannableBlock {
         1,
         &kem,
         keys.custody.spend_pk.as_canonical_bytes(),
+        keys.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }
@@ -182,13 +190,14 @@ fn spawn_actor() -> Result<StakeEngineHandle, String> {
         shekyl_p_store::BodyStore::open_ephemeral(shekyl_p_store::StoreKey::from_bytes([0x5a; 32]))
             .map_err(|e| e.to_string())?;
     // The fire lane scans; it assembles no spend, so no signature is made
-    // under this id.
+    // under this network's id.
+    let net = keys.net().chain_network();
     Ok(StakeEngineHandle::spawn(
         BTreeMap::from([(slot, keys)]),
         BTreeSet::from([slot]),
         Some(slot),
         bodies,
-        [0; 16],
+        net,
         crate::engine::prover_owner::ProverHandle::spawn(),
     ))
 }
@@ -408,8 +417,12 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     let master = master_seed();
     let exit = derive_exit_keys(&master, network, SLOT)
         .map_err(|e| format!("derive wallet exit keys: {e}"))?;
-    let keys = derive_archival_p_keys(&master, &exit)
-        .map_err(|e| format!("derive wallet persona: {e}"))?;
+    let keys = derive_archival_p_keys(
+        &master,
+        &exit,
+        &derive_slot_claim_anchors(&master, network, SLOT),
+    )
+    .map_err(|e| format!("derive wallet persona: {e}"))?;
     let scanner = crate::engine::pscan::persona_scanner::guaranteed_scanner_for_persona(&keys)
         .map_err(|e| format!("scanner: {e}"))?;
     let b0 = chain(build_typical_case_scannable_block(1, &fresh_tx_key()), None);
@@ -440,6 +453,7 @@ pub async fn run_arm3_fire(scratch_dir: &std::path::Path) -> Result<Arm3FireRepo
     let out = crate::engine::pscan::scan_step::run_dual_extractor(
         vec![(SLOT, scanner)],
         &known_personas,
+        &keys.net().name_id(),
         range,
         &blocks,
         &crate::engine::pscan::scan_step::KeyImageWatchSet::new(),

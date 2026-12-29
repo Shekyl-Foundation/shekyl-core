@@ -51,7 +51,7 @@ fn judge_under(candidate: Candidate, rule_set: &RuleSet) -> Verdict<()> {
             seed: BlockHash::NULL,
             target: expected_target(&MockChain::default(), rule_set),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,

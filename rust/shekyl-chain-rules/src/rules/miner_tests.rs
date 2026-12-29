@@ -56,7 +56,7 @@ fn judge_on(chain: &MockChain, candidate: Candidate) -> Verdict<()> {
             seed: expected_seed(chain),
             target: expected_target(chain, &RuleSet::GENESIS),
             references: &references,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -776,7 +776,7 @@ fn a_g2_failure_is_refused_before_any_longhash() {
             seed: expected_seed(&chain),
             target: expected_target(&chain, &RuleSet::GENESIS),
             references: &expected_references(&chain, &unpaired),
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &no_hash,
         FormAttempt::FIRST,
@@ -858,7 +858,7 @@ fn same_body_row(chain: &MockChain, candidate: Candidate, row: CenRow) {
             seed,
             target,
             references: &references,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &no_hash,
         FormAttempt::FIRST,
@@ -884,7 +884,7 @@ fn same_body_row(chain: &MockChain, candidate: Candidate, row: CenRow) {
             Ok(judged) => judged,
             Err(refused) => panic!("{row:?}: judge_header refused: {refused}"),
         };
-        match form_judged(candidate, &judged, &references, &crate::HARNESS_NETWORK_ID) {
+        match form_judged(candidate, &judged, &references, &crate::HARNESS_NETWORK) {
             Err(refused) => assert_eq!(refused.rule, row, "form_judged"),
             Ok(_) => panic!("{row:?}: form_judged accepted"),
         }

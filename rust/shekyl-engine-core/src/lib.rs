@@ -192,6 +192,7 @@ pub mod __test_helpers {
         use crate::engine::stake_engine::serving::receipt_key::ResidentReceiptKey;
         use crate::engine::stake_engine::StakeEngineHandle;
         let p_slot = PSlot::from_raw(slot);
+        let net = keys.net().chain_network();
         let bodies = shekyl_p_store::BodyStore::open_ephemeral(
             shekyl_p_store::StoreKey::from_bytes([0x5a; 32]),
         )
@@ -202,8 +203,8 @@ pub mod __test_helpers {
             Some(p_slot),
             bodies,
             // The holder signs receipts, never a spend: no signature is
-            // made under this id.
-            [0; 16],
+            // made under this network's id.
+            net,
             crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let key = ResidentReceiptKey::new(&stake, p_slot);

@@ -44,12 +44,12 @@ MSG_SIGN_DST = b"shekyl/msg-sign-v2"
 LAYOUT_VERSION = 2
 MODE_SPEND = 0x01
 
-# (name, segment, message). The 113-byte segment is a v1 address's length
-# (version, spend key, view key, SLH key); the empty and the long ones hold
+# (name, segment, message). The 145-byte segment is a v1 address's length
+# (version, spend key, view key, SLH key, claim anchor); the empty and the long ones hold
 # the u16 length prefix to its framing at both ends.
 CASES = (
-    ("v1-length-segment", bytes(range(113)), b"shekyl message-signing KAT"),
-    ("empty-message", bytes(range(113)), b""),
+    ("v1-length-segment", bytes(range(145)), b"shekyl message-signing KAT"),
+    ("empty-message", bytes(range(145)), b""),
     ("empty-segment", b"", b"shekyl message-signing KAT"),
     ("long-segment-binary-message", bytes(i % 251 for i in range(300)), bytes(range(256)) * 2),
 )

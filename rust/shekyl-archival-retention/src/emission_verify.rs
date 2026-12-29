@@ -51,7 +51,7 @@ use shekyl_crypto_pq::signature::{
 use shekyl_fcmp::proof::{verify_membership_only, ShekylFcmpProof};
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_network::envelope::Framed64;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::{CurveTreeRoot, TxSignableHash};
 use thiserror::Error;
 
@@ -768,7 +768,7 @@ pub fn emission_vin_verify_backing(
 ///
 /// `reward_commits` and `tx_signable` are the same tx-level context the
 /// wallet builder signed over; a destination swap or cross-tx replay changes
-/// the recomputed message and both signatures reject. `network_id` is the
+/// the recomputed message and both signatures reject. `network` is the
 /// verifying node's (its trust's, `NETWORK_IDENTITY.md` NI-F11): an emission
 /// signed for another network recomputes to another message and is refused
 /// here, whatever proofs the transaction carries.
@@ -776,9 +776,9 @@ pub fn emission_vin_verify_auth(
     vin: &ArchivalRewardEmissionVin,
     reward_commits: &[RewardCommit],
     tx_signable: &TxSignableHash,
-    network_id: &NetworkId,
+    network: &ChainNetwork,
 ) -> Result<AuthVerified, EmissionVerifyError> {
-    let msgs = vin.auth_msgs(network_id, reward_commits, tx_signable)?;
+    let msgs = vin.auth_msgs(network, reward_commits, tx_signable)?;
 
     // Auth-B: the key's leaf binding is step 6's in-circuit opening (PL-D3).
     verify_hybrid_auth(

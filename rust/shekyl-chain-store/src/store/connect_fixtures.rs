@@ -79,6 +79,12 @@ impl Identity {
         self.trust().network_id()
     }
 
+    /// The network the chain is judged as: [`Self::network_id`] and the name
+    /// a persona's id on it is framed under.
+    pub(super) fn network(self) -> shekyl_network::ChainNetwork {
+        self.trust().network()
+    }
+
     /// The miner every coinbase the fixtures build pays, and the wallet a
     /// spend of one is made from.
     pub(super) fn miner(self) -> &'static MinerWallet {
@@ -427,7 +433,7 @@ pub(super) fn formed_as<'id, V: HeaderView<'id>>(
         seed,
         target: expected_target(view, rules)?,
         references: &references,
-        network: identity.network_id(),
+        network: identity.network(),
     };
     let substrate = identity.substrate();
     match form(candidate, &claims, &substrate, FormAttempt::FIRST) {

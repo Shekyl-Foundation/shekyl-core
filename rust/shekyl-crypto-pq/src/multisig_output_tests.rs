@@ -7,6 +7,7 @@
 //! every member opening it, and spends from any `m` members verifying.
 
 use super::*;
+use crate::claim_key::ClaimAnchor;
 use crate::kem::{HybridKemSecretKey, HybridX25519MlKem, KeyEncapsulation};
 use crate::multisig::{
     verify_multisig, MultisigKeyBlob, MultisigSigContainer, HYBRID_SCHEME_ID_MULTISIG,
@@ -26,6 +27,8 @@ struct Group {
     b: [u8; 32],
     group_sk: HybridKemSecretKey,
     member_sks: Vec<HybridKemSecretKey>,
+    /// The anchor the address carries, as a member reads it.
+    anchor: ClaimAnchor,
 }
 
 fn kem_pubkey_bytes(pk: &crate::kem::HybridKemPublicKey) -> Vec<u8> {
@@ -51,11 +54,13 @@ fn group(n: u8, m: u8) -> Group {
         m,
         b_group,
         y_group,
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         kem_pubkey_bytes(&group_pk),
         member_pks.iter().map(kem_pubkey_bytes).collect(),
     )
     .unwrap();
     Group {
+        anchor: ClaimAnchor::from_wire_unverified(*address.group_anchor()),
         address,
         b: b.to_bytes(),
         group_sk,
@@ -85,7 +90,15 @@ fn member_view<'a>(g: &'a Group, i: u8) -> MultisigMemberView<'a> {
         m_required: g.address.m_required(),
         member_kem_secret: &g.member_sks[usize::from(i)],
         network: &NET,
+        group_anchor: g.anchor,
     }
+}
+
+/// The amount `out` pays, as the group's scan decrypts it.
+fn amount_of(g: &Group, out: &MultisigOutputData, index: u64) -> u64 {
+    let wire = out.enc_amount_wire();
+    crate::output::decrypt_amount(&group_ss(g, out), wire.ciphertext(), wire.tag(), index)
+        .expect("the group decrypts its output's amount")
 }
 
 fn entry_view<'a>(
@@ -118,10 +131,12 @@ fn open_as(
     open_multisig_entry(
         &group_ss(g, out),
         index,
+        amount_of(g, out, index),
         &member_view(g, i),
         &entry_view(out, i, out_idx, n, enc_key_hashes),
         leaf,
     )
+    .map(|opened| opened.committed_form)
 }
 
 fn own_ciphertext<'a>(out: &'a MultisigOutputData, i: u8, n: u8) -> MemberOwnCiphertext<'a> {
@@ -163,6 +178,7 @@ fn check_group_keys_agrees_with_construct_multisig_output() {
             a.m_required(),
             b,
             y,
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             group_kem,
             members,
         )
@@ -547,11 +563,80 @@ fn a_member_cannot_open_another_members_slot() {
         open_multisig_entry(
             &group_ss(&g, &out),
             0,
+            amount_of(&g, &out, 0),
             &view,
             &entry_view(&out, 1, 0, g.address.n_total(), &out.enc_key_hashes),
             &out.pqc_leaf.entry_bytes(),
-        ),
-        Err(MultisigReceiveError::MemberKeyHash)
+        )
+        .err(),
+        Some(MultisigReceiveError::MemberKeyHash)
+    );
+}
+
+/// The record binds the group's anchor and the output's amount (`OKC-D2`):
+/// the receive check rebuilds the entry with the anchor the group's address
+/// carries and the amount the commitment opened at. A record written for
+/// another anchor, or read at another amount, differs beside the group's
+/// point: the coin opens, is the group's and is marked to be moved, and is
+/// never a `LeafMismatch` (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+#[test]
+fn the_receive_check_binds_the_group_anchor_and_the_amount() {
+    let g = group(3, 2);
+    let amount = 5_000;
+    let out = construct_multisig_output(
+        tx_key().output_positions(1).at(0).unwrap(),
+        &g.address,
+        amount,
+        &NET,
+    )
+    .unwrap();
+    let leaf = out.pqc_leaf.entry_bytes();
+    let entry = entry_view(&out, 0, 0, g.address.n_total(), &out.enc_key_hashes);
+    let open = |view: &MultisigMemberView<'_>, amount: u64| {
+        open_multisig_entry(&group_ss(&g, &out), 0, amount, view, &entry, &leaf)
+    };
+    let record_differs = |opened: Result<OpenedGroupEntry, MultisigReceiveError>| {
+        opened.expect("the group's point opens").record_differs
+    };
+    assert!(!record_differs(open(&member_view(&g, 0), amount)));
+    let other = ClaimAnchor::from_wire_unverified([0x3c; 32]);
+    let mut elsewhere = member_view(&g, 0);
+    elsewhere.group_anchor = other;
+    assert!(record_differs(open(&elsewhere, amount)));
+    assert!(record_differs(open(&member_view(&g, 0), amount + 1)));
+}
+
+/// §12.5's split for a group: another record beside the group's point is
+/// the group's coin, marked to be moved; another point is `LeafMismatch`.
+#[test]
+fn another_record_is_marked_and_another_point_is_refused() {
+    let g = group(3, 2);
+    let out = construct_multisig_output(
+        tx_key().output_positions(1).at(0).unwrap(),
+        &g.address,
+        5_000,
+        &NET,
+    )
+    .unwrap();
+    let entry = entry_view(&out, 0, 0, g.address.n_total(), &out.enc_key_hashes);
+    let open = |leaf: &[u8; PQC_LEAF_ENTRY_LEN]| {
+        open_multisig_entry(
+            &group_ss(&g, &out),
+            0,
+            amount_of(&g, &out, 0),
+            &member_view(&g, 0),
+            &entry,
+            leaf,
+        )
+    };
+    let mut other_record = out.pqc_leaf.entry_bytes();
+    other_record[PQC_LEAF_ENTRY_LEN - 1] ^= 1;
+    assert!(open(&other_record).expect("the point opens").record_differs);
+    let mut other_point = out.pqc_leaf.entry_bytes();
+    other_point[0] ^= 1;
+    assert_eq!(
+        open(&other_point).err(),
+        Some(MultisigReceiveError::LeafMismatch)
     );
 }
 
@@ -612,8 +697,9 @@ fn a_lie_about_one_members_hash_is_caught_by_every_member() {
         .map(|h| h.try_into().unwrap())
         .collect();
     let committed = MultisigCommittedForm::new(g.address.m_required(), lied_hashes).unwrap();
-    let lied_leaf = pqc_leaf_commitment(&ss, index, &committed.to_bytes())
+    let lied_leaf = pqc_leaf_opening(&ss, index, &committed.to_bytes())
         .unwrap()
+        .with_record(&g.anchor, amount_of(&g, &out, index))
         .entry_bytes();
     assert_eq!(
         open_as(&g, &out, index, 1, g.address.n_total(), &lied, &lied_leaf),
@@ -660,8 +746,10 @@ fn a_damaged_entry_or_leaf_is_refused_by_name() {
         open_as(&g, &out, index, 0, g.address.n_total(), &tampered, &leaf),
         Err(MultisigReceiveError::HashesUndecryptable)
     );
+    // A byte of the point: another record beside the group's point is not
+    // a refusal (§12.5).
     let mut other_leaf = leaf;
-    other_leaf[40] ^= 1;
+    other_leaf[0] ^= 1;
     assert_eq!(
         open_as(
             &g,
@@ -680,22 +768,26 @@ fn a_damaged_entry_or_leaf_is_refused_by_name() {
         open_multisig_entry(
             &group_ss(&g, &out),
             index,
+            amount_of(&g, &out, index),
             &member_view(&g, 0),
             &entry_view(&out, 0, 1, g.address.n_total(), &out.enc_key_hashes),
             &leaf,
-        ),
-        Err(MultisigReceiveError::HashesUndecryptable)
+        )
+        .err(),
+        Some(MultisigReceiveError::HashesUndecryptable)
     );
     // An entry that names a different group size.
     assert_eq!(
         open_multisig_entry(
             &group_ss(&g, &out),
             index,
+            amount_of(&g, &out, index),
             &member_view(&g, 0),
             &entry_view(&out, 0, 0, 2, &out.enc_key_hashes),
             &leaf,
-        ),
-        Err(MultisigReceiveError::GroupSize)
+        )
+        .err(),
+        Some(MultisigReceiveError::GroupSize)
     );
 }
 
@@ -767,6 +859,7 @@ fn rebuild(
         g.address.m_required(),
         *g.address.b_group(),
         y_group,
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         g.address.group_kem_pubkey().to_vec(),
         members,
     )
@@ -818,7 +911,9 @@ fn duplicate_decrypted_key_hashes_are_refused() {
         .map(|chunk| chunk.try_into().unwrap())
         .collect();
     let committed = MultisigCommittedForm::new(g.address.m_required(), key_hashes).unwrap();
-    let leaf = pqc_leaf_commitment(&ss, index, &committed.to_bytes()).unwrap();
+    let leaf = pqc_leaf_opening(&ss, index, &committed.to_bytes())
+        .unwrap()
+        .with_record(&g.anchor, amount_of(&g, &out, index));
     for i in 0..g.address.n_total() {
         assert_eq!(
             open_as(

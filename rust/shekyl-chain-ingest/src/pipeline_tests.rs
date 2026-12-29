@@ -90,7 +90,7 @@ fn formed(
             seed,
             target,
             references: &references,
-            network: shekyl_network::HARNESS_NETWORK_ID,
+            network: shekyl_network::ChainNetwork::HARNESS,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
