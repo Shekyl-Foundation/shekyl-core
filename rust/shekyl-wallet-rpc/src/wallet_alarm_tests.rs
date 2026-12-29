@@ -18,10 +18,10 @@ use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
 
-use super::operator_alarm_result;
+use super::wallet_alarm_result;
 
 fn wire(alarms: &OperatorAlarms) -> Value {
-    serde_json::to_value(operator_alarm_result(&alarms.board())).expect("serialize")
+    serde_json::to_value(wallet_alarm_result(&alarms.board())).expect("serialize")
 }
 
 /// Wait, bounded, until the board says what `done` asks.
@@ -54,7 +54,7 @@ fn alarm_key(row: &Value) -> Option<String> {
 /// A fresh board on the wire: every condition, in the board's order, each
 /// one `{"disarmed": "unreported"}` with a `null` fault, and nothing
 /// outstanding. Pinned whole, so a renamed keyword or a dropped row is a
-/// diff here. Red edit: skip a disarmed row in `operator_alarm_result`, or
+/// diff here. Red edit: skip a disarmed row in `wallet_alarm_result`, or
 /// write `fault` only when it is set.
 #[test]
 fn a_fresh_board_reads_every_row_unreported_on_the_wire() {

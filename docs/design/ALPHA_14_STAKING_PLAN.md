@@ -62,7 +62,7 @@ Nine rows, five ownership packages and the staking service remain. One of them c
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance. None of the three fields exists | SL-D13 | Wallet lane | Nothing |
 | The wallet server follows its own network's schedule. `shekyl-wallet-rpc` has no row for a shortened settlement schedule, so it cannot follow the local walk's daemon | SL-D15 (finding §3.15) | Wallet lane | Nothing. The local walk needs it |
-| Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
+| Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `wallet_alarm` | Nothing |
 | A traffic source for the alpha.14 testnet from its genesis. The stress harness still calls `stake_in` (shekyl-dev issue 48) | This plan | Rick's transaction bot and the stress harness | The new stake verbs |
 | **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Its secret steps stay there, proofs run on a prover with no long-term key, and no owner waits on a proof (Rick, 2026-12-23: the funding at the input cap took 81 s on the floor). Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3`, `OW-R4` | Wallet lane | Package 1 |
 | **Owners, package 2:** the persistence owner | `OW-R5` | Wallet lane | Package 3 |

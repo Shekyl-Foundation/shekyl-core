@@ -835,7 +835,7 @@ pub struct ShardAlarmResult {
 }
 wire_names!(["shard"] struct ShardAlarmResult { last_check, alarms });
 
-/// A condition the wallet watches on the operator's behalf (`operator_alarm`,
+/// A condition the wallet watches on the operator's behalf (`wallet_alarm`,
 /// OA-1). One row per condition, every condition, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -868,7 +868,7 @@ pub enum AlarmConditionView {
     ServeAwake,
 }
 
-/// Why a condition is not being checked right now (`operator_alarm`).
+/// Why a condition is not being checked right now (`wallet_alarm`).
 /// Rendered as "not checked", never as healthy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -896,7 +896,7 @@ pub enum DisarmedReasonView {
     FirstCheckPending,
 }
 
-/// Whether a condition is being checked (`operator_alarm`): one key, its
+/// Whether a condition is being checked (`wallet_alarm`): one key, its
 /// value `null` or the reason it is not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -906,12 +906,12 @@ pub enum ArmingView {
     /// Not checked, and why.
     Disarmed(DisarmedReasonView),
 }
-wire_names!(["operator alarm"] enum ArmingView {
+wire_names!(["wallet alarm"] enum ArmingView {
     Armed(held),
     Disarmed(held),
 });
 
-/// Why the persona's Tor is degraded (`operator_alarm`, `transport-degraded`):
+/// Why the persona's Tor is degraded (`wallet_alarm`, `transport-degraded`):
 /// one key, its value `null`. Where the fault is one `daemon_status` names
 /// (§23), the key is that one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -956,7 +956,7 @@ pub enum TransportCauseView {
     /// wallet starts no other until the program is restarted.
     Unproven(()),
 }
-wire_names!(["operator alarm"] enum TransportCauseView {
+wire_names!(["wallet alarm"] enum TransportCauseView {
     OutboundBlocked(held),
     DirectoryUnreachable(held),
     ClockSkew(held),
@@ -976,7 +976,7 @@ wire_names!(["operator alarm"] enum TransportCauseView {
     Unproven(held),
 });
 
-/// What is wrong (`operator_alarm`): one key, the alarm, its value the
+/// What is wrong (`wallet_alarm`): one key, the alarm, its value the
 /// payload object or `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1124,7 +1124,7 @@ pub enum AlarmView {
         epoch: Nullable<u64>,
     },
 }
-wire_names!(["operator alarm"] enum AlarmView {
+wire_names!(["wallet alarm"] enum AlarmView {
     TransportDegraded { cause },
     VanguardStateRedrawn(held),
     VanguardStateUnpersisted(held),
@@ -1152,7 +1152,7 @@ wire_names!(["operator alarm"] enum AlarmView {
     ServeSlept { epoch },
 });
 
-/// Why the serving host's start is held (`operator_alarm`, `serve-held`):
+/// Why the serving host's start is held (`wallet_alarm`, `serve-held`):
 /// one key, its value `null`. `offline` and `degraded` are `daemon_status`'s
 /// words, `behind` is `sync_status`'s and `peerless` is `tx_alarm`'s, each
 /// for the same fact.
@@ -1170,7 +1170,7 @@ pub enum ServeHoldCauseView {
     /// The wallet could not read its node.
     Unread(()),
 }
-wire_names!(["operator alarm"] enum ServeHoldCauseView {
+wire_names!(["wallet alarm"] enum ServeHoldCauseView {
     Offline(held),
     Degraded(held),
     Behind(held),
@@ -1178,19 +1178,19 @@ wire_names!(["operator alarm"] enum ServeHoldCauseView {
     Unread(held),
 });
 
-/// A fault and the incident it belongs to (`operator_alarm`).
+/// A fault and the incident it belongs to (`wallet_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmIncidentView {
     /// The incident: a counter this open session mints, from 1. It names
-    /// one continuous fault, and is what `operator_alarm_acknowledge`
+    /// one continuous fault, and is what `wallet_alarm_acknowledge`
     /// takes back. Not persisted; a reopen starts again.
     pub incident: u64,
     /// What is wrong.
     pub alarm: AlarmView,
 }
-wire_names!(["operator alarm"] struct AlarmIncidentView { incident, alarm });
+wire_names!(["wallet alarm"] struct AlarmIncidentView { incident, alarm });
 
-/// One condition's row (`operator_alarm`).
+/// One condition's row (`wallet_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmRowView {
     /// Which condition.
@@ -1201,10 +1201,10 @@ pub struct AlarmRowView {
     /// disarmed, `null` means unknown, not healthy.
     pub fault: Nullable<AlarmIncidentView>,
 }
-wire_names!(["operator alarm"] struct AlarmRowView { condition, arming, fault });
+wire_names!(["wallet alarm"] struct AlarmRowView { condition, arming, fault });
 
 /// A fault whose condition has cleared but whose damage stands, waiting for
-/// the operator's acknowledgment (`operator_alarm`).
+/// the operator's acknowledgment (`wallet_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmOutstandingView {
     /// The incident to acknowledge.
@@ -1214,37 +1214,37 @@ pub struct AlarmOutstandingView {
     /// What was wrong.
     pub alarm: AlarmView,
 }
-wire_names!(["operator alarm"] struct AlarmOutstandingView { incident, condition, alarm });
+wire_names!(["wallet alarm"] struct AlarmOutstandingView { incident, condition, alarm });
 
-/// `operator_alarm` result (OA-1): every condition the wallet watches for
+/// `wallet_alarm` result (OA-1): every condition the wallet watches for
 /// the operator, and the faults awaiting acknowledgment. It carries no onion
 /// address, no service id and no clock reading but durations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OperatorAlarmResult {
+pub struct WalletAlarmResult {
     /// One row per condition, all of them, in a fixed order.
     pub conditions: Vec<AlarmRowView>,
     /// Oldest incident first.
     pub unacknowledged: Vec<AlarmOutstandingView>,
 }
-wire_names!(["operator alarm"] struct OperatorAlarmResult { conditions, unacknowledged });
+wire_names!(["wallet alarm"] struct WalletAlarmResult { conditions, unacknowledged });
 
-/// `operator_alarm_acknowledge` params.
+/// `wallet_alarm_acknowledge` params.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OperatorAlarmAcknowledgeParams {
+pub struct WalletAlarmAcknowledgeParams {
     /// The incident the operator was shown.
     pub incident: u64,
 }
-wire_names!(["operator alarm"] struct OperatorAlarmAcknowledgeParams { incident });
+wire_names!(["wallet alarm"] struct WalletAlarmAcknowledgeParams { incident });
 
-/// `operator_alarm_acknowledge` result.
+/// `wallet_alarm_acknowledge` result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OperatorAlarmAcknowledgeResult {
+pub struct WalletAlarmAcknowledgeResult {
     /// Whether an outstanding fault carried that incident and was cleared.
     /// `false` changes nothing, so repeating an acknowledgment is harmless.
     pub acknowledged: bool,
 }
-wire_names!(["operator alarm"] struct OperatorAlarmAcknowledgeResult { acknowledged });
+wire_names!(["wallet alarm"] struct WalletAlarmAcknowledgeResult { acknowledged });
 
 /// `discard_pending_tx` result (empty object).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
