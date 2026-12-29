@@ -343,8 +343,8 @@ mod tests {
             ),
             (
                 UserPendingPost::CollectUnstaked,
-                "unstake_facade.rs",
-                include_str!("unstake_facade.rs"),
+                "collect.rs",
+                include_str!("collect.rs"),
             ),
             (
                 UserPendingPost::Stake,
@@ -364,9 +364,9 @@ mod tests {
             // file, never that they are the same site — so a file could hold
             // the variant in an unrelated match arm and an `enter` call for a
             // DIFFERENT variant and satisfy the pin with no registration for
-            // this one. That is live for `unstake_facade.rs`, which is pinned
-            // twice (Unstake and CollectUnstaked): under the old form, one
-            // surviving `enter` site covered both rows.
+            // this one. A file pinned for two variants is where that bites:
+            // under the two-needle form, one surviving `enter` site would
+            // cover both rows.
             //
             // It held only because the variant path happens to appear nowhere
             // in these files except inside its own `enter(` call — a property
