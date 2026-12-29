@@ -368,9 +368,10 @@ const SEATS: u64 = 63;
 /// seats, so a model asked again inside that batch plans another span
 /// into the place the first was to take.
 ///
-/// Red edit: `Owner::event` and `Owner::room` hand what a batch raises
-/// straight to the model. The owner logs a body request planned with no
-/// place, and the node stands at `SEATS + 8` blocks.
+/// Red edit: `Owner::raise` hands what a batch raises straight to the
+/// model, and runs the batch it asks for inside the one draining. The
+/// owner logs a body request planned with no place, and the node stands
+/// at `SEATS + 8` blocks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_span_offered_in_a_batch_leaves_the_next_request_its_place() {
     logs();

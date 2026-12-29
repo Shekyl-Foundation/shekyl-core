@@ -545,11 +545,12 @@ Where the code contradicted this document, and what was built instead.
   place a request later in the same batch was to take, and that request
   was never sent
   (`a_span_offered_in_a_batch_leaves_the_next_request_its_place`).
-  The batch publishes its frontier and its stall after that delivery
-  (`Owner::commit` in the sync owner). An offer spends the model's seats
-  when it is planned; a refusal freezes them at zero and the room sample
-  restores the door's count. Publishing before the sample reads the spent
-  count, and a node that was stalled logs that it is no longer stalled
-  and then that it is stalled again. Two room asks with nothing raised
-  between them are one sample, taken when the batch commits
+  Only the delivery loop publishes (`Owner::drain` in the sync owner). It
+  runs a batch, delivers what the batch raised, runs the batch each
+  delivery returns, depth first, and publishes the frontier and the stall
+  line once, when nothing is left. No batch runs inside another, and no
+  line is published from a model that has heard part of what a batch
+  raised, such as a refused offer without the room sample after it. Two
+  room asks with nothing raised between them are one sample, taken when
+  the loop reaches it
   (`a_room_sample_beside_another_with_nothing_between_is_one_sample`).

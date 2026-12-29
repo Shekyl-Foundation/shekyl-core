@@ -680,11 +680,12 @@ fn a_body_request_with_no_place_is_told_as_unsent_for_no_place() {
 }
 
 /// Two room samples with nothing raised between them are one sample: the
-/// sample reads the door when the batch commits, so the second ask, beside
-/// the first, reads that same door. An event between them is a different
-/// sample. A nested batch's sample is its own and is not in this queue.
+/// sample reads the door when the delivery loop reaches it, so the second
+/// ask, beside the first, reads that same door. An event between them is a
+/// different sample. A later batch's sample is its own and is not in this
+/// queue.
 ///
-/// Red edit: in [`Raised::room`], drop the check against the last item, or
+/// Red edit: in [`Raised::push`], drop the check against the last item, or
 /// collapse every room in the queue rather than only one sitting at the
 /// back. The first makes two asks of one door two samples; the second
 /// drops the sample that follows an event.
@@ -696,16 +697,16 @@ fn a_room_sample_beside_another_with_nothing_between_is_one_sample() {
     use shekyl_p2p_session::SocketId;
 
     let mut raised = Raised::new();
-    raised.room();
-    raised.room();
+    raised.push(RaisedItem::Room);
+    raised.push(RaisedItem::Room);
     assert!(
         matches!(raised.items.as_slice(), [RaisedItem::Room]),
         "two asks of one door: {:?}",
         raised.items.len()
     );
     let session = Session::new(SocketId::from_ffi(5).expect("an id"));
-    raised.event(Event::SessionClosed { session });
-    raised.room();
+    raised.push(RaisedItem::Event(Event::SessionClosed { session }));
+    raised.push(RaisedItem::Room);
     assert!(
         matches!(
             raised.items.as_slice(),
