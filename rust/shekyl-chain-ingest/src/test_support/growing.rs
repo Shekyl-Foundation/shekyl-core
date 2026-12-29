@@ -81,6 +81,12 @@ impl Growing {
         &self.hashes
     }
 
+    /// The network id the chain's transactions are built under: a join's
+    /// registered exit outputs bind it (`REGISTERED_EXIT_OUTPUTS.md` REO-D7).
+    pub fn network(&self) -> &shekyl_network::NetworkId {
+        self.spender.network()
+    }
+
     /// A real spend, for the block connecting next, of the coinbase that
     /// matured for it: block `height − FIRST_SPEND_HEIGHT`'s, at
     /// `family`'s fee. `None` while no coinbase has matured. Along a

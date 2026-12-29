@@ -162,6 +162,7 @@ pub(in crate::engine::stake_engine) fn daemon_of_kind(
             bonded_total_atomic: 0,
             bad_interval_count: 0,
             last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }),
         epochs: Vec::new(),
     })))
@@ -648,6 +649,7 @@ impl Rpc for ScheduledDaemon {
                     bonded_total_atomic: 0,
                     bad_interval_count: 0,
                     last_served: crate::engine::emission_source::ServeAnchor::OutsideWindow,
+                    exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
                 }),
                 epochs: Vec::new(),
             })

@@ -45,7 +45,8 @@ use std::io::{self, BufRead, Read, Write};
 use shekyl_crypto_hash::keccak256;
 use shekyl_types::archival::{ReceiptSignPk, RECEIPT_SIGN_PK_LEN};
 use shekyl_types::{
-    ArchivalLength, BlockHash, CtBaseHash, KeyImage, PCanonicalId, PrefixHash, MAX_HOLDINGS_SHARDS,
+    ArchivalLength, BlockHash, CtBaseHash, ExitOutputsHash, KeyImage, PCanonicalId, PrefixHash,
+    MAX_HOLDINGS_SHARDS,
 };
 
 use crate::bytes::{read_array, read_byte};
@@ -673,6 +674,11 @@ pub enum BondPostKind {
         receipt_sign_pk: ReceiptSignPk,
         /// Serving endpoint: 32-byte onion pubkey, mandatory on JoinMarket.
         endpoint: [u8; BOND_POST_ENDPOINT_LEN],
+        /// The hash of the release's two outputs, built ahead
+        /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1): the record keeps it, and
+        /// the release that returns this bond must pay outputs that hash
+        /// to it (CEN-J38). Fixed width, after the endpoint.
+        exit_outputs: ExitOutputsHash,
     },
     /// Any non-JoinMarket post kind — no `bond_spend_pk`, no receipt key and
     /// no endpoint on the wire. The byte must not be the JoinMarket tag
@@ -713,6 +719,7 @@ impl BondPost {
                 bond_spend_pk,
                 receipt_sign_pk,
                 endpoint,
+                exit_outputs,
             } => {
                 w.write_all(&[BOND_POST_KIND_JOINMARKET])?;
                 write_varint(bond_spend_pk.len(), w)?;
@@ -720,6 +727,7 @@ impl BondPost {
                 write_varint(RECEIPT_SIGN_PK_LEN, w)?;
                 w.write_all(receipt_sign_pk.as_bytes())?;
                 w.write_all(endpoint)?;
+                w.write_all(exit_outputs.as_bytes())?;
             }
             BondPostKind::Other(post_kind) => {
                 // `Other` is non-JoinMarket by contract; carrying the JoinMarket
@@ -760,6 +768,7 @@ impl BondPost {
                 bond_spend_pk,
                 receipt_sign_pk,
                 endpoint: read_array(r)?,
+                exit_outputs: ExitOutputsHash::from_bytes(read_array(r)?),
             }
         } else {
             BondPostKind::Other(post_kind)
@@ -826,7 +835,7 @@ impl BondPost {
 /// Release and every other `Other` post are one arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BondInputKind {
-    /// JoinMarket: spend key, receipt key, and endpoint.
+    /// JoinMarket: spend key, receipt key, endpoint and exit-outputs hash.
     JoinMarket,
     /// One kind byte and the holdings. No spend key, receipt, or endpoint.
     Other,
@@ -846,6 +855,7 @@ pub fn bond_post_input_len(kind: BondInputKind, holdings: &Holdings) -> usize {
             bond_spend_pk: key.clone(),
             receipt_sign_pk: ReceiptSignPk::from_bytes([0u8; RECEIPT_SIGN_PK_LEN]),
             endpoint: [0u8; BOND_POST_ENDPOINT_LEN],
+            exit_outputs: ExitOutputsHash::from_bytes([0u8; 32]),
         },
         BondInputKind::Other => BondPostKind::Other(0),
     };

@@ -212,7 +212,11 @@ impl SlashChain {
                 BlockHeight::from_raw(FIRST_POST_COINBASE),
                 height,
                 FEE,
-                Some(&persona.join(shard_set(vec![unserved, served]), ENDPOINT)),
+                Some(&persona.join(
+                    shard_set(vec![unserved, served]),
+                    ENDPOINT,
+                    &scenario.network_id(),
+                )),
             )
         };
         let one_early = riding(&self.drive.chain, &self.drive.scenario, early);

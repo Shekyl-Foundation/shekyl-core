@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_chain_rules::newest_admissible_reference;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
+use shekyl_crypto_pq::exit_outputs::RELEASE_OUTPUTS;
 use shekyl_crypto_pq::held_key_image::{
     held_key_image, HeldKeyImage, HoldingSpendKey, KeyImageOutput,
 };
@@ -241,6 +242,13 @@ impl Spender {
             spender.push(block);
         }
         spender
+    }
+
+    /// The id of the network the chain is: what a join's registered hash
+    /// binds ([`crate::Persona::join`]).
+    #[must_use]
+    pub fn network(&self) -> &shekyl_network::NetworkId {
+        &self.network
     }
 
     /// This spender with its spends anchored where a wallet anchors them
@@ -1455,6 +1463,16 @@ impl SpendShape<'_> {
             (2..=shekyl_wire::transaction::MAX_OUTPUTS).contains(&outputs),
             "a spend pays two outputs at least and the output cap at most"
         );
+        // A release pays its two outputs to the slot's exit keys under the
+        // slot's release key: the outputs its join registered (CEN-J38).
+        let release = bond.and_then(|b| b.release_outputs.as_ref());
+        if release.is_some() {
+            assert!(
+                outputs == RELEASE_OUTPUTS && !matches!(split, Split::Funding { .. }),
+                "a release pays its two registered outputs"
+            );
+        }
+        let recipient = release.map_or(recipient, |r| &r.exit);
         // Inputs in strict-descending key-image order (CEN-I5), as the
         // engine's `sign_bridge` orders them before signing; the prefix
         // hash, the signer's inputs and the pseudo-outs all follow it.
@@ -1527,10 +1545,13 @@ impl SpendShape<'_> {
                 }
             })
             .collect();
-        #[cfg(feature = "seeded-rng")]
-        let tx_key = spend_tx_key(seeds.as_ref(), connecting, &key_images[0]);
-        #[cfg(not(feature = "seeded-rng"))]
-        let tx_key = spend_tx_key();
+        let tx_key = match release {
+            Some(release) => release.custody.release_tx_key(),
+            #[cfg(feature = "seeded-rng")]
+            None => spend_tx_key(seeds.as_ref(), connecting, &key_images[0]),
+            #[cfg(not(feature = "seeded-rng"))]
+            None => spend_tx_key(),
+        };
         // The outputs come from the one placer every wallet-built spend
         // uses, so the forge's spends are the transactions a wallet makes:
         // recipient `i` lands at position `π(i)`, the order the transaction

@@ -63,7 +63,7 @@ async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
             BlockHeight::ZERO,
             height,
             FEE,
-            Some(&bonded.join(complete_tree(), ENDPOINT)),
+            Some(&bonded.join(complete_tree(), ENDPOINT, spender.network())),
         );
         chain.push(
             scenario
@@ -79,7 +79,7 @@ async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
     {
         let spender = Spender::on(scenario.network_id(), &chain);
         let height = next(&chain);
-        let mut post = signer.join_post(complete_tree(), ENDPOINT);
+        let mut post = signer.join_post(complete_tree(), ENDPOINT, spender.network());
         assert_eq!(
             p_canonical_id_from_hybrid_pubkey(scenario.network().name(), &post.hybrid_public_key),
             signer.id(),

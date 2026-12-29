@@ -163,7 +163,7 @@ impl Forge {
             first_coinbase,
             connecting,
             SIZING_FEE,
-            Some(&sizing.join(holdings.clone(), ENDPOINT)),
+            Some(&sizing.join(holdings.clone(), ENDPOINT, spender.network())),
             &Recipient::persona(first.keys()),
         );
         let fee = fee_at(&sized, rate);
@@ -198,7 +198,7 @@ impl Forge {
                         )
                         .with_signing_seed(&seeds.persona_signing(slot));
                         let recipient = Recipient::persona(persona.keys());
-                        let join = persona.join(holdings.clone(), ENDPOINT);
+                        let join = persona.join(holdings.clone(), ENDPOINT, spender.network());
                         let body = spender.drawing(spend_seeds).spend_coinbase_to(
                             wallet,
                             coinbase,
