@@ -537,20 +537,29 @@ async fn unread_request_bytes_do_not_truncate_the_served_shard() {
     // bytes this endpoint sent correctly.
     let payload: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
     let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let mut s = crate::test_support::connect(ep.target())
+    let s = crate::test_support::connect(ep.target())
         .await
         .expect("connect");
-    s.write_all(good_get_shard_0().as_bytes())
+    let (mut rd, mut wr) = tokio::io::split(s);
+    wr.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");
     // Never answered — no keep-alive — and exactly the unread remainder
-    // that provokes the reset.
-    s.write_all(&vec![b'q'; 64 * 1024])
-        .await
-        .expect("write trailing bytes");
+    // that provokes the reset. Written from its own task, as Tor, the
+    // endpoint's real peer, reads and writes independently: a client that
+    // wrote it all before reading would wait on the endpoint's receive
+    // buffer (8 KiB for a Unix socket on macOS) while the endpoint waited
+    // on it to read the response, and only the stall cut would part them.
+    let trailing = tokio::spawn(async move {
+        wr.write_all(&vec![b'q'; 64 * 1024])
+            .await
+            .expect("write trailing bytes");
+        wr
+    });
 
     let mut out = Vec::new();
-    s.read_to_end(&mut out).await.expect("read response");
+    rd.read_to_end(&mut out).await.expect("read response");
+    let _wr = trailing.await.expect("the trailing write's task");
     assert!(head_of(&out).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(
         payload_tail(&out, payload.len()),
@@ -575,32 +584,39 @@ async fn a_slow_reader_is_not_reset_before_it_reads_the_shard() {
     // which is precisely the condition close_gracefully exists to clear.
     let payload: Vec<u8> = (0..256 * 1024u32).map(|i| (i % 251) as u8).collect();
     let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let mut s = crate::test_support::connect(ep.target())
+    let s = crate::test_support::connect(ep.target())
         .await
         .expect("connect");
-    s.write_all(good_get_shard_0().as_bytes())
+    let (mut rd, mut wr) = tokio::io::split(s);
+    wr.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");
-    s.write_all(&vec![b'q'; 64 * 1024])
-        .await
-        .expect("write trailing bytes");
-    // Half-close so the drain observes EOF and the server's close completes
-    // promptly. Without this the server sits in close_gracefully until
-    // DRAIN_TIMEOUT, and the read below would race that 2s window rather
-    // than testing what happens after the close — the unread bytes that
-    // provoke the reset are already queued either way.
-    s.shutdown()
-        .await
-        .expect("half-close the client write side");
+    // The trailing bytes go from their own task, for the reason the sibling
+    // test gives: written before the read, they would wait on the
+    // endpoint's receive buffer where it is small (macOS).
+    let trailing = tokio::spawn(async move {
+        wr.write_all(&vec![b'q'; 64 * 1024])
+            .await
+            .expect("write trailing bytes");
+        // Half-close so the drain observes EOF and the server's close
+        // completes promptly. Without this the server sits in
+        // close_gracefully until DRAIN_TIMEOUT, and the read below would
+        // race that 2s window rather than testing what happens after the
+        // close.
+        wr.shutdown()
+            .await
+            .expect("half-close the client write side");
+    });
 
     // Do not read yet. The response sits in the send buffer while the server
     // drains and closes; only then does this client collect it.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let mut out = Vec::new();
-    s.read_to_end(&mut out)
+    rd.read_to_end(&mut out)
         .await
         .expect("a peer with unread request bytes must still receive its response");
+    trailing.await.expect("the trailing write's task");
     assert!(head_of(&out).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(
         payload_tail(&out, payload.len()),
