@@ -290,6 +290,18 @@ pub trait MiningFacts: Send + Sync {
     ///
     /// [`FactsFault::NotReady`] when no mining control was supplied.
     fn withdrawn(&self) -> Pending<'_, Diagnostic>;
+
+    /// Wait for a job built after this call: the first block
+    /// `dev_block_generate` mines (Rick 2026-12-29). Asks the node's
+    /// follower for a pass, and resolves once a pass begun after the ask
+    /// has posted its job, so the job was built on every admission made
+    /// before the call. `Some` is the refusal that ended the wait instead,
+    /// as [`Self::withdrawn`] reads it, a stop among them.
+    ///
+    /// # Errors
+    ///
+    /// [`FactsFault::NotReady`] when no mining control was supplied.
+    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>>;
 }
 
 /// A mining handle.
@@ -650,6 +662,10 @@ impl MiningFacts for MiningAbsent {
     }
 
     fn withdrawn(&self) -> Pending<'_, Diagnostic> {
+        Box::pin(async { Err(FactsFault::NotReady) })
+    }
+
+    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>> {
         Box::pin(async { Err(FactsFault::NotReady) })
     }
 }

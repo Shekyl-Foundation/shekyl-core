@@ -386,6 +386,10 @@ impl Drop for StartedMiner {
 /// and the wait ends when it becomes so: no miner can move the tip without
 /// a job. A posted job, and a withdrawal the next pass replaces, is waited
 /// out, before the wait as during it ([`MiningFacts::withdrawn`]).
+/// A miner this call starts is started once the follower has posted a job
+/// built after the call ([`MiningFacts::fresh_job`]), so the first block
+/// can list every spend the pool showed before it; a refusal or a stop
+/// ends that wait as it ends the wait for the tip.
 /// The wait also ends when `watch` is stopped, which a listener does as
 /// the node stops: the miner this call started is stopped, and the answer
 /// is `mine.stopping`.
@@ -431,6 +435,21 @@ pub async fn dev_block_generate(
                 .param("chain_height", start.to_raw().to_string()),
         ));
     };
+    // The first block is mined on a job built after every admission made
+    // before this call (Rick 2026-12-29). A job posted before the call can
+    // predate a spend the pool showed, and a miner started on it mines a
+    // block without that spend. A miner already running is left on its
+    // job: this call does not restart it. One that stops between this read
+    // and the start is a miner this call then starts on the posted job.
+    if !on_the_mining_lane(mining, lane, |facts| facts.running()).await? {
+        let fresh = tokio::select! {
+            fresh = mining.fresh_job() => fresh.map_err(RpcError::from)?,
+            () = watch.stopping() => return Err(stopping()),
+        };
+        if let Some(why) = fresh {
+            return Err(RpcError::new(ErrorClass::NotReady, why));
+        }
+    }
     // The guard is the lane job's value. Dropping this call while
     // `start_until` is still joining leaves that job running; when it then
     // spawns a miner, the value nobody receives is dropped and stops it. A
@@ -466,13 +485,7 @@ pub async fn dev_block_generate(
             Ok(why) => RpcError::new(ErrorClass::NotReady, why),
             Err(fault) => RpcError::from(fault),
         }),
-        () = watch.stopping() => Err(RpcError::new(
-            ErrorClass::NotReady,
-            Diagnostic::new(
-                codes::STOPPING,
-                "the node is stopping; it mines no more blocks",
-            ),
-        )),
+        () = watch.stopping() => Err(stopping()),
     };
     started.stop().await?;
     // A block the miner delivered before the stop can still be on its way
@@ -503,6 +516,17 @@ pub async fn dev_block_generate(
         height: Height(end.tip().map_or(0, shekyl_types::BlockHeight::to_raw)),
         hash: blocks,
     })
+}
+
+/// `dev_block_generate`'s answer when the node stops first.
+fn stopping() -> RpcError {
+    RpcError::new(
+        ErrorClass::NotReady,
+        Diagnostic::new(
+            codes::STOPPING,
+            "the node is stopping; it mines no more blocks",
+        ),
+    )
 }
 
 /// `dev_chain_pop { count }`, an armed lever (DX-Q3, Q7): pop that many
@@ -673,6 +697,10 @@ mod tests {
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             Box::pin(std::future::pending())
         }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
+        }
     }
 
     /// A watch the listener has not stopped.
@@ -807,6 +835,10 @@ mod tests {
         }
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             Box::pin(async { Ok(Diagnostic::new(codes::SYNCING, "the node is not synced")) })
+        }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
         }
     }
 
@@ -1042,6 +1074,10 @@ mod tests {
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             Box::pin(async { Ok(Diagnostic::new(codes::SYNCING, "the node is not synced")) })
         }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
+        }
     }
 
     /// **The verdict is read after the door has answered what the miner
@@ -1150,6 +1186,10 @@ mod tests {
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             unreachable!("a short bound is refused before the wait")
         }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
+        }
     }
 
     /// A door whose tip wait must not be polled: the short refusal returns
@@ -1248,6 +1288,10 @@ mod tests {
         }
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             Box::pin(std::future::pending())
+        }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
         }
     }
 
@@ -1361,6 +1405,10 @@ mod tests {
         }
         fn withdrawn(&self) -> crate::mining_facts::Pending<'_, Diagnostic> {
             Box::pin(std::future::pending())
+        }
+
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+            Box::pin(async { Ok(None) })
         }
     }
 

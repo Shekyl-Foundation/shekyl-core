@@ -44,6 +44,7 @@
 //! own inbox is the receiver whose exit ends a wait for the door's answer.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_block_template::MinerKeys;
@@ -54,7 +55,7 @@ use shekyl_mempool::owner::{NodeDoor, NotReconciled};
 use shekyl_mempool::PoolFault;
 use shekyl_miner::{FoundClose, FoundInbox, Generation, Job, JobBoard};
 use shekyl_wire::Transaction;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 use crate::connector::{FactsStop, TipChanged};
 use crate::pow::Pow;
@@ -255,6 +256,56 @@ impl Posting {
     }
 }
 
+/// Asks for a job built after the ask: the first block
+/// `dev_block_generate` mines (Rick 2026-12-29). A job posted before the
+/// call can predate a spend the pool showed before it, in the window
+/// between that admission and the pass it wakes, and a miner started on
+/// that job mines a block without the spend.
+///
+/// An ask is a number. A pass reads the newest one when it begins, before
+/// it reconciles the pool, and answers it when it posts. Every read the
+/// pass makes of the pool goes through the pool's owner, after every
+/// message sent to it before the ask, so a job that answers an ask was
+/// built on every admission made before it. A pass that posts nothing
+/// answers nothing: a seed not yet warm leaves the job in place, and the
+/// pass that follows when the seed is built answers the ask. A withdrawal
+/// is said on the posting as before, and ends a wait the way
+/// [`Posting::refusal`] says.
+#[derive(Debug, Default)]
+pub struct JobAsks {
+    asked: AtomicU64,
+    answered: AtomicU64,
+    wake: Notify,
+}
+
+impl JobAsks {
+    /// Ask for a job built after this call, and wake the follower for it.
+    /// The number returned is what [`Self::answers`] is asked about.
+    pub fn ask(&self) -> u64 {
+        let ask = self.asked.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        self.wake.notify_one();
+        ask
+    }
+
+    /// Whether a job built after `ask` has been posted. The follower
+    /// answers before it posts, so a reader woken by the posting's change
+    /// reads the answer with it.
+    #[must_use]
+    pub fn answers(&self, ask: u64) -> bool {
+        self.answered.load(Ordering::SeqCst) >= ask
+    }
+
+    /// The newest ask, read as a pass begins.
+    fn newest(&self) -> u64 {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    /// A pass that began after `ask` posted its job.
+    fn answer(&self, ask: u64) {
+        self.answered.fetch_max(ask, Ordering::SeqCst);
+    }
+}
+
 /// The miner's inbox and chain sync's state.
 pub struct MinerFeed {
     /// Where found blocks arrive. Closed when the service stops, which
@@ -279,6 +330,8 @@ pub struct JobSeat {
     pub miner: MinerFeed,
     /// Where the follower says what the board holds.
     pub posting: watch::Sender<Posting>,
+    /// Asks for a job built after the ask ([`JobAsks`]).
+    pub asks: Arc<JobAsks>,
     /// The witness ring every template draws its `0x0C` commitment from
     /// (`SO-D12` increment 4c). The bundle producer, when the node runs
     /// one, files from the same ring.
@@ -337,6 +390,7 @@ struct Seated {
     keys: Option<MinerKeys>,
     sync: Option<watch::Receiver<SyncState>>,
     posting: watch::Sender<Posting>,
+    asks: Arc<JobAsks>,
     witness: Arc<shekyl_bundle_producer::WitnessRing>,
 }
 
@@ -374,6 +428,7 @@ pub(crate) async fn follow<P>(
             keys,
             miner: MinerFeed { found, sync },
             posting,
+            asks,
             witness,
         }) => {
             let close = found.close_handle();
@@ -386,6 +441,7 @@ pub(crate) async fn follow<P>(
                     keys,
                     sync: Some(sync),
                     posting,
+                    asks,
                     witness,
                 }),
                 Some(SinkJoin {
@@ -413,11 +469,16 @@ pub(crate) async fn follow<P>(
     // Only then: a `Resident` change is every lease taken and returned.
     let mut resident = shared.pow().resident();
     let mut awaited: Option<shekyl_types::BlockHash> = None;
+    // An ask wakes the follower as the pool's shown set does ([`JobAsks`]).
+    let asks = seat.as_ref().map(|seat| Arc::clone(&seat.asks));
     loop {
         if shared.stopping() {
             break;
         }
         let tip = *tips.borrow_and_update();
+        // Read before the pass reaches the pool: this pass's job answers
+        // every ask made before this read ([`JobAsks`]).
+        let asked = asks.as_deref().map_or(0, JobAsks::newest);
         // The list names this tip's seeds before a job on one is posted:
         // the miner's warm loan is granted only on a listed seed.
         if !shared.ranked_now().await {
@@ -443,7 +504,7 @@ pub(crate) async fn follow<P>(
             match (&seat.keys, state) {
                 (None, _) => seat.withdraw(NoJob::NoAddress),
                 (Some(_), SyncState::Synced) => {
-                    awaited = post(&shared, seat, &postings).await;
+                    awaited = post(&shared, seat, &postings, asked).await;
                     // [`Unbuilt::Retry`]: one more build at this tip. The
                     // pass reconciles the pool on the way in, and a body
                     // that left is left out. A second retry in this same
@@ -484,9 +545,16 @@ pub(crate) async fn follow<P>(
                 _ => std::future::pending().await,
             }
         };
+        let asked_again = async {
+            match asks.as_deref() {
+                Some(asks) => asks.wake.notified().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             changed = tips.changed() => if changed.is_err() { break },
             () = seed_built => awaited = None,
+            () = asked_again => {}
             // The sync owner is gone: nothing says this node is synced
             // any more. That is "behind" — the job is withdrawn on the
             // next pass — not a reason to stop following the chain.
@@ -564,7 +632,8 @@ where
 /// Build and post the job for the block after the tip (`template`
 /// module docs). The ranked list already names the tip's seeds. A seed
 /// whose cache is not built yet leaves the current job, and is returned:
-/// the follower builds again when it is.
+/// the follower builds again when it is. A posted job answers `asked`,
+/// the newest ask when the pass began ([`JobAsks`]).
 ///
 /// The build runs on a blocking thread and asks for no hashing job: one
 /// more blocking task than the permits (`shekyl-node`, "Blocking
@@ -573,6 +642,7 @@ async fn post<P>(
     shared: &Arc<Shared<P>>,
     seat: &Seated,
     postings: &Postings,
+    asked: u64,
 ) -> Option<shekyl_types::BlockHash>
 where
     P: Pow,
@@ -687,6 +757,7 @@ where
         kept.pop_first();
     }
     drop(kept);
+    seat.asks.answer(asked);
     seat.posting.send_replace(Posting::Posted(generation));
     None
 }

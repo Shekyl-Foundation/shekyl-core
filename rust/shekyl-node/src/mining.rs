@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shekyl_chain_ingest::connector::TipChanged;
-use shekyl_chain_ingest::follower::{NoJob, Posting, Unbuilt};
+use shekyl_chain_ingest::follower::{JobAsks, NoJob, Posting, Unbuilt};
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::handles::MiningFacts;
 use shekyl_daemon_rpc::mining_facts::{
@@ -149,6 +149,8 @@ type ArmHook = Box<dyn FnOnce(&MinerStop) + Send>;
 /// posting state and the chain's tip.
 pub(crate) struct Watched {
     pub(crate) posting: watch::Receiver<Posting>,
+    /// Asks for a job built after the ask, answered with the posting.
+    pub(crate) asks: Arc<JobAsks>,
     pub(crate) tips: watch::Receiver<TipChanged>,
 }
 
@@ -209,6 +211,8 @@ pub struct MiningControl {
     /// `None` is `auto`, the host's parallelism.
     threads: Option<NonZeroUsize>,
     posting: watch::Receiver<Posting>,
+    /// Asks for a job built after the ask ([`MiningFacts::fresh_job`]).
+    asks: Arc<JobAsks>,
     /// The chain's tip, as the connector publishes it: a posted job is
     /// served only while it is the next block of this tip (N2, one
     /// template per tip). Between a block connecting and the follower's
@@ -244,6 +248,7 @@ impl MiningControl {
             address: configured.address,
             threads: configured.threads,
             posting: watches.posting,
+            asks: watches.asks,
             tips: watches.tips,
             miner: Mutex::new(None),
             drain: DrainGate::default(),
@@ -630,6 +635,28 @@ impl MiningFacts for MiningControl {
                 Err(_) => NoJob::Stopped,
             };
             Ok(no_job_diagnostic(&why))
+        })
+    }
+
+    /// Asks the follower for a pass, and waits on the posting until a
+    /// pass begun after the ask has posted, or until
+    /// [`MiningFacts::refusal`] is `Some`. A closed watch is a stop.
+    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>> {
+        let mut posting = self.posting.clone();
+        let asks = Arc::clone(&self.asks);
+        Box::pin(async move {
+            let ask = asks.ask();
+            let refused = match posting
+                .wait_for(|now| {
+                    now.refusal().is_some()
+                        || (matches!(now, Posting::Posted(_)) && asks.answers(ask))
+                })
+                .await
+            {
+                Ok(now) => now.refusal().cloned(),
+                Err(_) => Some(NoJob::Stopped),
+            };
+            Ok(refused.as_ref().map(no_job_diagnostic))
         })
     }
 

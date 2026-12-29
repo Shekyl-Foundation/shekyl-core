@@ -2380,6 +2380,7 @@ fn miner_follow(
                 keys: None,
                 miner: crate::follower::MinerFeed { found, sync },
                 posting,
+                asks: Arc::default(),
                 witness: Arc::new(shekyl_bundle_producer::WitnessRing::new(
                     shekyl_network::HARNESS_NETWORK_ID,
                 )),

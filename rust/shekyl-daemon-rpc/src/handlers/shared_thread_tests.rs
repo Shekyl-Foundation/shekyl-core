@@ -253,6 +253,10 @@ impl MiningFacts for HeldStop {
     fn withdrawn(&self) -> Pending<'_, Diagnostic> {
         Box::pin(std::future::pending())
     }
+
+    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// **A miner slow to stop holds up only the miner's calls.** While
