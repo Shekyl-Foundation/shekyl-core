@@ -1,0 +1,223 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! Linux, FreeBSD and macOS: `mmap`, `mprotect`, `mlock`, `madvise` and
+//! `minherit`.
+
+use core::ffi::c_void;
+use core::ptr::NonNull;
+
+use super::OsFailure;
+use crate::{LockLimit, Step};
+
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+compile_error!(
+    "shekyl-locked-pages knows how to keep a page out of a core dump and out of a forked \
+     child on Linux, FreeBSD and macOS only"
+);
+
+/// Unix marks a page and needs nothing undone at the drop beyond the unmap.
+pub(super) const EXCLUSION_IS_REGISTERED: bool = false;
+
+fn errno() -> i64 {
+    i64::from(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
+}
+
+fn failed(step: Step) -> OsFailure {
+    OsFailure {
+        step,
+        code: Some(errno()),
+    }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn page_size() -> usize {
+    // SAFETY: `sysconf` reads a configuration value and touches no memory
+    // of ours.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    // A system that cannot say its page size has none smaller than 4 KiB.
+    usize::try_from(page)
+        .ok()
+        .filter(|p| *p > 0)
+        .unwrap_or(4096)
+}
+
+/// Map `total` bytes, readable and writable, then take every access from
+/// the first page and the last.
+#[allow(unsafe_code)]
+pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
+    // SAFETY: an anonymous private mapping at an address of the kernel's
+    // choosing; nothing of ours is at the address it returns.
+    let base = unsafe {
+        libc::mmap(
+            core::ptr::null_mut(),
+            total,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON,
+            -1,
+            0,
+        )
+    };
+    if base == libc::MAP_FAILED {
+        return Err(failed(Step::Map));
+    }
+    let base = NonNull::new(base.cast::<u8>()).ok_or(OsFailure::no_code(Step::Map))?;
+    let last = total - page;
+    // SAFETY: the first and the last page are inside the mapping just made,
+    // and nothing refers to them yet.
+    let guarded = unsafe {
+        libc::mprotect(base.as_ptr().cast::<c_void>(), page, libc::PROT_NONE) == 0
+            && libc::mprotect(
+                base.as_ptr().add(last).cast::<c_void>(),
+                page,
+                libc::PROT_NONE,
+            ) == 0
+    };
+    if !guarded {
+        let failure = failed(Step::Guard);
+        unmap(base, total);
+        return Err(failure);
+    }
+    Ok(base)
+}
+
+#[allow(unsafe_code)]
+pub(super) fn lock(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: `body` and `len` are a mapped body's; locking changes no byte.
+    if unsafe { libc::mlock(body.as_ptr().cast::<c_void>(), len) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::Lock))
+    }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn unlock(body: NonNull<u8>, len: usize) {
+    // SAFETY: as `lock`. The unmap that follows releases the lock anyway;
+    // the result is not needed.
+    let _ = unsafe { libc::munlock(body.as_ptr().cast::<c_void>(), len) };
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: advice on a mapped body; it changes no byte.
+    if unsafe { libc::madvise(body.as_ptr().cast::<c_void>(), len, libc::MADV_DONTDUMP) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::ExcludeFromDump))
+    }
+}
+
+#[cfg(target_os = "freebsd")]
+#[allow(unsafe_code)]
+pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: advice on a mapped body; it changes no byte.
+    if unsafe { libc::madvise(body.as_ptr().cast::<c_void>(), len, libc::MADV_NOCORE) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::ExcludeFromDump))
+    }
+}
+
+/// macOS has no per-page core-dump mark. The process's core limit, which
+/// `harden_process` sets to zero, is what keeps the body out of a core
+/// file there.
+#[cfg(target_os = "macos")]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "one signature for every platform; Linux and FreeBSD can fail here"
+)]
+pub(super) fn keep_out_of_dumps(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
+    Ok(())
+}
+
+pub(super) fn unregister_exclusion(_body: NonNull<u8>) {}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub(super) fn wipe_in_children(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: advice on a mapped body; in this process it changes no byte.
+    if unsafe { libc::madvise(body.as_ptr().cast::<c_void>(), len, libc::MADV_WIPEONFORK) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::WipeInChildren))
+    }
+}
+
+#[cfg(target_os = "freebsd")]
+#[allow(unsafe_code)]
+pub(super) fn wipe_in_children(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: an inheritance mark on a mapped body; in this process it
+    // changes no byte.
+    if unsafe { libc::minherit(body.as_ptr().cast::<c_void>(), len, libc::INHERIT_ZERO) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::WipeInChildren))
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(super) fn wipe_in_children(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+    // SAFETY: an inheritance mark on a mapped body: a child gets no mapping
+    // there. In this process it changes no byte.
+    if unsafe { libc::minherit(body.as_ptr().cast::<c_void>(), len, libc::VM_INHERIT_NONE) } == 0 {
+        Ok(())
+    } else {
+        Err(failed(Step::WipeInChildren))
+    }
+}
+
+#[allow(unsafe_code)]
+pub(super) fn wipe(body: NonNull<u8>, len: usize) {
+    // SAFETY: the body is mapped readable and writable for `len` bytes and
+    // the arena that owned it is being dropped, so no slot refers to it.
+    let bytes = unsafe { core::slice::from_raw_parts_mut(body.as_ptr(), len) };
+    zeroize::Zeroize::zeroize(bytes);
+}
+
+#[allow(unsafe_code)]
+pub(super) fn unmap(base: NonNull<u8>, total: usize) {
+    // SAFETY: `base` and `total` are a mapping this module made, unmapped
+    // once, at its owner's drop. A failure leaves the pages mapped and
+    // wiped; there is nothing further to do with it.
+    let _ = unsafe { libc::munmap(base.as_ptr().cast::<c_void>(), total) };
+}
+
+#[allow(unsafe_code)]
+#[allow(
+    clippy::useless_conversion,
+    reason = "rlim_t is u64 on Linux and macOS, and i64 on FreeBSD"
+)]
+pub(super) fn lock_limit() -> LockLimit {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` writes the struct it is given.
+    if unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &raw mut limit) } != 0 {
+        return LockLimit::Unreadable;
+    }
+    if limit.rlim_cur == libc::RLIM_INFINITY {
+        return LockLimit::Unlimited;
+    }
+    match u64::try_from(limit.rlim_cur) {
+        Ok(bytes) => LockLimit::Bytes(bytes),
+        Err(_) => LockLimit::Unreadable,
+    }
+}
+
+pub(super) fn working_set() -> Option<Result<(usize, usize), OsFailure>> {
+    None
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "one signature for every platform; Windows can fail here"
+)]
+pub(super) fn set_working_set(_min: usize, _max: usize) -> Result<(), OsFailure> {
+    Ok(())
+}

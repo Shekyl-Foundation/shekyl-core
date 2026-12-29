@@ -4002,6 +4002,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-locked-pages"
+version = "3.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-logging"
 version = "3.1.0"
 dependencies = [

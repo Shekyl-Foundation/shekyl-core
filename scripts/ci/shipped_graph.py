@@ -114,6 +114,9 @@ HEADED_FOR_PRODUCTION: dict[str, str] = {
     "frost_sal::dealer_split runs for a new group; ships with shekyl-multisig",
     "shekyl-persona-keystore": "the staking service's keystore; the two halves' binaries "
     "link it in slice 5 (STAKING_SERVICE.md section 8)",
+    "shekyl-locked-pages": "the locked arena; shekyl-heap-secret is built on it in the next "
+    "change, and every binary that holds a long-lived secret links it through that crate "
+    "(SECRET_STORAGE.md LS-Q1)",
 }
 
 # Members no release builds, and why (CF-R26).
