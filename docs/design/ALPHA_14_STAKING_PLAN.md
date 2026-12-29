@@ -3,7 +3,8 @@
 **Status:** OPEN — plan, Round 0 (drafted 2026-12-16, Rick; brought up to
 date 2026-12-24 against the merged work, the open pull requests and the
 lanes' rulings at the ground below; no pre-cut walk, ruled 2026-12-25,
-Rick; bond sizing after alpha.14, ruled 2026-12-26, Rick). It is the work plan for staking in
+Rick; bond sizing after alpha.14, ruled 2026-12-26, Rick; `OKC-Q1`'s
+slice 2 merged 2026-12-28, #2118). It is the work plan for staking in
 alpha.14 and rules nothing: every ruling it cites lives in its owning
 document, and where this plan and an owning document disagree, the owning
 document wins. When the alpha.14 cut ships it moves to `docs/completed/`
@@ -45,9 +46,10 @@ These rows of the plan are merged, with their schema and contract bumps:
 - **The mid-life drain deleted, #1958;** a post that never lands returns its coin, #1932; every persona transaction pays the standard tier, #1912; a submission the pool cannot judge at once is queued, #1944.
 - **The handoff (`shard_show`, SL-D18), #1903;** the wallet sync leg, #1875; the shard states and `served_count: null` (SL-D17), #1891; a node behind the chain refuses a fetch, #1963; the Windows owner-only pipe listener every staking design needs (STS-F7), #2009.
 - **The transaction seed (`OKC-Q2`), #2031:** a transaction key is drawn from a 32-byte seed, with `r` and the KEM root separate outputs of it; the genesis transaction key and a persona's release key go through the same construction, so every network's genesis hash and network id moved, and the hybrid KEM no longer falls with the discrete log (`OKC-F5`).
+- **The claim anchor (`OKC-Q1`, direction (a)), slice 2, #2118:** every single-signature address carries the claim anchor, and an address in the earlier layout is refused. Every network's founder addresses were derived again from the held seeds, so every genesis moved again. Slices 1, 5 and 6 were in code before it; slices 3 and 4 remain (`PQ_OUTPUT_KEY_CUSTODY.md`).
 - **GUI:** the market stake (GUI #143), gather-then-fund (GUI #144) and the drain control removed (GUI #149).
 
-The last numbers taken on `dev` are pending-post v25 and wallet RPC contract 0.55.2; each change below takes the next free number when it lands (rule 142, SL-D16).
+The last numbers taken on `dev` are pending-post v26 and wallet RPC contract 0.63.0; each change below takes the next free number when it lands (rule 142, SL-D16).
 
 ## Ruled and waiting to be built
 
@@ -56,7 +58,7 @@ Nine rows, five ownership packages and the staking service remain. One of them c
 | Work | Ruled in | Owner | State or blocker |
 | --- | --- | --- | --- |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Today a tree is still posted by `stake add --archival-complete-tree`. Check each command's own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1 (#1932 covers only a post that never lands) | ABS-D1, SL-D10 | Wallet and CLI lane | Nothing. The alpha.14 seeds post their trees with this command |
-| Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees (each holds 60 SKL today). Regenerate and verify the alpha.14 genesis from those amounts, once, after every change that moves genesis has landed | ABS-D1 | Genesis and release lane | Rick's exact allocation per seed (110 SKL proposed); and, if it is in alpha.14, `OKC-Q1`'s recipients field, which moves genesis |
+| Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees (each holds 60 SKL today). Regenerate and verify the alpha.14 genesis from those amounts, once, after every change that moves genesis has landed | ABS-D1 | Genesis and release lane | Rick's exact allocation per seed (110 SKL proposed). `OKC-Q1` moved genesis in #2118 and keeps each seed at 60 SKL |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance. None of the three fields exists | SL-D13 | Wallet lane | Nothing |
 | The wallet server follows its own network's schedule. `shekyl-wallet-rpc` has no row for a shortened settlement schedule, so it cannot follow the local walk's daemon | SL-D15 (finding §3.15) | Wallet lane | Nothing. The local walk needs it |
@@ -94,7 +96,7 @@ Three rounds still have unruled questions, and staking is not complete until eac
 
 **Bond sizing comes after alpha.14** (Rick, 2026-12-26). Alpha.14 ships the bonds as they are on `dev`: 0.75 SKL per shard for a market bond, and 100 SKL for a complete tree (ABS-D1). The bond sizing round (`ABS-`, `ARCHIVAL_BOND_SIZING.md`) stays open and its sim lane carries on, but its ruling and any build go to a later release. The wallet's funding cover draws below the same 0.75 SKL floor, so it stays as it is. The serving-cost check after the cut is one of the round's inputs.
 
-Rulings asked of Rick outside these rounds: each seed's genesis allocation; whether `OKC-Q1`'s direction (a), which adds a field to the genesis recipients file and moves genesis again, is built for alpha.14; whether the owners gate takes the node's packages (7 to 11) and `OW-R7`'s processor budget; and how `staking_info` reads a landed stake while the persona scan is still 720 blocks behind it (today it reads `expired`, as `WR-Q1` rules, until the scan reaches the post).
+Rulings asked of Rick outside these rounds: each seed's genesis allocation; whether the owners gate takes the node's packages (7 to 11) and `OW-R7`'s processor budget; and how `staking_info` reads a landed stake while the persona scan is still 720 blocks behind it (today it reads `expired`, as `WR-Q1` rules, until the scan reaches the post).
 
 Restake timing is settled, so the F-D4 audit is closed (Rick, 2026-12-16; `ARCHIVAL_FIREWALL_GATE6.md` §12.5, and its FOLLOWUPS row is removed). A restake is an unstake of persona A and a new stake that makes persona B. A’s release waits out its cooldown, and B’s bond post waits for its gather and its own delay draw, so the gap between the two public events is never consistent. What could still link A and B is the shard set itself: the default draw is random and picks a different set, and a list the user names again is the user’s choice.
 
