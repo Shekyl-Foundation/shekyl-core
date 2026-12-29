@@ -4,9 +4,9 @@
 on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
 section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
 §1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
-starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`). One point is
-open: which cap the daemon's inbound session keys are sized from where the
-inbound ceiling is unbounded, as it is on Windows (§4).
+starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`), opened as a
+draft and merged once the PR freeze lifts. The daemon's inbound bound was
+ruled the same day (§4).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -208,7 +208,7 @@ Whole processes, 4 KiB pages:
 | custody half, 260 slots | 2,088 | 676 | Linux unit 2,047 |
 | custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,047 |
 | serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
-| `shekyld` at its caps under the Linux unit: 24 outbound and at most 65,536 inbound P2P connections, 25 + 4 RPC channel sessions | 262,420 | 2,051 (16 KiB: 513) | Linux unit 2,047 |
+| `shekyld` under the Linux unit's default lock limit: 24 outbound and 65,440 inbound P2P connections (the arena's bound, §4), 25 + 4 RPC channel sessions | 262,036 | 2,048 (16 KiB: 512) | Linux unit 8 MiB, 2,048 pages |
 
 The desk-wallet persona rows end with slice 7 (`STAKING_SERVICE.md` §8):
 from then a wallet holds no persona, and the staking halves do.
@@ -216,25 +216,35 @@ from then a wallet holds no persona, and the staking halves do.
 **`shekyld`'s caps.** The outbound degree is a protocol constant, 12 on
 each connector: clearnet takes `P2P_DEFAULT_OUT_PEERS` and Tor
 `MIN_PROVISIONED_OUT_PEERS` (`shekyl-transport-layer/src/profile.rs`), so 24
-with both. There is no operator inbound cap: the inbound ceiling is the
-process's descriptor limit less what it already holds
-(`shekyl-peer-policy/src/inbound_ceiling.rs`), and the Linux unit sets
-`LimitNOFILE=65536`, so 65,536 is its upper bound. The RPC side takes
-`rpc-connections-max` (25 by default) and 4 reserved slots
-(`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields are bounded by
-SOCKS5's 255 bytes each; the body store's key is the serving engine's, not
-`shekyld`'s. At those caps the arena is 8,400,509 bytes, 2,051 pages, past
-the 2,047 a systemd unit may lock by default: under that default, a daemon
-sized at its caps refuses to start (`LS-Q3`). `LS-Q9` holds `shekyld`'s
-unit.
+with both. The RPC side takes `rpc-connections-max` (25 by default) and 4
+reserved slots (`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields
+are bounded by SOCKS5's 255 bytes each; the body store's key is the serving
+engine's, not `shekyld`'s. Those, the channel's static keys and the onion
+key are the daemon's fixed secrets: 11,901 bytes, 3 arena pages.
 
-**Open, for Rick: the inbound cap.** The inbound ceiling is unbounded on
-five paths (`InboundCeiling::resolve`): no per-process descriptor limit
-(Windows), an unlimited one, a limit or a count that cannot be read, and
-one past the counter. Outside the packaged unit the ceiling is whatever
-descriptor limit the process is given. So the cap a count the network
-drives is sized from has to be named: the descriptor ceiling where there is
-one, or a cap of its own.
+**The inbound bound. RULED (Rick, 2026-12-29).** Locked memory is a second
+input to `InboundCeiling`. The inbound safety bound is the smaller of the
+descriptor headroom (the process's descriptor limit less what it already
+holds, `shekyl-peer-policy/src/inbound_ceiling.rs`) and the sessions the
+arena can hold.
+- The daemon's fixed secrets must fit the lock limit, or it refuses to
+  start (`LS-Q3`).
+- Inbound sessions get the lockable pages that remain. The arena is sized
+  to that at start and never grown.
+- Where the lock limit is the process's own to set (Windows) or is
+  unlimited, a program constant caps the session region: 65,536 sessions.
+  Every `UnboundedReason` path is bounded by that constant, and
+  `inbound_ceiling.rs`'s design note says so, in the PR that adds the
+  second input.
+- No operator setting (`IG-Q40` stands). The status names which input
+  bound it.
+
+Under a Linux unit's default 8 MiB (2,048 pages), the fixed secrets take
+3 pages and the 2,045 that remain hold 65,440 inbound sessions at 128 bytes
+each, so the daemon starts with that bound and does not refuse. Under the
+unit's `LimitNOFILE=65536` the descriptor headroom is near the same figure,
+and the smaller of the two binds. At the constant's 65,536 sessions the
+arena is 8,400,509 bytes, 2,051 pages.
 
 **Findings.** One page per secret exceeds the Windows default with a single
 persona, and a custody half's slot count takes it past every default: a
@@ -252,8 +262,8 @@ custody half's arena is sized from its slots, which the install knows. Cost:
 an allocator (size classes, a free list wiped on free) and a growth path
 that can be refused (`LS-Q3`).
 - **A count the network drives** (the daemon's session keys, per peer) is
-  sized at start from its connection cap and never grown on demand. Which
-  cap that is where the inbound ceiling is unbounded is open (above).
+  sized at start from its connection cap and never grown on demand. For
+  the daemon's inbound sessions that cap is the bound above.
 - **The arena crate's PR carries:** guard pages at both ends of each
   mapping; no bookkeeping stored inside a live secret's slot; Miri in CI;
   and Crypto Audit's review.
