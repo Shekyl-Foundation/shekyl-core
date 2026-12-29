@@ -202,13 +202,13 @@ Whole processes, 4 KiB pages:
 
 | process | one per secret | arena | limit as found |
 | --- | --- | --- | --- |
-| desk wallet, no persona, 1,000 sent | 1,020 | 11 | Windows 44, FreeBSD 16, Linux login 2,047 |
+| desk wallet, no persona, 1,000 sent | 1,020 | 11 | Windows 44, FreeBSD 16, Linux login 2,048 (8 MiB) |
 | desk wallet, one serving persona, 100 sent (until slice 7) | 161 | 36 | same |
 | desk wallet, 8 personas, 1,000 sent (until slice 7) | 1,138 | 65 | same |
-| custody half, 260 slots | 2,088 | 676 | Linux unit 2,047 |
-| custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,047 |
-| serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
-| `shekyld` under the Linux unit's default lock limit: 24 outbound and 65,440 inbound P2P connections (the arena's bound, §4), 25 + 4 RPC channel sessions | 262,036 | 2,048 (16 KiB: 512) | Linux unit 8 MiB, 2,048 pages |
+| custody half, 260 slots | 2,088 | 676 | Linux unit 2,048 (8 MiB) |
+| custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,048 (8 MiB) |
+| serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,048 (8 MiB) |
+| `shekyld` under the Linux unit's default lock limit: 24 outbound and at most 65,440 inbound P2P connections (the arena's bound, §4), 25 + 4 RPC channel sessions | 262,036 | 2,048 (16 KiB: 512) | Linux unit 2,048 (8 MiB) |
 
 The desk-wallet persona rows end with slice 7 (`STAKING_SERVICE.md` §8):
 from then a wallet holds no persona, and the staking halves do.
@@ -219,8 +219,12 @@ each connector: clearnet takes `P2P_DEFAULT_OUT_PEERS` and Tor
 with both. The RPC side takes `rpc-connections-max` (25 by default) and 4
 reserved slots (`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields
 are bounded by SOCKS5's 255 bytes each; the body store's key is the serving
-engine's, not `shekyld`'s. Those, the channel's static keys and the onion
-key are the daemon's fixed secrets: 11,901 bytes, 3 arena pages.
+engine's, not `shekyld`'s. The lane reads the daemon's fixed secrets as
+everything but its inbound sessions: the channel's static keys, the onion
+key, the SOCKS credential, the 24 outbound sessions and the RPC sessions at
+the configured `rpc-connections-max` plus 4. At the default 25 that is
+11,901 bytes, 3 arena pages; the sizing reads the configured value, since
+the operator sets it.
 
 **The inbound bound. RULED (Rick, 2026-12-29).** Locked memory is a second
 input to `InboundCeiling`. The inbound safety bound is the smaller of the
@@ -240,8 +244,9 @@ arena can hold.
   bound it.
 
 Under a Linux unit's default 8 MiB (2,048 pages), the fixed secrets take
-3 pages and the 2,045 that remain hold 65,440 inbound sessions at 128 bytes
-each, so the daemon starts with that bound and does not refuse. Under the
+3 pages and the 2,045 that remain hold at most 65,440 inbound sessions at
+128 bytes each, less whatever the arena's own layout takes, so the daemon
+starts with that bound and does not refuse. Under the
 unit's `LimitNOFILE=65536` the descriptor headroom is near the same figure,
 and the smaller of the two binds. At the constant's 65,536 sessions the
 arena is 8,400,509 bytes, 2,051 pages.
