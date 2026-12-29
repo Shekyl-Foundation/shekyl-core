@@ -247,7 +247,7 @@ impl Refusal {
             Some(DumpCause::ProgramUnnamed) => write!(
                 f,
                 "this program's file name, which names its crash-dump policy key under \
-                 HKLM\\{LOCAL_DUMPS}, could not be read, so that policy could not be"
+                 HKLM\\{LOCAL_DUMPS}, could not be read, so that policy could not be read"
             ),
             Some(DumpCause::NotHardened { mode }) => write!(
                 f,
@@ -578,9 +578,10 @@ impl Arena {
     /// A free slot holding `empty`, moved in.
     ///
     /// `empty` should hold no secret: the move copies it through the stack
-    /// on its way into the slot. Write the secret in place afterwards,
-    /// through the handle (as the receipt signer does with an `Option` that
-    /// starts `None`).
+    /// on its way into the slot. Set the secret afterwards, through the
+    /// handle (as the receipt signer does with an `Option` that starts
+    /// `None`). A key whose constructor returns it by value still passes
+    /// through the stack once on that way in.
     ///
     /// # Errors
     ///

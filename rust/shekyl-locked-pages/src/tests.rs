@@ -613,8 +613,13 @@ fn a_refusals_message_names_the_key_and_the_fix() {
     );
 
     let unnamed = text(refusal(Some(DumpCause::ProgramUnnamed)));
-    assert!(unnamed.contains("file name"), "{unnamed}");
-    assert!(!unnamed.contains("Set DumpType"), "{unnamed}");
+    assert_eq!(
+        unnamed,
+        format!(
+            "this program's file name, which names its crash-dump policy key under {key}, \
+             could not be read, so that policy could not be read"
+        )
+    );
 
     let unhardened = text(refusal(Some(DumpCause::NotHardened { mode: 0 })));
     assert!(unhardened.contains("error mode 0x0"), "{unhardened}");

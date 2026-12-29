@@ -521,7 +521,10 @@ inline:
 `size_of` at those pins agrees: the FN-DSA key is 118,640 bytes, the ML-DSA
 key 17,536, the ML-KEM key 2,400. `shekyl-crypto-pq`'s `MlKemDecapsKey`
 wraps `fips203`'s key, so it is inline too. So the receipt signer is held
-decoded. `shekyl-dkg`'s `ThresholdKeys` keeps
+decoded. Each of these types is built by value: its constructor returns
+it, so a key passes through the stack once on its way into its slot, and
+that copy is outside the arena. It is covered as a one-computation secret
+is (below). `shekyl-dkg`'s `ThresholdKeys` keeps
 its core behind an `Arc` of its own; it is first-party, and the build moves
 that allocation into the arena.
 
@@ -733,11 +736,21 @@ tried. `Arena::protection` reports `Unprotected` with the first refusal for
 as long as the process runs, and the wallet's status read shows it. Only a
 failed mapping ends `start` in both modes.
 
+**A full arena (`LS-Q3`, Rick, 2026-12-29).** The arena does not grow
+(§4). A request past the plan is `Unavailable::AllHeld`, or
+`Unavailable::NotPlanned` for a length the plan did not count, and the
+crate meets neither from other memory. A service refuses the new slot. A
+desk wallet holds that one secret in ordinary memory and says so in its
+status read. The next change, `shekyl-heap-secret` onto the arena, records
+each secret held in ordinary memory, so that the status read stays true.
+
 **Handles.** `LockedBytes<N>` owns one slot of `N` bytes. It starts zero and
 has no `Deref` and no `Clone`. `Locked<T>` owns one slot holding a `T` whose
 bytes are all inline (§9 records each foreign type). It is built from a
-value with no secret in it, and the owner writes the secret in place, as
-the receipt signer does with an `Option` that starts `None`. A type aligned
+value with no secret in it, and the owner then sets the secret through the
+handle, as the receipt signer does with an `Option` that starts `None`. A
+foreign key is built by value, so it passes through the stack once on its
+way into the slot (§9). A type aligned
 to more than 16 bytes is refused at compile time. Dropping a handle drops
 its value in place, wipes the slot and gives it back. Which slots are free
 is a list in ordinary memory, allocated at start with room for every slot,
@@ -745,7 +758,11 @@ so no bookkeeping sits in a slot, live or free. `Debug` prints no byte.
 Handles borrow the arena for `'static`. The process's arena is never
 dropped, so no handle outlives its pages. A forked child must exec or exit
 without touching a handle: its body is zeros or unmapped there, and
-all-zero bytes need not be a valid `T`.
+all-zero bytes need not be a valid `T`. `scripts/ci/check_fork_sites.sh` holds
+every first-party `fork` and `pre_exec` site to
+`docs/ci/fork-sites.tsv`, which says why each child touches no handle; a
+new site fails it until its row is written, and the sites found must reach
+the gate's floor.
 
 **Another backing (`LS-Q4`).** `os::Backing` names the kind of memory a
 mapping is made of, and has one kind, anonymous pages. Another kind is
