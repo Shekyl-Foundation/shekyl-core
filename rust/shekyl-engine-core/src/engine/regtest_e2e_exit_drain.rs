@@ -190,9 +190,9 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     // The release leg's first fire saves the tip the persona's serving
     // ended at; the exit then waits `L + W₂` blocks past it for any late
     // pass. Mine them.
-    let tip = daemon.status().await.height.0;
-    claim_leg.fire(tip).await;
-    release_leg.fire(tip).await;
+    let count = daemon.chain_count().await;
+    claim_leg.fire(count).await;
+    release_leg.fire(count).await;
     let stopped_at = arc
         .read()
         .await
@@ -218,9 +218,9 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     refresh(&arc).await;
     let mut sent = None;
     for look in 0..LOOKS {
-        let tip = daemon.status().await.height.0;
-        claim_leg.fire(tip).await;
-        release_leg.fire(tip).await;
+        let count = daemon.chain_count().await;
+        claim_leg.fire(count).await;
+        release_leg.fire(count).await;
         let (_, pending) = arc
             .read()
             .await
@@ -378,7 +378,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     };
     let mut sent = None;
     for look in 0..LOOKS {
-        leg.fire(daemon.height().await).await;
+        leg.fire(daemon.chain_count().await).await;
         sent = drain_of(&arc).await;
         if sent.is_some() {
             break;
@@ -403,7 +403,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the drain pays everything but its fee"
     );
     // A second look sends no second drain: the first holds the outputs.
-    leg.fire(daemon.height().await).await;
+    leg.fire(daemon.chain_count().await).await;
     assert_eq!(
         arc.read()
             .await

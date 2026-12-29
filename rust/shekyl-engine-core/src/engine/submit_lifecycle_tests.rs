@@ -320,7 +320,7 @@ impl StubDaemon {
             state: Arc::new(Mutex::new(DaemonState {
                 health: DaemonHealth {
                     p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-                    height: 10_000,
+                    count: shekyl_types::ChainCount::from_raw(10_000),
                     synchronized: true,
                     top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
                 },
@@ -565,7 +565,7 @@ async fn peerless_daemon_alarms_without_probing() {
     let daemon = StubDaemon::new();
     daemon.set_health(DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
-        height: 10_000,
+        count: shekyl_types::ChainCount::from_raw(10_000),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
@@ -595,7 +595,7 @@ async fn syncing_daemon_still_probes() {
     let daemon = StubDaemon::new();
     daemon.set_health(DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 5_000,
+        count: shekyl_types::ChainCount::from_raw(5_000),
         synchronized: false,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
@@ -735,7 +735,7 @@ async fn published_unmined_waits_while_unsynced() {
     host.set_synced(observed + lookback());
     daemon.set_health(DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 5_000,
+        count: shekyl_types::ChainCount::from_raw(5_000),
         synchronized: false,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
@@ -749,7 +749,7 @@ async fn published_unmined_waits_while_unsynced() {
 
     daemon.set_health(DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 10_000,
+        count: shekyl_types::ChainCount::from_raw(10_000),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     });
