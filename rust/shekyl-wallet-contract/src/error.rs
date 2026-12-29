@@ -3074,6 +3074,12 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
         // Derived from the seed, never read from the file: the binary or
         // the computer, not a damaged file.
         KeyError::SpendKeyNotPrimeOrder => WalletRpcError::SpendKeyDerivationFailed,
+        // The open names its bundle and exit-key slots in one function, so
+        // a bundle with no exit keys is this build's defect.
+        KeyError::BundleSlotWithoutExitKeys { slot } => internal_detail(
+            "persona bundle",
+            format_args!("slot {slot} has no exit keys"),
+        ),
     }
 }
 

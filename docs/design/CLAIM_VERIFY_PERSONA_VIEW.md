@@ -622,8 +622,11 @@ reads one persona's Served shards per epoch through it.
 
 **What of `emission_source.rs` stays.** The reply's persona half keeps
 every field and every name (`joined_epoch`, `holding`, `shard`,
-`claimed`, `bond_total`, `failure_count`, `served_epoch`, `height`,
-`hash`, `settled_epoch`), and its decode stays:
+`claimed`, `bond_total`, `failure_count`, `served_epoch`,
+`exit_outputs`, `height`, `hash`, `settled_epoch`), and its decode
+stays. `exit_outputs` joined the half in RPC 4.28 (#2097; Rick,
+2026-12-28): the hash the bond record's join registered, which the
+release reads (`REGISTERED_EXIT_OUTPUTS.md` REO-D2). The decode:
 
 - `fetch_emission_claim_source` and `fetch_vouched_claim_source`, with
   `VouchedClaimSource`, `Vouching`, `ClaimSourceFor` and
@@ -631,8 +634,8 @@ every field and every name (`joined_epoch`, `holding`, `shard`,
 - `EmissionClaimSource`'s `chain_height`, `tip_hash`,
   `current_settled_epoch` and `bond`, and `EmissionClaimSource::anchor`;
 - `BondContext` whole (the join epoch, holdings, claimed epochs, bonded
-  total, interval count and `ServeAnchor`), which the release path reads
-  as well as the claim;
+  total, interval count, `ServeAnchor` and the registered
+  `exit_outputs`), which the release path reads as well as the claim;
 - `from_reply`'s persona half, where `joined_epoch` being null is how
   the decode tells a persona with no record;
 - `EmissionSourceError`.

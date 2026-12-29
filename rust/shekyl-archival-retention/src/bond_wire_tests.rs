@@ -17,13 +17,20 @@ fn receipt_key() -> ReceiptSignPk {
     ReceiptSignPk::from_bytes([0x5C; RECEIPT_SIGN_PK_LEN])
 }
 
+/// The registered exit-outputs hash `join_market_vin` carries: distinct from
+/// every other field's fill, so an offset error reads as a wrong byte.
+const EXIT_OUTPUTS: [u8; 32] = [0xE0; 32];
+
 fn join_market_vin(hybrid_pk: &[u8]) -> ArchivalBondPostVin {
     ArchivalBondPostVin::join_market(
         hybrid_pk.to_vec(),
         p_canonical_id_from_hybrid_pubkey(&NAME, hybrid_pk).to_bytes(),
-        vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
-        receipt_key(),
-        [0xEE; ENDPOINT_BYTES],
+        JoinMarketTerms {
+            bond_spend_pk: vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
+            receipt_sign_pk: receipt_key(),
+            endpoint: [0xEE; ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
+        },
         HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::new(vec![7, 42]).unwrap(),
@@ -62,9 +69,12 @@ fn bond_post_complete_tree_has_no_shard_list_on_wire() {
     let vin = ArchivalBondPostVin::join_market(
         hybrid_pk.clone(),
         p_canonical_id_from_hybrid_pubkey(&NAME, &hybrid_pk).to_bytes(),
-        vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
-        receipt_key(),
-        [0xEE; ENDPOINT_BYTES],
+        JoinMarketTerms {
+            bond_spend_pk: vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
+            receipt_sign_pk: receipt_key(),
+            endpoint: [0xEE; ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+        },
         HoldingsDescriptor {
             kind: HoldingsKind::CompleteTree,
             shard_ids: ShardSet::empty(),
@@ -319,10 +329,11 @@ fn byte_0_is_the_retired_keyless_join_market_and_byte_5_is_the_join_market() {
 
 /// A JoinMarket's bytes, field by field: tag, identity key, hint, kind 5,
 /// `varint ‖ bond_spend_pk`, `varint(1837) ‖ receipt_sign_pk`, endpoint,
-/// then holdings and amounts. The receipt key sits between `bond_spend_pk`
+/// the registered exit-outputs hash, then holdings and amounts. The receipt key sits between `bond_spend_pk`
 /// and the endpoint and reads back as the value written.
 #[test]
-fn a_join_market_carries_its_receipt_key_between_bond_spend_pk_and_the_endpoint() {
+fn a_join_market_carries_its_receipt_key_between_bond_spend_pk_and_the_endpoint_then_its_exit_hash()
+{
     let hybrid_pk = vec![0xAB; HYBRID_PUBKEY_CANONICAL_BYTES];
     let vin = join_market_vin(&hybrid_pk);
     assert_eq!(vin.post_kind(), BondPostKind::JoinMarket);
@@ -349,6 +360,16 @@ fn a_join_market_carries_its_receipt_key_between_bond_spend_pk_and_the_endpoint(
         &wire[endpoint_at..endpoint_at + ENDPOINT_BYTES],
         &[0xEE; ENDPOINT_BYTES]
     );
+    let exit_outputs_at = endpoint_at + ENDPOINT_BYTES;
+    assert_eq!(
+        &wire[exit_outputs_at..exit_outputs_at + EXIT_OUTPUTS.len()],
+        &EXIT_OUTPUTS
+    );
+    assert_eq!(
+        vin.exit_outputs().map(|h| *h.as_bytes()),
+        Some(EXIT_OUTPUTS)
+    );
+    assert_eq!(release_vin(&hybrid_pk).exit_outputs(), None);
 
     let decoded = ArchivalBondPostVin::read(&mut wire.as_slice()).unwrap();
     assert_eq!(decoded, vin);

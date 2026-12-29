@@ -1557,3 +1557,10 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   9,391,162; the block read 143,284; the leaf run 17,326; the header run
   351,389; and the block template 52,507,790. The full-block rows' next
   nightly capture counts the new full fixtures.
+- 2026-12-29: the two bond-post fixtures are mined again, after the
+  nine above, by the same harness miner. A JoinMarket now carries the
+  32-byte hash of its release's outputs (`REGISTERED_EXIT_OUTPUTS.md`
+  REO-D1), so the joins in the old ones no longer decode. The shape, the
+  sizes and the history rule are unchanged, and the other fixtures
+  replay as they are. The `bond_post` rows' next capture counts the new
+  blocks.

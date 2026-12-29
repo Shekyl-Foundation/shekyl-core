@@ -36,6 +36,8 @@ struct FakeRead {
     alt: Vec<AltChainFacts>,
     /// The last `section` switch `blocks_by_height` was asked for.
     asked_section: AtomicBool,
+    /// The claim source `emission_claim_source` answers.
+    claim: Option<ClaimSource>,
 }
 
 impl ChainReadFacts for FakeRead {
@@ -99,7 +101,7 @@ impl ChainReadFacts for FakeRead {
         Err(FactsFault::NotReady)
     }
     fn emission_claim_source(&self, _persona: &PCanonicalId) -> Result<ClaimSource, FactsFault> {
-        Err(FactsFault::NotReady)
+        self.claim.clone().ok_or(FactsFault::NotReady)
     }
     fn shard_coverage(&self) -> Result<ShardCoverage, FactsFault> {
         Err(FactsFault::NotReady)
@@ -1196,4 +1198,48 @@ fn a_header_asked_for_pow_carries_it_or_is_refused() {
         header(&facts, true).map(|_| ()),
         Err(RpcFault::Facts(FactsFault::Inconsistent))
     );
+}
+
+/// The claim reply carries the hash the bond record's join registered, as
+/// the record holds it, and `null` exactly when `joined_epoch` is: a reply
+/// with no record has no hash (`REGISTERED_EXIT_OUTPUTS.md` REO-D2, RPC
+/// 4.28). Red edit: answer `null` for `exit_outputs`, and the wallet's
+/// release refuses every record.
+#[test]
+fn the_claim_reply_carries_the_records_registered_hash() {
+    let registered = shekyl_types::ExitOutputsHash::from_bytes([0x5e; 32]);
+    let source = |bond| ClaimSource {
+        chain_height: ChainCount::from_raw(1_200),
+        tip_hash: BlockHash::from_bytes([0xaa; 32]),
+        current_settled_epoch: shekyl_types::SettlementEpoch::from_raw(7),
+        bond,
+        epochs: Vec::new(),
+    };
+    let ask = archival::PersonaQuery {
+        persona: hash([0x01; 32]),
+    };
+    let read = FakeRead {
+        claim: Some(source(Some(crate::read_facts::ClaimantBond {
+            join_settlement_epoch: shekyl_types::SettlementEpoch::from_raw(3),
+            holdings_kind: shekyl_types::archival::HoldingsKind::CompleteTree,
+            held_shards: Vec::new(),
+            claimed_settlement_epochs: Vec::new(),
+            bonded_total: shekyl_units::AtomicUnits::from_raw(1_000),
+            bad_interval_count: 0,
+            last_served: None,
+            exit_outputs: registered,
+        }))),
+        ..FakeRead::default()
+    };
+    let reply = archival_claim_show(&read, &ask).expect("a record");
+    assert_eq!(reply.exit_outputs.0, Some(hash([0x5e; 32])));
+    assert!(reply.joined_epoch.0.is_some());
+
+    let read = FakeRead {
+        claim: Some(source(None)),
+        ..FakeRead::default()
+    };
+    let reply = archival_claim_show(&read, &ask).expect("no record");
+    assert_eq!(reply.exit_outputs.0, None);
+    assert_eq!(reply.joined_epoch.0, None);
 }

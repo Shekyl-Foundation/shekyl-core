@@ -165,6 +165,7 @@ fn apply_refuses_a_result_with_attached_bond_sightings() {
         .push(crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         });
     let err =
         apply_scan_result_to_state(&mut ledger, &mut indexes, result, Vec::new()).unwrap_err();
@@ -1691,5 +1692,59 @@ fn an_exit_row_outside_the_batch_refuses_the_result() {
     assert_eq!(
         ledger.next_scan_height(),
         Some(shekyl_types::BlockHeight::from_raw(1))
+    );
+}
+
+/// A join this scan sighted whose hash is not the one the seed gives its
+/// slot is said at warn with the slot, and a join with the seed's hash says
+/// nothing (`STAKING_SERVICE.md` STS-F26). The row keeps the post's hash.
+/// Red edit: drop the merge's `warn_differing`, and slot 0 is not said.
+#[test]
+fn a_sighted_join_with_another_hash_is_warned_at_the_merge() {
+    let hash = |byte| shekyl_types::ExitOutputsHash::from_bytes([byte; 32]);
+    let (ledger_block, indexes) = genesis_scanned_state();
+    let mut state = super::super::local_ledger::LedgerState::empty_for_test();
+    state.ledger.ledger = ledger_block;
+    state.indexes = indexes;
+    for (slot, byte) in [(0u32, 0x01u8), (1, 0x02)] {
+        state
+            .ledger
+            .staking
+            .persona_id_cache
+            .insert(slot, shekyl_types::PCanonicalId::from_bytes([byte; 32]));
+    }
+    state.expected_exit_outputs =
+        super::super::bond_watch::ExpectedExitOutputs::of_slots([(0, hash(0xA0)), (1, hash(0xB0))]);
+    let mut result = two_blocks_after_genesis();
+    result.bond_sightings = vec![
+        crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(1),
+            slot: 0,
+            exit_outputs: hash(0xEE),
+        },
+        crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(2),
+            slot: 1,
+            exit_outputs: hash(0xB0),
+        },
+    ];
+
+    let said = shekyl_test_log::logged(tracing::Level::WARN, || {
+        super::merge_scan_result(&mut state, result, &DetectionResidue::default(), Vec::new())
+            .expect("the batch merges");
+    });
+    assert!(
+        said.contains("p_slot=0") && said.contains("when=\"sighting\""),
+        "{said}"
+    );
+    assert!(!said.contains("p_slot=1"), "{said}");
+    assert_eq!(
+        state
+            .ledger
+            .staking
+            .bond_sightings
+            .get(&0)
+            .map(|row| row.exit_outputs),
+        Some(hash(0xEE))
     );
 }
