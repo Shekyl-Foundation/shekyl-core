@@ -100,7 +100,9 @@ use shekyl_p_fetch::{
     DiscardTxs, ExpectedShard, FetchError, FetchTarget, PFetchClient, RequestHeader,
     ServingEndpoint, Stall, Timeouts,
 };
-use shekyl_tor_control_client::control::onion::{AddOnion, OnionFlags, OnionPow, ServiceId};
+#[cfg(windows)]
+use shekyl_tor_control_client::control::onion::AddOnion;
+use shekyl_tor_control_client::control::onion::{OnionFlags, OnionPow, ServiceId};
 use shekyl_tor_control_client::control::{
     parse_socks_listeners, wait_until_ready, BootstrapReadiness, Command, DiskWrites,
     EventReceiver, EventSink, ManagedTor, Signal, SocksPort, SocksTimeout, TorControlClient,
@@ -716,12 +718,16 @@ impl Apparatus {
             // measurement report. A shard read is one stream per connection and
             // the harness never opens more, so 8 leaves headroom without letting
             // one client hold many streams on a rendezvous circuit.
-            let request = add_onion_to(identity.mint_onion_key(), endpoint.target(), 8)
-                .with_flags(OnionFlags { discard_pk: true })
-                .with_pow(postures[usize::try_from(slot.to_raw()).expect("slot fits usize")]);
+            let request = add_onion_to(
+                identity.mint_onion_key(),
+                endpoint.target(),
+                8,
+                OnionFlags { discard_pk: true },
+                postures[usize::try_from(slot.to_raw()).expect("slot fits usize")],
+            );
             let reply = tor
                 .control
-                .ask(Command::AddOnion(request))
+                .ask(request)
                 .await
                 .map_err(|e| ApparatusError::Control(e.to_string()))?;
             if reply.status() != 250 {
@@ -1325,10 +1331,16 @@ fn add_onion_to(
     key: shekyl_tor_control_client::control::onion::OnionKey,
     target: &shekyl_p_serve::ServeTarget,
     max_streams: u16,
-) -> AddOnion {
+    flags: OnionFlags,
+    pow: shekyl_tor_control_client::control::OnionPow,
+) -> Command {
     let path = shekyl_tor_control_client::control::PortLinePath::new(target.path())
         .expect("a fixture socket path fits the port line");
-    AddOnion::new_unix(key, 80, path, max_streams)
+    Command::AddOnionUnix(
+        shekyl_tor_control_client::control::UnixAddOnion::new(key, 80, path, max_streams)
+            .with_flags(flags)
+            .with_pow(pow),
+    )
 }
 
 /// See the Unix form.
@@ -1337,10 +1349,16 @@ fn add_onion_to(
     key: shekyl_tor_control_client::control::onion::OnionKey,
     target: &shekyl_p_serve::ServeTarget,
     max_streams: u16,
-) -> AddOnion {
+    flags: OnionFlags,
+    pow: shekyl_tor_control_client::control::OnionPow,
+) -> Command {
     let port = shekyl_tor_control_client::control::onion::OnionPort::loopback(80, target.addr())
         .expect("the endpoint binds loopback");
-    AddOnion::new(key, port, max_streams)
+    Command::AddOnion(
+        AddOnion::new(key, port, max_streams)
+            .with_flags(flags)
+            .with_pow(pow),
+    )
 }
 
 #[cfg(test)]

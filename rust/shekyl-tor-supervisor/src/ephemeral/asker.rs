@@ -23,12 +23,12 @@ use std::net::SocketAddr;
 
 use kameo::actor::ActorRef;
 use kameo::error::SendError;
-#[cfg(unix)]
-use shekyl_tor_control_client::control::PortLinePath;
 use shekyl_tor_control_client::control::{
     evaluate_add_onion_reply, AddOnion, AddOnionReplyError, Command, ControlError, ControlReply,
     DiskWrites, OnionFlags, OnionPort, OnionPow, ServiceId, TorControlClient,
 };
+#[cfg(unix)]
+use shekyl_tor_control_client::control::{PortLinePath, UnixAddOnion};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::vanguard_rotation::VanguardsActive;
 
@@ -153,15 +153,8 @@ impl ControlAsker {
         let request = AddOnion::new(identity.mint_onion_key(), port, max_streams)
             .with_flags(OnionFlags { discard_pk: true })
             .with_pow(pow);
-        let reply = self
-            .send(Command::AddOnion(request))
+        self.publish(Command::AddOnion(request), pow, expected)
             .await
-            .map_err(publish_error)?;
-        if let Some(refused) = pow_refusal(pow, reply.status(), reply.lines()) {
-            return Err(refused);
-        }
-        evaluate_add_onion_reply(&reply, &expected).map_err(DaemonTorPublishError::Publish)?;
-        Ok(expected)
     }
 
     /// [`Self::add_onion`], with the onion's port forwarded to the Unix
@@ -181,14 +174,24 @@ impl ControlAsker {
         pow: OnionPow,
     ) -> Result<ServiceId, DaemonTorPublishError> {
         let expected = identity.service_id().clone();
-        let request =
-            AddOnion::new_unix(identity.mint_onion_key(), virtual_port, path, max_streams)
-                .with_flags(OnionFlags { discard_pk: true })
-                .with_pow(pow);
-        let reply = self
-            .send(Command::AddOnion(request))
+        let request = UnixAddOnion::new(identity.mint_onion_key(), virtual_port, path, max_streams)
+            .with_flags(OnionFlags { discard_pk: true })
+            .with_pow(pow);
+        self.publish(Command::AddOnionUnix(request), pow, expected)
             .await
-            .map_err(publish_error)?;
+    }
+}
+
+impl ControlAsker {
+    /// Send one `ADD_ONION` and read its reply. Loopback and Unix publish
+    /// the same way once the request is built.
+    async fn publish(
+        &self,
+        command: Command,
+        pow: OnionPow,
+        expected: ServiceId,
+    ) -> Result<ServiceId, DaemonTorPublishError> {
+        let reply = self.send(command).await.map_err(publish_error)?;
         if let Some(refused) = pow_refusal(pow, reply.status(), reply.lines()) {
             return Err(refused);
         }

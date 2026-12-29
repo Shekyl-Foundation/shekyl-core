@@ -225,144 +225,6 @@ impl OnionPort {
     }
 }
 
-/// The bytes a [`PortLinePath`] may hold beyond its terminator: the
-/// capacity of `sockaddr_un.sun_path` on this target, less the
-/// terminating NUL (`SERVE_TARGET_SOCKET.md` §4.1).
-#[cfg(unix)]
-pub const PORT_LINE_PATH_MAX_BYTES: usize = if cfg!(target_os = "linux") {
-    108 - 1
-} else {
-    104 - 1
-};
-
-/// A Unix socket path that a `Port=` line can carry: the serving host's
-/// target on Linux, macOS and FreeBSD (`SERVE_TARGET_SOCKET.md` `SH-4`).
-///
-/// The renderer writes the path unquoted, and `Port=` splits the virtual
-/// port from its target at a comma, so this constructor is the one check:
-/// an absolute path whose every byte is one of `A-Z a-z 0-9 / . _ -`, no
-/// longer than [`PORT_LINE_PATH_MAX_BYTES`]. It does not say that a
-/// socket is there or whose it is; the host binds the socket and passes
-/// the same path here.
-///
-/// It is not an [`OnionPort`]. A public `OnionPort` is always a loopback
-/// TCP target, so no command built from [`OnionPort::loopback`] can name
-/// this socket; only [`AddOnion::new_unix`] renders one.
-#[cfg(unix)]
-#[derive(Clone, PartialEq, Eq)]
-pub struct PortLinePath(String);
-
-/// Why a path cannot be a [`PortLinePath`]. Length and character are the
-/// same decision: the start fails on either before anything is bound.
-///
-/// Neither arm carries the path's length or the byte that failed, or where
-/// it stands: those are facts about the path, which is derived from the
-/// onion, and the refusal reaches the operator's logs (hard invariant 5;
-/// Rick, 2026-12-28). The words state the rule the path broke.
-#[cfg(unix)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PortLinePathError {
-    /// The path does not start at the root. Tor resolves a relative target
-    /// against its own working directory, not the host's.
-    NotAbsolute,
-    /// The path is longer than the socket address holds on this system.
-    TooLong {
-        /// [`PORT_LINE_PATH_MAX_BYTES`].
-        limit: usize,
-    },
-    /// A byte outside `A-Z a-z 0-9 / . _ -`.
-    Byte,
-}
-
-#[cfg(unix)]
-impl std::fmt::Display for PortLinePathError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotAbsolute => f.write_str("the serving socket's path does not start at the root"),
-            Self::TooLong { limit } => write!(
-                f,
-                "the serving socket's path is longer than the {limit} bytes this system's socket address holds"
-            ),
-            Self::Byte => f.write_str(
-                "the serving socket's path has a byte a Tor port line cannot carry; only A-Z, a-z, 0-9, '/', '.', '_' and '-' can go in one",
-            ),
-        }
-    }
-}
-
-#[cfg(unix)]
-impl std::error::Error for PortLinePathError {}
-
-#[cfg(unix)]
-impl PortLinePath {
-    /// The path, if a `Port=` line can carry it.
-    ///
-    /// # Errors
-    /// [`PortLinePathError`]: which condition the path fails.
-    pub fn new(path: &std::path::Path) -> Result<Self, PortLinePathError> {
-        use std::os::unix::ffi::OsStrExt;
-
-        let bytes = path.as_os_str().as_bytes();
-        if bytes.first() != Some(&b'/') {
-            return Err(PortLinePathError::NotAbsolute);
-        }
-        if bytes.len() > PORT_LINE_PATH_MAX_BYTES {
-            return Err(PortLinePathError::TooLong {
-                limit: PORT_LINE_PATH_MAX_BYTES,
-            });
-        }
-        if !bytes.iter().all(|byte| Self::carries(*byte)) {
-            return Err(PortLinePathError::Byte);
-        }
-        // Every byte is ASCII, so the bytes are a `str`.
-        let text = std::str::from_utf8(bytes).expect("every byte is ASCII");
-        Ok(Self(text.to_owned()))
-    }
-
-    /// Whether a port line can carry `byte` unquoted.
-    const fn carries(byte: u8) -> bool {
-        byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-')
-    }
-
-    /// The path.
-    #[must_use]
-    pub fn as_path(&self) -> &std::path::Path {
-        std::path::Path::new(&self.0)
-    }
-}
-
-#[cfg(unix)]
-impl std::fmt::Debug for PortLinePath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The socket's name is derived from the persona's onion address
-        // (`SH-7`); it is printed only as a path the account already owns.
-        f.debug_tuple("PortLinePath").field(&self.0).finish()
-    }
-}
-
-/// One `Port=` mapping as the line renders it: an [`OnionPort`], or a Unix
-/// socket that only [`AddOnion::new_unix`] builds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PortTarget {
-    Loopback(OnionPort),
-    #[cfg(unix)]
-    Unix {
-        virtual_port: u16,
-        path: PortLinePath,
-    },
-}
-
-impl PortTarget {
-    /// The `Port=` argument value.
-    fn to_arg(&self) -> String {
-        match self {
-            Self::Loopback(port) => port.to_arg(),
-            #[cfg(unix)]
-            Self::Unix { virtual_port, path } => format!("Port={virtual_port},unix:{}", path.0),
-        }
-    }
-}
-
 /// The caller-selectable flags an `ADD_ONION` may carry — a **closed set that
 /// cannot express `Detach`** (see the module doc).
 ///
@@ -492,7 +354,7 @@ impl OnionPow {
 #[derive(Debug)]
 pub struct AddOnion {
     key: OnionKey,
-    ports: Vec<PortTarget>,
+    ports: Vec<OnionPort>,
     flags: OnionFlags,
     max_streams: u16,
     pow: OnionPow,
@@ -517,29 +379,7 @@ impl AddOnion {
     pub fn new(key: OnionKey, first_port: OnionPort, max_streams: u16) -> Self {
         Self {
             key,
-            ports: vec![PortTarget::Loopback(first_port)],
-            flags: OnionFlags::default(),
-            max_streams,
-            pow: OnionPow::default(),
-        }
-    }
-
-    /// [`Self::new`], with the onion's one port mapped to the Unix socket
-    /// at `path` (`SERVE_TARGET_SOCKET.md` `SH-4`): `Port=<virtual>,unix:<path>`.
-    ///
-    /// The serving host's target on Unix systems. It takes no further port:
-    /// a serving onion has one.
-    #[cfg(unix)]
-    #[must_use]
-    pub fn new_unix(
-        key: OnionKey,
-        virtual_port: u16,
-        path: PortLinePath,
-        max_streams: u16,
-    ) -> Self {
-        Self {
-            key,
-            ports: vec![PortTarget::Unix { virtual_port, path }],
+            ports: vec![first_port],
             flags: OnionFlags::default(),
             max_streams,
             pow: OnionPow::default(),
@@ -566,7 +406,7 @@ impl AddOnion {
     /// Add a further virtport→target mapping.
     #[must_use]
     pub fn with_port(mut self, port: OnionPort) -> Self {
-        self.ports.push(PortTarget::Loopback(port));
+        self.ports.push(port);
         self
     }
 
@@ -576,22 +416,91 @@ impl AddOnion {
     /// non-empty, space-free and control-byte-free by its own type. The line
     /// lands in a [`Zeroizing<String>`] because it embeds the base64 key.
     pub(super) fn to_wire_line(&self) -> Zeroizing<String> {
-        let blob = self.key.to_base64();
-        let mut line = Zeroizing::new(format!("ADD_ONION ED25519-V3:{}", blob.as_str()));
-        // Argument order is the grammar's: Flags, then MaxStreams, then Port(s).
-        line.push(' ');
-        line.push_str(&self.flags.to_arg());
-        line.push_str(&format!(" MaxStreams={}", self.max_streams));
-        for arg in self.pow.to_args() {
-            line.push(' ');
-            line.push_str(&arg);
-        }
-        for port in &self.ports {
-            line.push(' ');
-            line.push_str(&port.to_arg());
-        }
-        line
+        let ports: Vec<String> = self.ports.iter().copied().map(OnionPort::to_arg).collect();
+        render_line(&self.key, self.flags, self.max_streams, self.pow, &ports)
     }
+}
+
+/// An `ADD_ONION` whose one port is a Unix socket (`SERVE_TARGET_SOCKET.md`
+/// `SH-4`): `Port=<virtual>,unix:<path>`.
+///
+/// A serving onion has one port. This type has no [`AddOnion::with_port`]:
+/// a TCP target cannot be added to it.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct UnixAddOnion {
+    key: OnionKey,
+    virtual_port: u16,
+    path: super::port_line::PortLinePath,
+    flags: OnionFlags,
+    max_streams: u16,
+    pow: OnionPow,
+}
+
+#[cfg(unix)]
+impl UnixAddOnion {
+    /// The onion's one port, mapped to the socket at `path`.
+    #[must_use]
+    pub fn new(
+        key: OnionKey,
+        virtual_port: u16,
+        path: super::port_line::PortLinePath,
+        max_streams: u16,
+    ) -> Self {
+        Self {
+            key,
+            virtual_port,
+            path,
+            flags: OnionFlags::default(),
+            max_streams,
+            pow: OnionPow::default(),
+        }
+    }
+
+    /// Set onion-service proof-of-work defenses (see [`OnionPow`]).
+    #[must_use]
+    pub fn with_pow(mut self, pow: OnionPow) -> Self {
+        self.pow = pow;
+        self
+    }
+
+    /// Set the flags (see [`OnionFlags`] — `Detach` is not expressible).
+    #[must_use]
+    pub fn with_flags(mut self, flags: OnionFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// Render the control line (without the trailing CRLF).
+    pub(super) fn to_wire_line(&self) -> Zeroizing<String> {
+        let port = format!("Port={},unix:{}", self.virtual_port, self.path.as_str());
+        render_line(&self.key, self.flags, self.max_streams, self.pow, &[port])
+    }
+}
+
+/// The `ADD_ONION` line for `ports`, in the grammar's argument order:
+/// Flags, then MaxStreams, then each `Port=`.
+fn render_line(
+    key: &OnionKey,
+    flags: OnionFlags,
+    max_streams: u16,
+    pow: OnionPow,
+    ports: &[String],
+) -> Zeroizing<String> {
+    let blob = key.to_base64();
+    let mut line = Zeroizing::new(format!("ADD_ONION ED25519-V3:{}", blob.as_str()));
+    line.push(' ');
+    line.push_str(&flags.to_arg());
+    line.push_str(&format!(" MaxStreams={max_streams}"));
+    for arg in pow.to_args() {
+        line.push(' ');
+        line.push_str(&arg);
+    }
+    for port in ports {
+        line.push(' ');
+        line.push_str(port);
+    }
+    line
 }
 
 /// Parse the `ServiceID=` value out of an `ADD_ONION` reply's payload lines.
@@ -680,12 +589,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_unix_target_renders_one_unquoted_port_line() {
+        use super::super::port_line::PortLinePath;
+
         let path = PortLinePath::new(std::path::Path::new(
             "/run/user/1000/shekyl-serve-0123456789abcdef01234567.sock",
         ))
         .expect("an absolute path of carried bytes");
         let request =
-            AddOnion::new_unix(key(), 80, path, 4).with_flags(OnionFlags { discard_pk: true });
+            UnixAddOnion::new(key(), 80, path, 4).with_flags(OnionFlags { discard_pk: true });
         let line = request.to_wire_line();
         assert!(
             line.ends_with(
@@ -696,62 +607,6 @@ mod tests {
             line.as_str()
         );
         assert_eq!(line.matches("Port=").count(), 1);
-    }
-
-    /// Each condition of the one check, and the boundary of the length.
-    /// Red edit: let `carries` take a comma, and the comma case passes.
-    #[cfg(unix)]
-    #[test]
-    fn a_port_line_path_refuses_what_the_line_cannot_carry() {
-        use std::path::Path;
-
-        assert_eq!(
-            PortLinePath::new(Path::new("run/user/1/s.sock")),
-            Err(PortLinePathError::NotAbsolute)
-        );
-        for path in ["/run/user/1/a,b.sock", "/run/user/1/a b.sock", "/tmp/a:b"] {
-            assert_eq!(
-                PortLinePath::new(Path::new(path)),
-                Err(PortLinePathError::Byte),
-                "{path}"
-            );
-        }
-        let fits = format!("/{}", "a".repeat(PORT_LINE_PATH_MAX_BYTES - 1));
-        assert!(PortLinePath::new(Path::new(&fits)).is_ok());
-        let over = format!("/{}", "a".repeat(PORT_LINE_PATH_MAX_BYTES));
-        assert_eq!(
-            PortLinePath::new(Path::new(&over)),
-            Err(PortLinePathError::TooLong {
-                limit: PORT_LINE_PATH_MAX_BYTES,
-            })
-        );
-    }
-
-    /// The refusal's words state the rule and carry nothing of the path:
-    /// not its length, not the byte that failed, not where it stood (hard
-    /// invariant 5). Red edit: say a length past the limit in the length words.
-    #[cfg(unix)]
-    #[test]
-    fn a_port_line_refusal_says_the_rule_not_the_path() {
-        use std::path::Path;
-
-        let over = format!("/{}", "a".repeat(PORT_LINE_PATH_MAX_BYTES));
-        let long = PortLinePath::new(Path::new(&over))
-            .expect_err("over the limit")
-            .to_string();
-        assert!(
-            long.contains(&PORT_LINE_PATH_MAX_BYTES.to_string()),
-            "{long}"
-        );
-        assert!(
-            !long.contains(&(PORT_LINE_PATH_MAX_BYTES + 1).to_string()),
-            "{long}"
-        );
-        let byte = PortLinePath::new(Path::new("/run/user/1/a,b.sock"))
-            .expect_err("a comma")
-            .to_string();
-        assert!(!byte.contains("0x2c") && !byte.contains("13"), "{byte}");
-        assert!(byte.contains("A-Z, a-z, 0-9"), "{byte}");
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub(crate) mod launch;
 pub mod listeners;
 pub mod network;
 pub mod onion;
+#[cfg(unix)]
+pub mod port_line;
 pub mod ready;
 pub mod safecookie;
 pub mod stream;
@@ -84,12 +86,14 @@ pub use launch::{
 };
 pub use listeners::parse_socks_listeners;
 pub use network::{parse_network_view, NetworkView, Reported};
+#[cfg(unix)]
+pub use onion::UnixAddOnion;
 pub use onion::{
     evaluate_add_onion_reply, parse_service_id, AddOnion, AddOnionReplyError, OnionFlags, OnionKey,
     OnionPort, OnionPow, ServiceId, ONION_KEY_BYTES, SERVICE_ID_CHARS,
 };
 #[cfg(unix)]
-pub use onion::{PortLinePath, PortLinePathError, PORT_LINE_PATH_MAX_BYTES};
+pub use port_line::{PortLinePath, PortLinePathError, PORT_LINE_PATH_MAX_BYTES};
 pub use ready::{resume_lateness, wait_until_ready, Resume, WaitReadyError, RESUMED_AFTER};
 pub use safecookie::{verify_server_hash, ControlCookie, ServerVerified};
 pub use stream::{parse_stream_event, CircId, StreamEvent, StreamStatus};
