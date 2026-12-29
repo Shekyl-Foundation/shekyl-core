@@ -386,8 +386,23 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    let arena = kept(&Plan::new().bytes::<4096>(2), OnRefusal::Refuse);
-    assert_eq!(arena.protection(), Protection::Protected);
+    // The dump step reads this process's error mode and the host's
+    // `LocalDumps` policy, which a test binary does not control (the child
+    // test below reads those back). Every step before it must hold.
+    let arena = kept(&Plan::new().bytes::<4096>(2), OnRefusal::RunUnlocked);
+    assert!(
+        matches!(
+            arena.protection(),
+            Protection::Protected
+                | Protection::Unprotected(Refusal {
+                    step: Step::ExcludeFromDump,
+                    dump: Some(_),
+                    ..
+                })
+        ),
+        "the working set, the lock and the registration hold: {:?}",
+        arena.protection()
+    );
     assert!(
         arena.working_set_margin().is_some(),
         "the minimum the arena raised from is kept"
@@ -431,6 +446,146 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
         assert_eq!(flags & 1, 1, "the page is in the working set");
         assert_eq!((flags >> 22) & 1, 1, "the page is locked");
     }
+}
+
+/// Windows: the dump step reads back the error mode `harden_process` sets
+/// (`LS-Q5`). With the error mode cleared, the step fails as not hardened,
+/// and the registration it still made is undone at the drop; once the
+/// process hardens as `shekyl_process::start` does, the error mode no
+/// longer fails it (the host's `LocalDumps` policy may; `dump_policy`'s
+/// tests judge every policy). The modes are set in a child process, so no
+/// other test runs under them.
+#[cfg(all(windows, not(miri)))]
+#[test]
+fn windows_the_dump_step_reads_back_the_error_mode() {
+    let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "tests::child_under_error_modes",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ERROR_MODE_CHILD, "1")
+        .output()
+        .expect("the child runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "the child failed: {:?}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("test tests::child_under_error_modes ... ok"),
+        "the child test did not run: {stdout}"
+    );
+}
+
+#[cfg(all(windows, not(miri)))]
+const ERROR_MODE_CHILD: &str = "SHEKYL_LOCKED_PAGES_ERROR_MODE_CHILD";
+
+/// The child of `windows_the_dump_step_reads_back_the_error_mode`. Without
+/// its parent's mark it does nothing: it is not a test of its own.
+#[cfg(all(windows, not(miri)))]
+#[test]
+#[ignore = "the child process of the Windows error-mode test; run by its parent"]
+#[allow(unsafe_code)]
+fn child_under_error_modes() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{GetErrorMode, SetErrorMode};
+
+    if std::env::var_os(ERROR_MODE_CHILD).is_none() {
+        return;
+    }
+    // SAFETY: sets and reads this child process's own error mode.
+    let cleared = unsafe {
+        SetErrorMode(0);
+        GetErrorMode()
+    };
+    assert_eq!(cleared, 0, "the child cleared its error mode");
+    let not_hardened = Err(DumpCause::NotHardened { mode: 0 });
+    assert_eq!(os::dump_decision(), not_hardened);
+    let mut mapping = os::Mapping::map(os::Backing::Anonymous, 1).expect("maps");
+    let failure = mapping
+        .keep_out_of_dumps()
+        .expect_err("a process that is not hardened is refused at the dump step");
+    assert_eq!(failure.step, Step::ExcludeFromDump);
+    assert_eq!(Err(failure.dump.expect("the cause is kept")), not_hardened);
+    drop(mapping);
+
+    shekyl_process::harden::harden_process().expect("the child hardens");
+    let decided = os::dump_decision();
+    assert!(
+        !matches!(decided, Err(DumpCause::NotHardened { .. })),
+        "a hardened process read back as not hardened: {decided:?}"
+    );
+    println!("hardened; this host's LocalDumps policy: {decided:?}");
+}
+
+/// A refusal's message names what failed; for a crash-dump policy, the key
+/// and the fix in the program's own subkey (`LS-Q5`).
+#[test]
+fn a_refusals_message_names_the_key_and_the_fix() {
+    let program = program_file_name().expect("the test binary's file name");
+    let key = r"HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps";
+    let refusal = |dump| Refusal {
+        step: Step::ExcludeFromDump,
+        code: None,
+        limit: LockLimit::OwnToSet,
+        needed: Some(4096),
+        dump,
+    };
+    let fix = format!("Set DumpType to 1 (a minidump) in {key}\\{program}");
+
+    let global = refusal(Some(DumpCause::Captures {
+        dump_type: 2,
+        in_program_key: false,
+    }))
+    .to_string();
+    assert!(
+        global.contains(&format!("{key} sets DumpType 2")),
+        "{global}"
+    );
+    assert!(global.ends_with(&fix), "{global}");
+
+    let own = refusal(Some(DumpCause::Captures {
+        dump_type: 0,
+        in_program_key: true,
+    }))
+    .to_string();
+    assert!(
+        own.contains(&format!("{key}\\{program} sets DumpType 0")),
+        "{own}"
+    );
+    assert!(own.ends_with(&fix), "{own}");
+
+    let unreadable = refusal(Some(DumpCause::Unreadable { code: Some(5) })).to_string();
+    assert!(
+        unreadable.contains("could not be read (error 5)"),
+        "{unreadable}"
+    );
+    assert!(
+        unreadable.ends_with(&format!("as a REG_DWORD in {key}\\{program}")),
+        "{unreadable}"
+    );
+
+    let unhardened = refusal(Some(DumpCause::NotHardened { mode: 0 })).to_string();
+    assert!(unhardened.contains("error mode 0x0"), "{unhardened}");
+    assert!(unhardened.contains("shekyl_process::start"), "{unhardened}");
+
+    let lock = Refusal {
+        step: Step::Lock,
+        code: Some(12),
+        limit: LockLimit::Bytes(0),
+        needed: Some(4096),
+        dump: None,
+    }
+    .to_string();
+    assert_eq!(
+        lock,
+        "the locked arena could not be set up: Lock failed (system code 12); lock limit \
+         Bytes(0), 4096 bytes needed"
+    );
 }
 
 /// macOS: the body is kept out of a core file only by a hard core limit of

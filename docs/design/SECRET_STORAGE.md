@@ -371,13 +371,39 @@ no per-page core-dump bit; `harden_process`'s filter ends a fault before
 Windows Error Reporting writes, and `WerRegisterExcludedMemoryBlock`
 excludes a block from a WER report.
 
-**RULED (Rick, 2026-12-29): as picked, with two conditions.** The arena
-raises the working-set minimum at start, locks with `VirtualLock`, and
-registers each chunk with `WerRegisterExcludedMemoryBlock`.
-- The minimum is the arena's size (sized as `LS-Q2`) plus a stated margin,
-  not a round figure.
-- The WER exclusion is proved by a crash report of a test process with an
-  excluded block, read back, before the Windows code merges.
+**RULED (Rick, 2026-12-29): as picked.** The arena raises the working-set
+minimum at start, locks with `VirtualLock`, and registers its body with
+`WerRegisterExcludedMemoryBlock`. The minimum is the arena's size (sized as
+`LS-Q2`) plus a stated margin, not a round figure.
+
+**The crash dump. RULED (Rick, 2026-12-29), on §15's read-back.** The
+registration keeps the body out of the reports Windows Error Reporting
+sends, and only those: a `LocalDumps` full dump held a marker from a slot.
+So the dump step reads the controls that decide a dump, and succeeds only
+when both hold:
+
+- **The process is hardened:** the error mode `harden_process` sets
+  (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`,
+  `SEM_NOOPENFILEERRORBOX`) reads back. A program calls
+  `shekyl_process::start` before the arena's `start`.
+- **No `LocalDumps` policy in force would capture the arena.** The step
+  reads `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps`
+  in the 64-bit view: the global values, then the subkey named for the
+  program's file, whose values override the global ones one by one. No key
+  passes. `DumpType` 1, or none, passes. `DumpType` 2 fails. `DumpType` 0
+  would pass only with `CustomDumpFlags` shown not to capture private
+  memory; none has been shown, so it fails. Any other value fails, and so
+  does a policy that cannot be read.
+
+On failure `LS-Q3` applies: a service refuses to start, and a desk wallet
+opens and reports itself unprotected. The refusal names the key and the
+fix: `DumpType` 1 in the program's own subkey. Nothing in Shekyl creates
+that subkey: where no policy exists, creating one turns collection on
+(`DC-F38`). `WerAddExcludedApplication` is not used (`DC-F38`).
+
+The policy is read when the arena starts. One set later is not seen until
+the next start. An administrator's other dump tools (a debugger, a dump
+taken by hand) are outside this check.
 
 ## 8. `LS-Q9` — `shekyld`, wallet-rpc and the tunnel's units
 
@@ -629,15 +655,16 @@ per-row page counts are the arena's own. The body is:
   minimum before the arena is the stated margin, and
   `Arena::working_set_margin` reports it for each run);
 - kept out of a core dump: `MADV_DONTDUMP` on Linux, `MADV_NOCORE` on
-  FreeBSD, and on Windows an exclusion registered with Windows Error
-  Reporting and removed at the drop. `LS-Q5`'s read-back (2026-12-29, at
-  `90e3155fa4`) found that the exclusion does not keep the body out of a
-  `LocalDumps` full dump: a marker in a slot was in the dump, as it was
-  with no exclusion registered. Windows Error Reporting's own reports of
-  the same crashes held no memory. This is open with Rick. macOS has no per-page mark: there the
-  step succeeds only when the process's hard core limit is zero, as
-  `harden_process` sets it, so an arena started before that reports itself
-  unprotected. Its read-back on macOS is owed (§13);
+  FreeBSD. macOS has no per-page mark: there the step succeeds only when
+  the process's hard core limit is zero, as `harden_process` sets it, so an
+  arena started before that reports itself unprotected. Its read-back on
+  macOS is owed (§13). On Windows the step reads the error mode and the
+  `LocalDumps` policy (§7). A failure there carries a `DumpCause`
+  (`NotHardened`, `Captures`, `Unreadable`), and the refusal's message
+  names the key and the fix. The step also registers the body with Windows
+  Error Reporting, which keeps it out of Windows' own reports only. The
+  registration is undone at the drop, even when the policy failed the
+  step. The policy is read once, at start;
 - wiped in a forked child: `MADV_WIPEONFORK` on Linux, `INHERIT_ZERO` on
   FreeBSD, `VM_INHERIT_NONE` on macOS. Windows does not fork.
 
@@ -680,6 +707,20 @@ body is out of that allocation, so Miri stops it where the guard pages
 would fault. `.github/workflows/miri.yml` runs the crate's tests
 under a dated nightly when the crate changes.
 
+**Order at start.** A program calls `shekyl_process::start` before the
+arena's `start`, since on Windows the dump step reads back the error mode
+that hardening sets.
+
+**The first read-back on Windows (2026-12-29, at `90e3155fa4`).** A probe
+put a marker in a slot, then faulted. A `LocalDumps` full dump held the
+slot's page and the marker, as it did with no exclusion registered.
+Windows Error Reporting's own reports of the same crashes held no memory.
+The probe did not call `shekyl_process::start`. It was not hardened, so
+the fault reached Windows Error Reporting, which no shipped program's
+fault does (`DC-Q21`). A panic in a shipped program ends through
+`start`'s hook with `TerminateProcess`, not `__fastfail` (`DC-F46`); a
+direct `abort` is still `__fastfail`.
+
 **Tests.** Each test reads the system's own account where there is one:
 
 - **Linux:** `/proc/self/smaps` shows the body `lo`, `dd` and `wf`, and each
@@ -691,6 +732,12 @@ under a dated nightly when the crate changes.
   limit above zero and holds at zero.
 - **Windows:** `VirtualQuery` shows each guard `PAGE_NOACCESS`,
   `QueryWorkingSetEx` shows each body page locked, and the margin is kept.
+  In a child process with its error mode cleared, the dump step fails as
+  not hardened; once the child hardens as `shekyl_process::start` does, the
+  error mode no longer fails it.
+- **Every platform, and under Miri:** `dump_policy::judge` against every
+  case of §7's table, the program's subkey overriding the global values
+  one by one; a refusal's message names the key and the fix.
 - **Every platform, and under Miri:** a slot starts zero and is wiped when
   given back; a full length is refused and an unplanned one is not
   planned; slots are aligned and do not overlap; a held value is dropped

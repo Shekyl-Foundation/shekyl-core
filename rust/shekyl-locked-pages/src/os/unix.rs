@@ -18,18 +18,12 @@ compile_error!(
      child on Linux, FreeBSD and macOS only"
 );
 
-/// Unix marks a page and needs nothing undone at the drop beyond the unmap.
-pub(super) const EXCLUSION_IS_REGISTERED: bool = false;
-
 fn errno() -> i64 {
     i64::from(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
 }
 
 fn failed(step: Step) -> OsFailure {
-    OsFailure {
-        step,
-        code: Some(errno()),
-    }
+    OsFailure::with_code(step, errno())
 }
 
 #[allow(unsafe_code)]
@@ -107,7 +101,7 @@ pub(super) fn unlock(body: NonNull<u8>, len: usize) {
 
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+fn mark_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
     // SAFETY: advice on a mapped body; it changes no byte.
     if unsafe { libc::madvise(body.as_ptr().cast::<c_void>(), len, libc::MADV_DONTDUMP) } == 0 {
         Ok(())
@@ -118,7 +112,7 @@ pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsF
 
 #[cfg(target_os = "freebsd")]
 #[allow(unsafe_code)]
-pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+fn mark_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
     // SAFETY: advice on a mapped body; it changes no byte.
     if unsafe { libc::madvise(body.as_ptr().cast::<c_void>(), len, libc::MADV_NOCORE) } == 0 {
         Ok(())
@@ -134,7 +128,7 @@ pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsF
 /// system code, and a desk wallet reports itself unprotected for as long
 /// as that is true (`LS-Q3`).
 #[cfg(target_os = "macos")]
-pub(super) fn keep_out_of_dumps(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
+fn mark_out_of_dumps(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
     if core_limit_is_zero() {
         Ok(())
     } else {
@@ -154,6 +148,12 @@ fn core_limit_is_zero() -> bool {
     // SAFETY: `getrlimit` writes the struct it is given.
     let read = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit) };
     read == 0 && limit.rlim_max == 0
+}
+
+/// Unix marks the pages, or reads the core limit; nothing is registered
+/// that the drop must undo.
+pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> (bool, Result<(), OsFailure>) {
+    (false, mark_out_of_dumps(body, len))
 }
 
 pub(super) fn unregister_exclusion(_body: NonNull<u8>) {}

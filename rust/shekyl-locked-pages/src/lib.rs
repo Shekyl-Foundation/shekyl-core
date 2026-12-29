@@ -32,12 +32,19 @@
 //! a handle there refers to bytes that are no longer its value. Nothing in
 //! the tree forks without an exec.
 //!
+//! **A program calls `shekyl_process::start` before [`start`].** On
+//! Windows the arena's dump step reads back the error mode that hardening
+//! sets, and refuses a process that is not hardened ([`DumpCause`],
+//! `LS-Q5`).
+//!
 //! Every system call is in the `os` module, each item there allowing
 //! `unsafe_code` for itself; the handles' pointer reads are in `slot`, item
 //! by item (rule 145).
 
 #![deny(unsafe_code)]
 
+#[cfg(any(windows, test))]
+mod dump_policy;
 mod os;
 mod slot;
 
@@ -103,6 +110,118 @@ pub struct Refusal {
     /// The bytes the arena needed locked: its body, a whole number of
     /// pages. `None` when the plan's length does not fit.
     pub needed: Option<usize>,
+    /// Why a crash could write the arena to disk, when that is what failed
+    /// the dump step (Windows, `LS-Q5`); `None` for every other failure.
+    pub dump: Option<DumpCause>,
+}
+
+/// The `LocalDumps` key a crash-dump policy is read from, under `HKLM` in
+/// its 64-bit view (Windows).
+pub(crate) const LOCAL_DUMPS: &str =
+    r"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps";
+
+/// Why a crash on Windows could write the arena to disk (`LS-Q5`). The dump
+/// step reads the controls that decide a dump at [`start`]; a policy set
+/// later is not seen until the next start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DumpCause {
+    /// The process is not hardened: the error mode `harden_process` sets
+    /// (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`,
+    /// `SEM_NOOPENFILEERRORBOX`) does not read back, so a fault reaches
+    /// Windows Error Reporting. `mode` is what was read. The program did not
+    /// call `shekyl_process::start` before the arena's [`start`].
+    NotHardened {
+        /// The error mode read.
+        mode: u32,
+    },
+    /// A `LocalDumps` policy would write a dump that holds the arena:
+    /// `DumpType` 2 (a full dump), 0 (a custom dump), or a value this check
+    /// does not know.
+    Captures {
+        /// The `DumpType` in force.
+        dump_type: u32,
+        /// Whether it is the program's own subkey's value, or the global
+        /// one.
+        in_program_key: bool,
+    },
+    /// The `LocalDumps` policy could not be read: the registry's code, or
+    /// `None` when a value is not a four-byte `REG_DWORD` or the program's
+    /// file name could not be read. A policy that cannot be read is taken to
+    /// capture the arena.
+    Unreadable {
+        /// The registry's error code.
+        code: Option<i64>,
+    },
+}
+
+impl core::fmt::Display for Refusal {
+    /// A service's refusal message: what failed, and for a crash-dump
+    /// policy, the key and the fix (`LS-Q5`).
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let program = program_file_name();
+        let program = program.as_deref().unwrap_or("<this program's file name>");
+        match self.dump {
+            Some(DumpCause::Captures {
+                dump_type,
+                in_program_key,
+            }) => {
+                let key = if in_program_key {
+                    format!("HKLM\\{LOCAL_DUMPS}\\{program}")
+                } else {
+                    format!("HKLM\\{LOCAL_DUMPS}")
+                };
+                write!(
+                    f,
+                    "a crash-dump policy would write the locked arena to disk: {key} sets \
+                     DumpType {dump_type}. Set DumpType to 1 (a minidump) in \
+                     HKLM\\{LOCAL_DUMPS}\\{program}"
+                )
+            }
+            Some(DumpCause::Unreadable { code }) => {
+                write!(
+                    f,
+                    "the crash-dump policy under HKLM\\{LOCAL_DUMPS} could not be read"
+                )?;
+                if let Some(code) = code {
+                    write!(f, " (error {code})")?;
+                }
+                write!(
+                    f,
+                    "; a policy that cannot be read is taken to write the locked arena to disk. \
+                     Make it readable, or set DumpType to 1 (a minidump) as a REG_DWORD in \
+                     HKLM\\{LOCAL_DUMPS}\\{program}"
+                )
+            }
+            Some(DumpCause::NotHardened { mode }) => write!(
+                f,
+                "the process is not hardened (error mode {mode:#x}), so a fault would reach \
+                 Windows Error Reporting: the program must call shekyl_process::start before \
+                 it starts the locked arena"
+            ),
+            None => {
+                write!(
+                    f,
+                    "the locked arena could not be set up: {:?} failed",
+                    self.step
+                )?;
+                if let Some(code) = self.code {
+                    write!(f, " (system code {code})")?;
+                }
+                write!(f, "; lock limit {:?}", self.limit)?;
+                if let Some(needed) = self.needed {
+                    write!(f, ", {needed} bytes needed")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The program's file name, which names its `LocalDumps` subkey on Windows;
+/// `None` when the system will not say.
+pub(crate) fn program_file_name() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.file_name()?.to_str()?.to_owned())
 }
 
 /// What [`start`] does when the arena cannot be locked, kept out of a core
@@ -482,6 +601,7 @@ fn refusal(failure: OsFailure, needed: Option<usize>) -> Refusal {
         code: failure.code,
         limit: os::lock_limit(),
         needed,
+        dump: failure.dump,
     }
 }
 

@@ -9,7 +9,12 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
-use windows_sys::Win32::Foundation::GetLastError;
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS,
+};
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX,
+};
 use windows_sys::Win32::System::ErrorReporting::{
     WerRegisterExcludedMemoryBlock, WerUnregisterExcludedMemoryBlock,
 };
@@ -17,26 +22,29 @@ use windows_sys::Win32::System::Memory::{
     VirtualAlloc, VirtualFree, VirtualLock, VirtualProtect, VirtualUnlock, MEM_COMMIT, MEM_RELEASE,
     MEM_RESERVE, PAGE_NOACCESS, PAGE_PROTECTION_FLAGS, PAGE_READWRITE,
 };
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE,
+    KEY_WOW64_64KEY, REG_DWORD, REG_VALUE_TYPE,
+};
 use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessWorkingSetSize, SetProcessWorkingSetSize,
 };
 
 use super::OsFailure;
-use crate::{LockLimit, Step};
+use crate::dump_policy::{self, Key, LocalDumps, Value, HARDENED_MODE};
+use crate::{DumpCause, LockLimit, Step, LOCAL_DUMPS};
 
-/// An exclusion is registered with Windows Error Reporting and is removed
-/// at the drop.
-pub(super) const EXCLUSION_IS_REGISTERED: bool = true;
+const _: () = assert!(
+    HARDENED_MODE == SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
+    "the error mode harden_process sets"
+);
 
 #[allow(unsafe_code)]
 fn failed(step: Step) -> OsFailure {
     // SAFETY: reads the calling thread's last-error value.
     let code = unsafe { GetLastError() };
-    OsFailure {
-        step,
-        code: Some(i64::from(code)),
-    }
+    OsFailure::with_code(step, i64::from(code))
 }
 
 #[allow(unsafe_code)]
@@ -114,8 +122,112 @@ pub(super) fn unlock(body: NonNull<u8>, len: usize) {
     let _ = unsafe { VirtualUnlock(body.as_ptr().cast::<c_void>(), len) };
 }
 
+/// The dump step (`LS-Q5`): the controls that decide a dump must keep the
+/// arena out ([`dump_decision`]), and the body is registered with Windows
+/// Error Reporting, which keeps it out of Windows' own reports only. The
+/// registration is made, and reported, even when the policy fails the step,
+/// so the drop undoes it.
+pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> (bool, Result<(), OsFailure>) {
+    let decided = dump_decision().map_err(OsFailure::dump);
+    let registered = register(body, len);
+    (registered.is_ok(), decided.and(registered))
+}
+
+/// Whether a crash could write the arena to disk: the process's error mode
+/// and the `LocalDumps` policy, read now and judged by
+/// [`dump_policy::judge`]. A policy set later is not seen until the next
+/// start.
 #[allow(unsafe_code)]
-pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
+pub(super) fn dump_decision() -> Result<(), DumpCause> {
+    // SAFETY: reads this process's error mode; it changes nothing.
+    let mode = unsafe { GetErrorMode() };
+    dump_policy::judge(mode, local_dumps())
+}
+
+/// The `LocalDumps` policy as the registry holds it now. The program's
+/// subkey is read only when the key exists.
+fn local_dumps() -> LocalDumps {
+    let global = read_key(LOCAL_DUMPS);
+    let program = match global {
+        Key::Absent => Key::Absent,
+        Key::Present { .. } | Key::Unreadable(_) => match crate::program_file_name() {
+            Some(name) => read_key(&format!("{LOCAL_DUMPS}\\{name}")),
+            None => Key::Unreadable(None),
+        },
+    };
+    LocalDumps { global, program }
+}
+
+/// An open registry key, closed at the drop.
+struct OpenKey(HKEY);
+
+impl Drop for OpenKey {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: a key `read_key` opened, closed once.
+        let _ = unsafe { RegCloseKey(self.0) };
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(core::iter::once(0)).collect()
+}
+
+/// A key under `HKLM`, 64-bit view, and its `DumpType`.
+#[allow(unsafe_code)]
+fn read_key(path: &str) -> Key {
+    let path = wide(path);
+    let mut key: HKEY = core::ptr::null_mut();
+    // SAFETY: a NUL-terminated name, and the output the call writes.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path.as_ptr(),
+            0,
+            KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+            &raw mut key,
+        )
+    };
+    match opened {
+        ERROR_SUCCESS => Key::Present {
+            dump_type: dump_type(&OpenKey(key)),
+        },
+        ERROR_FILE_NOT_FOUND => Key::Absent,
+        code => Key::Unreadable(Some(i64::from(code))),
+    }
+}
+
+/// An open key's `DumpType`: a four-byte `REG_DWORD`, or unreadable.
+#[allow(unsafe_code)]
+fn dump_type(key: &OpenKey) -> Value {
+    let name = wide("DumpType");
+    let mut kind: REG_VALUE_TYPE = 0;
+    let mut data = 0u32;
+    let mut len: u32 = 4;
+    // SAFETY: an open key, a NUL-terminated name, and outputs the call
+    // writes: the type, at most `len` bytes of data into a `u32`, and the
+    // length.
+    let read = unsafe {
+        RegQueryValueExW(
+            key.0,
+            name.as_ptr(),
+            core::ptr::null(),
+            &raw mut kind,
+            (&raw mut data).cast::<u8>(),
+            &raw mut len,
+        )
+    };
+    match read {
+        ERROR_SUCCESS if kind == REG_DWORD && len == 4 => Value::Dword(data),
+        // Another type, or more than four bytes.
+        ERROR_SUCCESS | ERROR_MORE_DATA => Value::Unreadable(None),
+        ERROR_FILE_NOT_FOUND => Value::Absent,
+        code => Value::Unreadable(Some(i64::from(code))),
+    }
+}
+
+#[allow(unsafe_code)]
+fn register(body: NonNull<u8>, len: usize) -> Result<(), OsFailure> {
     let Ok(size) = u32::try_from(len) else {
         return Err(OsFailure::no_code(Step::ExcludeFromDump));
     };
@@ -125,10 +237,10 @@ pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsF
     if result >= 0 {
         Ok(())
     } else {
-        Err(OsFailure {
-            step: Step::ExcludeFromDump,
-            code: Some(i64::from(result)),
-        })
+        Err(OsFailure::with_code(
+            Step::ExcludeFromDump,
+            i64::from(result),
+        ))
     }
 }
 

@@ -17,8 +17,6 @@ use std::alloc::{alloc_zeroed, dealloc, Layout};
 use super::OsFailure;
 use crate::{LockLimit, Step};
 
-pub(super) const EXCLUSION_IS_REGISTERED: bool = false;
-
 // Every request below succeeds under Miri, so most return `Ok` always: the
 // signatures are the platforms', where each can fail.
 
@@ -49,9 +47,8 @@ pub(super) fn lock(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
 
 pub(super) fn unlock(_body: NonNull<u8>, _len: usize) {}
 
-#[allow(clippy::unnecessary_wraps, reason = "the platforms' signature")]
-pub(super) fn keep_out_of_dumps(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
-    Ok(())
+pub(super) fn keep_out_of_dumps(_body: NonNull<u8>, _len: usize) -> (bool, Result<(), OsFailure>) {
+    (false, Ok(()))
 }
 
 pub(super) fn unregister_exclusion(_body: NonNull<u8>) {}

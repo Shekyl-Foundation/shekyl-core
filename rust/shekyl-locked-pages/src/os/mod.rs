@@ -37,7 +37,7 @@ use windows as platform;
 
 use core::ptr::NonNull;
 
-use crate::{LockLimit, Step};
+use crate::{DumpCause, LockLimit, Step};
 
 /// The kind of memory a mapping is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,17 +49,43 @@ pub(crate) enum Backing {
 /// A step that failed: which step, and the code the system gave (`errno`
 /// on Unix, `GetLastError` or an `HRESULT` on Windows). `code` is `None`
 /// when no system call reported the failure (see [`OsFailure::no_code`]).
+/// `dump` is why a crash could write the arena to disk, when that is what
+/// failed the dump step (Windows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OsFailure {
     pub(crate) step: Step,
     pub(crate) code: Option<i64>,
+    pub(crate) dump: Option<DumpCause>,
 }
 
 impl OsFailure {
+    /// A failure the system reported with `code`.
+    pub(crate) const fn with_code(step: Step, code: i64) -> Self {
+        Self {
+            step,
+            code: Some(code),
+            dump: None,
+        }
+    }
+
     /// A failure no system call reported: a length past `usize`, or a null
     /// address from a call that reported success.
     pub(crate) const fn no_code(step: Step) -> Self {
-        Self { step, code: None }
+        Self {
+            step,
+            code: None,
+            dump: None,
+        }
+    }
+
+    /// The dump step, failed because a crash could write the arena to disk.
+    #[cfg(windows)]
+    pub(crate) const fn dump(cause: DumpCause) -> Self {
+        Self {
+            step: Step::ExcludeFromDump,
+            code: None,
+            dump: Some(cause),
+        }
     }
 }
 
@@ -142,14 +168,18 @@ impl Mapping {
     }
 
     /// Keep the body out of a core dump: `MADV_DONTDUMP` on Linux,
-    /// `MADV_NOCORE` on FreeBSD, an exclusion from Windows Error Reporting.
-    /// macOS has no per-page mark; there the process's core limit, which
-    /// `harden_process` sets to zero, is all there is (`LS-R2` is not met on
-    /// macOS until it is measured, `SECRET_STORAGE.md` §1).
+    /// `MADV_NOCORE` on FreeBSD. macOS has no per-page mark; there a hard
+    /// core limit of zero is all there is (`LS-R2` is not met on macOS until
+    /// it is measured, `SECRET_STORAGE.md` §1). On Windows the step reads
+    /// the error mode and the `LocalDumps` policy that decide a dump
+    /// ([`DumpCause`]), and registers the body with Windows Error
+    /// Reporting, which keeps it out of Windows' own reports only.
     pub(crate) fn keep_out_of_dumps(&mut self) -> Result<(), OsFailure> {
-        platform::keep_out_of_dumps(self.body(), self.body_len())?;
-        self.excluded = platform::EXCLUSION_IS_REGISTERED;
-        Ok(())
+        let (registered, result) = platform::keep_out_of_dumps(self.body(), self.body_len());
+        // A registration made is undone at the drop even when the step
+        // failed on the policy.
+        self.excluded = registered;
+        result
     }
 
     /// Hand a forked child zeros, or nothing, in place of the body:
@@ -205,6 +235,13 @@ pub(crate) fn working_set() -> Option<Result<(usize, usize), OsFailure>> {
 /// Set the process's working-set minimum and maximum (Windows).
 pub(crate) fn set_working_set(min: usize, max: usize) -> Result<(), OsFailure> {
     platform::set_working_set(min, max)
+}
+
+/// Whether a crash could write the arena to disk, as the dump step reads it
+/// now (Windows), for the tests that set the error mode in a child.
+#[cfg(all(test, windows, not(miri)))]
+pub(crate) fn dump_decision() -> Result<(), DumpCause> {
+    platform::dump_decision()
 }
 
 /// `body` advanced by `by` bytes, for an offset [`Mapping::at`] checked is
