@@ -150,9 +150,10 @@ fn local_dumps() -> LocalDumps {
     let global = read_key(LOCAL_DUMPS);
     let program = match global {
         Key::Absent => Key::Absent,
-        Key::Present { .. } | Key::Unreadable(_) => match crate::program_file_name() {
+        Key::Present { .. } | Key::Unreadable(_) | Key::Unnamed => match crate::program_file_name()
+        {
             Some(name) => read_key(&format!("{LOCAL_DUMPS}\\{name}")),
-            None => Key::Unreadable(None),
+            None => Key::Unnamed,
         },
     };
     LocalDumps { global, program }
@@ -193,7 +194,7 @@ fn read_key(path: &str) -> Key {
             dump_type: dump_type(&OpenKey(key)),
         },
         ERROR_FILE_NOT_FOUND => Key::Absent,
-        code => Key::Unreadable(Some(i64::from(code))),
+        code => Key::Unreadable(i64::from(code)),
     }
 }
 

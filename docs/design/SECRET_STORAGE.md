@@ -390,7 +390,8 @@ when both hold:
   reads `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps`
   in the 64-bit view: the global values, then the subkey named for the
   program's file, whose values override the global ones one by one. No key
-  passes. `DumpType` 1, or none, passes. `DumpType` 2 fails. `DumpType` 0
+  passes. `DumpType` 1, or none, passes, on what was observed (§15) and
+  under its reopen condition. `DumpType` 2 fails. `DumpType` 0
   would pass only with `CustomDumpFlags` shown not to capture private
   memory; none has been shown, so it fails. Any other value fails, and so
   does a policy that cannot be read.
@@ -660,10 +661,12 @@ per-row page counts are the arena's own. The body is:
   arena started before that reports itself unprotected. Its read-back on
   macOS is owed (§13). On Windows the step reads the error mode and the
   `LocalDumps` policy (§7). A failure there carries a `DumpCause`
-  (`NotHardened`, `Captures`, `KeyUnreadable`, `Unreadable`), and the
-  refusal's message names the key and the fix. When the `LocalDumps` key
-  itself cannot be opened, the only fix it names is to make the key
-  readable. The step also registers the body with Windows
+  (`NotHardened`, `Captures`, `KeyUnreadable`, `ValueUnreadable`,
+  `ProgramUnnamed`). The refusal's message names the key and the fix.
+  When a key cannot be opened, the global key or the program's subkey, it
+  names that key and says to make it readable, and nothing else. The
+  `DumpType` 1 fix is named only for a global `DumpType` that cannot be
+  read, which the program's own overrides (Rick, 2026-12-29). The step also registers the body with Windows
   Error Reporting, which keeps it out of Windows' own reports only. The
   registration is undone at the drop, even when the policy failed the
   step. The policy is read once, at start;
@@ -734,9 +737,11 @@ the probe alone:
 | fault, stack overflow, panic, `abort`, failed allocation | a full dump, holding the slot and the copy | no dump |
 | heap corruption the system detects | no dump | no dump |
 
-The heap control failed by three routes: the process ended with
-`0xC0000374` and Windows Error Reporting filed nothing, so that row
-shows nothing either way. Under `DumpType` 2 the hardened arena reported
+The heap control wrote no dump by three routes: each ended with
+`0xC0000374`, so the corruption was detected, and Windows Error Reporting
+filed nothing. **Closed, no rerun (Rick, 2026-12-29).** The row is
+recorded as showing nothing either way, and it decides nothing: a
+full-dump policy fails the step whatever the crash. Under `DumpType` 2 the hardened arena reported
 `Unprotected` with `Captures`, and its message named the program's
 subkey and the fix.
 
@@ -745,10 +750,14 @@ minidump, and the slot's page was in none of them. That held with the
 slot's address on the stack, and with the registration removed. The
 ordinary copy was in most: a minidump takes ordinary heap memory a stack
 word points at. With `start`, no case wrote a dump, and the arena reported
-`Protected`. This was observed on Windows Server 2025, build 26100.33438.
-It is not a stated property of minidumps: nothing yet explains why a
-minidump takes heap a stack word points at and not the slot's page. A
-later Windows is read against this run, not assumed to match it.
+`Protected`.
+
+**`DumpType` 1 passes on what was observed, not on a documented rule
+(Rick, 2026-12-29).** The run was on Windows Server 2025 Datacenter, build
+26100.33438. Nothing yet explains why a minidump takes heap a stack word
+points at and not the slot's page. **Reopens** on a later Windows build,
+or on any minidump found holding a slot's page. If it reopens, `DumpType`
+1 fails the step too, and the fix the refusal names changes.
 
 **Tests.** Each test reads the system's own account where there is one:
 

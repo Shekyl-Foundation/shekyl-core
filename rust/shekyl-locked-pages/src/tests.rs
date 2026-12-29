@@ -566,28 +566,55 @@ fn a_refusals_message_names_the_key_and_the_fix() {
     );
     assert!(own.ends_with(&fix), "{own}");
 
-    let unreadable = text(refusal(Some(DumpCause::Unreadable { code: Some(5) })));
+    // A key that cannot be opened: that key, and to make it readable,
+    // nothing else (Rick, 2026-12-29).
+    for (in_program_key, named) in [(false, key.to_owned()), (true, format!("{key}\\{program}"))] {
+        let message = text(refusal(Some(DumpCause::KeyUnreadable {
+            code: 5,
+            in_program_key,
+        })));
+        assert_eq!(
+            message,
+            format!(
+                "the crash-dump policy key {named} could not be opened (error 5). Make it readable"
+            )
+        );
+    }
+
+    // The global `DumpType` unreadable: the program's own overrides it, so
+    // the fix is kept.
+    let global_value = text(refusal(Some(DumpCause::ValueUnreadable {
+        code: None,
+        in_program_key: false,
+    })));
     assert!(
-        unreadable.contains("could not be read (error 5)"),
-        "{unreadable}"
+        global_value.starts_with(&format!(
+            "DumpType in the crash-dump policy key {key} could not be read (it is not a \
+             four-byte REG_DWORD)"
+        )),
+        "{global_value}"
     );
     assert!(
-        unreadable.ends_with(&format!("as a REG_DWORD in {key}\\{program}")),
-        "{unreadable}"
+        global_value.ends_with(&format!("as a REG_DWORD in {key}\\{program}")),
+        "{global_value}"
     );
 
-    // The key itself unreadable: no subkey value can help, so the message
-    // names no `DumpType` fix.
-    let key_unreadable = text(refusal(Some(DumpCause::KeyUnreadable { code: 5 })));
-    assert!(
-        key_unreadable.contains(&format!("{key} exists but could not be read (error 5)")),
-        "{key_unreadable}"
+    // The program's own `DumpType` unreadable: only making it readable.
+    let own_value = text(refusal(Some(DumpCause::ValueUnreadable {
+        code: Some(13),
+        in_program_key: true,
+    })));
+    assert_eq!(
+        own_value,
+        format!(
+            "DumpType in the crash-dump policy key {key}\\{program} could not be read (error \
+             13). Make it readable"
+        )
     );
-    assert!(
-        key_unreadable.ends_with("Make the key readable"),
-        "{key_unreadable}"
-    );
-    assert!(!key_unreadable.contains("DumpType"), "{key_unreadable}");
+
+    let unnamed = text(refusal(Some(DumpCause::ProgramUnnamed)));
+    assert!(unnamed.contains("file name"), "{unnamed}");
+    assert!(!unnamed.contains("Set DumpType"), "{unnamed}");
 
     let unhardened = text(refusal(Some(DumpCause::NotHardened { mode: 0 })));
     assert!(unhardened.contains("error mode 0x0"), "{unhardened}");

@@ -144,23 +144,29 @@ pub enum DumpCause {
         /// one.
         in_program_key: bool,
     },
-    /// The `LocalDumps` key itself exists but could not be opened. Nothing
-    /// under it can be read, so a value in the program's subkey would not
-    /// help; it must be made readable. The key is taken to capture the
-    /// arena.
+    /// A `LocalDumps` key exists but could not be opened: the global key,
+    /// or the program's subkey. A key that cannot be read is taken to
+    /// capture the arena, and the only fix is to make that key readable.
     KeyUnreadable {
         /// The registry's error code.
         code: i64,
+        /// Whether it is the program's own subkey, or the global key.
+        in_program_key: bool,
     },
-    /// A value of the `LocalDumps` policy could not be read: the program's
-    /// subkey could not be opened (the registry's code), or (`None`) a
-    /// `DumpType` is not a four-byte `REG_DWORD` or the program's file name
-    /// could not be read. A policy that cannot be read is taken to capture
+    /// The `DumpType` in force could not be read: the registry's code, or
+    /// `None` when it is not a four-byte `REG_DWORD`. It is taken to capture
     /// the arena.
-    Unreadable {
+    ValueUnreadable {
         /// The registry's error code.
         code: Option<i64>,
+        /// Whether it is the program's own subkey's value, or the global
+        /// one.
+        in_program_key: bool,
     },
+    /// The program's file name, which names its `LocalDumps` subkey, could
+    /// not be read, so the subkey could not be. It is taken to capture the
+    /// arena.
+    ProgramUnnamed,
 }
 
 impl core::fmt::Display for Refusal {
@@ -195,27 +201,54 @@ impl Refusal {
                      HKLM\\{LOCAL_DUMPS}\\{program}"
                 )
             }
-            Some(DumpCause::KeyUnreadable { code }) => write!(
-                f,
-                "the crash-dump policy key HKLM\\{LOCAL_DUMPS} exists but could not be read \
-                 (error {code}); a policy that cannot be read is taken to write the locked \
-                 arena to disk. Make the key readable"
-            ),
-            Some(DumpCause::Unreadable { code }) => {
+            Some(DumpCause::KeyUnreadable {
+                code,
+                in_program_key,
+            }) => {
+                let key = if in_program_key {
+                    format!("HKLM\\{LOCAL_DUMPS}\\{program}")
+                } else {
+                    format!("HKLM\\{LOCAL_DUMPS}")
+                };
                 write!(
                     f,
-                    "the crash-dump policy under HKLM\\{LOCAL_DUMPS} could not be read"
-                )?;
-                if let Some(code) = code {
-                    write!(f, " (error {code})")?;
-                }
-                write!(
-                    f,
-                    "; a policy that cannot be read is taken to write the locked arena to disk. \
-                     Make it readable, or set DumpType to 1 (a minidump) as a REG_DWORD in \
-                     HKLM\\{LOCAL_DUMPS}\\{program}"
+                    "the crash-dump policy key {key} could not be opened (error {code}). Make \
+                     it readable"
                 )
             }
+            Some(DumpCause::ValueUnreadable {
+                code,
+                in_program_key,
+            }) => {
+                let key = if in_program_key {
+                    format!("HKLM\\{LOCAL_DUMPS}\\{program}")
+                } else {
+                    format!("HKLM\\{LOCAL_DUMPS}")
+                };
+                write!(
+                    f,
+                    "DumpType in the crash-dump policy key {key} could not be read"
+                )?;
+                match code {
+                    Some(code) => write!(f, " (error {code})")?,
+                    None => write!(f, " (it is not a four-byte REG_DWORD)")?,
+                }
+                if in_program_key {
+                    write!(f, ". Make it readable")
+                } else {
+                    // The program's own `DumpType` overrides the global one.
+                    write!(
+                        f,
+                        ". Make it readable, or set DumpType to 1 (a minidump) as a REG_DWORD \
+                         in HKLM\\{LOCAL_DUMPS}\\{program}"
+                    )
+                }
+            }
+            Some(DumpCause::ProgramUnnamed) => write!(
+                f,
+                "this program's file name, which names its crash-dump policy key under \
+                 HKLM\\{LOCAL_DUMPS}, could not be read, so that policy could not be"
+            ),
             Some(DumpCause::NotHardened { mode }) => write!(
                 f,
                 "the process is not hardened (error mode {mode:#x}), so a fault would reach \

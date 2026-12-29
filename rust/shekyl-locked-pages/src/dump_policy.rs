@@ -53,10 +53,11 @@ pub(crate) enum Key {
     Absent,
     /// The key exists; its `DumpType` value.
     Present { dump_type: Value },
-    /// The key could not be opened, with the code; or (`None`, the
-    /// program's subkey only) the program's file name, which names the
-    /// subkey, could not be read.
-    Unreadable(Option<i64>),
+    /// The key could not be opened, with the registry's code.
+    Unreadable(i64),
+    /// The program's subkey only: the program's file name, which names
+    /// it, could not be read.
+    Unnamed,
 }
 
 /// The `LocalDumps` policy as read: the key, and the program's subkey of
@@ -78,13 +79,14 @@ pub(crate) fn judge(error_mode: u32, policy: LocalDumps) -> Result<(), DumpCause
     let global = match policy.global {
         // No policy: Windows Error Reporting writes no local dump.
         Key::Absent => return Ok(()),
-        // The key itself: nothing under it can be read, and only making it
-        // readable helps. Its code is always the registry's.
         Key::Unreadable(code) => {
-            return Err(code.map_or(DumpCause::Unreadable { code: None }, |code| {
-                DumpCause::KeyUnreadable { code }
-            }))
+            return Err(DumpCause::KeyUnreadable {
+                code,
+                in_program_key: false,
+            })
         }
+        // The global key is named by the system, never by the program.
+        Key::Unnamed => return Err(DumpCause::ProgramUnnamed),
         Key::Present { dump_type } => dump_type,
     };
     // The program's subkey's values override the global ones, one by one;
@@ -94,11 +96,19 @@ pub(crate) fn judge(error_mode: u32, policy: LocalDumps) -> Result<(), DumpCause
         | Key::Present {
             dump_type: Value::Absent,
         } => (global, false),
-        Key::Unreadable(code) => return Err(DumpCause::Unreadable { code }),
+        Key::Unreadable(code) => {
+            return Err(DumpCause::KeyUnreadable {
+                code,
+                in_program_key: true,
+            })
+        }
+        Key::Unnamed => return Err(DumpCause::ProgramUnnamed),
         Key::Present { dump_type } => (dump_type, true),
     };
     match dump_type {
-        // A policy that sets no `DumpType` writes a minidump.
+        // A policy that sets no `DumpType` writes a minidump. A minidump
+        // passes on what was observed (`SECRET_STORAGE.md` §15), with that
+        // section's reopen condition.
         Value::Absent | Value::Dword(MINIDUMP) => Ok(()),
         // 2 is a full dump, which holds every committed page. 0 is a custom
         // dump: it would pass only with `CustomDumpFlags` shown not to
@@ -109,7 +119,10 @@ pub(crate) fn judge(error_mode: u32, policy: LocalDumps) -> Result<(), DumpCause
             dump_type,
             in_program_key,
         }),
-        Value::Unreadable(code) => Err(DumpCause::Unreadable { code }),
+        Value::Unreadable(code) => Err(DumpCause::ValueUnreadable {
+            code,
+            in_program_key,
+        }),
     }
 }
 
@@ -148,43 +161,35 @@ mod tests {
             judge(HARDENED_MODE, policy(Key::Absent, Key::Absent)),
             Ok(())
         );
+        // With no `LocalDumps` key, the subkey is not consulted.
+        for program in [Key::Unreadable(5), Key::Unnamed] {
+            assert_eq!(judge(HARDENED_MODE, policy(Key::Absent, program)), Ok(()));
+        }
     }
 
     #[test]
     fn a_global_policy_passes_only_at_a_minidump() {
         let m = HARDENED_MODE;
+        let captures = |dump_type| {
+            Err(DumpCause::Captures {
+                dump_type,
+                in_program_key: false,
+            })
+        };
+        let unreadable = |code| {
+            Err(DumpCause::ValueUnreadable {
+                code,
+                in_program_key: false,
+            })
+        };
         for (global, expected) in [
             (Value::Absent, Ok(())),
             (Value::Dword(1), Ok(())),
-            (
-                Value::Dword(2),
-                Err(DumpCause::Captures {
-                    dump_type: 2,
-                    in_program_key: false,
-                }),
-            ),
-            (
-                Value::Dword(0),
-                Err(DumpCause::Captures {
-                    dump_type: 0,
-                    in_program_key: false,
-                }),
-            ),
-            (
-                Value::Dword(3),
-                Err(DumpCause::Captures {
-                    dump_type: 3,
-                    in_program_key: false,
-                }),
-            ),
-            (
-                Value::Unreadable(None),
-                Err(DumpCause::Unreadable { code: None }),
-            ),
-            (
-                Value::Unreadable(Some(5)),
-                Err(DumpCause::Unreadable { code: Some(5) }),
-            ),
+            (Value::Dword(2), captures(2)),
+            (Value::Dword(0), captures(0)),
+            (Value::Dword(3), captures(3)),
+            (Value::Unreadable(None), unreadable(None)),
+            (Value::Unreadable(Some(5)), unreadable(Some(5))),
         ] {
             assert_eq!(
                 judge(m, policy(present(global), Key::Absent)),
@@ -237,22 +242,33 @@ mod tests {
                     present(Value::Unreadable(Some(234)))
                 )
             ),
-            Err(DumpCause::Unreadable { code: Some(234) })
+            Err(DumpCause::ValueUnreadable {
+                code: Some(234),
+                in_program_key: true,
+            })
         );
     }
 
     #[test]
-    fn a_key_that_cannot_be_read_fails() {
+    fn a_key_that_cannot_be_opened_fails_and_names_itself() {
         let m = HARDENED_MODE;
         assert_eq!(
-            judge(m, policy(Key::Unreadable(Some(5)), Key::Absent)),
-            Err(DumpCause::KeyUnreadable { code: 5 })
+            judge(m, policy(Key::Unreadable(5), Key::Absent)),
+            Err(DumpCause::KeyUnreadable {
+                code: 5,
+                in_program_key: false,
+            })
         );
         assert_eq!(
-            judge(m, policy(present(Value::Dword(1)), Key::Unreadable(None))),
-            Err(DumpCause::Unreadable { code: None })
+            judge(m, policy(present(Value::Dword(1)), Key::Unreadable(5))),
+            Err(DumpCause::KeyUnreadable {
+                code: 5,
+                in_program_key: true,
+            })
         );
-        // With no `LocalDumps` key, the subkey is not consulted.
-        assert_eq!(judge(m, policy(Key::Absent, Key::Unreadable(None))), Ok(()));
+        assert_eq!(
+            judge(m, policy(present(Value::Dword(1)), Key::Unnamed)),
+            Err(DumpCause::ProgramUnnamed)
+        );
     }
 }
