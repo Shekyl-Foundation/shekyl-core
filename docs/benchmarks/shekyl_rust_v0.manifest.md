@@ -1538,3 +1538,22 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   joins in the old ones are refused by CEN-J11. The shape, the sizes and
   the history rule are unchanged, and the other fixtures replay as they
   are. The `bond_post` rows' next capture counts the new blocks.
+- 2026-12-29: the nine block-path fixtures are mined again. The harness
+  miner is now the regtest account of the public harness seed
+  (`MinerWallet::harness`, `CHAIN_FORGE.md` `CF-R15`; Rick, 2026-12-29),
+  so every coinbase pays, and every spend is made from, another wallet.
+  The old fixtures still replay: the payee is not a consensus fact. The
+  shapes, the sizes and the history rule are unchanged. Each spend
+  transaction is 33 bytes longer than in the 2026-11-13 fixtures (13,233
+  weight units for a 1-in/2-out spend); a fixture mined on `dev` before
+  this change is the same length, so the growth is the format changes
+  since then, not the miner. On the pull request's capture every
+  `block_path_iai` row and the design listing's `block_template_iai`
+  row read within 0.5 % of the baseline, in instructions: `form`
+  1,643,501,945 / 4,500,188,436 / 2,003,589,653 / 1,664,507,358 for
+  `spend_1in_2out` / `spend_8in_2out` / `spend_1in_16out` / `bond_post`;
+  `connect` 22,981,198 / 42,435,627 / 33,219,789 / 28,930,268; `pop`
+  26,549,676 / 71,192,073 / 33,628,037 / 29,860,470; the ingest route
+  9,391,162; the block read 143,284; the leaf run 17,326; the header run
+  351,389; and the block template 52,507,790. The full-block rows' next
+  nightly capture counts the new full fixtures.

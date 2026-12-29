@@ -605,11 +605,11 @@ tail row in §3); recorded here first because SA-3b is where it was needed.**
 A **live** domain-separation string's *bytes* are consensus (or derivation) state,
 not a naming convention. The registry [`CRYPTO_DOMAIN_REGISTRY.tsv`](CRYPTO_DOMAIN_REGISTRY.tsv)
 contains strings in visibly inconsistent styles — `shekyl/pqc-auth-tx-v1`,
-`shekyl-kem-v1`, `Shekyl FROST SAL v1`, `shekyl-subaddr-v1\0`, `Monero Generator T`.
+`shekyl-kem-v1`, `Shekyl FROST SAL v1`, `Monero Generator T`.
 **That inconsistency is intended and permanent.** Each string is the exact input to
 a hash or transcript whose output is verified — by a signature check, a curve-tree
 membership proof, a key derivation, a FROST session. Change one byte — normalize a
-`/` to a `-`, drop a version suffix, "align" the casing, trim a trailing NUL — and
+`/` to a `-`, drop a version suffix, "align" the casing — and
 the derived value moves: the signature no longer verifies, the leaf no longer matches
 the tree, the restored wallet derives different keys, the multisig session cannot
 complete. Nothing fails to compile; everything fails at runtime, silently, against a

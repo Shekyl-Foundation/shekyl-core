@@ -265,7 +265,10 @@ mod tests {
                 y_share: Zeroizing::new([0x0F; 32]),
                 group_kem_secret: kem(0x6A),
                 member_kem_secret: kem(0x6B),
-                transport_secret: Zeroizing::new([0x5E; 32]),
+                transport_secret: shekyl_crypto_pq::derivation::derive_group_transport_secret(
+                    network,
+                    &[0x5E; 32],
+                ),
                 envelope_secret,
             },
         )

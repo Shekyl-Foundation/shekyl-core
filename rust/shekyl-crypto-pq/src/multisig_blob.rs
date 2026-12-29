@@ -48,6 +48,8 @@ use rand::{CryptoRng, RngCore};
 use sha2::Sha512;
 use zeroize::Zeroizing;
 
+use crate::account::SaltForKey;
+
 /// The HKDF info label a group's blob key expands under
 /// (`CRYPTO_DOMAIN_REGISTRY.tsv`, mechanism 2). The label is the whole info.
 pub const LABEL_MULTISIG_BLOB_KEY: &[u8] = b"shekyl/multisig-blob-key-v1";
@@ -114,7 +116,7 @@ pub enum BlobError {
 ///
 /// [`BlobError::Seal`] if the AEAD refuses the plaintext.
 pub fn seal_blob(
-    transport_secret: &[u8; 32],
+    transport_secret: &SaltForKey<32>,
     plaintext: &[u8],
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<Vec<u8>, BlobError> {
@@ -161,7 +163,7 @@ pub fn check_blob_version(file: &[u8]) -> Result<(), BlobError> {
 /// The refusals of [`check_blob_version`], then
 /// [`BlobError::Unauthentic`] when the tag does not verify under this key.
 pub fn open_blob(
-    transport_secret: &[u8; 32],
+    transport_secret: &SaltForKey<32>,
     file: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, BlobError> {
     check_blob_version(file)?;
@@ -184,9 +186,9 @@ pub fn open_blob(
 }
 
 /// The group's blob key, expanded from its transport secret.
-fn blob_key(transport_secret: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+fn blob_key(transport_secret: &SaltForKey<32>) -> Zeroizing<[u8; 32]> {
     let mut key = Zeroizing::new([0u8; 32]);
-    Hkdf::<Sha512>::new(None, transport_secret)
+    Hkdf::<Sha512>::new(None, transport_secret.as_bytes())
         .expand(LABEL_MULTISIG_BLOB_KEY, key.as_mut())
         .expect("32 bytes is within HKDF-SHA-512's output limit");
     key
@@ -195,25 +197,32 @@ fn blob_key(transport_secret: &[u8; 32]) -> Zeroizing<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account::Network;
+    use crate::derivation::derive_group_transport_secret;
     use rand::rngs::OsRng;
 
-    const SECRET: [u8; 32] = [0x7A; 32];
+    /// The group transport secret the dealer derives from group seed
+    /// `fill` on testnet.
+    fn secret(fill: u8) -> SaltForKey<32> {
+        derive_group_transport_secret(Network::Testnet, &[fill; 32])
+    }
 
     fn sealed(plaintext: &[u8]) -> Vec<u8> {
-        seal_blob(&SECRET, plaintext, &mut OsRng).unwrap()
+        seal_blob(&secret(0x7A), plaintext, &mut OsRng).unwrap()
     }
 
     /// The key derivation, pinned: HKDF-SHA-512 with an empty salt over the
-    /// transport secret, info = the label alone. The vector was computed
+    /// transport secret, info = the label alone, the secret itself derived
+    /// from group seed `[0x7A; 32]` on testnet. The vector was computed
     /// with Python's `hmac`/`hashlib`, independently of this crate's HKDF.
     #[test]
     fn the_blob_key_is_pinned() {
         let expected: [u8; 32] = [
-            0x9a, 0x17, 0x48, 0x9d, 0x48, 0x5f, 0x21, 0xa6, 0x38, 0x33, 0x89, 0x45, 0xec, 0x24,
-            0xdf, 0x73, 0xdd, 0x6b, 0x87, 0xce, 0xe3, 0x64, 0x75, 0x59, 0x12, 0xd1, 0x2d, 0xbe,
-            0xb3, 0x19, 0x1f, 0x81,
+            0x4f, 0xfc, 0x80, 0x9d, 0x35, 0xc2, 0x0d, 0xc3, 0xaf, 0xdc, 0x3b, 0xfe, 0xa8, 0x50,
+            0xc3, 0x2d, 0x93, 0x96, 0x77, 0x98, 0xdf, 0x45, 0x3c, 0x1f, 0x5f, 0x72, 0x93, 0x6b,
+            0x46, 0xdd, 0x50, 0x4b,
         ];
-        assert!(*blob_key(&SECRET) == expected);
+        assert!(*blob_key(&secret(0x7A)) == expected);
     }
 
     #[test]
@@ -222,7 +231,10 @@ mod tests {
             let file = sealed(plaintext);
             assert_eq!(file.len(), sealed_len(plaintext.len()));
             assert_eq!(file[0], BLOB_FORMAT_VERSION);
-            assert_eq!(open_blob(&SECRET, &file).unwrap().as_slice(), plaintext);
+            assert_eq!(
+                open_blob(&secret(0x7A), &file).unwrap().as_slice(),
+                plaintext
+            );
         }
     }
 
@@ -250,7 +262,7 @@ mod tests {
     fn a_file_opens_only_under_its_groups_secret() {
         let file = sealed(b"plaintext");
         assert_eq!(
-            open_blob(&[0x7B; 32], &file).err(),
+            open_blob(&secret(0x7B), &file).err(),
             Some(BlobError::Unauthentic)
         );
     }
@@ -266,13 +278,13 @@ mod tests {
             let mut edited = file.clone();
             edited[at] ^= 1;
             assert_eq!(
-                open_blob(&SECRET, &edited).err(),
+                open_blob(&secret(0x7A), &edited).err(),
                 Some(BlobError::Unauthentic),
                 "byte {at}"
             );
         }
         assert_eq!(
-            open_blob(&SECRET, &file[..BLOB_OVERHEAD - 1]).err(),
+            open_blob(&secret(0x7A), &file[..BLOB_OVERHEAD - 1]).err(),
             Some(BlobError::Truncated)
         );
     }
@@ -285,12 +297,12 @@ mod tests {
         let mut file = sealed(b"plaintext");
         file[0] = 1;
         assert_eq!(
-            open_blob(&SECRET, &file).err(),
+            open_blob(&secret(0x7A), &file).err(),
             Some(BlobError::ClearHeaderVersion)
         );
         file[0] = 3;
         assert_eq!(
-            open_blob(&SECRET, &file).err(),
+            open_blob(&secret(0x7A), &file).err(),
             Some(BlobError::UnknownVersion(3))
         );
         assert_eq!(check_blob_version(&file), Err(BlobError::UnknownVersion(3)));

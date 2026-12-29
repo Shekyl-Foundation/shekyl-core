@@ -233,7 +233,10 @@ async fn during_the_opening_a_local_block_connects_and_is_not_relayed() {
         panic!("the corpus is not empty");
     };
     let keys = {
-        let wallet = shekyl_harness_wallet::MinerWallet::from_seed(&[0x6a; 32]);
+        let wallet = shekyl_harness_wallet::MinerWallet::from_account(
+            &[0x6a; 32],
+            shekyl_crypto_pq::account::Network::Regtest,
+        );
         let recipient = wallet.recipient();
         shekyl_block_template::MinerKeys {
             spend_public: recipient.spend_public,
