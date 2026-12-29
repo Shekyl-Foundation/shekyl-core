@@ -1538,3 +1538,9 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   joins in the old ones are refused by CEN-J11. The shape, the sizes and
   the history rule are unchanged, and the other fixtures replay as they
   are. The `bond_post` rows' next capture counts the new blocks.
+- 2026-12-29: the two bond-post fixtures are mined again. A JoinMarket
+  now carries the 32-byte hash of its release's outputs
+  (`REGISTERED_EXIT_OUTPUTS.md` REO-D1), so the joins in the old ones
+  no longer decode. The shape, the sizes and the history rule are
+  unchanged, and the other fixtures replay as they are. The `bond_post`
+  rows' next capture counts the new blocks.
