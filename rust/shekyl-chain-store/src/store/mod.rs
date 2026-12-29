@@ -794,10 +794,10 @@ mod archival_read_tests;
 #[path = "archival_write_tests.rs"]
 mod archival_write_tests;
 
-/// DRS-E4 commit 5 (B9): the chain to the epoch-`M` slashing deadline —
-/// the 9b slash-writes witness (unit lane) and the slash-scan bench
-/// (`#[ignore]`d; times the slashing deadline's connect against an
-/// ordinary one on whatever runs it) over one builder.
+/// DRS-E4 commit 5 (B9): the chain to the epoch-`M` slashing deadline and
+/// the 9b slash-writes witness over it (unit lane). The file keeps its
+/// name; the slash-scan bench it was named for runs on Chain L's slash
+/// wave (`shekyl-chain-ingest` `slash_wave_bench_tests.rs`).
 #[cfg(test)]
 #[path = "slash_scan_bench_tests.rs"]
 mod slash_scan_bench_tests;
