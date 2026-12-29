@@ -93,6 +93,13 @@ where
                 self.close(session, CloseCause::Bind(refused.rule), out);
                 return;
             }
+            // A block an announce is filling, or whose body is on the
+            // entry's side already, was reached first by another copy:
+            // this one, bound, is dropped without fault, and the fill and
+            // the body there are left as they are.
+            if self.fills.contains_key(&hash) || self.body_taken(hash) {
+                continue;
+            }
             // Until the discard rule lands, every byte is kept, so a
             // skeleton is wanted again in full. It is not a fault, and it
             // is not an offer.
@@ -104,7 +111,7 @@ where
             };
             let tag = self.next_tag;
             self.next_tag = self.next_tag.saturating_add(1);
-            self.hold_or_await(
+            let dropped = self.hold_or_await(
                 BoundArrival {
                     tag,
                     session,
@@ -115,6 +122,7 @@ where
                 now,
                 out,
             );
+            self.bodies_dropped(dropped);
         }
         self.flush_offers(out);
     }
@@ -434,6 +442,16 @@ where
         })
     }
 
+    /// Held, offered, or already accepted by the entry: a copy of the
+    /// block from anywhere else is not used. A body span out for it is not
+    /// counted, so an announce is filled while a 2013 is out, and the
+    /// first copy to reach the entry's side is the one used. A block
+    /// waiting for its bundle bodies is not counted either, as in
+    /// [`Self::body_accounted`].
+    pub(in crate::runs) fn body_taken(&self, hash: BlockHash) -> bool {
+        self.accepted.contains(&hash) || self.held.contains(hash) || self.outstanding.contains(hash)
+    }
+
     /// Held, in flight, offered, or already accepted by the entry.
     ///
     /// A block waiting for its bundle bodies is not counted: a copy that
@@ -444,6 +462,7 @@ where
             || self.span_has(hash)
             || self.held.contains(hash)
             || self.outstanding.contains(hash)
+            || self.fills.contains_key(&hash)
     }
 
     fn span_has(&self, hash: BlockHash) -> bool {

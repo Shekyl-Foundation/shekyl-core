@@ -276,9 +276,46 @@ impl Chain {
         dir: tempfile::TempDir,
         rules: ChainRules,
         own: OwnHasher,
-        mut follow: Follow,
+        follow: Follow,
     ) -> Self {
         let store = Arc::new(open_store(&dir.path().join("chain.redb"), rules));
+        Self::over(dir, store, rules, own, follow)
+    }
+
+    /// An empty store, a pool owner over it, and a service whose tip
+    /// follower reads that pool and wakes when what it shows changes, as
+    /// the daemon's node wires them. The owner is returned for the caller
+    /// to hold and stop after the service. Call from inside a runtime.
+    ///
+    /// # Panics
+    ///
+    /// The store does not open, or the owner or the service does not start.
+    #[must_use]
+    pub fn empty_pooled(
+        tag: &str,
+        rules: ChainRules,
+        own: OwnHasher,
+        mut follow: Follow,
+    ) -> (Self, shekyl_mempool::owner::OwnerThread) {
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("shekyl-cs3-{tag}-"))
+            .tempdir()
+            .expect("the store's directory");
+        let store = Arc::new(open_store(&dir.path().join("chain.redb"), rules));
+        let shown = Arc::new(tokio::sync::Notify::new());
+        let owner = super::pool::start_pool(&store, rules, &shown);
+        follow.pool = Some(shekyl_chain_ingest::service::PoolWiring { node: owner.node() });
+        follow.shown = Some(shown);
+        (Self::over(dir, store, rules, own, follow), owner)
+    }
+
+    fn over(
+        dir: tempfile::TempDir,
+        store: Arc<ChainStore>,
+        rules: ChainRules,
+        own: OwnHasher,
+        mut follow: Follow,
+    ) -> Self {
         // The frontier channel exists before either service starts, as
         // the daemon's node makes it.
         let (frontier, listening) = tokio::sync::watch::channel(None);

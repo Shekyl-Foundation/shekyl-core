@@ -343,13 +343,7 @@ pub fn bind_body(header: &HeaderJudged, body: &BlockBody) -> Verdict<()> {
     if block.hash() != header.hash() {
         return Err(InvalidBlock::new(CenRow::B6, Locus::Block));
     }
-    let mut carried = Vec::with_capacity(body.txs.len());
-    for tx in &body.txs {
-        let Ok(hash) = txid_of(tx) else {
-            return Err(InvalidBlock::new(CenRow::G2, Locus::Block));
-        };
-        carried.push(hash);
-    }
+    let carried = txids_of(&body.txs)?;
     G2::listed_match(&block.transaction_hashes, &carried)?;
     bind_section(
         &body.bundle_references,
@@ -358,6 +352,51 @@ pub fn bind_body(header: &HeaderJudged, body: &BlockBody) -> Verdict<()> {
         &header.rule_set(),
     )?;
     Ok(())
+}
+
+/// An announced body that may be short of what its block lists
+/// (`DRS_X_STORE_FLIP.md` PR2-Q4): the block's identity, each carried
+/// transaction's txid at its listed index (CEN-G2 over the carried prefix),
+/// and the header's root against the bundle references beside it, as
+/// [`bind_body`] checks them. Run before the pool is read. The listed
+/// transactions it does not carry come from the bodies the pool shows and
+/// from one peer ([`bind_supplied`]); `validate`'s CEN-G2 binds the whole
+/// body once it is filled.
+pub fn bind_announced(header: &HeaderJudged, body: &BlockBody) -> Verdict<()> {
+    let Ok(block) = Block::from_bytes(&body.block) else {
+        return Err(InvalidBlock::new(CenRow::B6, Locus::Block));
+    };
+    if block.hash() != header.hash() {
+        return Err(InvalidBlock::new(CenRow::B6, Locus::Block));
+    }
+    let carried = txids_of(&body.txs)?;
+    G2::listed_prefix(&block.transaction_hashes, &carried)?;
+    bind_section(
+        &body.bundle_references,
+        block.header.section_root.as_bytes(),
+        header.connecting(),
+        &header.rule_set(),
+    )?;
+    Ok(())
+}
+
+/// Transactions a peer supplied for `block`'s listed `indices`, in the
+/// order asked (a 2009's reply): one for each index, each the transaction
+/// the block lists there (CEN-G2).
+pub fn bind_supplied(block: &Block, indices: &[u64], txs: &[TxBody]) -> Verdict<()> {
+    let supplied = txids_of(txs)?;
+    G2::listed_at(&block.transaction_hashes, indices, &supplied)
+}
+
+fn txids_of(txs: &[TxBody]) -> Verdict<Vec<TxHash>> {
+    let mut hashes = Vec::with_capacity(txs.len());
+    for tx in txs {
+        let Ok(hash) = txid_of(tx) else {
+            return Err(InvalidBlock::new(CenRow::G2, Locus::Block));
+        };
+        hashes.push(hash);
+    }
+    Ok(hashes)
 }
 
 fn txid_of(tx: &TxBody) -> Result<TxHash, ()> {

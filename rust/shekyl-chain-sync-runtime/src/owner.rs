@@ -1377,6 +1377,10 @@ where
     /// layer tells the owners before it delivers anything of the session's.
     fn opened(&mut self, established: Established, places: SyncPlaces<SyncKey>) {
         let session = Session::new(established.id());
+        let direction = match established.direction() {
+            Direction::Outbound => shekyl_chain_sync::Direction::Outbound,
+            Direction::Inbound => shekyl_chain_sync::Direction::Inbound,
+        };
         let transit = match declaration(established.connector().column()).transit_ms() {
             Assessment::Assessed(ms) => Duration::from_millis(u64::from(ms.ms())),
             Assessment::NotAssessed => Duration::ZERO,
@@ -1391,7 +1395,11 @@ where
             tracing::error!(%session, "a session was established twice");
             return;
         }
-        self.event(Event::SessionOpened { session, transit });
+        self.event(Event::SessionOpened {
+            session,
+            transit,
+            direction,
+        });
     }
 
     /// The session `established` names, when this owner holds it. One it
@@ -2564,6 +2572,11 @@ where
                     session,
                     id,
                     deadline,
+                }
+                | Command::ArmFill {
+                    session,
+                    id,
+                    deadline,
                 } => self.arm(deadline, session, id),
                 Command::RequestBodies {
                     session,
@@ -2659,6 +2672,8 @@ where
                     session,
                     block,
                     indices,
+                    id,
+                    deadline,
                 } => {
                     // How many blocks this node's chain holds, as the
                     // request states it. A store that does not read sends
@@ -2690,10 +2705,13 @@ where
                             false
                         }
                     };
-                    // No room for another 2009 on the session, or no
-                    // session: the announce is dropped, and the body
-                    // planner fetches the block.
-                    if !sent {
+                    // The deadline starts when the request is sent. It
+                    // passes the session over and closes nobody. No room
+                    // for another 2009 on the session, or no session: the
+                    // model asks the next announcer.
+                    if sent {
+                        self.arm(deadline, session, id);
+                    } else {
                         unasked_txs.push((session, block));
                     }
                 }
