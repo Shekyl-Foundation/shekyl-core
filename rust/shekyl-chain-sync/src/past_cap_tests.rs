@@ -204,6 +204,7 @@ fn the_evidence_draw_is_uniform_over_the_waiting_candidates() {
                     Event::SessionOpened {
                         session,
                         transit: Duration::from_secs(1),
+                        direction: crate::Direction::Outbound,
                     },
                     &view,
                     Instant::now(),

@@ -91,6 +91,7 @@ fn a_run_from_t_keeps_a_continuation_that_arrives_before_its_proofs() {
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
             );
             sync.step_claim(

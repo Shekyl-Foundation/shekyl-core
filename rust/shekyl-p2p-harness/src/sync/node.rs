@@ -220,6 +220,9 @@ pub struct Node {
     pub metrics: Arc<Metrics>,
     /// The follower's job seat, on a node started to mine.
     pub miner: Option<MinerSeat>,
+    /// The pool's owner, on a node started with a pool. It stops after
+    /// the service, whose tip follower reads it.
+    pool: Option<shekyl_mempool::owner::OwnerThread>,
     recorder: Arc<Recorder>,
     /// Moves the clock to each paced cell's instant: a body of many cells
     /// leaves without the test stepping for it.
@@ -275,6 +278,42 @@ impl Node {
             pace,
             None,
             None,
+            false,
+        )
+        .await
+    }
+
+    /// [`Node::start`], with a pool: a real owner over the node's store,
+    /// which the tip follower reads and whose shown rows a compact block
+    /// resolves from, as the daemon's node wires it.
+    ///
+    /// # Panics
+    ///
+    /// A part does not start.
+    pub async fn start_pooled<R, S>(
+        tag: &str,
+        rules: shekyl_chain_ingest::ChainRules,
+        before: &[super::chain::Step],
+        permits: usize,
+        rng: R,
+        session_rng: S,
+        pace: Pace,
+    ) -> Self
+    where
+        R: RelayRng + Send + 'static,
+        S: RelayRng + Send + 'static,
+    {
+        Self::start_seated(
+            tag,
+            rules,
+            before,
+            permits,
+            rng,
+            session_rng,
+            pace,
+            None,
+            None,
+            true,
         )
         .await
     }
@@ -313,6 +352,7 @@ impl Node {
             pace,
             Some(keys),
             None,
+            false,
         )
         .await
     }
@@ -350,6 +390,7 @@ impl Node {
             pace,
             None,
             Some(dir),
+            false,
         )
         .await
     }
@@ -368,6 +409,7 @@ impl Node {
         pace: Pace,
         keys: Option<MinerKeys>,
         reopen: Option<tempfile::TempDir>,
+        pooled: bool,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
@@ -411,9 +453,13 @@ impl Node {
                 )
             }
         };
-        let chain = match reopen {
-            None => Chain::empty_following(tag, rules, own, follow),
-            Some(dir) => Chain::following_in(dir, rules, own, follow),
+        let (chain, pool) = match (reopen, pooled) {
+            (None, false) => (Chain::empty_following(tag, rules, own, follow), None),
+            (None, true) => {
+                let (chain, owner) = Chain::empty_pooled(tag, rules, own, follow);
+                (chain, Some(owner))
+            }
+            (Some(dir), _) => (Chain::following_in(dir, rules, own, follow), None),
         };
         chain.apply(before).await;
 
@@ -518,6 +564,7 @@ impl Node {
             state,
             metrics,
             miner,
+            pool,
             recorder,
             engine,
             running: Some(running),
@@ -781,7 +828,71 @@ impl Node {
         }
         self.layer.shutdown();
         self.engine.close();
-        let Self { chain, .. } = self;
-        chain.stop_keeping().await
+        let Self { chain, pool, .. } = self;
+        let dir = chain.stop_keeping().await;
+        if let Some(owner) = pool {
+            tokio::task::spawn_blocking(move || owner.stop())
+                .await
+                .expect("the pool owner stops");
+        }
+        dir
+    }
+
+    fn pool_door(&self) -> shekyl_mempool::owner::OperatorDoor {
+        self.pool
+            .as_ref()
+            .expect("a node started with a pool")
+            .operator()
+    }
+
+    /// Admit `tx` to this node's pool on a stem: held, not shown.
+    ///
+    /// # Panics
+    ///
+    /// The node has no pool, or the pool does not admit `tx`.
+    pub async fn pool_stem(&self, tx: shekyl_wire::Transaction) {
+        super::pool::stem(&self.pool_door(), tx).await;
+    }
+
+    /// Show `txid`, as the relay does when it fluffs it.
+    ///
+    /// # Panics
+    ///
+    /// The node has no pool.
+    pub fn pool_show(&self, txid: shekyl_types::TxHash) {
+        self.pool
+            .as_ref()
+            .expect("a node started with a pool")
+            .node()
+            .shown(txid);
+    }
+
+    /// Admit `tx` to this node's pool and show it, and wait until the
+    /// pool records it shown.
+    ///
+    /// # Panics
+    ///
+    /// The node has no pool, the pool does not admit `tx`, or it is not
+    /// shown within the bound.
+    pub async fn pool_shown(&self, tx: shekyl_wire::Transaction) {
+        let txid = tx.txid_parts().hash;
+        self.pool_stem(tx).await;
+        self.pool_show(txid);
+        let shown = tokio::time::timeout(Duration::from_secs(120), async {
+            while self.pool_record(&txid).await != Some(true) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(shown.is_ok(), "the pool did not show {txid:?}");
+    }
+
+    /// The pool's record of `txid`: `Some(shown)` while it holds it.
+    ///
+    /// # Panics
+    ///
+    /// The node has no pool, or the pool does not answer.
+    pub async fn pool_record(&self, txid: &shekyl_types::TxHash) -> Option<bool> {
+        super::pool::record(&self.pool_door(), txid).await
     }
 }
