@@ -225,6 +225,14 @@ impl AttackKind {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct RelayPacking {
+    at_floor: bool,
+    transactions: u64,
+    stuffed: u64,
+    blocks: u64,
+}
+
 /// A miner's cheapest shard at one block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct MinerShard {
@@ -293,6 +301,54 @@ impl Envelope {
 
     fn miner(&self, kind: AttackKind) -> MinerShard {
         self.attack(kind).cost.miner()
+    }
+
+    /// At the sampled depth, the pool either appends the relay bodies
+    /// after the honest listing or lists them first at the higher rate.
+    /// This estimates packing only. The envelope prices the shard across
+    /// depth boundaries and gives a relay buyer no guaranteed blocks.
+    pub(crate) fn relay_packing(&self, last: &LastBlock, params: &SimParams) -> RelayPacking {
+        let AttackCost::Relay {
+            rate,
+            at_floor,
+            atomic,
+        } = self.attack(AttackKind::Relay).cost
+        else {
+            unreachable!("relay column")
+        };
+        let block = Block::new(last, params.economic(), params.relay());
+        let mut fill = if at_floor {
+            block.honest
+        } else {
+            Fill::empty(
+                block.median,
+                block.honest.coinbase_weight(),
+                last.already_generated,
+                last.volume,
+                params.economic(),
+            )
+            .expect("the sampled block fits")
+        };
+        let shape = required_price(stuffer_shape(block.depth, rate));
+        let txs = required_price(crate::calibration::stuffer_campaign(
+            last.chain_leaves,
+            1,
+            rate,
+        ));
+        assert_eq!(txs.cost_atomic, atomic);
+        let stuffed = fill
+            .admit_up_to(
+                required_price(shape.tx_weight(block.depth, rate)),
+                required_price(shape.tx_fee_atomic(block.depth, rate)),
+                txs.txs,
+            )
+            .taken;
+        RelayPacking {
+            at_floor,
+            transactions: txs.txs,
+            stuffed,
+            blocks: txs.txs.div_ceil(stuffed),
+        }
     }
 
     /// Gross stuffing prices. A4 accounts for the earned reward separately.
