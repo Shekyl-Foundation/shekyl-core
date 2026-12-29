@@ -404,12 +404,21 @@ async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Durati
 /// 3. The daemon's Tor is killed. The persona's row stays confirmed and
 ///    its Tor is still there; the daemon's onion comes back.
 ///
-/// After steps 1 and 2 a reader outside reads the persona's shard through
-/// its onion, on a third Tor that neither side owns
-/// ([`reads_the_shard`]; `SERVE_TARGET_SOCKET.md` §5.4). The persona's
-/// onion forwards to its Unix serve socket, and the second read is
-/// through the persona's next Tor. When the persona stops, its socket is
+/// After step 1 a reader outside reads the persona's shard through its
+/// onion, on a Tor that neither side owns ([`reads_the_shard`];
+/// `SERVE_TARGET_SOCKET.md` §5.4): the onion forwards to the Unix serve
+/// socket. After step 2 a second reader, on a Tor started once the
+/// persona's next Tor has confirmed the onion, reads it again: the same
+/// socket, through the next Tor. When the persona stops, its socket is
 /// gone.
+///
+/// The second read is not the first reader's. A reader that read the onion
+/// before the restart holds the descriptor the killed Tor published, and
+/// its introduction points refuse the next Tor's onion: the reader is
+/// refused at each, fetches the descriptor again and then reads. On a
+/// build VM its dial took from 6.5 s to past three 60 s dials
+/// (2026-12-29). It is the Tor client's, over a Unix or a TCP target
+/// alike, and it is not what this test asserts.
 ///
 /// Fails if a kill named by one root reaches the other's Tor, if either
 /// side's verdict moves when the other's Tor dies, if the persona's
@@ -418,7 +427,7 @@ async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Durati
 /// the onion, after either Tor.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "live: requires SHEKYLD_BIN and a pinned Tor via SHEKYL_TEST_TOR_BINARY; three Tors, five bootstraps, network"]
+#[ignore = "live: requires SHEKYLD_BIN and a pinned Tor via SHEKYL_TEST_TOR_BINARY; four Tors, six bootstraps, network"]
 async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     use crate::engine::regtest_e2e::outside_tor::OutsideTor;
     use crate::engine::regtest_e2e::RegtestDaemon;
@@ -511,7 +520,9 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         Some("reachable"),
         "the daemon's onion moved while the persona's Tor came back"
     );
-    reads_the_shard(&outside, &served, "through the persona's next Tor").await;
+    drop(outside);
+    let after = OutsideTor::start(&tor_binary).await;
+    reads_the_shard(&after, &served, "through the persona's next Tor").await;
 
     // 3. The daemon's Tor dies. The persona does not move.
     assert!(

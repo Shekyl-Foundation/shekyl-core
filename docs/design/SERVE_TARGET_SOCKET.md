@@ -812,8 +812,12 @@ applies where the target is a Unix socket and is deleted there.
   the Unix target on Linux and macOS and fetches a shard through it:
   `a_persona_and_a_daemon_each_keep_their_own_tor`, on `tor-pin-verify`'s
   Unix entries. A reader on a Tor of its own reads the persona's shard
-  through the onion, once the onion is confirmed and again once the
-  persona's next Tor confirms it. The reader is the daemon's fetch
+  through the onion once the onion is confirmed. After the persona's Tor
+  is killed and its next Tor confirms the onion, a reader on a new Tor
+  reads it again. A reader that read the onion before the restart is
+  refused by the old introduction points until it fetches the descriptor
+  again; on a build VM its dial took from 6.5 s to over three minutes. That is
+  the Tor client's, whatever the target. Each reader is the daemon's fetch
   client. It checks the head, every body byte against the shard's rows,
   and the envelope's countersignature under the persona's receipt key:
   the checks it makes of any response, the Windows build's over TCP
