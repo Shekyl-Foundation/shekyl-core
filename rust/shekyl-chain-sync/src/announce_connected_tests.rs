@@ -154,6 +154,7 @@ fn a_second_proof_of_a_connected_block_is_dropped_and_the_next_block_enters() {
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
             );
             sync.step_claim(
@@ -307,6 +308,7 @@ fn an_announcement_of_a_block_already_in_t_is_not_proved_again() {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         let mut claim_out = Vec::new();
@@ -417,6 +419,7 @@ fn announce_listing(listed: usize) -> Vec<Command<u8>> {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     let mut claim_out = Vec::new();
@@ -456,32 +459,33 @@ fn announce_listing(listed: usize) -> Vec<Command<u8>> {
 }
 
 /// An announced body that lists more transactions than any valid block
-/// can (`MAX_BLOCK_TXS`) closes its session as oversize, and no 2009 is
-/// sent: the server would refuse a request naming that many, closing an
-/// honest requester. At `MAX_BLOCK_TXS` the request names every index.
+/// can (`MAX_BLOCK_TXS`) closes its session as oversize, and is neither
+/// filled nor asked about: a 2009 naming that many would be refused by
+/// the server, closing an honest requester. At `MAX_BLOCK_TXS` the block
+/// is kept to be filled, and nobody is closed.
 ///
 /// Red edit: drop the `MAX_BLOCK_TXS` check in `finish_announced`.
 #[test]
 fn a_body_listing_more_than_a_block_holds_closes_without_a_request() {
     let asked = |out: &[Command<u8>]| {
-        out.iter().find_map(|command| match command {
-            Command::RequestMissingTxs { indices, .. } => Some(indices.len()),
-            _ => None,
+        out.iter()
+            .any(|command| matches!(command, Command::RequestMissingTxs { .. }))
+    };
+    let closed = |out: &[Command<u8>]| {
+        out.iter().any(|command| {
+            matches!(
+                command,
+                Command::Close {
+                    session: 1,
+                    cause: CloseCause::Oversize,
+                }
+            )
         })
     };
     let full = announce_listing(MAX_BLOCK_TXS);
-    assert_eq!(asked(&full), Some(MAX_BLOCK_TXS), "{full:?}");
+    assert!(!asked(&full) && !closed(&full), "{full:?}");
 
     let over = announce_listing(MAX_BLOCK_TXS + 1);
-    assert_eq!(asked(&over), None, "{over:?}");
-    assert!(
-        over.iter().any(|command| matches!(
-            command,
-            Command::Close {
-                session: 1,
-                cause: CloseCause::Oversize,
-            }
-        )),
-        "{over:?}"
-    );
+    assert!(!asked(&over), "{over:?}");
+    assert!(closed(&over), "{over:?}");
 }

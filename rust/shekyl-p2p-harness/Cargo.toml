@@ -46,6 +46,9 @@ shekyl-chain-sync-runtime = { path = "../shekyl-chain-sync-runtime" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
 shekyl-draw-rng = { path = "../shekyl-draw-rng" }
 shekyl-processor-budget = { path = "../shekyl-processor-budget" }
+# A node with a real pool, as the daemon's node starts it: the compact
+# block resolves from what the pool shows.
+shekyl-mempool = { path = "../shekyl-mempool" }
 # Each simulated node's own hasher, as each daemon has its own
 # (RANDOMX_CACHE_ACTOR.md): its own cap and its own ranked list.
 shekyl-hasher = { path = "../shekyl-hasher" }

@@ -109,6 +109,7 @@ fn a_page_that_reserves_main_and_t_is_judged_above_the_last_header_held() {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         sync.step_claim(

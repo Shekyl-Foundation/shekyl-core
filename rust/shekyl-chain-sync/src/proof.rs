@@ -321,6 +321,7 @@ where
         Event::SessionOpened {
             session,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     let mut out = Vec::new();

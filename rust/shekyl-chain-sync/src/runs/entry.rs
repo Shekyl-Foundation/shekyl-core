@@ -22,7 +22,15 @@ use crate::model::{
     AheadOfClock, BoundArrival, CloseCause, Command, HashClass, Job, OfferedBody, Outcome,
     ProveItem, Proved, Sync,
 };
-use crate::peer::{Announced, Short};
+use crate::peer::Announced;
+use crate::runs::fill::Fill;
+
+/// Which outcome the entry gave, kept past the match that consumes it.
+enum OutcomeKind {
+    MissingBodies,
+    NoRoom,
+    Other,
+}
 
 impl<K, R> Sync<K, R>
 where
@@ -43,6 +51,11 @@ where
         };
         let session = arrival.session;
         let hash = arrival.header.hash();
+        let outcome_kind = match outcome {
+            Outcome::MissingBodies { .. } => OutcomeKind::MissingBodies,
+            Outcome::NoRoom => OutcomeKind::NoRoom,
+            _ => OutcomeKind::Other,
+        };
         match outcome {
             Outcome::Connected { height } => {
                 self.accepted.insert(hash);
@@ -90,12 +103,15 @@ where
                     bundle_references: arrival.body.bundle_references,
                     bundle_bodies: arrival.body.bundle_bodies,
                 };
-                self.ask_missing(session, hash, body, indices, out);
+                self.fill_missing(session, hash, body, indices);
             }
             Outcome::NoRoom => {
                 // The allowance that authorized the offer was already spent.
                 // Freeze it until the entry reports a new one.
                 self.seats = Some(0);
+                if let Some(fill) = self.fills.get_mut(&hash) {
+                    fill.stage = crate::runs::fill::Stage::WithEntry { session };
+                }
                 self.held.insert(arrival);
             }
             Outcome::StoreUnreadable => {
@@ -114,6 +130,15 @@ where
             Outcome::Again | Outcome::Throttled => {
                 self.seats = self.seats.map(|seats| seats.saturating_add(1));
             }
+        }
+        // A fill lives while the entry finds its block short, or holds it
+        // for room. Any other answer ends it: the block connected, was
+        // refused, or is the body planner's again.
+        if !matches!(
+            outcome_kind,
+            OutcomeKind::MissingBodies | OutcomeKind::NoRoom
+        ) {
+            self.fills.remove(&hash);
         }
         Ok(())
     }
@@ -179,9 +204,7 @@ where
         // is not proved again. Its body is bound if no body is held yet.
         let hash = pow.identity();
         if self.tree.contains(hash) {
-            if !self.body_accounted(hash) {
-                self.finish_announced(session, hash, body, now, out);
-            }
+            self.announced_again(session, hash, body, now, out);
             return Ok(());
         }
         // The parent is not in `T` and is not the local tip, so this
@@ -327,9 +350,7 @@ where
                 // judged above the copy, and `H*` never left main's tip
                 // (#1237, the three-miner rehearsal).
                 if self.tree.contains(hash) {
-                    if !self.body_accounted(hash) {
-                        self.finish_announced(session, hash, &announced.body, now, out);
-                    }
+                    self.announced_again(session, hash, &announced.body, now, out);
                     return Ok(());
                 }
                 if matches!(main.header_at(height)?, AtHeight::Recorded(record) if record.hash == hash)
@@ -403,9 +424,32 @@ where
         }
     }
 
-    /// Bind an announced body to the header now in `T`. A short body asks
-    /// for the missing transactions. A body that does not match closes the
-    /// session and leaves the header.
+    /// A block already in `T` announced by `session`. A block being
+    /// filled keeps `session` as one more announcer to ask, and while the
+    /// block waits for its bundle bodies `session` joins that wait. A
+    /// block whose body is not held, offered or accepted is bound from
+    /// this announce: a 2013 out for it does not hold it back, so a peer
+    /// that stays silent on a 2013 cannot keep it from being filled.
+    fn announced_again(
+        &mut self,
+        session: K,
+        hash: BlockHash,
+        body: &BlockBody,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        if let Some(fill) = self.fills.get_mut(&hash) {
+            fill.announced_by(session);
+            self.join_wait(session, hash, out);
+        } else if !self.body_taken(hash) {
+            self.finish_announced(session, hash, body, now, out);
+        }
+    }
+
+    /// Bind an announced body to the header now in `T` and offer it to the
+    /// entry. A body short of what its block lists binds what it carries
+    /// (`bind_announced`) and is filled (`runs::fill`). A body that does
+    /// not match closes the session and leaves the header.
     fn finish_announced(
         &mut self,
         session: K,
@@ -414,14 +458,15 @@ where
         now: Instant,
         out: &mut Vec<Command<K>>,
     ) {
-        // A block that does not parse lists nothing to ask for: it goes on
-        // to the binding, which refuses it.
+        let mut short = false;
+        // A block that does not parse lists nothing: it goes on to the
+        // binding, which refuses it.
         if let Ok(block) = Block::from_bytes(&body.block) {
-            // More than any valid block lists: asking for its transactions
-            // would send a request the server must refuse, and the answer
-            // could only be a block that does not bind. The counts are
-            // carried as `u32` from here, which every count within that
-            // bound fits; one that does not fit is refused the same way.
+            // More than any valid block lists: filling it would ask for
+            // what the server must refuse, and the answer could only be a
+            // block that does not bind. The counts are carried as `u32`
+            // from here, which every count within that bound fits; one
+            // that does not fit is refused the same way.
             let listed = Some(block.transaction_hashes.len())
                 .filter(|listed| *listed <= MAX_BLOCK_TXS)
                 .and_then(|listed| u32::try_from(listed).ok());
@@ -430,133 +475,54 @@ where
                 self.close(session, CloseCause::Oversize, out);
                 return;
             };
-            if carried < listed {
-                let indices = (carried..listed).map(u64::from).collect();
-                self.ask_missing(session, hash, body.clone(), indices, out);
+            short = carried < listed;
+        }
+        let Some(judged) = self.judged_in_tree(hash) else {
+            return;
+        };
+        if let Err(refused) = shekyl_chain_rules::bind_announced(&judged, body) {
+            self.close(session, CloseCause::Bind(refused.rule), out);
+            return;
+        }
+        if short {
+            if let Some(fill) = self.fills.get_mut(&hash) {
+                fill.announced_by(session);
                 return;
             }
+            self.fills.insert(hash, Fill::new(session, body.clone()));
         }
-        self.bind_announced(session, hash, body, now, out);
+        let dropped = self.offer_announced(session, hash, body, now, out);
+        self.bodies_dropped(dropped);
     }
 
-    /// Ask `session` for the transactions at `indices` of `block`, which
-    /// it sent short, and keep `body` for the reply to be merged into.
-    /// Nothing while this node is not asking peers, or while the session
-    /// already has a 2009 out for the block.
-    fn ask_missing(
-        &mut self,
-        session: K,
-        block: BlockHash,
-        body: BlockBody,
-        indices: Vec<u64>,
-        out: &mut Vec<Command<K>>,
-    ) {
-        if !self.requests() {
-            return;
-        }
-        let Some(peer) = self.peers.get_mut(&session) else {
-            return;
-        };
-        if peer.short.contains_key(&block) {
-            return;
-        }
-        peer.short.insert(
-            block,
-            Short {
-                body,
-                asked: indices.clone(),
-            },
-        );
-        out.push(Command::RequestMissingTxs {
-            session,
-            block,
-            indices,
-        });
-    }
-
-    /// A session's reply to the 2009 it has out for `block`: its
-    /// transactions go into the announce at the indices asked, and the
-    /// whole is bound. The reply is not asked about in turn. Until
-    /// 2026-12-22 it was read as a fresh announce, so an announce that
-    /// carried some of its transactions was asked for the rest from the
-    /// reply's count, each round short again, without end.
-    ///
-    /// A reply that leaves the announce short of what its block lists
-    /// does not bind, and closes its sender as any body that does not
-    /// match its header does. A reply to a 2009 this model has no record
-    /// of changes nothing.
-    pub(crate) fn on_missing_txs(
-        &mut self,
-        session: K,
-        block: BlockHash,
-        txs: Vec<TxBody>,
-        now: Instant,
-        out: &mut Vec<Command<K>>,
-    ) {
-        let Some(short) = self
-            .peers
-            .get_mut(&session)
-            .and_then(|peer| peer.short.remove(&block))
-        else {
-            return;
-        };
-        // Another copy bound while this one was asked about.
-        if self.body_accounted(block) {
-            return;
-        }
-        let Short { mut body, asked } = short;
-        for (index, tx) in asked.into_iter().zip(txs) {
-            match usize::try_from(index).ok().map(|at| (at, body.txs.len())) {
-                Some((at, len)) if at < len => {
-                    if let Some(slot) = body.txs.get_mut(at) {
-                        *slot = tx;
-                    }
-                }
-                Some((at, len)) if at == len => body.txs.push(tx),
-                // Past the end with a gap before it: the body stays short
-                // and does not bind.
-                _ => {}
-            }
-        }
-        self.bind_announced(session, block, &body, now, out);
-    }
-
-    /// The owner sent no 2009 for `block` to `session`. The announce is
-    /// dropped, not refused: its header is in `T`, and the body planner
-    /// asks for the block like any body this node does not hold.
-    pub(crate) fn on_missing_txs_unasked(&mut self, session: K, block: BlockHash) {
-        if let Some(peer) = self.peers.get_mut(&session) {
-            peer.short.remove(&block);
-        }
-    }
-
-    /// Bind `body`, whole as far as its sender goes, to the header now in
-    /// `T`, and hold it for the entry or make it wait for its bundle
-    /// bodies.
-    fn bind_announced(
+    /// Offer `body`, bound to the header now in `T` as far as it goes, to
+    /// the entry, or make it wait for its bundle bodies. The entry fills
+    /// what it does not carry from the bodies the pool shows. A body the
+    /// entry's side would not take is returned for `bodies_dropped`; a
+    /// block no longer in `T`, or carried as a skeleton, ends its fill.
+    #[must_use]
+    pub(super) fn offer_announced(
         &mut self,
         session: K,
         hash: BlockHash,
         body: &BlockBody,
         now: Instant,
         out: &mut Vec<Command<K>>,
-    ) {
+    ) -> Option<BlockHash> {
         let Some(judged) = self.judged_in_tree(hash) else {
-            return;
+            self.fills.remove(&hash);
+            return None;
         };
-        if let Err(refused) = shekyl_chain_rules::bind_body(&judged, body) {
-            self.close(session, CloseCause::Bind(refused.rule), out);
-            return;
-        }
         let Some(offered) = OfferedBody::from_full(body) else {
+            self.fills.remove(&hash);
             if let Some(peer) = self.peers.get_mut(&session) {
                 peer.inventory.skeleton.insert(hash);
             }
-            return;
+            return None;
         };
         let tag = self.next_tag;
         self.next_tag = self.next_tag.saturating_add(1);
-        self.hold_or_await(
+        let dropped = self.hold_or_await(
             BoundArrival {
                 tag,
                 session,
@@ -568,9 +534,11 @@ where
             out,
         );
         self.flush_offers(out);
+        dropped
     }
 
     pub(crate) fn prune_served(&mut self) {
+        self.prune_fills();
         let live = |hash: &BlockHash| self.tree.contains(*hash) && !self.tree.remembers(*hash);
         self.served.retain(|hash, _| live(hash));
         self.accepted.retain(live);
