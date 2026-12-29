@@ -114,7 +114,13 @@ pub struct InstalledSendBuffer {
 #[doc(hidden)]
 #[derive(Debug)]
 pub enum InstalledSendBufferError {
-    /// `setsockopt` or the read-back failed.
+    /// The peer had closed the connection, and the socket refused the
+    /// install: macOS refuses `SO_SNDBUF` with `EINVAL` on a Unix socket
+    /// whose peer has closed (xnu's `sosetoptlock`). A requester that opens
+    /// a connection and drops it before the accept does this; the listener
+    /// is not failing.
+    PeerGone,
+    /// `setsockopt` or the read-back failed, and the peer has not gone.
     Io(io::Error),
     /// The socket reported a size other than the effective one.
     Reported {
@@ -130,6 +136,9 @@ pub enum InstalledSendBufferError {
 impl std::fmt::Display for InstalledSendBufferError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PeerGone => f.write_str(
+                "SO_SNDBUF: the peer closed the connection before the send buffer was set",
+            ),
             Self::Io(err) => write!(f, "SO_SNDBUF: {err}"),
             Self::Reported {
                 effective,
@@ -147,7 +156,7 @@ impl std::error::Error for InstalledSendBufferError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(err) => Some(err),
-            Self::Reported { .. } => None,
+            Self::PeerGone | Self::Reported { .. } => None,
         }
     }
 }
@@ -187,7 +196,8 @@ impl EffectiveSendBuffer {
     /// This is the only `setsockopt` for an effective buffer. The ask is
     /// [`Self::ask`] and does not leave this function as a value the caller
     /// can pass. A socket that reports a different size is
-    /// [`InstalledSendBufferError::Reported`].
+    /// [`InstalledSendBufferError::Reported`]. A call that fails on a socket
+    /// whose peer has closed is [`InstalledSendBufferError::PeerGone`].
     pub fn apply(
         self,
         socket: &socket2::SockRef<'_>,
@@ -195,10 +205,10 @@ impl EffectiveSendBuffer {
         let asked = self.ask();
         socket
             .set_send_buffer_size(asked.bytes())
-            .map_err(InstalledSendBufferError::Io)?;
+            .map_err(|err| failed(socket, err))?;
         let reported = socket
             .send_buffer_size()
-            .map_err(InstalledSendBufferError::Io)?;
+            .map_err(|err| failed(socket, err))?;
         if reported != self.bytes() {
             return Err(InstalledSendBufferError::Reported {
                 effective: self.bytes(),
@@ -208,6 +218,34 @@ impl EffectiveSendBuffer {
         }
         Ok(InstalledSendBuffer { asked, reported })
     }
+}
+
+/// A failed `SO_SNDBUF` call on `socket`: [`InstalledSendBufferError::PeerGone`]
+/// if its peer has closed, else the error.
+fn failed(socket: &socket2::Socket, err: io::Error) -> InstalledSendBufferError {
+    if peer_has_gone(socket) {
+        InstalledSendBufferError::PeerGone
+    } else {
+        InstalledSendBufferError::Io(err)
+    }
+}
+
+/// Whether `socket`'s peer has closed: a `poll` that does not wait reports
+/// `POLLHUP`.
+///
+/// Read only once a call has failed. On Linux and FreeBSD `POLLHUP` is set
+/// when the peer has closed both ways. macOS sets it also for a peer that has only
+/// stopped sending, but such a peer's `SO_SNDBUF` succeeds there, so it
+/// does not reach this. A `poll` that itself fails is not read as a peer
+/// that has gone: the call's error stands.
+fn peer_has_gone(socket: &socket2::Socket) -> bool {
+    use rustix::event::{poll, PollFd, PollFlags, Timespec};
+    let mut fds = [PollFd::new(socket, PollFlags::IN | PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    poll(&mut fds, Some(&now)).is_ok() && fds[0].revents().contains(PollFlags::HUP)
 }
 
 impl AskedSendBuffer {
@@ -268,6 +306,18 @@ mod tests {
             usize::try_from(SEND_BUFFER_KERNEL_SCALE).expect("the scale fits"),
             scale
         );
+    }
+
+    /// A socket whose peer has closed reads as gone, and a live one does
+    /// not. Red edit: `peer_has_gone` returns `false`; the closed arm fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_peer_reads_as_gone_and_a_live_one_does_not() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        let ours = socket2::SockRef::from(&ours);
+        assert!(!super::peer_has_gone(&ours), "the peer is still open");
+        drop(theirs);
+        assert!(super::peer_has_gone(&ours), "the peer has closed");
     }
 
     #[test]

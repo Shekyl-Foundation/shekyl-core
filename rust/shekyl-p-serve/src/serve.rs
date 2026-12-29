@@ -456,11 +456,22 @@ impl PServeEndpoint {
                 // The effective send buffer, before the first write (§5.2).
                 // A socket that will not report it is not served: the stall
                 // rule's reading of room rests on that size. Counted as an
-                // accept error, which the operator's board raises.
-                if L::install_send_buffer(&stream).is_err() {
-                    writer.record_accept_error();
-                    drop(stream);
-                    continue;
+                // accept error, which the operator's board raises — unless
+                // the peer had already gone, which is a requester dropping
+                // its connection, not the listener failing.
+                match L::install_send_buffer(&stream) {
+                    Ok(()) => {}
+                    Err(InstalledSendBufferError::PeerGone) => {
+                        drop(stream);
+                        continue;
+                    }
+                    Err(
+                        InstalledSendBufferError::Io(_) | InstalledSendBufferError::Reported { .. },
+                    ) => {
+                        writer.record_accept_error();
+                        drop(stream);
+                        continue;
+                    }
                 }
                 let provider = Arc::clone(&provider);
                 let signer = Arc::clone(&signer);

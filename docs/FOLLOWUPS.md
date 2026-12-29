@@ -11,6 +11,14 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **A challenge read after the holder's Tor restarts, `SF-D14`; it gates alpha.14 (Rick, 2026-12-28 and 2026-12-29).** A requester whose Tor still holds the descriptor the holder's earlier Tor published is refused at its introduction points until it fetches the descriptor again. A challenge read's dials can all go to that old descriptor, so an honest holder can lose a challenge read after a restart. The design item is PROPOSED: re-fetch the descriptor after a failed dial on the managed Tor, space the redials, or both, and what applies on an operator's own Tor. It waits for Rick's ruling, and its text lands in [`ARCHIVAL_SHARD_FETCH.md`](design/ARCHIVAL_SHARD_FETCH.md) with its build once the merge freeze lifts.
+  - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
+  - Target: pre-genesis (due: before alpha.14)
+
+- **The GUI says nothing when the serving socket is refused (Rick, 2026-12-29).** A host that cannot make its socket raises `serve-socket-refused {cause}` on the wallet's alarm board ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6), and the GUI shows no alarm for it. The refusal's advice, in `shekyl-cli`'s alarm words (`serve_socket_cause`) and the host's start error, names `rpc-socket-file`, which a GUI user cannot set.
+  - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
+  - Target: pre-genesis
+
 - **A rustdoc failure must not hide the test results (Rick, 2026-12-28).** In `rust-audit-test.yml`'s "Rust: audit, test, determinism" job, the rustdoc step (and the lint steps before it) runs before the test steps, so a failure there skips them. On #2118 a broken doc link stopped the job, and two failing `shekyl-harness-wallet` tests went unseen until the link was fixed. Run the test steps whatever the docs and lint steps decide: the job still fails on either, and no step is added or run twice. Falsify by: one run of a PR with a broken doc link and a failing test reports both.
   - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R30`: where each check runs, and its cost)
   - Target: pre-genesis

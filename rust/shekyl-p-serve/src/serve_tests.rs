@@ -626,6 +626,43 @@ async fn a_slow_reader_is_not_reset_before_it_reads_the_shard() {
     assert_eq!(ep.served_count(), 1);
 }
 
+/// A requester that opens a connection and drops it before the endpoint
+/// accepts is not the listener failing (Rick, 2026-12-29). macOS refuses
+/// the send buffer's `setsockopt` on a Unix socket whose peer has closed,
+/// and that refusal was counted as an accept error, which raises
+/// `serve-listener-failing`. One peer closes at once and one after writing
+/// its request, as a Tor stream with optimistic data can. Neither is
+/// counted, and the next connection is served. On Linux the install
+/// succeeds on such a socket, so the red run of this test is on macOS.
+#[tokio::test]
+async fn a_peer_gone_before_the_accept_is_not_an_accept_error() {
+    use std::io::Write as _;
+    let payload = filler(9 * 128, 0x51);
+    let (ep, _) = bind(FixtureProvider::new([(0, payload.clone())])).await;
+    // Blocking connects, closed with no await between: on this
+    // current-thread runtime the accept loop cannot take either connection
+    // until both peers have gone.
+    #[cfg(unix)]
+    let connect = || std::os::unix::net::UnixStream::connect(ep.target().path());
+    #[cfg(windows)]
+    let connect = || std::net::TcpStream::connect(ep.target().addr());
+    drop(connect().expect("connect, then close"));
+    let mut wrote = connect().expect("connect, write, then close");
+    wrote
+        .write_all(good_get_shard_0().as_bytes())
+        .expect("write the request");
+    drop(wrote);
+
+    let r = fetch(ep.target(), "/shard/0").await;
+    let Served { body, .. } = parse_served(&r);
+    assert_eq!(body, payload, "the next connection is served");
+    assert_eq!(
+        ep.accept_error_count(),
+        0,
+        "a peer that had gone before the accept is not an accept error"
+    );
+}
+
 #[tokio::test]
 async fn a_multi_chunk_body_arrives_whole_and_in_order() {
     // The body is streamed in WRITE_CHUNK_BYTES pieces; a chunking or

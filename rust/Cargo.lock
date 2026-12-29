@@ -4329,6 +4329,7 @@ dependencies = [
  "gungraun",
  "hex",
  "rand 0.8.8",
+ "rustix",
  "serde_json",
  "shekyl-archival-retention",
  "shekyl-crypto-hash",

@@ -1104,7 +1104,7 @@ info:
   # another reason. A client that matched -29100 for a bad address adds
   # the eight arms. api_version stays 1.
   #
-  # 0.65.0 (follows 0.64.0): operator_alarm gains the condition
+  # 0.64.0 (follows 0.63.0): operator_alarm gains the condition
   # serve-socket and its alarm serve-socket-refused {cause}: the persona's
   # host did not start because it could not make the socket its onion
   # serves from (SERVE_TARGET_SOCKET.md §4.6). cause is one key with a null
@@ -1116,7 +1116,7 @@ info:
   # its socket clears it, or the wallet opened again; the host's task
   # ending does not. Windows serves over loopback TCP and never raises it.
   # api_version stays 1.
-  version: 0.65.0
+  version: 0.64.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing

@@ -326,6 +326,9 @@ pub(crate) trait Accepting: Send + Sync + 'static {
     fn accept(&self) -> impl std::future::Future<Output = io::Result<Self::Stream>> + Send;
 
     /// Set the effective send buffer on `stream` before its first write.
+    ///
+    /// [`InstalledSendBufferError::PeerGone`] is a connection whose peer
+    /// closed before the install; the accept loop does not count it.
     fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError>;
 }
 

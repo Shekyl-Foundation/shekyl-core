@@ -715,6 +715,21 @@ the listener and relies on inheritance. Over the Unix socket it sets
 is what was measured, and it does not rest on whether a Unix listener's
 size is inherited on each system.
 
+**A peer that has gone is not a failing listener (Rick, 2026-12-29).** A
+socket that will not take or report the size is not served, and the
+accept loop counts it as an accept error, which raises
+`serve-listener-failing`. macOS refuses `SO_SNDBUF` with `EINVAL` on a
+Unix socket whose peer has closed (xnu's `sosetoptlock`), so a requester
+that opens a connection and drops it before the accept would raise the
+alarm. `EffectiveSendBuffer::apply` reads such a refusal as
+`InstalledSendBufferError::PeerGone`: the call failed and a `poll` that
+does not wait reports `POLLHUP`. The accept loop drops that connection
+without counting it. A live socket that refuses the call, or reports
+another size, is counted as before. On Linux and FreeBSD the call
+succeeds on such a socket, and `POLLHUP` is set only once the peer has
+closed both ways; macOS sets it also for a peer that has only stopped
+sending, whose call succeeds (the three probed by hand, 2026-12-29).
+
 **RULED (Rick, 2026-12-23; amended 2026-12-27):** `SEND_BUFFER_BYTES`
 becomes the effective buffer, 16,384 bytes, selected by Rick on §10
 item 2's buffer run (`BA-T64`); it is 64 KiB until the cutover. The size asked for is
@@ -1096,7 +1111,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
      does not start has one. That is a change to the wallet contract and
      has a GUI half. Built in the cutover: `serve-socket-refused
      {cause}` on the starter's `serve-socket` row, wallet contract
-     0.65.0 (§4.6's last paragraph);
+     0.64.0 (§4.6's last paragraph);
    - the service directories named in `STAKING_SERVICE.md` and held to
      §4.3's bound and its characters. Named there in §3, under "Its
      runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
@@ -1209,8 +1224,10 @@ All ruled by Rick on 2026-12-23, on the pull request.
    and seven fetches did not reach the production holder's onion. Two
    production holders started fresh together, at `63a8e0491a` and
    `7add1d3861`, were reached by all 24 of their fetches, 60 s and
-   10 min after publishing. The seven are recorded as unexplained and
-   do not block the cutover, and the cutover takes no further
+   10 min after publishing. The holder was not restarted during the
+   run: it started and published its onion once, and every requester
+   dialled after that publish (the record's "Not a restart"). The seven
+   are recorded as unexplained and do not block the cutover, and the cutover takes no further
    acceptance runs (Rick, 2026-12-28).
 4. `SH-14`, in its own pull request right after the cutover's and
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a

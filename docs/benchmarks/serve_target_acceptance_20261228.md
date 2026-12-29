@@ -37,6 +37,14 @@ holders, at the run's build and at the cutover's head, were reached by
 every fetch. So the seven are recorded as unexplained, and they do not
 block the cutover.
 
+**Not a restart (asked by Rick, 2026-12-29).** A requester whose Tor
+holds a descriptor from before the holder's Tor restarted can be refused
+until it fetches the descriptor again. The logs rule that out for the
+seven. That holder started once, at 20:32:28Z, and published its onion
+once. Each start makes a new onion, and every requester's first dial was
+at 20:37:08Z or later. So no requester's Tor could hold an older
+descriptor of that onion.
+
 ## What was asked
 
 Rick, 2026-12-27 and 2026-12-28. The bar is read on both cutover
