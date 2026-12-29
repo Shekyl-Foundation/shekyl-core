@@ -113,6 +113,13 @@ the two builds' wallet servers are the same bytes.
   at 24 hours: the host reachable from outside and the floor device start
   on `paced`, the other two on `unpaced`. Each build has every load step on
   every host, and about 1,900 own sends.
+  **Amended 2026-12-29, before the run; nothing had been read at a
+  swap:** at the swap each host's send loop stops at least 2 minutes
+  before its node stops, and starts again once the new node reports
+  itself synced, so no send loses its stem line when the daemon stops.
+  `prepare.py` leaves out the sends due in the last 60 s of each build's
+  span, as at the run's end, and counts them (reducer re-named at
+  `shekyl-dev` `b48f211a`).
 
 **Warm-up.** Before the 48 hours, the network is mined until every
 measuring host's wallet holds the outputs below, mature, and until every
@@ -167,6 +174,32 @@ key of its own on each load host, beside the run's six.
 
 **The rate the harness reaches is reported**, from its own record of
 attempts. The run is not held back to reach 716 an hour.
+
+**Changed 2026-12-29, the load's funding, once** (`shekyl-dev` issue 47 is
+the same fault). In the warm-up's high step the harness reached 54 to 65
+an hour per load host against 179, and skipped 90 to 121 draws per host
+as `immature`: each wallet's value sat in change that had not matured.
+Two changes, no others:
+
+- the output band's top goes from 40 to 80 (`shekyl-dev` `af055794`; the
+  four runs resumed from their checkpoints in the idle step from
+  2026-12-29 00:00Z). With the top at 40, a filled wallet passes it at
+  its first incoming payment, and `plan()` turns its next sends into
+  consolidations of up to 22 inputs that sweep up the new outputs;
+- each of the six wallets on a load host is filled once, at 2026-12-29
+  04:30Z in a `typical` step, to 40 outputs that can each fund a send,
+  with new outputs of 20 SKL from the host's funder. No wallet or wallet
+  server is added. The fill is mined and mature before the run and falls
+  in no idle step.
+
+What to expect: about 90 an hour per load host in the rehearsed high step
+that follows the fill, which is measured and stated here when read; and
+about 80 an hour in the run, which is a simulation's expectation, not a
+measurement (it drives `plan()` over four hosts of six wallets, a 16-block
+lock and 112 s blocks, and gave 61 to 71 an hour for the warm-up's high
+step). The run's rate is reported per cycle, not as one mean, with the
+plans made above the band in each step (`plan_reason` in the harness's
+record). The rate is not tuned further.
 
 **The own sends.** Each measuring host runs TRC-1's wallet send loop
 (`infrastructure/trc1/send_loop.py`, `--min-wait 120 --max-wait 240`): one
