@@ -159,7 +159,16 @@ impl core::fmt::Display for Refusal {
     /// policy, the key and the fix (`LS-Q5`).
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let program = program_file_name();
-        let program = program.as_deref().unwrap_or("<this program's file name>");
+        self.describe(
+            f,
+            program.as_deref().unwrap_or("<this program's file name>"),
+        )
+    }
+}
+
+impl Refusal {
+    /// The message, for a program whose file is `program`.
+    fn describe(&self, f: &mut impl core::fmt::Write, program: &str) -> core::fmt::Result {
         match self.dump {
             Some(DumpCause::Captures {
                 dump_type,

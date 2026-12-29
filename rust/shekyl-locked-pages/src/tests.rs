@@ -526,7 +526,7 @@ fn child_under_error_modes() {
 /// and the fix in the program's own subkey (`LS-Q5`).
 #[test]
 fn a_refusals_message_names_the_key_and_the_fix() {
-    let program = program_file_name().expect("the test binary's file name");
+    let program = "shekyld.exe";
     let key = r"HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps";
     let refusal = |dump| Refusal {
         step: Step::ExcludeFromDump,
@@ -536,30 +536,33 @@ fn a_refusals_message_names_the_key_and_the_fix() {
         dump,
     };
     let fix = format!("Set DumpType to 1 (a minidump) in {key}\\{program}");
+    let text = |refusal: Refusal| {
+        let mut text = String::new();
+        refusal.describe(&mut text, program).expect("writes");
+        text
+    };
 
-    let global = refusal(Some(DumpCause::Captures {
+    let global = text(refusal(Some(DumpCause::Captures {
         dump_type: 2,
         in_program_key: false,
-    }))
-    .to_string();
+    })));
     assert!(
         global.contains(&format!("{key} sets DumpType 2")),
         "{global}"
     );
     assert!(global.ends_with(&fix), "{global}");
 
-    let own = refusal(Some(DumpCause::Captures {
+    let own = text(refusal(Some(DumpCause::Captures {
         dump_type: 0,
         in_program_key: true,
-    }))
-    .to_string();
+    })));
     assert!(
         own.contains(&format!("{key}\\{program} sets DumpType 0")),
         "{own}"
     );
     assert!(own.ends_with(&fix), "{own}");
 
-    let unreadable = refusal(Some(DumpCause::Unreadable { code: Some(5) })).to_string();
+    let unreadable = text(refusal(Some(DumpCause::Unreadable { code: Some(5) })));
     assert!(
         unreadable.contains("could not be read (error 5)"),
         "{unreadable}"
@@ -569,18 +572,17 @@ fn a_refusals_message_names_the_key_and_the_fix() {
         "{unreadable}"
     );
 
-    let unhardened = refusal(Some(DumpCause::NotHardened { mode: 0 })).to_string();
+    let unhardened = text(refusal(Some(DumpCause::NotHardened { mode: 0 })));
     assert!(unhardened.contains("error mode 0x0"), "{unhardened}");
     assert!(unhardened.contains("shekyl_process::start"), "{unhardened}");
 
-    let lock = Refusal {
+    let lock = text(Refusal {
         step: Step::Lock,
         code: Some(12),
         limit: LockLimit::Bytes(0),
         needed: Some(4096),
         dump: None,
-    }
-    .to_string();
+    });
     assert_eq!(
         lock,
         "the locked arena could not be set up: Lock failed (system code 12); lock limit \

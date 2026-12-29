@@ -60,6 +60,7 @@ pub(crate) struct OsFailure {
 
 impl OsFailure {
     /// A failure the system reported with `code`.
+    #[cfg(not(miri))]
     pub(crate) const fn with_code(step: Step, code: i64) -> Self {
         Self {
             step,
