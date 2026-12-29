@@ -8114,3 +8114,54 @@ under mainnet's name.
 
 **Reopen** only with V4's identity design, if a persona's id is no longer a
 hash of its identity key.
+
+## 2026-12-29 — A key derived under `salt_for` is a type (`SaltForKey`); the fixture miner ends
+
+**Decision** (Rick, 2026-12-29, an authorized exception to the merge
+freeze). `account::SaltForKey<N>` is a key derived under `salt_for`: `N`
+bytes of HKDF-SHA-512 under the network's name salt, held on the heap and
+wiped there. Only the `salt_for` derivations make one: a wallet's, a
+persona's and a slot's exit ML-KEM `d_z`, and the multisig group transport
+secret. ML-KEM keygen (`ml_kem_chacha_seed_from_d_z`,
+`ml_kem_keypair_from_d_z`) and the ceremony blobs (`seal_blob`,
+`open_blob`, `blob_key`) take only the type, so the registry rows
+`shekyl-mlkem-chacha-seed` and `shekyl/multisig-blob-key-v1`, bound
+`input:SaltForKey`, are held by the binding gate at their sites, and the
+ratchet's input-raw section is empty. A stored key is read back through
+one public constructor, `SaltForKey::from_stored`, for the member file's
+32-byte transport secret alone; the persona custody block's 64-byte `d_z`
+is loaded by a constructor private to `shekyl-crypto-pq`, which only the
+block reader calls (Rick, 2026-12-29: the block is the key holder's only
+copy, and the keys built from it are checked against its public half).
+No test constructs one from bytes: a test derives its key.
+
+The harness miner (`MinerWallet::harness`) is the regtest account
+`from_account` derives from the public harness seed, the wallet the forge
+already paid; the fixture derivation (`from_seed`, `fixture_expand`, the
+`shekyl-master-derive-v1` salt) is deleted, ahead of `CF-5`
+(`CHAIN_FORGE.md` `CF-R15`). `HARNESS_NETWORK_ID` and `Trust::UNPINNED`
+stay `CF-5`'s. `shekyl-subaddr-v1` and the output spend offset are deleted
+with their code.
+
+**Why.** The two rows' inputs were keys derived under `salt_for` only by
+convention: a function taking 64 raw bytes accepted any 64 bytes, and the
+harness miner fed ML-KEM keygen a `d_z` from its own fixed salt. With the
+type, a `d_z` or transport secret bound to no network cannot reach the
+domain, and the gate proves it rather than a ratchet row recording that it
+cannot. The spend offset had no production caller, and before genesis a
+label with no caller goes with its code.
+
+**What moved.** The `ADDRESS_DERIVATION_V3` row for the ChaCha seed now
+derives its `d_z` from the vector master seed on mainnet and checks it,
+so its `d_z`, its seed and the manifest hash moved (regenerated under
+`SHEKYL_PINNED_REGEN_DECISION`; the Python oracle agrees). The multisig
+blob-key unit vector moved: its transport secret is derived now. The nine
+block-path fixtures were mined again; one bench row, the header run over
+a fixture's history, moved 6.1 % and is declared. The registry's pins
+moved (mechanism 5 live 6 to 5, test-only 15 to 11) and the ratchet went
+from 9 rows to 6. Nothing else moved: the forged chains (the small chain
+forged again byte for byte), the member file's bytes, the persona and
+exit-key vectors, and the stressnet and economics pins.
+
+**Reopen** if a production path must make ML-KEM keys from a `d_z` it did
+not derive and did not store itself.

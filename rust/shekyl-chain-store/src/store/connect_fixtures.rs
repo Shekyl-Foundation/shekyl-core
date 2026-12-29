@@ -199,7 +199,7 @@ pub(super) fn candidate_over(
 /// One constructor. `rules` names the header version and the coinbase's
 /// unlock window. `identity` names the miner the coinbase pays and the
 /// timestamp ([`Identity::timestamp`]). The coinbase amount is zero:
-/// [`priced_as`] writes what CEN-F18 owes, and a harness genesis is endowed
+/// [`priced`] writes what CEN-F18 owes, and a harness genesis is endowed
 /// afterwards ([`endow_genesis`]). The unlock saturates, as the harness
 /// coinbase does, so a record built at `u64::MAX` is bytes rather than a
 /// panic — the rules refuse it, and the store tests that exercise the
