@@ -31,11 +31,10 @@
 //! destination is **never caller-supplied** — a caller-chosen target would let
 //! a drain move `P` value to an arbitrary address, defeating the point of the
 //! firewall's value-out leg being a self-sweep. The seam resolves it
-//! engine-side from [`Engine::primary_address`] and decodes it into the public
-//! [`DrainDestination`] triple with the **same** birational map the transfer
-//! path uses for any recipient ([`ed25519_pk_to_x25519_pk`] on the view key),
-//! so the drain's output is bit-for-bit an ordinary transfer output (T-DS-6 ∧
-//! T-DS-7 wire-shape parity, `drain_assembly` module docs).
+//! engine-side from [`Engine::primary_address`] into a [`DrainDestination`]
+//! through [`DrainDestination::of_address`], the same recipient an ordinary
+//! transfer pays, so the drain's output is bit-for-bit an ordinary transfer
+//! output (T-DS-6 ∧ T-DS-7 wire-shape parity, `drain_assembly` module docs).
 //!
 //! ## Persist-before-dispatch
 //!
@@ -63,11 +62,9 @@
 //!
 //! [`orchestrate_drain`]: super::drain_orchestrator::orchestrate_drain
 //! [`submit_bound`]: BroadcastSubmitter::submit_bound
-//! [`ed25519_pk_to_x25519_pk`]: shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk
 
 use std::sync::Arc;
 
-use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingPostState, RecordKind, SealAdmission,
@@ -298,16 +295,10 @@ where
         // output is bit-for-bit a transfer output (wire-shape parity). The
         // wallet's own view key is always valid; a failure here is a corrupted
         // resident key — fail closed.
-        let x25519_pk = ed25519_pk_to_x25519_pk(&primary.view_key).map_err(|_| {
-            DrainRequestError::Destination {
+        let dest =
+            DrainDestination::of_address(&primary).map_err(|_| DrainRequestError::Destination {
                 detail: "principal view key does not map to a valid X25519 point",
-            }
-        })?;
-        let dest = DrainDestination {
-            spend_pk: primary.spend_key,
-            x25519_pk,
-            ml_kem_ek: primary.ml_kem_encap_key.clone(),
-        };
+            })?;
 
         // Three independent reads, joined: the persona identity (a pure actor
         // projection — never a caller-supplied id that could disagree with the

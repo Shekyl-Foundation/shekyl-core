@@ -144,12 +144,13 @@ pub fn oq2_report(
 ) -> fmt::Result {
     writeln!(
         out,
-        "\nOQ-2 (D3 round §12.8) — sizing the R3 minimum-holding admission floor.\n\
+        "\n{history}\nOQ-2 (D3 round §12.8) — sizing the R3 minimum-holding admission floor.\n\
          Boundary (production chain, not a closed form): min_holding(r) = least h whose\n\
          h x scarcity_micro(r) reaches one milli ≈ ceil(r/1000) — the mirror of the\n\
          r > ~1000 x shards_held cliff. Purpose: make guaranteed-zero bonds\n\
          UNREPRESENTABLE rather than merely unprofitable (they lock capital into a\n\
          position the frozen scale cannot pay). Safety multiple = {SM}x.",
+        history = crate::stage2::HISTORICAL_CONTROL,
         SM = MIN_HOLDING_SAFETY_MULTIPLE
     )?;
     writeln!(

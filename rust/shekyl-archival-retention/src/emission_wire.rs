@@ -30,7 +30,6 @@ use std::io::{self, Read, Write};
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use shekyl_curve_io::{read_byte, read_bytes, read_varint, write_varint};
 #[cfg(test)]
-use shekyl_network::NetworkId;
 #[cfg(test)]
 use shekyl_types::TxSignableHash;
 
@@ -662,8 +661,11 @@ mod tests {
     use super::*;
     use crate::bond_wire::ShardSet;
 
-    /// The network id the unit tests sign under; any fixed value serves.
-    const NET: NetworkId = [0x4E; 16];
+    /// The network the unit tests sign under; any fixed name and id serve.
+    const NET: shekyl_network::ChainNetwork = shekyl_network::ChainNetwork::for_tests(
+        shekyl_network::NameId::from_bytes([0x6E; 16]),
+        [0x4E; 16],
+    );
 
     fn sample_vin() -> ArchivalRewardEmissionVin {
         ArchivalRewardEmissionVin {
@@ -960,18 +962,27 @@ mod tests {
             claim,
             "tx_signable must be bound (cross-tx replay)"
         );
-        let other_network: NetworkId = [0x4F; 16];
+        let other_id = shekyl_network::ChainNetwork::for_tests(*NET.name(), [0x4F; 16]);
+        let other_name = shekyl_network::ChainNetwork::for_tests(
+            shekyl_network::NameId::from_bytes([0x6F; 16]),
+            *NET.id(),
+        );
         for role in [EmissionAuthRole::Backing, EmissionAuthRole::Claim] {
             assert_ne!(
-                vin.auth_msg(&other_network, &commits, &txh, role).unwrap(),
+                vin.auth_msg(&other_id, &commits, &txh, role).unwrap(),
                 vin.auth_msg(&NET, &commits, &txh, role).unwrap(),
                 "the network id must be bound (cross-network replay, NI-F11)"
+            );
+            assert_ne!(
+                vin.auth_msg(&other_name, &commits, &txh, role).unwrap(),
+                vin.auth_msg(&NET, &commits, &txh, role).unwrap(),
+                "the network's name must be bound: field 1 is the persona's id under it"
             );
         }
         // The envelope's input is the id, unframed at position 0, then the
         // framed inventory: the frame is cSHAKE256 over exactly that.
-        let framed = vin.auth_msg_framed(&commits, &txh).unwrap();
-        let mut input = NET.to_vec();
+        let framed = vin.auth_msg_framed(NET.name(), &commits, &txh).unwrap();
+        let mut input = NET.id().to_vec();
         input.extend_from_slice(&framed);
         assert_eq!(
             crate::hash::cshake256_64(EMISSION_AUTH_CLAIM.customization(), &input),

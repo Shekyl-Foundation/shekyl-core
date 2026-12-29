@@ -32,7 +32,13 @@ use shekyl_wire::tx_extra::{
 // to the seed or the recipients (the seed and the pubkey, the serialized
 // bytes, the tx hash, the block id); the length commits to the layout alone.
 //
-// Re-pinned 2026-12-23 with the transaction seed: the pinned secret is the
+// Re-pinned 2026-12-28 with the claim anchor (OKC-Q1 slice 2): each output's
+// record is the `-v2` record over the recipient's anchor and the amount, so the
+// serialized bytes, the tx hash and the block id moved; the seed frames the
+// recipients' keys and amounts, which the anchor leaves alone, so the seed,
+// the pubkey and the length did not.
+//
+// Before that, 2026-12-23 with the transaction seed: the pinned secret is the
 // seed where it was the scalar, the KEM ciphertexts derive from the seed's
 // KEM root and never from the scalar, and every value but the length moved.
 const KAT_TX_SEED_HEX: &str = "440e8893f1f98f19485e954109828347b0b7da914d2efc390f97e7c08f84945f";
@@ -48,13 +54,13 @@ const KAT_TX_PUB_HEX: &str = "0e766098a1acead84a07051fc7df518a23589477e2524203dd
 // bytes per output.
 const KAT_BLOB_LEN: usize = 6466;
 const KAT_BLOB_SHA256_HEX: &str =
-    "e8b5f8fdc8c9f026840177cf52a5de89bc4a838cd1167e554f0bd6f873fc2b5f";
-const KAT_TX_HASH_HEX: &str = "0838618bb73ebfe133b53259b67a4ef7b4ad967e577e99e89a9ae7496c4407dc";
+    "1261a4f425c841a5703fef233ba9490905caf29f162f81b3ab60e7395faf8781";
+const KAT_TX_HASH_HEX: &str = "9cf311db3ec1e559cdcd0301acd5fe61c50985ee881602e2903a20c0a4ec97d0";
 // The block id is the genesis header over the tx: the KAT's fixed mint time
 // (NI-R18), nonce 0 on every network (NI-Q1), and last the empty section's
 // root (SCS-P34); the tx pins above do not depend on the header.
 const KAT_MINT_TIME: u64 = 1_790_000_000;
-const KAT_BLOCK_ID_HEX: &str = "a6fc717c7a8b6f9e6ab406efaeed156811d53780aaad78cabbbc7e9dc1dbbc99";
+const KAT_BLOCK_ID_HEX: &str = "5c5b1660f6f6acd9a76fce206f4f4040614d1dd39b7081218edce644df3470b2";
 // ----------------------------------------------------------------------------
 
 fn fixture_recipients() -> Vec<Recipient> {

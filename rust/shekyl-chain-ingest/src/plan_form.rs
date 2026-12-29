@@ -235,7 +235,7 @@ fn form_through<F>(
         seed: at.seed,
         target: at.target,
         references: &references,
-        network: rules.trust().network_id(),
+        network: rules.trust().network(),
     };
     form(
         candidate,

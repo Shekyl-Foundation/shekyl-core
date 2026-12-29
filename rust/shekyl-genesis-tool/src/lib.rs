@@ -27,6 +27,7 @@
 
 pub mod builder;
 pub mod recipients;
+pub mod rederive;
 pub mod table;
 pub mod txkey;
 pub mod wallets;

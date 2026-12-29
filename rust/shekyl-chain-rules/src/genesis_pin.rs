@@ -34,6 +34,7 @@
 use core::fmt;
 
 use shekyl_address::Network;
+use shekyl_network::NameId;
 use shekyl_types::{BlockHash, BlockHeight};
 
 /// The release-carried pin for one network: its genesis identity.
@@ -48,6 +49,10 @@ pub struct GenesisPin {
     /// by equality (CEN-E1 at height 0, CEN-E5 at open), assumed by nothing.
     /// `None` only on the table no release vouches for (`NONE`).
     genesis: Option<BlockHash>,
+    /// The network's `name_id`, which a persona's id is framed under: the
+    /// pinned network's, and mainnet's on a harness pin, the name the
+    /// harness personas derive under.
+    name: NameId,
 }
 
 impl GenesisPin {
@@ -56,27 +61,37 @@ impl GenesisPin {
     /// carries it into `validate`, so a harness chain can mine its own
     /// genesis.
     #[cfg(any(test, feature = "harness"))]
-    pub const NONE: Self = Self { genesis: None };
-
-    const fn genesis_only(genesis: [u8; 32]) -> Self {
-        Self {
-            genesis: Some(BlockHash::from_bytes(genesis)),
-        }
-    }
+    pub const NONE: Self = Self {
+        genesis: None,
+        name: Network::Mainnet.name_id(),
+    };
 
     /// The genesis pin the release carries for `network`: the table's
     /// genesis hash. One lookup, the same for every network (rule 171).
     #[must_use]
     pub const fn for_network(network: Network) -> Self {
-        Self::genesis_only(network.genesis().hash())
+        Self {
+            genesis: Some(BlockHash::from_bytes(network.genesis().hash())),
+            name: network.name_id(),
+        }
     }
 
-    /// A pin from an explicit hash, for fixtures only. Production tables
-    /// are the table's ([`for_network`](Self::for_network)).
+    /// A pin from an explicit hash, for fixtures only, under mainnet's
+    /// name as [`Self::NONE`] is. Production tables are the table's
+    /// ([`for_network`](Self::for_network)).
     #[cfg(any(test, feature = "harness"))]
     #[must_use]
     pub const fn for_tests(genesis: Option<BlockHash>) -> Self {
-        Self { genesis }
+        Self {
+            genesis,
+            name: Network::Mainnet.name_id(),
+        }
+    }
+
+    /// The pinned network's `name_id`.
+    #[must_use]
+    pub const fn name(&self) -> &NameId {
+        &self.name
     }
 
     /// The hash the release pins at exactly `height`: the genesis identity
@@ -93,7 +108,7 @@ impl GenesisPin {
 
 impl fmt::Debug for GenesisPin {
     // A failing assertion wants to know whether genesis is pinned, not
-    // thirty-two bytes.
+    // thirty-two bytes, and under which name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GenesisPin")
             .field(
@@ -104,6 +119,7 @@ impl fmt::Debug for GenesisPin {
                     "none"
                 },
             )
+            .field("name", &self.name)
             .finish()
     }
 }

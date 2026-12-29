@@ -84,6 +84,7 @@ pub mod output;
 pub mod output_claim;
 pub mod output_mask;
 pub mod output_order;
+pub mod recipient;
 pub mod rng;
 pub mod schnorr;
 mod secret_scalar;

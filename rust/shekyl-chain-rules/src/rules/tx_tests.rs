@@ -38,6 +38,23 @@ pub(crate) fn refused_lone(tx: &Transaction, row: CenRow) {
     );
 }
 
+/// [`refused_lone`] for a row of the network-bound stage (CEN-J11, CEN-J20),
+/// which `tx_form` does not run: the lone stateless judgement, under the
+/// harness network, refuses on `row` at `Lone`.
+pub(crate) fn refused_lone_on_network(tx: &Transaction, row: CenRow) {
+    assert_refused(
+        crate::lone::judge_lone_stateless(
+            tx,
+            &RuleSet::GENESIS,
+            &crate::HARNESS_NETWORK,
+            &crate::ReferenceClaims::EMPTY,
+            None,
+        ),
+        row,
+        Locus::Tx { slot: TxSlot::Lone },
+    );
+}
+
 /// The same transaction listed first in a block is refused on the same row
 /// at `Listed(0)` — one function, two sites. Through both stages: `form`
 /// runs `tx_form` at every slot, so a block-level refusal of a stateless
@@ -650,7 +667,8 @@ fn h4_a_listed_transaction_with_no_inputs_is_refused() {
 }
 
 /// The well-formed listed fixture passes every landed row at the pool's slot
-/// and records them all.
+/// and records them all. CEN-J11 and CEN-J20 are not `tx_form`'s: they run
+/// once the network is bound, and record there.
 #[test]
 fn a_well_formed_listed_transaction_records_every_landed_row() {
     let form = tx_form(&listed(KI), TxSlot::Lone, &RuleSet::GENESIS).expect("passes");
@@ -683,11 +701,9 @@ fn a_well_formed_listed_transaction_records_every_landed_row() {
             CenRow::I16,
             CenRow::I19,
             CenRow::I20,
-            CenRow::J11,
             CenRow::J12,
             CenRow::J28,
             CenRow::J19,
-            CenRow::J20,
             CenRow::J22,
             CenRow::J24
         ]

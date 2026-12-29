@@ -402,6 +402,8 @@ pub fn a1_year_aggs(params: &SimParams, config: &ScenarioConfig) -> Vec<A1YearAg
 /// One block a fold priced, as an instrument reads it
 /// (`ECONOMICS_SIM_PRODUCTION_REBASE.md` §5.32).
 pub(crate) struct BlockSeen<'b, 'a> {
+    operands: &'b LastBlock,
+    listed: &'b [ListedBodies],
     /// Test-only branch point after this block for matched window campaigns.
     #[cfg(test)]
     pub(crate) continuation: (&'b ChainCursor, HonestFold, u128),
@@ -414,6 +416,16 @@ pub(crate) struct BlockSeen<'b, 'a> {
     pub(crate) already_generated: u128,
     /// Coins destroyed through this block, on the same boundary as generation.
     pub(crate) burned: u128,
+}
+
+impl BlockSeen<'_, '_> {
+    /// Copy the actual listed bodies only for blocks sampled by a reader.
+    pub(crate) fn last_block(&self) -> LastBlock {
+        LastBlock {
+            listed: self.listed.to_vec(),
+            ..self.operands.clone()
+        }
+    }
 }
 
 /// What an instrument asks of a fold, block by block. Both default to
@@ -526,7 +538,7 @@ pub(crate) fn a1_year_aggs_probed(
             honest_tx: priced.tx,
             bodies_weight: priced.filled.bodies_weight,
             fees: priced.filled.fees_atomic(),
-            // Read only at year end, below.
+            // Materialized only on a sample, including year end.
             listed: Vec::new(),
         };
         let total_fees = priced.filled.fees_atomic();
@@ -560,7 +572,9 @@ pub(crate) fn a1_year_aggs_probed(
             );
             break;
         }
-        probe.seen(&BlockSeen {
+        let seen = BlockSeen {
+            operands: &last_block,
+            listed: chain.listed(),
             block,
             priced: &priced,
             #[cfg(test)]
@@ -568,7 +582,8 @@ pub(crate) fn a1_year_aggs_probed(
             burned,
             closed_shards: fold.closed_shard_count(),
             already_generated,
-        });
+        };
+        probe.seen(&seen);
         // The ledger advances by what production destroys at this block's
         // closed-shard count. At the shipped parameters that is the flat
         // split at every count (`the_shipped_split_is_flat_at_every_count`).
@@ -576,10 +591,7 @@ pub(crate) fn a1_year_aggs_probed(
 
         if (block + 1) % params.blocks_per_year() == 0 {
             let year = (block + 1) / params.blocks_per_year();
-            let last_block = LastBlock {
-                listed: chain.listed().to_vec(),
-                ..last_block
-            };
+            let last_block = seen.last_block();
             aggs.push(A1YearAgg {
                 year,
                 start_height: config.genesis_height_offset + (year - 1) * params.blocks_per_year(),
@@ -1032,6 +1044,9 @@ fn a4_candidate_result(
     }
 }
 
+pub(crate) const HISTORICAL_CONTROL: &str =
+    "Historical control only. These figures support no finding or parameter choice.";
+
 fn a4_stuffing_report(
     sensitivity: Option<f64>,
     out: &mut impl fmt::Write,
@@ -1040,7 +1055,7 @@ fn a4_stuffing_report(
 ) -> Result<Vec<A4ScenarioResult>, fmt::Error> {
     writeln!(
         out,
-        "\nA4 — W9 output-stuffing ROI (§12.2, DQ-2C): SERVED-WORK capture (the D2 pool\n\
+        "\n{history}\nA4 — W9 output-stuffing ROI (§12.2, DQ-2C): SERVED-WORK capture (the D2 pool\n\
          is distributed by served work per bond, NOT by stake). Attacker serves the Δn\n\
          stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,\n\
          Σwork) each year. Fees are paid once, collateral ({BOND} SKL/shard\n\
@@ -1048,6 +1063,7 @@ fn a4_stuffing_report(
          honest-holdings ends under linear credit, hHold={H0} (W9) and hHold={H2}.\n\
          Plateau replays the retired curve at hHold={H2} for comparison.\n\
          Flat-25 has no share lever. Annual carry {RATE}, age zero, no storage charge.",
+        history = crate::stage2::HISTORICAL_CONTROL,
         BOND = run.archival().bond_floor_atomic as f64 / COIN,
         DELTAS = A4_DELTA_SWEEP,
         H = A4_HORIZON_BAND,

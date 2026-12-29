@@ -77,7 +77,7 @@ async fn door(scenario: &mut Scenario<FreeHash>, tx: &Transaction) -> (Verdict, 
                 view,
                 &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &KeyImages::default(),
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 &AdmissionPolicy::GENESIS,
                 shekyl_mempool::Kept::default(),
             )
@@ -273,7 +273,7 @@ async fn the_pool_holds_one_spender_per_image_refuses_duplicates_and_the_floor()
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
             let mut pool =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             let admit = |pool: &mut Pool, tx: &Transaction, scope| {
                 pool.admit(
                     tx.clone(),
@@ -400,7 +400,7 @@ async fn an_unfluffed_transaction_is_shown_nowhere_until_the_relay_fluffs_it() {
         .read_chain(|view, rule_set| {
             let policy = AdmissionPolicy::GENESIS;
             let mut pool =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             let admitted = pool
                 .admit(
                     good,
@@ -582,7 +582,7 @@ async fn an_over_weight_spend_is_refused_on_its_form_and_verifies_nothing() {
                     tx,
                     view,
                     rule_set,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                 )
                 .expect("judged")

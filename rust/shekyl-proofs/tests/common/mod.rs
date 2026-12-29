@@ -19,6 +19,11 @@ use shekyl_proofs::{
     tx_proof::{verify_outbound_proof, OnChainOutput, VerifiedOutput},
 };
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 // CLIPPY: each integration-test crate compiles this fixture alone and reads
 // a different subset of the fields.
 #[allow(dead_code)]
@@ -75,9 +80,12 @@ pub fn setup(num_outputs: usize, amount_base: u64) -> TestContext {
         let amount = amount_base + index;
         let od = construct_output(
             positions.at(index).unwrap(),
-            &pk.x25519,
-            &pk.ml_kem,
-            &spend_pubkey,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &spend_pubkey,
+                &pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+            ),
             amount,
         )
         .expect("construct_output");

@@ -610,6 +610,7 @@ fn mine_on_needs_an_address_and_an_address_alone_starts_nothing() {
         [0xaa; 32],
         [0xbb; 32],
         [0xee; shekyl_address::MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![0xcc; shekyl_address::PQC_PAYLOAD_LEN],
     )
     .encode()
@@ -631,6 +632,7 @@ fn a_mining_address_keeps_the_decoded_keys() {
         [0xaa; 32],
         [0xbb; 32],
         [0xee; shekyl_address::MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![0xcc; shekyl_address::PQC_PAYLOAD_LEN],
     );
     let text = addr.encode().unwrap();
@@ -671,6 +673,7 @@ fn a_mining_address_a_coinbase_cannot_pay_is_refused() {
             spend,
             [0xbb; 32],
             [0xee; shekyl_address::MSG_SIGN_PK_LEN],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             ml_kem,
         )
     };

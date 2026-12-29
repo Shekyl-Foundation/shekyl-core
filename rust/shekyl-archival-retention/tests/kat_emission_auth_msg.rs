@@ -155,16 +155,20 @@ fn emission_auth_msg_matches_pinned_vectors() {
         "the file's claim customization is the code's"
     );
 
-    // The framed inventory (fields 1-9), the part after the network id.
-    let framed = vin
-        .auth_msg_framed(&commits, &FIXTURE_TX_SIGNABLE)
-        .expect("fixture is valid");
-    assert_eq!(
-        vectors["expected"]["auth_msg_framed_hex"].as_str(),
-        Some(hex::encode(&framed).as_str()),
-        "framed inventory moved — consensus fault unless a deliberate \
-         pre-genesis format bump regenerated EMISSION_AUTH_MSG_V1"
-    );
+    // Each network's framed inventory (fields 1-9), the part after the
+    // network id: field 1 is the persona's id under the network's name.
+    let pinned_framed = &vectors["expected"]["auth_msg_framed_by_network"];
+    for net in Network::ALL {
+        let framed = vin
+            .auth_msg_framed(&net.name_id(), &commits, &FIXTURE_TX_SIGNABLE)
+            .expect("fixture is valid");
+        assert_eq!(
+            pinned_framed[net.name()].as_str(),
+            Some(hex::encode(&framed).as_str()),
+            "{net} framed inventory moved — consensus fault unless a deliberate \
+             pre-genesis format bump regenerated EMISSION_AUTH_MSG_V1"
+        );
+    }
 
     // Each network's two digests, as the oracle computes them: the
     // envelope frame of the fields under the id, 64 bytes (NI-F11; the
@@ -172,13 +176,13 @@ fn emission_auth_msg_matches_pinned_vectors() {
     let pinned = &vectors["expected"]["auth_msgs_by_network"];
     let mut seen = Vec::new();
     for net in Network::ALL {
-        let id = net.network_id();
+        let network = net.chain_network();
         for (role, key) in [
             (EmissionAuthRole::Backing, "backing"),
             (EmissionAuthRole::Claim, "claim"),
         ] {
             let digest = vin
-                .auth_msg(&id, &commits, &FIXTURE_TX_SIGNABLE, role)
+                .auth_msg(&network, &commits, &FIXTURE_TX_SIGNABLE, role)
                 .expect("fixture is valid");
             assert_eq!(
                 pinned[net.name()][key].as_str(),
@@ -200,11 +204,11 @@ fn emission_auth_msg_matches_pinned_vectors() {
 #[test]
 fn the_digest_without_the_network_id_is_not_pinned() {
     let vectors: serde_json::Value = serde_json::from_str(VECTORS).expect("vectors parse");
-    let framed = fixture_vin()
-        .auth_msg_framed(&fixture_commits(), &FIXTURE_TX_SIGNABLE)
-        .expect("fixture is valid");
-    let bare = hex::encode(cshake256_64(EMISSION_AUTH_CLAIM.customization(), &framed));
     for net in Network::ALL {
+        let framed = fixture_vin()
+            .auth_msg_framed(&net.name_id(), &fixture_commits(), &FIXTURE_TX_SIGNABLE)
+            .expect("fixture is valid");
+        let bare = hex::encode(cshake256_64(EMISSION_AUTH_CLAIM.customization(), &framed));
         let pinned = vectors["expected"]["auth_msgs_by_network"][net.name()]["claim"]
             .as_str()
             .unwrap_or_else(|| panic!("{net}: no claim digest pinned"));

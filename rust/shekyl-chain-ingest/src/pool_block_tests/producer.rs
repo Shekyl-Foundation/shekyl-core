@@ -482,7 +482,7 @@ async fn a_full_pool_admits_a_better_payer_by_evicting_the_cheapest() {
             let policy = AdmissionPolicy::GENESIS;
             let now = UnixSeconds::from_raw(1);
             let mut pool =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             pool.set_limits(Limits { max_weight: room });
             let mut admit = |tx: &shekyl_wire::Transaction| {
                 pool.admit(
@@ -693,7 +693,7 @@ async fn a_pass_that_no_longer_holds_is_verified_outside_the_pool_lock() {
                 &spend,
                 view,
                 &other,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
             )
             .expect("judged");

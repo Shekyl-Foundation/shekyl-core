@@ -13,7 +13,6 @@ license.workspace = true
 
 [dependencies]
 shekyl-encoding = { path = "../shekyl-encoding" }
-shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 shekyl-network = { path = "../shekyl-network" }
 thiserror.workspace = true
 serde = { workspace = true, optional = true }

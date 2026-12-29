@@ -87,10 +87,11 @@ pub(crate) struct StakeEngine {
     /// see the field docs there). Feature-gated out of default builds.
     #[cfg(feature = "gf7-hooks")]
     pub(crate) observer: Box<dyn BroadcastTimelineObserver>,
-    /// The id of the network the wallet's personas are on: every spend this
-    /// engine assembles (bond post, emission claim, drain) signs under it
-    /// (`NETWORK_IDENTITY.md` NI-Q4).
-    pub(crate) network: shekyl_network::NetworkId,
+    /// The network the wallet's personas are on: every spend this engine
+    /// assembles (bond post, emission claim, drain) signs under its id
+    /// (`NETWORK_IDENTITY.md` NI-Q4), and an emission claim's auth message
+    /// frames the persona's id under its name.
+    pub(crate) network: shekyl_network::ChainNetwork,
     /// The wallet's prover ([`StakeEngineArgs::prover`]).
     pub(super) prover: crate::engine::prover_owner::ProverHandle,
     /// The spends being proved ([`super::proving`]).
@@ -579,14 +580,18 @@ pub(super) fn draw_gap_from_os() -> Result<u64, StakeEngineError> {
         .map_err(|DegenerateDraw| StakeEngineError::RngDegeneracy)
 }
 
-/// `P`'s cleartext canonical id from its keys — `cSHAKE256` over the canonical
-/// `hybrid_bond_id` bytes, the same value an on-chain bond-post carries. `Err` if
-/// the hybrid key does not canonically encode (a corrupted resident key).
+/// `P`'s cleartext canonical id from its keys — the canonical `hybrid_bond_id`
+/// bytes framed under the name of the network the keys were derived for, the
+/// same value an on-chain bond-post carries. `Err` if the hybrid key does not
+/// canonically encode (a corrupted resident key).
 pub(crate) fn persona_canonical_id(
     keys: &ArchivalPKeys,
 ) -> Result<PCanonicalId, shekyl_crypto_pq::CryptoError> {
     let hybrid = keys.hybrid_bond_id().to_canonical_bytes()?;
-    Ok(p_canonical_id_from_hybrid_pubkey(&hybrid))
+    Ok(p_canonical_id_from_hybrid_pubkey(
+        &keys.net().name_id(),
+        &hybrid,
+    ))
 }
 
 impl Actor for StakeEngine {

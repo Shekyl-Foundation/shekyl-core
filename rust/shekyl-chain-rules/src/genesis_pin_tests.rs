@@ -81,10 +81,16 @@ fn expected_at_is_genesis_only() {
 fn debug_says_whether_genesis_is_pinned() {
     assert_eq!(
         format!("{:?}", GenesisPin::NONE),
-        "GenesisPin { genesis: \"none\" }"
+        format!(
+            "GenesisPin {{ genesis: \"none\", name: {:?} }}",
+            Network::Mainnet.name_id()
+        )
     );
     assert_eq!(
         format!("{:?}", GenesisPin::for_network(Network::Mainnet)),
-        "GenesisPin { genesis: \"pinned\" }"
+        format!(
+            "GenesisPin {{ genesis: \"pinned\", name: {:?} }}",
+            Network::Mainnet.name_id()
+        )
     );
 }

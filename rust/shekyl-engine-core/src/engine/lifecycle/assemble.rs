@@ -15,7 +15,9 @@ use crate::engine::key_actor::key_set::ExitKeySets;
 use crate::engine::local_keys::CheckedKeys;
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors,
+};
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::{
     LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
@@ -133,7 +135,12 @@ impl Engine<SoloSigner> {
                     detail: "persona canonical id encode failed",
                 })
             })?;
-            Ok(shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(&bytes))
+            Ok(
+                shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
+                    &network.name_id(),
+                    &bytes,
+                ),
+            )
         };
         // The bond watch's retired refusal set: probe ids for durably-retired
         // slots are excluded from the watch (their cursor burn is arm #2's,
@@ -229,16 +236,35 @@ impl Engine<SoloSigner> {
         // bundles below are built from this set, and only then does it
         // move into the key actor. No message carries one (`key_set`).
         // A refusal before that spawn drops the set and starts no actor.
-        let exit_keys = ExitKeySets::derive(
-            master_seed,
-            network,
-            ledger.staking.persona_id_cache.keys().copied(),
-        )
+        //
+        // Each slot's exit anchor comes with its keys: a release's records
+        // bind it, so recognising what the release paid needs it. It is
+        // read from the anchor cache, or derived here from the seed and
+        // kept (`PQ_OUTPUT_KEY_CUSTODY.md` §12.8): the key owner holds no
+        // seed, and a restore can sight a bond and its release in one
+        // session. A wallet's first open pays for the whole window, about
+        // 830 ms a slot on the floor device; a later open, only for a slot
+        // the cursor has newly reached.
+        let watched: Vec<u32> = ledger.staking.persona_id_cache.keys().copied().collect();
+        let mut watch_anchors_derived = 0usize;
+        let exit_keys = ExitKeySets::derive(master_seed, network, watched, |slot| {
+            let (anchors, derived) = ledger.staking.slot_claim_anchors_or_derive(slot, |slot| {
+                derive_slot_claim_anchors(master_seed, network, slot)
+            });
+            watch_anchors_derived += usize::from(derived);
+            anchors.exit()
+        })
         .map_err(|e| {
             OpenError::Key(KeyError::Primitive {
                 detail: rederivation_failure_detail(&e),
             })
         })?;
+        if watch_anchors_derived > 0 {
+            tracing::info!(
+                derived = watch_anchors_derived,
+                "open: watched slots' claim anchors derived and cached"
+            );
+        }
 
         // CT-5a commit 2: open the FCMP++ curve-tree store *beside the wallet
         // files* (`docs/design/CT5_ENGINE_WIRING.md` §3.1). The store is the
@@ -289,7 +315,7 @@ impl Engine<SoloSigner> {
         let stake_ready = Self::prepare_stake_engine_if_staker(
             master_seed,
             network,
-            &ledger.staking,
+            &mut ledger.staking,
             stake_intent,
             p_store_key,
             file.base_path(),
@@ -297,32 +323,6 @@ impl Engine<SoloSigner> {
             #[cfg(feature = "conformance")]
             SessionRngCheck::for_open(),
         )?;
-
-        // `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: each slot the open derived a
-        // bundle for, the bonded slots, the lookahead and a first stake's
-        // slot, has its two claim anchors cached, from the seed still in
-        // scope. A cached slot costs nothing; a missing one costs two
-        // SLH-DSA-192s key generations. Public bytes: the claim keys' secret
-        // halves are wiped inside the derivation. A wallet that is not a
-        // staker derives no bundle and no anchor.
-        if let Some(ready) = &stake_ready {
-            let derived = ledger.staking.fill_slot_claim_anchors(
-                ready.bundles.keys().map(|slot| slot.to_raw()),
-                |slot| {
-                    shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
-                        master_seed,
-                        network,
-                        slot,
-                    )
-                },
-            );
-            if derived > 0 {
-                tracing::info!(
-                    derived,
-                    "open: persona slots' claim anchors derived and cached"
-                );
-            }
-        }
 
         // Spawn only after the opens have succeeded: nothing after this
         // point fails, so no `?` drops a live actor.
@@ -519,7 +519,7 @@ impl Engine<SoloSigner> {
     fn prepare_stake_engine_if_staker(
         master_seed: &[u8; MASTER_SEED_BYTES],
         network: Network,
-        staking: &StakingBlock,
+        staking: &mut StakingBlock,
         stake_intent: Option<StakeIntent>,
         p_store_key: Option<shekyl_p_store::StoreKey>,
         wallet_path: &std::path::Path,
@@ -607,6 +607,7 @@ impl Engine<SoloSigner> {
         }
 
         let mut bundles = std::collections::BTreeMap::new();
+        let mut anchors_derived = 0usize;
         let rederivation = |e: shekyl_crypto_pq::CryptoError| {
             OpenError::Key(KeyError::Primitive {
                 detail: rederivation_failure_detail(&e),
@@ -628,8 +629,24 @@ impl Engine<SoloSigner> {
                     &derived_outside_window
                 }
             };
-            let keys = derive_archival_p_keys(master_seed, exit).map_err(rederivation)?;
+            // `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: the slot's two claim
+            // anchors, from the cache, or derived from the seed still in
+            // scope and kept. A cached slot costs nothing; a missing one
+            // costs two SLH-DSA-192s key generations. Public bytes: the
+            // claim keys' secret halves are wiped inside the derivation.
+            // The bundle carries both, inside its destinations.
+            let (anchors, derived) = staking.slot_claim_anchors_or_derive(slot, |slot| {
+                derive_slot_claim_anchors(master_seed, network, slot)
+            });
+            anchors_derived += usize::from(derived);
+            let keys = derive_archival_p_keys(master_seed, exit, &anchors).map_err(rederivation)?;
             bundles.insert(PSlot::from_raw(slot), keys);
+        }
+        if anchors_derived > 0 {
+            tracing::info!(
+                derived = anchors_derived,
+                "open: persona slots' claim anchors derived and cached"
+            );
         }
 
         let mut bonded: std::collections::BTreeSet<PSlot> = staking
@@ -654,7 +671,7 @@ impl Engine<SoloSigner> {
             bundles,
             bonded,
             bodies,
-            network: network.network_id(),
+            network: network.chain_network(),
         }))
     }
 
@@ -683,9 +700,10 @@ struct PreparedStakeEngine {
     bundles: std::collections::BTreeMap<PSlot, shekyl_crypto_pq::archival_p::ArchivalPKeys>,
     bonded: std::collections::BTreeSet<PSlot>,
     bodies: shekyl_p_store::BodyStore,
-    /// The id of the wallet's network: the spends the stake engine
-    /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
-    network: shekyl_network::NetworkId,
+    /// The wallet's network: the spends the stake engine assembles sign
+    /// under its id (`NETWORK_IDENTITY.md` NI-Q4), and a persona's id is
+    /// derived under its name.
+    network: shekyl_network::ChainNetwork,
 }
 
 /// S6 (conformance build only): a random source whose every read can fail.

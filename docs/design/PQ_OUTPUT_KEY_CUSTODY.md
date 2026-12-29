@@ -176,9 +176,8 @@ function name: that document, the decision log, `AUDIT_SCOPE.md`,
 
 ### `OKC-F6` — the record binds no amount (RULED 2026-12-23: the `-v2` record binds it)
 
-Adjacent, and raised because the same clock freezes it. The record is
-`cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)`
-(`leaf_commitment.rs:152`). A hidden amount is bound on chain only by
+Adjacent, and raised because the same clock freezes it. A record over
+`pk ‖ r_h` alone binds no amount. A hidden amount is bound on chain only by
 its Pedersen commitment, which an adversary who breaks discrete log
 opens to any value
 ([`FCMP_SPEND_LINKABILITY.md`](FCMP_SPEND_LINKABILITY.md) §4.2). The
@@ -205,7 +204,7 @@ must assert is bound only classically: lock terms, the output's kind.
   each output when that output is created.
 - **The address freezes at genesis** in practice: every wallet, every
   published address and the message-signing preimage carry its bytes
-  (`rust/shekyl-address/src/address.rs:119-122`).
+  (`rust/shekyl-address/src/address/mod.rs`, `CLASSICAL_SEGMENT_LEN`).
 
 A secret only the recipient holds reaches an output through one door:
 something the recipient published before the output was made. Every
@@ -355,7 +354,7 @@ Genesis only has to put the anchor in the record.
 | Surface | Change |
 | --- | --- |
 | Address (rule 65) | One 32-byte field in the classical segment: 129 to 161 bytes in the payable form, 113 to 145 in the display form, about 51 more characters. No new HRP |
-| Address version | A ruling: add the field in place at `0x01`, as `msg_sign_pk` was added before any deployment beyond the test estate (`address.rs:71-79`), or bump the version byte |
+| Address version | A ruling: add the field in place at `0x01`, as `msg_sign_pk` was added before any deployment beyond the test estate (`address/mod.rs`, `ADDRESS_VERSION_V1`), or bump the version byte |
 | Per output on the wire | None. The entry stays 64 bytes |
 | Per claim | Both claim keys, and a signature under whichever V4 requires: 1,952 and 3,309 bytes for ML-DSA-65; 16,224 bytes for an SLH-DSA-192s signature |
 | Live circuit and consensus rules | None. The leaf holds the entry's point half, which does not change; nothing live reads the record |
@@ -539,7 +538,7 @@ knows an address. The holders in `OKC-F2` remain.
 
 A single-signature address already holds a post-quantum signing key
 that only the recipient has: the 48-byte SLH-DSA-192s `msg_sign_pk`
-(`address.rs:24-35`). The record could bind it, and a claim could
+(`address/mod.rs`, the module's `msg_sign_pk` section). The record could bind it, and a claim could
 require its signature.
 
 - **For:** no address bytes; a hash-based key, which does not rest on
@@ -751,7 +750,7 @@ display form. The version byte stays `ADDRESS_VERSION_V1`.
 - **Precedent.** `msg_sign_pk` was added in place, before any address
   was deployed beyond the pre-genesis test estate, and the multisig
   address's never-deployed draft took the same disposition
-  (`rust/shekyl-address/src/address.rs:69-79`). Nothing has been
+  (`rust/shekyl-address/src/address/mod.rs`, `ADDRESS_VERSION_V1`). Nothing has been
   deployed since: testnet takes a new genesis at the alpha.14 cut, and
   mainnet has none.
 - **Rule 65's version byte is for a change after deployment.** A bump
@@ -790,7 +789,10 @@ Pinned here; registered with the code that uses them (rule 30).
   `name`. A V4 verifier recomputes the anchor with the network's
   `name_id`, so an anchor from one network cannot stand on another,
   whatever network its keys were derived for. It binds the name, not
-  the genesis-derived id, so a regenerated genesis moves no anchor.
+  the genesis-derived id, so a regenerated genesis moves no anchor. An
+  anchor that is not the name frame of its two keys can be written into a
+  record but can never be claimed, since a claim's verifier recomputes the
+  frame with the network's name_id.
 - **The ML-DSA-65 claim key is FIPS 204's key generation from `ξ`
   itself** (`ml_dsa_65::KG::keygen_from_seed`), not the ChaCha20 stream
   over 32 seed bytes the workspace's other ML-DSA keys come from
@@ -885,15 +887,22 @@ keys, derived from the master seed under the slot labels of §12.2:
   persona (an emission claim's outputs). The staking service builds
   those claims from the slot's bundle, without the master seed
   ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) STS-F2, STS-F4), so it cannot
-  derive this anchor: the staking service's handoff carries it beside the
-  exit keys' anchor, both public. The handoff is the service's to build
-  (its slice 7); the wallet derives and keeps both anchors per slot
-  (§12.8). The anchor's work here is to hold the service, which holds the
-  persona's spend keys, off a claim.
-- **The exit keys' anchor**, for the release's outputs. The service
-  builds the release and holds the exit keys' public keys and this
-  anchor, never the claim keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md)
-  §7).
+  derive this anchor: the persona's payment destination
+  (`PersonaDestination`) carries it, and the custody block the wallet
+  hands the service holds it beside the exit destination, both public
+  and sealed with the block. The wallet derives and keeps both anchors
+  per slot (§12.8). The anchor's work here is to hold the service, which
+  holds the persona's spend keys, off a claim.
+- **The exit keys' anchor**, for the release's outputs. The exit
+  destination (`ExitDestination`) carries it beside the exit keys'
+  public keys, and the service holds that destination, never the claim
+  keys of either ([`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7).
+
+Neither destination is made without its anchor: the wallet's open reads
+a slot's anchors from its cache, or derives them on a miss, before it
+derives that slot's bundle, and the bundle and the exit keys' public
+half take them from there (`derive_archival_p_keys`,
+`ExitKeys::destination`).
 
 Neither anchor is the account's, and they are not the same as each
 other. A claim reveals the claim keys, so one shared pair would link the
@@ -923,31 +932,34 @@ exit outputs build and slice 2 lands second binds the exit anchor
 
 ### 12.5 `OKC-D5` — an output whose record is wrong: counted, warned, swept
 
-**The scan's three outcomes.** Today the scanner compares the 64-byte
-entry as one unit (`rust/shekyl-scanner/src/scan.rs:644-655`), as does
-a group's receive check, which turns any difference into
-`MultisigReceiveError::LeafMismatch`
-(`open_multisig_entry`, `rust/shekyl-crypto-pq/src/multisig_output.rs:473`),
-and the transaction builder checks only the leaf point
-(`rust/shekyl-tx-builder/src/sign.rs:784-793`). The record is read by
-no live check, so an output whose record alone is wrong is spendable.
+**The scan's three outcomes.** One compare, [`PqcLeafEntry::agree`]
+(`rust/shekyl-crypto-pq/src/leaf_commitment.rs`), reads the published
+entry's point and its record in constant time. The scanner applies it
+as [`LeafPublication`] (`rust/shekyl-scanner/src/leaf_publication.rs`)
+and stores [`LeafMark`] on the row. A group's receive check
+(`open_multisig_entry`, `rust/shekyl-crypto-pq/src/multisig_output.rs`)
+applies the same compare: another point is not the coin, another record
+beside the group's point is. The transaction builder checks only the
+leaf point (`rust/shekyl-tx-builder/src/sign.rs`).
 
 | The published entry | State | Why |
 | --- | --- | --- |
-| Equal to the wallet's derivation | Owned | As today |
-| Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it, as today |
+| Equal to the wallet's derivation | Owned | |
+| Absent, or its point differs | `UNSPENDABLE` (`PqcLeafEntryAbsent`, `PqcLeafMismatch`) | No membership proof opens it |
 | The point equal, the record different | Owned, and marked to be moved | The live spend works; a claim after a break would not |
 
-#2060 makes the split for exit outputs alone: the scanner still says
-`PqcLeafMismatch` for both kinds of mismatch and adds
-`RecoveredOutput::leaf_record_alone_differs()`, and the key owner turns a
-record-only mismatch into a spendable exit row with
-`ExitTransfer.record_differs` set (`LEDGER_BLOCK_VERSION` 17). The
-wallet's own rows and a group's have no split. The build makes the
-third row one persisted state for every key set the wallet scans and
-for a group's receive check, never folded into `PqcLeafMismatch` or
-`LeafMismatch`, with its version bump (rule 142); on exit rows it
-replaces `record_differs`, a ledger-block bump of its own.
+One policy applies the table for every key set the wallet scans, its
+own, a persona's and a slot's exit keys
+(`LeafPublication::mark`), and one setter writes the row's `leaf_mark`
+(`TransferDetailsExt::take_leaf`). The third row is
+`LeafMark::RecordDiffers`, never folded into `PqcLeafMismatch`
+(`LEDGER_BLOCK_VERSION` 20, `WALLET_LEDGER_FORMAT_VERSION` 38). An exit
+row reads it from its details.
+A group's check refuses another point as
+`MultisigReceiveError::LeafMismatch` and returns another record as the
+group's coin with `record_differs` set, which the group ledger keeps
+(`GroupCoin::record_differs`, `GROUP_LEDGER_BLOCK_VERSION` 3,
+`GROUP_WALLET_LEDGER_FORMAT_VERSION` 3).
 
 **The balance counts it.** It is spendable, and it is the user's.
 
@@ -1177,26 +1189,31 @@ is checked against the pinned `B_group`. Genesis needs no record field for this 
   addendum), and an ML-DSA-65 one of a few milliseconds, on a path the
   Argon2 KDF already dominates.
 - **A slot's anchors are computed at open and cached** (ruled
-  2026-12-26). At open the wallet derives both anchors of every slot it
-  watches that the cache lacks: the bonded slots and the lookahead, the
-  cursor's slot and the two after it (`ARCHIVAL_PERSONA_LOOKAHEAD`, the
-  slots the open already derives a bundle for). It keeps them in the
+  2026-12-26 and 2026-12-27). At open the wallet derives both anchors of
+  every slot it watches that the cache lacks. Two sets are watched. The
+  release watch is the probe window and the cursor, 33 slots in a wallet
+  that has bonded none: recognising what a release paid a slot's exit
+  keys means rebuilding each record over the exit anchor, the key owner
+  holds no seed, and a restore can sight a bond and its release in one
+  session, so each such slot's exit anchor is held with its exit keys
+  from the open on (ruled 2026-12-27). The bundle set is the bonded slots
+  and the lookahead, the cursor's slot and the two after it
+  (`ARCHIVAL_PERSONA_LOOKAHEAD`). The wallet keeps the anchors in the
   staking block as a cache, rule 48's cache kind: recomputed when empty,
   never the only copy, since each anchor is a function of the seed. A
   slot costs two SLH-DSA-192s key generations, about 830 ms on the floor
-  device (rule 176). A first open with an empty cache therefore costs
-  about 2.5 s for the three lookahead slots and 830 ms more for each
-  bonded slot; later opens cost nothing until the cursor moves, and then
-  one slot. The first-open cost is accepted (Rick, 2026-12-26). The two
-  derivations are slice 6a's. Slice 6b pairs them
-  (`derive_slot_claim_anchors`,
-  `rust/shekyl-crypto-pq/src/archival_p_slot.rs`) and adds the open-time
-  pass and the cache: the staking block's `slot_claim_anchors`, filled
-  after the open has derived the slots' bundles
-  (`rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`). A wallet
-  that is not a staker derives no bundle and caches no anchor. The cache's
-  readers, the slice 2 record and the staking service's handoff, are not
-  built yet.
+  device (rule 176). A new wallet's first open therefore costs about
+  27 s for the release watch's 33 slots, and about 830 ms more for each
+  slot of the bundle set outside it; later opens cost nothing until the
+  cursor moves, and then one slot. The first-open cost is accepted (Rick,
+  2026-12-26 for the bundle set, 2026-12-27 for the release watch). The
+  two derivations are slice 6a's; `derive_slot_claim_anchors`
+  (`rust/shekyl-crypto-pq/src/archival_p_slot.rs`) pairs them, and the
+  open's pass and the cache, `slot_claim_anchors`, are in
+  `rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs`. The cache's
+  readers are the exit-key scan, the persona bundles' destinations, and,
+  through them, the record of every output paid to a persona or an exit
+  destination.
 - **The claim keys sign nothing in v3.** When V4 designs the claim, the
   wallet derives a claim key from the seed for that signature and drops
   it, as message signing does today
@@ -1221,7 +1238,7 @@ the amount.
 | Address and multisig address | One 32-byte field each, in place (§12.1) |
 | Group descriptor, member file | The members' anchors; the member's 32-byte claim seed (§12.3, §12.8) |
 | Record | `-v2`, binding the anchor and the amount (§12.2) |
-| Scanner and ledger | The record-only outcome, a new persisted reason with its bump (§12.5) |
+| Scanner and ledger | The record-only outcome: `LeafMark` on a wallet row, `record_differs` on a group coin, with their bumps (§12.5) |
 | Send path | The sweep after a drawn delay, and the user's action to move it now; coin selection unchanged (§12.5) |
 | Proof verifiers | The outbound and reserve verifiers read the `0x07` entry; the reserve proof carries each output's opening, version 4 (§12.6) |
 | Persona keys | Two anchors per slot, derived at open and cached by the wallet (built, slices 6a and 6b); the staking service's handoff carries both, in its slice 7 (§12.4, §12.8) |

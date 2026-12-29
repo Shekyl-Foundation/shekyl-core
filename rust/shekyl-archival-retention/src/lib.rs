@@ -186,7 +186,7 @@ pub use failure_window::{
     SLASH_SETTLEMENT_TIP_LAG_EPOCHS, WINDOW_MIN_OBSERVATION_PER_MILLE,
 };
 pub use held_at_height::holds_shard_at;
-pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID_CUSTOMIZATION};
+pub use id::{p_canonical_id_from_hybrid_pubkey, P_CANONICAL_ID};
 pub use join_admission::{first_admissible_join, first_pricing_epoch};
 pub use params::{archival_params, ArchivalParams, ArchivalParamsError, ValidArchivalParams};
 pub use release_cooldown::{
