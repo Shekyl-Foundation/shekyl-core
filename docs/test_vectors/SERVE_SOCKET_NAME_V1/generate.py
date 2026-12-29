@@ -127,18 +127,35 @@ def _self_check():
 
 
 # --- The derivation (SERVE_TARGET_SOCKET.md SH-7) ----------------------------
+#
+# The onion key framed under the network's name (NI-R15, NI-R17): the
+# signing envelope's frame is X = name_id || u64-LE(len(field)) || field, and
+# the name keeps the first 12 bytes of the frame's 32-byte cSHAKE256.
 
 SERVE_SOCKET_NAME_DST = b"shekyl/serve-socket-name-v1"
+NETWORK_NAME_DST = b"shekyl/network-name-v1"
 
-NETWORK_ID_LEN = 16
+NAME_ID_LEN = 16
 ONION_KEY_LEN = 32
+FRAME_LEN = 32
 NAME_DIGEST_LEN = 12
 FILE_NAME_LEN = 42
 
 
-def file_name(network_id, onion_key):
-    assert len(network_id) == NETWORK_ID_LEN and len(onion_key) == ONION_KEY_LEN
-    digest = cshake256(network_id + onion_key, NAME_DIGEST_LEN, SERVE_SOCKET_NAME_DST)
+def name_id(tag):
+    """A network's name_id: cSHAKE256(S = shekyl/network-name-v1, X = tag)[..16]."""
+    return cshake256(tag, NAME_ID_LEN, NETWORK_NAME_DST)
+
+
+def frame(customization, binding, fields):
+    assert len(binding) == NAME_ID_LEN
+    x = binding + b"".join(len(f).to_bytes(8, "little") + f for f in fields)
+    return cshake256(x, FRAME_LEN, customization)
+
+
+def file_name(nid, onion_key):
+    assert len(nid) == NAME_ID_LEN and len(onion_key) == ONION_KEY_LEN
+    digest = frame(SERVE_SOCKET_NAME_DST, nid, [onion_key])[:NAME_DIGEST_LEN]
     name = "shekyl-serve-" + digest.hex() + ".sock"
     assert len(name) == FILE_NAME_LEN
     return name
@@ -149,11 +166,8 @@ def _pattern(length, start, step):
 
 
 def build():
-    networks = [
-        ("all_zero", bytes(NETWORK_ID_LEN)),
-        ("counting", bytes(range(NETWORK_ID_LEN))),
-        ("all_ff", b"\xff" * NETWORK_ID_LEN),
-    ]
+    networks = [(n, name_id(b"shekyl/" + n.encode()))
+                for n in ("mainnet", "testnet", "stagenet", "regtest")]
     keys = [
         ("zero_key", bytes(ONION_KEY_LEN)),
         ("patterned", _pattern(ONION_KEY_LEN, 1, 7)),
@@ -161,10 +175,10 @@ def build():
     ]
     return {
         "file_name": [
-            {"id": f"name_{nlabel}_{klabel}", "network_id_hex": nid.hex(),
-             "onion_key_hex": key.hex(),
+            {"id": f"name_{network}_{klabel}", "network": network,
+             "name_id_hex": nid.hex(), "onion_key_hex": key.hex(),
              "expected": {"file_name": file_name(nid, key)}}
-            for nlabel, nid in networks for klabel, key in keys
+            for network, nid in networks for klabel, key in keys
         ],
     }
 

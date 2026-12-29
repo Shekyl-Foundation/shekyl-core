@@ -127,7 +127,7 @@ its proposals:
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
 | `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is not held; slow requesters can be cut there until requester progress is built | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
-| `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
+| `SH-7` — PROPOSED; its input RULED (`SH-Q3`; the network's name, Rick 2026-12-29) | The socket's name is the persona's onion address framed under the network's name, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
 | `SH-9` — PROPOSED | No fallback. A start carries the refusal its layer already has: no runtime directory, `PortLinePath`'s constructor, or `OwnerSocketRefusal`. Tor's reply stays a publish error | §4.6 |
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
@@ -533,9 +533,11 @@ its own start failure (§4.6).
 ### 4.4 `SH-7` — PROPOSED: the socket's name
 
 `shekyl-serve-<24 hexadecimal digits>.sock`, where the digits are the
-first 12 bytes of cSHAKE256 under a new customization,
-`shekyl/serve-socket-name-v1`, over the network id and the persona's
-onion address (the 32-byte v3 public key).
+first 12 bytes of the persona's onion address (the 32-byte v3 public
+key) framed under the network's name: `frame(shekyl/serve-socket-name-v1,
+name_id, [onion key])`, a `NameDomain` of one field (`NI-R15`, `NI-R17`;
+Rick, 2026-12-29). The host carries the network's `NameId` to the
+derivation, never a 16-byte array.
 
 - **A derived name and not a readable one**, as `RT-O10` rules for the
   rendezvous: nothing a person typed becomes a path component, and the
@@ -552,6 +554,12 @@ onion address (the 32-byte v3 public key).
   account meet at one path, where the second is refused. The onion
   address is public once published. The name is visible only inside a
   directory the host's account alone can read.
+- **The network's name, not its genesis-derived id** (Rick, 2026-12-29).
+  A persona's onion outlives a change of genesis: the key is derived
+  before any genesis (`NI-R15`). So two hosts for one persona, on two
+  chains with the same network name, must meet at one path, and the
+  second is refused, as two hosts on one chain are. Under the id they
+  would bind two names and both serve one onion.
 
 **RULED (Rick, 2026-12-23, `SH-Q3`):** accepted as proposed, on one
 condition: the derived name exists only inside a directory the host has

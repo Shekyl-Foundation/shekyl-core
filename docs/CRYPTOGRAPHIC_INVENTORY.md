@@ -432,9 +432,9 @@ rows.
 
 The serving socket's cutover (`SH-7`, `SERVE_TARGET_SOCKET.md` §4.4) adds
 one mechanism-1 customization, `shekyl/serve-socket-name-v1`: the first
-12 bytes of cSHAKE256 over the network id and the persona's onion key
-name the persona's serving socket (`shekyl-p-serve`,
-`ServeSocketName::derive`). It is a file name on the persona's own
+12 bytes of the persona's onion key framed under the network's name (a
+`NameDomain`, `NI-R15`) name the persona's serving socket
+(`shekyl-p-serve`, `ServeSocketName::derive`). It is a file name on the persona's own
 computer, never sent and never read as evidence of anything. Mechanism 1
 is 64, and the five mechanisms total 153 (158 with the two
 micro-buckets).

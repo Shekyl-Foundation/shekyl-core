@@ -28,6 +28,9 @@ use shekyl_curve_tree::{
     leaves_per_segment, BlockHeight, Gindex, LeafEntry, LeafStore, OutputIdentity,
     PostureDeclaration, SegmentPin, TargetKind, TreePosition,
 };
+#[cfg(unix)]
+use shekyl_network::ChainNetwork;
+use shekyl_network::{NameId, Network};
 use shekyl_onion_key::OnionKeypair;
 #[cfg(unix)]
 use shekyl_owner_socket::{OwnerSocketRefusal, SocketRefusal};
@@ -321,8 +324,8 @@ fn plenty(_path: &std::path::Path) -> std::io::Result<u64> {
 
 /// A persona's Tor whose binary cannot pass the pin: the instance refuses
 /// it before every launch, so the host runs with no Tor at all.
-/// The network id every test persona's socket name is derived from.
-const NETWORK_ID: [u8; 16] = [0x5e; 16];
+/// The network name every test persona's socket name is framed under.
+const NETWORK_NAME: NameId = Network::Regtest.name_id();
 
 /// The test's own directory for the serving socket: on a Unix system an
 /// owner-only fixture directory under the account's home, as the host
@@ -663,7 +666,7 @@ async fn shutdown_stops_the_listener() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -708,7 +711,7 @@ async fn refused_at(place: ServeSocketPlace, identity: OnionIdentity) -> HostErr
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: place,
         },
         &pinner,
@@ -724,7 +727,7 @@ async fn refused_at(place: ServeSocketPlace, identity: OnionIdentity) -> HostErr
 #[cfg(unix)]
 fn socket_path_in(dir: &std::path::Path, identity: &OnionIdentity) -> std::path::PathBuf {
     dir.join(
-        shekyl_p_serve::ServeSocketName::derive(&NETWORK_ID, &identity.public_key()).file_name(),
+        shekyl_p_serve::ServeSocketName::derive(&NETWORK_NAME, &identity.public_key()).file_name(),
     )
 }
 
@@ -811,6 +814,93 @@ async fn a_live_socket_at_the_path_refuses_the_start() {
     );
 }
 
+/// One persona on two chains with the same network name and different
+/// genesis has one socket name, so a second host for it meets the first at
+/// one path and is refused (`SERVE_TARGET_SOCKET.md` §4.4; Rick,
+/// 2026-12-29). The name is framed under the network's name, not the
+/// genesis-derived id: a persona's onion outlives a change of genesis. Red
+/// edit: derive the name from the chain's id instead, and the second host
+/// binds a second socket and starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn one_persona_on_two_chains_of_one_network_has_one_socket_and_the_second_host_is_refused() {
+    let first_chain = ChainNetwork::from_genesis(NETWORK_NAME, &[0x01; 32]);
+    let second_chain = ChainNetwork::from_genesis(NETWORK_NAME, &[0x02; 32]);
+    assert_ne!(
+        first_chain.id(),
+        second_chain.id(),
+        "two geneses are two chains"
+    );
+    assert_eq!(
+        first_chain.name(),
+        second_chain.name(),
+        "of one network name"
+    );
+
+    // One persona: two identities from one onion seed.
+    let persona = || OnionIdentity::from_keypair(OnionKeypair::from_seed(&[0x33; 32]));
+    let sockets = TestSockets::new();
+    let store = Arc::new(LeafStore::open_ephemeral().expect("open store"));
+    let pinner = StorePinner::new(Arc::clone(&store), &[], BlockHeight::from_raw(0));
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first_host = PersonaServingHost::start(
+        churning_tor(&dir),
+        PersonaServing {
+            slot: SLOT,
+            identity: persona(),
+            virtual_port: 80,
+            max_streams: 8,
+            key: Arc::new(RefusingKey),
+            tip: tip_at(10_000),
+            bodies: empty_bodies(),
+            network_name: *first_chain.name(),
+            socket_place: sockets.place(),
+        },
+        &pinner,
+        &PriorityFailures::new(),
+        first(),
+    )
+    .await
+    .expect("the first chain's host starts");
+    let path = socket_path_in(sockets.dir(), &persona());
+
+    let second = PersonaServingHost::start(
+        churning_tor(&dir),
+        PersonaServing {
+            slot: SLOT,
+            identity: persona(),
+            virtual_port: 80,
+            max_streams: 8,
+            key: Arc::new(RefusingKey),
+            tip: tip_at(10_000),
+            bodies: empty_bodies(),
+            network_name: *second_chain.name(),
+            socket_place: sockets.place(),
+        },
+        &pinner,
+        &PriorityFailures::new(),
+        first(),
+    )
+    .await
+    .expect_err("the second chain's host is refused")
+    .error;
+    assert!(
+        matches!(
+            second,
+            HostError::Socket(OwnerSocketRefusal::Path(SocketRefusal::Answers))
+        ),
+        "{second:?}"
+    );
+    assert!(
+        std::os::unix::net::UnixStream::connect(&path).is_ok(),
+        "the first host still answers at the one path"
+    );
+    let _dropped = first_host
+        .shutdown()
+        .await
+        .expect("the instance's run returned");
+}
+
 /// Something other than a socket at the path refuses the start and is left
 /// where it is. Red edit: remove any file at the path before binding.
 #[cfg(unix)]
@@ -889,7 +979,7 @@ async fn overlapping_refreshes_cannot_install_an_older_witness_last() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -952,7 +1042,7 @@ async fn a_refresh_pins_shards_gained_since_the_host_started() {
             key: test_key(),
             tip: Arc::clone(&tip),
             bodies: Arc::clone(&bodies) as Arc<dyn HeldShardSource>,
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -1334,7 +1424,7 @@ async fn a_failing_refresh_is_visible_when_both_store_clocks_are_frozen() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -1407,7 +1497,7 @@ async fn a_failed_refresh_leaves_the_previous_pins_in_place() {
             key: test_key(),
             tip: tip_at(10_000),
             bodies: bodies_holding(&[0]),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -1458,7 +1548,7 @@ async fn start_refuses_a_pinner_that_cannot_pin() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         DeadPinner,
@@ -1584,7 +1674,7 @@ async fn host_staleness_uses_the_live_witness() {
             key: Arc::new(RefusingKey),
             tip: tip_at(10_000),
             bodies: empty_bodies(),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -2109,7 +2199,7 @@ async fn a_read_after_a_sleep_gets_503_not_a_refusal_against_the_stale_tip() {
             key: test_key() as Arc<dyn PassKey>,
             tip: Arc::clone(&tip),
             bodies: bodies_holding(&[0]),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,
@@ -2201,7 +2291,7 @@ async fn the_gate_follows_the_daemon_not_the_principals_scan() {
             key: Arc::clone(&key) as Arc<dyn PassKey>,
             tip: Arc::clone(&tip),
             bodies: bodies_holding(&[0]),
-            network_id: NETWORK_ID,
+            network_name: NETWORK_NAME,
             socket_place: sockets.place(),
         },
         &pinner,

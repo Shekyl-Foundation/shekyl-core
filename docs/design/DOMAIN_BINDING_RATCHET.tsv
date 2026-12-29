@@ -23,7 +23,6 @@
 # section	literal	note
 unframed	shekyl/p2p-wire-prefix-v1	id: the id at position 0 of a raw cSHAKE input, not frame(id); the P2P wire prefix
 unframed	shekyl/rpc-rendezvous-name-v1	id: the id at position 0 of a raw cSHAKE input, not frame(id); the RPC rendezvous name
-unframed	shekyl/serve-socket-name-v1	id: the id at position 0 of a raw cSHAKE input, not frame(id); SH-7 keeps the network id then the onion key, both fixed length, so a framed field would change the name the vectors pin
 pending	shekyl/archival-bundle-prunable-v1	ruled derived:, but no census rule states the body-to-reference match (it is the verifier's non-verdict BodyNotReferenced)
 pending	shekyl/archival-pass-delivery-digest-v1	ruled derived:, but CEN-B4 says the digest is verified through the signature, not recomputed
 pending	shekyl/rpc-static-fingerprint-v1	no binding ruled: a key-bundle fingerprint the daemon matches against its enrollment list

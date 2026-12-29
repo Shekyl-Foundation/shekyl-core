@@ -10,11 +10,12 @@ use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use shekyl_network::NameId;
 #[cfg(unix)]
 use shekyl_owner_socket::OwnerSocketRefusal;
 use shekyl_p_serve::{
     BindRefused, HeldShardSource, PServeEndpoint, PassSigner, ServeCounterReader, ServeTarget,
-    StoreShardProvider, SERVE_SOCKET_NETWORK_ID_LEN,
+    StoreShardProvider,
 };
 #[cfg(unix)]
 use shekyl_tor_control_client::control::PortLinePathError;
@@ -89,10 +90,12 @@ pub struct PersonaServing {
     /// The source hands back plaintext copies, so the host holds no store
     /// key (`WSS-Q13`); in the wallet it is the body-store actor.
     pub bodies: Arc<dyn HeldShardSource>,
-    /// The network this persona serves on. With the onion's public key, it
-    /// is what the serving socket's name is derived from
-    /// (`SERVE_TARGET_SOCKET.md` `SH-7`).
-    pub network_id: [u8; SERVE_SOCKET_NETWORK_ID_LEN],
+    /// The name of the network this persona serves on. The onion's public
+    /// key is framed under it into the serving socket's name
+    /// (`SERVE_TARGET_SOCKET.md` `SH-7`): the name, not the genesis-derived
+    /// id, so one persona on two chains of one network meets itself at one
+    /// path.
+    pub network_name: NameId,
     /// Which directory the serving socket is bound in (`SH-6`).
     pub socket_place: ServeSocketPlace,
 }

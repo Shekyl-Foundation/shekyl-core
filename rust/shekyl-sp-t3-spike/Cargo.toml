@@ -9,6 +9,9 @@ description = "DISPOSABLE measurement spike: PD-F-2 Tor-borne shard-fetch disper
 publish = false
 
 [dependencies]
+# The network's name the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The serve endpoint itself — the production one. This crate used to carry its
 # own near-identical copy; the two had already diverged (accept-error backoff on
 # one side only), which for a measurement rig means measuring something other

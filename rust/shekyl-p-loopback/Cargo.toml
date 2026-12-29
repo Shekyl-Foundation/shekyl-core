@@ -37,6 +37,9 @@ shekyl-wire = { path = "../shekyl-wire" }
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt"] }
 
 [dev-dependencies]
+# The network's name the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The serve-pace probe (`tests/serve_pace/`, `REQUESTER_PROGRESS.md`
 # §8 item 1). Hand-run measurements, ignored by default. The holder is the
 # production serving host, `PersonaServingHost`, launching the pinned Tor;

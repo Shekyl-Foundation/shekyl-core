@@ -1308,7 +1308,10 @@ fn serve_place(
         .map_err(|e| ApparatusError::ServeDir(format!("{}: {e}", dir.display())))?;
     let asserted = shekyl_p_serve::ServeSocketDir::assert(&dir)
         .map_err(|e| ApparatusError::ServeDir(format!("{}: {e:?}", dir.display())))?;
-    let name = shekyl_p_serve::ServeSocketName::derive(&[0; 16], onion_key);
+    let name = shekyl_p_serve::ServeSocketName::derive(
+        &shekyl_network::Network::Regtest.name_id(),
+        onion_key,
+    );
     Ok(ServePlace::socket(asserted, name))
 }
 

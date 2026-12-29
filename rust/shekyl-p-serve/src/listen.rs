@@ -25,6 +25,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 
+use shekyl_network::envelope::NameDomain;
+use shekyl_network::NameId;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 #[cfg(unix)]
@@ -34,15 +36,15 @@ use shekyl_owner_socket::{bind_owner_only_socket, BoundSocket, OwnerSocketRefusa
 
 use crate::serve::{EffectiveSendBuffer, InstalledSendBufferError};
 
-/// cSHAKE256 customization of [`ServeSocketName::derive`]
-/// (`SERVE_TARGET_SOCKET.md` `SH-7`). Its own row in
+/// The domain of [`ServeSocketName::derive`] (`SERVE_TARGET_SOCKET.md`
+/// `SH-7`): the onion key framed under the network's name (`NI-R15`,
+/// `NI-R17`). The name, not the genesis-derived id: the key is derived
+/// before any genesis, and a persona's onion outlives a change of genesis,
+/// so two hosts for one persona on two chains of one network meet at one
+/// path and the second is refused. Its own row in
 /// `CRYPTO_DOMAIN_REGISTRY.tsv`: the rendezvous name answers "where does a
 /// client find this daemon", and this name answers nothing for a client.
-pub const SERVE_SOCKET_NAME_DST: &[u8] = b"shekyl/serve-socket-name-v1";
-
-/// Length of the genesis-derived network id the name is derived from
-/// (`shekyl-network`'s `NetworkId`).
-pub const SERVE_SOCKET_NETWORK_ID_LEN: usize = 16;
+pub const SERVE_SOCKET_NAME: NameDomain<1> = NameDomain::new(b"shekyl/serve-socket-name-v1");
 
 /// Length of the onion address's public key the name is derived from: the
 /// 32-byte v3 key.
@@ -69,10 +71,10 @@ const _: () = assert!(
 /// digits>.sock` (`SH-7`).
 ///
 /// Derived, not readable: nothing a person typed becomes a path component,
-/// and the length is fixed. The same persona on the same network has the
-/// same name at every start, so a start recognises its own stale socket and
-/// a second host for one persona under one account meets the first at one
-/// path and is refused (`SH-8`). The name exists only inside a directory
+/// and the length is fixed. The same persona under the same network name has
+/// the same name at every start, and on every chain of that name, so a
+/// start recognises its own stale socket and a second host for one persona
+/// under one account meets the first at one path and is refused (`SH-8`). The name exists only inside a directory
 /// the host has verified is this account's alone ([`ServeSocketDir`],
 /// `SH-Q3`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,22 +82,18 @@ pub struct ServeSocketName([u8; SERVE_SOCKET_NAME_DIGEST_LEN]);
 
 impl ServeSocketName {
     /// The name of the persona whose onion key is `onion_public_key`, on the
-    /// network `network_id`.
+    /// network whose name is `network_name`.
     ///
-    /// cSHAKE256 under [`SERVE_SOCKET_NAME_DST`] over the network id followed
-    /// by the key; the first [`SERVE_SOCKET_NAME_DIGEST_LEN`] bytes. Both
-    /// inputs are of fixed length, so the input needs no length prefix.
+    /// [`SERVE_SOCKET_NAME`]'s 32-byte frame of the key under the name; the
+    /// first [`SERVE_SOCKET_NAME_DIGEST_LEN`] bytes.
     #[must_use]
     pub fn derive(
-        network_id: &[u8; SERVE_SOCKET_NETWORK_ID_LEN],
+        network_name: &NameId,
         onion_public_key: &[u8; SERVE_SOCKET_ONION_KEY_LEN],
     ) -> Self {
-        let mut input = [0u8; SERVE_SOCKET_NETWORK_ID_LEN + SERVE_SOCKET_ONION_KEY_LEN];
-        input[..SERVE_SOCKET_NETWORK_ID_LEN].copy_from_slice(network_id);
-        input[SERVE_SOCKET_NETWORK_ID_LEN..].copy_from_slice(onion_public_key);
-        let digest = shekyl_crypto_hash::cshake256_32(SERVE_SOCKET_NAME_DST, &input);
+        let digest = SERVE_SOCKET_NAME.frame(network_name, [onion_public_key.as_slice()]);
         let mut name = [0u8; SERVE_SOCKET_NAME_DIGEST_LEN];
-        name.copy_from_slice(&digest[..SERVE_SOCKET_NAME_DIGEST_LEN]);
+        name.copy_from_slice(&digest.as_bytes()[..SERVE_SOCKET_NAME_DIGEST_LEN]);
         Self(name)
     }
 
@@ -507,7 +505,8 @@ mod tests {
     /// length fails.
     #[test]
     fn a_serve_socket_name_is_42_bytes_of_carried_characters() {
-        let name = ServeSocketName::derive(&[7; 16], &[9; 32]).file_name();
+        let name = ServeSocketName::derive(&shekyl_network::Network::Regtest.name_id(), &[9; 32])
+            .file_name();
         assert_eq!(name.len(), SERVE_SOCKET_FILE_NAME_LEN);
         let digits = name
             .strip_prefix("shekyl-serve-")
@@ -522,10 +521,20 @@ mod tests {
     /// Each input moves the name: a persona on two networks, and two
     /// personas on one, never meet at one path.
     #[test]
-    fn the_network_and_the_onion_key_each_move_the_name() {
-        let base = ServeSocketName::derive(&[1; 16], &[2; 32]);
-        assert_ne!(base, ServeSocketName::derive(&[3; 16], &[2; 32]));
-        assert_ne!(base, ServeSocketName::derive(&[1; 16], &[4; 32]));
-        assert_eq!(base, ServeSocketName::derive(&[1; 16], &[2; 32]));
+    fn the_network_name_and_the_onion_key_each_move_the_name() {
+        use shekyl_network::Network;
+        let base = ServeSocketName::derive(&Network::Mainnet.name_id(), &[2; 32]);
+        assert_ne!(
+            base,
+            ServeSocketName::derive(&Network::Stagenet.name_id(), &[2; 32])
+        );
+        assert_ne!(
+            base,
+            ServeSocketName::derive(&Network::Mainnet.name_id(), &[4; 32])
+        );
+        assert_eq!(
+            base,
+            ServeSocketName::derive(&Network::Mainnet.name_id(), &[2; 32])
+        );
     }
 }

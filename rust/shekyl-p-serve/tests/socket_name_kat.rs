@@ -15,10 +15,8 @@
 #![cfg(unix)]
 
 use serde_json::Value;
-use shekyl_p_serve::{
-    ServeSocketName, SERVE_SOCKET_FILE_NAME_LEN, SERVE_SOCKET_NETWORK_ID_LEN,
-    SERVE_SOCKET_ONION_KEY_LEN,
-};
+use shekyl_network::{NameId, Network};
+use shekyl_p_serve::{ServeSocketName, SERVE_SOCKET_FILE_NAME_LEN, SERVE_SOCKET_ONION_KEY_LEN};
 
 const VECTORS: &str = include_str!("../../../docs/test_vectors/SERVE_SOCKET_NAME_V1/vectors.json");
 
@@ -43,10 +41,20 @@ fn the_file_name_matches_the_vectors() {
         .expect("section file_name is present");
     assert!(!cases.is_empty(), "section file_name is empty");
     for case in cases {
-        let network_id: [u8; SERVE_SOCKET_NETWORK_ID_LEN] = bytes(case, "network_id_hex");
+        let name_id = NameId::from_bytes(bytes(case, "name_id_hex"));
+        // The generator derives each network's name itself; it must be the
+        // name the crate frames under.
+        let network = match text(case, "network") {
+            "mainnet" => Network::Mainnet,
+            "testnet" => Network::Testnet,
+            "stagenet" => Network::Stagenet,
+            "regtest" => Network::Regtest,
+            other => panic!("{}: no network {other}", text(case, "id")),
+        };
+        assert_eq!(network.name_id(), name_id, "{}", text(case, "id"));
         let onion_key: [u8; SERVE_SOCKET_ONION_KEY_LEN] = bytes(case, "onion_key_hex");
         let want = text(&case["expected"], "file_name");
-        let got = ServeSocketName::derive(&network_id, &onion_key).file_name();
+        let got = ServeSocketName::derive(&name_id, &onion_key).file_name();
         assert_eq!(got, want, "{}", text(case, "id"));
         assert_eq!(
             got.len(),

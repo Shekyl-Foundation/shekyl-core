@@ -164,7 +164,7 @@ impl ServePlan {
 #[cfg(unix)]
 pub(crate) fn plan(serving: &PersonaServing) -> Result<ServePlan, HostError> {
     let dir = socket_directory(&serving.socket_place, shekyl_os_account::session_dir)?;
-    let name = ServeSocketName::derive(&serving.network_id, &serving.identity.public_key());
+    let name = ServeSocketName::derive(&serving.network_name, &serving.identity.public_key());
     let line = PortLinePath::new(&dir.join(name.file_name())).map_err(HostError::PortLine)?;
     let dir = ServeSocketDir::assert(&dir)
         .map_err(|fault| HostError::Socket(OwnerSocketRefusal::Directory(fault)))?;

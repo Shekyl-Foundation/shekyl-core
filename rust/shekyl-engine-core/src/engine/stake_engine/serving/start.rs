@@ -139,7 +139,7 @@ where
         // outside this lock — `tor_service_config` creates and chmods a
         // directory, and holding the engine `RwLock` across that would stall
         // every other reader on disk.
-        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc, network_id) = {
+        let (stake, curve_tree, base_path, synced_height, alarms, claim_rpc, network_name) = {
             let g = self_arc.read().await;
             let stake = match g.stake_handle() {
                 Some(stake) => stake,
@@ -161,7 +161,7 @@ where
                 synced_height,
                 g.operator_alarms(),
                 g.daemon().bounded(CLAIM_SOURCE_TIMEOUT),
-                g.network().network_id(),
+                g.network().name_id(),
             )
         };
 
@@ -290,10 +290,10 @@ where
                 // stamped and exits with the last reader.
                 tip,
                 bodies,
-                // With the onion key, the serving socket's name
-                // (`SERVE_TARGET_SOCKET.md` `SH-7`); the directory is the
-                // host's to resolve and assert (`SH-6`).
-                network_id,
+                // The onion key is framed under it into the serving socket's
+                // name (`SERVE_TARGET_SOCKET.md` `SH-7`); the directory is
+                // the host's to resolve and assert (`SH-6`).
+                network_name,
                 socket_place: options.socket_place.clone(),
             },
             pinner,

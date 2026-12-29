@@ -23,6 +23,9 @@ shekyl-p-store = { path = "../shekyl-p-store" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # Inland daemon-tip cache is ordinal `BlockHeight` (WSS-24 top-block).
 shekyl-types = { path = "../shekyl-types" }
+# The network's name, which the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The persona's Tor is one instance of the shared supervisor
 # (`TOR_PERSONA_HOST_ROUND.md`): this crate is the host it reaches outside
 # itself through.

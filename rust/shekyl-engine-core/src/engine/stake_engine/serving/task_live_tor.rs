@@ -151,7 +151,7 @@ fn serving_the_fixture_shard(
             store,
             opens: Arc::clone(&opens),
         }),
-        network_id: [0x5e; 16],
+        network_name: shekyl_network::Network::Regtest.name_id(),
         socket_place,
     };
     let served = ServedShard {

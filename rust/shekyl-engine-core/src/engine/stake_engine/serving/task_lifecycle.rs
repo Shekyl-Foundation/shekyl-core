@@ -210,7 +210,7 @@ pub(super) fn serving_identity(
             ))
             .expect("ephemeral body store"),
         ),
-        network_id: [0x5e; 16],
+        network_name: shekyl_network::Network::Regtest.name_id(),
         socket_place: sockets.options().socket_place,
     }
 }

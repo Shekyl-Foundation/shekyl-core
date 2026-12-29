@@ -51,7 +51,10 @@ impl TestPlace {
             let dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
             let asserted = crate::ServeSocketDir::assert(dir.path())
                 .expect("the fixture directory is this account's alone");
-            let name = crate::ServeSocketName::derive(&[0x5e; 16], &[0x7a; 32]);
+            let name = crate::ServeSocketName::derive(
+                &shekyl_network::Network::Regtest.name_id(),
+                &[0x7a; 32],
+            );
             Self {
                 place: ServePlace::socket(asserted, name),
                 _dir: dir,

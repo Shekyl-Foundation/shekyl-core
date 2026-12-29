@@ -271,7 +271,7 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf) {
             tip: Arc::clone(&tip),
             bodies: Arc::new(bodies) as Arc<dyn HeldShardSource>,
             // Only the socket's name reads it; the probe serves no chain.
-            network_id: [0x5e; 16],
+            network_name: shekyl_network::Network::Regtest.name_id(),
             // Where a serving wallet run as a person binds.
             socket_place: ServeSocketPlace::Session,
         },

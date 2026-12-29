@@ -55,10 +55,7 @@ const CENSUS: &str = include_str!("../../../docs/design/CONSENSUS_RULE_CENSUS.md
 /// The ratchet's pinned section sizes. Lower a pin when a row leaves; a
 /// raise is a new hole and needs a ruling.
 const INPUT_RAW_EXPECTED: usize = 0;
-// `shekyl/serve-socket-name-v1` (SH-7) joins the unframed rows: the input is
-// the network id then the onion key, both fixed length, so `frame` would
-// change the name the vectors pin.
-const UNFRAMED_EXPECTED: usize = 3;
+const UNFRAMED_EXPECTED: usize = 2;
 const PENDING_EXPECTED: usize = 4;
 
 /// The two rows that derive the bindings themselves (§2.4): `name_id` from

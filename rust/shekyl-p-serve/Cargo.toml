@@ -41,9 +41,9 @@ shekyl-types = { path = "../shekyl-types" }
 # The probe table compares a head's nonce with each slot in constant time
 # (`probe.rs`; `TOR_SUPERVISOR_LIFT_ROUND.md` §4.3).
 subtle = { version = "2", default-features = false }
-# The serving socket's name (`SERVE_TARGET_SOCKET.md` `SH-7`): cSHAKE256
-# under its own registered customization.
-shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
+# The serving socket's name (`SERVE_TARGET_SOCKET.md` `SH-7`): the onion key
+# framed under the network's name, a `NameDomain` (`NI-R15`, `NI-R17`).
+shekyl-network = { path = "../shekyl-network" }
 
 [target.'cfg(unix)'.dependencies]
 # The owner-only socket's bind, its directory check and its stale-socket

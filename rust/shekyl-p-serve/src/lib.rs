@@ -140,8 +140,8 @@ pub use countersign::{
     RECEIPT_ENVELOPE_LEN,
 };
 pub use listen::{
-    BindRefused, ServeTarget, SERVE_SOCKET_FILE_NAME_LEN, SERVE_SOCKET_NAME_DST,
-    SERVE_SOCKET_NETWORK_ID_LEN, SERVE_SOCKET_ONION_KEY_LEN,
+    BindRefused, ServeTarget, SERVE_SOCKET_FILE_NAME_LEN, SERVE_SOCKET_NAME,
+    SERVE_SOCKET_ONION_KEY_LEN,
 };
 #[cfg(unix)]
 pub use listen::{ServeSocketDir, ServeSocketName, SocketRefusalWords};

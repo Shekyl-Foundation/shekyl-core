@@ -11,5 +11,5 @@
   "check_command": "python3 docs/test_vectors/SERVE_SOCKET_NAME_V1/generate.py --check",
   "derivation_version": "v1",
   "regeneration_command": "python3 docs/test_vectors/SERVE_SOCKET_NAME_V1/generate.py",
-  "vectors_sha256_hex": "e7fa9a7bcdfa43eff87344c2cf21afa924863eaa52b32d92c3f59d370b5e649e"
+  "vectors_sha256_hex": "90ca3ad55b6d093c86ac47ac09c6bbcac0b060c701063aa3069f29e8e6cc270e"
 }
