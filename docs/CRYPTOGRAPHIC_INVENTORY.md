@@ -420,13 +420,23 @@ multisig member's claim keys take the account's two infos over its own
 salts and 53 infos, and the five mechanisms total 153 (158 with the two
 micro-buckets).
 
+The 2026-12-29 refresh (`SaltForKey`, Rick, 2026-12-29) deletes one
+mechanism-5 prefix, `shekyl-subaddr-v1\0`, with its code: the output spend
+offset had no production caller, and before genesis such a label goes
+with its code. Mechanism 5 is 13, and the five mechanisms total 152 (157
+with the two micro-buckets). The same change types the input of two rows,
+`shekyl/multisig-blob-key-v1` and `shekyl-mlkem-chacha-seed`, as a key
+derived under `salt_for` (`account::SaltForKey`), and deletes the harness
+wallet's fixture derivation, whose salt and three infos were test-only
+rows.
+
 The serving socket's cutover (`SH-7`, `SERVE_TARGET_SOCKET.md` §4.4) adds
 one mechanism-1 customization, `shekyl/serve-socket-name-v1`: the first
 12 bytes of cSHAKE256 over the network id and the persona's onion key
 name the persona's serving socket (`shekyl-p-serve`,
 `ServeSocketName::derive`). It is a file name on the persona's own
 computer, never sent and never read as evidence of anything. Mechanism 1
-is 64, and the five mechanisms total 154 (159 with the two
+is 64, and the five mechanisms total 153 (158 with the two
 micro-buckets).
 
 | Mechanism | Entry point | Count | Frozen-inherited |
@@ -435,16 +445,14 @@ micro-buckets).
 | 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 53 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
-| 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 14 | 8 |
+| 5 — keccak / schnorr challenge DST | schnorr domain; `keccak256(..)` hash-to-point/scalar prefix | 13 | 8 |
 | 6 — SHA3-256 direct-prefix (micro-bucket) | prefix fed straight to `Sha3_256` | 1 | 0 |
 | 7 — Noise prologue label (micro-bucket) | a label's own bytes mixed into a Noise handshake hash as prologue | 4 | 0 |
 
 Distinctness identity is per-mechanism; mechanism 2 is keyed by `(salt, info)`, since
-three info labels (`shekyl-ed25519-spend/-view/-ml-kem-768`) are reused by the wallet
-derivation and the harness fixture wallet's test-only derivation, which differ only by
-salt — legitimately distinct, not a collision.
+one info under two salts is two derivations, not a collision.
 
-**Frozen vs. live.** 15 of the 154 are **frozen-inherited** (mech-3: the FROST
+**Frozen vs. live.** 15 of the 153 are **frozen-inherited** (mech-3: the FROST
 ciphersuite id/context, the SAL-multisig transcript root and four of `shekyl-frost`'s own labels; mech-5: the FCMP++
 generator and Bulletproof(+) DSTs). Frozen strings are byte-identical to the
 un-vendored upstream, are pinned by derived-output KATs, and are **rule-93

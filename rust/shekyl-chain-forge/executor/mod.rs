@@ -1531,7 +1531,7 @@ impl Forge {
             .prefix
             .outputs[0]
             .key;
-        let wallet = MinerWallet::harness_regtest();
+        let wallet = MinerWallet::harness();
         let owner = Owner::miner(wallet);
         self.spend_output(&owner, output_key, paid_at, wallet.recipient())
             .await;

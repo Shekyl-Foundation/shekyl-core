@@ -15,7 +15,7 @@
 //! template, `connect_template`), so every rule still judges it under the
 //! scenario's own schedule. The forged chain is regtest's: block 0 is the
 //! table's genesis, every coinbase from 1 pays
-//! `MinerWallet::harness_regtest()`, and the fill spends coinbases from
+//! `MinerWallet::harness()`, and the fill spends coinbases from
 //! [`FILL_FROM_COINBASE`] up, so coinbases 1 to 9 are the scenario's for
 //! its own posts.
 //!

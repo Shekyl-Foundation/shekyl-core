@@ -38,21 +38,15 @@
 //!
 //! # Determinism
 //!
-//! Every value here is a function of a seed and a height. The miner is
-//! derived from [`HARNESS_SEED`] through this crate's own fixed fixture
-//! derivation (`fixture_expand`) and the stack's ML-KEM keygen
-//! (`ml_kem_keypair_from_d_z`), so the same coinbase bytes come out of every
-//! test run and every crate — a fixture pinned in one place is the fixture
-//! every other place builds. The fixture derivation is not a wallet's: a
-//! wallet derives through `shekyl_crypto_pq::account` (`NETWORK_IDENTITY.md`
-//! NI-R7), and nothing here may stand in for it.
-//!
-//! A chain that carries a network's identity pays a wallet of that network
-//! instead ([`MinerWallet::from_account`], [`MinerWallet::harness_regtest`]):
-//! the keys come out of `account_from_seed` under the network's name, as
-//! a wallet restored from the same seed on that network derives them, and
-//! this crate only copies them (`CHAIN_FORGE.md` §6, `CF-1a`). The fixture
-//! derivation stays the miner of the chains that mine their own genesis.
+//! Every value here is a function of a seed and a height. The miner is the
+//! regtest account [`HARNESS_SEED`] derives ([`MinerWallet::harness`]): the
+//! keys come out of `account_from_seed` under regtest's name, as a wallet
+//! restored from the same seed on regtest derives them, and this crate only
+//! copies them (`CHAIN_FORGE.md` §6, `CF-R15`). So the same coinbase bytes
+//! come out of every test run and every crate — a fixture pinned in one
+//! place is the fixture every other place builds — and a chain the harness
+//! mines is spendable by the production wallet stack. The crate has no
+//! derivation of its own (`NETWORK_IDENTITY.md` NI-R7).
 
 #![forbid(unsafe_code)]
 
@@ -65,14 +59,9 @@ pub mod coinbase;
 
 use std::sync::LazyLock;
 
-use curve25519_dalek::constants::X25519_BASEPOINT;
-use curve25519_dalek::edwards::EdwardsPoint;
-use curve25519_dalek::scalar::Scalar;
-use hkdf::Hkdf;
-use sha2::Sha512;
-use shekyl_crypto_pq::account::{account_from_seed, ml_kem_keypair_from_d_z, Network, SEED_BYTES};
+use shekyl_crypto_pq::account::{account_from_seed, Network, SEED_BYTES};
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
-use shekyl_crypto_pq::claim_key::{ClaimAnchor, MemberClaimSeed};
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, ML_KEM_768_DK_LEN};
 use zeroize::Zeroizing;
 
@@ -80,27 +69,12 @@ use zeroize::Zeroizing;
 /// (`CHAIN_FORGE.md` §6, `CF-R15`): this wallet exists so tests can spend
 /// what fixtures pay, and a secret that every test binary carries is not a
 /// secret. Anyone who restores it can spend every coinbase a regtest chain
-/// paid [`MinerWallet::harness_regtest`], and that is intended: a test
+/// paid [`MinerWallet::harness`], and that is intended: a test
 /// chain's coins are worth nothing off regtest. Its regtest addresses carry
 /// regtest's prefixes, which a mainnet, testnet or stagenet wallet refuses
 /// as another network's (`tests::the_regtest_miners_address_is_refused_off_regtest`).
 /// Never pay a seed derived from it on any other network.
 pub const HARNESS_SEED: [u8; 32] = *b"shekyl-harness-wallet-miner-v1\0\0";
-
-/// The fixture derivation's HKDF salt. Fixed, and not a wallet's: wallets
-/// salt by the network's name (`account::salt_for`). Registered test-only in
-/// `CRYPTO_DOMAIN_REGISTRY.tsv`.
-const FIXTURE_DERIVE_SALT: &[u8] = b"shekyl-master-derive-v1";
-
-/// `N` bytes of HKDF-SHA-512 over `seed` under [`FIXTURE_DERIVE_SALT`] and
-/// `info`: the fixture wallet's one derivation.
-fn fixture_expand<const N: usize>(seed: &[u8; 32], info: &[u8]) -> [u8; N] {
-    let hk = Hkdf::<Sha512>::new(Some(FIXTURE_DERIVE_SALT), seed);
-    let mut okm = [0u8; N];
-    hk.expand(info, &mut okm)
-        .expect("a fixture expand is far below HKDF-SHA-512's maximum");
-    okm
-}
 
 /// What a payer needs of a wallet: the three public keys an output is
 /// addressed to.
@@ -184,61 +158,6 @@ pub struct MinerWallet {
 }
 
 impl MinerWallet {
-    /// The fixture wallet `seed` derives: the spend secret is the
-    /// `fixture_expand` of `shekyl-ed25519-spend`, the X25519 scalar that
-    /// of `shekyl-ed25519-view` (its public key the raw scalar times the
-    /// basepoint, as `HybridX25519MlKem::keypair_generate` forms it), and
-    /// the ML-KEM-768 pair is `ml_kem_keypair_from_d_z` over the 64-byte
-    /// expand of `shekyl-ml-kem-768`. Its claim anchor is that of the
-    /// claim keys `seed` derives as a member's claim seed on regtest
-    /// (`MemberClaimSeed`): a name frame of two real keys, as every anchor
-    /// an output binds is.
-    ///
-    /// # Panics
-    ///
-    /// ML-KEM-768 and the claim keys' generation are total over their
-    /// seeds; a failure is a broken primitive, not a seed to handle.
-    #[must_use]
-    pub fn from_seed(seed: &[u8; 32]) -> Self {
-        let spend = Zeroizing::new(Scalar::from_bytes_mod_order(fixture_expand::<32>(
-            seed,
-            b"shekyl-ed25519-spend",
-        )));
-        let view = Zeroizing::new(Scalar::from_bytes_mod_order(fixture_expand::<32>(
-            seed,
-            b"shekyl-ed25519-view",
-        )));
-        let d_z = Zeroizing::new(fixture_expand::<64>(seed, b"shekyl-ml-kem-768"));
-        let (ml_kem_ek, ml_kem_dk) =
-            ml_kem_keypair_from_d_z(&d_z).expect("ML-KEM-768 keygen is total over a 64-byte seed");
-        Self {
-            spend_secret: Zeroizing::new(spend.to_bytes()),
-            kem_secret: HybridKemSecretKey {
-                x25519: view.to_bytes(),
-                ml_kem: ml_kem_dk.as_canonical_bytes().to_vec(),
-            },
-            recipient: Recipient {
-                spend_public: EdwardsPoint::mul_base(&spend).compress().to_bytes(),
-                x25519_pk: (*view * X25519_BASEPOINT).to_bytes(),
-                ml_kem_ek: ml_kem_ek.to_vec(),
-                claim_anchor: MemberClaimSeed::from_bytes(Zeroizing::new(*seed))
-                    .claim_public_keys(Network::Regtest)
-                    .expect("claim key generation is total over a 32-byte seed")
-                    .anchor(),
-            },
-        }
-    }
-
-    /// The harness miner — [`from_seed`](Self::from_seed) over
-    /// [`HARNESS_SEED`], derived once per process. Every
-    /// `coinbase::paying` call the rules harness makes pays this wallet.
-    #[must_use]
-    pub fn harness() -> &'static MinerWallet {
-        static HARNESS: LazyLock<MinerWallet> =
-            LazyLock::new(|| MinerWallet::from_seed(&HARNESS_SEED));
-        &HARNESS
-    }
-
     /// The wallet `seed` derives on `network`, through the wallet's own
     /// derivation (`account_from_seed`, NI-R7): the account's spend pair,
     /// its view scalar as the X25519 decapsulation secret (the scanner's,
@@ -281,14 +200,15 @@ impl MinerWallet {
         }
     }
 
-    /// The miner of a chain that carries regtest's identity —
-    /// [`from_account`](Self::from_account) over [`HARNESS_SEED`] on
-    /// [`Network::Regtest`], derived once per process (`CHAIN_FORGE.md` §6).
+    /// The harness miner — [`from_account`](Self::from_account) over
+    /// [`HARNESS_SEED`] on [`Network::Regtest`], derived once per process
+    /// (`CHAIN_FORGE.md` §6). Every `coinbase::paying` call the rules
+    /// harness makes and every forged chain pays this wallet.
     #[must_use]
-    pub fn harness_regtest() -> &'static MinerWallet {
-        static REGTEST: LazyLock<MinerWallet> =
+    pub fn harness() -> &'static MinerWallet {
+        static HARNESS: LazyLock<MinerWallet> =
             LazyLock::new(|| MinerWallet::from_account(&HARNESS_SEED, Network::Regtest));
-        &REGTEST
+        &HARNESS
     }
 
     /// The public half, as a payer addresses it.
@@ -326,7 +246,7 @@ mod tests {
 
     #[test]
     fn the_harness_miner_is_a_function_of_its_seed() {
-        let again = MinerWallet::from_seed(&HARNESS_SEED);
+        let again = MinerWallet::from_account(&HARNESS_SEED, Network::Regtest);
         assert_eq!(MinerWallet::harness().recipient(), again.recipient());
         assert_eq!(MinerWallet::harness().spend_secret(), again.spend_secret());
         assert_eq!(
@@ -337,17 +257,17 @@ mod tests {
 
     #[test]
     fn two_seeds_are_two_wallets() {
-        let other = MinerWallet::from_seed(&[0x11; 32]);
+        let other = MinerWallet::from_account(&[0x11; 32], Network::Regtest);
         assert_ne!(MinerWallet::harness().recipient(), other.recipient());
     }
 
-    /// The regtest miner is the account the wallet derives from the seed
+    /// The harness miner is the account the wallet derives from the seed
     /// on regtest, key for key, and no other network's.
     #[test]
-    fn the_regtest_miner_is_the_seeds_regtest_account() {
+    fn the_harness_miner_is_the_seeds_regtest_account() {
         let (_master, account) =
             account_from_seed(&HARNESS_SEED, Network::Regtest).expect("derives");
-        let miner = MinerWallet::harness_regtest();
+        let miner = MinerWallet::harness();
         assert_eq!(
             miner.recipient().spend_public,
             *account.spend_pk.as_canonical_bytes()
@@ -366,7 +286,6 @@ mod tests {
                 "{other}"
             );
         }
-        assert_ne!(MinerWallet::harness().recipient(), miner.recipient());
     }
 
     /// The public seed's regtest address is regtest's alone: the wallet's
@@ -391,7 +310,7 @@ mod tests {
             .expect("regtest takes its own address");
         assert_eq!(
             accepted.as_address().spend_key,
-            MinerWallet::harness_regtest().recipient().spend_public
+            MinerWallet::harness().recipient().spend_public
         );
         for other in [Network::Mainnet, Network::Testnet, Network::Stagenet] {
             assert!(
