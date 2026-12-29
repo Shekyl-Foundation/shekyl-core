@@ -30,6 +30,7 @@ pub(crate) mod awaiting;
 mod bodies;
 mod entry;
 mod evidence;
+pub(crate) mod fill;
 mod headers;
 
 struct WallClock(Timestamp);
@@ -105,6 +106,11 @@ where
     }
 
     pub(crate) fn on_deadline(&mut self, session: K, request: u64) {
+        // A 2009 past its deadline passes its session over; it closes
+        // nobody (`runs::fill`).
+        if self.fill_deadline(session, request) {
+            return;
+        }
         // The opening's bound: fixed from its first session, so it fires
         // whether or not that session is still open. It bounds what the
         // peers deliver, not this node's proving: each session's headers in
@@ -440,9 +446,11 @@ where
         {
             self.header_request = None;
         }
-        self.outstanding.drop_session(session);
-        self.held.drop_session(session);
-        self.drop_waiting_from(session);
+        let mut dropped = self.outstanding.drop_session(session);
+        dropped.extend(self.held.drop_session(session));
+        dropped.extend(self.drop_waiting_from(session));
+        self.fills_without(session);
+        self.bodies_dropped(dropped);
         self.served.retain(|_, who| *who != session);
     }
 

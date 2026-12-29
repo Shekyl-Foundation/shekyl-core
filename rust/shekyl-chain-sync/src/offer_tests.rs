@@ -147,6 +147,7 @@ fn a_claim_naming_the_selected_tip_makes_a_body_source_without_a_header_request(
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
             );
             let mut out = Vec::new();

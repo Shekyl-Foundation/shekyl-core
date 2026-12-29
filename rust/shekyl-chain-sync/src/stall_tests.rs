@@ -135,6 +135,7 @@ fn claim<'id, H>(
         Event::SessionOpened {
             session,
             transit: std::time::Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     let mut out = Vec::new();
