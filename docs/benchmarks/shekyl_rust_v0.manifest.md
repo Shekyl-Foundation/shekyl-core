@@ -1547,16 +1547,13 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   transaction is 33 bytes longer than in the 2026-11-13 fixtures (13,233
   weight units for a 1-in/2-out spend); a fixture mined on `dev` before
   this change is the same length, so the growth is the format changes
-  since then, not the miner. The `block_path_iai` rows on the new unit
-  fixtures, in instructions (a development workstation, beside the
-  baseline captured at `0a6d688641`): `form` 1,643,823,867 /
-  4,500,381,945 / 2,003,805,714 / 1,664,728,576 for `spend_1in_2out` /
-  `spend_8in_2out` / `spend_1in_16out` / `bond_post` (each within
-  0.15 %); `connect` 23,124,496 / 42,493,638 / 33,419,980 / 28,979,422
-  and `pop` 26,667,975 / 71,322,443 / 33,804,668 / 29,981,764 (each
-  within 0.9 %); the ingest route 9,534,483 (+1.61 %); the block read
-  145,042 (+1.21 %); the leaf run 18,005 (+3.81 %); and the header run
-  372,356 (+6.14 %), past the ±5 % warn, declared in the commit that
-  writes the fixtures. The block template built from the design listing
-  counts 52,529,922 (+0.07 %). The full-block rows' next nightly capture
-  counts the new full fixtures.
+  since then, not the miner. On the pull request's capture every
+  `block_path_iai` row and the design listing's `block_template_iai`
+  row read within 0.5 % of the baseline, in instructions: `form`
+  1,643,501,945 / 4,500,188,436 / 2,003,589,653 / 1,664,507,358 for
+  `spend_1in_2out` / `spend_8in_2out` / `spend_1in_16out` / `bond_post`;
+  `connect` 22,981,198 / 42,435,627 / 33,219,789 / 28,930,268; `pop`
+  26,549,676 / 71,192,073 / 33,628,037 / 29,860,470; the ingest route
+  9,391,162; the block read 143,284; the leaf run 17,326; the header run
+  351,389; and the block template 52,507,790. The full-block rows' next
+  nightly capture counts the new full fixtures.

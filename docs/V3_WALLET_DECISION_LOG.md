@@ -8156,8 +8156,9 @@ derives its `d_z` from the vector master seed on mainnet and checks it,
 so its `d_z`, its seed and the manifest hash moved (regenerated under
 `SHEKYL_PINNED_REGEN_DECISION`; the Python oracle agrees). The multisig
 blob-key unit vector moved: its transport secret is derived now. The nine
-block-path fixtures were mined again; one bench row, the header run over
-a fixture's history, moved 6.1 % and is declared. The registry's pins
+block-path fixtures were mined again; on CI's capture their bench rows
+read within 0.5 % of the baseline (the header run over a fixture's
+history 351,389 against 350,805), so none is declared. The registry's pins
 moved (mechanism 5 live 6 to 5, test-only 15 to 11) and the ratchet went
 from 9 rows to 6. Nothing else moved: the forged chains (the small chain
 forged again byte for byte), the member file's bytes, the persona and
