@@ -503,9 +503,7 @@ count_pattern() {
 # NameDomain; the address tag's own cshake256_32 site goes (-1).
 # Then 80 -> 79: shekyl/archival-p-id-v2 is a NameDomain; the persona
 # id's own cshake256_32 site in archival-retention's id.rs goes (-1).
-# The serving socket's file name (SERVE_TARGET_SOCKET.md SH-7) adds one
-# site, ServeSocketName::derive: shekyl/serve-socket-name-v1 (79 -> 80).
-MECH1_EXPECTED=80
+MECH1_EXPECTED=79
 mech1=$(count_pattern 'cshake256_(?:32|64)\(|CShake256Core::new\(|Cshake256Stream::new\(')
 if [[ "$mech1" != "$MECH1_EXPECTED" ]]; then
   echo "COUNT DRIFT mech 1 (cSHAKE call sites): found $mech1, pinned $MECH1_EXPECTED." >&2
