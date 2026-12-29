@@ -123,6 +123,12 @@ on the old chain is what is named above and the rehearsed high step
 against the block's transactions, seconds behind per block, the asks for
 missing transactions per block, and the wallet's refusals while its node
 is behind.
+**Added 2026-12-29, before the run (Rick):** a sync fix for a peer that
+goes silent comes in a later PR, and the run does not wait for it. A node
+in the run that stays on one block for minutes while others move on is
+recorded, with the time and the block, and reported: a watcher reads every
+node's block count each 30 s and flags a node left on one block for 3
+minutes while another has moved past it (`stuck.sh` beside `go.sh`).
 
 - **`paced`:** `dev` as it is.
 - **`unpaced`:** `dev` with one line changed, kept beside this record as
@@ -150,6 +156,19 @@ is behind.
   `prepare.py` leaves out the sends due in the last 60 s of each build's
   span, as at the run's end, and counts them (reducer re-named at
   `shekyl-dev` `b48f211a`).
+  **Named 2026-12-29, before the run:** the go and the swap are
+  `shekyl-dev` `111b34ef`, `infrastructure/texture/ba_t58/go.sh`. A node
+  not synced 10 minutes after its start does not end that host's sends
+  (Rick, 2026-12-29): the script raises an alert, keeps checking, and
+  starts the send loop once the node is synced, and the late start is
+  recorded beside the build's start and reported with the results. Its
+  test, `test_go.sh` beside it, covers a node synced at once and one still
+  behind past the alert; its red edit, the old give-up, was run red. The
+  swap was rehearsed once, on one measuring host at 2026-12-29 15:36Z, on
+  the rehearsal's own send loop: the loop stopped, the node started on the
+  other build 127 s later and reported itself synced 13 s after that, and
+  the loop started again 140 s after it had stopped; the capture ran on.
+  The swap back gave 121 s and 13 s.
 
 **Warm-up.** Before the 48 hours, the network is mined until every
 measuring host's wallet holds the outputs below, mature, and until every
@@ -230,6 +249,10 @@ lock and 112 s blocks, and gave 61 to 71 an hour for the warm-up's high
 step). The run's rate is reported per cycle, not as one mean, with the
 plans made above the band in each step (`plan_reason` in the harness's
 record). The rate is not tuned further.
+**Lowered 2026-12-29, before the run (Rick):** the run's expected
+high-step rate is about 60 an hour per load host, not 80. The simulation
+gave 93 for the rehearsed step, where 67 to 72 was measured (below). It
+stays an expectation; the load is not tuned.
 **Read 2026-12-29, the rehearsed high step** (06:00 to 08:00Z, after the
 fill, on the warm-up's chain at `000647c81e`): 67, 68, 68 and 72 an hour
 on the four load hosts, against about 90 expected; no plan above the
@@ -239,6 +262,9 @@ not tuned. **On the new stagenet** (above) the fill is made once more,
 since the first was on the abandoned chain: the same fill, in the `low`
 or `typical` step of the cycle from 2026-12-29 16:00Z, mined and mature
 before the run; its time is added here when it is done.
+**Ruled 2026-12-29:** that one fill is enough for a start at 2026-12-30
+00:00Z. If the start slips by more than a day, the six wallets on each
+load host are filled again before it, with outputs of 60 SKL.
 
 **The own sends.** Each measuring host runs TRC-1's wallet send loop
 (`infrastructure/trc1/send_loop.py`, `--min-wait 120 --max-wait 240`): one
