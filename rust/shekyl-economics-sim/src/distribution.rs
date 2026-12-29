@@ -202,12 +202,13 @@ const PROBE_R: [u64; 4] = [6, 100, 5_000, 100_000];
 pub fn oq1_probe_report(out: &mut impl fmt::Write, run: &SimParams) -> fmt::Result {
     writeln!(
         out,
-        "\nOQ-1 (D3 round §12.8) — provisional A2 distribution probe: is deleting the\n\
+        "\n{history}\nOQ-1 (D3 round §12.8) — provisional A2 distribution probe: is deleting the\n\
          curve_milli plateau DISTRIBUTION-NEUTRAL in equilibrium? Hypothesis:\n\
          distribution(cap-deleted) == distribution(cap-kept + rational splitting).\n\
          Classes = DQ-2H {CLS:?} (per-mille, shards). Split bonds = {SPLIT} shards.\n\
          All three regimes scored through the PRODUCTION chain, so the split-dodge\n\
          meets the quantization floor rather than being assumed free.",
+        history = crate::stage2::HISTORICAL_CONTROL,
         CLS = ARCHIVER_CLASSES,
         SPLIT = SPLIT_BOND_SHARDS,
     )?;
