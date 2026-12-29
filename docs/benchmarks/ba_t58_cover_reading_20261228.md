@@ -123,6 +123,27 @@ on the old chain is what is named above and the rehearsed high step
 against the block's transactions, seconds behind per block, the asks for
 missing transactions per block, and the wallet's refusals while its node
 is behind.
+**The start's conditions, Rick 2026-12-29, read at 23:30Z over the
+`high` step from 22:00Z; the 48 hours start at 00:00Z only if all seven
+hold:** (1) bytes received per block under 1.0 of the block's
+transactions on every measuring host, over all the step's blocks, and
+given per block-size group too; (2) mean seconds behind no worse than the
+warm-up's table on `000647c81e` in any block-size group on any host,
+judged on the blocks seen behind only, as that table was, with the means
+over all blocks beside it; (3) the wallet's refusals while its node is
+behind at most 5.5 % of the rehearsal's sends over the whole check, from
+18:00Z; (4) no node flagged as stuck since 16:00Z; (5) every measuring
+node holds Tor sessions in and out and passes stems along; (6) every
+sender wallet holds at least 1,905 SKL, mature, in outputs of about
+20 SKL; (7) the capture has dropped no packet and each measuring host has
+disk for 48 hours. If one fails, the run does not start and 2026-12-30
+16:00Z is proposed, with no second fill. **Corrected 2026-12-29, before
+any figure of the `high` step was read (Rick):** condition 1 was first
+0.5, which had no measured basis; it is there to catch the double
+download, which read 2.0, and the ratio rises with block size (0.47 in
+one host's 10+ group in the `typical` step). Condition 2 was first not
+tied to the table's basis. The `low` and `typical` steps' figures were
+read before this correction and accepted.
 **Added 2026-12-29, before the run (Rick):** a sync fix for a peer that
 goes silent comes in a later PR, and the run does not wait for it. A node
 in the run that stays on one block for minutes while others move on is
@@ -308,6 +329,10 @@ three fan-outs of 15 paid by a load host's funder.
 1,905 SKL, 1.5 times the 48 hours' fees at the rehearsal's rate, still in
 outputs of 20 SKL. On the new stagenet each sender wallet gets seven
 fan-outs of 15, 105 outputs and 2,100 SKL, mature before the run.
+**Topped up 2026-12-29 19:29Z, before the run:** read at 19:28Z, each
+sender wallet held 1,765 to 1,832 SKL spendable, the rehearsal's fees and
+its unmatured change taken out; each got two more fan-outs of 15 x 20 SKL,
+all accepted.
 
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
