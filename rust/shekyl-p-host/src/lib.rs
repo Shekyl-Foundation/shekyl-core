@@ -84,6 +84,7 @@ pub mod host;
 pub mod runtime;
 pub mod serve_set;
 pub mod signer;
+mod socket_place;
 pub mod tor;
 
 pub use daemon_tip::{DaemonTipCache, ReadBegan, Stamp};
