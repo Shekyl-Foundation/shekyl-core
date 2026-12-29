@@ -5,9 +5,8 @@ on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
 section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
 §1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
 starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`). One point is
-open: the daemon's inbound connections have no ceiling on Windows, so
-`LS-Q2`'s rule for a count the network drives has no cap to size from
-there (§4).
+open: which cap the daemon's inbound session keys are sized from where the
+inbound ceiling is unbounded, as it is on Windows (§4).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -184,18 +183,18 @@ its PR, and `shekyl-heap-secret` takes one dependency.
 **Problem.** A page is the unit the kernel locks and the platforms' default
 limits are small. Counted from §2.1's holders (each secret type one
 allocation; the decoded FN-DSA-1024 key is 118,640 bytes, an ML-KEM-768
-decapsulation key parsed is 3,168, an ML-DSA-65 key decoded 17,536, read by
+decapsulation key is 2,400, parsed or as bytes, an ML-DSA-65 key decoded 17,536, read by
 `size_of` at the workspace's pins):
 
 | holder | secrets | bytes | 4 KiB pages: one per secret | arena | 16 KiB pages: one per secret | arena |
 | --- | --- | --- | --- | --- | --- | --- |
-| the wallet, fixed | 12 | 8,256 | 12 | 3 | 12 | 1 |
-| the daemon channel and one session | 8 | 3,392 | 8 | 1 | 8 | 1 |
+| the wallet, fixed | 12 | 7,488 | 12 | 2 | 12 | 1 |
+| the daemon channel and one session | 8 | 2,624 | 8 | 1 | 8 | 1 |
 | one held persona's custody keys | 8 | 10,624 | 8 | 3 | 8 | 1 |
 | one held persona's serving keys | 3 | 2,465 | 3 | 1 | 3 | 1 |
 | the live receipt signer | 2 | 118,672 | 30 | 29 | 9 | 8 |
 | 100 sent transactions' stored keys | 100 | 3,200 | 100 | 1 | 100 | 1 |
-| the daemon, fixed: the channel's static keys, the onion key, the body store's key, the SOCKS credential | 7 | at most 4,061 | 7 | 1 | 7 | 1 |
+| the daemon, fixed: the channel's static keys, the onion key, the SOCKS credential | 6 | at most 3,261 | 6 | 1 | 6 | 1 |
 | one P2P connection's Noise session (two directions, a chaining and a cipher key each) | 4 | 128 | 4 | — | 4 | — |
 | one RPC channel session (the same, and a header key each way) | 6 | 192 | 6 | — | 6 | — |
 
@@ -205,29 +204,37 @@ Whole processes, 4 KiB pages:
 | --- | --- | --- | --- |
 | desk wallet, no persona, 1,000 sent | 1,020 | 11 | Windows 44, FreeBSD 16, Linux login 2,047 |
 | desk wallet, one serving persona, 100 sent (until slice 7) | 161 | 36 | same |
-| desk wallet, 8 personas, 1,000 sent (until slice 7) | 1,138 | 66 | same |
+| desk wallet, 8 personas, 1,000 sent (until slice 7) | 1,138 | 65 | same |
 | custody half, 260 slots | 2,088 | 676 | Linux unit 2,047 |
 | custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,047 |
 | serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
-| `shekyld` at its caps under the Linux unit: 12 outbound and at most 65,536 inbound P2P connections, 25 + 4 RPC channel sessions | 262,373 | 2,051 (16 KiB: 513) | Linux unit 2,047 |
+| `shekyld` at its caps under the Linux unit: 24 outbound and at most 65,536 inbound P2P connections, 25 + 4 RPC channel sessions | 262,420 | 2,051 (16 KiB: 513) | Linux unit 2,047 |
 
 The desk-wallet persona rows end with slice 7 (`STAKING_SERVICE.md` §8):
 from then a wallet holds no persona, and the staking halves do.
 
-**`shekyld`'s caps.** The outbound degree is a protocol constant, 12
-(`shekyl-relay-privacy/src/params.rs`, `P2P_DEFAULT_OUT_PEERS`). There is no
-operator inbound cap: the inbound ceiling is the process's descriptor limit
-less what it already holds (`shekyl-peer-policy/src/inbound_ceiling.rs`),
-and the Linux unit sets `LimitNOFILE=65536`, so 65,536 is its upper bound.
-The RPC side takes `rpc-connections-max` (25 by default) and 4 reserved
-slots (`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields are bounded
-by SOCKS5's 255 bytes each. At those caps the arena is at most 8.4 MB,
-about the 8 MiB a systemd unit may lock by default; `LS-Q9` holds
-`shekyld`'s unit.
-**On Windows the inbound count has no ceiling**: the probe reports no
-per-process descriptor limit there (`shekyl-p2p/src/descriptors.rs`), and
-the network takes the ceiling as unbounded. A count sized from its cap has
-no cap to size from there. That is open, for Rick.
+**`shekyld`'s caps.** The outbound degree is a protocol constant, 12 on
+each connector: clearnet takes `P2P_DEFAULT_OUT_PEERS` and Tor
+`MIN_PROVISIONED_OUT_PEERS` (`shekyl-transport-layer/src/profile.rs`), so 24
+with both. There is no operator inbound cap: the inbound ceiling is the
+process's descriptor limit less what it already holds
+(`shekyl-peer-policy/src/inbound_ceiling.rs`), and the Linux unit sets
+`LimitNOFILE=65536`, so 65,536 is its upper bound. The RPC side takes
+`rpc-connections-max` (25 by default) and 4 reserved slots
+(`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields are bounded by
+SOCKS5's 255 bytes each; the body store's key is the serving engine's, not
+`shekyld`'s. At those caps the arena is 8,400,509 bytes, 2,051 pages, past
+the 2,047 a systemd unit may lock by default: under that default, a daemon
+sized at its caps refuses to start (`LS-Q3`). `LS-Q9` holds `shekyld`'s
+unit.
+
+**Open, for Rick: the inbound cap.** The inbound ceiling is unbounded on
+five paths (`InboundCeiling::resolve`): no per-process descriptor limit
+(Windows), an unlimited one, a limit or a count that cannot be read, and
+one past the counter. Outside the packaged unit the ceiling is whatever
+descriptor limit the process is given. So the cap a count the network
+drives is sized from has to be named: the descriptor ceiling where there is
+one, or a cap of its own.
 
 **Findings.** One page per secret exceeds the Windows default with a single
 persona, and a custody half's slot count takes it past every default: a
@@ -245,8 +252,8 @@ custody half's arena is sized from its slots, which the install knows. Cost:
 an allocator (size classes, a free list wiped on free) and a growth path
 that can be refused (`LS-Q3`).
 - **A count the network drives** (the daemon's session keys, per peer) is
-  sized at start from its connection cap and never grown on demand. A
-  connection past that size is refused at admission.
+  sized at start from its connection cap and never grown on demand. Which
+  cap that is where the inbound ceiling is unbounded is open (above).
 - **The arena crate's PR carries:** guard pages at both ends of each
   mapping; no bookkeeping stored inside a live secret's slot; Miri in CI;
   and Crypto Audit's review.
@@ -303,7 +310,8 @@ long as it is true
 ("Your keys are not protected from swap on this computer: …"), with the
 size needed, and lock again at the next start that can. The dump half does
 not depend on the limit (`harden_process` holds it at process scope), so
-only the swap half is ever lost. **At growth** (a persona added): same.
+only the swap half is ever lost. **At growth** (a sent transaction's key; a
+persona added, until slice 7): same.
 Cost: a status field and two sentences (rule 81: no protocol words; the
 GUI half words them).
 
@@ -416,7 +424,10 @@ inline:
 | `StaticSecret` | `x25519-dalek` 2.0.1 | `[u8; 32]` |
 | `Scalar` | `curve25519-dalek` 4.1.3 | `[u8; 32]` |
 
-So the receipt signer is held decoded. `shekyl-dkg`'s `ThresholdKeys` keeps
+`size_of` at those pins agrees: the FN-DSA key is 118,640 bytes, the ML-DSA
+key 17,536, the ML-KEM key 2,400. `shekyl-crypto-pq`'s `MlKemDecapsKey`
+wraps `fips203`'s key, so it is inline too. So the receipt signer is held
+decoded. `shekyl-dkg`'s `ThresholdKeys` keeps
 its core behind an `Arc` of its own; it is first-party, and the build moves
 that allocation into the arena.
 
@@ -467,12 +478,13 @@ a `long` row whose type is not the arena's fails.
 - Fields a macro writes: `PersonaServingSeeds` and `PersonaCustodySeeds`
   (`archival_p_halves.rs:142`, `:157`). The scan lists the macros that emit
   secret fields and reads their invocations.
-- Secrets inside a foreign type's own heap: `fn_dsa::SigningKey1024`
+- Foreign secret types, which name no array: `fn_dsa::SigningKey1024`
   (`DecodedFnDsaKey`, `signer.rs:92`), `ml_kem_768::DecapsKey` in the
   channel's `StaticKeypair` (`identity.rs:30`) and the handshake's
   ephemerals, `fips204` keys, `ed25519_dalek::SigningKey`,
-  `x25519_dalek::StaticSecret`. The scan names each foreign secret type,
-  and a field of one is a row like any other.
+  `x25519_dalek::StaticSecret`. Each is fully inline at the workspace's
+  pins (§9). The scan names each foreign secret type with that answer, a
+  pin bump re-reads it, and a field of one is a row like any other.
 - Fields typed by a generic or associated scalar: `C::F` in
   `shekyl-dkg`'s `ThresholdKeys` (`scalar`, `offset`) and
   `<Ed25519 as Ciphersuite>::F` in `RerandomizedOutput`
@@ -520,8 +532,7 @@ a `long` row whose type is not the arena's fails.
   function itself. `docs/ci/inline-secret-fields.tsv` names them." It
   replaces `SSR-R1`'s text, which had the types in `shekyl-crypto-pq` lock
   themselves at construction. The text names `LS-Q1`'s and `LS-Q2`'s
-  picks (a new crate, one arena); it does not rule them, and `LS-Q1`…`LS-Q9`
-  stay open (Rick, 2026-12-29).
+  rulings (a new crate, one arena; §3, §4).
 - **Rule 135's binaries. RULED (Rick, 2026-12-29): rule 135 names no
   binary.** Its first bullet says every binary in the release matrix, and
   a gate reads `rust/xtask/matrix.toml`'s `binaries`. The staking halves
@@ -539,7 +550,7 @@ a `long` row whose type is not the arena's fails.
   round's PR. Rule 35's copies are held to core `dev`'s manifest, so the
   GUI's and prism's PRs merge in the same hour as core's.
 - **FOLLOWUPS** row "The long-lived secret types are not locked…" names
-  `LS-R2` as its owner and this round's rulings as its blocker.
+  `LS-R2` as its owner and the build, from the crate's PR, as its next step.
 - **`memfd_secret`'s source and the shipped kernels** (`LS-Q4`).
 - **prism. RULED (Rick, 2026-12-28): the brief's line is corrected.** The
   brief says the GUI wallet and prism hold secrets through these crates;
