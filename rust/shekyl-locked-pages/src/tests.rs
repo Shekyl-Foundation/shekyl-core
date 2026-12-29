@@ -476,8 +476,12 @@ fn windows_the_dump_step_reads_back_the_error_mode() {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
+    // The child prints the policy it read, which `--nocapture` puts inside
+    // its own `... ok` line; its last line and that print are the proof it
+    // ran.
     assert!(
-        stdout.contains("test tests::child_under_error_modes ... ok"),
+        stdout.contains("hardened; this host's LocalDumps policy:")
+            && stdout.contains("test result: ok. 1 passed"),
         "the child test did not run: {stdout}"
     );
 }
