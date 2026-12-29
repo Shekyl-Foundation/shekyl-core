@@ -508,6 +508,13 @@ pub enum PlanFault {
     /// A step that names an event of the measured blocks' form.
     #[error("plan: the event {0:?} has the form a max-bundle step names its blocks with (max-bundle-<k>, max-bundle-<k>-eve)")]
     MaxBundleEventName(String),
+    /// A step that names the event a slash-wave step names itself.
+    #[error("plan: the event {SLASH_WAVE_EVE:?} is the one a slash-wave step names itself")]
+    SlashWaveEveName,
+    /// A second slash-wave step: each names [`SLASH_WAVE_EVE`], and a
+    /// chain names an event once.
+    #[error("plan: more than one slash-wave step")]
+    SecondSlashWave,
     /// A plan with nothing to do.
     #[error("plan: no steps")]
     Empty,
@@ -546,8 +553,19 @@ impl Plan {
                 (_, Some(name)) if is_max_bundle_event(name) => {
                     return Err(PlanFault::MaxBundleEventName(name.clone()))
                 }
+                (_, Some(name)) if name == SLASH_WAVE_EVE => {
+                    return Err(PlanFault::SlashWaveEveName)
+                }
                 _ => {}
             }
+        }
+        let waves = plan
+            .steps
+            .iter()
+            .filter(|step| matches!(step.action, Action::SlashWave { .. }))
+            .count();
+        if waves > 1 {
+            return Err(PlanFault::SecondSlashWave);
         }
         let mut events = std::collections::BTreeSet::new();
         for name in plan.steps.iter().filter_map(|step| step.event.as_ref()) {
@@ -840,5 +858,21 @@ start_spread_ms = 50
         ] {
             assert!(!is_max_bundle_event(not), "{not}");
         }
+    }
+
+    /// A slash-wave step names its eve; no plan step takes that name, and
+    /// a plan has one wave, so the name is the manifest's once.
+    #[test]
+    fn a_slash_wave_names_its_eve_and_a_plan_has_one() {
+        assert!(matches!(
+            Plan::parse(&PLAN.replace("first-join", SLASH_WAVE_EVE)),
+            Err(PlanFault::SlashWaveEveName)
+        ));
+        let wave = "\n[[step]]\ndo = \"slash-wave\"\nfirst = 2\ncount = 4\n";
+        assert!(Plan::parse(&format!("{PLAN}{wave}")).is_ok());
+        assert!(matches!(
+            Plan::parse(&format!("{PLAN}{wave}{wave}")),
+            Err(PlanFault::SecondSlashWave)
+        ));
     }
 }
