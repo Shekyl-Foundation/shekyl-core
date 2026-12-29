@@ -819,8 +819,8 @@ async fn a_live_socket_at_the_path_refuses_the_start() {
 /// one path and is refused (`SERVE_TARGET_SOCKET.md` §4.4; Rick,
 /// 2026-12-29). The name is framed under the network's name, not the
 /// genesis-derived id: a persona's onion outlives a change of genesis. Red
-/// edit: derive the name from the chain's id instead, and the second host
-/// binds a second socket and starts.
+/// edit: give each start a name of its own to frame under, as each chain's
+/// id would be, and the second host binds a second socket and starts.
 #[cfg(unix)]
 #[tokio::test]
 async fn one_persona_on_two_chains_of_one_network_has_one_socket_and_the_second_host_is_refused() {
