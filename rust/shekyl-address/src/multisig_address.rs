@@ -7,7 +7,7 @@
 //!
 //! Multisig addresses are **file-based**: the canonical payload
 //! (`HEADER_LEN + 2 * GROUP_POINT_LEN + (N + 1) * HYBRID_KEM_PUBKEY_LEN` =
-//! 70 + (N + 1) * 1216 bytes) is written to a file and transferred via an
+//! 102 + (N + 1) * 1216 bytes) is written to a file and transferred via an
 //! authenticated channel. It is not a Bech32m string — at E′ sizes it exceeds
 //! Bech32m's ~1023-char checksum-validity limit and would not round-trip. What
 //! *is* Bech32m-encoded, under the `shekyl1m` / `shekyltest1m` / `sshekyl1m` HRP
@@ -47,6 +47,7 @@
 //! computed a per-output hash under a per-group name. See [`address_fingerprint`]
 //! for why cSHAKE256 and not the consensus `keccak256`.
 
+use crate::address::CLAIM_ANCHOR_LEN;
 use crate::network::{multisig_hrp, network_and_kind_from_hrp, AddressKind, Network};
 use shekyl_encoding::{decode_blob, encode_blob, EncodingError};
 use shekyl_network::envelope::NameDomain;
@@ -279,6 +280,7 @@ pub enum MultisigAddressError {
 ///     m_required: 2,
 ///     b_group: [0; 32],
 ///     y_group: [0; 32],
+///     group_anchor: [0; 32],
 ///     group_kem_pubkey: vec![],
 ///     hybrid_kem_pubkeys: vec![],
 /// };
@@ -300,6 +302,13 @@ pub struct MultisigAddressPayload {
     /// participant holds `y`; a spend is a threshold ceremony over it. A payer
     /// needs it to derive the per-output tweak `y_out = y_group + y_kem`.
     y_group: [u8; 32],
+    /// The group's claim anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.3):
+    /// `frame("shekyl/multisig-claim-anchor-v1", name_id, [B_group, Y_group,
+    /// m ‖ n, a_1 ‖ … ‖ a_n])` over the members' own anchors, which the group
+    /// descriptor and each member file carry. A payer binds it into the
+    /// output's PQC record. This crate carries the bytes; a member file
+    /// refuses a payload whose anchor is not the frame of its members'.
+    group_anchor: [u8; CLAIM_ANCHOR_LEN],
     /// The group's hybrid KEM public key (`X25519 ‖ ML-KEM-768`, 1216 bytes).
     /// Every member holds its secret; a payer encapsulates the output's one
     /// `0x06` ciphertext to it.
@@ -310,12 +319,15 @@ pub struct MultisigAddressPayload {
 
 impl MultisigAddressPayload {
     /// Create a new payload, validating all invariants.
+    // One argument per payload field, in wire order.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         network: Network,
         n_total: u8,
         m_required: u8,
         b_group: [u8; 32],
         y_group: [u8; 32],
+        group_anchor: [u8; CLAIM_ANCHOR_LEN],
         group_kem_pubkey: Vec<u8>,
         hybrid_kem_pubkeys: Vec<Vec<u8>>,
     ) -> Result<Self, MultisigAddressError> {
@@ -358,17 +370,19 @@ impl MultisigAddressPayload {
             m_required,
             b_group,
             y_group,
+            group_anchor,
             group_kem_pubkey,
             hybrid_kem_pubkeys,
         })
     }
 
     /// Canonical byte length for an `n`-member payload:
-    /// `70 + (n + 1) · 1216`.
+    /// `102 + (n + 1) · 1216`.
     #[must_use]
     pub const fn canonical_len_for(n_total: u8) -> usize {
         HEADER_LEN
             + 2 * GROUP_POINT_LEN
+            + CLAIM_ANCHOR_LEN
             + HYBRID_KEM_PUBKEY_LEN
             + (n_total as usize) * PER_PARTICIPANT_LEN
     }
@@ -427,6 +441,12 @@ impl MultisigAddressPayload {
         &self.y_group
     }
 
+    /// The group's claim anchor (§12.3), as the payload carries it.
+    #[must_use]
+    pub const fn group_anchor(&self) -> &[u8; CLAIM_ANCHOR_LEN] {
+        &self.group_anchor
+    }
+
     /// The group's hybrid KEM public key, `HYBRID_KEM_PUBKEY_LEN` bytes,
     /// its X25519 half canonical and different from every member's key.
     #[must_use]
@@ -446,7 +466,8 @@ impl MultisigAddressPayload {
     ///
     /// Layout: `version(1) || group_version(1) || spend_auth_version(1) ||
     ///          network(1) || n_total(1) || m_required(1) ||
-    ///          b_group(32) || y_group(32) || group_kem_pk(1216) ||
+    ///          b_group(32) || y_group(32) || group_anchor(32) ||
+    ///          group_kem_pk(1216) ||
     ///          kem_pk[0] || ... || kem_pk[N-1]`
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
         let len = self.canonical_len();
@@ -459,6 +480,7 @@ impl MultisigAddressPayload {
         buf.push(self.m_required);
         buf.extend_from_slice(&self.b_group);
         buf.extend_from_slice(&self.y_group);
+        buf.extend_from_slice(&self.group_anchor);
         buf.extend_from_slice(&self.group_kem_pubkey);
         for pk in &self.hybrid_kem_pubkeys {
             buf.extend_from_slice(pk);
@@ -516,6 +538,10 @@ impl MultisigAddressPayload {
             .try_into()
             .expect("GROUP_POINT_LEN slice is 32 bytes");
         offset += GROUP_POINT_LEN;
+        let group_anchor: [u8; CLAIM_ANCHOR_LEN] = data[offset..offset + CLAIM_ANCHOR_LEN]
+            .try_into()
+            .expect("CLAIM_ANCHOR_LEN slice is 32 bytes");
+        offset += CLAIM_ANCHOR_LEN;
         let group_kem_pubkey = data[offset..offset + HYBRID_KEM_PUBKEY_LEN].to_vec();
         offset += HYBRID_KEM_PUBKEY_LEN;
 
@@ -536,6 +562,7 @@ impl MultisigAddressPayload {
             m_required,
             b_group,
             y_group,
+            group_anchor,
             group_kem_pubkey,
             hybrid_kem_pubkeys,
         })
@@ -690,6 +717,7 @@ mod tests {
             m,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0x40; HYBRID_KEM_PUBKEY_LEN],
             (0..n).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
         )
@@ -700,8 +728,8 @@ mod tests {
     fn canonical_roundtrip_2_of_3() {
         let payload = make_test_payload(3, 2);
         let bytes = payload.to_canonical_bytes();
-        // PQC_MULTISIG.md §6.2's table: 70 + 4 · 1216.
-        assert_eq!(bytes.len(), 4934);
+        // PQC_MULTISIG.md §6.2's table: 102 + 4 · 1216.
+        assert_eq!(bytes.len(), 4966);
         assert_eq!(bytes.len(), MultisigAddressPayload::canonical_len_for(3));
         let decoded = MultisigAddressPayload::from_canonical_bytes(&bytes).unwrap();
         assert_eq!(payload, decoded);
@@ -711,8 +739,8 @@ mod tests {
     fn canonical_roundtrip_2_of_2() {
         let payload = make_test_payload(2, 2);
         let bytes = payload.to_canonical_bytes();
-        // PQC_MULTISIG.md §6.2's table: 70 + 3 · 1216.
-        assert_eq!(bytes.len(), 3718);
+        // PQC_MULTISIG.md §6.2's table: 102 + 3 · 1216.
+        assert_eq!(bytes.len(), 3750);
         assert_eq!(bytes.len(), MultisigAddressPayload::canonical_len_for(2));
         let decoded = MultisigAddressPayload::from_canonical_bytes(&bytes).unwrap();
         assert_eq!(payload, decoded);
@@ -731,6 +759,7 @@ mod tests {
                 m,
                 [0xB1; 32],
                 [0x71; 32],
+                [0xA7; CLAIM_ANCHOR_LEN],
                 vec![0x40; HYBRID_KEM_PUBKEY_LEN],
                 keys(n),
             )
@@ -758,8 +787,8 @@ mod tests {
     fn canonical_roundtrip_5_of_5() {
         let payload = make_test_payload(MAX_MULTISIG_PARTICIPANTS, MAX_MULTISIG_PARTICIPANTS);
         let bytes = payload.to_canonical_bytes();
-        // PQC_MULTISIG.md §6.2's table: 70 + 6 · 1216.
-        assert_eq!(bytes.len(), 7366);
+        // PQC_MULTISIG.md §6.2's table: 102 + 6 · 1216.
+        assert_eq!(bytes.len(), 7398);
         assert_eq!(
             bytes.len(),
             MultisigAddressPayload::canonical_len_for(MAX_MULTISIG_PARTICIPANTS)
@@ -776,6 +805,7 @@ mod tests {
             0,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0xC0; HYBRID_KEM_PUBKEY_LEN],
             vec![]
         )
@@ -793,6 +823,7 @@ mod tests {
             3,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0xC0; HYBRID_KEM_PUBKEY_LEN],
             (0..n).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
         )
@@ -807,6 +838,7 @@ mod tests {
             3,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0xC0; HYBRID_KEM_PUBKEY_LEN],
             vec![
                 vec![0; HYBRID_KEM_PUBKEY_LEN],
@@ -824,6 +856,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0xC0; HYBRID_KEM_PUBKEY_LEN],
             vec![vec![0; 100], vec![0; HYBRID_KEM_PUBKEY_LEN]],
         )
@@ -842,6 +875,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             group_key.clone(),
             vec![group_key.clone(), member_a.clone()],
         );
@@ -856,6 +890,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             group_key.clone(),
             vec![member_a.clone(), member_a.clone()],
         );
@@ -906,6 +941,7 @@ mod tests {
                 2,
                 [0xB1; 32],
                 [0x71; 32],
+                [0xA7; CLAIM_ANCHOR_LEN],
                 group,
                 members.clone(),
             ),
@@ -921,6 +957,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             group.clone(),
             vec![alias, members[1].clone()],
         );
@@ -943,6 +980,7 @@ mod tests {
                 2,
                 [0xB1; 32],
                 [0x71; 32],
+                [0xA7; CLAIM_ANCHOR_LEN],
                 at_prime,
                 members,
             ),
@@ -992,6 +1030,7 @@ mod tests {
                 2,
                 [0xB1; 32],
                 [0x71; 32],
+                [0xA7; CLAIM_ANCHOR_LEN],
                 vec![0xC0; HYBRID_KEM_PUBKEY_LEN - 1],
                 vec![vec![0; HYBRID_KEM_PUBKEY_LEN]; 2],
             ),
@@ -1104,12 +1143,12 @@ mod tests {
 
     #[test]
     fn canonical_length_kat() {
-        // E′ payload = HEADER_LEN(6) + 2·GROUP_POINT_LEN(64)
-        //            + (1 + N)·HYBRID_KEM_PUBKEY_LEN(1216) = 70 + (N + 1)·1216.
-        for (n, expected) in [(2u8, 3718usize), (3, 4934), (5, 7366)] {
+        // Payload = HEADER_LEN(6) + 2·GROUP_POINT_LEN(64) + CLAIM_ANCHOR_LEN(32)
+        //         + (1 + N)·HYBRID_KEM_PUBKEY_LEN(1216) = 102 + (N + 1)·1216.
+        for (n, expected) in [(2u8, 3750usize), (3, 4966), (5, 7398)] {
             let bytes = make_test_payload(n, 2).to_canonical_bytes();
             assert_eq!(bytes.len(), expected, "canonical length for n={n}");
-            assert_eq!(bytes.len(), 70 + (n as usize + 1) * 1216);
+            assert_eq!(bytes.len(), 102 + (n as usize + 1) * 1216);
         }
     }
 
@@ -1128,7 +1167,10 @@ mod tests {
         // NOT regenerate the vectors to make it pass. Either revert, or bump
         // the customization (a new domain) and re-pin with a recorded
         // rationale, as `-v2` did for the network's name (NI-R15) and `-v3`
-        // for the envelope's name binding (2026-11-04).
+        // for the envelope's name binding (2026-11-04). A payload layout
+        // ruled in place re-pins under the same customization, since the
+        // frame length-prefixes the payload: the group anchor's entry at
+        // version 0x02 (PQ_OUTPUT_KEY_CUSTODY.md §12.3, 2026-12-27).
         let vectors: serde_json::Value =
             serde_json::from_str(FINGERPRINT_VECTORS).expect("vectors parse");
         assert_eq!(
@@ -1149,6 +1191,7 @@ mod tests {
                 m_required: 2,
                 b_group: [0xB1; 32],
                 y_group: [0x71; 32],
+                group_anchor: [0xA7; CLAIM_ANCHOR_LEN],
                 group_kem_pubkey: vec![0xC0; HYBRID_KEM_PUBKEY_LEN],
                 hybrid_kem_pubkeys: (0..2).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
             };
@@ -1159,6 +1202,7 @@ mod tests {
                     2,
                     payload.b_group,
                     payload.y_group,
+                    [0xA7; CLAIM_ANCHOR_LEN],
                     payload.group_kem_pubkey.clone(),
                     payload.hybrid_kem_pubkeys.clone(),
                 ),
@@ -1263,6 +1307,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0x40; HYBRID_KEM_PUBKEY_LEN],
             vec![
                 vec![0; HYBRID_KEM_PUBKEY_LEN],
@@ -1276,6 +1321,7 @@ mod tests {
             2,
             [0xB1; 32],
             [0x71; 32],
+            [0xA7; CLAIM_ANCHOR_LEN],
             vec![0x40; HYBRID_KEM_PUBKEY_LEN],
             vec![
                 vec![0; HYBRID_KEM_PUBKEY_LEN],

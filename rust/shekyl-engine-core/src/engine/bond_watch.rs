@@ -228,7 +228,10 @@ pub(crate) struct ExpectedExitOutputs(BTreeMap<u32, ExitOutputsHash>);
 impl ExpectedExitOutputs {
     /// The hash of each slot of `exit_keys`, under `network`'s id: the
     /// slot's release key from the seed, its two outputs built ahead to its
-    /// exit destination, and their hash.
+    /// exit destination, and their hash. `anchors_of` gives a slot's claim
+    /// anchors, which the destination carries; the hash covers each
+    /// output's leaf point and not its record (REO-D7), so they do not
+    /// move it.
     ///
     /// # Errors
     ///
@@ -240,6 +243,7 @@ impl ExpectedExitOutputs {
         master_seed: &[u8; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
         network: shekyl_address::Network,
         exit_keys: &super::key_actor::key_set::ExitKeySets,
+        mut anchors_of: impl FnMut(u32) -> shekyl_crypto_pq::archival_p::SlotClaimAnchors,
     ) -> Result<Self, shekyl_crypto_pq::CryptoError> {
         let network_id = network.network_id();
         let mut expected = BTreeMap::new();
@@ -253,7 +257,7 @@ impl ExpectedExitOutputs {
             );
             let outputs = shekyl_crypto_pq::exit_outputs::release_outputs_ahead(
                 &tx_key,
-                &exit.destination(),
+                &exit.destination(&anchors_of(slot)),
             )?;
             expected.insert(
                 slot,
@@ -651,16 +655,29 @@ mod tests {
     fn the_seeds_hash_is_every_bundles_registered_hash() {
         use crate::engine::stake_engine::test_fixtures::{derive_bundle, TEST_SEED};
         let slots = 0u32..=3;
+        let anchors: std::collections::BTreeMap<u32, _> = slots
+            .clone()
+            .map(|slot| {
+                let anchors = shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+                    &TEST_SEED,
+                    shekyl_address::Network::Mainnet,
+                    slot,
+                );
+                (slot, anchors)
+            })
+            .collect();
         let exit_keys = crate::engine::key_actor::key_set::ExitKeySets::derive(
             &TEST_SEED,
             shekyl_address::Network::Mainnet,
             slots.clone(),
+            |slot| anchors[&slot].exit(),
         )
         .expect("exit keys derive");
         let expected = super::ExpectedExitOutputs::derive(
             &TEST_SEED,
             shekyl_address::Network::Mainnet,
             &exit_keys,
+            |slot| anchors[&slot],
         )
         .expect("the release outputs derive");
         for slot in slots {

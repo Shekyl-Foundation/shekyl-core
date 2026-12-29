@@ -430,7 +430,7 @@ impl StakeEngine {
         let built = build_release_vin(keys.bond_post_keys(), msg.record.bonded_total_atomic())
             .map_err(StakeEngineError::BondBuild)?;
         let hybrid_pk_bytes = built.vin().hybrid_public_key.clone();
-        let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
+        let persona = p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_pk_bytes);
         let bond_debit = built.vin().bond_debit;
         let debit_term = built.debit_term();
 
@@ -518,7 +518,7 @@ impl StakeEngine {
             .map_err(|e| BondAssemblyError::build("bond_spend_pk encoding", e))?;
 
         let (request, rest) = prepare_bond_post(BondPostAssembleArgs {
-            network: self.network,
+            network: *self.network.id(),
             keys,
             persona,
             funding: msg.funding.into(),

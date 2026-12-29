@@ -76,31 +76,34 @@ pub(crate) struct ConstructedVouts {
     pub(crate) positions: Vec<usize>,
 }
 
-/// The keys a batch of vouts pays: public only (rule 36).
-#[derive(Clone, Copy)]
-pub(crate) struct VoutPayee<'a> {
-    spend_key: &'a [u8; 32],
-    view_x25519: &'a [u8; 32],
-    ml_kem_ek: &'a [u8],
+/// The destination a batch of vouts pays: public only (rule 36), with the
+/// claim anchor each output's record binds (`PQ_OUTPUT_KEY_CUSTODY.md`
+/// §12.4).
+pub(crate) enum VoutPayee<'a> {
+    /// `P`'s base address: its payment destination.
+    Base(shekyl_crypto_pq::archival_p::PersonaDestination),
+    /// The slot's exit keys, where its release pays the bond
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    Exit(&'a ExitDestination),
 }
 
 impl<'a> VoutPayee<'a> {
-    /// `P`'s base address: its payment keys.
-    pub(crate) fn base(keys: &'a ArchivalPKeys) -> Self {
-        Self {
-            spend_key: keys.custody.spend_pk.as_canonical_bytes(),
-            view_x25519: &keys.custody.x25519_pk,
-            ml_kem_ek: &keys.custody.ml_kem_ek,
-        }
+    /// `P`'s base address: its payment destination.
+    pub(crate) fn base(keys: &ArchivalPKeys) -> Self {
+        Self::Base(keys.payment_destination())
     }
 
     /// The slot's exit keys, where its release pays the bond
     /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
     pub(crate) fn exit(exit: &'a ExitDestination) -> Self {
-        Self {
-            spend_key: exit.spend_pk().as_canonical_bytes(),
-            view_x25519: exit.x25519_pk(),
-            ml_kem_ek: exit.ml_kem_ek(),
+        Self::Exit(exit)
+    }
+
+    /// This destination as the recipient each output is built to.
+    fn recipient(&self) -> shekyl_crypto_pq::recipient::SoloRecipient<'_> {
+        match self {
+            Self::Base(destination) => destination.recipient(),
+            Self::Exit(destination) => destination.recipient(),
         }
     }
 }
@@ -131,15 +134,11 @@ pub(crate) fn construct_vouts_to(
     mut capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
+    let recipient = payee.recipient();
     let recipients: Vec<Recipient<'_>> = amounts
         .iter()
         .map(|&amount| Recipient {
-            payee: Payee::Single {
-                spend_key: payee.spend_key,
-                view_x25519: payee.view_x25519,
-                ml_kem_ek: payee.ml_kem_ek,
-                label_plaintext: &label,
-            },
+            payee: Payee::solo(recipient, &label),
             amount,
         })
         .collect();

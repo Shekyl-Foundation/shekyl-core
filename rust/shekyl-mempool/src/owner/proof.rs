@@ -22,7 +22,7 @@ use shekyl_processor_budget::Budget;
 
 use shekyl_chain_rules::{InvalidBlock, RuleSet, StatelessPass};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_wire::Transaction;
 
 use super::open::{with_chain, ChainUnreadable};
@@ -36,7 +36,7 @@ pub(super) type Judge = Arc<
             &Transaction,
             &SnapshotView<'_>,
             &RuleSet,
-            &NetworkId,
+            &ChainNetwork,
         ) -> Result<Result<StatelessPass, InvalidBlock>, ()>
         + Send
         + Sync,
@@ -64,7 +64,7 @@ pub(super) struct Worker {
     pub(super) done: super::doors::NodeInbox,
     pub(super) store: Arc<ChainStore>,
     pub(super) rules: RulesAt,
-    pub(super) network: NetworkId,
+    pub(super) network: ChainNetwork,
     pub(super) judge: Judge,
     pub(super) budget: Budget,
     /// Set once the owner has ended: a worker waiting for a permit stops

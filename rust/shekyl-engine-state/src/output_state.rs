@@ -377,7 +377,7 @@ impl TransferDetails {
     pub fn standing(&self, locks: &InFlightSpendLocks) -> OutputStanding {
         standing_of(
             self.spent,
-            self.unspendable.is_some(),
+            self.leaf_mark.unspendable().is_some(),
             self.global_output_index,
             locks,
         )
@@ -410,7 +410,7 @@ impl ReceivedOutput {
     pub fn standing(&self, locks: &InFlightSpendLocks) -> OutputStanding {
         standing_of(
             self.spent,
-            self.unspendable.is_some(),
+            self.leaf_mark.unspendable().is_some(),
             self.global_output_index,
             locks,
         )

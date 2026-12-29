@@ -118,16 +118,20 @@ use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId};
 
 use crate::error::WalletLedgerError;
 
-/// Schema version of the staking block: `6`, which is `5` (the bond-watch
-/// probe-id cache, the sighting rows and the stopped slots of 2026-12-10,
+/// Schema version of the staking block: `7`, which is `6` with each
+/// sighting row carrying the hash of the release outputs its post
+/// registered (2026-12-29, `STAKING_SERVICE.md` STS-F26). `6` was `5` with
+/// every persona id it holds framed under the network's name
+/// (`archival-p-id-v2`, 2026-12-27): the probe-id cache's ids are other
+/// values, in the same layout. `5` was `4` (the bond-watch probe-id cache,
+/// the sighting rows and the stopped slots of 2026-12-10,
 /// `SINGLE_STAKE_ENTRY.md` SV-Q5, each stopped slot carrying the tip its
-/// serving ended at, 2026-12-23, and each persona slot's two claim anchors,
-/// 2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8) with each sighting row
-/// carrying the hash of the release outputs its post registered (2026-12-28,
-/// `STAKING_SERVICE.md` STS-F26). Any field addition / removal / renaming /
-/// retyping bumps this; loads that see a different version refuse rather
-/// than migrate, so a version-5 wallet file is restored from its seed.
-pub const STAKING_BLOCK_VERSION: u32 = 6;
+/// serving ended at, 2026-12-23) with each persona slot's two claim anchors
+/// (2026-12-27, `PQ_OUTPUT_KEY_CUSTODY.md` §12.8). Any field addition /
+/// removal / renaming / retyping bumps this; loads that see a different
+/// version refuse rather than migrate, so a version-6 wallet file is
+/// restored from its seed.
+pub const STAKING_BLOCK_VERSION: u32 = 7;
 
 /// One sighting row: where the principal scan's bond watch first saw a
 /// slot's join post, and the hash of the release outputs that post
@@ -204,20 +208,22 @@ pub struct StakingBlock {
     /// and the exit keys' (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4), keyed by slot.
     /// A cache (rule 48): each anchor is a function of the seed, so this is
     /// never the only copy, and an empty map is filled again at the next
-    /// open. The open derives the anchors of every slot it derives a bundle
-    /// for, the bonded slots and the lookahead, that the map lacks
-    /// ([`Self::fill_slot_claim_anchors`]); a slot costs two SLH-DSA-192s
-    /// key generations, about 830 ms on the floor device, so a later open
-    /// pays only for a slot the cursor has newly reached. Rows are never
+    /// open. The open derives the anchors of every slot it watches that
+    /// the map lacks ([`Self::slot_claim_anchors_or_derive`]): the release
+    /// watch's slots, whose exit anchors the key owner holds to recognise
+    /// a release, and the bonded slots and the lookahead, before it derives
+    /// their bundles. A slot costs two SLH-DSA-192s key generations, about
+    /// 830 ms on the floor device, so a new wallet's first open pays about
+    /// 27 s for the release watch's 33 slots, and a later open only for a
+    /// slot the cursor has newly reached. Rows are never
     /// dropped: an anchor does not go stale, and a retired slot's outputs
     /// still bind it. A slot that enters the set mid-session has no row
     /// until the next open.
     ///
-    /// **Staged** (rule 23): the readers are the `-v2` record that binds
-    /// the anchor of what an output pays (`OKC-Q1` slice 2) and the staking
-    /// service's handoff, which carries both anchors (its slice 7). The
-    /// slot↔anchor rows are persona history, redacted from `Debug` as the
-    /// probe-id cache is.
+    /// The bundle's persona destination and its custody half's exit
+    /// destination carry the two anchors, and the record of an output paid
+    /// to either binds its anchor. The slot↔anchor rows are persona
+    /// history, redacted from `Debug` as the probe-id cache is.
     #[serde(default)]
     pub slot_claim_anchors: BTreeMap<u32, SlotClaimAnchors>,
 
@@ -342,24 +348,19 @@ impl StakingBlock {
         }
     }
 
-    /// Fill [`Self::slot_claim_anchors`] for `slots`. A slot already in the
-    /// map is left as it is and `derive` is not called for it; each missing
-    /// slot takes `derive(slot)`. Returns how many slots were derived.
-    pub fn fill_slot_claim_anchors(
+    /// `slot`'s two anchors from [`Self::slot_claim_anchors`]. A slot already
+    /// in the map is read and `derive` is not called; a missing slot takes
+    /// `derive(slot)`, and the row is kept. The `bool` is whether `derive`
+    /// ran.
+    pub fn slot_claim_anchors_or_derive(
         &mut self,
-        slots: impl IntoIterator<Item = u32>,
-        mut derive: impl FnMut(u32) -> SlotClaimAnchors,
-    ) -> usize {
-        let mut derived = 0;
-        for slot in slots {
-            if let std::collections::btree_map::Entry::Vacant(row) =
-                self.slot_claim_anchors.entry(slot)
-            {
-                row.insert(derive(slot));
-                derived += 1;
-            }
+        slot: u32,
+        derive: impl FnOnce(u32) -> SlotClaimAnchors,
+    ) -> (SlotClaimAnchors, bool) {
+        match self.slot_claim_anchors.entry(slot) {
+            std::collections::btree_map::Entry::Occupied(row) => (*row.get(), false),
+            std::collections::btree_map::Entry::Vacant(row) => (*row.insert(derive(slot)), true),
         }
-        derived
     }
 
     /// Record `slot`'s first sighting.

@@ -660,7 +660,7 @@ fn judge_on(chain: &MockChain, candidate: Candidate) -> Verdict<()> {
             seed: expected_seed(chain),
             target: expected_target(chain, &RuleSet::GENESIS),
             references: &references,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -764,6 +764,25 @@ fn hold_to_policy(row: PolicyRow, tx: &Transaction) {
     );
 }
 
+/// The lone verdict a trip is held to: `tx_form`'s, and for a row of the
+/// network-bound stage (CEN-J11, CEN-J20), which `tx_form` does not run,
+/// the lone stateless judgement's under the harness network. That
+/// judgement runs `tx_form` first, so a trip for J11 or J20 must pass every
+/// `tx_form` row to reach its own.
+fn lone_verdict(arm: Arm, tx: &Transaction) -> Verdict<()> {
+    match arm {
+        Arm::Rule(CenRow::J11 | CenRow::J20) => crate::lone::judge_lone_stateless(
+            tx,
+            &RuleSet::GENESIS,
+            &crate::HARNESS_NETWORK,
+            &crate::ReferenceClaims::EMPTY,
+            None,
+        )
+        .map(|_| ()),
+        _ => tx_form(tx, TxSlot::Lone, &RuleSet::GENESIS).map(|_| ()),
+    }
+}
+
 fn run(site: &Site) {
     match site.trip {
         Trip::None => {}
@@ -773,7 +792,7 @@ fn run(site: &Site) {
             if let Arm::Policy(row) = site.arm {
                 hold_to_policy(row, &tx);
             }
-            let verdict = tx_form(&tx, TxSlot::Lone, &RuleSet::GENESIS).map(|_| ());
+            let verdict = lone_verdict(site.arm, &tx);
             match (site.arm, expect) {
                 (Arm::Rule(row), Expect::FromRegistry) => {
                     hold_to_registry(row, verdict, &tx, LONE);

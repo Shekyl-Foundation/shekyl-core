@@ -21,6 +21,10 @@ use shekyl_archival_retention::{
     HYBRID_PUBKEY_CANONICAL_BYTES,
 };
 
+/// The name the vector's persona id is framed under (`archival-p-id-v2`):
+/// mainnet's, recorded beside the id.
+const NAME: shekyl_network::NameId = shekyl_network::Network::Mainnet.name_id();
+
 /// The persona's identity key: a canonical-length pattern. The KAT pins the
 /// join's wire shape and its record commit, not key validity.
 const PERSONA_KEY_BYTE: u8 = 0xA1;
@@ -52,7 +56,7 @@ fn decode_hex32(s: &str) -> [u8; 32] {
 
 fn build_gate4_document() -> Value {
     let hybrid_pk_bytes = vec![PERSONA_KEY_BYTE; HYBRID_PUBKEY_CANONICAL_BYTES];
-    let p_id = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes).to_bytes();
+    let p_id = p_canonical_id_from_hybrid_pubkey(&NAME, &hybrid_pk_bytes).to_bytes();
     // The GF-1 debit authorizer (§9.11, JoinMarket-coupled). A deterministic
     // canonical-length pattern — the KAT pins wire shape and record commit,
     // not key validity; the C++ integration auth KAT references this hex.
@@ -83,6 +87,7 @@ fn build_gate4_document() -> Value {
         "join": {
             "wire_hex": encode_hex(&join_vin.serialize().expect("join wire")),
             "p_canonical_id_hex": encode_hex(&p_id),
+            "p_canonical_id_name_hex": encode_hex(NAME.as_bytes()),
             "bond_spend_pk_hex": encode_hex(&bond_spend_pk),
             "bond_credit": ARCHIVAL_BOND_FLOOR_ATOMIC,
             "join_settlement_epoch": JOIN_EPOCH,
@@ -325,7 +330,7 @@ fn gate4_join_wire_p_id_matches_recomputed_pubkey() {
     let pk_bytes = join_vin.hybrid_public_key;
     let expected = decode_hex32(kat["join"]["p_canonical_id_hex"].as_str().expect("p_id"));
     assert_eq!(
-        p_canonical_id_from_hybrid_pubkey(&pk_bytes).to_bytes(),
+        p_canonical_id_from_hybrid_pubkey(&NAME, &pk_bytes).to_bytes(),
         expected
     );
 }

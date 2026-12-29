@@ -21,6 +21,7 @@ static SAMPLE_MAINNET_ADDR: LazyLock<String> = LazyLock::new(|| {
         [0xaa; 32],
         [0xbb; 32],
         [0xee; 48],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![0xcc; PQC_PAYLOAD_LEN],
     )
     .encode()

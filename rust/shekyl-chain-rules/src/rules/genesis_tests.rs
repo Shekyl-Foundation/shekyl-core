@@ -32,8 +32,7 @@ fn the_genesis_pin_judges_the_genesis_candidate() {
     let chain = MockChain::default();
     let wrong = Trust::full(pinning_genesis(OTHER));
     chain.with_view(|view| {
-        let formed =
-            formed_on_network(&chain, candidate_on(&chain, Vec::new()), wrong.network_id());
+        let formed = formed_on_network(&chain, candidate_on(&chain, Vec::new()), wrong.network());
         assert_refused(
             judged(validate(formed, &view, &RuleSet::GENESIS, &wrong)),
             CenRow::E1,
@@ -51,7 +50,7 @@ fn the_pinned_genesis_passes_with_e1_recorded() {
     let identity = candidate.block.hash();
     let trust = Trust::full(pinning_genesis(identity));
     chain.with_view(|view| {
-        let formed = formed_on_network(&chain, candidate, trust.network_id());
+        let formed = formed_on_network(&chain, candidate, trust.network());
         let valid = judged(validate(formed, &view, &RuleSet::GENESIS, &trust))
             .expect("the genesis candidate is the pin");
         assert_eq!(valid.block().hash(), identity);
@@ -67,7 +66,7 @@ fn a_height_above_genesis_passes_vacuously_and_is_recorded() {
     for trust in [Trust::UNPINNED, Trust::full(pinning_genesis(OTHER))] {
         chain.with_view(|view| {
             let formed =
-                formed_on_network(&chain, candidate_on(&chain, Vec::new()), trust.network_id());
+                formed_on_network(&chain, candidate_on(&chain, Vec::new()), trust.network());
             let valid = judged(validate(formed, &view, &RuleSet::GENESIS, &trust))
                 .expect("nothing is pinned above genesis");
             assert!(valid.coverage().contains(CenRow::E1));

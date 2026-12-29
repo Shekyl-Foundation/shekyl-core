@@ -21,7 +21,7 @@ use shekyl_archival_retention::{
     ParentStateHoldings, ShardClose, ShardSet,
 };
 use shekyl_crypto_pq::exit_outputs::exit_outputs_hash;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::archival::{BondRecord, Holdings};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_wire::exit_outputs::release_exit_outputs;
@@ -295,7 +295,7 @@ const POST_ROWS: [CenRow; 6] = [J13::ROW, J14::ROW, J15::ROW, J16::ROW, J38::ROW
 /// the fold counts a shard closed that no height closed
 /// ([`crate::Corrupt::ShardCloseUnplaced`]).
 pub(crate) fn judge_bond_post<'id, V: ChainView<'id>>(
-    cx: &TxContext<'_, NetworkId>,
+    cx: &TxContext<'_, ChainNetwork>,
     view: &V,
     rule_set: &RuleSet,
     coverage: &mut RuleCoverage,
@@ -441,7 +441,7 @@ fn holding_admissible<'id, V: ChainView<'id>>(
 /// `have_record`: with no record J13 does not run, missing slot included,
 /// and J16 refuses `RecordMissing`. J38 reads the record J16 read.
 fn judge_release<'id, V: ChainView<'id>>(
-    cx: &TxContext<'_, NetworkId>,
+    cx: &TxContext<'_, ChainNetwork>,
     view: &V,
     rule_set: &RuleSet,
     arm: &BondArm<'_>,
@@ -487,9 +487,9 @@ fn judge_release<'id, V: ChainView<'id>>(
 /// J38's body: the release's two outputs hash, under the chain's network
 /// id, to the hash its join registered. A release whose outputs cannot be
 /// read is not paying them.
-fn pays_registered_outputs(cx: &TxContext<'_, NetworkId>, record: &BondRecord) -> bool {
+fn pays_registered_outputs(cx: &TxContext<'_, ChainNetwork>, record: &BondRecord) -> bool {
     release_exit_outputs(cx.tx)
-        .is_some_and(|outputs| exit_outputs_hash(cx.network(), &outputs) == record.exit_outputs)
+        .is_some_and(|outputs| exit_outputs_hash(cx.network().id(), &outputs) == record.exit_outputs)
 }
 
 /// Reinstate, J18 then J13 (`blockchain.cpp:4581`, `:4607`). The terms do

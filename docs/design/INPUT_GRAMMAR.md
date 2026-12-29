@@ -6,7 +6,7 @@
 |---|---|---|---|
 | A — the daemon's names | §0–§9 | IG-Q1…IG-Q20 | RULED 2026-10-13 (Rick). IG-Q12's default DERIVED 2026-12-24. |
 | B — the wallet binaries, the console and the tools | §10–§15 | IG-Q21…IG-Q41 | RULED 2026-10-14 (Rick); IG-Q40, the inbound cap, 2026-10-14; IG-Q41, the Tor binary, 2026-10-15. |
-| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128. |
+| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128. |
 | D — checking a configuration, and the file an install ships | §21–§22 | IG-Q58…IG-Q65 | RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157. |
 | E — the Tor status fields | §23–§24 | IG-Q66…IG-Q72 | RULED 2026-10-24 (Rick), with amendments. |
 | F — the wire at the rename | §25–§26 | IG-Q73…IG-Q94, IG-Q102, IG-Q136 | RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, 2026-11-11, as posed; IG-Q102, a block's bundle section, 2026-11-12; IG-Q136, a block read's section asked for, 2026-12-26. |
@@ -963,6 +963,16 @@ Every keyword the wallet RPC sends or reads is lower-case and hyphenated, as its
 
 **The check.** A keyword is a value of a keyword set: an enum each of whose members is one word on the wire, declared once with `keyword_set!` (`shekyl-wallet-contract`, `keyword.rs`), or a serde enum the names walk reads as one. A reply field that carries a keyword holds its set, never a string; one a reader keeps open (WR-Q1) holds `Open` of the set. Its other arm, `Kept`, has no constructor but serde's read, so a writer writes only the set's words, and a reader that kept a word can write it back out. A kept word is at most `KEPT_WORD_MAX` bytes, twice `LONGEST_KEYWORD`, the longest word any set publishes (a test holds that figure to the names table; the factor 2 is chosen, room for a word a later build adds); a longer one is a malformed reply. The set publishes its words to the names table of §16.11 as `keyword` rows, under each method whose types reach it, and an error's `data` publishes the sets `WalletRpcError::data` writes, under `error`. The grammar's walk gate refuses a `keyword` row that is not lower-case and hyphenated, or that has one of IG-4's terms as a word, read from IG-4's own sentence in rule 83; it refuses a table with no keyword, and an IG-4 sentence that lists no term (rule 47). The same table carries every error code's name as a `code` row, and the gate refuses one with an IG-4 term as a segment (IG-Q86). A table with no code is refused. A set an engine or builder type names has a wire copy with an exhaustive map from that type (`wire_words.rs`), so the engine and the builder spell no wire word; `-29119`'s `data.fault` is a word of the signer's copy or the builder's, and the two share none. A shard fetch's attempt outcomes are the node contract's set, which lists itself whole (`ALL`) and publishes its own words. An error's `data` sets are listed by hand beside `data` (`WalletRpcError::data_keywords`), and a test holds the list to what `data` writes: it builds one error of each variant, and of each member of a set a variant carries, through an exhaustive match, and refuses a string in `data` that is not a published keyword unless its code and key are named as holding something else. Those are free text (`-29109`'s `data.reason`, each `data.detail`, `platform`, `file_system`, `error`), a method name (`-29555`'s `data.verb`), a hash, a digest or a fingerprint, a version, an amount, an address, a file name, and the chain rule that refused a transaction (`-29106`'s `data.row`); the test refuses a named exception no error writes. Dropping any one set from the list fails it. What the check does not see: a keyword a reply writes as a bare string outside an error's `data`.
 
+### 16.15 The refused address
+
+An address string that does not decode as one the wallet uses is refused with one of eight codes, one per thing its holder should do (`shekyl_address::AddressClass`; `PQ_OUTPUT_KEY_CUSTODY.md` OKC-Q1, Rick 2026-12-27). Every refusal of the address crate has exactly one class. Wallet RPC 0.63.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `build_pending_tx`, `get_tx_proof`, `check_tx_proof`, `check_reserve_proof`, `verify_message` | — | refusals `-29135 ADDRESS_EARLIER_VERSION`, `-29136 ADDRESS_OTHER_NETWORK`, `-29137 ADDRESS_DAMAGED`, `-29138 ADDRESS_SPLICED`, `-29139 ADDRESS_DISPLAY_ONLY`, `-29140 ADDRESS_LATER_VERSION`, `-29141 ADDRESS_FOREIGN`, `-29142 ADDRESS_UPPERCASE` | build and the proofs answered `-29100`, and `verify_message` `-32602`. `-29100 INVALID_RECIPIENT` stays for a request that cannot be paid for another reason. The message names the class by its keyword, never the address |
+
+The wallets write the sentence for each class; the GUI and CLI lanes bring theirs to Rick. Its question is IG-Q140, in §20.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
@@ -1447,6 +1457,13 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - **`data.file`'s values are keywords** (§16.14): `curve-tree`, `persona-store` and `persona-scan` name the three files whose suffixes are not words. The message names each file by its suffix, which a person sees in the folder. `wallet` is the wallet file, whose default extension it is.
 
 ---
+
+**IG-Q140 — the address refusals' names — RULED 2026-12-27 (Rick), as recommended, with an eighth.** `ADDRESS_EARLIER_VERSION`, `ADDRESS_OTHER_NETWORK`, `ADDRESS_DAMAGED`, `ADDRESS_SPLICED`, `ADDRESS_DISPLAY_ONLY`, `ADDRESS_LATER_VERSION`, `ADDRESS_FOREIGN`, and `ADDRESS_UPPERCASE` for a complete address written entirely in capitals and valid once lowercased (mixed case stays `ADDRESS_DAMAGED`); in a message, the keywords `earlier-version`, `other-network`, `damaged`, `spliced`, `display-only`, `later-version`, `foreign`, `uppercase`. A group address keeps `-29100` until multisig has a user surface (`docs/FOLLOWUPS.md`).
+
+- **No negation (IG-4).** The class the ruling calls "not a Shekyl address" is `foreign`: a prefix that is another system's or none. `wrong` is left out too, since it says what the address is not; `other-network` says what it is.
+- **`earlier` and `later` are one pair**, the address's version against the wallet's. `newer` and `unsupported` would be two words for the second.
+- **`spliced` keeps the word the address crate already uses** for the ek-binding failure (`AddressError::EkBindMismatch`'s message), so one fault has one name (IG-5).
+- **`display-only`** is the address crate's word for the classical display form (`AddressError::DisplayOnly`).
 
 ## 21. Part D — checking a configuration, and the file an install ships
 

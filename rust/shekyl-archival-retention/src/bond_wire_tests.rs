@@ -5,6 +5,11 @@
 
 use super::*;
 use crate::id::p_canonical_id_from_hybrid_pubkey;
+use shekyl_network::{NameId, Network};
+
+/// The name the fixture ids are framed under; the codec carries the id and
+/// never reads the name.
+const NAME: NameId = Network::Mainnet.name_id();
 
 /// A receipt key's worth of fixture bytes. Not a key: nothing in this
 /// module parses one (CEN-J28 does, in `shekyl-chain-rules`).
@@ -19,7 +24,7 @@ const EXIT_OUTPUTS: [u8; 32] = [0xE0; 32];
 fn join_market_vin(hybrid_pk: &[u8]) -> ArchivalBondPostVin {
     ArchivalBondPostVin::join_market(
         hybrid_pk.to_vec(),
-        p_canonical_id_from_hybrid_pubkey(hybrid_pk).to_bytes(),
+        p_canonical_id_from_hybrid_pubkey(&NAME, hybrid_pk).to_bytes(),
         JoinMarketTerms {
             bond_spend_pk: vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
             receipt_sign_pk: receipt_key(),
@@ -37,7 +42,7 @@ fn join_market_vin(hybrid_pk: &[u8]) -> ArchivalBondPostVin {
 fn release_vin(hybrid_pk: &[u8]) -> ArchivalBondPostVin {
     ArchivalBondPostVin::release(
         hybrid_pk.to_vec(),
-        p_canonical_id_from_hybrid_pubkey(hybrid_pk).to_bytes(),
+        p_canonical_id_from_hybrid_pubkey(&NAME, hybrid_pk).to_bytes(),
         HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::empty(),
@@ -63,7 +68,7 @@ fn bond_post_complete_tree_has_no_shard_list_on_wire() {
     let hybrid_pk = vec![0x01; HYBRID_PUBKEY_CANONICAL_BYTES];
     let vin = ArchivalBondPostVin::join_market(
         hybrid_pk.clone(),
-        p_canonical_id_from_hybrid_pubkey(&hybrid_pk).to_bytes(),
+        p_canonical_id_from_hybrid_pubkey(&NAME, &hybrid_pk).to_bytes(),
         JoinMarketTerms {
             bond_spend_pk: vec![0xE5; HYBRID_PUBKEY_CANONICAL_BYTES],
             receipt_sign_pk: receipt_key(),

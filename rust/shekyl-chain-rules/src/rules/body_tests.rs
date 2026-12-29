@@ -60,7 +60,7 @@ fn form_judges(candidate: Candidate) -> Verdict<RuleCoverage> {
             seed: BlockHash::NULL,
             target: expected_target(&MockChain::default(), &RuleSet::GENESIS),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -422,7 +422,7 @@ fn cen_g10_two_bond_posts_for_one_p_are_refused_whatever_their_kinds() {
 /// The first body [`BlockArchivalKeys`] refuses when `bodies` are added in
 /// order, with its row.
 fn first_refused_added(bodies: &[Transaction]) -> Option<(usize, CenRow)> {
-    let mut keys = BlockArchivalKeys::default();
+    let mut keys = BlockArchivalKeys::new(&crate::HARNESS_NETWORK);
     bodies
         .iter()
         .enumerate()
@@ -497,7 +497,7 @@ fn the_block_archival_keys_refuse_the_body_the_block_rows_refuse() {
         assert_eq!(first_refused_added(&bodies), None);
     }
     // The refused body's P2 post was not added: P2's own post is admitted.
-    let mut keys = BlockArchivalKeys::default();
+    let mut keys = BlockArchivalKeys::new(&crate::HARNESS_NETWORK);
     keys.add(&body_with(vec![bond_post_vin(P1, join())]))
         .expect("the first post");
     assert_eq!(

@@ -586,7 +586,8 @@ fn daemon_script_drives_balance_refresh_and_a_refused_send() {
             .any(|row| row["command"] == "chain" && row["ok"] == true),
         "chain against the daemon\n{stderr}\n{stdout}"
     );
-    // The script intentionally leaves its recipient placeholder unexpanded.
+    // The script intentionally leaves its recipient placeholder unexpanded,
+    // a string with no Bech32 separator: an address refused as damaged.
     // A transport or enrollment fault must not pass as the wallet's refusal.
     assert_eq!(code, 1, "{stderr}\n{stdout}");
     let send = rows.last().expect("send");
@@ -594,7 +595,7 @@ fn daemon_script_drives_balance_refresh_and_a_refused_send() {
     assert_eq!(send["ok"], false, "{send}");
     assert_eq!(
         send["error"]["code"],
-        i64::from(shekyl_wallet_rpc::WalletRpcErrorCode::InvalidRecipient.as_i32()),
+        i64::from(shekyl_wallet_rpc::WalletRpcErrorCode::AddressDamaged.as_i32()),
         "{send}"
     );
 }

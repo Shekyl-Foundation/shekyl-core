@@ -1566,12 +1566,15 @@ impl SpendShape<'_> {
                     _ => recipient,
                 };
                 Payment {
-                    payee: Payee::Single {
-                        spend_key: &paid.spend_public,
-                        view_x25519: &paid.x25519_pk,
-                        ml_kem_ek: &paid.ml_kem_ek,
-                        label_plaintext: &SENTINEL_PLAINTEXT,
-                    },
+                    payee: Payee::solo(
+                        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                            &paid.spend_public,
+                            &paid.x25519_pk,
+                            &paid.ml_kem_ek,
+                            paid.claim_anchor,
+                        ),
+                        &SENTINEL_PLAINTEXT,
+                    ),
                     amount,
                 }
             })

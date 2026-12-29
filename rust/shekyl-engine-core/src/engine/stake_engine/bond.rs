@@ -141,7 +141,7 @@ impl StakeEngine {
         )
         .map_err(StakeEngineError::BondBuild)?;
         let hybrid_pk_bytes = built.vin().hybrid_public_key.clone();
-        let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
+        let persona = p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_pk_bytes);
         let credit_term = built.credit_term();
 
         // Shape floor before any amount rule — consensus order, and the
@@ -184,7 +184,7 @@ impl StakeEngine {
         // the two cannot drift on wire shape. GF-1 is the slot key named
         // here: a debit names `BondSpend` instead.
         let (request, rest) = prepare_bond_post(BondPostAssembleArgs {
-            network: self.network,
+            network: *self.network.id(),
             keys,
             persona,
             funding: msg.funding,

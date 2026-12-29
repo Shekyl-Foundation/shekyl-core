@@ -96,6 +96,7 @@ fn group() -> Group {
         MEMBERS,
         (&b * ED25519_BASEPOINT_TABLE).compress().to_bytes(),
         point(),
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         kem_bytes(&group_pk),
         member_pks.iter().map(kem_bytes).collect(),
     )
@@ -128,7 +129,14 @@ fn validated_with(
 ) -> ValidatedIntent {
     let payload = &g.payload;
     let (kem, _) = HybridX25519MlKem.keypair_generate().unwrap();
-    let single = ShekylAddress::new(NETWORK, point(), point(), [0; MSG_SIGN_PK_LEN], kem.ml_kem);
+    let single = ShekylAddress::new(
+        NETWORK,
+        point(),
+        point(),
+        [0; MSG_SIGN_PK_LEN],
+        [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
+        kem.ml_kem,
+    );
     let amounts: Vec<AtomicUnits> = inputs
         .iter()
         .map(|&(_, amount)| AtomicUnits::from_raw(amount))
@@ -278,6 +286,9 @@ fn receive(g: &Group, output: &MultisigOutputData, member: u8) -> GroupReceipt {
             m_required: MEMBERS,
             member_kem_secret: &g.member_sks[usize::from(member)],
             network: &NET_ID,
+            group_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                *g.payload.group_anchor(),
+            ),
         },
         &on_chain,
     );

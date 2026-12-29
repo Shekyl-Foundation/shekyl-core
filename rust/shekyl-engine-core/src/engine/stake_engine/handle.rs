@@ -35,8 +35,8 @@ use super::open_stake::{
     StakeProgress, StopPersona, WithdrawPlan,
 };
 use super::persona::{
-    ActivePersona, BeginServing, DrawStopGap, EndServing, PersonaIdentityOf,
-    PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
+    ActivePersona, BeginServing, DrawStopGap, EndServing, PersonaOnionIdentityOf,
+    SignReceiptTranscript, SubscribeServing,
 };
 #[cfg(test)]
 use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
@@ -137,7 +137,7 @@ impl StakeEngineHandle {
         bonded: BTreeSet<PSlot>,
         active: Option<PSlot>,
         bodies: shekyl_p_store::BodyStore,
-        network: shekyl_network::NetworkId,
+        network: shekyl_network::ChainNetwork,
         prover: crate::engine::prover_owner::ProverHandle,
     ) -> Self {
         assert!(
@@ -282,18 +282,6 @@ impl StakeEngineHandle {
     ) -> Result<PersonaDestination, StakeEngineError> {
         self.actor
             .ask(PersonaPaymentDestination { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// The public identity of the held persona at `p_slot` — a pure
-    /// projection (see [`PersonaIdentityOf`]).
-    pub(crate) async fn persona_identity(
-        &self,
-        p_slot: PSlot,
-    ) -> Result<PersonaIdentity, StakeEngineError> {
-        self.actor
-            .ask(PersonaIdentityOf { p_slot })
             .await
             .map_err(collapse_send_error)
     }

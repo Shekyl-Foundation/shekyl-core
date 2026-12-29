@@ -25,9 +25,23 @@ fn bonded_behind_the_window() -> StakingBlock {
     }
 }
 
+/// The exit keys of `slots`, each with its exit anchor read from
+/// `staking`'s anchor cache or derived and kept, as the open does.
+fn exit_keys_over(staking: &mut StakingBlock, slots: impl IntoIterator<Item = u32>) -> ExitKeySets {
+    ExitKeySets::derive(&SEED, NETWORK, slots, |slot| {
+        staking
+            .slot_claim_anchors_or_derive(slot, |slot| {
+                shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&SEED, NETWORK, slot)
+            })
+            .0
+            .exit()
+    })
+    .expect("the exit keys derive")
+}
+
 /// Prepare a staker's stake engine over `open_slots` and `exit_keys`.
 fn prepare(
-    staking: &StakingBlock,
+    staking: &mut StakingBlock,
     open_slots: &OpenSlots,
     exit_keys: &ExitKeySets,
 ) -> Result<Option<PreparedStakeEngine>, OpenError> {
@@ -53,16 +67,15 @@ fn prepare(
 /// bundle has no exit keys, so the open fails.
 #[test]
 fn every_bundle_takes_its_destination_from_the_opens_exit_keys() {
-    let staking = bonded_behind_the_window();
+    let mut staking = bonded_behind_the_window();
     let open_slots = OpenSlots::name(&staking, None);
     assert!(
         open_slots.bundles.contains(&500),
         "the bonded slot has a bundle"
     );
 
-    let exit_keys = ExitKeySets::derive(&SEED, NETWORK, open_slots.exit_keys.iter().copied())
-        .expect("the exit keys derive");
-    let ready = prepare(&staking, &open_slots, &exit_keys)
+    let exit_keys = exit_keys_over(&mut staking, open_slots.exit_keys.iter().copied());
+    let ready = prepare(&mut staking, &open_slots, &exit_keys)
         .expect("every bundle slot has exit keys")
         .expect("a staker prepares an engine");
 
@@ -71,12 +84,21 @@ fn every_bundle_takes_its_destination_from_the_opens_exit_keys() {
         let held = exit_keys
             .held(slot.to_raw())
             .expect("the open holds every bundle slot's exit keys");
+        // The open read the slot's anchors from the cache it filled, and
+        // the bundle carries both inside its destinations.
+        let anchors = staking.slot_claim_anchors[&slot.to_raw()];
+        assert_eq!(
+            anchors,
+            shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&SEED, NETWORK, slot.to_raw())
+        );
         assert_eq!(
             bundle.custody.exit_destination(),
-            &held.destination(),
+            &held.destination(&anchors),
             "slot {} carries the destination the open derived",
             slot.to_raw()
         );
+        assert_eq!(bundle.payment_destination().anchor(), &anchors.persona());
+        assert_eq!(bundle.custody.exit_destination().anchor(), &anchors.exit());
     }
 }
 
@@ -85,21 +107,19 @@ fn every_bundle_takes_its_destination_from_the_opens_exit_keys() {
 /// missing slot's exit keys inside the bundle loop, and the open succeeds.
 #[test]
 fn a_bundle_slot_outside_the_exit_key_set_fails_the_open() {
-    let staking = bonded_behind_the_window();
+    let mut staking = bonded_behind_the_window();
     let open_slots = OpenSlots::name(&staking, None);
     let lacking = 500;
-    let exit_keys = ExitKeySets::derive(
-        &SEED,
-        NETWORK,
+    let exit_keys = exit_keys_over(
+        &mut staking,
         open_slots
             .exit_keys
             .iter()
             .copied()
             .filter(|&slot| slot != lacking),
-    )
-    .expect("the exit keys derive");
+    );
 
-    let refused = prepare(&staking, &open_slots, &exit_keys);
+    let refused = prepare(&mut staking, &open_slots, &exit_keys);
     assert!(
         matches!(
             refused,

@@ -19,8 +19,8 @@ use crate::harness::fixture::{
     balanced_emission, coinbase, emission_vin, listed, mask_committing, persona, point, signed,
 };
 use crate::rule_set::RuleSet;
-use crate::rules::tx::{refused_listed, refused_lone};
-use crate::rules::{TxContext, TxRule};
+use crate::rules::tx::{refused_listed, refused_lone, refused_lone_on_network};
+use crate::rules::{run_tx_on_network, TxContext, TxNetworkRule, TxRule};
 use crate::validate::tx_form;
 use crate::verdict::TxSlot;
 use shekyl_archival_retention::RewardCommit;
@@ -71,8 +71,19 @@ fn lone<'tx>(tx: &'tx Transaction, coverage: &mut RuleCoverage) -> TxContext<'tx
     TxContext::derive(tx, TxSlot::Lone, coverage).expect("the body classifies")
 }
 
+/// [`lone`], bound to the harness network: the stage J20 runs at.
+fn lone_on_network<'tx>(
+    tx: &'tx Transaction,
+    coverage: &mut RuleCoverage,
+) -> TxContext<'tx, shekyl_network::ChainNetwork> {
+    lone(tx, coverage).on_network(crate::HARNESS_NETWORK)
+}
+
 /// The positive control passes every row at the pool's slot, and the four
 /// are recorded — on the emission, and vacuous on a spend and the coinbase.
+/// J19, J22 and J24 are `tx_form`'s; J20 recomputes the persona's id under
+/// the network's name, so it runs once the transaction is bound to its
+/// network.
 #[test]
 fn the_balanced_claim_passes_the_four_statics_and_they_record_vacuous_off_class() {
     for (name, tx, slot) in [
@@ -81,9 +92,16 @@ fn the_balanced_claim_passes_the_four_statics_and_they_record_vacuous_off_class(
         ("coinbase", coinbase(0), TxSlot::Miner),
     ] {
         let form = tx_form(&tx, slot, &RuleSet::GENESIS).unwrap_or_else(|r| panic!("{name}: {r}"));
-        for row in [CenRow::J19, CenRow::J20, CenRow::J22, CenRow::J24] {
+        for row in [CenRow::J19, CenRow::J22, CenRow::J24] {
             assert!(form.contains(row), "{name}: {row:?} not recorded");
         }
+        assert!(!form.contains(CenRow::J20), "{name}: J20 ran in tx_form");
+        let mut coverage = RuleCoverage::EMPTY;
+        let cx = TxContext::derive(&tx, slot, &mut coverage)
+            .expect("the body classifies")
+            .on_network(crate::HARNESS_NETWORK);
+        run_tx_on_network::<J20>(&cx, &mut coverage).unwrap_or_else(|r| panic!("{name}: {r}"));
+        assert!(coverage.contains(CenRow::J20), "{name}: J20 not recorded");
     }
 }
 
@@ -125,12 +143,12 @@ fn j20_the_slot_key_derives_the_vins_persona() {
     let stranger = persona([0x4c; 32]);
     let mut strangers_key = claim(5);
     *slot_key(&mut strangers_key) = stranger.identity;
-    refused_lone(&strangers_key, CenRow::J20);
+    refused_lone_on_network(&strangers_key, CenRow::J20);
     refused_listed(&strangers_key, CenRow::J20);
 
     let alone_refuses = |name: &str, tx: &Transaction| {
         let mut coverage = RuleCoverage::EMPTY;
-        let cx = lone(tx, &mut coverage);
+        let cx = lone_on_network(tx, &mut coverage);
         assert!(J20::check(&cx).is_err(), "{name}: J20 admits it");
     };
     let mut short = claim(5);
@@ -157,7 +175,8 @@ fn j20_the_slot_key_derives_the_vins_persona() {
         "the signer keys the emission slot with the claimant's identity"
     );
     let mut coverage = RuleCoverage::EMPTY;
-    J20::check(&lone(&signed_claim, &mut coverage)).expect("the signed claim passes J20");
+    J20::check(&lone_on_network(&signed_claim, &mut coverage))
+        .expect("the signed claim passes J20");
 }
 
 /// CEN-J22: the signable hash is the prefix hash with the emission vin

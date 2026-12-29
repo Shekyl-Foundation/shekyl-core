@@ -238,10 +238,15 @@ selection	E/goal6/observations.rs::Summary::read	+=:1 pairs:0 +=:1
 work	E/goal6/observations/stranding.rs::Market	3
 work	E/goal6/observations/stranding.rs::Market::read	read.allocated:0u128 read.minted:0u128 read.refused:0 read.paid:0 read.==:0 read.==:0 zero_credit_personas:0 every_epoch:1 one_transaction_per_window:1
 work	E/goal6/observations/stranding.rs::measure	assert!:0 minted:0 unclaimed:0 non_claiming:0 personas:0 paid.>:0 ==:0 fraction.!=:0 non_claiming_fraction.!=:0
-padding	E/goal6/observations/stuffing.rs::Market<'_>::income	sole:1 honest:0 assert_eq!:0 compare.first_holder_count_below_cost.>:0 compare.first_holder_count_below_cost:1 compare.income_over_cost.>:0
+padding	E/goal6/observations/stuffing.rs::Cohort	4
+padding	E/goal6/observations/stuffing.rs::Market<'_>::income	0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::payout	paid.+:1 assert!:0 dust.+:1 assert_eq!:0 compare.first_holder_count_below_cost.>:0 compare.first_holder_count_below_cost:1 compare.income_over_cost.>:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::responses	4 ==:0
 padding	E/goal6/observations/stuffing.rs::Market<'_>::split	assert!:0
+padding	E/goal6/observations/stuffing.rs::Response	4 4
 padding	E/goal6/observations/stuffing.rs::Summary::read_stuffing	age.-:1 fresh:0
 padding	E/goal6/observations/stuffing.rs::YEARS	3 1 10 30
+padding	E/goal6/observations/stuffing.rs::in_scope	1 <=:18_709 10 <=:19_132 30 <=:80_475
 assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
@@ -298,7 +303,13 @@ assessment	E/jg_report.rs::spread	mid:1 mid.-:1 mid./:2 0 -:1
 assessment	E/jg_report.rs::write_campaigns	even:0 writeln!:0 writeln!:4 writeln!:4 writeln!:3 writeln!:4 writeln!:0 writeln!:2 writeln!:3 writeln!:4
 assessment	E/jg_report.rs::write_honest	writeln!:-1 fee:4 fee.format!:2 settles:0 write!:3 write!:1 write!:0 write!:3 write!:1 write!:3 write!:0 write!:0 write!:1 write!:0 write!:1 write!:1 write!:0 write!:0 write!:-1
 assessment	E/jg_report.rs::write_opening	2 writeln!:0 writeln!:1
-mechanics	E/main.rs::main	argv:1
+padding	E/launch.rs::Launch<'_>::seen	end.+:1 settlement.+=:1 previous:0
+padding	E/launch.rs::path	scenario.sim_years:1 probe.accrued:0 annual:0 assert_eq!:0 assert_eq!:0 offered_per_block:0 first_earning_epoch.>:0
+padding	E/launch.rs::run	5 1
+padding	E/launch/rewards.rs::Bond::read	payments:1 compare.first_total_holders_below_cost.>:0 compare.first_total_holders_below_cost:1 compare.income_over_cost.>:0 first_paid_epoch.>:0
+padding	E/launch/rewards.rs::Campaign::read	payment:1 assert!:0 assert!:0 income_over_cost.>:0
+padding	E/launch/rewards.rs::settle	==:0 pay.honest_atomic.-:1 assert_eq!:0
+mechanics	E/main.rs::main	argv:1 !=:1
 mechanics	E/main.rs::overrides_from_args	i:1 text.+:1 +=:2 +=:1
 mechanics	E/main.rs::refuse	2
 purse	E/market_year.rs::History	3
@@ -318,6 +329,7 @@ padding	E/miner_stuffer.rs::Block<'a>::consider	==:0 >=:1 1
 padding	E/miner_stuffer.rs::Block<'a>::packing_at	==:0 net_before:0 block_cost:0
 padding	E/miner_stuffer.rs::Block<'a>::relay	rate.richest:1 rate.richest:1 rate.+:1
 recapture	E/miner_stuffer.rs::CO_HOLDERS	100
+padding	E/miner_stuffer.rs::Envelope::relay_packing	txs:1
 padding	E/miner_stuffer.rs::HonestBodies::all	vec!:0
 padding	E/miner_stuffer.rs::HonestBodies::drops	drops.vec!:0u64 class:0 +=:1 drops[class]:0 +=:1
 padding	E/miner_stuffer.rs::HonestBodies::kept	kept.dropped:0 kept.weight:0 kept.fees:0
@@ -540,7 +552,8 @@ work	E/stranding.rs::Scoring::work_milli	per_shard:0
 work	E/stranding.rs::StrandingOutcome	3
 work	E/stranding.rs::mean_replication	==:0 1 held./:1000 1
 work	E/stranding.rs::measure	claim_cost_atomic:1 sigma_milli:0 count./:1000 minted:0 non_claiming:0u64 zero_work:0u64 allocated:0u128 ==:0 stranded_fraction.==:0 stranded_fraction:0.0 non_claiming_fraction.==:0 non_claiming_fraction:0.0 zero_work_fraction.==:0 zero_work_fraction:0.0
-work	E/stranding.rs::reward_percentiles_skl	3 ==:0 cumulative:0 ranks:0. ranks:3 pending:1u128 pending:5 pending:9 *:10
+work	E/stranding.rs::percentiles	3 ==:0 cumulative:0 ranks:0 ranks:3 pending:1u128 pending:5 pending:9 *:10
+work	E/stranding.rs::reward_percentiles_skl	3
 diagnostics	E/swing.rs::A6_SLEW_GATE_PTS_PER_EPOCH	1.0
 diagnostics	E/swing.rs::a6_report	writeln!:100.0 writeln!:100.0 worst_epoch_pts:0.0_f64 worst_reorg_pts:0.0_f64 worst_pen_pts:0.0_f64 pts.*:100.0 worst_reorg_pts.*:100.0 worst_pen_pts.*:100.0 writeln!:100.0 writeln!:100.0 writeln!:1 writeln!:1 writeln!:0 writeln!:0
 diagnostics	E/swing.rs::max_archival_bytes_per_block	depth:1

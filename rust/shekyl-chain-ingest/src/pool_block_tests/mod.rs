@@ -51,7 +51,7 @@ async fn offer_branch(x: &Scenario<FreeHash>, branch: &[Mined]) -> crate::Switch
 /// An empty pool over `x`'s chain, as a starting node makes one.
 async fn open_pool(x: &mut Scenario<FreeHash>) -> Pool {
     x.read_chain(|view, _| {
-        Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read")
+        Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read")
     })
     .await
 }
@@ -517,7 +517,7 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
             let policy = AdmissionPolicy::GENESIS;
             let now = UnixSeconds::from_raw(1);
             let mut pool =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             let admitted = pool
                 .admit(
                     spend.clone(),
@@ -551,7 +551,7 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
             // Restarted: the pool is empty and holds no anchor, so the
             // spend's proof is verified when it arrives again.
             let mut restarted =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             let before = probes::fcmp_verifies();
             let again = restarted
                 .admit(
@@ -585,13 +585,16 @@ async fn a_reconcile_on_the_same_anchor_skips_the_proof_and_a_restart_verifies_i
 async fn a_pass_from_one_network_is_not_a_pass_on_another() {
     let (mut scenario, mined) = matured("pool-net-pass").await;
     let spend = paying_the_floor(&mut scenario, &mined, 0).await;
-    let other = [0x11; 16];
+    let other = shekyl_network::ChainNetwork::for_tests(
+        *shekyl_network::ChainNetwork::HARNESS.name(),
+        [0x11; 16],
+    );
     let (reused, accepted, verified) = scenario
         .read_chain(|view, rule_set| {
             let connecting = Tip::connecting_height(view.tip().expect("tip").as_ref());
             let claims =
                 ReferenceClaims::for_transaction(view, connecting, &spend).expect("claims");
-            let network = &shekyl_network::HARNESS_NETWORK_ID;
+            let network = &shekyl_network::ChainNetwork::HARNESS;
             let pass = judge_lone_stateless(&spend, rule_set, network, &claims, None)
                 .expect("the fixture admits");
             assert!(
@@ -638,7 +641,7 @@ async fn the_door_verifies_exactly_what_the_shared_function_verifies() {
                 view,
                 &shekyl_mempool::AtTip::read(view, *rule_set).expect("the tip's facts"),
                 &KeyImages::default(),
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 &AdmissionPolicy::GENESIS,
                 shekyl_mempool::Kept::default(),
             )
@@ -656,7 +659,7 @@ async fn the_door_verifies_exactly_what_the_shared_function_verifies() {
                 &spend,
                 TxSlot::Lone,
                 rule_set,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 &claims,
                 &mut coverage,
             )

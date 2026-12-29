@@ -58,6 +58,11 @@ fn built() -> ReleaseVin {
         &[0x5B; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
             .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; MASTER_SEED_BYTES],
+            Network::Regtest,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     build_release_vin(keys.bond_post_keys(), BONDED).expect("build Release vin")
@@ -207,6 +212,11 @@ fn nothing_to_release_is_refused_at_assembly_not_at_the_chain() {
         &[0x5B; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x5B; MASTER_SEED_BYTES], Network::Regtest, 0)
             .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; MASTER_SEED_BYTES],
+            Network::Regtest,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     assert!(matches!(

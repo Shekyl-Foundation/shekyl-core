@@ -211,11 +211,17 @@ use crate::{
 /// version-36 wallet file is refused and restored from its seed; pre-genesis
 /// does not migrate it.
 ///
-/// `38` (2026-12-28): each sighting row of the staking block carries the
+/// `38` (2026-12-27): a ledger row keeps whether its record differs beside
+/// its key set's leaf point, the mark that it is to be moved
+/// (`LEDGER_BLOCK_VERSION` 20, `PQ_OUTPUT_KEY_CUSTODY.md` §12.5). A
+/// version-37 wallet file is refused and restored from its seed;
+/// pre-genesis does not migrate it.
+///
+/// `39` (2026-12-29): each sighting row of the staking block carries the
 /// hash of the release outputs its join registered (`STAKING_BLOCK_VERSION`
-/// 6, `STAKING_SERVICE.md` STS-F26). A version-37 wallet file is refused and
+/// 7, `STAKING_SERVICE.md` STS-F26). A version-38 wallet file is refused and
 /// restored from its seed; pre-genesis does not migrate it.
-pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 38;
+pub const WALLET_LEDGER_FORMAT_VERSION: u32 = 39;
 
 /// The `.wallet`-side ledger bundle: the six typed blocks + a
 /// bundle-level `format_version`.
@@ -970,6 +976,7 @@ fn abandon_write_left(state: SendState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LeafMark;
     use crate::{
         bookkeeping_block::BOOKKEEPING_BLOCK_VERSION, ledger_block::LEDGER_BLOCK_VERSION,
         staking_block::STAKING_BLOCK_VERSION, sync_state_block::SYNC_STATE_BLOCK_VERSION,
@@ -1250,7 +1257,7 @@ mod tests {
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(block_height)
                 + crate::transfer::SPENDABLE_AGE,
-            unspendable: None,
+            leaf_mark: LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: crate::ReceiveAttribution::default(),
         }
@@ -1386,7 +1393,6 @@ mod tests {
             crate::KeySet::ExitSlot(slot) => w.ledger.exit_transfers.push(crate::ExitTransfer {
                 slot,
                 details: spent,
-                record_differs: false,
             }),
         }
         w.ledger.tip = Some(crate::BlockchainTip::new(

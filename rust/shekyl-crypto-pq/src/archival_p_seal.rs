@@ -57,7 +57,7 @@ use crate::account::Network;
 pub const PERSONA_KEYSTORE_MAGIC: [u8; 8] = *b"SHEKYLPK";
 
 /// The custody block's layout version (rule 142).
-pub const PERSONA_CUSTODY_BLOCK_VERSION: u8 = 2;
+pub const PERSONA_CUSTODY_BLOCK_VERSION: u8 = 3;
 
 /// The serving block's layout version (rule 142).
 pub const PERSONA_SERVING_BLOCK_VERSION: u8 = 1;
@@ -258,8 +258,13 @@ pub enum PersonaBlockError {
 
 /// The 32 bytes a half's platform store keeps (STS-Q7), from which each
 /// kind's cipher key is derived. Wiped on drop, not `Clone`, no bytes in
-/// `Debug`, and no accessor: it leaves this module only as a derived key.
+/// `Debug`, and no accessor: it leaves this module as a derived key, or
+/// into the writer the install hands it to the platform's store through
+/// ([`Self::write_to`]).
 pub struct PersonaWrappingKey(HeapSecret<WRAPPING_KEY_BYTES>);
+
+/// The length of a half's wrapping key, which its store keeps whole.
+pub const PERSONA_WRAPPING_KEY_BYTES: usize = WRAPPING_KEY_BYTES;
 
 impl PersonaWrappingKey {
     /// A copy of `bytes`. The source is borrowed, so whoever owns it still
@@ -267,6 +272,29 @@ impl PersonaWrappingKey {
     #[must_use]
     pub fn from_bytes(bytes: &[u8; WRAPPING_KEY_BYTES]) -> Self {
         Self(HeapSecret::copied_from(bytes))
+    }
+
+    /// A new key from the operating system's random source: the install's,
+    /// once for each half (STS-Q7: "the wrapping key is made at install").
+    pub fn generate() -> Result<Self, PersonaBlockError> {
+        let mut key = HeapSecret::<WRAPPING_KEY_BYTES>::zeroed();
+        OsRng
+            .try_fill_bytes(key.as_array_mut())
+            .map_err(|_| PersonaBlockError::Random)?;
+        Ok(Self(key))
+    }
+
+    /// Write the key's bytes to `out`, whole, and nothing else. This is how
+    /// the install hands the key to the platform's store: on `systemd-creds
+    /// encrypt`'s standard input, or into the key file's wiped buffer
+    /// (STAKING_SERVICE.md: "the wrapping key is never a command-line
+    /// argument, an environment variable, or a file outside its store").
+    ///
+    /// # Errors
+    ///
+    /// The writer's own.
+    pub fn write_to(&self, out: &mut dyn std::io::Write) -> std::io::Result<()> {
+        out.write_all(self.0.as_array())
     }
 
     /// This kind's cipher key.

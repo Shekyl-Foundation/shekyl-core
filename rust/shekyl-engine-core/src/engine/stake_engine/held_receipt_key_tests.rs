@@ -191,7 +191,7 @@ fn on_an_actor_with_stack<W, F>(
                     BTreeSet::from([slot(SLOT)]),
                     Some(slot(SLOT)),
                     ephemeral_body_store(),
-                    [0; 16],
+                    shekyl_network::ChainNetwork::HARNESS,
                     crate::engine::prover_owner::ProverHandle::spawn(),
                 );
                 work(stake).await;

@@ -1533,3 +1533,8 @@ prescribes (`docs/MID_REWIRE_HARDENING.md` §4.3).
   unchanged, and the other fixtures replay as they are. §14's and §15's
   recorded counts stay the 2026-11-12 capture's; the `bond_post` rows'
   next capture counts the new blocks.
+- 2026-12-28: the two bond-post fixtures are mined again. A persona's id
+  is now framed under the network's name (`archival-p-id-v2`), so the
+  joins in the old ones are refused by CEN-J11. The shape, the sizes and
+  the history rule are unchanged, and the other fixtures replay as they
+  are. The `bond_post` rows' next capture counts the new blocks.

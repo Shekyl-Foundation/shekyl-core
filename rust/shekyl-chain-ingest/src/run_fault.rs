@@ -147,14 +147,14 @@ pub enum RunFault {
     /// `form` bound signatures under a network id other than the one
     /// `validate` was given. A driver defect, the same class as
     /// [`Self::StaleRuleSet`]; the writer stays up.
-    #[error("driver defect: network id handed to form at height {height} was {formed_under:?}, validate holds {in_force:?} ({retry:?})")]
+    #[error("driver defect: network handed to form at height {height} was {formed_under:?}, validate holds {in_force:?} ({retry:?})")]
     StaleNetwork {
         /// The connecting height.
         height: BlockHeight,
         /// What `form` bound.
-        formed_under: shekyl_network::NetworkId,
+        formed_under: shekyl_network::ChainNetwork,
         /// What `validate` was given.
-        in_force: shekyl_network::NetworkId,
+        in_force: shekyl_network::ChainNetwork,
         /// What the validator would allow next.
         retry: Retry,
     },

@@ -81,7 +81,7 @@ fn transfer(seed: u64) -> TransferDetails {
             0,
         )),
         eligible_height: BlockHeight::from_raw(100) + SPENDABLE_AGE,
-        unspendable: None,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

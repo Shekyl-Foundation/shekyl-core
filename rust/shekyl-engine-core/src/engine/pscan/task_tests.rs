@@ -37,13 +37,17 @@ fn persona(slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &SEED,
         &derive_exit_keys(&SEED, Network::Mainnet, slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&SEED, Network::Mainnet, slot),
     )
     .expect("derive persona")
 }
 
 fn canonical_id(p: &ArchivalPKeys) -> PCanonicalId {
     use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
-    p_canonical_id_from_hybrid_pubkey(&p.hybrid_bond_id().to_canonical_bytes().expect("id"))
+    p_canonical_id_from_hybrid_pubkey(
+        &p.net().name_id(),
+        &p.hybrid_bond_id().to_canonical_bytes().expect("id"),
+    )
 }
 
 /// A block addressed to `recipient` (one funding output), under a fresh key.
@@ -63,6 +67,7 @@ fn funding_block_with_key(recipient: &ArchivalPKeys, tx_key: &TxKey) -> Scannabl
         1,
         &kem,
         recipient.custody.spend_pk.as_canonical_bytes(),
+        recipient.payment_destination().anchor(),
         tx_key,
     )
 }
@@ -159,7 +164,7 @@ fn spawn_stake(bonded: &[u32]) -> StakeEngineHandle {
         bonded,
         None,
         ephemeral_body_store(),
-        [0; 16],
+        shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
     )
 }

@@ -50,12 +50,12 @@ use shekyl_chain_rules::{
     StatelessPass,
 };
 use shekyl_harness_spender::{Owner, Spender};
-use shekyl_network::{Lever, Network, NetworkId};
+use shekyl_network::{ChainNetwork, Lever, Network, NetworkId};
 use shekyl_types::{BlockCount, BlockHeight};
 use shekyl_wire::Transaction;
 
 /// A body re-signed under a network's id.
-type Resign = Box<dyn Fn(&NetworkId) -> Transaction>;
+type Resign = Box<dyn Fn(&ChainNetwork) -> Transaction>;
 
 /// Every network but regtest.
 const OTHERS: [Network; 3] = [Network::Mainnet, Network::Testnet, Network::Stagenet];
@@ -243,7 +243,7 @@ fn judged(
     tx: &Transaction,
     rules: ChainRules,
     block: &Mined,
-    network: &NetworkId,
+    network: &shekyl_network::ChainNetwork,
     claims: &ReferenceClaims,
 ) -> Result<StatelessPass, shekyl_chain_rules::InvalidBlock> {
     judge_lone_stateless(tx, &rules.in_force(block.height), network, claims, None)
@@ -251,10 +251,10 @@ fn judged(
 
 async fn identity_locks(forge: &mut Forge) {
     let rules = forge.rules();
-    let regtest = forge.scenario().network_id();
+    let regtest = forge.scenario().network();
     assert_eq!(
         regtest,
-        Network::Regtest.network_id(),
+        Network::Regtest.chain_network(),
         "the chain is regtest's"
     );
 
@@ -309,7 +309,13 @@ async fn identity_locks(forge: &mut Forge) {
                 panic!("block {} under regtest: {refused:?}", block.height)
             });
             for other in OTHERS {
-                match judged(tx, rules, block, &other.network_id(), &claims) {
+                match judged(
+                    tx,
+                    rules,
+                    block,
+                    &under_regtests_name(other.network_id()),
+                    &claims,
+                ) {
                     Err(refused) => assert_eq!(
                         refused.rule,
                         CenRow::I18,
@@ -360,11 +366,11 @@ async fn identity_locks(forge: &mut Forge) {
                 let coinbase = coinbases[0];
                 let body = item.body.clone();
                 let connecting = item.connecting;
-                let spender = Spender::on(regtest, below).anchored_as_a_wallet();
+                let spender = Spender::on(*regtest.id(), below).anchored_as_a_wallet();
                 (
                     CenRow::I15,
                     Box::new(move |id| {
-                        spender.signed_under(&body, wallet, coinbase, connecting, None, id)
+                        spender.signed_under(&body, wallet, coinbase, connecting, None, id.id())
                     }),
                 )
             }
@@ -383,19 +389,19 @@ async fn identity_locks(forge: &mut Forge) {
                 } else {
                     shard_set(shards.clone())
                 };
-                let join = persona.join(holdings, ENDPOINT, &regtest);
+                let join = persona.join(holdings, ENDPOINT, regtest.id());
                 let owner = Owner::persona(persona.keys());
-                let spender = spender_owning_before(regtest, below, *paid_at, &[*output_key])
+                let spender = spender_owning_before(*regtest.id(), below, *paid_at, &[*output_key])
                     .anchored_as_a_wallet();
-                let bodies: Vec<(NetworkId, Transaction)> = OTHERS
+                let bodies: Vec<(ChainNetwork, Transaction)> = OTHERS
                     .iter()
                     .map(|other| {
-                        let id = other.network_id();
+                        let id = under_regtests_name(other.network_id());
                         let signed = spender.owned_signed_under(
                             &item.body,
                             vec![spender.owned_input(&owner, *output_key, item.connecting)],
                             Some(&join),
-                            &id,
+                            id.id(),
                         );
                         (id, signed)
                     })
@@ -418,16 +424,17 @@ async fn identity_locks(forge: &mut Forge) {
             } => {
                 let persona = forge.persona(*slot).expect("the plan joined it");
                 let owner = Owner::persona(persona.keys());
-                let owned = spender_owning_before(regtest, below, *paid_at, &pair.into_spends())
-                    .anchored_as_a_wallet();
+                let owned =
+                    spender_owning_before(*regtest.id(), below, *paid_at, &pair.into_spends())
+                        .anchored_as_a_wallet();
                 let backing = owned
                     .owned_input(&owner, pair.backing, item.connecting)
                     .input;
                 let other_coin = owned.owned_input(&owner, pair.other, item.connecting).input;
-                let bodies: Vec<(NetworkId, Transaction)> = OTHERS
+                let bodies: Vec<(ChainNetwork, Transaction)> = OTHERS
                     .iter()
                     .map(|other| {
-                        let id = other.network_id();
+                        let id = under_regtests_name(other.network_id());
                         let signed = claim_signed_under(
                             &item.body,
                             persona.keys(),
@@ -460,7 +467,7 @@ async fn identity_locks(forge: &mut Forge) {
             | BuiltKind::OwnedMany { .. } => continue,
         };
         for other in OTHERS {
-            let id = other.network_id();
+            let id = under_regtests_name(other.network_id());
             match judged(&signed(&id), rules, block, &id, &claims) {
                 Err(refused) => assert_eq!(refused.rule, row, "{other}: {refused:?}"),
                 Ok(pass) => panic!("{other}'s id passed a regtest proof: {pass:?}"),
@@ -673,4 +680,11 @@ async fn receipt_tamper(forge: &mut Forge) {
         .unwrap_or_else(|outcome| panic!("the untampered bundle's block connects: {outcome}"));
     assert_eq!(admitted.len(), 1, "the block admits the bundle");
     assert_eq!(block.height, h + BlockCount::ONE);
+}
+
+/// Regtest's name beside the network id `id`: a judgement that differs from
+/// regtest's in the id alone, so the locks above are the id's (under another
+/// name a bond post is CEN-J11's, which runs before the signatures).
+fn under_regtests_name(id: NetworkId) -> ChainNetwork {
+    ChainNetwork::for_tests(Network::Regtest.name_id(), id)
 }

@@ -86,6 +86,11 @@ use shekyl_wire::{Ct, CtBase, PqcAuth, Prunable, Transaction};
 
 use submit_fixtures::tx_bytes;
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 /// Coinbase lock window: the genesis coinbase drains into the tree at
 /// reference heights `>= COINBASE_LOCK_WINDOW + 1` (fcmp_spend_e2e's
 /// derivation, sourced from the consensus constant).
@@ -165,7 +170,7 @@ fn admitting_facts(fx: &SpendFixture) -> SubmitFacts {
 
 /// The network these fixtures are signed and verified on: any id, the
 /// same on both sides (`NETWORK_IDENTITY.md` NI-Q4).
-const NETWORK: shekyl_network::NetworkId = shekyl_network::HARNESS_NETWORK_ID;
+const NETWORK: shekyl_network::ChainNetwork = shekyl_network::ChainNetwork::HARNESS;
 
 /// Blocks between the reference and the connecting height.
 const REFERENCE_AGE: u64 = 6;
@@ -362,7 +367,7 @@ fn mutated(f: impl FnOnce(&mut Transaction)) -> ParsedSubmission {
 /// wallet's own declaration, not a broken signature, and the leg the test
 /// names is the one that refuses it.
 fn resign_funding_slot(tx: &mut Transaction) {
-    let hashes = tx.pqc_signing_payload_hashes(&NETWORK);
+    let hashes = tx.pqc_signing_payload_hashes(NETWORK.id());
     let auths = sign_pqc_auths(&hashes[..1], std::slice::from_ref(&setup().spend_input))
         .expect("re-sign the funding slot");
     let (_, _, pqc_auths, _) = fcmp_parts_mut(tx);
@@ -521,9 +526,12 @@ fn build_funding_setup() -> FundingSetup {
                     .output_positions(usize::try_from(SPENT_OUTPUTS).unwrap())
                     .at(index)
                     .unwrap(),
-                &wallet.x25519_pk,
-                &wallet.ml_kem_ek,
-                &wallet.spend_public,
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &wallet.spend_public,
+                    &wallet.x25519_pk,
+                    &wallet.ml_kem_ek,
+                    TEST_CLAIM_ANCHOR,
+                ),
                 INPUT_AMOUNT,
             )
             .expect("construct spent output")
@@ -687,17 +695,23 @@ fn build_fixture() -> SpendFixture {
     let change_amount = output_amount - payment_amount;
     let payment = construct_output(
         dest_secret.output_positions(1).at(0).unwrap(),
-        &recipient.x25519_pk,
-        &recipient.ml_kem_ek,
-        &recipient.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &recipient.spend_public,
+            &recipient.x25519_pk,
+            &recipient.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         payment_amount,
     )
     .expect("construct payment output");
     let change = construct_output(
         dest_secret.output_positions(2).at(1).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_amount,
     )
     .expect("construct change output");
@@ -721,7 +735,7 @@ fn build_fixture() -> SpendFixture {
         &submit_fixtures::conforming_pqc_extra(2),
     );
     let signed = sign_transaction(
-        &NETWORK,
+        NETWORK.id(),
         tx_prefix_hash,
         std::slice::from_ref(&spend_input),
         &outputs,
@@ -765,7 +779,7 @@ fn build_fixture() -> SpendFixture {
         fcmp_layers: signed.tree_depth,
     };
     let payload_hashes =
-        phase1_payload_hashes(&wire_input, &NETWORK).expect("phase-1 payload hashes");
+        phase1_payload_hashes(&wire_input, NETWORK.id()).expect("phase-1 payload hashes");
     let pqc_auths = sign_pqc_auths(&payload_hashes, std::slice::from_ref(&spend_input))
         .expect("phase-2 PQC auth signing");
     wire_input.pqc_auths = pqc_auths;
@@ -845,14 +859,21 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
     let spend_input = su.spend_input.clone();
 
     // ── P identity + holdings (CompleteTree: floor = the flat constant) ──
+    // Derived under mainnet's name, the harness network's (NETWORK): the
+    // Release's id is its key's under the name it is judged by (CEN-J11).
     let p_keys = derive_archival_p_keys(
         &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
         &derive_exit_keys(
             &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
-            Network::Regtest,
+            Network::Mainnet,
             0,
         )
         .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+            Network::Mainnet,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     let holdings = HoldingsDescriptor {
@@ -873,17 +894,23 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
     let change_b_amount = change_total - change_a_amount;
     let change_a = construct_output(
         dest_secret.output_positions(1).at(0).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_a_amount,
     )
     .expect("construct change output a");
     let change_b = construct_output(
         dest_secret.output_positions(2).at(1).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_b_amount,
     )
     .expect("construct change output b");
@@ -905,7 +932,10 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         .expect("encode bond_spend_pk");
     let prefix_bond_input = Input::BondPost(Box::new(BondPost {
         hybrid_public_key: p_pubkey.clone(),
-        p_canonical_id: shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(&p_pubkey),
+        p_canonical_id: shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
+            NETWORK.name(),
+            &p_pubkey,
+        ),
         kind: BondPostKind::JoinMarket {
             bond_spend_pk: bond_spend_pk.clone(),
             receipt_sign_pk: receipt.map_or_else(
@@ -955,7 +985,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
 
     // ── Prove: the bond credit rides as the sole output-side term ────────
     let signed = sign_transaction_with_terms(
-        &NETWORK,
+        NETWORK.id(),
         tx_prefix_hash,
         std::slice::from_ref(&spend_input),
         &outputs,
@@ -1002,7 +1032,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
         fcmp_layers: signed.tree_depth,
     };
     let payload_hashes =
-        phase1_payload_hashes(&wire_input, &NETWORK).expect("phase-1 payload hashes");
+        phase1_payload_hashes(&wire_input, NETWORK.id()).expect("phase-1 payload hashes");
     assert_eq!(payload_hashes.len(), 2, "one hash per pqc_auths slot");
     let mut pqc_auths = sign_pqc_auths(&payload_hashes[..1], std::slice::from_ref(&spend_input))
         .expect("phase-2 PQC auth signing (funding slot)");
@@ -1193,14 +1223,21 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     let key_images = pair.each_ref().map(|coin| coin.key_image);
     let spend_inputs = pair.each_ref().map(|coin| coin.spend_input.clone());
 
+    // Derived under mainnet's name, the harness network's (NETWORK): the
+    // Release's id is its key's under the name it is judged by (CEN-J11).
     let p_keys = derive_archival_p_keys(
         &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
         &derive_exit_keys(
             &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
-            Network::Regtest,
+            Network::Mainnet,
             0,
         )
         .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x5B; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+            Network::Mainnet,
+            0,
+        ),
     )
     .expect("derive archival P keys");
 
@@ -1226,17 +1263,23 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     let change_b_amount = out_total - change_a_amount;
     let change_a = construct_output(
         dest_secret.output_positions(1).at(0).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_a_amount,
     )
     .expect("construct change output a");
     let change_b = construct_output(
         dest_secret.output_positions(2).at(1).unwrap(),
-        &wallet.x25519_pk,
-        &wallet.ml_kem_ek,
-        &wallet.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &wallet.spend_public,
+            &wallet.x25519_pk,
+            &wallet.ml_kem_ek,
+            TEST_CLAIM_ANCHOR,
+        ),
         change_b_amount,
     )
     .expect("construct change output b");
@@ -1291,7 +1334,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
     .expect("prefix hash with the release input");
 
     let signed = sign_transaction_with_terms(
-        &NETWORK,
+        NETWORK.id(),
         tx_prefix_hash,
         &spend_inputs,
         &outputs,
@@ -1342,7 +1385,7 @@ fn build_release_fixture(auth_key: ReleaseAuthKey) -> ReleaseFixture {
         fcmp_layers: signed.tree_depth,
     };
     let payload_hashes =
-        phase1_payload_hashes(&wire_input, &NETWORK).expect("phase-1 payload hashes");
+        phase1_payload_hashes(&wire_input, NETWORK.id()).expect("phase-1 payload hashes");
     let (bond_payload, spend_payloads) = payload_hashes.split_last().expect("a slot per input");
     let mut pqc_auths = sign_pqc_auths(spend_payloads, &spend_inputs)
         .expect("phase-2 PQC auth signing (funding slots)");
@@ -1730,7 +1773,7 @@ async fn engine_accepts_the_bond_post_end_to_end_with_the_production_verifier() 
     // The readings ask the BP3 question, keyed on the vin's id.
     let (_, bond) = fx.parsed.bond_post().expect("fixture carries the bond vin");
     assert_eq!(
-        fx.parsed.probes().bond,
+        fx.parsed.probes(NETWORK.name()).bond,
         Some(BondProbe::Join(bond.p_canonical_id)),
         "a JoinMarket post must ask the credit arm's question (BP3 absence), \
          keyed on the vin's claimed id"
@@ -1781,7 +1824,7 @@ fn missing_bond_record_fact_is_a_shim_contract_fault() {
     // record fact is never guessed into the claim-slot conflict.
     let parsed = &bond_fixture().parsed;
     assert!(
-        matches!(parsed.probes().bond, Some(BondProbe::Join(_))),
+        matches!(parsed.probes(NETWORK.name()).bond, Some(BondProbe::Join(_))),
         "a bond post always carries its BP3 probe"
     );
     let facts = admitting_facts(fixture()); // bond_record_exists: None
@@ -1899,7 +1942,7 @@ fn bond_spend_pk_swap_after_signing_is_rejected() {
     // foreclosure (GENESIS_TX_WIRE_FORMAT.md, security-critical) would rest
     // on no test at all.
     let fx = bond_fixture();
-    let baseline = fx.parsed.tx.pqc_signing_payload_hashes(&NETWORK);
+    let baseline = fx.parsed.tx.pqc_signing_payload_hashes(NETWORK.id());
     let mut swapped = fx.parsed.tx.clone();
     for input in &mut swapped.prefix.inputs {
         if let shekyl_wire::transaction::Input::BondPost(bp) = input {
@@ -1911,7 +1954,7 @@ fn bond_spend_pk_swap_after_signing_is_rejected() {
             bond_spend_pk[0] ^= 0x01;
         }
     }
-    let moved = swapped.pqc_signing_payload_hashes(&NETWORK);
+    let moved = swapped.pqc_signing_payload_hashes(NETWORK.id());
     assert_eq!(baseline.len(), moved.len(), "slot count unchanged");
     assert_ne!(
         baseline[1], moved[1],
@@ -2198,7 +2241,7 @@ async fn the_engine_asks_the_debit_arms_question_for_an_release() {
     let fx = release_fixture();
     let (_, bond) = fx.parsed.bond_post().expect("fixture carries the bond vin");
     assert_eq!(
-        fx.parsed.probes().bond,
+        fx.parsed.probes(NETWORK.name()).bond,
         Some(BondProbe::Release(bond.p_canonical_id)),
         "a Release must ask the debit arm's question, not JoinMarket's \
          presence bit"

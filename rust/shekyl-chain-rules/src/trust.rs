@@ -31,7 +31,7 @@
 //! (`full(GenesisPin::NONE)`) exists in test and harness builds only, for
 //! a harness chain that mines its own genesis.
 
-use shekyl_network::{network_id_from_genesis, NetworkId};
+use shekyl_network::{ChainNetwork, NetworkId};
 use shekyl_types::BlockHeight;
 
 use crate::genesis_pin::GenesisPin;
@@ -65,19 +65,28 @@ impl Trust {
         &self.genesis
     }
 
-    /// The id of the network this trust pins: derived from its genesis
-    /// (`NETWORK_IDENTITY.md` NI-R10), the id every spend signature's hash
-    /// binds (NI-Q4). Under `Trust::UNPINNED` it is
-    /// `HARNESS_NETWORK_ID`, the id every harness signer signs under.
+    /// The network this trust pins: its name, and its id derived from its
+    /// genesis (`NETWORK_IDENTITY.md` NI-R10), the id every spend
+    /// signature's hash binds (NI-Q4). The validator takes this one value,
+    /// so the name a persona's id is framed under and the id a signature
+    /// binds come from one pin. Under `Trust::UNPINNED` it is
+    /// `ChainNetwork::HARNESS`: `HARNESS_NETWORK_ID`, the id every harness
+    /// signer signs under, and mainnet's name.
     #[must_use]
-    pub fn network_id(&self) -> NetworkId {
+    pub fn network(&self) -> ChainNetwork {
         match self.genesis.expected_at(BlockHeight::ZERO) {
-            Some(genesis) => network_id_from_genesis(genesis.as_bytes()),
+            Some(genesis) => ChainNetwork::from_genesis(*self.genesis.name(), genesis.as_bytes()),
             #[cfg(any(test, feature = "harness"))]
-            None => HARNESS_NETWORK_ID,
+            None => ChainNetwork::HARNESS,
             #[cfg(not(any(test, feature = "harness")))]
             None => unreachable!("only a harness build has a pin with no genesis"),
         }
+    }
+
+    /// The id of [`Self::network`].
+    #[must_use]
+    pub fn network_id(&self) -> NetworkId {
+        *self.network().id()
     }
 }
 
@@ -86,3 +95,8 @@ impl Trust {
 /// harness builds.
 #[cfg(any(test, feature = "harness"))]
 pub use shekyl_network::HARNESS_NETWORK_ID;
+
+/// The network of a harness chain that mines its own genesis
+/// ([`Trust::UNPINNED`]): [`HARNESS_NETWORK_ID`] and mainnet's name.
+#[cfg(any(test, feature = "harness"))]
+pub const HARNESS_NETWORK: ChainNetwork = ChainNetwork::HARNESS;

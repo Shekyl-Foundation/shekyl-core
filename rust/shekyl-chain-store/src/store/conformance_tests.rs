@@ -185,7 +185,7 @@ where
             seed,
             target,
             references: &references,
-            network: shekyl_chain_rules::HARNESS_NETWORK_ID,
+            network: shekyl_chain_rules::HARNESS_NETWORK,
         },
         env,
         FormAttempt::FIRST,

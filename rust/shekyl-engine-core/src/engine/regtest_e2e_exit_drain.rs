@@ -23,7 +23,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_crypto_pq::account::{account_from_seed, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors,
+};
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, RELEASE_OUTPUTS};
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::send_journal_block::SendState;
@@ -99,8 +101,11 @@ async fn exit_rows(arc: &Wallet) -> Vec<ExitRow> {
         .exit_transfers()
         .iter()
         .map(|row| {
-            assert!(!row.record_differs, "the release's records are its own");
-            assert_eq!(row.details.unspendable, None);
+            assert!(
+                !row.details.record_differs(),
+                "the release's records are its own"
+            );
+            assert_eq!(row.details.unspendable(), None);
             (
                 row.slot,
                 row.details.global_output_index.to_raw(),
@@ -267,6 +272,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     let custody = derive_archival_p_keys(
         &master_seed,
         &derive_exit_keys(&master_seed, NETWORK, SLOT).expect("the slot's exit keys"),
+        &derive_slot_claim_anchors(&master_seed, NETWORK, SLOT),
     )
     .expect("the persona's keys")
     .custody;

@@ -527,7 +527,8 @@ fast wallet scanning.
 
 **cSHAKE256 customizations on the leaf path (`PL-D3`; registry mechanism 1):**
 `shekyl/pqc-leaf-key-v1` (`k = H_ℓ(pqc_pk)`: 64-byte read reduced mod l) and
-`shekyl/pqc-leaf-record-v1` (`record = cSHAKE256(pqc_pk ‖ r_h)`, 32 B).
+`shekyl/pqc-leaf-record-v2` (`record = cSHAKE256(pqc_pk ‖ a ‖ amount_le_u64 ‖ r_h)`,
+32 B; `a` the recipient's claim anchor, `OKC-D2`).
 
 **Secondary derivation (ML-KEM shared secret only, wire pre-filter — FA-6):**
 
@@ -689,17 +690,17 @@ within Bech32m's proven checksum detection range (<1023 characters):
 
 Example structure:
 ```
-shekyl1<version 0x01><spend_key 32B><view_key 32B><ek_bind_tag 16B><checksum>
+shekyl1<version 0x01><spend_key 32B><view_key 32B><msg_sign_pk 48B><claim_anchor 32B><ek_bind_tag 16B><checksum>
 /skpq1<ml_kem_first_592B><checksum>
 /skpq21<ml_kem_last_592B><checksum>
 ```
 
 | Segment | HRP | Raw bytes | Bech32m chars (approx) |
 |---|---|---|---|
-| Classical | `shekyl` | 1 + 64 + 16 = 81 | ~140 |
+| Classical | `shekyl` | 1 + 64 + 48 + 32 + 16 = 161 | ~271 |
 | PQC-A | `skpq` | 592 | ~956 |
 | PQC-B | `skpq2` | 592 | ~957 |
-| **Total** | — | **1265** | **~2055** |
+| **Total** | — | **1345** | **~2186** |
 
 Design notes:
 
@@ -707,7 +708,7 @@ Design notes:
   a compact registry-backed form — tracked in `FOLLOWUPS.md`, "Solo address
   registry", a genesis-consensus decision, not scheduled).
 - The classical segment alone (`shekyl1...`), **without** the 16-byte
-  `ek_bind_tag` (65 B, ~113 chars), is sufficient for view-only wallets,
+  `ek_bind_tag` (145 B, ~245 chars), is sufficient for view-only wallets,
   human identification, and scanning infrastructure. It is a non-payable
   label; the tag exists only to bind PQC segments, which the label lacks.
 - The `/`-separated PQC segments carry the ML-KEM-768 encapsulation key
@@ -719,8 +720,9 @@ Design notes:
   ml_kem_ek)` tuple in `SUBADDRESS_UNDER_PQC.md` §5.7.4 lists `x25519_pk` as
   a *derived* capability, not a carried field — it is not in the payload.)
 - **`ek_bind_tag` binds the PQC segments to the classical segment.** The full
-  address's classical segment carries `cSHAKE256("shekyl/ek-bind-v1",
-  ml_kem_ek)[..16]`. Each segment has an independent Bech32m checksum that
+  address's classical segment carries `frame("shekyl/ek-bind-v2", name_id,
+  [ml_kem_ek])[..16]`, framed under the network's name, so a segment moved
+  under another network's prefixes fails its tag. Each segment has an independent Bech32m checksum that
   detects corruption *within* a segment but nothing *across* them; without the
   tag, a spliced address (classical from one party, PQC from another) decodes
   clean and a payer builds an output to a mismatched encapsulation key (funds
@@ -728,6 +730,15 @@ Design notes:
   rejects on mismatch. It is a splice/transcription detector (16 bytes: 2^128
   classical, 2^64 Grover), not a cryptographic binding against a preimage
   adversary who could substitute the whole address anyway.
+- **`claim_anchor` names the account's claim keys.** It is the 32-byte
+  frame, under the network's name, of the account's two claim public keys
+  (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.2). A payer writes it into each
+  output's PQC leaf record, so that the output can be claimed only by the
+  holder of those keys. An anchor that is not the name frame of its two keys
+  can be written into a record but can never be claimed, since a claim's
+  verifier recomputes the frame with the network's name_id. An address in
+  the layout before the anchor decodes completely, checksums included, and
+  is refused as from an earlier Shekyl version.
 - The three-segment design ensures each individual Bech32m string stays
   within the proven error-detection range of the Bech32m checksum polynomial —
   an invariant now pinned by `const _` compile-time asserts in `address.rs`, so
@@ -736,7 +747,7 @@ Design notes:
   Wallets should support URI-based sharing and clipboard operations. A future
   compact address format (a registry-backed 67-char name) is a tracked
   genesis-consensus follow-up, not a committed plan.
-- Implementation: `rust/shekyl-address/src/address.rs` (`ShekylAddress`
+- Implementation: `rust/shekyl-address/src/address/mod.rs` (`ShekylAddress`
   type with `encode()`, `decode()`, `encode_classical_display()` methods).
 
 ## Why `tx_extra` Is Not Used
