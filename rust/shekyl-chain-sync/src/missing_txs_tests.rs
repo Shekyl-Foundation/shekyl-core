@@ -1067,3 +1067,60 @@ fn a_late_2013_answer_after_the_block_is_filled_closes_nobody_and_offers_nothing
     assert!(offered(&out).is_empty(), "{out:?}");
     assert!(!world.sync.held.contains(world.hash), "nothing is held");
 }
+
+/// The announcer whose reply filled the first round closes while the
+/// block is with the entry, so the block is offered again under the
+/// second, whose 2009 of that round is still out, and the entry finds it
+/// short again. The fill does not end with an announcer left: the round
+/// waits, and when the second's late reply to the first round comes, it
+/// closes nobody and the second is asked for the new round's index.
+///
+/// Red edit: in `ask_for`, end a short fill whenever nobody can be asked
+/// now (leave out the wait on an earlier round's 2009). The fill ends at
+/// the entry's answer, and the second is never asked.
+#[test]
+fn a_round_whose_announcers_all_have_an_earlier_2009_out_waits_for_one() {
+    let mut world = World::new();
+    world.open(2);
+    world.announced_by_all_and_short(&[2], vec![1]);
+    let out = world.advance(ASK_ANOTHER_AFTER);
+    assert_eq!(asked_any(&out).len(), 1, "the second is asked too: {out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    let (first, session) = world.offered_under(&out).expect("filled");
+    assert_eq!(session, 1);
+    let out = world.drive(Event::SessionClosed { session: 1 });
+    let (second, session) = world
+        .offered_under(&out)
+        .expect("offered again at the close");
+    assert_eq!(session, 2);
+    assert_ne!(second, first);
+    let out = world.entry(second, Outcome::MissingBodies { indices: vec![2] });
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    assert!(
+        world.sync.fills.contains_key(&world.hash),
+        "the fill ended with an announcer left"
+    );
+    assert!(!fetched(&out, world.hash), "fetched whole: {out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![2]));
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[2].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+}

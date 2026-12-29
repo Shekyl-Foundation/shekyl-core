@@ -25,7 +25,9 @@
 //! closes its sender, as a body that does not match its header does. A
 //! reply to a 2009 of a round already filled, or of an earlier round, is
 //! dropped without fault, and a session with a 2009 still out for the
-//! block is not asked again.
+//! block is not asked again. When every announcer left has a 2009 of an
+//! earlier round out, the round waits for the first of those to end, and
+//! that session is then asked for this round's indices.
 //!
 //! A fill is in one [`Stage`], and each stage names what ends it. While its
 //! body is on the entry's side (held, offered, or awaiting its bundle
@@ -77,8 +79,11 @@ pub(crate) enum Stage<K> {
     /// The entry found `indices` missing. Within the step, the planner
     /// asks an announcer, or ends the fill.
     Short { indices: Vec<u64> },
-    /// `indices` are asked, and a 2009 of this round is out. Ends at the
-    /// first reply that binds, or when the round's last 2009 ends.
+    /// `indices` are asked, and a 2009 of this round is out; or every
+    /// announcer left has a 2009 of an earlier round out, and the round
+    /// waits for one to end, which frees its session to be asked. Ends at
+    /// the first reply that binds, or when the last 2009 of this round
+    /// ends, or, with none of this round out, when any 2009 ends.
     Asked { indices: Vec<u64>, last: Instant },
 }
 
@@ -171,6 +176,14 @@ impl<K: Copy + Ord> Fill<K> {
         }
     }
 
+    /// Whether an announcer still has a 2009 out for the block, of any
+    /// round: it can be asked again once that one ends.
+    fn announcer_has_one_out(&self) -> bool {
+        self.out
+            .iter()
+            .any(|request| self.announcers.contains(&request.session))
+    }
+
     /// The body to offer: the carried transactions, then those supplied,
     /// in listed order.
     pub(crate) fn offered(&self) -> BlockBody {
@@ -208,7 +221,11 @@ where
     R: Fn(BlockHeight) -> RuleSet,
 {
     /// The entry found `indices` of `block` missing from what `session`
-    /// offered. A block no fill holds starts one with that session.
+    /// offered. A block no fill holds starts one with that session. A
+    /// fill keeps the bundle bodies of the copy the entry was offered: a
+    /// wait for them may have completed that copy since the fill began,
+    /// and offered again without them, the block would wait and ask for
+    /// them again.
     pub(crate) fn fill_missing(
         &mut self,
         session: K,
@@ -216,10 +233,16 @@ where
         body: BlockBody,
         indices: Vec<u64>,
     ) {
-        let fill = self
-            .fills
-            .entry(block)
-            .or_insert_with(|| Fill::new(session, body));
+        let fill = match self.fills.entry(block) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(Fill::new(session, body))
+            }
+            std::collections::btree_map::Entry::Occupied(occupied) => {
+                let fill = occupied.into_mut();
+                fill.body.bundle_bodies = body.bundle_bodies;
+                fill
+            }
+        };
         fill.announced_by(session);
         fill.rounds = fill.rounds.saturating_add(1);
         fill.stage = Stage::Short { indices };
@@ -319,7 +342,14 @@ where
         }
         let Some(session) = fill.next_to_ask(peers) else {
             if short {
-                self.fills.remove(&block);
+                if fill.announcer_has_one_out() {
+                    // Every announcer left has an earlier round's 2009
+                    // out. The round waits for the first to end: that
+                    // session is then asked for this round's indices.
+                    fill.stage = Stage::Asked { indices, last: now };
+                } else {
+                    self.fills.remove(&block);
+                }
             }
             return;
         };
@@ -468,8 +498,9 @@ where
         });
     }
 
-    /// After every step: every fill has a 2009 of its round out, which
-    /// ends at its deadline, or its body is on the entry's side. A fill in
+    /// After every step: every fill has a 2009 of its round out, or an
+    /// announcer's 2009 of an earlier round, each of which ends at its
+    /// deadline, or its body is on the entry's side. A fill in
     /// neither would hold its block from the body planner with nothing to
     /// end it.
     #[cfg(test)]
@@ -483,7 +514,7 @@ where
                     "a fill with the entry whose body is not there: {hash:?}"
                 ),
                 Stage::Asked { .. } => assert!(
-                    fill.current().next().is_some(),
+                    fill.current().next().is_some() || fill.announcer_has_one_out(),
                     "an asked fill with no 2009 out: {hash:?}"
                 ),
                 Stage::Dropped | Stage::Short { .. } => {

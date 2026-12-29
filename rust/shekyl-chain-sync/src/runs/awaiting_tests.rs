@@ -18,7 +18,7 @@ use shekyl_chain_rules::harness::MockSubstrate;
 use shekyl_chain_rules::{form_header, AtHeight, HeaderRecord, HeaderView, Trust};
 use shekyl_draw_rng::RelayRng;
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, SectionRoot, Timestamp};
-use shekyl_wire::{Block, BlockBody, PowBlob};
+use shekyl_wire::{Block, BlockBody, PowBlob, TxBody};
 
 use super::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 use crate::model::{Event, HashClass, Proved, Sync};
@@ -52,6 +52,8 @@ struct Announced {
     body: BlockBody,
     hash: BlockHash,
     bundle: BundleBody,
+    /// The transactions the block lists, whole, in its order.
+    txs: Vec<TxBody>,
 }
 
 impl World {
@@ -161,6 +163,7 @@ impl World {
             },
             hash,
             bundle,
+            txs: Vec::new(),
         }
     }
 
@@ -170,6 +173,14 @@ impl World {
     fn listing_block_with_section(&self, nonce: u32) -> Announced {
         let fixture = chain_of(8);
         let listed: Vec<_> = (21..24).map(|k| listed_on(&fixture, point_at(k))).collect();
+        let txs = listed
+            .iter()
+            .map(|tx| {
+                let mut bytes = Vec::new();
+                tx.write(&mut bytes).expect("the transaction encodes");
+                TxBody::Full(bytes)
+            })
+            .collect();
         let mut block: Block = candidate_on(&fixture, listed).block;
         let top = self.records.last().expect("eight");
         block.header.previous = top.hash;
@@ -196,6 +207,7 @@ impl World {
             },
             hash,
             bundle,
+            txs,
         }
     }
 
@@ -976,6 +988,7 @@ fn bodies_the_store_held_are_not_the_announcers_answer() {
         body,
         hash,
         bundle: low.clone(),
+        txs: Vec::new(),
     });
     assert_eq!(asked(&out), vec![(1, hash, 2)]);
     let out = world.drive(
@@ -1207,4 +1220,77 @@ fn a_listing_block_with_a_silent_first_announcer_has_the_next_asked_for_its_bund
         .get(&block.hash)
         .expect("it is being filled");
     assert_eq!(fill.announcers, vec![1, 2, 3]);
+}
+
+/// A block being filled that waited for its bundle body is offered with
+/// it, found short, and asked for what is missing. Once the reply fills
+/// it, it is offered again with the bundle body it already has: it does
+/// not wait, and the bundle body is not asked for again.
+///
+/// Red edit: in `fill_missing`, leave out keeping the offered copy's
+/// bundle bodies. The filled block waits again, and a second 2016 goes
+/// out.
+#[test]
+fn a_filled_block_is_offered_again_with_the_bundle_body_it_waited_for() {
+    let mut world = World::new();
+    let block = world.listing_block_with_section(921);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    let bundle = block.bundle.as_bytes().to_vec();
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: vec![bundle.clone()],
+        },
+        Duration::from_secs(1),
+    );
+    let tag = out
+        .iter()
+        .find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == block.hash)
+                .map(|arrival| arrival.tag),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("offered once its bundle body came: {out:?}"));
+    let out = world.drive(
+        Event::Entry {
+            tag,
+            outcome: crate::Outcome::MissingBodies {
+                indices: vec![0, 1, 2],
+            },
+        },
+        Duration::from_secs(2),
+    );
+    assert!(
+        out.iter()
+            .any(|command| matches!(command, Command::RequestMissingTxs { session: 1, .. })),
+        "the announcer is asked: {out:?}"
+    );
+    let out = world.drive(
+        Event::MissingTxs {
+            session: 1,
+            block: block.hash,
+            txs: block.txs.clone(),
+        },
+        Duration::from_secs(3),
+    );
+    assert!(
+        asked(&out).is_empty(),
+        "the bundle body is asked again: {out:?}"
+    );
+    let carried = out
+        .iter()
+        .find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == block.hash)
+                .map(|arrival| arrival.body.bundle_bodies.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("offered again once filled: {out:?}"));
+    assert_eq!(carried, vec![bundle]);
+    assert!(closed(&out).is_empty(), "{out:?}");
 }
