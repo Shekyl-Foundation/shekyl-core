@@ -206,6 +206,7 @@ would mean changing a frozen constant. The archiver's levers are holdings size
 and replication depth. It is the third force in D3's holdings-size triangle.
 Stranded amounts never mint.
 
+Historical control only. These figures support no finding or parameter choice.
 OQ-1 (D3 round §12.8) — provisional A2 distribution probe: is deleting the
 curve_milli plateau DISTRIBUTION-NEUTRAL in equilibrium? Hypothesis:
 distribution(cap-deleted) == distribution(cap-kept + rational splitting).
@@ -234,6 +235,7 @@ who do not optimize. That is R1's distortion wearing a defense's name.
 Caveat for R3: the deep-r zeros in the SplitDodge regime are why min_holding must
 be sized against quantization — the dodge is self-limiting, not unconditional.
 
+Historical control only. These figures support no finding or parameter choice.
 OQ-2 (D3 round §12.8) — sizing the R3 minimum-holding admission floor.
 Boundary (production chain, not a closed form): min_holding(r) = least h whose
 h x scarcity_micro(r) reaches one milli ≈ ceil(r/1000) — the mirror of the
@@ -275,6 +277,7 @@ Linear      512        210551877       0.0403            0.0
 Plateau        4        210349795       0.0403            0.0
 Plateau      512         25312000       0.2515            0.3
 
+Historical control only. These figures support no finding or parameter choice.
 A2 — distributional shift (W6) at baseline_steady_st n=210555. Scarcity bands [(100, 2), (600, 6), (200, 50), (100, 3000)] (per mille, r). Reward in SKL per epoch.
  shards        r  work_mil    share PRE   share POST    reward SKL
      16        2      8000      0.01302      0.01298      2.622018
@@ -334,6 +337,7 @@ such a flood pays (it does not, once the reopen-(c) fee-floor lands). So the swi
 closed ECONOMICALLY, not structurally — Stage 3 should freeze the shape
 knowing that, rather than on the stronger claim that no lever exists.
 
+Historical control only. These figures support no finding or parameter choice.
 A4 — W9 output-stuffing ROI (§12.2, DQ-2C): SERVED-WORK capture (the D2 pool
 is distributed by served work per bond, NOT by stake). Attacker serves the Δn
 stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,
@@ -376,6 +380,7 @@ variation: one fee-floor sized for the worst regime over-charges benign traffic
 virtual-weight surcharge rides the fee market over time; an atomic constant rots)
 — but weight alone can't erase the cross-regime spread.
 
+Historical control only. These figures support no finding or parameter choice.
 A4 — W9 output-stuffing ROI (§12.2, DQ-2C): SERVED-WORK capture (the D2 pool
 is distributed by served work per bond, NOT by stake). Attacker serves the Δn
 stuffed shards at r=1 and captures reward_share_floor(pool(n+Δn), their work,

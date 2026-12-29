@@ -130,20 +130,31 @@ pub(crate) fn reward_percentiles_skl(
     budget: u64,
     sigma: u64,
 ) -> Option<[f64; 3]> {
+    percentiles(ordered_work, count).map(|ranks| {
+        ranks
+            .map(|work| reward_share_floor(budget, work, sigma) as f64 / crate::burden::COIN as f64)
+    })
+}
+
+/// Nearest ranks in an ascending (value, multiplicity) histogram.
+pub(crate) fn percentiles(
+    ordered: impl Iterator<Item = (u64, u64)>,
+    count: u64,
+) -> Option<[u64; 3]> {
     if count == 0 {
         return None;
     }
     let mut cumulative = 0;
-    let mut ranks = [0.; 3];
+    let mut ranks = [0; 3];
     let mut pending = [1u128, 5, 9].into_iter().zip(&mut ranks).peekable();
-    for (work, n) in ordered_work {
+    for (value, n) in ordered {
         cumulative += n;
         while let Some((tenth, _)) = pending.peek() {
             if u128::from(cumulative) * 10 < u128::from(count) * tenth {
                 break;
             }
-            let (_, value) = pending.next().expect("peeked percentile");
-            *value = reward_share_floor(budget, work, sigma) as f64 / crate::burden::COIN as f64;
+            let (_, slot) = pending.next().expect("peeked percentile");
+            *slot = value;
         }
     }
     assert_eq!(cumulative, count);
