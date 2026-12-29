@@ -58,33 +58,43 @@ fn claim_classify_maps_the_refusal_taxonomy() {
         .tick_outcome(),
         ClaimTickOutcome::Yield
     ));
-    assert!(matches!(
-        E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs))).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
+    // Both outcomes carry the epoch of the chain state the claim read.
+    assert_eq!(
+        E::Claim(O::Stake(SE::EmissionClaim(C::NoClaimableEpochs {
+            read_in: 6
+        })))
+        .tick_outcome(),
+        ClaimTickOutcome::Idle { read_in: 6 }
+    );
     // The orchestrator sizes the claim before the actor, so the same two
     // outcomes arrive as `Shape` on the production path.
-    assert!(matches!(
-        E::Claim(O::Shape(C::NoClaimableEpochs)).tick_outcome(),
-        ClaimTickOutcome::Idle
-    ));
+    assert_eq!(
+        E::Claim(O::Shape(C::NoClaimableEpochs { read_in: 6 })).tick_outcome(),
+        ClaimTickOutcome::Idle { read_in: 6 }
+    );
     let deferred_epochs = vec![(7, 100), (8, 200)];
     for deferred in [
         E::Claim(O::Stake(SE::EmissionClaim(C::ValueDeferred {
             value_deferred: deferred_epochs.clone(),
             total_reward: 300,
             fee: 1_000,
+            read_in: 9,
         }))),
         E::Claim(O::Shape(C::ValueDeferred {
             value_deferred: deferred_epochs.clone(),
             total_reward: 300,
             fee: 1_000,
+            read_in: 9,
         })),
     ] {
-        match deferred.tick_outcome() {
-            ClaimTickOutcome::Deferred(held) => assert_eq!(held, deferred_epochs),
-            _ => panic!("ValueDeferred must classify as Deferred"),
-        }
+        assert_eq!(
+            deferred.tick_outcome(),
+            ClaimTickOutcome::Deferred {
+                held: deferred_epochs.clone(),
+                read_in: 9
+            },
+            "ValueDeferred must classify as Deferred"
+        );
     }
     assert!(matches!(
         E::NotStaker.tick_outcome(),
@@ -344,7 +354,8 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
         super::super::super::pending_post_gate::UserPendingPost::CollectUnstaked,
         &pending_gate,
     );
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     {
         let s = state.lock().expect("state");
         assert_eq!(
@@ -358,7 +369,8 @@ async fn claim_leg_yields_while_user_work_is_in_flight() {
     // Registration dropped: the same fire proceeds past the skip and
     // reaches the daemon (unreachable here → fault), proving the earlier
     // yield was the foreground gauge and nothing else.
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         1,
@@ -391,8 +403,10 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
     // A completed evaluation for this settled epoch already exists: any
     // tip inside the same epoch is a deterministic no-op.
     state.lock().expect("state").evaluated_at_epoch = Some(settled);
-    leg.fire(tip).await;
-    leg.fire(tip + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + 1))
+        .await;
     {
         let s = state.lock().expect("state");
         assert_eq!(s.consecutive_faults, 0, "same epoch: gated, no attempt");
@@ -403,7 +417,8 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
     // not a new stop, so it reopens nothing. Red edit: compare the two sets
     // for equality, and the leg looks again on every advance.
     state.lock().expect("state").evaluated_stops = [7].into();
-    leg.fire(tip + 2).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + 2))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         0,
@@ -412,7 +427,8 @@ async fn claim_leg_evaluates_once_per_settled_epoch() {
 
     // The next settlement close opens the gate (observable on this rig
     // as the daemon round-trip faulting).
-    leg.fire(tip + blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip + blocks))
+        .await;
     assert_eq!(
         state.lock().expect("state").consecutive_faults,
         1,
@@ -453,14 +469,16 @@ async fn the_claim_leg_clears_a_sleep_once_its_epoch_has_settled() {
     // alarm's own check.
     state.lock().expect("state").evaluated_at_epoch = Some(10);
 
-    leg.fire(10 * blocks + 3).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks + 3))
+        .await;
     assert_eq!(
         slept(),
         Some(OperatorAlarm::SleptWhileServing { epoch: Some(10) }),
         "cleared while the epoch the machine woke in was still open"
     );
     state.lock().expect("state").evaluated_at_epoch = Some(11);
-    leg.fire(11 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks))
+        .await;
     assert_eq!(slept(), None, "its epoch settled and the alarm stood");
 }
 
@@ -510,7 +528,8 @@ async fn a_stopped_persona_claims_while_bonded_and_not_after_its_release() {
             state: Arc::clone(&state),
         };
         async move {
-            leg.fire(tip).await;
+            leg.fire(crate::engine::test_support::chain_with_tip(tip))
+                .await;
             let s = state.lock().expect("state");
             (s.consecutive_faults, s.evaluated_at_epoch)
         }
@@ -654,18 +673,22 @@ async fn a_later_admission_completes_only_the_close_its_claim_was_sent_for() {
     claim_on_its_way(&state, &OperatorAlarms::new(), 10, slot, &[]);
     gate.offers
         .remember(RecordKind::Claim, id, OfferStanding::Unjudged);
-    leg.fire(10 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks))
+        .await;
     assert_eq!(read(), (0, None), "queued: still due");
     gate.offers
         .remember(RecordKind::Claim, id, OfferStanding::Admitted);
-    leg.fire(10 * blocks + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(10 * blocks + 1))
+        .await;
     assert_eq!(read(), (0, Some(10)), "admitted: this close is done");
 
-    leg.fire(11 * blocks).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks))
+        .await;
     assert_eq!(read(), (0, Some(10)), "the next close is not claimed by it");
 
     gate.offers.keep_held(&PendingPostBlock::empty());
-    leg.fire(11 * blocks + 1).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(11 * blocks + 1))
+        .await;
     assert_eq!(read(), (1, Some(10)), "its record gone: evaluated again");
 }
 
@@ -691,7 +714,8 @@ async fn a_claimant_completed_this_close_is_not_evaluated_again() {
         alarms: Arc::new(OperatorAlarms::new()),
         state: Arc::clone(&state),
     };
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     let s = state.lock().expect("state");
     assert_eq!(
         s.consecutive_faults, 0,
@@ -734,6 +758,112 @@ async fn with_no_settled_epoch(
     engine.replace_daemon(daemon)
 }
 
+/// **A finding names the epoch of the chain it read, not the fire's tip**
+/// (`STAKE_LIFECYCLE.md` §4, claims first). The wallet's tip has crossed into
+/// the next settlement epoch while its node's chain has not, as after a reorg
+/// to a shorter chain: the claim source it reads is from before the boundary.
+/// The evaluation finds nothing owed on that chain, and its finding stands for
+/// the epoch that chain was read in, not for the tip's. An exit that would
+/// connect in the tip's epoch then waits for a reading of its own epoch.
+///
+/// Red edit: record the fire's `settled` in the leg instead of the outcome's
+/// `read_in`. The finding then stands for the tip's epoch, which the chain it
+/// read had not reached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finding_names_the_epoch_its_chain_was_read_in() {
+    let slot = PSlot::from_raw(3);
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 83).await;
+    seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let gate = engine.pending_gate.clone();
+    let arc = Arc::new(RwLock::new(engine));
+    let read_in = shekyl_archival_retention::settlement_epoch_at_height(CHAIN_COUNT);
+    let tip = shekyl_archival_retention::SettlementSchedule::effective().open_height(read_in + 1);
+    // The persona whose exit waits for the finding: stopped, still bonded.
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
+
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::new(std::sync::Mutex::new(ClaimLegState::default())),
+    };
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
+    assert_eq!(
+        gate.no_claim_owed(slot, read_in)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(read_in),
+        "the evaluation found nothing owed on the chain it read"
+    );
+    assert_eq!(
+        gate.no_claim_owed(slot, read_in + 1),
+        None,
+        "a finding read in an earlier epoch does not stand for the tip's"
+    );
+}
+
+/// **The leg reads the epoch of the next block** (`STAKE_LIFECYCLE.md` §4,
+/// claims first). Fired as the driver fires it, with the count built from
+/// the daemon's tip, on a chain whose tip is the last block of epoch `E`,
+/// the leg evaluates in `E + 1`: the epoch a release built on that chain
+/// connects in, and the one the claim source reports. Its finding for the
+/// stopped persona is read in `E + 1`.
+///
+/// Red edit: compute the connecting epoch from the tip
+/// (`epoch_at(count.tip())` in `SettlementSchedule::connecting_epoch`). The
+/// leg then evaluates in `E` on that block.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_leg_evaluates_in_the_epoch_of_the_next_block() {
+    use crate::engine::emission_claim::test_fixtures::source_at_count;
+
+    let slot = PSlot::from_raw(3);
+    let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 89).await;
+    seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
+    let engine = with_no_settled_epoch(engine).await;
+    let gate = engine.pending_gate.clone();
+    let schedule = shekyl_archival_retention::SettlementSchedule::effective();
+    let epoch = 3;
+    let last = schedule.last_block(epoch);
+    let count = crate::engine::test_support::chain_with_tip(last);
+    assert_eq!(
+        shekyl_archival_retention::settlement_epoch_at_height(last),
+        epoch,
+        "premise: the tip is the last block of the epoch"
+    );
+    engine
+        .daemon()
+        .set_claim_source(&source_at_count(count.to_raw(), Vec::new(), Vec::new()));
+    let arc = Arc::new(RwLock::new(engine));
+    arc.read()
+        .await
+        .persist_stop(slot)
+        .await
+        .expect("save the stop");
+    let state = Arc::new(std::sync::Mutex::new(ClaimLegState::default()));
+    let mut leg = EpochClaimLeg {
+        engine: Arc::downgrade(&arc),
+        alarms: Arc::new(OperatorAlarms::new()),
+        state: Arc::clone(&state),
+    };
+
+    leg.fire(count).await;
+    assert_eq!(
+        state.lock().expect("state").evaluated_at_epoch,
+        Some(epoch + 1),
+        "the leg evaluates in the epoch of the next block"
+    );
+    assert_eq!(
+        gate.no_claim_owed(slot, epoch + 1)
+            .map(crate::engine::pending_post_gate::NoClaimOwed::read_in),
+        Some(epoch + 1),
+        "the finding is read in the epoch a release connects in"
+    );
+}
+
 /// Claim, stop, confirmation, all inside one settled epoch: the stop reopens
 /// the evaluation the claim had completed, and the finding that nothing more
 /// is owed is what the persona's exit waits for. Without it an exit whose
@@ -761,7 +891,8 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         alarms,
         state: Arc::clone(&state),
     };
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert_eq!(
         gate.no_claim_owed(slot, settled),
         None,
@@ -773,7 +904,8 @@ async fn a_stop_after_a_claim_reopens_the_evaluation() {
         .persist_stop(slot)
         .await
         .expect("save the stop");
-    leg.fire(tip).await;
+    leg.fire(crate::engine::test_support::chain_with_tip(tip))
+        .await;
     assert!(
         gate.no_claim_owed(slot, settled).is_some(),
         "the exit has its finding inside the same settled epoch"
@@ -806,7 +938,8 @@ async fn a_new_bond_with_no_settled_epoch_is_not_behind() {
         state: Arc::clone(&state),
     };
     for _ in 0..CLAIM_FAULT_ALARM_THRESHOLD {
-        leg.fire(CHAIN_COUNT - 1).await;
+        leg.fire(crate::engine::test_support::chain_with_tip(CHAIN_COUNT - 1))
+            .await;
     }
 
     let board = alarms.board();

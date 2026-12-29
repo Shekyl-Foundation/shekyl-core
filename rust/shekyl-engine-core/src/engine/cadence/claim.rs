@@ -33,7 +33,7 @@ use super::{CadenceLeg, WeakEngine};
 use shekyl_engine_state::pending_post_block::RecordKind;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{ChainCount, PCanonicalId};
 
 /// Consecutive claim-leg faults before
 /// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
@@ -433,12 +433,15 @@ where
         WatchedRows::parked_by(CadencePark::Claim)
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let alarms = Arc::clone(&self.alarms);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // The epoch of the next block on this chain: the one a claim
+            // source reports as settled, and the one a release built now
+            // connects in (`connecting_epoch`, defined once).
+            let settled = shekyl_archival_retention::connecting_epoch(count).to_raw();
             // A sleep while serving stands until the epoch the machine woke
             // in has settled, and this leg is what sees epochs close. Before
             // the once-per-close return, and with no engine: the alarm's
@@ -651,11 +654,15 @@ where
                     Err(e) => e,
                 };
                 match e.tick_outcome() {
-                    ClaimTickOutcome::Idle => {
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                    // The evidence is of the chain state the claim read, in
+                    // its own epoch, not of this fire's tip: the exit
+                    // compares it with the epoch it would connect in
+                    // (`STAKE_LIFECYCLE.md` §4, claims first).
+                    ClaimTickOutcome::Idle { read_in } => {
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
                     }
-                    ClaimTickOutcome::Deferred(held) => {
+                    ClaimTickOutcome::Deferred { held, read_in } => {
                         tracing::debug!(
                             p_slot = p_slot.index(),
                             held = ?held,
@@ -664,7 +671,7 @@ where
                         );
                         // Not owed: a claim is sent only when its reward
                         // exceeds its fee, so an exit does not wait for this.
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }
                     ClaimTickOutcome::Yield => every_one_completed = false,

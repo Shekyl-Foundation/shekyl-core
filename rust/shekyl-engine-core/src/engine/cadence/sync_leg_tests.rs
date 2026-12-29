@@ -88,9 +88,15 @@ impl Rig {
         }
     }
 
-    /// The driver's poll found the daemon at `tip`.
-    async fn advance(&mut self, tip: u64) {
-        self.leg.as_mut().expect("the leg runs").fire(tip).await;
+    /// The driver's poll found the daemon holding `count` blocks, its tip
+    /// the last of them.
+    async fn advance(&mut self, count: u64) {
+        let tip = count.checked_sub(1).expect("the daemon holds a block");
+        self.leg
+            .as_mut()
+            .expect("the leg runs")
+            .fire(crate::engine::test_support::chain_with_tip(tip))
+            .await;
     }
 
     /// The driver's poll found a synchronized daemon at `top` without its
@@ -719,7 +725,7 @@ async fn a_block_after_a_shrink_is_scanned_before_the_old_peak_returns() {
     let kept = usize::try_from(SHORTER - 1).expect("fits");
     rig.daemon.replace_chain_from(SHORTER, Vec::new());
     rig.follow_top(ObservedTop {
-        count: SHORTER,
+        count: shekyl_types::ChainCount::from_raw(SHORTER),
         top_hash: served[kept].block.hash(),
     })
     .await;
@@ -785,7 +791,10 @@ async fn a_syncing_daemon_below_the_ledger_does_not_take_it_back() {
 fn the_ledger_is_off_the_top_only_ahead_of_it_or_on_another_block_at_its_count() {
     let a = BlockHash::from_bytes([0x01; 32]);
     let b = BlockHash::from_bytes([0x02; 32]);
-    let top = |count| ObservedTop { count, top_hash: a };
+    let top = |count| ObservedTop {
+        count: shekyl_types::ChainCount::from_raw(count),
+        top_hash: a,
+    };
     let stamp = |count, hash| Some((ChainCount::from_raw(count), hash));
     assert!(
         !ledger_off_the_top(stamp(10, Some(a)), top(10)),
@@ -830,7 +839,7 @@ async fn a_declined_top_check_is_asked_again_at_the_next_poll() {
     rig.daemon.replace_chain_from(COUNT - 1, heavier);
     rig.daemon.set_daemon_syncing(true);
     let top = ObservedTop {
-        count: COUNT,
+        count: shekyl_types::ChainCount::from_raw(COUNT),
         top_hash: new_top,
     };
     rig.follow_top(top).await;

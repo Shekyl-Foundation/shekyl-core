@@ -54,7 +54,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Weak};
 
 use shekyl_engine_file::WalletFile;
-use shekyl_types::ShardId;
+use shekyl_types::{ChainCount, ShardId};
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 
@@ -229,8 +229,10 @@ impl CadenceLeg for BodyStoreLeg {
         shekyl_operator_alarm::WatchedRows::NONE
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
-        self.tips.send_replace(Some(tip));
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        // The runner reads the count as its chain height (FOLLOWUPS: the
+        // raw-height sweep).
+        self.tips.send_replace(Some(count.to_raw()));
         let finished = self.runner.take_if(|runner| runner.is_finished());
         Box::pin(async move {
             // The runner ends on its own only when the wallet has gone, or
@@ -473,7 +475,7 @@ mod tests {
                 }
             },
         );
-        drop(leg.fire(10));
+        drop(leg.fire(crate::engine::test_support::chain_with_tip(10)));
         running.recv().await.expect("the pass started");
         Box::new(leg).teardown().await;
         assert!(
@@ -495,7 +497,7 @@ mod tests {
         }
         // The driver runs `fire` on a task of its own and parks the leg when
         // that task panics; this is that task.
-        let joined = tokio::spawn(leg.fire(11)).await;
+        let joined = tokio::spawn(leg.fire(crate::engine::test_support::chain_with_tip(11))).await;
         let panic = joined.expect_err("the next fire re-raises the runner's panic");
         assert!(panic.is_panic());
     }
