@@ -1,205 +1,205 @@
 
 ==== shekyl-engine-state::ledger_iai ====
 ledger_iai::ledger::hot_path_bench_ledger_postcard_serialize with_setup_0:(build_ledger(100))
-  Instructions:                     4434641|4434341              (+0.00677%) [+1.00007x]
-  L1 Hits:                          5026049|5025837              (+0.00422%) [+1.00004x]
-  LL Hits:                                6|10                   (-40.0000%) [-1.66667x]
-  RAM Hits:                            1429|1435                 (-0.41812%) [-1.00420x]
-  Total read+write:                 5027484|5027282              (+0.00402%) [+1.00004x]
-  Estimated Cycles:                 5076094|5076112              (-0.00035%) [-1.00000x]
+  Instructions:                     4434641|4434641              (No change)
+  L1 Hits:                          5026049|5026049              (No change)
+  LL Hits:                                6|6                    (No change)
+  RAM Hits:                            1429|1429                 (No change)
+  Total read+write:                 5027484|5027484              (No change)
+  Estimated Cycles:                 5076094|5076094              (No change)
 ledger_iai::ledger::hot_path_bench_ledger_postcard_serialize with_setup_1:(build_ledger(1_000))
-  Instructions:                    44372417|44369417             (+0.00676%) [+1.00007x]
-  L1 Hits:                         50402369|50400361             (+0.00398%) [+1.00004x]
-  LL Hits:                             1103|1105                 (-0.18100%) [-1.00181x]
-  RAM Hits:                           11261|11265                (-0.03551%) [-1.00036x]
-  Total read+write:                50414733|50412731             (+0.00397%) [+1.00004x]
-  Estimated Cycles:                50802019|50800161             (+0.00366%) [+1.00004x]
+  Instructions:                    44372417|44372417             (No change)
+  L1 Hits:                         50402369|50402369             (No change)
+  LL Hits:                             1103|1103                 (No change)
+  RAM Hits:                           11261|11261                (No change)
+  Total read+write:                50414733|50414733             (No change)
+  Estimated Cycles:                50802019|50802019             (No change)
 ledger_iai::ledger::hot_path_bench_ledger_postcard_serialize with_setup_2:(build_ledger(10_000))
-  Instructions:                   443086918|443056918            (+0.00677%) [+1.00007x]
-  L1 Hits:                        502209799|502189791            (+0.00398%) [+1.00004x]
-  LL Hits:                             1135|1137                 (-0.17590%) [-1.00176x]
-  RAM Hits:                           99653|99657                (-0.00401%) [-1.00004x]
-  Total read+write:               502310587|502290585            (+0.00398%) [+1.00004x]
-  Estimated Cycles:               505703329|505683471            (+0.00393%) [+1.00004x]
+  Instructions:                   443086918|443086918            (No change)
+  L1 Hits:                        502209799|502209799            (No change)
+  LL Hits:                             1135|1135                 (No change)
+  RAM Hits:                           99653|99653                (No change)
+  Total read+write:               502310587|502310587            (No change)
+  Estimated Cycles:               505703329|505703329            (No change)
 ledger_iai::ledger::hot_path_bench_ledger_postcard_deserialize with_setup_0:(build_bytes(100))
-  Instructions:                     4924796|4923494              (+0.02644%) [+1.00026x]
-  L1 Hits:                          5712578|5711175              (+0.02457%) [+1.00025x]
-  LL Hits:                              250|254                  (-1.57480%) [-1.01600x]
-  RAM Hits:                            1704|1701                 (+0.17637%) [+1.00176x]
-  Total read+write:                 5714532|5713130              (+0.02454%) [+1.00025x]
-  Estimated Cycles:                 5773468|5771980              (+0.02578%) [+1.00026x]
+  Instructions:                     4924796|4924796              (No change)
+  L1 Hits:                          5712578|5712578              (No change)
+  LL Hits:                              250|250                  (No change)
+  RAM Hits:                            1704|1704                 (No change)
+  Total read+write:                 5714532|5714532              (No change)
+  Estimated Cycles:                 5773468|5773468              (No change)
 ledger_iai::ledger::hot_path_bench_ledger_postcard_deserialize with_setup_1:(build_bytes(1_000))
-  Instructions:                    49231002|49218000             (+0.02642%) [+1.00026x]
-  L1 Hits:                         57101587|57087589             (+0.02452%) [+1.00025x]
-  LL Hits:                             3084|3083                 (+0.03244%) [+1.00032x]
-  RAM Hits:                           11031|11028                (+0.02720%) [+1.00027x]
-  Total read+write:                57115702|57101700             (+0.02452%) [+1.00025x]
-  Estimated Cycles:                57503092|57488984             (+0.02454%) [+1.00025x]
+  Instructions:                    49231002|49231002             (No change)
+  L1 Hits:                         57101587|57101587             (No change)
+  LL Hits:                             3084|3084                 (No change)
+  RAM Hits:                           11031|11031                (No change)
+  Total read+write:                57115702|57115702             (No change)
+  Estimated Cycles:                57503092|57503092             (No change)
 ledger_iai::ledger::hot_path_bench_ledger_postcard_deserialize with_setup_2:(build_bytes(10_000))
-  Instructions:                   492777939|492647937            (+0.02639%) [+1.00026x]
-  L1 Hits:                        571621602|571481601            (+0.02450%) [+1.00024x]
-  LL Hits:                            90515|90514                (+0.00110%) [+1.00001x]
+  Instructions:                   492777939|492777939            (No change)
+  L1 Hits:                        571621602|571621602            (No change)
+  LL Hits:                            90515|90515                (No change)
   RAM Hits:                          174936|174936               (No change)
-  Total read+write:               571887053|571747051            (+0.02449%) [+1.00024x]
-  Estimated Cycles:               578196937|578056931            (+0.02422%) [+1.00024x]
+  Total read+write:               571887053|571887053            (No change)
+  Estimated Cycles:               578196937|578196937            (No change)
 
-Gungraun result: Ok. 6 without regressions; 0 regressed; 0 filtered; 6 benchmarks finished in 28.7064s
+Gungraun result: Ok. 6 without regressions; 0 regressed; 0 filtered; 6 benchmarks finished in 34.9236s
 
 ==== shekyl-engine-state::balance_iai ====
 balance_iai::balance::hot_path_bench_balance_compute with_setup_0:(build_transfers(100))
-  Instructions:                        2083|1946                 (+7.04008%) [+1.07040x]
-  L1 Hits:                             2628|2496                 (+5.28846%) [+1.05288x]
-  LL Hits:                              250|223                  (+12.1076%) [+1.12108x]
-  RAM Hits:                              44|42                   (+4.76190%) [+1.04762x]
-  Total read+write:                    2922|2761                 (+5.83122%) [+1.05831x]
-  Estimated Cycles:                    5418|5081                 (+6.63255%) [+1.06633x]
+  Instructions:                        2083|2083                 (No change)
+  L1 Hits:                             2628|2628                 (No change)
+  LL Hits:                              250|250                  (No change)
+  RAM Hits:                              44|44                   (No change)
+  Total read+write:                    2922|2922                 (No change)
+  Estimated Cycles:                    5418|5418                 (No change)
 balance_iai::balance::hot_path_bench_balance_compute with_setup_1:(build_transfers(1_000))
-  Instructions:                       16881|15508                (+8.85349%) [+1.08853x]
-  L1 Hits:                            21122|19629                (+7.60609%) [+1.07606x]
-  LL Hits:                             2012|1886                 (+6.68081%) [+1.06681x]
-  RAM Hits:                              44|42                   (+4.76190%) [+1.04762x]
-  Total read+write:                   23178|21557                (+7.51960%) [+1.07520x]
-  Estimated Cycles:                   32722|30529                (+7.18333%) [+1.07183x]
+  Instructions:                       16881|16881                (No change)
+  L1 Hits:                            21122|21122                (No change)
+  LL Hits:                             2012|2012                 (No change)
+  RAM Hits:                              44|44                   (No change)
+  Total read+write:                   23178|23178                (No change)
+  Estimated Cycles:                   32722|32722                (No change)
 balance_iai::balance::hot_path_bench_balance_compute with_setup_2:(build_transfers(10_000))
-  Instructions:                      164815|151067               (+9.10060%) [+1.09101x]
-  L1 Hits:                           205618|190625               (+7.86518%) [+1.07865x]
-  LL Hits:                            20012|18761                (+6.66809%) [+1.06668x]
-  RAM Hits:                              44|42                   (+4.76190%) [+1.04762x]
-  Total read+write:                  225674|209428               (+7.75732%) [+1.07757x]
-  Estimated Cycles:                  307218|285900               (+7.45645%) [+1.07456x]
+  Instructions:                      164815|164815               (No change)
+  L1 Hits:                           205618|205618               (No change)
+  LL Hits:                            20012|20012                (No change)
+  RAM Hits:                              44|44                   (No change)
+  Total read+write:                  225674|225674               (No change)
+  Estimated Cycles:                  307218|307218               (No change)
 
-Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 51.0459s
+Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 64.8283s
 
 ==== shekyl-engine-file::open_iai ====
 open_iai::open_cold::crypto_bench_wallet_open_cold kat_kdf:(prepared_wallet())
-  Instructions:                     1975778|1975785              (-0.00035%) [-1.00000x]
-  L1 Hits:                          2479382|2479097              (+0.01150%) [+1.00011x]
-  LL Hits:                            22954|23274                (-1.37492%) [-1.01394x]
-  RAM Hits:                            1023|1016                 (+0.68898%) [+1.00689x]
-  Total read+write:                 2503359|2503387              (-0.00112%) [-1.00001x]
-  Estimated Cycles:                 2629957|2631027              (-0.04067%) [-1.00041x]
+  Instructions:                     1975778|1975778              (No change)
+  L1 Hits:                          2479006|2479382              (-0.01517%) [-1.00015x]
+  LL Hits:                            23330|22954                (+1.63806%) [+1.01638x]
+  RAM Hits:                            1023|1023                 (No change)
+  Total read+write:                 2503359|2503359              (No change)
+  Estimated Cycles:                 2631461|2629957              (+0.05719%) [+1.00057x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 0.40357s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 0.50434s
 
 ==== shekyl-scanner::scan_block_iai ====
 scan_block_iai::scan_block::hot_path_bench_scan_block_process_outputs with_setup_0:(build_state_and_outputs(0))
   Instructions:                         585|585                  (No change)
-  L1 Hits:                              848|849                  (-0.11779%) [-1.00118x]
+  L1 Hits:                              848|848                  (No change)
   LL Hits:                               10|10                   (No change)
-  RAM Hits:                              39|38                   (+2.63158%) [+1.02632x]
+  RAM Hits:                              39|39                   (No change)
   Total read+write:                     897|897                  (No change)
-  Estimated Cycles:                    2263|2229                 (+1.52535%) [+1.01525x]
+  Estimated Cycles:                    2263|2263                 (No change)
 scan_block_iai::scan_block::hot_path_bench_scan_block_process_outputs with_setup_1:(build_state_and_outputs(5))
   Instructions:                      228050|228050               (No change)
-  L1 Hits:                           259817|259822               (-0.00192%) [-1.00002x]
-  LL Hits:                              104|100                  (+4.00000%) [+1.04000x]
-  RAM Hits:                             169|168                  (+0.59524%) [+1.00595x]
+  L1 Hits:                           259818|259817               (+0.00038%) [+1.00000x]
+  LL Hits:                              103|104                  (-0.96154%) [-1.00971x]
+  RAM Hits:                             169|169                  (No change)
   Total read+write:                  260090|260090               (No change)
-  Estimated Cycles:                  266252|266202               (+0.01878%) [+1.00019x]
+  Estimated Cycles:                  266248|266252               (-0.00150%) [-1.00002x]
 scan_block_iai::scan_block::hot_path_bench_scan_block_process_outputs with_setup_2:(build_state_and_outputs(50))
-  Instructions:                     2277564|2277613              (-0.00215%) [-1.00002x]
-  L1 Hits:                          2621269|2621328              (-0.00225%) [-1.00002x]
-  LL Hits:                             1595|1587                 (+0.50410%) [+1.00504x]
-  RAM Hits:                             938|939                  (-0.10650%) [-1.00107x]
-  Total read+write:                 2623802|2623854              (-0.00198%) [-1.00002x]
-  Estimated Cycles:                 2662074|2662128              (-0.00203%) [-1.00002x]
+  Instructions:                     2277694|2277564              (+0.00571%) [+1.00006x]
+  L1 Hits:                          2621424|2621269              (+0.00591%) [+1.00006x]
+  LL Hits:                             1585|1595                 (-0.62696%) [-1.00631x]
+  RAM Hits:                             938|938                  (No change)
+  Total read+write:                 2623947|2623802              (+0.00553%) [+1.00006x]
+  Estimated Cycles:                 2662179|2662074              (+0.00394%) [+1.00004x]
 
-Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 1.00513s
+Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 1.30619s
 
 ==== shekyl-tx-builder::transfer_e2e_iai ====
 transfer_e2e_iai::transfer_e2e::crypto_bench_bulletproofs_plus_2_outputs bp_plus_2_outputs:(fresh_2out_commitments())
-  Instructions:                   298117293|298117726            (-0.00015%) [-1.00000x]
-  L1 Hits:                        396165952|396164604            (+0.00034%) [+1.00000x]
-  LL Hits:                          1068224|1071727              (-0.32686%) [-1.00328x]
-  RAM Hits:                           24871|24904                (-0.13251%) [-1.00133x]
-  Total read+write:               397259047|397261235            (-0.00055%) [-1.00001x]
-  Estimated Cycles:               402377557|402394879            (-0.00430%) [-1.00004x]
+  Instructions:                   298117293|298117293            (No change)
+  L1 Hits:                        396165952|396165952            (No change)
+  LL Hits:                          1068224|1068224              (No change)
+  RAM Hits:                           24871|24871                (No change)
+  Total read+write:               397259047|397259047            (No change)
+  Estimated Cycles:               402377557|402377557            (No change)
 transfer_e2e_iai::transfer_e2e::crypto_bench_hybrid_sign_1_input hybrid_sign_1_input:(seeded_signing_state())
   Instructions:                     7206244|7206244              (No change)
-  L1 Hits:                          9213806|9213825              (-0.00021%) [-1.00000x]
-  LL Hits:                            18964|18942                (+0.11614%) [+1.00116x]
-  RAM Hits:                            1017|1020                 (-0.29412%) [-1.00295x]
+  L1 Hits:                          9213806|9213806              (No change)
+  LL Hits:                            18964|18964                (No change)
+  RAM Hits:                            1017|1017                 (No change)
   Total read+write:                 9233787|9233787              (No change)
-  Estimated Cycles:                 9344221|9344235              (-0.00015%) [-1.00000x]
+  Estimated Cycles:                 9344221|9344221              (No change)
 
-Gungraun result: Ok. 2 without regressions; 0 regressed; 0 filtered; 2 benchmarks finished in 3.40983s
+Gungraun result: Ok. 2 without regressions; 0 regressed; 0 filtered; 2 benchmarks finished in 4.26187s
 
 ==== shekyl-engine-core::engine_trait_bench_ledger_balance_iai ====
 engine_trait_bench_ledger_balance_iai::engine_trait_bench_ledger_balance_group::engine_trait_bench_ledger_balance balance:(build_ledger_fixture_with_default_balance())
-  Instructions:                       14588|13565                (+7.54147%) [+1.07541x]
-  L1 Hits:                            18807|17790                (+5.71669%) [+1.05717x]
+  Instructions:                       14588|14588                (No change)
+  L1 Hits:                            18807|18807                (No change)
   LL Hits:                             2058|2058                 (No change)
-  RAM Hits:                              30|26                   (+15.3846%) [+1.15385x]
-  Total read+write:                   20895|19874                (+5.13737%) [+1.05137x]
-  Estimated Cycles:                   30147|28990                (+3.99103%) [+1.03991x]
+  RAM Hits:                              30|30                   (No change)
+  Total read+write:                   20895|20895                (No change)
+  Estimated Cycles:                   30147|30147                (No change)
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 3.60855s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 4.56183s
 
 ==== shekyl-engine-core::engine_trait_bench_key_merge_projection_iai ====
 engine_trait_bench_key_merge_projection_iai::engine_trait_bench_key_merge_projection_group::engine_trait_bench_key_merge_projection projection:(build_merge_projection_fixture())
-  Instructions:                     5247183|5247147              (+0.00069%) [+1.00001x]
-  L1 Hits:                          7091044|7091034              (+0.00014%) [+1.00000x]
-  LL Hits:                             1142|1125                 (+1.51111%) [+1.01511x]
-  RAM Hits:                           10794|10776                (+0.16704%) [+1.00167x]
-  Total read+write:                 7102980|7102935              (+0.00063%) [+1.00001x]
-  Estimated Cycles:                 7474544|7473819              (+0.00970%) [+1.00010x]
+  Instructions:                     5247255|5247183              (+0.00137%) [+1.00001x]
+  L1 Hits:                          7091163|7091044              (+0.00168%) [+1.00002x]
+  LL Hits:                             1130|1142                 (-1.05079%) [-1.01062x]
+  RAM Hits:                           10777|10794                (-0.15749%) [-1.00158x]
+  Total read+write:                 7103070|7102980              (+0.00127%) [+1.00001x]
+  Estimated Cycles:                 7474008|7474544              (-0.00717%) [-1.00007x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 0.45369s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 0.50352s
 
 ==== shekyl-verify-cost::relay_admission_verify_iai ====
 relay_admission_verify_iai::relay_admission_verify_group::crypto_bench_relay_admission_verify modal:(modal_shape())
-  Instructions:                   348861152|348856180            (+0.00143%) [+1.00001x]
-  L1 Hits:                        459165416|459155865            (+0.00208%) [+1.00002x]
-  LL Hits:                           401815|400828               (+0.24624%) [+1.00246x]
-  RAM Hits:                               3|3                    (No change)
-  Total read+write:               459567234|459556696            (+0.00229%) [+1.00002x]
-  Estimated Cycles:               461174596|461160110            (+0.00314%) [+1.00003x]
+  Instructions:                   348860334|348861152            (-0.00023%) [-1.00000x]
+  L1 Hits:                        459161964|459165416            (-0.00075%) [-1.00001x]
+  LL Hits:                           402764|401815               (+0.23618%) [+1.00236x]
+  RAM Hits:                               4|3                    (+33.3333%) [+1.33333x]
+  Total read+write:               459564732|459567234            (-0.00054%) [-1.00001x]
+  Estimated Cycles:               461175924|461174596            (+0.00029%) [+1.00000x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 88.7568s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 118.946s
 
 ==== shekyl-p-serve::serve_response_iai ====
 serve_response_iai::serve_response_group::crypto_bench_serve_response one_leaf:(one_leaf())
   Instructions:                       34314|34314                (No change)
-  L1 Hits:                            46234|46244                (-0.02162%) [-1.00022x]
-  LL Hits:                               84|74                   (+13.5135%) [+1.13514x]
+  L1 Hits:                            46234|46234                (No change)
+  LL Hits:                               84|84                   (No change)
   RAM Hits:                              33|33                   (No change)
   Total read+write:                   46351|46351                (No change)
-  Estimated Cycles:                   47809|47769                (+0.08374%) [+1.00084x]
+  Estimated Cycles:                   47809|47809                (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_response eighth_segment:(eighth_segment())
   Instructions:                    19819802|19819802             (No change)
-  L1 Hits:                         28076550|28076573             (-0.00008%) [-1.00000x]
-  LL Hits:                            26437|26414                (+0.08708%) [+1.00087x]
+  L1 Hits:                         28076550|28076550             (No change)
+  LL Hits:                            26437|26437                (No change)
   RAM Hits:                            6526|6526                 (No change)
   Total read+write:                28109513|28109513             (No change)
-  Estimated Cycles:                28437145|28437053             (+0.00032%) [+1.00000x]
+  Estimated Cycles:                28437145|28437145             (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_response full_segment:(full_segment())
   Instructions:                   158339847|158339847            (No change)
-  L1 Hits:                        224313313|224313380            (-0.00003%) [-1.00000x]
-  LL Hits:                           212663|212612               (+0.02399%) [+1.00024x]
-  RAM Hits:                           52141|52125                (+0.03070%) [+1.00031x]
+  L1 Hits:                        224313313|224313313            (No change)
+  LL Hits:                           212663|212663               (No change)
+  RAM Hits:                           52141|52141                (No change)
   Total read+write:               224578117|224578117            (No change)
-  Estimated Cycles:               227201563|227200815            (+0.00033%) [+1.00000x]
+  Estimated Cycles:               227201563|227201563            (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_sign pinned_transcript:(one_leaf())
   Instructions:                     6793573|6793573              (No change)
-  L1 Hits:                          9028529|9028452              (+0.00085%) [+1.00001x]
-  LL Hits:                            20894|20971                (-0.36717%) [-1.00369x]
+  L1 Hits:                          9028529|9028529              (No change)
+  LL Hits:                            20894|20894                (No change)
   RAM Hits:                              11|11                   (No change)
   Total read+write:                 9049434|9049434              (No change)
-  Estimated Cycles:                 9133384|9133692              (-0.00337%) [-1.00003x]
+  Estimated Cycles:                 9133384|9133384              (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_prehead one_leaf:(one_leaf())
   Instructions:                       12831|12831                (No change)
-  L1 Hits:                            16815|16814                (+0.00595%) [+1.00006x]
-  LL Hits:                               51|50                   (+2.00000%) [+1.02000x]
-  RAM Hits:                              20|22                   (-9.09091%) [-1.10000x]
+  L1 Hits:                            16815|16815                (No change)
+  LL Hits:                               51|51                   (No change)
+  RAM Hits:                              20|20                   (No change)
   Total read+write:                   16886|16886                (No change)
-  Estimated Cycles:                   17770|17834                (-0.35887%) [-1.00360x]
+  Estimated Cycles:                   17770|17770                (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_prehead full_segment:(full_segment())
   Instructions:                       12848|12848                (No change)
-  L1 Hits:                            16791|16795                (-0.02382%) [-1.00024x]
-  LL Hits:                                7|8                    (-12.5000%) [-1.14286x]
-  RAM Hits:                             109|104                  (+4.80769%) [+1.04808x]
+  L1 Hits:                            16791|16791                (No change)
+  LL Hits:                                7|7                    (No change)
+  RAM Hits:                             109|109                  (No change)
   Total read+write:                   16907|16907                (No change)
-  Estimated Cycles:                   20641|20475                (+0.81074%) [+1.00811x]
+  Estimated Cycles:                   20641|20641                (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_read_and_fold one_leaf:(one_leaf())
   Instructions:                       26646|26646                (No change)
   L1 Hits:                            36182|36182                (No change)
@@ -209,18 +209,18 @@ serve_response_iai::serve_response_group::crypto_bench_serve_read_and_fold one_l
   Estimated Cycles:                   36562|36562                (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_read_and_fold eighth_segment:(eighth_segment())
   Instructions:                    19395843|19395843             (No change)
-  L1 Hits:                         26831682|26831685             (-0.00001%) [-1.00000x]
-  LL Hits:                            19743|19740                (+0.01520%) [+1.00015x]
+  L1 Hits:                         26831682|26831682             (No change)
+  LL Hits:                            19743|19743                (No change)
   RAM Hits:                               7|7                    (No change)
   Total read+write:                26851432|26851432             (No change)
-  Estimated Cycles:                26930642|26930630             (+0.00004%) [+1.00000x]
+  Estimated Cycles:                26930642|26930642             (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_read_and_fold full_segment:(full_segment())
   Instructions:                   155005762|155005762            (No change)
-  L1 Hits:                        214433875|214433924            (-0.00002%) [-1.00000x]
-  LL Hits:                           158015|157966               (+0.03102%) [+1.00031x]
+  L1 Hits:                        214433875|214433875            (No change)
+  LL Hits:                           158015|158015               (No change)
   RAM Hits:                            1070|1070                 (No change)
   Total read+write:               214592960|214592960            (No change)
-  Estimated Cycles:               215261400|215261204            (+0.00009%) [+1.00000x]
+  Estimated Cycles:               215261400|215261400            (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_digest_alone one_leaf:(one_leaf())
   Instructions:                       25800|25800                (No change)
   L1 Hits:                            34932|34932                (No change)
@@ -230,45 +230,45 @@ serve_response_iai::serve_response_group::crypto_bench_serve_digest_alone one_le
   Estimated Cycles:                   35187|35187                (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_digest_alone eighth_segment:(eighth_segment())
   Instructions:                    18973088|18973088             (No change)
-  L1 Hits:                         25587986|25587984             (+0.00001%) [+1.00000x]
-  LL Hits:                             6556|6558                 (-0.03050%) [-1.00031x]
+  L1 Hits:                         25587986|25587986             (No change)
+  LL Hits:                             6556|6556                 (No change)
   RAM Hits:                               3|3                    (No change)
   Total read+write:                25594545|25594545             (No change)
-  Estimated Cycles:                25620871|25620879             (-0.00003%) [-1.00000x]
+  Estimated Cycles:                25620871|25620871             (No change)
 serve_response_iai::serve_response_group::crypto_bench_serve_digest_alone full_segment:(full_segment())
   Instructions:                   151641279|151641279            (No change)
-  L1 Hits:                        204509705|204509703            (+0.00000%) [+1.00000x]
-  LL Hits:                            52013|52015                (-0.00385%) [-1.00004x]
+  L1 Hits:                        204509705|204509705            (No change)
+  LL Hits:                            52013|52013                (No change)
   RAM Hits:                              33|33                   (No change)
   Total read+write:               204561751|204561751            (No change)
-  Estimated Cycles:               204770925|204770933            (-0.00000%) [-1.00000x]
+  Estimated Cycles:               204770925|204770925            (No change)
 
-Gungraun result: Ok. 12 without regressions; 0 regressed; 0 filtered; 12 benchmarks finished in 27.3572s
+Gungraun result: Ok. 12 without regressions; 0 regressed; 0 filtered; 12 benchmarks finished in 33.4800s
 
 ==== shekyl-crypto-pq::fn_dsa_hybrid_iai ====
 fn_dsa_hybrid_iai::fn_dsa_hybrid::crypto_bench_fn_dsa_hybrid_sign receipt:(keypair())
-  Instructions:                     6721925|6721921              (+0.00006%) [+1.00000x]
-  L1 Hits:                          8939688|8939714              (-0.00029%) [-1.00000x]
-  LL Hits:                            17291|17261                (+0.17380%) [+1.00174x]
-  RAM Hits:                            3836|3834                 (+0.05216%) [+1.00052x]
-  Total read+write:                 8960815|8960809              (+0.00007%) [+1.00000x]
-  Estimated Cycles:                 9160403|9160209              (+0.00212%) [+1.00002x]
+  Instructions:                     6721925|6721925              (No change)
+  L1 Hits:                          8939688|8939688              (No change)
+  LL Hits:                            17291|17291                (No change)
+  RAM Hits:                            3836|3836                 (No change)
+  Total read+write:                 8960815|8960815              (No change)
+  Estimated Cycles:                 9160403|9160403              (No change)
 fn_dsa_hybrid_iai::fn_dsa_hybrid::crypto_bench_fn_dsa_hybrid_sign_held receipt:(held_key())
-  Instructions:                     6043348|6043344              (+0.00007%) [+1.00000x]
-  L1 Hits:                          7806944|7806990              (-0.00059%) [-1.00001x]
-  LL Hits:                            11634|11581                (+0.45765%) [+1.00458x]
-  RAM Hits:                             548|549                  (-0.18215%) [-1.00182x]
-  Total read+write:                 7819126|7819120              (+0.00008%) [+1.00000x]
-  Estimated Cycles:                 7884294|7884110              (+0.00233%) [+1.00002x]
+  Instructions:                     6043348|6043348              (No change)
+  L1 Hits:                          7806944|7806944              (No change)
+  LL Hits:                            11634|11634                (No change)
+  RAM Hits:                             548|548                  (No change)
+  Total read+write:                 7819126|7819126              (No change)
+  Estimated Cycles:                 7884294|7884294              (No change)
 fn_dsa_hybrid_iai::fn_dsa_hybrid::crypto_bench_fn_dsa_hybrid_verify receipt:(signed())
   Instructions:                      993358|993358               (No change)
-  L1 Hits:                          1260577|1260595              (-0.00143%) [-1.00001x]
-  LL Hits:                              831|815                  (+1.96319%) [+1.01963x]
-  RAM Hits:                             430|428                  (+0.46729%) [+1.00467x]
+  L1 Hits:                          1260577|1260577              (No change)
+  LL Hits:                              831|831                  (No change)
+  RAM Hits:                             430|430                  (No change)
   Total read+write:                 1261838|1261838              (No change)
-  Estimated Cycles:                 1279782|1279650              (+0.01032%) [+1.00010x]
+  Estimated Cycles:                 1279782|1279782              (No change)
 
-Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 2.70862s
+Gungraun result: Ok. 3 without regressions; 0 regressed; 0 filtered; 3 benchmarks finished in 3.41038s
 
 ==== shekyl-pow-randomx::cache_derive_iai ====
 cache_derive_iai::cache_derive_group::hot_path_bench_cache_derive fixed_seed:(Seedhash :: from_bytes(SEED))
@@ -279,123 +279,123 @@ cache_derive_iai::cache_derive_group::hot_path_bench_cache_derive fixed_seed:(Se
   Total read+write:              2980494720|2980494720           (No change)
   Estimated Cycles:              3901778682|3901778682           (No change)
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 17.3846s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 22.2486s
 
 ==== shekyl-chain-ingest::block_path_iai ====
 block_path_iai::block_path_group::crypto_bench_block_form spend_1in_2out:(before_form(SPEND_1IN_2OUT))
-  Instructions:                  1644365629|1644420449           (-0.00333%) [-1.00003x]
-  L1 Hits:                       2186003700|2186127653           (-0.00567%) [-1.00006x]
-  LL Hits:                          1512305|1510977              (+0.08789%) [+1.00088x]
-  RAM Hits:                           55540|55741                (-0.36060%) [-1.00362x]
-  Total read+write:              2187571545|2187694371           (-0.00561%) [-1.00006x]
-  Estimated Cycles:              2195509125|2195633473           (-0.00566%) [-1.00006x]
+  Instructions:                  1644396729|1644365629           (+0.00189%) [+1.00002x]
+  L1 Hits:                       2186110824|2186003700           (+0.00490%) [+1.00005x]
+  LL Hits:                          1515259|1512305              (+0.19533%) [+1.00195x]
+  RAM Hits:                           55699|55540                (+0.28628%) [+1.00286x]
+  Total read+write:              2187681782|2187571545           (+0.00504%) [+1.00005x]
+  Estimated Cycles:              2195636584|2195509125           (+0.00581%) [+1.00006x]
 block_path_iai::block_path_group::crypto_bench_block_form spend_8in_2out:(before_form(SPEND_8IN_2OUT))
-  Instructions:                  4499094108|4498907998           (+0.00414%) [+1.00004x]
-  L1 Hits:                       5963212667|5962716636           (+0.00832%) [+1.00008x]
-  LL Hits:                          6752070|6744371              (+0.11415%) [+1.00114x]
-  RAM Hits:                          453004|419399               (+8.01266%) [+1.08013x]
-  Total read+write:              5970417741|5969880406           (+0.00900%) [+1.00009x]
-  Estimated Cycles:              6012828157|6011117456           (+0.02846%) [+1.00028x]
+  Instructions:                  4499104701|4499094108           (+0.00024%) [+1.00000x]
+  L1 Hits:                       5963246482|5963212667           (+0.00057%) [+1.00001x]
+  LL Hits:                          6731420|6752070              (-0.30583%) [-1.00307x]
+  RAM Hits:                          471960|453004               (+4.18451%) [+1.04185x]
+  Total read+write:              5970449862|5970417741           (+0.00054%) [+1.00001x]
+  Estimated Cycles:              6013422182|6012828157           (+0.00988%) [+1.00010x]
 block_path_iai::block_path_group::crypto_bench_block_form spend_1in_16out:(before_form(SPEND_1IN_16OUT))
-  Instructions:                  2000887185|2000860969           (+0.00131%) [+1.00001x]
-  L1 Hits:                       2657912555|2657874680           (+0.00143%) [+1.00001x]
-  LL Hits:                          2053105|2052414              (+0.03367%) [+1.00034x]
-  RAM Hits:                           80960|79004                (+2.47582%) [+1.02476x]
-  Total read+write:              2660046620|2660006098           (+0.00152%) [+1.00002x]
-  Estimated Cycles:              2671011680|2670901890           (+0.00411%) [+1.00004x]
+  Instructions:                  2000922890|2000887185           (+0.00178%) [+1.00002x]
+  L1 Hits:                       2657958997|2657912555           (+0.00175%) [+1.00002x]
+  LL Hits:                          2053909|2053105              (+0.03916%) [+1.00039x]
+  RAM Hits:                           83424|80960                (+3.04348%) [+1.03043x]
+  Total read+write:              2660096330|2660046620           (+0.00187%) [+1.00002x]
+  Estimated Cycles:              2671148382|2671011680           (+0.00512%) [+1.00005x]
 block_path_iai::block_path_group::crypto_bench_block_form bond_post:(before_form(BOND_POST))
-  Instructions:                  1664672534|1665588123           (-0.05497%) [-1.00055x]
-  L1 Hits:                       2212832558|2213883363           (-0.04746%) [-1.00047x]
-  LL Hits:                          1558554|1564149              (-0.35770%) [-1.00359x]
-  RAM Hits:                           57570|56262                (+2.32484%) [+1.02325x]
-  Total read+write:              2214448682|2215503774           (-0.04762%) [-1.00048x]
-  Estimated Cycles:              2222640278|2223673278           (-0.04645%) [-1.00046x]
+  Instructions:                  1664723214|1664672534           (+0.00304%) [+1.00003x]
+  L1 Hits:                       2212899346|2212832558           (+0.00302%) [+1.00003x]
+  LL Hits:                          1563353|1558554              (+0.30791%) [+1.00308x]
+  RAM Hits:                           56798|57570                (-1.34098%) [-1.01359x]
+  Total read+write:              2214519497|2214448682           (+0.00320%) [+1.00003x]
+  Estimated Cycles:              2222704041|2222640278           (+0.00287%) [+1.00003x]
 block_path_iai::block_path_group::crypto_bench_block_connect spend_1in_2out:(before_connect(SPEND_1IN_2OUT))
-  Instructions:                    23125840|23033042             (+0.40289%) [+1.00403x]
-  L1 Hits:                         31465835|31338170             (+0.40738%) [+1.00407x]
-  LL Hits:                           168789|167594               (+0.71303%) [+1.00713x]
-  RAM Hits:                            8312|8394                 (-0.97689%) [-1.00987x]
-  Total read+write:                31642936|31514158             (+0.40864%) [+1.00409x]
-  Estimated Cycles:                32600700|32469930             (+0.40274%) [+1.00403x]
+  Instructions:                    23129469|23125840             (+0.01569%) [+1.00016x]
+  L1 Hits:                         31471802|31465835             (+0.01896%) [+1.00019x]
+  LL Hits:                           169308|168789               (+0.30748%) [+1.00307x]
+  RAM Hits:                            8173|8312                 (-1.67228%) [-1.01701x]
+  Total read+write:                31649283|31642936             (+0.02006%) [+1.00020x]
+  Estimated Cycles:                32604397|32600700             (+0.01134%) [+1.00011x]
 block_path_iai::block_path_group::crypto_bench_block_connect spend_8in_2out:(before_connect(SPEND_8IN_2OUT))
-  Instructions:                    42256245|42255292             (+0.00226%) [+1.00002x]
-  L1 Hits:                         59071056|59072195             (-0.00193%) [-1.00002x]
-  LL Hits:                           218171|217535               (+0.29237%) [+1.00292x]
-  RAM Hits:                           20444|20726                (-1.36061%) [-1.01379x]
-  Total read+write:                59309671|59310456             (-0.00132%) [-1.00001x]
-  Estimated Cycles:                60877451|60885280             (-0.01286%) [-1.00013x]
+  Instructions:                    42220777|42256245             (-0.08394%) [-1.00084x]
+  L1 Hits:                         59027167|59071056             (-0.07430%) [-1.00074x]
+  LL Hits:                           211804|218171               (-2.91835%) [-1.03006x]
+  RAM Hits:                           22009|20444                (+7.65506%) [+1.07655x]
+  Total read+write:                59260980|59309671             (-0.08210%) [-1.00082x]
+  Estimated Cycles:                60856502|60877451             (-0.03441%) [-1.00034x]
 block_path_iai::block_path_group::crypto_bench_block_connect spend_1in_16out:(before_connect(SPEND_1IN_16OUT))
-  Instructions:                    33162053|33123871             (+0.11527%) [+1.00115x]
-  L1 Hits:                         45668132|45590476             (+0.17033%) [+1.00170x]
-  LL Hits:                           206071|200017               (+3.02674%) [+1.03027x]
-  RAM Hits:                           14020|14079                (-0.41906%) [-1.00421x]
-  Total read+write:                45888223|45804572             (+0.18263%) [+1.00183x]
-  Estimated Cycles:                47189187|47083326             (+0.22484%) [+1.00225x]
+  Instructions:                    33138296|33162053             (-0.07164%) [-1.00072x]
+  L1 Hits:                         45638320|45668132             (-0.06528%) [-1.00065x]
+  LL Hits:                           202808|206071               (-1.58343%) [-1.01609x]
+  RAM Hits:                           14291|14020                (+1.93295%) [+1.01933x]
+  Total read+write:                45855419|45888223             (-0.07149%) [-1.00072x]
+  Estimated Cycles:                47152545|47189187             (-0.07765%) [-1.00078x]
 block_path_iai::block_path_group::crypto_bench_block_connect bond_post:(before_connect(BOND_POST))
-  Instructions:                    28834821|29003005             (-0.57988%) [-1.00583x]
-  L1 Hits:                         39449758|39677190             (-0.57321%) [-1.00577x]
-  LL Hits:                           190497|189994               (+0.26475%) [+1.00265x]
-  RAM Hits:                            9462|9293                 (+1.81857%) [+1.01819x]
-  Total read+write:                39649717|39876477             (-0.56866%) [-1.00572x]
-  Estimated Cycles:                40733413|40952415             (-0.53477%) [-1.00538x]
+  Instructions:                    28933553|28834821             (+0.34241%) [+1.00342x]
+  L1 Hits:                         39588956|39449758             (+0.35285%) [+1.00353x]
+  LL Hits:                           190195|190497               (-0.15853%) [-1.00159x]
+  RAM Hits:                            9260|9462                 (-2.13486%) [-1.02181x]
+  Total read+write:                39788411|39649717             (+0.34980%) [+1.00350x]
+  Estimated Cycles:                40864031|40733413             (+0.32067%) [+1.00321x]
 block_path_iai::block_path_group::crypto_bench_block_pop spend_1in_2out:(connected(SPEND_1IN_2OUT))
-  Instructions:                    26512191|26511156             (+0.00390%) [+1.00004x]
-  L1 Hits:                         33749009|33747697             (+0.00389%) [+1.00004x]
-  LL Hits:                           102531|102615               (-0.08186%) [-1.00082x]
-  RAM Hits:                            3558|3540                 (+0.50847%) [+1.00508x]
-  Total read+write:                33855098|33853852             (+0.00368%) [+1.00004x]
-  Estimated Cycles:                34386194|34384672             (+0.00443%) [+1.00004x]
+  Instructions:                    26510460|26512191             (-0.00653%) [-1.00007x]
+  L1 Hits:                         33747313|33749009             (-0.00503%) [-1.00005x]
+  LL Hits:                           102118|102531               (-0.40281%) [-1.00404x]
+  RAM Hits:                            3456|3558                 (-2.86678%) [-1.02951x]
+  Total read+write:                33852887|33855098             (-0.00653%) [-1.00007x]
+  Estimated Cycles:                34378863|34386194             (-0.02132%) [-1.00021x]
 block_path_iai::block_path_group::crypto_bench_block_pop spend_8in_2out:(connected(SPEND_8IN_2OUT))
-  Instructions:                    71114958|71122928             (-0.01121%) [-1.00011x]
-  L1 Hits:                         89419766|89429879             (-0.01131%) [-1.00011x]
-  LL Hits:                           146748|146871               (-0.08375%) [-1.00084x]
-  RAM Hits:                            3747|3809                 (-1.62772%) [-1.01655x]
-  Total read+write:                89570261|89580559             (-0.01150%) [-1.00011x]
-  Estimated Cycles:                90284651|90297549             (-0.01428%) [-1.00014x]
+  Instructions:                    71121800|71114958             (+0.00962%) [+1.00010x]
+  L1 Hits:                         89428493|89419766             (+0.00976%) [+1.00010x]
+  LL Hits:                           147042|146748               (+0.20034%) [+1.00200x]
+  RAM Hits:                            3727|3747                 (-0.53376%) [-1.00537x]
+  Total read+write:                89579262|89570261             (+0.01005%) [+1.00010x]
+  Estimated Cycles:                90294148|90284651             (+0.01052%) [+1.00011x]
 block_path_iai::block_path_group::crypto_bench_block_pop spend_1in_16out:(connected(SPEND_1IN_16OUT))
-  Instructions:                    33545403|33544672             (+0.00218%) [+1.00002x]
-  L1 Hits:                         43381136|43377789             (+0.00772%) [+1.00008x]
-  LL Hits:                           164575|166308               (-1.04204%) [-1.01053x]
-  RAM Hits:                            3916|3910                 (+0.15345%) [+1.00153x]
-  Total read+write:                43549627|43548007             (+0.00372%) [+1.00004x]
-  Estimated Cycles:                44341071|44346179             (-0.01152%) [-1.00012x]
+  Instructions:                    33539845|33545403             (-0.01657%) [-1.00017x]
+  L1 Hits:                         43372841|43381136             (-0.01912%) [-1.00019x]
+  LL Hits:                           165484|164575               (+0.55233%) [+1.00552x]
+  RAM Hits:                            3906|3916                 (-0.25536%) [-1.00256x]
+  Total read+write:                43542231|43549627             (-0.01698%) [-1.00017x]
+  Estimated Cycles:                44336971|44341071             (-0.00925%) [-1.00009x]
 block_path_iai::block_path_group::crypto_bench_block_pop bond_post:(connected(BOND_POST))
-  Instructions:                    29941841|29828005             (+0.38164%) [+1.00382x]
-  L1 Hits:                         38364900|38228045             (+0.35800%) [+1.00358x]
-  LL Hits:                           106530|106490               (+0.03756%) [+1.00038x]
-  RAM Hits:                            3744|3663                 (+2.21130%) [+1.02211x]
-  Total read+write:                38475174|38338198             (+0.35728%) [+1.00357x]
-  Estimated Cycles:                39028590|38888700             (+0.35972%) [+1.00360x]
+  Instructions:                    29937783|29941841             (-0.01355%) [-1.00014x]
+  L1 Hits:                         38359764|38364900             (-0.01339%) [-1.00013x]
+  LL Hits:                           106738|106530               (+0.19525%) [+1.00195x]
+  RAM Hits:                            3702|3744                 (-1.12179%) [-1.01135x]
+  Total read+write:                38470204|38475174             (-0.01292%) [-1.00013x]
+  Estimated Cycles:                39023024|39028590             (-0.01426%) [-1.00014x]
 block_path_iai::block_path_group::crypto_bench_ingest_route spend_1in_2out:(before_route(SPEND_1IN_2OUT))
-  Instructions:                     9386620|9380490              (+0.06535%) [+1.00065x]
-  L1 Hits:                         12871288|12869868             (+0.01103%) [+1.00011x]
-  LL Hits:                            68121|64767                (+5.17856%) [+1.05179x]
-  RAM Hits:                             561|524                  (+7.06107%) [+1.07061x]
-  Total read+write:                12939970|12935159             (+0.03719%) [+1.00037x]
-  Estimated Cycles:                13231528|13212043             (+0.14748%) [+1.00147x]
+  Instructions:                     9383905|9386620              (-0.02892%) [-1.00029x]
+  L1 Hits:                         12867329|12871288             (-0.03076%) [-1.00031x]
+  LL Hits:                            69371|68121                (+1.83497%) [+1.01835x]
+  RAM Hits:                             594|561                  (+5.88235%) [+1.05882x]
+  Total read+write:                12937294|12939970             (-0.02068%) [-1.00021x]
+  Estimated Cycles:                13234974|13231528             (+0.02604%) [+1.00026x]
 block_path_iai::block_path_group::crypto_bench_store_read_block tip:(readable(SPEND_1IN_16OUT))
-  Instructions:                      143414|143608               (-0.13509%) [-1.00135x]
-  L1 Hits:                           195516|195802               (-0.14607%) [-1.00146x]
-  LL Hits:                              886|848                  (+4.48113%) [+1.04481x]
-  RAM Hits:                              98|96                   (+2.08333%) [+1.02083x]
-  Total read+write:                  196500|196746               (-0.12503%) [-1.00125x]
-  Estimated Cycles:                  203376|203402               (-0.01278%) [-1.00013x]
+  Instructions:                      143304|143414               (-0.07670%) [-1.00077x]
+  L1 Hits:                           195350|195516               (-0.08490%) [-1.00085x]
+  LL Hits:                              900|886                  (+1.58014%) [+1.01580x]
+  RAM Hits:                              98|98                   (No change)
+  Total read+write:                  196348|196500               (-0.07735%) [-1.00077x]
+  Estimated Cycles:                  203280|203376               (-0.04720%) [-1.00047x]
 block_path_iai::block_path_group::crypto_bench_store_read_header_range below_tip:(readable_history(SPEND_1IN_16OUT))
-  Instructions:                      350805|350803               (+0.00057%) [+1.00001x]
-  L1 Hits:                           506057|506470               (-0.08154%) [-1.00082x]
-  LL Hits:                              779|362                  (+115.193%) [+2.15193x]
-  RAM Hits:                             150|154                  (-2.59740%) [-1.02667x]
+  Instructions:                      350805|350805               (No change)
+  L1 Hits:                           505936|506057               (-0.02391%) [-1.00024x]
+  LL Hits:                              900|779                  (+15.5327%) [+1.15533x]
+  RAM Hits:                             150|150                  (No change)
   Total read+write:                  506986|506986               (No change)
-  Estimated Cycles:                  515202|513670               (+0.29825%) [+1.00298x]
+  Estimated Cycles:                  515686|515202               (+0.09394%) [+1.00094x]
 block_path_iai::block_path_group::crypto_bench_store_read_tree_leaves first_run:(readable_history(SPEND_1IN_16OUT))
-  Instructions:                       17334|17379                (-0.25893%) [-1.00260x]
-  L1 Hits:                            25485|25548                (-0.24659%) [-1.00247x]
-  LL Hits:                              391|390                  (+0.25641%) [+1.00256x]
+  Instructions:                       17345|17334                (+0.06346%) [+1.00063x]
+  L1 Hits:                            25492|25485                (+0.02747%) [+1.00027x]
+  LL Hits:                              396|391                  (+1.27877%) [+1.01279x]
   RAM Hits:                               9|9                    (No change)
-  Total read+write:                   25885|25947                (-0.23895%) [-1.00240x]
-  Estimated Cycles:                   27755|27813                (-0.20854%) [-1.00209x]
+  Total read+write:                   25897|25885                (+0.04636%) [+1.00046x]
+  Estimated Cycles:                   27787|27755                (+0.11529%) [+1.00115x]
 
-Gungraun result: Ok. 16 without regressions; 0 regressed; 0 filtered; 16 benchmarks finished in 596.815s
+Gungraun result: Ok. 16 without regressions; 0 regressed; 0 filtered; 16 benchmarks finished in 782.432s
 
 ==== shekyl-pow-randomx::verify_header_iai ====
 verify_header_iai::verify_header_group::crypto_bench_randomx_verify_header header:(prepared())
@@ -406,234 +406,234 @@ verify_header_iai::verify_header_group::crypto_bench_randomx_verify_header heade
   Total read+write:              2132554927|2132554927           (No change)
   Estimated Cycles:              2177074039|2177074039           (No change)
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 30.6545s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 40.1302s
 
 ==== shekyl-chain-ingest::serve_bodies_iai ====
 serve_bodies_iai::serve_bodies_group::crypto_bench_sync_serve_bodies tip_run:(before_serve(SPEND_1IN_2OUT))
-  Instructions:                     1364744|1364123              (+0.04552%) [+1.00046x]
-  L1 Hits:                          1883843|1882907              (+0.04971%) [+1.00050x]
-  LL Hits:                            19347|19372                (-0.12905%) [-1.00129x]
-  RAM Hits:                              12|11                   (+9.09091%) [+1.09091x]
-  Total read+write:                 1903202|1902290              (+0.04794%) [+1.00048x]
-  Estimated Cycles:                 1980998|1980152              (+0.04272%) [+1.00043x]
+  Instructions:                     1362591|1364744              (-0.15776%) [-1.00158x]
+  L1 Hits:                          1881542|1883843              (-0.12214%) [-1.00122x]
+  LL Hits:                            19098|19347                (-1.28702%) [-1.01304x]
+  RAM Hits:                              12|12                   (No change)
+  Total read+write:                 1900652|1903202              (-0.13398%) [-1.00134x]
+  Estimated Cycles:                 1977452|1980998              (-0.17900%) [-1.00179x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 33.6644s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 44.2801s
 
 ==== shekyl-chain-ingest::bodies_decode_iai ====
 bodies_decode_iai::bodies_decode_group::crypto_bench_levin_bodies_decode bodies_response:(served(SPEND_1IN_2OUT))
-  Instructions:                     1013517|1011778              (+0.17188%) [+1.00172x]
-  L1 Hits:                          1548925|1545997              (+0.18939%) [+1.00189x]
-  LL Hits:                             5384|5733                 (-6.08756%) [-1.06482x]
-  RAM Hits:                             795|588                  (+35.2041%) [+1.35204x]
-  Total read+write:                 1555104|1552318              (+0.17947%) [+1.00179x]
-  Estimated Cycles:                 1603670|1595242              (+0.52832%) [+1.00528x]
+  Instructions:                     1011489|1013517              (-0.20010%) [-1.00200x]
+  L1 Hits:                          1546112|1548925              (-0.18161%) [-1.00182x]
+  LL Hits:                             5581|5384                 (+3.65899%) [+1.03659x]
+  RAM Hits:                             560|795                  (-29.5597%) [-1.41964x]
+  Total read+write:                 1552253|1555104              (-0.18333%) [-1.00184x]
+  Estimated Cycles:                 1593617|1603670              (-0.62687%) [-1.00631x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 33.7142s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 44.3391s
 
 ==== shekyl-chain-ingest::block_template_iai ====
 block_template_iai::block_template_group::crypto_bench_block_template_build design_load:(operands(DESIGN_LOAD))
-  Instructions:                    52494374|52491115             (+0.00621%) [+1.00006x]
-  L1 Hits:                         70219998|70208009             (+0.01708%) [+1.00017x]
-  LL Hits:                           109467|114170               (-4.11930%) [-1.04296x]
-  RAM Hits:                             178|170                  (+4.70588%) [+1.04706x]
-  Total read+write:                70329643|70322349             (+0.01037%) [+1.00010x]
-  Estimated Cycles:                70773563|70784809             (-0.01589%) [-1.00016x]
+  Instructions:                    52495488|52494374             (+0.00212%) [+1.00002x]
+  L1 Hits:                         70221344|70219998             (+0.00192%) [+1.00002x]
+  LL Hits:                           109529|109467               (+0.05664%) [+1.00057x]
+  RAM Hits:                             178|178                  (No change)
+  Total read+write:                70331051|70329643             (+0.00200%) [+1.00002x]
+  Estimated Cycles:                70775219|70773563             (+0.00234%) [+1.00002x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 1.55642s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 1.90749s
 
 ==== shekyl-chain-ingest::wallet_block_read_iai ====
 wallet_block_read_iai::wallet_block_read_group::crypto_bench_rpc_block_list tip_run:(prepared(SPEND_1IN_2OUT))
-  Instructions:                     4942838|4940335              (+0.05066%) [+1.00051x]
-  L1 Hits:                          7031139|7028024              (+0.04432%) [+1.00044x]
-  LL Hits:                            45773|45299                (+1.04638%) [+1.01046x]
-  RAM Hits:                             397|419                  (-5.25060%) [-1.05542x]
-  Total read+write:                 7077309|7073742              (+0.05043%) [+1.00050x]
-  Estimated Cycles:                 7273899|7269184              (+0.06486%) [+1.00065x]
+  Instructions:                     5006841|4942838              (+1.29486%) [+1.01295x]
+  L1 Hits:                          7220627|7031139              (+2.69498%) [+1.02695x]
+  LL Hits:                            47256|45773                (+3.23990%) [+1.03240x]
+  RAM Hits:                             431|397                  (+8.56423%) [+1.08564x]
+  Total read+write:                 7268314|7077309              (+2.69884%) [+1.02699x]
+  Estimated Cycles:                 7471992|7273899              (+2.72334%) [+1.02723x]
 
-Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 33.8123s
+Gungraun result: Ok. 1 without regressions; 0 regressed; 0 filtered; 1 benchmarks finished in 44.3308s
 
 ==== shekyl-p2p-transport::c5_iai ====
 c5_iai::c5_group::crypto_bench_noise_handshake_message1 initiator
-  Instructions:                     1108903|1108100              (+0.07247%) [+1.00072x]
-  L1 Hits:                          1386476|1385489              (+0.07124%) [+1.00071x]
-  LL Hits:                              327|315                  (+3.80952%) [+1.03810x]
-  RAM Hits:                            1809|1805                 (+0.22161%) [+1.00222x]
-  Total read+write:                 1388612|1387609              (+0.07228%) [+1.00072x]
-  Estimated Cycles:                 1451426|1450239              (+0.08185%) [+1.00082x]
+  Instructions:                     1108548|1108903              (-0.03201%) [-1.00032x]
+  L1 Hits:                          1386033|1386476              (-0.03195%) [-1.00032x]
+  LL Hits:                              327|327                  (No change)
+  RAM Hits:                            1809|1809                 (No change)
+  Total read+write:                 1388169|1388612              (-0.03190%) [-1.00032x]
+  Estimated Cycles:                 1450983|1451426              (-0.03052%) [-1.00031x]
 c5_iai::c5_group::crypto_bench_noise_handshake_message2 responder:(message1())
-  Instructions:                     2076261|2076440              (-0.00862%) [-1.00009x]
-  L1 Hits:                          2611973|2612178              (-0.00785%) [-1.00008x]
-  LL Hits:                             1772|1789                 (-0.95025%) [-1.00959x]
-  RAM Hits:                             579|576                  (+0.52083%) [+1.00521x]
-  Total read+write:                 2614324|2614543              (-0.00838%) [-1.00008x]
-  Estimated Cycles:                 2641098|2641283              (-0.00700%) [-1.00007x]
+  Instructions:                     2076354|2076261              (+0.00448%) [+1.00004x]
+  L1 Hits:                          2612082|2611973              (+0.00417%) [+1.00004x]
+  LL Hits:                             1772|1772                 (No change)
+  RAM Hits:                             579|579                  (No change)
+  Total read+write:                 2614433|2614324              (+0.00417%) [+1.00004x]
+  Estimated Cycles:                 2641207|2641098              (+0.00413%) [+1.00004x]
 c5_iai::c5_group::crypto_bench_noise_handshake_finish initiator:(answered())
-  Instructions:                     2002063|2002049              (+0.00070%) [+1.00001x]
-  L1 Hits:                          2489529|2489535              (-0.00024%) [-1.00000x]
-  LL Hits:                             1247|1231                 (+1.29976%) [+1.01300x]
-  RAM Hits:                             273|269                  (+1.48699%) [+1.01487x]
-  Total read+write:                 2491049|2491035              (+0.00056%) [+1.00001x]
-  Estimated Cycles:                 2505319|2505105              (+0.00854%) [+1.00009x]
+  Instructions:                     2002233|2002063              (+0.00849%) [+1.00008x]
+  L1 Hits:                          2489763|2489529              (+0.00940%) [+1.00009x]
+  LL Hits:                             1247|1247                 (No change)
+  RAM Hits:                             273|273                  (No change)
+  Total read+write:                 2491283|2491049              (+0.00939%) [+1.00009x]
+  Estimated Cycles:                 2505553|2505319              (+0.00934%) [+1.00009x]
 c5_iai::c5_group::crypto_bench_noise_record_seal body_1024:(before_seal(1024))
   Instructions:                       21839|21839                (No change)
-  L1 Hits:                            29957|29973                (-0.05338%) [-1.00053x]
-  LL Hits:                              232|220                  (+5.45455%) [+1.05455x]
-  RAM Hits:                              36|32                   (+12.5000%) [+1.12500x]
+  L1 Hits:                            29957|29957                (No change)
+  LL Hits:                              232|232                  (No change)
+  RAM Hits:                              36|36                   (No change)
   Total read+write:                   30225|30225                (No change)
-  Estimated Cycles:                   32377|32193                (+0.57155%) [+1.00572x]
+  Estimated Cycles:                   32377|32377                (No change)
 c5_iai::c5_group::crypto_bench_noise_record_seal body_65535:(before_seal(MAX_BODY))
   Instructions:                      641267|641267               (No change)
-  L1 Hits:                          1000112|1000120              (-0.00080%) [-1.00001x]
-  LL Hits:                             4643|4638                 (+0.10781%) [+1.00108x]
-  RAM Hits:                            2098|2095                 (+0.14320%) [+1.00143x]
+  L1 Hits:                          1000112|1000112              (No change)
+  LL Hits:                             4643|4643                 (No change)
+  RAM Hits:                            2098|2098                 (No change)
   Total read+write:                 1006853|1006853              (No change)
-  Estimated Cycles:                 1096757|1096635              (+0.01112%) [+1.00011x]
+  Estimated Cycles:                 1096757|1096757              (No change)
 c5_iai::c5_group::crypto_bench_noise_record_open body_1024:(before_open(1024))
-  Instructions:                       21201|21202                (-0.00472%) [-1.00005x]
-  L1 Hits:                            29391|29387                (+0.01361%) [+1.00014x]
-  LL Hits:                               37|39                   (-5.12821%) [-1.05405x]
-  RAM Hits:                              20|23                   (-13.0435%) [-1.15000x]
-  Total read+write:                   29448|29449                (-0.00340%) [-1.00003x]
-  Estimated Cycles:                   30276|30387                (-0.36529%) [-1.00367x]
+  Instructions:                       21201|21201                (No change)
+  L1 Hits:                            29391|29391                (No change)
+  LL Hits:                               37|37                   (No change)
+  RAM Hits:                              20|20                   (No change)
+  Total read+write:                   29448|29448                (No change)
+  Estimated Cycles:                   30276|30276                (No change)
 c5_iai::c5_group::crypto_bench_noise_record_open body_65535:(before_open(MAX_BODY))
-  Instructions:                      575291|575292               (-0.00017%) [-1.00000x]
-  L1 Hits:                           805509|805510               (-0.00012%) [-1.00000x]
-  LL Hits:                             4408|4405                 (+0.06810%) [+1.00068x]
-  RAM Hits:                              25|28                   (-10.7143%) [-1.12000x]
-  Total read+write:                  809942|809943               (-0.00012%) [-1.00000x]
-  Estimated Cycles:                  828424|828515               (-0.01098%) [-1.00011x]
+  Instructions:                      575291|575291               (No change)
+  L1 Hits:                           805509|805509               (No change)
+  LL Hits:                             4408|4408                 (No change)
+  RAM Hits:                              25|25                   (No change)
+  Total read+write:                  809942|809942               (No change)
+  Estimated Cycles:                  828424|828424               (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_256:(window_before_seal(256))
   Instructions:                        8869|8869                 (No change)
-  L1 Hits:                            12624|12630                (-0.04751%) [-1.00048x]
-  LL Hits:                              151|149                  (+1.34228%) [+1.01342x]
-  RAM Hits:                              15|11                   (+36.3636%) [+1.36364x]
+  L1 Hits:                            12624|12624                (No change)
+  LL Hits:                              151|151                  (No change)
+  RAM Hits:                              15|15                   (No change)
   Total read+write:                   12790|12790                (No change)
-  Estimated Cycles:                   13904|13760                (+1.04651%) [+1.01047x]
+  Estimated Cycles:                   13904|13904                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_512:(window_before_seal(512))
   Instructions:                       10844|10844                (No change)
-  L1 Hits:                            14993|14996                (-0.02001%) [-1.00020x]
-  LL Hits:                              153|154                  (-0.64935%) [-1.00654x]
-  RAM Hits:                              15|11                   (+36.3636%) [+1.36364x]
+  L1 Hits:                            14993|14993                (No change)
+  LL Hits:                              153|153                  (No change)
+  RAM Hits:                              15|15                   (No change)
   Total read+write:                   15161|15161                (No change)
-  Estimated Cycles:                   16283|16151                (+0.81729%) [+1.00817x]
+  Estimated Cycles:                   16283|16283                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_1024:(window_before_seal(1_024))
   Instructions:                       14741|14741                (No change)
-  L1 Hits:                            19648|19653                (-0.02544%) [-1.00025x]
-  LL Hits:                              179|178                  (+0.56180%) [+1.00562x]
-  RAM Hits:                              15|11                   (+36.3636%) [+1.36364x]
+  L1 Hits:                            19648|19648                (No change)
+  LL Hits:                              179|179                  (No change)
+  RAM Hits:                              15|15                   (No change)
   Total read+write:                   19842|19842                (No change)
-  Estimated Cycles:                   21068|20928                (+0.66896%) [+1.00669x]
+  Estimated Cycles:                   21068|21068                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_1400:(window_before_seal(1_400))
   Instructions:                       18280|18280                (No change)
-  L1 Hits:                            23824|23827                (-0.01259%) [-1.00013x]
-  LL Hits:                              169|171                  (-1.16959%) [-1.01183x]
-  RAM Hits:                              27|22                   (+22.7273%) [+1.22727x]
+  L1 Hits:                            23824|23824                (No change)
+  LL Hits:                              169|169                  (No change)
+  RAM Hits:                              27|27                   (No change)
   Total read+write:                   24020|24020                (No change)
-  Estimated Cycles:                   25614|25452                (+0.63649%) [+1.00636x]
+  Estimated Cycles:                   25614|25614                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_2048:(window_before_seal(2_048))
   Instructions:                       22573|22573                (No change)
-  L1 Hits:                            29056|29061                (-0.01721%) [-1.00017x]
-  LL Hits:                              150|149                  (+0.67114%) [+1.00671x]
-  RAM Hits:                              44|40                   (+10.0000%) [+1.10000x]
+  L1 Hits:                            29056|29056                (No change)
+  LL Hits:                              150|150                  (No change)
+  RAM Hits:                              44|44                   (No change)
   Total read+write:                   29250|29250                (No change)
-  Estimated Cycles:                   31346|31206                (+0.44863%) [+1.00449x]
+  Estimated Cycles:                   31346|31346                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_4096:(window_before_seal(4_096))
   Instructions:                       38233|38233                (No change)
-  L1 Hits:                            47831|47839                (-0.01672%) [-1.00017x]
-  LL Hits:                              151|147                  (+2.72109%) [+1.02721x]
-  RAM Hits:                              79|75                   (+5.33333%) [+1.05333x]
+  L1 Hits:                            47831|47831                (No change)
+  LL Hits:                              151|151                  (No change)
+  RAM Hits:                              79|79                   (No change)
   Total read+write:                   48061|48061                (No change)
-  Estimated Cycles:                   51351|51199                (+0.29688%) [+1.00297x]
+  Estimated Cycles:                   51351|51351                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_8192:(window_before_seal(8_192))
   Instructions:                       69561|69561                (No change)
-  L1 Hits:                            85391|85405                (-0.01639%) [-1.00016x]
-  LL Hits:                              159|149                  (+6.71141%) [+1.06711x]
-  RAM Hits:                             143|139                  (+2.87770%) [+1.02878x]
+  L1 Hits:                            85391|85391                (No change)
+  LL Hits:                              159|159                  (No change)
+  RAM Hits:                             143|143                  (No change)
   Total read+write:                   85693|85693                (No change)
-  Estimated Cycles:                   91191|91015                (+0.19337%) [+1.00193x]
+  Estimated Cycles:                   91191|91191                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_16384:(window_before_seal(16_384))
   Instructions:                      147011|147011               (No change)
-  L1 Hits:                           206757|206764               (-0.00339%) [-1.00003x]
-  LL Hits:                              340|337                  (+0.89021%) [+1.00890x]
-  RAM Hits:                             273|269                  (+1.48699%) [+1.01487x]
+  L1 Hits:                           206757|206757               (No change)
+  LL Hits:                              340|340                  (No change)
+  RAM Hits:                             273|273                  (No change)
   Total read+write:                  207370|207370               (No change)
-  Estimated Cycles:                  218012|217864               (+0.06793%) [+1.00068x]
+  Estimated Cycles:                  218012|218012               (No change)
 c5_iai::c5_group::crypto_bench_noise_window_seal w_65535:(window_before_seal(MAX_BODY))
   Instructions:                      568593|568593               (No change)
-  L1 Hits:                           795432|795436               (-0.00050%) [-1.00001x]
-  LL Hits:                             3410|3409                 (+0.02933%) [+1.00029x]
-  RAM Hits:                            1052|1049                 (+0.28599%) [+1.00286x]
+  L1 Hits:                           795432|795432               (No change)
+  LL Hits:                             3410|3410                 (No change)
+  RAM Hits:                            1052|1052                 (No change)
   Total read+write:                  799894|799894               (No change)
-  Estimated Cycles:                  849302|849196               (+0.01248%) [+1.00012x]
+  Estimated Cycles:                  849302|849302               (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_256:(window_before_open(256))
   Instructions:                        9033|9033                 (No change)
-  L1 Hits:                            13042|13043                (-0.00767%) [-1.00008x]
-  LL Hits:                               29|27                   (+7.40741%) [+1.07407x]
-  RAM Hits:                              10|11                   (-9.09091%) [-1.10000x]
+  L1 Hits:                            13042|13042                (No change)
+  LL Hits:                               29|29                   (No change)
+  RAM Hits:                              10|10                   (No change)
   Total read+write:                   13081|13081                (No change)
-  Estimated Cycles:                   13537|13563                (-0.19170%) [-1.00192x]
+  Estimated Cycles:                   13537|13537                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_512:(window_before_open(512))
   Instructions:                       10985|10985                (No change)
-  L1 Hits:                            15383|15385                (-0.01300%) [-1.00013x]
-  LL Hits:                               33|30                   (+10.0000%) [+1.10000x]
-  RAM Hits:                              10|11                   (-9.09091%) [-1.10000x]
+  L1 Hits:                            15383|15383                (No change)
+  LL Hits:                               33|33                   (No change)
+  RAM Hits:                              10|10                   (No change)
   Total read+write:                   15426|15426                (No change)
-  Estimated Cycles:                   15898|15920                (-0.13819%) [-1.00138x]
+  Estimated Cycles:                   15898|15898                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_1024:(window_before_open(1_024))
   Instructions:                       14882|14882                (No change)
-  L1 Hits:                            20059|20058                (+0.00499%) [+1.00005x]
+  L1 Hits:                            20059|20059                (No change)
   LL Hits:                               38|38                   (No change)
-  RAM Hits:                              10|11                   (-9.09091%) [-1.10000x]
+  RAM Hits:                              10|10                   (No change)
   Total read+write:                   20107|20107                (No change)
-  Estimated Cycles:                   20599|20633                (-0.16478%) [-1.00165x]
+  Estimated Cycles:                   20599|20599                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_1400:(window_before_open(1_400))
   Instructions:                       18501|18501                (No change)
-  L1 Hits:                            24317|24315                (+0.00823%) [+1.00008x]
-  LL Hits:                               31|32                   (-3.12500%) [-1.03226x]
-  RAM Hits:                              37|38                   (-2.63158%) [-1.02703x]
+  L1 Hits:                            24317|24317                (No change)
+  LL Hits:                               31|31                   (No change)
+  RAM Hits:                              37|37                   (No change)
   Total read+write:                   24385|24385                (No change)
-  Estimated Cycles:                   25767|25805                (-0.14726%) [-1.00147x]
+  Estimated Cycles:                   25767|25767                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_2048:(window_before_open(2_048))
   Instructions:                       22794|22794                (No change)
-  L1 Hits:                            29541|29543                (-0.00677%) [-1.00007x]
-  LL Hits:                               30|27                   (+11.1111%) [+1.11111x]
-  RAM Hits:                              46|47                   (-2.12766%) [-1.02174x]
+  L1 Hits:                            29541|29541                (No change)
+  LL Hits:                               30|30                   (No change)
+  RAM Hits:                              46|46                   (No change)
   Total read+write:                   29617|29617                (No change)
-  Estimated Cycles:                   31301|31323                (-0.07024%) [-1.00070x]
+  Estimated Cycles:                   31301|31301                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_4096:(window_before_open(4_096))
   Instructions:                       38459|38459                (No change)
   L1 Hits:                            48323|48323                (No change)
-  LL Hits:                               30|29                   (+3.44828%) [+1.03448x]
-  RAM Hits:                              80|81                   (-1.23457%) [-1.01250x]
+  LL Hits:                               30|30                   (No change)
+  RAM Hits:                              80|80                   (No change)
   Total read+write:                   48433|48433                (No change)
-  Estimated Cycles:                   51273|51303                (-0.05848%) [-1.00059x]
+  Estimated Cycles:                   51273|51273                (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_8192:(window_before_open(8_192))
   Instructions:                       77184|77184                (No change)
-  L1 Hits:                           109096|109095               (+0.00092%) [+1.00001x]
+  L1 Hits:                           109096|109096               (No change)
   LL Hits:                               31|31                   (No change)
-  RAM Hits:                             146|147                  (-0.68027%) [-1.00685x]
+  RAM Hits:                             146|146                  (No change)
   Total read+write:                  109273|109273               (No change)
-  Estimated Cycles:                  114361|114395               (-0.02972%) [-1.00030x]
+  Estimated Cycles:                  114361|114361               (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_16384:(window_before_open(16_384))
   Instructions:                      147273|147273               (No change)
-  L1 Hits:                           207247|207253               (-0.00290%) [-1.00003x]
-  LL Hits:                              324|317                  (+2.20820%) [+1.02208x]
-  RAM Hits:                             271|272                  (-0.36765%) [-1.00369x]
+  L1 Hits:                           207247|207247               (No change)
+  LL Hits:                              324|324                  (No change)
+  RAM Hits:                             271|271                  (No change)
   Total read+write:                  207842|207842               (No change)
-  Estimated Cycles:                  218352|218358               (-0.00275%) [-1.00003x]
+  Estimated Cycles:                  218352|218352               (No change)
 c5_iai::c5_group::crypto_bench_noise_window_open w_65535:(window_before_open(MAX_BODY))
   Instructions:                      568993|568993               (No change)
-  L1 Hits:                           796196|796199               (-0.00038%) [-1.00000x]
-  LL Hits:                             3318|3314                 (+0.12070%) [+1.00121x]
-  RAM Hits:                            1043|1044                 (-0.09579%) [-1.00096x]
+  L1 Hits:                           796196|796196               (No change)
+  LL Hits:                             3318|3318                 (No change)
+  RAM Hits:                            1043|1043                 (No change)
   Total read+write:                  800557|800557               (No change)
-  Estimated Cycles:                  849291|849309               (-0.00212%) [-1.00002x]
+  Estimated Cycles:                  849291|849291               (No change)
 c5_iai::c5_group::crypto_bench_noise_rekey one_hkdf
   Instructions:                       21982|21982                (No change)
-  L1 Hits:                            29708|29709                (-0.00337%) [-1.00003x]
-  LL Hits:                               10|8                    (+25.0000%) [+1.25000x]
-  RAM Hits:                             186|187                  (-0.53476%) [-1.00538x]
+  L1 Hits:                            29708|29708                (No change)
+  LL Hits:                               10|10                   (No change)
+  RAM Hits:                             186|186                  (No change)
   Total read+write:                   29904|29904                (No change)
-  Estimated Cycles:                   36268|36294                (-0.07164%) [-1.00072x]
+  Estimated Cycles:                   36268|36268                (No change)
 
-Gungraun result: Ok. 26 without regressions; 0 regressed; 0 filtered; 26 benchmarks finished in 8.98341s
+Gungraun result: Ok. 26 without regressions; 0 regressed; 0 filtered; 26 benchmarks finished in 11.4928s
