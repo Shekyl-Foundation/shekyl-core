@@ -57,6 +57,7 @@
 //! Pre-genesis, both are refused, not migrated.
 
 use shekyl_address::multisig_address::{MultisigAddressError, MultisigAddressPayload};
+use shekyl_crypto_pq::account::SaltForKey;
 use shekyl_crypto_pq::claim_key::{
     group_anchor, refuse_repeated_anchor, ClaimAnchor, GroupAnchorError, MemberClaimSeed,
     RepeatedAnchor, CLAIM_ANCHOR_LEN, MEMBER_CLAIM_SEED_LEN,
@@ -149,7 +150,7 @@ pub struct MemberFile {
     verification_shares: Vec<[u8; FIELD_LEN]>,
     group_kem_secret: HybridKemSecretKey,
     member_kem_secret: HybridKemSecretKey,
-    transport_secret: Zeroizing<[u8; FIELD_LEN]>,
+    transport_secret: SaltForKey<FIELD_LEN>,
     envelope_secret: MultisigEnvelopeSecret,
     claim_seed: MemberClaimSeed,
     envelope_public_keys: Vec<HybridPublicKey>,
@@ -178,9 +179,10 @@ pub struct MemberSecrets {
     pub group_kem_secret: HybridKemSecretKey,
     /// This member's own hybrid KEM secret.
     pub member_kem_secret: HybridKemSecretKey,
-    /// The group transport secret. The dealer derives it and passes the
-    /// bytes in; this file stores them and does not derive them.
-    pub transport_secret: Zeroizing<[u8; FIELD_LEN]>,
+    /// The group transport secret. The dealer derives it
+    /// (`shekyl_crypto_pq::derivation::derive_group_transport_secret`) and
+    /// passes it in; this file stores it and does not derive it.
+    pub transport_secret: SaltForKey<FIELD_LEN>,
     /// This member's long-term envelope secret, minted by the dealer
     /// (`shekyl_crypto_pq::multisig_envelope::mint_multisig_envelope_keypair`).
     pub envelope_secret: MultisigEnvelopeSecret,
@@ -197,7 +199,7 @@ pub struct MemberHandover {
     verification_shares: Vec<[u8; FIELD_LEN]>,
     group_kem_secret: HybridKemSecretKey,
     member_kem_secret: HybridKemSecretKey,
-    transport_secret: Zeroizing<[u8; FIELD_LEN]>,
+    transport_secret: SaltForKey<FIELD_LEN>,
     envelope_secret: MultisigEnvelopeSecret,
     envelope_public_keys: Vec<HybridPublicKey>,
     claim_anchors: Vec<ClaimAnchor>,
@@ -438,7 +440,7 @@ impl MemberFile {
 
     /// The group transport secret.
     #[must_use]
-    pub fn transport_secret(&self) -> &[u8; FIELD_LEN] {
+    pub fn transport_secret(&self) -> &SaltForKey<FIELD_LEN> {
         &self.transport_secret
     }
 
@@ -491,7 +493,7 @@ impl MemberFile {
                     .expect("new() refused a KEM secret not in its canonical form"),
             );
         }
-        out.extend_from_slice(self.transport_secret.as_ref());
+        out.extend_from_slice(self.transport_secret.as_bytes());
         out.extend_from_slice(self.envelope_secret.as_bytes());
         out.extend_from_slice(self.claim_seed.as_bytes());
         for key in &self.envelope_public_keys {
@@ -554,7 +556,7 @@ impl MemberFile {
         };
         let group_kem_secret = kem_secret()?;
         let member_kem_secret = kem_secret()?;
-        let transport_secret = Zeroizing::new(r.field()?);
+        let transport_secret = SaltForKey::from_stored(&Zeroizing::new(r.field()?));
         let envelope_secret = MultisigEnvelopeSecret::from_bytes(Zeroizing::new(
             r.take(ENVELOPE_SECRET_LEN)?
                 .try_into()

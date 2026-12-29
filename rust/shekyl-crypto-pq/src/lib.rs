@@ -81,7 +81,6 @@ pub mod multisig_intent;
 pub mod multisig_output;
 pub mod multisig_receive;
 pub mod output;
-pub mod output_claim;
 pub mod output_mask;
 pub mod output_order;
 pub mod recipient;
