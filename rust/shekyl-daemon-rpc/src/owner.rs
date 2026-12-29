@@ -191,6 +191,18 @@ mod windows {
             (OwnerListener(self.listener), self.rendezvous)
         }
 
+        /// The listener in the server's runtime, announced, and the
+        /// rendezvous to watch and remove. Called inside that runtime.
+        ///
+        /// # Errors
+        ///
+        /// None: the pipe already belongs to this runtime
+        /// ([`serve_ready`]).
+        pub fn serve(self) -> io::Result<(ServedListener, Rendezvous)> {
+            let (listener, rendezvous) = self.into_parts();
+            Ok((serve_ready(listener)?, rendezvous))
+        }
+
         /// Where the rendezvous record is.
         #[must_use]
         pub fn path(&self) -> &Path {
@@ -385,7 +397,9 @@ mod unix {
     use shekyl_daemon_config::owner_socket::assert_dir;
     use shekyl_daemon_config::OwnerSocketPlan;
     use shekyl_options::{Code, Diagnostic, Source};
-    use shekyl_owner_socket::{bind_owner_only_socket, Cleared, OwnerSocketRefusal, SocketRefusal};
+    use shekyl_owner_socket::{
+        bind_owner_only_socket, BoundSocket, Cleared, OwnerSocketRefusal, Removal, SocketRefusal,
+    };
 
     /// The bound listener, as [`OwnerSocket::into_parts`] hands it to the
     /// server.
@@ -416,17 +430,26 @@ mod unix {
         Ok(listener)
     }
 
-    /// The bound owner's socket, not yet served.
+    /// The bound owner's socket, not yet served. The rendezvous is
+    /// declared first, so dropping both removes the socket before the
+    /// listener closes ([`BoundSocket::remove`]).
     #[derive(Debug)]
     pub struct OwnerSocket {
-        listener: UnixListener,
         rendezvous: Rendezvous,
+        listener: UnixListener,
     }
 
     /// The published socket's path and identity. Dropping it removes the
-    /// socket if it is still the one this daemon bound.
+    /// socket if it is still the one this daemon bound: through the
+    /// directory held since the bind, under that directory's lock, as a
+    /// start takes it ([`BoundSocket::remove`]). Drop it before the
+    /// listener closes: an open listener keeps the socket's inode, so no
+    /// socket bound at the path since can carry the same device and inode.
     #[derive(Debug)]
-    pub struct Rendezvous(Place);
+    pub struct Rendezvous {
+        place: Place,
+        socket: BoundSocket,
+    }
 
     /// Where the socket is and which file it is: what the watch compares.
     #[derive(Clone, Debug)]
@@ -464,12 +487,12 @@ mod unix {
                     plan.path.display()
                 );
             }
-            let listener = bound.into_std();
+            let (listener, socket) = bound.into_std_bound();
             // From here a failure must not leave the bound path behind.
-            let rendezvous = Rendezvous::of(plan).map_err(unusable)?;
+            let rendezvous = Rendezvous::of(plan, socket).map_err(unusable)?;
             Ok(Self {
-                listener,
                 rendezvous,
+                listener,
             })
         }
 
@@ -477,6 +500,40 @@ mod unix {
         #[must_use]
         pub fn into_parts(self) -> (UnixListener, Rendezvous) {
             (self.listener, self.rendezvous)
+        }
+
+        /// The listener in the server's runtime, announced, and the
+        /// rendezvous to watch and remove. Called inside that runtime.
+        ///
+        /// The runtime closes a listener it refuses. A second descriptor on
+        /// it keeps the socket's inode until the rendezvous has removed the
+        /// socket, so a refusal still removes this daemon's socket and no
+        /// other.
+        ///
+        /// # Errors
+        ///
+        /// The runtime would not take the socket, or its descriptor could
+        /// not be copied; either way the socket is removed.
+        pub fn serve(self) -> io::Result<(ServedListener, Rendezvous)> {
+            let Self {
+                rendezvous,
+                listener,
+            } = self;
+            let held = match listener.try_clone() {
+                Ok(held) => held,
+                Err(e) => {
+                    drop(rendezvous);
+                    return Err(e);
+                }
+            };
+            match serve_ready(listener) {
+                Ok(served) => Ok((served, rendezvous)),
+                Err(e) => {
+                    drop(rendezvous);
+                    drop(held);
+                    Err(e)
+                }
+            }
         }
 
         /// Where the socket is.
@@ -488,35 +545,33 @@ mod unix {
 
     impl Rendezvous {
         /// The socket just bound at the plan's path. If its identity cannot
-        /// be read, the path is removed here: the bind made it, and nothing
-        /// else has had a chance to.
-        fn of(plan: &OwnerSocketPlan) -> Result<Self, String> {
+        /// be read, the socket is removed here, while its listener is still
+        /// open.
+        fn of(plan: &OwnerSocketPlan, socket: BoundSocket) -> Result<Self, String> {
             let meta = std::fs::symlink_metadata(&plan.path).map_err(|e| {
-                if let Err(removal) = std::fs::remove_file(&plan.path) {
-                    tracing::warn!(
-                        "the owner's socket {} could not be removed: {removal}",
-                        plan.path.display()
-                    );
-                }
+                removed(&plan.path, socket.remove());
                 format!("the bound socket cannot be read back: {e}")
             })?;
-            Ok(Self(Place {
-                path: plan.path.clone(),
-                dir: plan.dir.clone(),
-                ident: (meta.dev(), meta.ino()),
-            }))
+            Ok(Self {
+                place: Place {
+                    path: plan.path.clone(),
+                    dir: plan.dir.clone(),
+                    ident: (meta.dev(), meta.ino()),
+                },
+                socket,
+            })
         }
 
         /// Where the socket is.
         #[must_use]
         pub fn path(&self) -> &Path {
-            &self.0.path
+            &self.place.path
         }
 
         /// What the watch compares, without the removal on drop.
         #[must_use]
         pub fn place(&self) -> Place {
-            self.0.clone()
+            self.place.clone()
         }
 
         /// See [`Place::check`].
@@ -525,7 +580,7 @@ mod unix {
         ///
         /// As [`Place::check`].
         pub fn check(&self) -> Result<(), String> {
-            self.0.check()
+            self.place.check()
         }
     }
 
@@ -562,14 +617,19 @@ mod unix {
     impl Drop for Rendezvous {
         /// Remove the socket only if it is still the one this daemon bound.
         fn drop(&mut self) {
-            if self.check().is_ok() {
-                if let Err(e) = std::fs::remove_file(&self.0.path) {
-                    tracing::warn!(
-                        "the owner's socket {} could not be removed: {e}",
-                        self.0.path.display()
-                    );
-                }
-            }
+            removed(&self.place.path, self.socket.remove());
+        }
+    }
+
+    /// Say a removal that left this daemon's socket behind. A socket gone,
+    /// or replaced by another, is not this daemon's to remove; one left is a
+    /// stopped daemon's, which the next start replaces.
+    fn removed(path: &Path, removal: Removal) {
+        if let Removal::NotRemoved(e) = removal {
+            tracing::warn!(
+                "the owner's socket {} could not be removed: {e}",
+                path.display()
+            );
         }
     }
 

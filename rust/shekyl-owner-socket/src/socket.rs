@@ -327,6 +327,14 @@ impl OwnerOnlyListener {
         self.listener
     }
 
+    /// The listener, non-blocking, and the socket it made, for a start
+    /// that hands the listener to its runtime later and removes its own
+    /// socket when it stops ([`BoundSocket::remove`]).
+    #[must_use]
+    pub fn into_std_bound(self) -> (UnixListener, BoundSocket) {
+        (self.listener, self.bound)
+    }
+
     /// The listener in the current tokio runtime.
     ///
     /// # Errors
@@ -342,16 +350,32 @@ impl OwnerOnlyListener {
     /// for a listener that removes its own socket when it stops
     /// ([`BoundSocket::remove`]).
     ///
+    /// The runtime closes a listener it refuses. A second descriptor on it
+    /// keeps the socket's inode until the socket is removed, so a refusal
+    /// removes this bind's socket and no other.
+    ///
     /// # Errors
-    /// The runtime would not take it.
+    /// The runtime would not take it, or its descriptor could not be
+    /// copied. The socket is removed.
     ///
     /// # Panics
     /// Outside a tokio runtime with I/O enabled, as `from_std` does.
     pub fn into_tokio_bound(self) -> io::Result<(tokio::net::UnixListener, BoundSocket)> {
-        Ok((
-            tokio::net::UnixListener::from_std(self.listener)?,
-            self.bound,
-        ))
+        let held = match self.listener.try_clone() {
+            Ok(held) => held,
+            Err(error) => {
+                drop(self.bound.remove());
+                return Err(error);
+            }
+        };
+        match tokio::net::UnixListener::from_std(self.listener) {
+            Ok(listener) => Ok((listener, self.bound)),
+            Err(error) => {
+                drop(self.bound.remove());
+                drop(held);
+                Err(error)
+            }
+        }
     }
 }
 
