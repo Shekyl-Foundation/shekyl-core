@@ -28,7 +28,7 @@ network = "regtest"
 fixed_difficulty = 1
 block_seconds = 1
 first_kept_coinbase = 10
-schedule = { settlement_epoch_blocks = "settled", reorg_cap_blocks = 10 }
+schedule = { settlement_epoch_blocks = "settled", reorg_cap_blocks = 128 }
 
 # Enough that the kept coinbases the first spends take have matured.
 [[step]]
@@ -102,7 +102,7 @@ blocks = 12
 [[step]]
 event = "reorg-at-cap"
 do = "reorg"
-depth = 10
+depth = 128
 
 [[step]]
 do = "mine-to"
@@ -126,6 +126,15 @@ depth = 10
 [[step]]
 do = "check"
 what = "reorg-crosses-prune"
+
+[[step]]
+do = "fill-shards"
+count = 1
+
+# Shard 0 final before shard 1 closes: its close a reorg cap behind.
+[[step]]
+do = "mine"
+blocks = 128
 
 [[step]]
 do = "fill-shards"
@@ -247,6 +256,20 @@ event = "spend-of-discarded"
 do = "spend-discarded"
 shard = 0
 
+# A fork from block 2,040, held across the seed point: its own block 2,048
+# is the seed its blocks from 2,113 hash under. It is built here and
+# popped, and offered once the main chain is longer (CF-E37).
+[[step]]
+do = "serve-to"
+persona = 0
+epoch = 6
+offset = 240
+withhold = 0
+
+[[step]]
+do = "fork-at-tip"
+blocks = 74
+
 # Through the RandomX seed's first change: block 2,113 is the first on it.
 [[step]]
 do = "serve-to"
@@ -268,6 +291,18 @@ inputs = 1
 event = "seed-boundary"
 do = "check"
 what = "seed-boundary"
+
+# The main chain one block past the fork's tip, 75 above its root.
+[[step]]
+do = "serve-to"
+persona = 0
+epoch = 7
+offset = 15
+withhold = 0
+
+[[step]]
+event = "fork-held-past-seed-point"
+do = "offer-fork"
 
 [[step]]
 event = "first-slash"
@@ -298,3 +333,25 @@ persona = 0
 [[step]]
 do = "fill-shards"
 count = 3
+
+# The slash wave (CF-E38): 52 complete trees join in one epoch and
+# withhold every support draw. A tree's support draws are its own
+# schedule's, so each settles Missed in every epoch and all are demoted by
+# one pass, the one the slash-scan bench (BA-I27) times. Its epochs carry
+# the chain past the 8,400 blocks a claim at E_old + W + 1, W = 26, then a
+# pop needs on the settled schedule (CF-R32).
+[[step]]
+do = "fund-trees"
+first = 2
+count = 52
+
+[[step]]
+do = "join-trees"
+first = 2
+count = 52
+
+[[step]]
+event = "slash-wave"
+do = "slash-wave"
+first = 2
+count = 52

@@ -53,6 +53,7 @@ use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_forge::{
     close_event, sha256_hex, Action, BlocksTxt, Branch, Difference, EpochBlocks, EventRecord,
     FillTo, Line, Manifest, Plan, PlanRef, ScheduleRecord, SwitchRecord, MANIFEST_FORMAT_VERSION,
+    SLASH_WAVE_EVE,
 };
 use shekyl_chain_ingest::admitted_draws::{
     assert_issued_pair, mine_serving, serve_to, DriverWitness,
@@ -76,14 +77,14 @@ use shekyl_chain_ingest::scenario_shard::{
 use shekyl_chain_ingest::schedule::ChainRules;
 use shekyl_chain_ingest::source::SequenceNo;
 use shekyl_chain_ingest::ProductionPow;
-use shekyl_chain_ingest::Rewound;
+use shekyl_chain_ingest::{Offered, Rewound};
 use shekyl_chain_rules::{
     CappedEpoch, CenRow, ChainView as _, SettlementEpochBlocks, SettlementSchedule,
 };
 use shekyl_corpus::{CorpusFault, CorpusWriter, CORPUS_FORMAT_VERSION};
 use shekyl_harness_spender::{Linked, MinerWallet, Owner, Persona, Recipient, Spender};
 use shekyl_network::Network;
-use shekyl_types::archival::SettlementOutcome;
+use shekyl_types::archival::{SettlementOutcome, SlashedHolding};
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 
 use checks::LastReorg;
@@ -440,6 +441,31 @@ pub struct Forge {
     )>,
     /// Who chooses what a measured epoch's block admits.
     admission: admission::Admission,
+    /// The branch a [`Action::ForkAtTip`] built, until
+    /// [`Action::OfferFork`] writes it.
+    fork: Option<HeldFork>,
+    /// The record the running step's event names when it is not its block's
+    /// own: the main tip with a held fork, at the fork's last offer.
+    event_record: Option<(BlockHeight, Branch, u64)>,
+}
+
+/// The slots `first..first + count` of a wave step: at least one, and
+/// none past the last slot.
+fn wave_slots(first: u32, count: u32) -> Result<std::ops::Range<u32>, ForgeFault> {
+    match first.checked_add(count) {
+        Some(end) if count > 0 => Ok(first..end),
+        _ => Err(ForgeFault::Plan(format!(
+            "a wave of {count} personas from slot {first}"
+        ))),
+    }
+}
+
+/// A branch [`Forge::fork_at_tip`] built and popped, not yet offered.
+struct HeldFork {
+    /// The main block it roots at.
+    root: BlockHeight,
+    /// Its blocks, from the one above `root`.
+    blocks: Vec<Mined>,
 }
 
 /// What a forging from genesis and a resumed forging each bring. Everything
@@ -566,6 +592,8 @@ impl Forge {
             ballast: None,
             controls: std::collections::VecDeque::new(),
             admission,
+            fork: None,
+            event_record: None,
         }
     }
 
@@ -602,7 +630,15 @@ impl Forge {
             if let Some(difference) = self.stopped.take() {
                 return Ok(Some(difference));
             }
-            if let Some(name) = &step.event {
+            let offered_at = self.event_record.take();
+            if let (Some(name), Some((height, branch, record))) = (&step.event, offered_at) {
+                self.events.push(EventRecord {
+                    name: name.clone(),
+                    height: height.to_raw(),
+                    branch: branch.to_string(),
+                    record,
+                });
+            } else if let Some(name) = &step.event {
                 let height = self.event_at.take().unwrap_or_else(|| self.tip_height());
                 let (written_at, branch) =
                     self.record_at[usize::try_from(height.to_raw()).expect("a height fits")];
@@ -947,6 +983,15 @@ impl Forge {
             Action::Serve { persona } => self.serve(*persona).await?,
             Action::Claim { persona } => claim::step(self, *persona).await?,
             Action::Reorg { depth } => self.reorg(*depth).await?,
+            Action::ForkAtTip { blocks } => self.fork_at_tip(*blocks).await?,
+            Action::FundTrees { first, count } => self.fund_trees(*first, *count).await?,
+            Action::JoinTrees { first, count } => self.join_trees(*first, *count).await?,
+            Action::SlashWave { first, count } => {
+                if let Some(eve) = self.slash_wave(*first, *count).await? {
+                    measured.push((SLASH_WAVE_EVE.to_owned(), eve));
+                }
+            }
+            Action::OfferFork => self.offer_fork().await?,
             Action::JoinTree { persona } => self.join_tree(*persona).await?,
             Action::ServeEpochs {
                 persona,
@@ -1362,6 +1407,20 @@ impl Forge {
     /// Mine to `until` with every block's draws committed and filed: every
     /// joined persona passes its draws, except the one pair `withheld`.
     async fn serve_until(&mut self, withheld: Option<(PCanonicalId, ShardId)>, until: BlockHeight) {
+        self.serve_withholding(
+            move |target: &DrawTarget| withheld != Some((target.persona, target.shard)),
+            until,
+        )
+        .await;
+    }
+
+    /// Serve to `until`, each draw passing when `passes` says so and filed
+    /// as a miss otherwise.
+    async fn serve_withholding(
+        &mut self,
+        passes: impl Fn(&DrawTarget) -> bool,
+        until: BlockHeight,
+    ) {
         let witness = self.witness();
         let mut drive = Driven::begin(
             self.scenario.take().expect("home"),
@@ -1373,9 +1432,7 @@ impl Forge {
                 .values()
                 .map(|joined| &joined.persona)
                 .collect();
-            let passes = move |_: BlockHeight, target: &DrawTarget| {
-                withheld != Some((target.persona, target.shard))
-            };
+            let passes = move |_: BlockHeight, target: &DrawTarget| passes(target);
             serve_to(&mut drive, &witness, &signers, &passes, until).await;
         }
         let (scenario, chain) = drive.into_parts();
@@ -1633,6 +1690,233 @@ impl Forge {
             fork_height: fork.to_raw(),
             depth,
         });
+        Ok(())
+    }
+
+    /// [`Action::FundTrees`].
+    async fn fund_trees(&mut self, first: u32, count: u32) -> Result<(), ForgeFault> {
+        for slot in wave_slots(first, count)? {
+            self.fund(slot, None).await?;
+            self.write_new()?;
+            if self.stopped.is_some() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Action::JoinTrees`]: the first join at the first height every
+    /// funding is spendable from and the `count` blocks from it sit in one
+    /// epoch, then one join a block.
+    async fn join_trees(&mut self, first: u32, count: u32) -> Result<(), ForgeFault> {
+        let slots = wave_slots(first, count)?;
+        let mut spendable = self.connecting();
+        for slot in slots.clone() {
+            spendable =
+                spendable.max(self.funding_of(slot)?.paid_at + BlockCount::from_raw(maturity()));
+        }
+        let start = inside_one_epoch_of(self.schedule, spendable, u64::from(count));
+        for (k, slot) in slots.enumerate() {
+            let at = start + BlockCount::from_raw(u64::try_from(k).expect("a slot count fits"));
+            self.post_join(slot, complete_tree(), Vec::new(), at)
+                .await?;
+            if self.stopped.is_some() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Action::SlashWave`]: each epoch's pass is read as it lands, and
+    /// the step ends at the one that demotes the last tree of the wave,
+    /// which must have demoted every one of them.
+    async fn slash_wave(
+        &mut self,
+        first: u32,
+        count: u32,
+    ) -> Result<Option<BlockHeight>, ForgeFault> {
+        let mut wave = BTreeSet::new();
+        let mut join_epochs = BTreeSet::new();
+        for slot in wave_slots(first, count)? {
+            let joined = self
+                .personas
+                .get(&slot)
+                .ok_or_else(|| ForgeFault::Plan(format!("persona {slot} has not joined")))?;
+            wave.insert(joined.persona.id());
+            join_epochs.insert(joined.join_epoch.to_raw());
+        }
+        let [join_epoch] = join_epochs.iter().copied().collect::<Vec<u64>>()[..] else {
+            return Err(ForgeFault::Plan(format!(
+                "the wave's trees joined in epochs {join_epochs:?}, not one"
+            )));
+        };
+        let needed = failure_window_epochs();
+        let mut left = wave.clone();
+        let mut demoted_at: BTreeMap<u64, usize> = BTreeMap::new();
+        for epoch in join_epoch + 1..=join_epoch + 3 * needed {
+            let deadline = self.schedule.slash_deadline_height(epoch);
+            let after_pass = BlockHeight::from_raw(deadline + 1);
+            if self.connecting() < after_pass {
+                let withholding = wave.clone();
+                self.serve_withholding(
+                    move |target: &DrawTarget| !withholding.contains(&target.persona),
+                    after_pass,
+                )
+                .await;
+            }
+            let pass = &self.mined_at(BlockHeight::from_raw(deadline)).archival;
+            let demoted: Vec<PCanonicalId> = pass
+                .slashes()
+                .iter()
+                .filter(|slash| {
+                    wave.contains(&slash.entry.persona)
+                        && slash.entry.holding == SlashedHolding::CompleteTree
+                })
+                .map(|slash| slash.entry.persona)
+                .collect();
+            if !demoted.is_empty() {
+                demoted_at.insert(deadline, demoted.len());
+                for persona in &demoted {
+                    left.remove(persona);
+                }
+            }
+            if left.is_empty() {
+                if demoted_at.len() != 1 {
+                    return Err(ForgeFault::Plan(format!(
+                        "the wave's {count} trees were demoted by the passes at {demoted_at:?} \
+                         (height: trees), not by one"
+                    )));
+                }
+                self.event_at = Some(BlockHeight::from_raw(deadline));
+                // The eve: the previous epoch's deadline block, an epoch of
+                // ordinary connects before the pass that slashes the wave.
+                let eve = deadline
+                    .checked_sub(self.schedule.blocks().get())
+                    .ok_or_else(|| ForgeFault::Plan("a slash wave in the first epoch".into()))?;
+                return Ok(Some(BlockHeight::from_raw(eve)));
+            }
+        }
+        Err(ForgeFault::Plan(format!(
+            "{} of the wave's {count} trees were not demoted in three failure windows; \
+             demoted by the passes at {demoted_at:?} (height: trees)",
+            left.len()
+        )))
+    }
+
+    /// Build a branch of `blocks` blocks on the tip and pop it again
+    /// ([`Action::ForkAtTip`]). Nothing is written: the main chain goes on
+    /// from the tip, and [`Self::offer_fork`] writes the branch once the
+    /// main chain is longer.
+    async fn fork_at_tip(&mut self, blocks: u64) -> Result<(), ForgeFault> {
+        if self.fork.is_some() {
+            return Err(ForgeFault::Plan(
+                "a fork is built and not yet offered".into(),
+            ));
+        }
+        if blocks == 0 || blocks > self.reorg_cap {
+            return Err(ForgeFault::Plan(format!(
+                "a held fork of {blocks} blocks: one to the reorg cap of {}",
+                self.reorg_cap
+            )));
+        }
+        let root = self.tip_height();
+        let built = self.scenario().mine(blocks).await;
+        match self
+            .scenario()
+            .rewind_to(root)
+            .await
+            .unwrap_or_else(|fault| panic!("the rewind to {root}: {fault:?}"))
+        {
+            Rewound::Popped { .. } => {}
+            Rewound::Refused { floor, .. } => {
+                return Err(ForgeFault::RewindRefused { fork: root, floor })
+            }
+        }
+        self.fork = Some(HeldFork {
+            root,
+            blocks: built,
+        });
+        Ok(())
+    }
+
+    /// Write the branch [`Self::fork_at_tip`] built as `offer` records, and
+    /// offer each block to this forging's node, which must hold it
+    /// ([`Action::OfferFork`]): the main chain is longer, so the fork choice
+    /// keeps it, and the branch's root is inside the reorg cap, so the
+    /// node keeps the branch. The replay meets the same records the same
+    /// way and switches nowhere, which [`Self::finish`] holds.
+    async fn offer_fork(&mut self) -> Result<(), ForgeFault> {
+        let HeldFork { root, blocks } = self
+            .fork
+            .take()
+            .ok_or_else(|| ForgeFault::Plan("no fork built to offer".into()))?;
+        let fork_tip = blocks.last().expect("a fork of at least one block").height;
+        let tip = self.tip_height();
+        if tip <= fork_tip {
+            return Err(ForgeFault::Plan(format!(
+                "the main chain's tip {tip} is not above the fork's {fork_tip}: \
+                 the fork choice would switch"
+            )));
+        }
+        let depth = tip.to_raw() - root.to_raw();
+        if depth > self.reorg_cap {
+            return Err(ForgeFault::Plan(format!(
+                "the fork roots at {root}, {depth} below the tip: past the reorg cap of {}",
+                self.reorg_cap
+            )));
+        }
+        self.alternatives += 1;
+        let branch = Branch::Alt(self.alternatives);
+        let mut last = None;
+        for mined in &blocks {
+            let offered = self.scenario().offer(mined).await.unwrap_or_else(|fault| {
+                panic!("the offer of fork block {}: {fault:?}", mined.height)
+            });
+            if !matches!(offered, Offered::Held { .. } | Offered::AlreadyHeld) {
+                return Err(ForgeFault::Plan(format!(
+                    "fork block {} was not held: {offered:?}",
+                    mined.height
+                )));
+            }
+            let listed: Vec<Vec<u8>> = mined
+                .template
+                .transactions
+                .iter()
+                .map(shekyl_wire::Transaction::serialize)
+                .collect();
+            let references: Vec<Vec<u8>> = mined
+                .bundle_references
+                .as_ref()
+                .map(|section| section.as_slice().to_vec())
+                .unwrap_or_default();
+            let bodies: Vec<Vec<u8>> = mined
+                .bundle_bodies
+                .iter()
+                .map(|body| body.as_bytes().to_vec())
+                .collect();
+            self.corpus.offer(
+                &mined.template.block.serialize(),
+                &listed,
+                &references,
+                &bodies,
+            )?;
+            let record = self.records;
+            self.records += 1;
+            self.transactions += u64::try_from(listed.len()).expect("a block's list fits");
+            last = Some((mined.height, record));
+            if self.push_line(Line {
+                height: mined.height.to_raw(),
+                branch,
+                id: *mined.hash.as_bytes(),
+            }) {
+                return Ok(());
+            }
+        }
+        // The event is the main chain's tip with the branch held: a
+        // consumer opens it as a main-branch event, at the branch's last
+        // offer's record.
+        let (_, record) = last.expect("a fork of at least one block");
+        self.event_record = Some((tip, Branch::Main, record));
         Ok(())
     }
 
