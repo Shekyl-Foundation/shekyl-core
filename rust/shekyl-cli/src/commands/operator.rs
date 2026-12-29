@@ -163,7 +163,7 @@ fn condition_name(condition: AlarmConditionView) -> &'static str {
         AlarmConditionView::ServePersona => "Which stake is serving",
         AlarmConditionView::ServeStart => "Starting to serve your stake",
         AlarmConditionView::ServeAwake => "This computer staying awake",
-        AlarmConditionView::ServeSocket => "The staking service's connection to Tor",
+        AlarmConditionView::ServeSocket => "Where this computer serves your stake",
     }
 }
 
@@ -322,8 +322,8 @@ fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
     }
 }
 
-/// Why the staking service could not make the connection its Tor reaches it
-/// on. No path: the wire carries none (its name is derived from the onion),
+/// Why this computer could not make the place its stake is served from.
+/// No path: the wire carries none (its name is derived from the onion),
 /// so the words name the folder by what chose it.
 fn serve_socket_cause(cause: ServeSocketCauseView) -> &'static str {
     match cause {
