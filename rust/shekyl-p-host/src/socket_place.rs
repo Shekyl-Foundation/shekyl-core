@@ -176,6 +176,7 @@ pub(crate) fn plan(serving: &PersonaServing) -> Result<ServePlan, HostError> {
 
 /// A loopback port (`SH-5`): nothing to measure and nothing to assert.
 #[cfg(windows)]
+#[allow(clippy::unnecessary_wraps)] // the Unix plan refuses; one call site
 pub(crate) fn plan(_serving: &PersonaServing) -> Result<ServePlan, HostError> {
     Ok(ServePlan {
         place: ServePlace::loopback(),

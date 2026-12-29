@@ -6,12 +6,13 @@
 //! The listener's own tests: which socket a stop removes, and a peer that
 //! is gone before the accept. Kept out of the HTTP suite.
 
+#[cfg(unix)]
 use std::sync::Arc;
 
-use super::{
-    bind, fetch, filler, good_get_shard_0, head_of, parse_served, payload_tail, BlockHeight,
-    FixtureProvider, PServeEndpoint, Served, TestReceiptKeySigner, OWN_HEIGHT,
-};
+use super::{bind, fetch, filler, good_get_shard_0, parse_served, FixtureProvider, Served};
+// The socket tests build their own endpoint and read the served bytes.
+#[cfg(unix)]
+use super::{head_of, payload_tail, BlockHeight, PServeEndpoint, TestReceiptKeySigner, OWN_HEIGHT};
 
 /// On a Unix system the endpoint's socket is the owner's alone: mode 0600,
 /// in the directory it was given, and gone when the endpoint stops
