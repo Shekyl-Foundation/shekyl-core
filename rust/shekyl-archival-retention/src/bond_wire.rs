@@ -35,6 +35,7 @@ pub use shekyl_types::archival::{
     HoldingsDescriptor, HoldingsKind, HoldingsKindError, ReceiptSignPk, ShardSet, ShardSetError,
     MAX_HOLDINGS_SHARDS, RECEIPT_SIGN_PK_LEN,
 };
+pub use shekyl_types::ExitOutputsHash;
 
 /// The serving endpoint on the wire: the raw 32-byte Ed25519 public key of
 /// the persona's v3 onion service (`EU-D3`). The `.onion` address is a display
@@ -104,8 +105,8 @@ impl BondPostKind {
 }
 
 /// Kind of a decoded [`ArchivalBondPostVin`]. JoinMarket is the only variant
-/// that carries extra data (`bond_spend_pk`, the receipt key and the
-/// serving endpoint). Holdings and the amount terms live on the vin — every
+/// that carries extra data (`bond_spend_pk`, the receipt key, the serving
+/// endpoint and the exit-outputs hash). Holdings and the amount terms live on the vin — every
 /// kind has them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BondKind {
@@ -115,6 +116,10 @@ pub enum BondKind {
         /// by type. Every JoinMarket commits one.
         receipt_sign_pk: ReceiptSignPk,
         endpoint: [u8; ENDPOINT_BYTES],
+        /// The hash of the release's two outputs the record keeps
+        /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1). Fixed width, after the
+        /// endpoint.
+        exit_outputs: ExitOutputsHash,
     },
     Reinstate,
     Release,
@@ -149,6 +154,15 @@ impl BondKind {
     pub fn endpoint(&self) -> Option<&[u8; ENDPOINT_BYTES]> {
         match self {
             Self::JoinMarket { endpoint, .. } => Some(endpoint),
+            _ => None,
+        }
+    }
+
+    /// The exit-outputs hash a JoinMarket registers; `None` for every
+    /// other kind.
+    pub fn exit_outputs(&self) -> Option<&ExitOutputsHash> {
+        match self {
+            Self::JoinMarket { exit_outputs, .. } => Some(exit_outputs),
             _ => None,
         }
     }
@@ -347,6 +361,21 @@ pub fn read_holdings_descriptor<R: Read>(r: &mut R) -> Result<HoldingsDescriptor
     Ok(HoldingsDescriptor { kind, shard_ids })
 }
 
+/// What a JoinMarket carries that no other kind does: the fields of
+/// [`BondKind::JoinMarket`], gathered for [`ArchivalBondPostVin::join_market`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoinMarketTerms {
+    /// The persona's debit authorizer (GF-1), the key a Release signs with.
+    pub bond_spend_pk: Vec<u8>,
+    /// The persona's receipt key (`FN_DSA_HYBRID.md` §8).
+    pub receipt_sign_pk: ReceiptSignPk,
+    /// The serving endpoint (`EU-D3`).
+    pub endpoint: [u8; ENDPOINT_BYTES],
+    /// The hash of the two outputs the persona's release pays
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1).
+    pub exit_outputs: ExitOutputsHash,
+}
+
 impl ArchivalBondPostVin {
     /// A JoinMarket bonded at `total`: a pure credit, so `bonded_total_atomic`
     /// and `bond_credit` are both `total` and `bond_debit` is zero — the one
@@ -354,12 +383,16 @@ impl ArchivalBondPostVin {
     pub fn join_market(
         hybrid_public_key: Vec<u8>,
         p_canonical_id: [u8; 32],
-        bond_spend_pk: Vec<u8>,
-        receipt_sign_pk: ReceiptSignPk,
-        endpoint: [u8; ENDPOINT_BYTES],
+        terms: JoinMarketTerms,
         holdings: HoldingsDescriptor,
         total: u64,
     ) -> Self {
+        let JoinMarketTerms {
+            bond_spend_pk,
+            receipt_sign_pk,
+            endpoint,
+            exit_outputs,
+        } = terms;
         Self {
             hybrid_public_key,
             p_canonical_id,
@@ -367,6 +400,7 @@ impl ArchivalBondPostVin {
                 bond_spend_pk,
                 receipt_sign_pk,
                 endpoint,
+                exit_outputs,
             },
             holdings,
             bonded_total_atomic: total,
@@ -429,6 +463,10 @@ impl ArchivalBondPostVin {
         self.kind.receipt_sign_pk()
     }
 
+    pub fn exit_outputs(&self) -> Option<&ExitOutputsHash> {
+        self.kind.exit_outputs()
+    }
+
     /// Write-time checks the kind type cannot hold: hybrid-key length,
     /// JoinMarket `bond_spend_pk` length (the receipt key's is its type's),
     /// holdings bounds. Presence couplings are the variant — they are not checked here.
@@ -469,6 +507,7 @@ impl ArchivalBondPostVin {
             bond_spend_pk,
             receipt_sign_pk,
             endpoint,
+            exit_outputs,
         } = &self.kind
         {
             write_varint(&bond_spend_pk.len(), w)?;
@@ -476,6 +515,7 @@ impl ArchivalBondPostVin {
             write_varint(&RECEIPT_SIGN_PK_LEN, w)?;
             w.write_all(receipt_sign_pk.as_bytes())?;
             w.write_all(endpoint)?;
+            w.write_all(exit_outputs.as_bytes())?;
         }
         write_holdings_descriptor(w, &self.holdings)?;
         write_varint(&self.bonded_total_atomic, w)?;
@@ -513,10 +553,12 @@ impl ArchivalBondPostVin {
                 }
                 let receipt_sign_pk = ReceiptSignPk::from_bytes(read_bytes(r)?);
                 let endpoint = read_bytes(r)?;
+                let exit_outputs = ExitOutputsHash::from_bytes(read_bytes(r)?);
                 BondKind::JoinMarket {
                     bond_spend_pk,
                     receipt_sign_pk,
                     endpoint,
+                    exit_outputs,
                 }
             }
             BondPostKind::Reinstate => BondKind::Reinstate,

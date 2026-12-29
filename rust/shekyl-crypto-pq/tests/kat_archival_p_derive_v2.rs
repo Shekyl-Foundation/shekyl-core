@@ -208,9 +208,9 @@ fn run_tier1(v: &Tier1Vector) {
     match v.kind.as_str() {
         "spend_wide" | "view_wide" | "kem_d_z" => {
             let out = match v.kind.as_str() {
-                "spend_wide" => derive_p_spend_wide(&master, net, v.p_slot),
-                "view_wide" => derive_p_view_wide(&master, net, v.p_slot),
-                "kem_d_z" => derive_p_kem_d_z(&master, net, v.p_slot),
+                "spend_wide" => *derive_p_spend_wide(&master, net, v.p_slot),
+                "view_wide" => *derive_p_view_wide(&master, net, v.p_slot),
+                "kem_d_z" => *derive_p_kem_d_z(&master, net, v.p_slot).as_bytes(),
                 _ => unreachable!(),
             };
             let exp = v.expected.out_hex.as_deref().expect("out_hex");
@@ -599,7 +599,7 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
             m,
             net,
             0,
-            kem.as_slice(),
+            kem.as_bytes().as_slice(),
         ),
         row(
             "account_sign_seed_mainnet_slot0",

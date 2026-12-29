@@ -18,8 +18,8 @@
   "blocks": 1508,
   "tip_height": 1505,
   "transactions": 293,
-  "corpus_sha256": "acda7565b95d80cb79a83625df84fc4ec27108e86c6ae442103b3a282cb7bc65",
-  "trace_sha256": "1e4d0b154fb093fc7f9586df47476296a1b6e3f2049f2def6bcc629c830dbc10",
+  "corpus_sha256": "4ece26e4459f00ed6150e392d942ab2c978a3deeac682842e4416551f5790422",
+  "trace_sha256": "6df8f5bad77635fc479ddd71e5b4c4776f5d594e16873268f4949c79493fb78a",
   "events": [
     {
       "name": "first-spend-2in",

@@ -13,6 +13,7 @@
 
 use shekyl_archival_retention::BondPostKind as RetentionKind;
 use shekyl_types::archival::ReceiptSignPk;
+use shekyl_types::ExitOutputsHash;
 use shekyl_wire::transaction::{BondPost, BondPostKind as WireKind};
 
 /// A bond post the retention crate has an arm for.
@@ -24,19 +25,27 @@ use shekyl_wire::transaction::{BondPost, BondPostKind as WireKind};
 /// post's vin. The fold's arm is the belt under the sequence's.
 #[derive(Debug)]
 pub(crate) enum BondArm<'a> {
-    /// A JoinMarket: the credit that opens a record. The bond-spend key, the
-    /// receipt key and the endpoint travel on the wire variant, not beside
-    /// it.
+    /// A JoinMarket: the credit that opens a record. What the join commits
+    /// travels on the wire variant, not beside it.
     JoinMarket {
         post: &'a BondPost,
-        bond_spend_pk: &'a [u8],
-        receipt_sign_pk: &'a ReceiptSignPk,
-        endpoint: [u8; 32],
+        terms: JoinTerms<'a>,
     },
     /// A Release: the debit that empties a record.
     Release { post: &'a BondPost },
     /// A Reinstate: the credit that closes an open bad interval.
     Reinstate { post: &'a BondPost },
+}
+
+/// What a JoinMarket commits to its record, and nothing else writes: the
+/// bond-spend key, the receipt key, the serving endpoint and the hash of
+/// the release's two outputs (`REGISTERED_EXIT_OUTPUTS.md` REO-D1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct JoinTerms<'a> {
+    pub(crate) bond_spend_pk: &'a [u8],
+    pub(crate) receipt_sign_pk: &'a ReceiptSignPk,
+    pub(crate) endpoint: [u8; 32],
+    pub(crate) exit_outputs: &'a ExitOutputsHash,
 }
 
 impl<'a> BondArm<'a> {
@@ -47,11 +56,15 @@ impl<'a> BondArm<'a> {
                 bond_spend_pk,
                 receipt_sign_pk,
                 endpoint,
+                exit_outputs,
             } => Some(Self::JoinMarket {
                 post,
-                bond_spend_pk,
-                receipt_sign_pk,
-                endpoint: *endpoint,
+                terms: JoinTerms {
+                    bond_spend_pk,
+                    receipt_sign_pk,
+                    endpoint: *endpoint,
+                    exit_outputs,
+                },
             }),
             WireKind::Other(kind) => match RetentionKind::from_u8(*kind) {
                 Ok(RetentionKind::Release) => Some(Self::Release { post }),

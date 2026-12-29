@@ -473,7 +473,7 @@ impl Forge {
                 self.seeds.spend(spend)
             })
             .collect();
-        let wallet = MinerWallet::harness_regtest();
+        let wallet = MinerWallet::harness();
         let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;
         let (spender, outputs) = (&ballast.spender, ballast.outputs);
         let built: Vec<(Transaction, Option<[u8; 32]>)> = std::thread::scope(|scope| {

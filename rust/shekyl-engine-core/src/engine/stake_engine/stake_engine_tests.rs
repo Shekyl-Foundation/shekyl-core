@@ -891,8 +891,16 @@ fn verify_credit_funding_rejects_wrong_total() {
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![7, 42]).unwrap(),
     };
-    let vin = build_join_market_vin(bundle.bond_post_keys(), holdings, [0xEE; 32])
-        .expect("build_join_market_vin succeeds for valid inputs");
+    let vin = build_join_market_vin(
+        bundle.bond_post_keys(),
+        holdings,
+        [0xEE; 32],
+        bundle
+            .custody
+            .exit_outputs_hash()
+            .expect("the custody keys hash their release"),
+    )
+    .expect("build_join_market_vin succeeds for valid inputs");
 
     let fee = AtomicUnits::from_raw(100);
     let outputs = AtomicUnits::from_raw(500);
@@ -1097,6 +1105,7 @@ fn with_bond_post(mut block: ScannableBlock, slot: u32) -> ScannableBlock {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         },
         holdings: Holdings::CompleteTree,
         bonded_total_atomic: 1_000,

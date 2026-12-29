@@ -468,7 +468,7 @@ impl Forge {
         outputs: usize,
     ) -> Result<Vec<WalkedJoin>, ForgeFault> {
         let network = self.scenario().network_id();
-        let wallet = MinerWallet::harness_regtest();
+        let wallet = MinerWallet::harness();
         let owner = Owner::miner(wallet);
         let spender =
             Spender::on::<shekyl_harness_spender::Linked<'_>>(network, &[]).anchored_as_a_wallet();

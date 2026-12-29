@@ -124,7 +124,13 @@ fn phantom_sweep_keeps_everything_when_nothing_is_covered() {
 #[test]
 fn phantom_sweep_keeps_a_sighted_slot_the_seal_has_not_covered() {
     let mut st = staking(&[3]);
-    st.record_first_sighting(3, BlockHeight::from_raw(50));
+    st.record_first_sighting(
+        3,
+        shekyl_engine_state::BondSighting {
+            height: BlockHeight::from_raw(50),
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+        },
+    );
     let ev = evidence(20, Vec::new()); // covered [0,20): predates the sighting
     let sweep = reconcile_phantom_bonded_slots(&mut st, &ev, &no_retired(), |_| Ok::<_, ()>(id(3)))
         .expect("sweep");
@@ -147,7 +153,13 @@ fn phantom_sweep_keeps_a_sighted_slot_the_seal_has_not_covered() {
 #[test]
 fn phantom_sweep_keeps_a_sighted_slot_its_persona_was_never_watched_for() {
     let mut st = staking(&[3]);
-    st.record_first_sighting(3, BlockHeight::from_raw(50));
+    st.record_first_sighting(
+        3,
+        shekyl_engine_state::BondSighting {
+            height: BlockHeight::from_raw(50),
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+        },
+    );
     // Coverage [0, 100) is PAST the sighting — but gathered with a watch
     // that never contained this persona (id(0xEE) has no floor row).
     let ev = PReconcileSet::from_verified_scan(
@@ -174,7 +186,13 @@ fn phantom_sweep_keeps_a_sighted_slot_its_persona_was_never_watched_for() {
 #[test]
 fn phantom_sweep_drops_a_sighted_slot_the_seal_covered_and_refuted() {
     let mut st = staking(&[3]);
-    st.record_first_sighting(3, BlockHeight::from_raw(50));
+    st.record_first_sighting(
+        3,
+        shekyl_engine_state::BondSighting {
+            height: BlockHeight::from_raw(50),
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+        },
+    );
     let ev = evidence(100, Vec::new()); // covered [0,100): past the sighting, no match
     let sweep = reconcile_phantom_bonded_slots(&mut st, &ev, &no_retired(), |_| Ok::<_, ()>(id(3)))
         .expect("sweep");
@@ -191,7 +209,13 @@ fn phantom_sweep_drops_a_sighted_slot_the_seal_covered_and_refuted() {
 #[test]
 fn phantom_sweep_prunes_a_sighting_the_seal_now_corroborates() {
     let mut st = staking(&[3]);
-    st.record_first_sighting(3, BlockHeight::from_raw(50));
+    st.record_first_sighting(
+        3,
+        shekyl_engine_state::BondSighting {
+            height: BlockHeight::from_raw(50),
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+        },
+    );
     let ev = evidence(100, vec![match_for(id(3), 50)]);
     let sweep = reconcile_phantom_bonded_slots(&mut st, &ev, &no_retired(), |_| Ok::<_, ()>(id(3)))
         .expect("sweep");

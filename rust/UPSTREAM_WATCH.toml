@@ -145,11 +145,9 @@ crates = ["rust/shekyl-rpc-transport"]
 # Adapted from monero-oxide's wallet through an earlier Shekyl fork of it; the
 # commit they were taken at is not recorded, so the watch first read them from
 # where it read the forked crates.
-# The view pair holds the subaddress derivation shekyl-crypto-pq's spend offset
-# came from.
 [[upstream.path]]
 upstream = "monero-oxide/wallet/src/view_pair.rs"
-crates = ["rust/shekyl-crypto-pq", "rust/shekyl-scanner"]
+crates = ["rust/shekyl-scanner"]
 
 [[upstream.path]]
 upstream = "monero-oxide/wallet/src/scan.rs"

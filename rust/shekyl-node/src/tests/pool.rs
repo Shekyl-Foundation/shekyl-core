@@ -82,7 +82,7 @@ fn followed_past(node: &Node, before: u64) {
 /// Chain L's event the pool's tests start on, its first: the plan's first
 /// hundred blocks mature the coinbases it leaves unspent for a reader that
 /// starts from a snapshot, 1 to 9 (`shekyl-chain-forge/plans/chain-l.toml`),
-/// all mined to the harness's regtest miner (`MinerWallet::harness_regtest`).
+/// all mined to the harness's regtest miner (`MinerWallet::harness`).
 const CHAIN_L_EVENT: &str = "first-spend-1in-2out";
 
 /// The coinbase the tests spend: block 1's, one of those L leaves unspent.
@@ -172,7 +172,7 @@ impl ChainL {
         let genesis = prefix.first().expect("L has a genesis").block.hash();
         let network = shekyl_network::network_id_from_genesis(&genesis.to_bytes());
         let spender = Spender::on(network, &linked);
-        let wallet = MinerWallet::harness_regtest();
+        let wallet = MinerWallet::harness();
         let connecting = shekyl_types::BlockHeight::from_raw(self.height() + 1);
         let rate = node
             .handles()

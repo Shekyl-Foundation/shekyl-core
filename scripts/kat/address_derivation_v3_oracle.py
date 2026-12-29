@@ -333,7 +333,12 @@ def check_address(c: Checker, vectors: dict) -> set[str]:
             else:
                 c.eq(vid + " scalar", scalar_bytes(scalar_from_wide(wide)), exp["scalar_hex"])
         elif kind == "ml_kem_chacha_seed":
-            d_z = bytes.fromhex(v["d_z_hex"])
+            # The d_z is derived under salt_for (SaltForKey): check it
+            # against the row's master seed, then hash it.
+            networks.add(v["network"])
+            master = bytes.fromhex(v["master_seed_hex"])
+            d_z = hkdf512(salt_for(v["network"]), master, KEM_INFO, 64)
+            c.eq(vid + " d_z", d_z, v["d_z_hex"])
             got = hashlib.sha3_256(MLKEM_CHACHA_SEED_PREFIX + d_z).digest()
             c.eq(vid, got, exp["chacha_seed_hex"])
         elif kind == "network_separation":

@@ -304,7 +304,9 @@ fn sl_d13_matches_the_landed_engine_at_the_alpha13_quote() {
     assert_eq!(
         legs.map(|tx| (tx.weight, tx.fee)),
         [
-            (24_923, 2_312_955_000),
+            // The post carries the registered exit-outputs hash since
+            // 2026-12-26 (REO-D1): 32 bytes over the alpha.13 quote's 24,923.
+            (24_955, 2_315_924_000),
             (41_213, 3_824_732_000),
             (27_817, 2_581_529_000),
             (20_387, 1_891_996_000),

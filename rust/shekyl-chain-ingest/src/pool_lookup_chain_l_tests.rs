@@ -284,7 +284,7 @@ fn spent_by(listed: &[Transaction]) -> BTreeSet<[u8; 32]> {
 }
 
 /// A rival of `candidate`'s spend of a coinbase L's miner holds: the same
-/// coinbase spent again by that wallet (`MinerWallet::harness_regtest`),
+/// coinbase spent again by that wallet (`MinerWallet::harness`),
 /// over the chain through `parent`, at the highest relay floor `at` reads.
 /// `None` when the block lists no such spend.
 fn rival_of(
@@ -300,7 +300,7 @@ fn rival_of(
     }
     let chain = seen.chain_to(parent);
     let spender = Spender::on(network, &chain);
-    let wallet = MinerWallet::harness_regtest();
+    let wallet = MinerWallet::harness();
     let coinbase = (1..u64::try_from(chain.len()).expect("a chain's length fits u64"))
         .map(BlockHeight::from_raw)
         .find(|&height| {

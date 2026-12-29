@@ -1388,8 +1388,9 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
     // the regression it exists to catch. Marker drift must be red.
     //
     // `inline_tests` is the fourth column because the files are NOT alike:
-    // `bond_due.rs` keeps its tests out-of-line (`#[cfg(test)] mod
-    // tests;`), so it has no marker to split on and is scanned whole. That was
+    // `bond_due.rs` and `release_dispatch.rs` keep their tests out-of-line
+    // (`#[cfg(test)] mod tests;`), so they have no marker to split on and are
+    // scanned whole. That was
     // previously safe only by accident of where its tests happen to live — an
     // accident a refactor moving them inline would revoke in silence. The
     // `false` arm now ASSERTS the absence, so acquiring an inline tests module
@@ -1429,7 +1430,7 @@ fn every_reservation_writer_rechecks_the_union_under_the_seal_lock() {
             "release_dispatch.rs",
             include_str!("../release_dispatch.rs"),
             ".seal_release(",
-            true,
+            false,
             "load_seal_basis(",
         ),
     ] {
