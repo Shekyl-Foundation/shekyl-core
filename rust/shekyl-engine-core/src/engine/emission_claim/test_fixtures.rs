@@ -132,6 +132,7 @@ pub(crate) fn source_with(
             bonded_total_atomic: 0,
             bad_interval_count: 0,
             last_served: ServeAnchor::OutsideWindow,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }),
         epochs,
     }
@@ -245,6 +246,9 @@ pub(crate) fn source_reply(source: &EmissionClaimSource) -> reply::ClaimSource {
         served_epoch: bond
             .and_then(|b| b.last_served.as_verify_operand())
             .map(integer)
+            .into(),
+        exit_outputs: bond
+            .map(|b| shekyl_rpc_types::hash::HashHex::from_bytes(b.exit_outputs.to_bytes()))
             .into(),
         epoch: source.epochs.iter().map(epoch_reply).collect(),
     }

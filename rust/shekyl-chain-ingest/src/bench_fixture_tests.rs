@@ -190,7 +190,7 @@ const SHAPES: &[Shape] = &[
             // One persona a transaction: the slot is the coinbase's height.
             let slot = u32::try_from(coinbases[0].to_raw()).expect("a short chain");
             let persona = Persona::at(slot);
-            let join = persona.join(complete_tree(), ENDPOINT);
+            let join = persona.join(complete_tree(), ENDPOINT, spender.network());
             spender.spend_coinbase_posting(wallet, coinbases[0], at, FEE, Some(&join))
         },
     },

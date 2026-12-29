@@ -348,7 +348,7 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         BlockHeight::from_raw(FIRST_POST_COINBASE),
         join_height,
         FEE,
-        Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
+        Some(&persona.join(shard_set(vec![0]), ENDPOINT, spender.network())),
         &recipient,
     );
     let joined_pair = pair_paid_by(&funding);

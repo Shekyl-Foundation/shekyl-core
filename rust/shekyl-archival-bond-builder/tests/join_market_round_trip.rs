@@ -57,8 +57,13 @@ fn join_market_construct_verifies_against_retention() {
     assert!(floor > 0);
 
     // --- construct: vin (no on-vin signature; authorization rides surface A) ---
-    let built = build_join_market_vin(keys.bond_post_keys(), holdings.clone(), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        keys.bond_post_keys(),
+        holdings.clone(),
+        [0xEE; 32],
+        shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+    )
+    .expect("build JoinMarket vin");
 
     // The vin is shaped exactly as the credit-path verify side requires.
     assert_eq!(built.vin().bonded_total_atomic, floor);
@@ -107,8 +112,13 @@ fn imbalanced_funding_is_rejected_before_proving() {
         &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
-    let built = build_join_market_vin(keys.bond_post_keys(), shard_set(vec![1]), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        keys.bond_post_keys(),
+        shard_set(vec![1]),
+        [0xEE; 32],
+        shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+    )
+    .expect("build JoinMarket vin");
 
     // Funding short by 1 atomic unit: caught at the amount level.
     let result = verify_credit_funding(
@@ -133,8 +143,13 @@ fn wrong_credit_amount_breaks_the_balance() {
     .expect("derive P keys");
     let holdings = shard_set(vec![7, 42]);
     let floor = bond_floor(&holdings, shekyl_archival_retention::archival_params());
-    let built = build_join_market_vin(keys.bond_post_keys(), holdings, [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        keys.bond_post_keys(),
+        holdings,
+        [0xEE; 32],
+        shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+    )
+    .expect("build JoinMarket vin");
 
     const CHANGE: u64 = 1_000_000;
     const FEE: u64 = 2_000;
@@ -175,8 +190,13 @@ fn join_market_commits_the_personas_receipt_key() {
         &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
-    let built = build_join_market_vin(keys.bond_post_keys(), shard_set(vec![7, 42]), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        keys.bond_post_keys(),
+        shard_set(vec![7, 42]),
+        [0xEE; 32],
+        shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+    )
+    .expect("build JoinMarket vin");
     let vin = built.vin();
 
     assert_eq!(vin.post_kind(), BondPostKind::JoinMarket);

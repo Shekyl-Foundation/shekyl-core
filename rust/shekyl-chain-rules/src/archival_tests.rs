@@ -79,6 +79,7 @@ fn join(p: PCanonicalId, shards: &[u64]) -> Input {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xe0; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         },
         WireHoldings::ShardSetCompact(shards.to_vec()),
         FLOOR * shards.len() as u64,
@@ -184,6 +185,7 @@ fn record_holding(shards: &[u64], add_epoch: u64) -> BondRecord {
             [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
         ),
         endpoint: [0xe0; 32],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         join_settlement_epoch: SettlementEpoch::from_raw(add_epoch),
         bonded_total: AtomicUnits::from_raw(FLOOR * shards.len() as u64),
         holdings: Holdings::shard_set(

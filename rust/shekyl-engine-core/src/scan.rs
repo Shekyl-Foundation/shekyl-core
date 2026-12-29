@@ -325,6 +325,11 @@ pub struct BondSightingObserved {
     pub block_height: BlockHeight,
     /// The persona slot whose cached canonical id matched.
     pub slot: u32,
+    /// The hash of the release outputs the post registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1), which the merge keeps on the
+    /// sighting row and compares with the hash the seed gives the slot
+    /// (`STAKING_SERVICE.md` STS-F26).
+    pub exit_outputs: shekyl_types::ExitOutputsHash,
 }
 
 impl std::fmt::Debug for BondSightingObserved {

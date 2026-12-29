@@ -12,7 +12,7 @@ use shekyl_archival_retention::{
     ReleaseConnectError,
 };
 use shekyl_network::NameId;
-use shekyl_types::archival::{BondRecord, FirstPayingHeight, HeldShard, Holdings, ReceiptSignPk};
+use shekyl_types::archival::{BondRecord, FirstPayingHeight, HeldShard, Holdings};
 use shekyl_types::{PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::{BondPost, Holdings as WireHoldings, Input};
@@ -23,7 +23,9 @@ use crate::rules::Rule;
 use crate::verdict::{refused, Locus, Verdict};
 use crate::view::ChainView;
 
-use super::{emptied, record_invariant, BondArm, Post, RecordWriteKind, ReleasePreImage, L7};
+use super::{
+    emptied, record_invariant, BondArm, JoinTerms, Post, RecordWriteKind, ReleasePreImage, L7,
+};
 
 impl super::Transition {
     // ---- phase 2: the transactions' arms ---------------------------------
@@ -42,12 +44,7 @@ impl super::Transition {
             // `None` is a post no arm names. The sequence refuses it under
             // L7 before the fold; this arm is the belt beneath that.
             Input::BondPost(post) => match BondArm::of(post) {
-                Some(BondArm::JoinMarket {
-                    post,
-                    bond_spend_pk,
-                    receipt_sign_pk,
-                    endpoint,
-                }) => self.join(view, post, bond_spend_pk, receipt_sign_pk, endpoint, locus),
+                Some(BondArm::JoinMarket { post, terms }) => self.join(view, post, terms, locus),
                 Some(BondArm::Release { post }) => self.release(view, post, locus),
                 Some(BondArm::Reinstate { post }) => self.reinstate(view, post, locus),
                 None => refused(L7::ROW, locus),
@@ -65,16 +62,15 @@ impl super::Transition {
     /// shard added at that epoch, no claims, no first-paying height.
     ///
     /// The receipt key the post commits (`FN_DSA_HYBRID.md` §8) is copied
-    /// into the record byte for byte — CEN-J28 has judged it a key. This
-    /// is the only arm that writes `receipt_sign_pk`: [`Self::release`] and
-    /// [`Self::reinstate`] mutate the record in place and do not name it.
+    /// into the record byte for byte — CEN-J28 has judged it a key — and so
+    /// is the exit-outputs hash (`REGISTERED_EXIT_OUTPUTS.md` REO-D2). This
+    /// is the only arm that writes either: [`Self::release`] and
+    /// [`Self::reinstate`] mutate the record in place and do not name them.
     fn join<'id, V: ChainView<'id>>(
         &mut self,
         view: &V,
         post: &BondPost,
-        bond_spend_pk: &[u8],
-        receipt_sign_pk: &ReceiptSignPk,
-        endpoint: [u8; 32],
+        terms: JoinTerms<'_>,
         locus: Locus,
     ) -> Result<Verdict<()>, ViewRead<V::Fault>> {
         let persona = post.p_canonical_id;
@@ -103,9 +99,10 @@ impl super::Transition {
         };
         let record = BondRecord {
             hybrid_pubkey: post.hybrid_public_key.clone(),
-            bond_spend_pk: bond_spend_pk.to_vec(),
-            receipt_sign_pk: receipt_sign_pk.clone(),
-            endpoint,
+            bond_spend_pk: terms.bond_spend_pk.to_vec(),
+            receipt_sign_pk: terms.receipt_sign_pk.clone(),
+            endpoint: terms.endpoint,
+            exit_outputs: *terms.exit_outputs,
             join_settlement_epoch: self.epoch,
             bonded_total: AtomicUnits::from_raw(post.bonded_total_atomic),
             holdings,

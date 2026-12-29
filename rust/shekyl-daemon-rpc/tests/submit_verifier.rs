@@ -943,6 +943,7 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
                 Clone::clone,
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         },
         holdings: Holdings::CompleteTree,
         bonded_total_atomic: floor,
@@ -967,8 +968,13 @@ fn build_bond_fixture(receipt: Option<&shekyl_types::archival::ReceiptSignPk>) -
 
     // ── Construct the bond vin (public keys only; SA-2b — no on-vin sig);
     // amount-level credit funding rule (§7.3) before proving ─────────────
-    let built = build_join_market_vin(p_keys.bond_post_keys(), holdings, [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        p_keys.bond_post_keys(),
+        holdings,
+        [0xEE; 32],
+        shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+    )
+    .expect("build JoinMarket vin");
     verify_credit_funding(
         AtomicUnits::from_raw(INPUT_AMOUNT),
         AtomicUnits::from_raw(change_total),

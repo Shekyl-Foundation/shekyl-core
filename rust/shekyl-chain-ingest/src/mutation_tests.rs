@@ -458,12 +458,12 @@ async fn setup_and_judge(mutation: Mutation) -> (Outcome, u64) {
             let at_block = vec![growing.spend_of_posting(
                 AT - FIRST_SPEND_HEIGHT,
                 Family::Main,
-                Some(&persona.join(complete_tree(), ENDPOINT)),
+                Some(&persona.join(complete_tree(), ENDPOINT, growing.network())),
             )];
             let twins = vec![growing.spend_of_posting(
                 AT - 1 - FIRST_SPEND_HEIGHT,
                 Family::Main,
-                Some(&persona.join(complete_tree(), ENDPOINT)),
+                Some(&persona.join(complete_tree(), ENDPOINT, growing.network())),
             )];
             growing.extend(at_block, 7);
             let chain = growing.finish();

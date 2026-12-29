@@ -41,6 +41,7 @@ fn bond_post_holdings_with_duplicate_shard_rejected_at_read() {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
         },
         holdings: Holdings::ShardSetCompact(vec![7, 42, 7]),
         bonded_total_atomic: 750_000_000 * 3,
@@ -69,6 +70,7 @@ fn bond_post_joinmarket_round_trips_with_bond_spend_pk() {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
         },
         holdings: Holdings::ShardSetCompact(vec![1, 2, 3, 9]),
         bonded_total_atomic: 750_000_000 * 4,
@@ -144,6 +146,9 @@ const SPEND: u8 = 0xCD;
 const RECEIPT: u8 = 0x5C;
 const HINT: [u8; 32] = [0x77; 32];
 const ENDPOINT: [u8; 32] = [0xEE; 32];
+/// The registered exit-outputs hash: a byte no other field uses, so a
+/// misplaced field shows.
+const EXIT_OUTPUTS: [u8; 32] = [0xE0; 32];
 const SHARDS: [u64; 4] = [1, 2, 3, 300];
 const TOTAL: u64 = 750_000_000 * 4;
 
@@ -178,6 +183,7 @@ fn join_market_bytes(kind: u8, receipt_len: Option<usize>) -> Vec<u8> {
         b.extend(std::iter::repeat_n(RECEIPT, len));
     }
     b.extend_from_slice(&ENDPOINT);
+    b.extend_from_slice(&EXIT_OUTPUTS);
     b.push(0); // holdings kind: compact shard set
     leb128(SHARDS.len() as u64, &mut b);
     for shard in SHARDS {
@@ -201,6 +207,7 @@ fn wire_join() -> Input {
             bond_spend_pk: vec![SPEND; PQC_HYBRID_SINGLE_KEY_LEN],
             receipt_sign_pk: receipt_key(),
             endpoint: ENDPOINT,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
         },
         holdings: Holdings::ShardSetCompact(SHARDS.to_vec()),
         bonded_total_atomic: TOTAL,
@@ -217,6 +224,7 @@ fn retention_join() -> ArchivalBondPostVin {
             bond_spend_pk: vec![SPEND; PQC_HYBRID_SINGLE_KEY_LEN],
             receipt_sign_pk: receipt_key(),
             endpoint: ENDPOINT,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
         },
         holdings: HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
@@ -404,6 +412,7 @@ fn the_joinmarket_fields_after_another_kind_are_refused() {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes(EXIT_OUTPUTS),
         },
         holdings: Holdings::CompleteTree,
         bonded_total_atomic: 750_000_000,
