@@ -21,7 +21,7 @@ This crate was originally part of (in some form) the `dkg` crate, which was
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg-dealer` as the workspace crate `shekyl-dkg-dealer`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/dealer` to this crate. Every commit on serai's `next` from `cc662cb591` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/dealer` to this crate. Every commit on serai's `next` from `cc662cb591` to `37161c1146` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -58,7 +58,7 @@ In serai, from the audited commit to `cc662cb591`, newest first (2 commits touch
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/dkg/dealer` to this crate from `cc662cb591`. These are the
-commits on serai's `next` up to `bcb6d2003e` that touch it, each ported here or recorded with its
+commits on serai's `next` up to `37161c1146` that touch it, each ported here or recorded with its
 reason. The watch reads `next`'s first-parent line, so the commits a merge brought onto it are read
 too, each listed just before its merge.
 
@@ -84,3 +84,5 @@ too, each listed just before its merge.
 | `8dc1e51` | Adds `share`, which deals an existing key as the polynomial's constant term, and builds `key_gen` on it (serai issue 217); drops the `Id` bound. | No: Shekyl's two callers, `shekyl_fcmp::frost_sal::dealer_split` and `shekyl-frost`'s test `key_gen`, each split a freshly sampled key through `key_gen`, and nothing deals an existing key. Shekyl's `key_gen` already refuses a zero threshold or zero participants before drawing a secret (see the change log above). |
 | `bc1bf4f` (#1255) | Edition 2024 and version requirements without `^`. | No: packaging; the crate keeps edition 2021. |
 | `bcb6d2003e` | Fixes serai issue 1293: `share`, and `key_gen` through it, refuses a group with no participants with `DkgError::ZeroParameter` where it returned `Ok` with no keys. | Already so: Shekyl has no `share` (`8dc1e51` above), and its `key_gen` checks the group's shape before it draws any coefficient, refusing zero participants (the change log above; test `no_participants_is_refused`). |
+| `7a351c1` | A test: a 3-of-5 Ristretto split whose keys agree on each other's verification shares and the group key, and round-trip through `serialize` and `read`; dev-dependencies for it. | No: Shekyl's tests cover the split (the crate's own, `shekyl-frost`'s through `key_gen`, and `shekyl_fcmp::frost_sal`'s `dealer_split` ones), and `serialize` is deleted (`shekyl-dkg`, `3566a69`). |
+| `3566a69` | The test above reads `serialize`'s `Box<[u8]>` through `as_ref`. | No: the test is not here. |

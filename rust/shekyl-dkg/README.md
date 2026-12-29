@@ -23,7 +23,7 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg` as the workspace crate `shekyl-dkg`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg` to this crate. Every commit on serai's `next` from `104c0d4492` to `37161c1146` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -37,6 +37,17 @@ Cypher Stack audited serai's `/crypto` folder up to commit `669d2dbffc` (2023-03
 
 In Shekyl, newest first:
 
+- **2026-12-29, from upstream:** three changes ported from serai's `next`, each in the table
+  below. `ThresholdKeys` wipes its scalar and offset on drop, and `ThresholdView` wipes on drop
+  (`7a351c1`): an offset can be secret, as the SAL's `y_kem - o_blind` is, and it outlived the
+  keys. `ThresholdKeys::new` refuses a secret share that is not the discrete logarithm of its
+  holder's verification share (`DkgError::IncorrectSecretShare`), and, under Lagrange
+  interpolation, verification shares that do not lie on one polynomial of degree `t - 1`
+  (`dc4b35a`, the check `d826b5a` wrote for `dkg-recovery`); its one shipped caller,
+  `shekyl_fcmp::frost_sal::threshold_keys`, already made both checks, so the type now holds them
+  for any later caller. `serialize` is deleted (`3566a69`): it wrote the secret share into a
+  growing `Zeroizing<Vec<u8>>`, whose reallocations leave unwiped copies, and nothing called it.
+  `write` and `read`, and the bytes they use, are unchanged. Three tests hold the changes.
 - **2026-12-05, from upstream:** two fixes ported from serai's `next`, each in the table below.
   `ThresholdKeys::new` refuses a constant interpolation whose factors are not one per participant
   (`b8c7295`, serai issue 685), where a short list panicked on its index once the group key was
@@ -107,7 +118,7 @@ In serai, from the audited commit to `104c0d4492`, newest first (46 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/dkg` (bar `dealer`, `recovery`, `evrf` and `musig`) to this
-crate from `104c0d4492`. These are the commits on serai's `next` up to `bcb6d2003e` that touch it,
+crate from `104c0d4492`. These are the commits on serai's `next` up to `37161c1146` that touch it,
 each ported here or recorded with its reason. The watch reads `next`'s first-parent line, so the
 commits a merge brought onto it are read too, each listed just before its merge.
 
@@ -147,3 +158,7 @@ commits a merge brought onto it are read too, each listed just before its merge.
 | `e509c4f` | Denies `missing_docs`, and `ThresholdKeys::read` takes `impl io::Read`. | No: a lint attribute, and the signature of `read` is upstream's API. |
 | `99a7210` | Drops the `Id` bound, and with it the ciphersuite ID that `write` prefixes and `read` checks; `read` documents that it checks syntax only. | No: Shekyl keeps its `Ciphersuite` trait and the ID prefix, which makes `read` refuse keys written for another curve. |
 | `bc1bf4f` (#1255) | Edition 2024, version requirements without `^`, and a reflowed `Participant::new`. | No: packaging and formatting; the crate keeps edition 2021 and shekyl-core's rustfmt style. |
+| `7a351c1` | Wipes on drop in place of `Zeroize`: `ThresholdCore`, `ThresholdKeys` (its scalar and offset) and `ThresholdView` implement `Drop` and `ZeroizeOnDrop`, and `Participant`, `ThresholdParams` and `Interpolation` lose their `Zeroize` derives (serai issue 1290: zeroes need not be a valid value). Also: `DkgError` implements `Display` by hand and drops `thiserror`; `Interpolation::Constant` holds a `Box<[F]>`; `Participant::to_bytes` is hidden; `write` writes the participant through `u16`; documentation and a test of `Participant::iter`. | In part. Ported: `ThresholdKeys` derives `ZeroizeOnDrop`, wiping its scalar and offset, and `ThresholdView` wipes on drop. Its offset carries the SAL's `y_kem - o_blind` (`shekyl_fcmp::frost_sal`), and before this neither wiped it at drop; `ThresholdCore` already wiped on drop inside its `Zeroizing`. Not taken: the derives' removal, since nothing in Shekyl zeroizes those types outside a drop; the rest is upstream's API and dependencies, with the same bytes written. |
+| `d826b5a` | In this crate, renames a loop variable in the Lagrange factor. The commit's change is in `dkg-recovery` (see that crate's README). | No: a name. |
+| `dc4b35a` | `ThresholdKeys::new` refuses a secret share that is not the discrete logarithm of its own verification share, and, under Lagrange interpolation, reconstructs the polynomial from the first `t` verification shares and refuses any share off it; its group key is that polynomial's constant term, and under constant interpolation a `multiexp` over every share. `write` omits the holder's own verification share and `read` recomputes it. Adds `multiexp` as a dependency. | In part. Ported: both checks, the polynomial's reconstruction as upstream writes it (`on_one_polynomial`), and `DkgError::IncorrectSecretShare`. Not taken: the format change, as no Shekyl program stores these keys' bytes (a member file stores the share and the verification shares, `shekyl-multisig`) and `shekyl-frost`'s test vectors write the format as it is; and the group key's computation, which gives the same key, so `multiexp` does not become a dependency. |
+| `3566a69` | `serialize` returns a `Zeroizing<Box<[u8]>>` sized before it is written, because a growing `Zeroizing<Vec<u8>>` cannot wipe the buffers it leaves at a reallocation; `write` takes its writer by value; `std-shims` gains `Write` for `&mut [u8]`. | In part: `serialize` is deleted rather than resized. Nothing in Shekyl called it, and `write` serves any caller that needs the bytes, into a buffer it owns. The rest is upstream's API. |

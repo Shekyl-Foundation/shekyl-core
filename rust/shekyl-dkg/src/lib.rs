@@ -13,12 +13,12 @@ use core::{
 };
 use std_shims::{collections::HashMap, io, sync::Arc, vec, vec::Vec};
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use ciphersuite::{
     group::{
         ff::{Field, PrimeField},
-        GroupEncoding,
+        Group, GroupEncoding,
     },
     Ciphersuite,
 };
@@ -93,6 +93,11 @@ pub enum DkgError {
         /// The amount of shares provided.
         shares: usize,
     },
+
+    /// The secret share is not the discrete logarithm of the participant's own
+    /// verification share.
+    #[error("secret share inconsistent with the participant's verification share")]
+    IncorrectSecretShare,
 
     /// An inapplicable method of interpolation was specified.
     #[error("inapplicable method of interpolation ({0})")]
@@ -235,6 +240,56 @@ impl<F: Zeroize + PrimeField> Interpolation<F> {
     }
 }
 
+/// Whether the verification shares of participants `1..=n` lie on one
+/// polynomial of degree `t - 1` (upstream `dc4b35a`, which took the check from
+/// `dkg-recovery`'s `d826b5a`).
+///
+/// The first `t` shares fix the polynomial: its coefficients, in the exponent,
+/// are recovered by interpolating to the constant term, subtracting it, and
+/// dividing each evaluation by its `x`, `t` times. Every share is then the
+/// polynomial evaluated at its participant.
+fn on_one_polynomial<C: Ciphersuite>(
+    params: ThresholdParams,
+    verification_shares: &HashMap<Participant, C::G>,
+) -> bool {
+    let included = (1..=params.t()).map(Participant).collect::<Vec<_>>();
+    let x = |i: Participant| C::F::from(u64::from(u16::from(i)));
+    let lagrange = included
+        .iter()
+        .map(|i| Interpolation::<C::F>::Lagrange.interpolation_factor(*i, &included))
+        .collect::<Vec<_>>();
+    // Each `x` is a participant, `1..=t`, so non-zero and invertible.
+    let inverses = included
+        .iter()
+        .map(|i| x(*i).invert().unwrap())
+        .collect::<Vec<_>>();
+
+    let mut evaluations = included
+        .iter()
+        .map(|i| verification_shares[i])
+        .collect::<Vec<_>>();
+    let mut coefficients = vec![C::G::identity(); included.len()];
+    for coefficient in &mut coefficients {
+        for (factor, evaluation) in lagrange.iter().zip(&evaluations) {
+            *coefficient += *evaluation * factor;
+        }
+        for (inverse, evaluation) in inverses.iter().zip(&mut evaluations) {
+            *evaluation -= *coefficient;
+            *evaluation *= inverse;
+        }
+    }
+
+    (1..=params.n()).map(Participant).all(|i| {
+        let mut power = C::F::ONE;
+        let mut evaluation = C::G::identity();
+        for coefficient in &coefficients {
+            evaluation += *coefficient * power;
+            power *= x(i);
+        }
+        evaluation == verification_shares[&i]
+    })
+}
+
 /// A key share for a thresholdized secret key.
 ///
 /// This is the 'core' structure containing all relevant data, expected to be wrapped into an
@@ -283,7 +338,10 @@ impl<C: Ciphersuite> Zeroize for ThresholdCore<C> {
 }
 
 /// Threshold keys usable for signing.
-#[derive(Clone, Debug, Zeroize)]
+///
+/// The scalar and offset wipe on drop (upstream `7a351c1`): an offset can be
+/// secret, as the SAL's `y_kem - o_blind` is.
+#[derive(Clone, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct ThresholdKeys<C: Ciphersuite> {
     // Core keys.
     #[zeroize(skip)]
@@ -296,6 +354,8 @@ pub struct ThresholdKeys<C: Ciphersuite> {
 }
 
 /// View of keys, interpolated and with the expected linear combination taken for usage.
+///
+/// It wipes on drop (upstream `7a351c1`): its scalar and offset are the keys'.
 #[derive(Clone)]
 pub struct ThresholdView<C: Ciphersuite> {
     interpolation: Interpolation<C::F>,
@@ -355,6 +415,13 @@ impl<C: Ciphersuite> Zeroize for ThresholdView<C> {
     }
 }
 
+impl<C: Ciphersuite> Drop for ThresholdView<C> {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+impl<C: Ciphersuite> ZeroizeOnDrop for ThresholdView<C> {}
+
 impl<C: Ciphersuite> ThresholdKeys<C> {
     /// Create a new set of ThresholdKeys.
     pub fn new(
@@ -378,6 +445,12 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
             }
         }
 
+        // Every participant `1..=n` holds a verification share: `n` distinct
+        // non-zero keys, none above `n`. So `params.i` indexes.
+        if C::generator() * secret_share.deref() != verification_shares[&params.i] {
+            Err(DkgError::IncorrectSecretShare)?;
+        }
+
         match &interpolation {
             Interpolation::Constant(factors) => {
                 if params.t() != params.n() {
@@ -391,7 +464,14 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
                     ))?;
                 }
             }
-            Interpolation::Lagrange => {}
+            Interpolation::Lagrange => {
+                if !on_one_polynomial::<C>(params, &verification_shares) {
+                    Err(DkgError::InapplicableInterpolation(
+                        "Lagrange interpolation but the verification shares aren't of a \
+                         degree-`t - 1` polynomial",
+                    ))?;
+                }
+            }
         }
 
         let t = (1..=params.t()).map(Participant).collect::<Vec<_>>();
@@ -592,15 +672,6 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
         Ok(())
     }
 
-    /// Serialize these keys to a `Vec<u8>`.
-    ///
-    /// This will not include the ephemeral scalar/offset.
-    pub fn serialize(&self) -> Zeroizing<Vec<u8>> {
-        let mut serialized = Zeroizing::new(vec![]);
-        self.write::<Vec<u8>>(serialized.as_mut()).unwrap();
-        serialized
-    }
-
     /// Read keys from a type satisfying `std::io::Read`.
     pub fn read<R: io::Read>(reader: &mut R) -> io::Result<ThresholdKeys<C>> {
         {
@@ -764,5 +835,83 @@ mod tests {
                 "{factors} factors for two participants"
             );
         }
+    }
+
+    type F = <Ed25519 as Ciphersuite>::F;
+
+    /// Keys for 2 of 3 held by participant `i`, from the polynomial
+    /// `5 + 7x`, with `shares` replacing the verification shares the
+    /// polynomial gives where it names one, and `share` the secret share.
+    fn lagrange_keys(
+        i: u16,
+        share: F,
+        shares: &[(u16, F)],
+    ) -> Result<ThresholdKeys<Ed25519>, DkgError> {
+        let params = ThresholdParams::new(2, 3, Participant::new(i).expect("non-zero"))?;
+        let verification_shares = (1..=3u16)
+            .map(|l| {
+                let at = shares
+                    .iter()
+                    .find(|(m, _)| *m == l)
+                    .map_or(F::from(5 + 7 * u64::from(l)), |(_, f)| *f);
+                (
+                    Participant::new(l).expect("non-zero"),
+                    Ed25519::generator() * at,
+                )
+            })
+            .collect();
+        ThresholdKeys::new(
+            params,
+            Interpolation::Lagrange,
+            Zeroizing::new(share),
+            verification_shares,
+        )
+    }
+
+    /// Upstream `dc4b35a`: the secret share must be the discrete logarithm of
+    /// the holder's own verification share.
+    ///
+    /// Red edit: drop the share check from `ThresholdKeys::new`: keys for a
+    /// share of 13 under participant 1's verification share of 12 build.
+    #[test]
+    fn a_secret_share_off_its_verification_share_is_refused() {
+        let keys = lagrange_keys(1, F::from(12u64), &[]).expect("on the polynomial");
+        assert_eq!(keys.group_key(), Ed25519::generator() * F::from(5u64));
+        assert!(matches!(
+            lagrange_keys(1, F::from(13u64), &[]),
+            Err(DkgError::IncorrectSecretShare)
+        ));
+    }
+
+    /// Upstream `dc4b35a` (from `d826b5a`): every verification share lies on
+    /// the one polynomial of degree `t - 1` the first `t` fix. A share past
+    /// the first `t`, which the group key does not read, is checked too.
+    ///
+    /// Red edit: make `on_one_polynomial` return `true`: participant 3's
+    /// verification share of 27 (the polynomial gives 26) builds.
+    #[test]
+    fn a_verification_share_off_the_polynomial_is_refused() {
+        for (holder, share) in [(1, 12u64), (2, 19)] {
+            assert!(
+                matches!(
+                    lagrange_keys(holder, F::from(share), &[(3, F::from(27u64))]),
+                    Err(DkgError::InapplicableInterpolation(_))
+                ),
+                "held by {holder}"
+            );
+        }
+    }
+
+    /// Upstream `7a351c1`: the keys and a view of them wipe on drop, so an
+    /// offset (the SAL's `y_kem - o_blind`) does not outlive them.
+    ///
+    /// Red edit: drop `ZeroizeOnDrop` from `ThresholdKeys`' derive, or
+    /// `ThresholdView`'s `ZeroizeOnDrop` impl (it sits beside the `Drop` that
+    /// wipes): this does not build.
+    #[test]
+    fn the_keys_and_their_view_wipe_on_drop() {
+        fn wipes_on_drop<T: ZeroizeOnDrop>() {}
+        wipes_on_drop::<ThresholdKeys<Ed25519>>();
+        wipes_on_drop::<ThresholdView<Ed25519>>();
     }
 }
