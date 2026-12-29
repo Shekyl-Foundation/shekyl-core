@@ -37,9 +37,9 @@
     "tier2 classical_address_bytes_hex bytes 113..145 (the claim anchor, PQ_OUTPUT_KEY_CUSTODY.md section 12.1)"
   ],
   "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_address_derivation_v3 kat_regenerate_address_derivation_v3 -- --ignored --nocapture",
-  "regeneration_decision": "2026-12-27 PQ_OUTPUT_KEY_CUSTODY.md section 12.1 (OKC-D1): the claim anchor enters the classical address in place at version 0x01",
+  "regeneration_decision": "2026-12-29 SaltForKey (Rick, 2026-12-29): ML-KEM keygen takes only a d_z derived under salt_for, so the chacha-seed row derives its d_z from a master seed",
   "regeneration_note": "Re-recorded from ADDRESS_DERIVATION_V2 by the V3_WALLET_DECISION_LOG.md entry of 2026-11-03 (One secret, one derivation): the seed format and passphrase leave the derivation, and the salt binds the network's name.",
   "tier1_count": 21,
   "tier2_count": 6,
-  "vectors_sha256_hex": "1e11449959077304d6b5f8403d9c317d7a4a17c20e67cfcc6ed80949e9f67e0c"
+  "vectors_sha256_hex": "3e0836c8b540d8185662ef30e3a3be50d969c724dbcf707dc21feb966b203ef1"
 }

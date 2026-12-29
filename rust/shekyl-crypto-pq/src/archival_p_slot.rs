@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{
-    build_hybrid, p_expand_32, p_expand_64, p_expand_72, payment_keys_from, ArchivalPLabel,
-    PaymentKeys, ARCHIVAL_P_CLAIM_ML_DSA_INFO, ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
+    build_hybrid, p_expand_32, p_expand_64, p_expand_72, p_expand_key, payment_keys_from,
+    ArchivalPLabel, PaymentKeys, ARCHIVAL_P_CLAIM_ML_DSA_INFO, ARCHIVAL_P_CLAIM_SLH_DSA_INFO,
     ARCHIVAL_P_CONTROL_ED_INFO, ARCHIVAL_P_CONTROL_ML_DSA_INFO, ARCHIVAL_P_EXIT_CLAIM_ML_DSA_INFO,
     ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
     ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, SEED_LABEL_BYTES, SLH_LABEL_BYTES,
@@ -253,7 +253,7 @@ pub fn derive_exit_keys(
     let keys = payment_keys_from(
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_SPEND_INFO, p_slot),
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_VIEW_INFO, p_slot),
-        &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
+        &p_expand_key(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
     )?;
     Ok(ExitKeys { net, p_slot, keys })
 }

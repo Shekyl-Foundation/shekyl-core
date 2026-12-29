@@ -261,7 +261,10 @@ Bench-Retire: <full_id> (<reason: where the row's subject is gated now>)
 
 `full_id` is the row as the comment names it
 (`crate/bench_target/group/function/run_id`). A count is the
-`instructions` figure, with or without thousands commas.
+`instructions` figure, with or without thousands commas. A declared
+`<from>` and `<to>` are CI-runner counts, read from the pull request's
+benchmark comment, never a workstation's: the baseline is CI's, and the
+same code counts differently on another machine.
 
 - **Nothing stays in the tree.** The declaration lives in git history
   with the change, and
