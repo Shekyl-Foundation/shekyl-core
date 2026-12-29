@@ -442,7 +442,10 @@ pub async fn dev_block_generate(
     // job: this call does not restart it. One that stops between this read
     // and the start is a miner this call then starts on the posted job.
     if !on_the_mining_lane(mining, lane, |facts| facts.running()).await? {
+        // An answer already in goes first: a stop ends a wait that has
+        // not ended, and the wait for the tip answers a stop after that.
         let fresh = tokio::select! {
+            biased;
             fresh = mining.fresh_job() => fresh.map_err(RpcError::from)?,
             () = watch.stopping() => return Err(stopping()),
         };
@@ -644,6 +647,9 @@ mod tests {
         stops: std::sync::atomic::AtomicUsize,
         /// Heights [`MiningFacts::start_until`] was called with, in order.
         until: std::sync::Mutex<Vec<shekyl_types::BlockHeight>>,
+        /// Whether [`MiningFacts::fresh_job`] answers. A node whose
+        /// follower has not posted since the ask does not.
+        answers: bool,
     }
 
     impl Starting {
@@ -651,6 +657,15 @@ mod tests {
             Self {
                 stops: std::sync::atomic::AtomicUsize::new(0),
                 until: std::sync::Mutex::new(Vec::new()),
+                answers: true,
+            }
+        }
+
+        /// A node whose follower has not posted a job since the ask.
+        fn unanswered() -> Self {
+            Self {
+                answers: false,
+                ..Self::new()
             }
         }
     }
@@ -699,7 +714,13 @@ mod tests {
         }
 
         fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+            let answers = self.answers;
+            Box::pin(async move {
+                if !answers {
+                    std::future::pending::<()>().await;
+                }
+                Ok(None)
+            })
         }
     }
 
@@ -1008,6 +1029,44 @@ mod tests {
             starting.stops.load(std::sync::atomic::Ordering::Relaxed),
             1,
             "the miner it started is stopped"
+        );
+    }
+
+    /// A stopping node ends the wait for a job built after the call, and
+    /// no miner starts: the follower has posted nothing since the ask
+    /// (Rick 2026-12-29). Red edit: leave the `stopping` arm out of that
+    /// select, and the call never ends.
+    #[tokio::test]
+    async fn a_stopping_node_ends_the_wait_for_a_fresh_job() {
+        let starting = std::sync::Arc::new(Starting::unanswered());
+        let mining: MiningHandle = starting.clone();
+        let watch = CallWatch::default();
+        watch.stop();
+        let refused = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            dev_block_generate(
+                &mining,
+                &test_lanes().mining,
+                &Unwoken,
+                &Genesis,
+                armed(),
+                count(3),
+                &watch,
+            ),
+        )
+        .await
+        .expect("the stop ends the wait")
+        .expect_err("no job was posted");
+        assert_eq!(refused.class, ErrorClass::NotReady);
+        assert_eq!(refused.diagnostic.code, codes::STOPPING);
+        assert!(
+            starting.until.lock().expect("until").is_empty(),
+            "no miner was started"
+        );
+        assert_eq!(
+            starting.stops.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "nothing was stopped"
         );
     }
 
