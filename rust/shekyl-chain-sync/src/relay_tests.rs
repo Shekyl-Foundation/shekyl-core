@@ -237,6 +237,7 @@ fn with_requests_off_nothing_is_asked_and_a_mined_tip_still_relays() {
                 Event::SessionOpened {
                     session: 1,
                     transit: std::time::Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
             ));
             sync.step_claim(

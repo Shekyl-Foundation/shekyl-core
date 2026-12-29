@@ -93,6 +93,7 @@ fn open<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, session: u8) -> V
         Event::SessionOpened {
             session,
             transit: Duration::from_secs(30),
+            direction: crate::Direction::Outbound,
         },
         &Empty,
         std::time::Instant::now(),
@@ -350,6 +351,7 @@ fn a_store_fault_reaches_the_caller() {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &Faults,
             std::time::Instant::now(),

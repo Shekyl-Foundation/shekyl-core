@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 
 use shekyl_archival_retention::{section_root, BundleBody, BundleRef};
 use shekyl_chain_rules::harness::bundle::BundleWorld;
-use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of};
+use shekyl_chain_rules::harness::fixture::{candidate_on, chain_of, listed_on, point_at};
 use shekyl_chain_rules::harness::MockSubstrate;
 use shekyl_chain_rules::{form_header, AtHeight, HeaderRecord, HeaderView, Trust};
 use shekyl_draw_rng::RelayRng;
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, SectionRoot, Timestamp};
-use shekyl_wire::{Block, BlockBody, PowBlob};
+use shekyl_wire::{Block, BlockBody, PowBlob, TxBody};
 
 use super::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 use crate::model::{Event, HashClass, Proved, Sync};
@@ -52,6 +52,8 @@ struct Announced {
     body: BlockBody,
     hash: BlockHash,
     bundle: BundleBody,
+    /// The transactions the block lists, whole, in its order.
+    txs: Vec<TxBody>,
 }
 
 impl World {
@@ -92,6 +94,7 @@ impl World {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             Duration::ZERO,
         );
@@ -160,6 +163,51 @@ impl World {
             },
             hash,
             bundle,
+            txs: Vec::new(),
+        }
+    }
+
+    /// A block on main's tip that lists three transactions and whose
+    /// section names one bundle for height 7, announced with neither: a
+    /// block being filled that also waits for its bundle body.
+    fn listing_block_with_section(&self, nonce: u32) -> Announced {
+        let fixture = chain_of(8);
+        let listed: Vec<_> = (21..24).map(|k| listed_on(&fixture, point_at(k))).collect();
+        let txs = listed
+            .iter()
+            .map(|tx| {
+                let mut bytes = Vec::new();
+                tx.write(&mut bytes).expect("the transaction encodes");
+                TxBody::Full(bytes)
+            })
+            .collect();
+        let mut block: Block = candidate_on(&fixture, listed).block;
+        let top = self.records.last().expect("eight");
+        block.header.previous = top.hash;
+        block.header.timestamp = top.header.timestamp.saturating_add(120);
+        block.header.nonce = nonce;
+        let world = BundleWorld::with(
+            BlockHeight::from_raw(7),
+            BundleWorld::SEED,
+            0,
+            &fixed(1, 64),
+        );
+        let (reference, bundle): (BundleRef, BundleBody) = world.bundle(&[]);
+        let root = section_root(std::slice::from_ref(&reference)).expect("one reference");
+        block.header.section_root = SectionRoot::from_bytes(root);
+        let hash = PowBlob::read(&block.pow_blob())
+            .expect("preimage")
+            .identity();
+        Announced {
+            body: BlockBody {
+                block: serialized(&block),
+                txs: Vec::new(),
+                bundle_references: vec![reference.encode()],
+                bundle_bodies: Vec::new(),
+            },
+            hash,
+            bundle,
+            txs,
         }
     }
 
@@ -205,6 +253,7 @@ impl World {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             Duration::ZERO,
         );
@@ -418,8 +467,10 @@ impl World {
         after: Duration,
     ) -> Vec<Command<u8>> {
         let mut out = Vec::new();
-        self.sync
+        let dropped = self
+            .sync
             .hold_or_await(arrival, self.start + after, &mut out);
+        self.sync.bodies_dropped(dropped);
         out
     }
 
@@ -937,6 +988,7 @@ fn bodies_the_store_held_are_not_the_announcers_answer() {
         body,
         hash,
         bundle: low.clone(),
+        txs: Vec::new(),
     });
     assert_eq!(asked(&out), vec![(1, hash, 2)]);
     let out = world.drive(
@@ -1014,4 +1066,231 @@ fn a_block_the_store_completed_is_offered() {
     assert!(closed(&out).is_empty());
     assert_eq!(offered(&out), vec![block.hash]);
     assert!(!world.sync.awaiting.contains_key(&block.hash));
+}
+
+/// Whether `out` goes after `hash` again: a body span names it, its bundle
+/// body is asked for, or it is offered.
+fn pursued(out: &[Command<u8>], hash: BlockHash) -> bool {
+    offered(out).contains(&hash)
+        || asked(out).iter().any(|(_, block, _)| *block == hash)
+        || out.iter().any(|command| {
+            matches!(command, Command::RequestBodies { request, .. }
+                if request.hashes.contains(hash.as_bytes()))
+        })
+}
+
+/// A block being filled whose bundle wait runs out: the fill ends with its
+/// one announcer passed over, nobody is closed, and the block is the body
+/// planner's again within the same step, as a block with the same section
+/// and nothing listed is.
+///
+/// Red edit: in the model's step, leave out handing `expire_waiting`'s
+/// hashes to `bodies_dropped`. The fill outlives its wait, and the step's
+/// fill check fails.
+#[test]
+fn a_listing_block_whose_bundle_wait_runs_out_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    world.open(2);
+    let block = world.listing_block_with_section(900);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    assert!(world.sync.fills.contains_key(&block.hash));
+    let out = world.drive(Event::Room { seats: 4 }, AWAITING_AGE);
+    assert!(closed(&out).is_empty(), "{out:?}");
+    assert!(world.sync.awaiting.is_empty(), "the wait is dropped");
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(pursued(&out, block.hash), "asked for again: {out:?}");
+}
+
+/// A block being filled that its announcer sends at that session's wait
+/// bound: it does not wait, the fill ends, and the block is the body
+/// planner's. It shares its height with the blocks that fill the bound,
+/// and its listed transactions are signed afresh in each test process, so
+/// its hash differs from run to run, and so does whether the planner
+/// fetches it in this step. Either way nothing else accounts for it.
+///
+/// Red edit: in `hold_or_await`, return no hash at the per-session bound.
+/// The fill outlives a body that never waited, and the step's fill check
+/// fails.
+#[test]
+fn a_listing_block_at_its_announcers_wait_bound_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    world.open(2);
+    for n in 0..AWAITING_PER_SESSION {
+        let block = world.block_with_section(300 + u32::try_from(n).expect("small"));
+        world.announce(&block);
+    }
+    let block = world.listing_block_with_section(399);
+    let out = world.announce(&block);
+    assert!(asked(&out).is_empty(), "at its bound: {out:?}");
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(
+        pursued(&out, block.hash) || !world.sync.body_accounted(block.hash),
+        "the block is the body planner's: {out:?}"
+    );
+}
+
+/// A block being filled that arrives with every wait place taken: it does
+/// not wait, the fill ends, and the block is the body planner's. It is a
+/// sibling of the first block waiting, and its listed transactions are
+/// signed afresh in each test process, so its hash differs from run to
+/// run, and so does whether the planner fetches it in this step. Either
+/// way nothing else accounts for it.
+///
+/// Red edit: in `hold_or_await`, return no hash at the total bound. The
+/// fill outlives a body that never waited, and the step's fill check
+/// fails.
+#[test]
+fn a_listing_block_at_the_total_wait_bound_is_left_to_the_body_planner() {
+    let mut world = World::new();
+    let first = world.block_with_section(400);
+    world.announce(&first);
+    let template = world
+        .sync
+        .awaiting
+        .get(&first.hash)
+        .expect("the first block waits")
+        .arrival
+        .clone();
+    let since = world.start;
+    for n in 1..AWAITING_TOTAL {
+        let mut arrival = template.clone();
+        arrival.session = 2 + u8::try_from(n % 4).expect("small");
+        let key = BlockHash::from_bytes([u8::try_from(n).expect("small"); 32]);
+        world.sync.awaiting.insert(
+            key,
+            super::Waiting {
+                asked: std::collections::BTreeMap::from([(
+                    arrival.session,
+                    super::Sender::Announced,
+                )]),
+                arrival,
+                since,
+            },
+        );
+    }
+    let block = world.listing_block_with_section(401);
+    let out = world.announce(&block);
+    assert!(asked(&out).is_empty(), "the set is full: {out:?}");
+    assert!(!world.sync.awaiting.contains_key(&block.hash));
+    assert!(!world.sync.fills.contains_key(&block.hash), "the fill ends");
+    assert!(
+        pursued(&out, block.hash) || !world.sync.body_accounted(block.hash),
+        "the block is the body planner's: {out:?}"
+    );
+}
+
+/// A block being filled waits for its bundle body, and its first
+/// announcer stays silent. Sessions that announce it a second later each
+/// join its wait and are asked for the bundle body at once, as the
+/// senders of a block that lists nothing are: the wait is not served one
+/// announcer at a time, each after the last one's wait runs out. Each is
+/// kept as an announcer of the fill too.
+///
+/// Red edit: in `announced_again`, leave out `join_wait` for a block being
+/// filled. Sessions 2 and 3 are only recorded, and no 2016 goes to them.
+#[test]
+fn a_listing_block_with_a_silent_first_announcer_has_the_next_asked_for_its_bundle_body_at_once() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    let block = world.listing_block_with_section(920);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    for session in [2, 3] {
+        let out = world.drive(
+            Event::Announce {
+                session,
+                body: block.body.clone(),
+            },
+            Duration::from_secs(1),
+        );
+        assert_eq!(asked(&out), vec![(session, block.hash, 1)], "{out:?}");
+        assert!(closed(&out).is_empty(), "{out:?}");
+    }
+    let waiting = world.sync.awaiting.get(&block.hash).expect("it waits");
+    assert_eq!(
+        waiting.asked.keys().copied().collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    let fill = world
+        .sync
+        .fills
+        .get(&block.hash)
+        .expect("it is being filled");
+    assert_eq!(fill.announcers, vec![1, 2, 3]);
+}
+
+/// A block being filled that waited for its bundle body is offered with
+/// it, found short, and asked for what is missing. Once the reply fills
+/// it, it is offered again with the bundle body it already has: it does
+/// not wait, and the bundle body is not asked for again.
+///
+/// Red edit: in `fill_missing`, leave out keeping the offered copy's
+/// bundle bodies. The filled block waits again, and a second 2016 goes
+/// out.
+#[test]
+fn a_filled_block_is_offered_again_with_the_bundle_body_it_waited_for() {
+    let mut world = World::new();
+    let block = world.listing_block_with_section(921);
+    let out = world.announce(&block);
+    assert_eq!(asked(&out), vec![(1, block.hash, 1)]);
+    let bundle = block.bundle.as_bytes().to_vec();
+    let out = world.drive(
+        Event::BundleBodies {
+            session: 1,
+            block: block.hash,
+            bodies: vec![bundle.clone()],
+        },
+        Duration::from_secs(1),
+    );
+    let tag = out
+        .iter()
+        .find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == block.hash)
+                .map(|arrival| arrival.tag),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("offered once its bundle body came: {out:?}"));
+    let out = world.drive(
+        Event::Entry {
+            tag,
+            outcome: crate::Outcome::MissingBodies {
+                indices: vec![0, 1, 2],
+            },
+        },
+        Duration::from_secs(2),
+    );
+    assert!(
+        out.iter()
+            .any(|command| matches!(command, Command::RequestMissingTxs { session: 1, .. })),
+        "the announcer is asked: {out:?}"
+    );
+    let out = world.drive(
+        Event::MissingTxs {
+            session: 1,
+            block: block.hash,
+            txs: block.txs.clone(),
+        },
+        Duration::from_secs(3),
+    );
+    assert!(
+        asked(&out).is_empty(),
+        "the bundle body is asked again: {out:?}"
+    );
+    let carried = out
+        .iter()
+        .find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == block.hash)
+                .map(|arrival| arrival.body.bundle_bodies.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("offered again once filled: {out:?}"));
+    assert_eq!(carried, vec![bundle]);
+    assert!(closed(&out).is_empty(), "{out:?}");
 }

@@ -21,6 +21,15 @@ use shekyl_wire::{BlockBody, TxBody};
 
 use crate::state::SyncState;
 
+/// Which end dialed a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// This node dialed the peer.
+    Outbound,
+    /// The peer dialed this node.
+    Inbound,
+}
+
 /// What the connector hands the model.
 #[derive(Clone, Debug)]
 pub enum Event<K> {
@@ -30,6 +39,9 @@ pub enum Event<K> {
         session: K,
         /// The connector's declared transit.
         transit: Duration,
+        /// Which end dialed it. An announced block's fill keeps one of its
+        /// places for an outbound session (`runs::fill`).
+        direction: Direction,
     },
     /// The session is gone.
     SessionClosed {
@@ -152,8 +164,9 @@ pub enum Event<K> {
     },
     /// A [`Command::RequestMissingTxs`] the owner did not send: the
     /// session's command table had no room for another 2009, or the
-    /// session was gone. The announce is dropped, not refused: the body
-    /// planner fetches the block like any body this node does not hold.
+    /// session was gone. The session is passed over and the next announcer
+    /// asked; with none left, the body planner fetches the block like any
+    /// body this node does not hold.
     MissingTxsUnasked {
         /// The session the command named.
         session: K,
@@ -333,6 +346,18 @@ pub enum Command<K> {
         /// about that far away.
         deadline: Instant,
     },
+    /// Wake the model at `deadline` with `Event::Deadline { session, request:
+    /// id }`: an announced block being filled may ask another announcer
+    /// then (`runs::fill`). One is armed at a time, at the earliest such
+    /// time; the owner delivers it whether or not `session` is still open.
+    ArmFill {
+        /// A session with a 2009 out for the block.
+        session: K,
+        /// The id `Deadline` carries back.
+        id: u64,
+        /// When the next announcer may be asked.
+        deadline: Instant,
+    },
     /// Bodies along `H*`.
     RequestBodies {
         /// The session.
@@ -413,9 +438,12 @@ pub enum Command<K> {
         /// The references whose bodies were not sent, undecoded.
         references: Vec<Vec<u8>>,
     },
-    /// An announce is missing transactions (2009). The reply is
+    /// An announced block's listed transactions the entry did not find
+    /// among the bodies the pool shows (2009). The reply is
     /// [`Event::MissingTxs`]; a request the owner does not send is
-    /// [`Event::MissingTxsUnasked`].
+    /// [`Event::MissingTxsUnasked`]. The deadline starts when the request
+    /// is sent; at it the owner sends [`Event::Deadline`] with `id`, which
+    /// passes the session over and closes nobody.
     RequestMissingTxs {
         /// The session.
         session: K,
@@ -423,6 +451,10 @@ pub enum Command<K> {
         block: BlockHash,
         /// The missing indices.
         indices: Vec<u64>,
+        /// The model's id for the deadline.
+        id: u64,
+        /// When the model stops waiting.
+        deadline: Instant,
     },
     /// This session's headers from `H*` yielded nothing, and it is not
     /// drawn to extend `H*` again until its claim or `H*` changes. A
@@ -516,7 +548,9 @@ pub struct ProveItem {
 pub struct OfferedBody {
     /// The block blob.
     pub block: Vec<u8>,
-    /// Listed transactions, whole encodings, in the block's order.
+    /// Listed transactions, whole encodings, in the block's order. An
+    /// announced block's may leave out any the pool shows: the entry fills
+    /// those, and answers the rest missing (`runs::fill`).
     pub txs: Vec<Vec<u8>>,
     /// The bundle references beside the block, undecoded. Empty when the
     /// block admits no bundle.
@@ -597,7 +631,7 @@ pub enum Outcome {
     },
     /// Deeper than the cap. Nothing was stored.
     BeyondCap,
-    /// An announced block is missing transactions.
+    /// Listed transactions neither the arrival carried nor the pool shows.
     MissingBodies {
         /// The missing indices.
         indices: Vec<u64>,
