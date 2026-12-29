@@ -25,6 +25,7 @@ use std::pin::Pin;
 use std::sync::Weak;
 
 use shekyl_engine_state::KeySet;
+use shekyl_types::PSlot;
 use shekyl_units::AtomicUnits;
 
 use super::super::error::{SendError, SubmitError};
@@ -82,7 +83,7 @@ where
         let mut done = BTreeMap::new();
         for (slot, holding) in holdings {
             if holding.has_ready() {
-                done.insert(slot, self.drain_exit_slot(slot).await);
+                done.insert(slot, self.drain_exit_slot(PSlot::from_raw(slot)).await);
             }
         }
         Ok(done)
@@ -92,7 +93,7 @@ where
     /// every output they can spend now, built and submitted on the ordinary
     /// send path. The drain the cadence runs and the one `stake collect`
     /// asks for are this one (`INPUT_GRAMMAR.md` IG-Q135).
-    pub(crate) async fn drain_exit_slot(&self, slot: u32) -> ExitDrain {
+    pub(crate) async fn drain_exit_slot(&self, slot: PSlot) -> ExitDrain {
         let Ok(address) = self.primary_address().encode() else {
             // The wallet's own address always encodes; refuse rather than
             // build to nothing.
@@ -103,7 +104,7 @@ where
         let built = self
             .pending
             .build_sweep(
-                KeySet::ExitSlot(slot),
+                KeySet::ExitSlot(slot.index()),
                 TxDestination::Address(address),
                 FeePriority::Standard,
             )
@@ -118,7 +119,7 @@ where
         let Some(amount) = amount else {
             // A sweep pays what one slot's outputs hold, which a u64 holds.
             if let Err(kept) = self.discard_pending_tx(pending.id) {
-                tracing::warn!(p_slot = slot, error = %kept, "exit drain: the unsent build's reservation was not released");
+                tracing::warn!(p_slot = slot.index(), error = %kept, "exit drain: the unsent build's reservation was not released");
             }
             return ExitDrain::NotBuilt(SendError::BuildInvariant {
                 reason: "the sweep's recipient amounts overflowed",
@@ -134,7 +135,7 @@ where
                 // Free the inputs for the next look. A reservation the
                 // submit already released is not an error here.
                 if let Err(kept) = self.discard_pending_tx(pending.id) {
-                    tracing::warn!(p_slot = slot, error = %kept, "exit drain: the unsent build's reservation was not released");
+                    tracing::warn!(p_slot = slot.index(), error = %kept, "exit drain: the unsent build's reservation was not released");
                 }
                 ExitDrain::NotSent(not_sent)
             }

@@ -55,10 +55,11 @@
 //!
 //! It runs the drain the wallet runs by itself at each chain advance
 //! (`cadence/exit_drain.rs`), now (`INPUT_GRAMMAR.md` IG-Q135, ruled
-//! 2026-12-25): one ordinary sweep of a slot's spendable exit-key outputs to
-//! the wallet's own address, less the fee. The persona's keys are not
-//! touched; a fully slashed persona's pair, which has no release, is the
-//! release leg's to drain.
+//! 2026-12-25). The procedure — which slots, in which order, and which
+//! wait is the reply — is [`collect`]. One ordinary sweep of a slot's
+//! spendable exit-key outputs goes to the wallet's own address, less the
+//! fee. The persona's keys are not touched; a fully slashed persona's pair,
+//! which has no release, is the release leg's to drain.
 //!
 //! ## Completion is a reported fact, never an implication
 //!
@@ -80,6 +81,9 @@
 //! seal-before-send dispositions), and the leg looks again at the next
 //! block or settlement close.
 
+#[path = "collect.rs"]
+mod collect;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,10 +95,8 @@ use shekyl_types::{PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::cadence::ExitDrain;
 use super::error::{PersistenceError, SendError, SubmitError};
-use super::ledger_spend::ExitHolding;
-use super::pending::{SubmitOutcome, SubmitReceipt, TxHash};
+use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
 use super::stake_facade::StakeFacade;
@@ -426,286 +428,6 @@ fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     }
 }
 
-/// What `collect_unstaked` does, read from what each slot's exit keys
-/// hold ([`ExitHolding`]).
-#[derive(Debug, PartialEq, Eq)]
-enum CollectTarget {
-    /// Drain these slots, lowest first: each one's exit keys hold an output
-    /// a build would take ([`ExitHolding::has_ready`]).
-    Drain(Vec<u32>),
-    /// Nothing is ready now and something is on its way: wait.
-    Wait(CollectWait),
-    /// The exit keys were paid and every output is spent: collection is
-    /// complete.
-    NothingLeft,
-    /// No release has paid this wallet's exit keys.
-    NoExit,
-}
-
-/// What a collection waits on when no slot's exit keys can be drained now.
-/// The resolution and the answer after every ready slot has been tried
-/// both read [`collect_wait`], so they cannot name different waits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CollectWait {
-    /// A drain this wallet sent is in flight: wait for it to settle.
-    InFlight,
-    /// The exit keys hold outputs that are not spendable yet: wait for
-    /// them to mature.
-    NotYet,
-    /// The rule can spend an output and the tree cannot serve its path yet.
-    Rebuilding,
-}
-
-/// The wait the exit keys are under. A drain in flight, then an output
-/// still maturing, then one the tree has not served. `None` when nothing
-/// is waiting.
-fn collect_wait(holdings: &BTreeMap<u32, ExitHolding>) -> Option<CollectWait> {
-    if holdings.values().any(|holding| holding.in_flight) {
-        Some(CollectWait::InFlight)
-    } else if holdings.values().any(|holding| !holding.incoming.is_zero()) {
-        Some(CollectWait::NotYet)
-    } else if holdings
-        .values()
-        .any(|holding| !holding.rebuilding.is_zero())
-    {
-        Some(CollectWait::Rebuilding)
-    } else {
-        None
-    }
-}
-
-/// Resolve what `collect_unstaked` does. Ready outputs come first, so a
-/// slot that waits never holds back one a build can take; then a drain in
-/// flight, then an output that has not matured, then one the tree has not
-/// served. A slot the scan has seen paid and whose outputs are all spent
-/// is "nothing left", and a wallet whose exit keys were never paid has no
-/// exit to collect.
-fn resolve_collect_target(holdings: &BTreeMap<u32, ExitHolding>) -> CollectTarget {
-    let ready: Vec<u32> = holdings
-        .iter()
-        .filter(|(_, holding)| holding.has_ready())
-        .map(|(&slot, _)| slot)
-        .collect();
-    if !ready.is_empty() {
-        return CollectTarget::Drain(ready);
-    }
-    if let Some(wait) = collect_wait(holdings) {
-        return CollectTarget::Wait(wait);
-    }
-    if holdings.is_empty() {
-        CollectTarget::NoExit
-    } else {
-        CollectTarget::NothingLeft
-    }
-}
-
-/// Whether anything stays on the exit keys once `drained` is swept.
-/// `candidates_left` is what this sweep's input limit did not take.
-/// Every other slot counts whatever it holds. The drained slot counts
-/// what the sweep could not take: candidates left, an output still
-/// maturing, one the tree has not served, or one an earlier send carries.
-fn collection_remains(
-    holdings: &BTreeMap<u32, ExitHolding>,
-    drained: u32,
-    candidates_left: usize,
-) -> bool {
-    holdings.iter().any(|(&slot, holding)| {
-        if slot == drained {
-            candidates_left > 0
-                || !holding.rebuilding.is_zero()
-                || !holding.incoming.is_zero()
-                || holding.in_flight
-        } else {
-            holding.holds_any()
-        }
-    })
-}
-
-/// What one slot's drain means for the collection.
-#[derive(Debug)]
-enum SlotAnswer {
-    /// The drain was sent.
-    Sent {
-        /// The node's verdict.
-        receipt: SubmitReceipt,
-        /// What the drain pays the wallet's own address.
-        amount: AtomicUnits,
-        /// Candidates the input limit left on the slot.
-        candidates_left: usize,
-    },
-    /// This slot cannot be swept now. The next ready slot is tried.
-    NotNow(SendError),
-    /// The build or the submit failed for a reason that is not "not this slot".
-    Failed(CollectUnstakedError),
-}
-
-/// A refusal that means this slot, on this call, and not the collection.
-fn slot_not_now(err: &SendError) -> bool {
-    matches!(
-        err,
-        SendError::InsufficientFunds { .. }
-            | SendError::OutputNotYetSpendable { .. }
-            | SendError::SpendUnavailableRebuilding { .. }
-    )
-}
-
-/// Read one drain. A not-now refusal does not answer the collection: a
-/// later slot may still send.
-fn slot_answer(drained: ExitDrain) -> SlotAnswer {
-    match drained {
-        ExitDrain::Sent {
-            receipt,
-            amount,
-            candidates_left,
-        } => SlotAnswer::Sent {
-            receipt,
-            amount,
-            candidates_left,
-        },
-        ExitDrain::NotBuilt(refused) if slot_not_now(&refused) => SlotAnswer::NotNow(refused),
-        ExitDrain::NotBuilt(refused) => SlotAnswer::Failed(CollectUnstakedError::Send(refused)),
-        ExitDrain::NotSent(refused) => SlotAnswer::Failed(CollectUnstakedError::NotSent(refused)),
-    }
-}
-
-/// How strongly a not-now refusal should be kept when every ready slot
-/// fails. The tree's refusal outranks a maturity wait, which outranks dust,
-/// so the answer after the loop can use the refusal the build already made.
-fn deferred_rank(err: &SendError) -> u8 {
-    match err {
-        SendError::SpendUnavailableRebuilding { .. } => 2,
-        SendError::OutputNotYetSpendable { .. } => 1,
-        _ => 0,
-    }
-}
-
-fn keep_deferred(have: Option<SendError>, next: SendError) -> SendError {
-    match have {
-        Some(kept) if deferred_rank(&kept) >= deferred_rank(&next) => kept,
-        _ => next,
-    }
-}
-
-/// The collection's answer from one sent drain.
-fn sent_outcome(
-    receipt: SubmitReceipt,
-    amount: AtomicUnits,
-    another_pool_remains: bool,
-) -> CollectOutcome {
-    let pass = SweepPass {
-        tx_hash: receipt.hash(),
-        swept: amount,
-        another_pool_remains,
-    };
-    match receipt.outcome {
-        SubmitOutcome::Queued { .. } => CollectOutcome::Queued(pass),
-        SubmitOutcome::Accepted { .. }
-        | SubmitOutcome::AlreadyInPool { .. }
-        | SubmitOutcome::AlreadyInChain { .. } => CollectOutcome::Swept(pass),
-    }
-}
-
-/// What the collection answers when no drain was sent.
-#[derive(Debug)]
-enum Unsent {
-    /// The answer is known.
-    Error(CollectUnstakedError),
-    /// A slot's outputs wait on the tree. `error` is a build that already
-    /// said so. `slot` is asked only when `error` is absent, so the refusal
-    /// is the build's own, with its own figures.
-    AskRebuild {
-        /// The lowest slot whose outputs the tree has not served.
-        slot: u32,
-        /// A build that already refused this as a rebuild.
-        error: Option<SendError>,
-    },
-}
-
-/// The answer after every ready slot has been tried, or when none was
-/// ready. A wait the holdings name outranks dust. A tree wait keeps a
-/// rebuilding refusal a build already returned.
-fn unsent_collect(holdings: &BTreeMap<u32, ExitHolding>, deferred: Option<SendError>) -> Unsent {
-    match collect_wait(holdings) {
-        Some(CollectWait::InFlight) => Unsent::Error(CollectUnstakedError::PassInFlight),
-        Some(CollectWait::NotYet) => Unsent::Error(CollectUnstakedError::NothingSpendableYet),
-        Some(CollectWait::Rebuilding) => {
-            let slot = holdings
-                .iter()
-                .find(|(_, holding)| !holding.rebuilding.is_zero())
-                .map(|(&slot, _)| slot)
-                .expect("a rebuilding wait names a slot");
-            let error = match deferred {
-                Some(err @ SendError::SpendUnavailableRebuilding { .. }) => Some(err),
-                _ => None,
-            };
-            Unsent::AskRebuild { slot, error }
-        }
-        None => Unsent::Error(match deferred {
-            Some(err) => refusal_answer(err),
-            None => CollectUnstakedError::DustRemainder,
-        }),
-    }
-}
-
-/// A not-now refusal, once it is the collection's answer.
-fn refusal_answer(err: SendError) -> CollectUnstakedError {
-    match err {
-        SendError::InsufficientFunds { .. } => CollectUnstakedError::DustRemainder,
-        SendError::OutputNotYetSpendable { .. } => CollectUnstakedError::NothingSpendableYet,
-        other => CollectUnstakedError::Send(other),
-    }
-}
-
-/// Apply one slot's answer. `None` means try the next slot.
-fn step_collect(
-    deferred: &mut Option<SendError>,
-    slot: u32,
-    answer: SlotAnswer,
-    holdings: &BTreeMap<u32, ExitHolding>,
-) -> Option<Result<CollectOutcome, Unsent>> {
-    match answer {
-        SlotAnswer::Sent {
-            receipt,
-            amount,
-            candidates_left,
-        } => Some(Ok(sent_outcome(
-            receipt,
-            amount,
-            collection_remains(holdings, slot, candidates_left),
-        ))),
-        SlotAnswer::NotNow(err) => {
-            *deferred = Some(keep_deferred(deferred.take(), err));
-            None
-        }
-        SlotAnswer::Failed(err) => Some(Err(Unsent::Error(err))),
-    }
-}
-
-/// The collection's answer from slot answers in order. A sent drain or a
-/// real fault stops the walk. Not-now refusals continue, and the walk's
-/// end is [`unsent_collect`]. The production loop is these steps over
-/// awaited drains; this walks a prepared list so the order can be tested
-/// without a build.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the production loop awaits each drain; tests walk this list"
-    )
-)]
-fn apply_answers(
-    holdings: &BTreeMap<u32, ExitHolding>,
-    answers: impl IntoIterator<Item = (u32, SlotAnswer)>,
-) -> Result<CollectOutcome, Unsent> {
-    let mut deferred = None;
-    for (slot, answer) in answers {
-        if let Some(done) = step_collect(&mut deferred, slot, answer, holdings) {
-            return done;
-        }
-    }
-    Err(unsent_collect(holdings, deferred))
-}
-
 /// Address a set of persona ids through the slot cache. Fail closed if any
 /// wanted id is missing from the index (the staking-read posture: a bonded
 /// staker must never be told they hold nothing over an incomplete index).
@@ -886,106 +608,6 @@ where
             }
         }
         None
-    }
-
-    /// Drain the exit keys of one staking slot to this wallet's own
-    /// address: the drain the wallet runs by itself at each chain advance,
-    /// asked for now (`INPUT_GRAMMAR.md` IG-Q135, ruled 2026-12-25). A
-    /// release pays the slot's exit keys (`STAKING_SERVICE.md` §7), so this
-    /// is where a stake's money comes back.
-    ///
-    /// The slot is the lowest whose exit keys hold an output a build would
-    /// take (engine-resolved; no wire parameter). The drain is an ordinary
-    /// sweep of those candidates, or of the input limit's count of the
-    /// largest. A slot that cannot be swept now is passed over, so its wait
-    /// or its dust cannot hide a later slot a build can take. When none was
-    /// sent, one answer names the result: a drain in flight, then an output
-    /// that has not matured, then one the tree has not served, then dust.
-    /// The reply's completion fact is [`SweepPass::another_pool_remains`].
-    pub async fn collect_unstaked(
-        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-    ) -> Result<CollectOutcome, CollectUnstakedError> {
-        // A wallet with no stake engine has staked nothing, and answers
-        // `NotStaker` (-29513) as `unstake` does.
-        let (gate, ledger, readiness) = {
-            let g = engine.read().await;
-            if !g.has_stake_engine() {
-                return Err(CollectUnstakedError::NotStaker);
-            }
-            (
-                g.pending_gate.clone(),
-                g.ledger.clone(),
-                g.curve_tree.published_readiness(),
-            )
-        };
-        // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): while this
-        // collection runs, the cadence's own exit drain yields instead of
-        // racing it for the same outputs.
-        let _foreground = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
-        // The tree's readiness is read before the question, as the balance
-        // reads it: a block merged in between counts as still syncing.
-        let holdings = ledger.exit_holdings(readiness).await?;
-        let slots = match resolve_collect_target(&holdings) {
-            CollectTarget::Drain(slots) => slots,
-            CollectTarget::NothingLeft => return Ok(CollectOutcome::NothingLeft),
-            CollectTarget::NoExit => return Err(CollectUnstakedError::NoExitToCollect),
-            CollectTarget::Wait(_) => {
-                return Self::answer_unsent(&engine, &holdings, unsent_collect(&holdings, None))
-                    .await;
-            }
-        };
-        let mut deferred = None;
-        for slot in slots {
-            let answer = slot_answer(engine.read().await.drain_exit_slot(slot).await);
-            if let Some(done) = step_collect(&mut deferred, slot, answer, &holdings) {
-                return Self::answer_done(&engine, &holdings, done).await;
-            }
-        }
-        Self::answer_unsent(&engine, &holdings, unsent_collect(&holdings, deferred)).await
-    }
-
-    /// A sent drain is the outcome. An unsent collection is
-    /// [`Self::answer_unsent`].
-    async fn answer_done(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-        holdings: &BTreeMap<u32, ExitHolding>,
-        done: Result<CollectOutcome, Unsent>,
-    ) -> Result<CollectOutcome, CollectUnstakedError> {
-        match done {
-            Ok(outcome) => Ok(outcome),
-            Err(unsent) => Self::answer_unsent(engine, holdings, unsent).await,
-        }
-    }
-
-    /// Finish a collection that has not sent a drain. A tree wait with no
-    /// refusal yet asks the build for that slot, so the error is the send
-    /// path's own. A build that sends — the tree caught up between the read
-    /// and the sweep — is the collection's outcome.
-    async fn answer_unsent(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-        holdings: &BTreeMap<u32, ExitHolding>,
-        unsent: Unsent,
-    ) -> Result<CollectOutcome, CollectUnstakedError> {
-        let (slot, error) = match unsent {
-            Unsent::Error(err) => return Err(err),
-            Unsent::AskRebuild { slot, error } => (slot, error),
-        };
-        if let Some(err) = error {
-            return Err(CollectUnstakedError::Send(err));
-        }
-        match slot_answer(engine.read().await.drain_exit_slot(slot).await) {
-            SlotAnswer::Sent {
-                receipt,
-                amount,
-                candidates_left,
-            } => Ok(sent_outcome(
-                receipt,
-                amount,
-                collection_remains(holdings, slot, candidates_left),
-            )),
-            SlotAnswer::NotNow(err) => Err(refusal_answer(err)),
-            SlotAnswer::Failed(err) => Err(err),
-        }
     }
 }
 

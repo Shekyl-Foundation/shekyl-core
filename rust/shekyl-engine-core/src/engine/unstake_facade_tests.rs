@@ -19,14 +19,10 @@ use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, RetiredPersonaRecord,
 };
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
-use shekyl_types::{
-    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch, TxHash,
-};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock as TokioRwLock;
 
-use crate::engine::error::SendError;
-use crate::engine::pending::{SubmitOutcome, SubmitReceipt};
 use crate::engine::test_support::{dummy_daemon, fixed_seed};
 use crate::engine::{Credentials, EngineCreateParams, SoloSigner};
 use crate::StakeFacade;
@@ -114,7 +110,7 @@ fn exited(id: u8) -> BTreeMap<PCanonicalId, SettlementEpoch> {
 /// This bites against the resolution ladder falling through to an exited
 /// persona: with persona 1 exited and persona 2 still bonded, `unstake`
 /// resolves persona 2 ONLY. `collect` names no persona at all; it reads the
-/// exit keys (`resolve_collect_target`). It does NOT cover the seam's own
+/// exit keys (`collect_opening`). It does NOT cover the seam's own
 /// admission races.
 #[test]
 fn unstake_never_resolves_an_exited_persona() {
@@ -238,198 +234,6 @@ fn a_live_persona_missing_from_the_index_fails_closed() {
     );
 }
 
-fn holding(ready: u64, rebuilding: u64, incoming: u64, in_flight: bool) -> ExitHolding {
-    ExitHolding {
-        ready: AtomicUnits::from_raw(ready),
-        rebuilding: AtomicUnits::from_raw(rebuilding),
-        incoming: AtomicUnits::from_raw(incoming),
-        in_flight,
-    }
-}
-
-fn dust_refusal() -> SendError {
-    SendError::InsufficientFunds {
-        needed: 100,
-        available: 1,
-    }
-}
-
-fn not_yet() -> SendError {
-    SendError::OutputNotYetSpendable {
-        eligible_height: BlockHeight::from_raw(10),
-        reference_block_height: BlockHeight::from_raw(1),
-        wait_blocks: BlockCount::from_raw(9),
-    }
-}
-
-fn rebuilding_refusal() -> SendError {
-    SendError::SpendUnavailableRebuilding {
-        needed: 100,
-        spendable_now: 0,
-        pending_rebuild: 100,
-    }
-}
-
-fn sent(candidates_left: usize) -> SlotAnswer {
-    SlotAnswer::Sent {
-        receipt: SubmitReceipt {
-            outcome: SubmitOutcome::Accepted {
-                hash: TxHash::from_bytes([0x11; 32]),
-            },
-            verdict_saved: true,
-        },
-        amount: AtomicUnits::from_raw(50),
-        candidates_left,
-    }
-}
-
-/// `collect` drains every slot whose exit keys can spend now, lowest first,
-/// before it answers a wait: one slot's immature or in-flight outputs never
-/// hold back another slot's spendable ones. With nothing spendable, a drain
-/// in flight is named before an output still maturing. Red edits: answer
-/// `NotYet` while another slot is spendable; reverse the two waits.
-#[test]
-fn collect_drains_what_is_spendable_before_it_names_a_wait() {
-    let holdings = BTreeMap::from([
-        (2, holding(0, 0, 1, false)),
-        (5, holding(1, 0, 0, false)),
-        (3, holding(1, 0, 0, true)),
-    ]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::Drain(vec![3, 5])
-    );
-
-    let holdings = BTreeMap::from([(2, holding(0, 0, 1, false)), (3, holding(0, 0, 0, true))]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::Wait(CollectWait::InFlight)
-    );
-
-    let holdings = BTreeMap::from([(2, holding(0, 0, 1, false))]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::Wait(CollectWait::NotYet)
-    );
-
-    // A slot the tree has not served is not a drain target, and it does not
-    // hold back a slot the build can take. Red edit: fold rebuilding into
-    // ready.
-    let holdings = BTreeMap::from([(1, holding(0, 1, 0, false)), (4, holding(1, 0, 0, false))]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::Drain(vec![4])
-    );
-    let holdings = BTreeMap::from([(1, holding(0, 1, 0, false))]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::Wait(CollectWait::Rebuilding)
-    );
-    assert!(matches!(
-        unsent_collect(&holdings, None),
-        Unsent::AskRebuild {
-            slot: 1,
-            error: None
-        }
-    ));
-    assert!(matches!(
-        unsent_collect(&holdings, Some(rebuilding_refusal())),
-        Unsent::AskRebuild {
-            slot: 1,
-            error: Some(_)
-        }
-    ));
-}
-
-/// A collection whose every spendable slot is dust answers the wait it is
-/// still under before the dust: the dust stays put, and the wait ends. Both
-/// the resolution and the dust fallback read [`collect_wait`]. Red edit:
-/// return `None` from `collect_wait` while a slot is maturing, and
-/// `collect` says "too small to move" over slot 2's payout.
-#[test]
-fn a_dust_slot_does_not_hide_a_payout_still_maturing() {
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, false))]);
-    assert_eq!(collect_wait(&holdings), Some(CollectWait::NotYet));
-    assert!(matches!(
-        unsent_collect(&holdings, Some(dust_refusal())),
-        Unsent::Error(CollectUnstakedError::NothingSpendableYet)
-    ));
-
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, true))]);
-    assert_eq!(collect_wait(&holdings), Some(CollectWait::InFlight));
-
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false))]);
-    assert_eq!(collect_wait(&holdings), None, "dust alone is the answer");
-    assert!(matches!(
-        unsent_collect(&holdings, Some(dust_refusal())),
-        Unsent::Error(CollectUnstakedError::DustRemainder)
-    ));
-}
-
-/// A low slot's not-now refusal does not answer the collection while a
-/// later slot can send. The same-slot case — dust beside a maturing output
-/// — is the build's `OutputNotYetSpendable`, and a tree wait is
-/// `SpendUnavailableRebuilding`. Both continue. A real fault stops.
-/// Red edit: return on the first not-now refusal.
-#[test]
-fn a_slot_that_cannot_be_swept_now_does_not_hide_a_later_ready_slot() {
-    let holdings = BTreeMap::from([(1, holding(1, 0, 1, false)), (2, holding(1, 0, 0, false))]);
-    let outcome = apply_answers(
-        &holdings,
-        [(1, SlotAnswer::NotNow(not_yet())), (2, sent(0))],
-    )
-    .expect("slot 2 sends");
-    let CollectOutcome::Swept(pass) = outcome else {
-        panic!("a sent drain is swept, got {outcome:?}");
-    };
-    assert!(
-        pass.another_pool_remains,
-        "slot 1 still holds a maturing output"
-    );
-
-    let later = apply_answers(
-        &holdings,
-        [(1, SlotAnswer::NotNow(rebuilding_refusal())), (2, sent(0))],
-    );
-    assert!(matches!(later, Ok(CollectOutcome::Swept(_))));
-
-    let fault = apply_answers(
-        &holdings,
-        [
-            (
-                1,
-                SlotAnswer::Failed(CollectUnstakedError::Send(SendError::BuildInvariant {
-                    reason: "the sweep's recipient amounts overflowed",
-                })),
-            ),
-            (2, sent(0)),
-        ],
-    );
-    assert!(matches!(
-        fault,
-        Err(Unsent::Error(CollectUnstakedError::Send(
-            SendError::BuildInvariant { .. }
-        )))
-    ));
-}
-
-/// A wallet whose exit keys were never paid has no exit to collect; one whose
-/// paid outputs are all spent has collected everything. The two answers
-/// differ (`-29523` and `nothing-left`). Red edit: answer `NothingLeft` for
-/// an empty map.
-#[test]
-fn collect_tells_a_finished_collection_from_no_exit() {
-    assert_eq!(
-        resolve_collect_target(&BTreeMap::new()),
-        CollectTarget::NoExit
-    );
-    let holdings = BTreeMap::from([(1, ExitHolding::default()), (4, ExitHolding::default())]);
-    assert_eq!(
-        resolve_collect_target(&holdings),
-        CollectTarget::NothingLeft
-    );
-}
-
 /// The façade's structural pins, tripwire style (comment
 /// lines stripped; the test module excluded from the scan):
 ///
@@ -439,41 +243,60 @@ fn collect_tells_a_finished_collection_from_no_exit() {
 ///    the sealed evidence (the anti-shape on each side: a wire slot
 ///    would steer the exit; the active persona would strand rotated
 ///    personas).
-/// 2. **Collect drains the exit keys:** it runs the cadence's own drain
-///    (`drain_exit_slot`) and never the persona-key drain seam
+/// 2. **Collect drains the exit keys:** `collect.rs` runs the cadence's own
+///    drain (`drain_exit_slot`) and never the persona-key drain seam
 ///    (`submit_drain`, `NoExitOwed`): a release paid the exit keys.
 /// 3. **The façade sends no exit**: `unstake` stops the persona, and the exit is the
 ///    cadence release leg's (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 #[test]
 fn facade_cannot_steer_slot_or_mint_test_witnesses() {
-    let (production, _tests) = include_str!("unstake_facade.rs")
-        .split_once("\n#[cfg(test)]")
-        .expect("unstake_facade.rs has a #[cfg(test)] section to exclude from the scan");
-    let code: String = production
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("//!"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let production_of = |path: &str| {
+        let (production, _tests) = include_str!("unstake_facade.rs")
+            .split_once("\n#[cfg(test)]")
+            .expect("unstake_facade.rs has a #[cfg(test)] section to exclude from the scan");
+        // `path` selects the file. Both are read here so a rename of either
+        // is a compile failure of this test, not a silent empty scan.
+        let source = match path {
+            "unstake_facade.rs" => production,
+            "collect.rs" => {
+                include_str!("collect.rs")
+                    .split_once("\n#[cfg(test)]")
+                    .expect("collect.rs has a #[cfg(test)] section")
+                    .0
+            }
+            other => panic!("unknown production file {other}"),
+        };
+        source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("//!"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let code = production_of("unstake_facade.rs");
+    let collect = production_of("collect.rs");
 
     assert!(
-        !code.contains("p_slot:"),
-        "the façade must not take or bind a wire slot parameter"
+        !code.contains("p_slot:") && !collect.contains("p_slot:"),
+        "neither verb takes or binds a wire slot parameter"
     );
     assert!(
-        !code.contains(".active_persona()"),
+        !code.contains(".active_persona()") && !collect.contains(".active_persona()"),
         "neither verb may resolve the active persona — rotated-away \
          personas must stay exitable and collectable"
     );
     assert!(
-        code.contains(".drain_exit_slot("),
+        collect.contains(".drain_exit_slot("),
         "collect runs the drain the cadence runs, from the exit keys"
     );
     assert!(
-        !code.contains("NoExitOwed") && !code.contains("submit_drain("),
+        !code.contains("NoExitOwed")
+            && !code.contains("submit_drain(")
+            && !collect.contains("NoExitOwed")
+            && !collect.contains("submit_drain("),
         "collect never drains a persona's own keys: a release paid the exit keys"
     );
     assert!(
-        !code.contains("submit_release"),
+        !code.contains("submit_release") && !collect.contains("submit_release"),
         "unstake sends no exit; the release leg does once the cooldown ends"
     );
 }
@@ -639,9 +462,9 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
 //
 // The ladder still targets the lowest slot; eligibility is what narrowed. Unstake excludes a persona whose exit is already sealed (so a
 // multi-bonded wallet advances instead of re-targeting the in-flight one, and
-// a held seal on the lowest slot cannot strand the rest); collect skips a slot
-// the caller has proven permanently unsweepable (so a stuck dust slot cannot
-// strand a higher collectable pool).
+// a held seal on the lowest slot cannot strand the rest). A not-now refusal
+// on one exit-key slot does not answer the collection while a later slot
+// can still send (`collect`).
 
 /// A persona with a SEALED (dispatched, unconfirmed) exit is still in the
 /// confirmed-bond set — the exit is not yet observed — but must not be an
@@ -953,47 +776,6 @@ fn every_broadcast_seal_is_taken_through_seal_reporting() {
             "{name} takes no seal through mutate_reporting"
         );
     }
-}
-
-/// The completion fact is `collection_remains`: draining one slot must not
-/// read as the whole collection finished while another slot's exit keys
-/// still hold anything unspent, a maturing or an in-flight output, or one
-/// too small to drain, included. Red edit: count only spendable outputs, and
-/// the CLI says "nothing further remains" over slot 2's maturing payout.
-#[test]
-fn draining_one_slot_does_not_forge_a_finished_collection() {
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, holding(0, 0, 1, false))]);
-    assert!(collection_remains(&holdings, 1, 0));
-    assert!(collection_remains(&holdings, 2, 0));
-
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false)), (2, ExitHolding::default())]);
-    assert!(
-        !collection_remains(&holdings, 1, 0),
-        "slot 2 is fully spent: the collection completes with slot 1"
-    );
-}
-
-/// The drained slot's own outputs that the sweep could not take — one still
-/// maturing, one an earlier send carries, or a candidate the input limit
-/// left — keep the collection open. Its ready outputs do not, once the
-/// sweep took them. Red edit: skip the drained slot, or ignore
-/// `candidates_left`, and the CLI says "nothing further remains" over what
-/// the sweep did not take.
-#[test]
-fn the_drained_slot_keeps_the_collection_open_for_what_it_could_not_take() {
-    let holdings = BTreeMap::from([(1, holding(1, 0, 1, false))]);
-    assert!(collection_remains(&holdings, 1, 0));
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, true))]);
-    assert!(collection_remains(&holdings, 1, 0));
-    let holdings = BTreeMap::from([(1, holding(1, 0, 0, false))]);
-    assert!(
-        !collection_remains(&holdings, 1, 0),
-        "the sweep took every candidate: nothing stays"
-    );
-    assert!(
-        collection_remains(&holdings, 1, 1),
-        "a candidate the input limit left keeps the collection open"
-    );
 }
 
 /// The assembly constructor keeps a signer fault and stringifies everything
