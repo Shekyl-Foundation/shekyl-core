@@ -144,10 +144,19 @@ pub enum DumpCause {
         /// one.
         in_program_key: bool,
     },
-    /// The `LocalDumps` policy could not be read: the registry's code, or
-    /// `None` when a value is not a four-byte `REG_DWORD` or the program's
-    /// file name could not be read. A policy that cannot be read is taken to
-    /// capture the arena.
+    /// The `LocalDumps` key itself exists but could not be opened. Nothing
+    /// under it can be read, so a value in the program's subkey would not
+    /// help; it must be made readable. The key is taken to capture the
+    /// arena.
+    KeyUnreadable {
+        /// The registry's error code.
+        code: i64,
+    },
+    /// A value of the `LocalDumps` policy could not be read: the program's
+    /// subkey could not be opened (the registry's code), or (`None`) a
+    /// `DumpType` is not a four-byte `REG_DWORD` or the program's file name
+    /// could not be read. A policy that cannot be read is taken to capture
+    /// the arena.
     Unreadable {
         /// The registry's error code.
         code: Option<i64>,
@@ -186,6 +195,12 @@ impl Refusal {
                      HKLM\\{LOCAL_DUMPS}\\{program}"
                 )
             }
+            Some(DumpCause::KeyUnreadable { code }) => write!(
+                f,
+                "the crash-dump policy key HKLM\\{LOCAL_DUMPS} exists but could not be read \
+                 (error {code}); a policy that cannot be read is taken to write the locked \
+                 arena to disk. Make the key readable"
+            ),
             Some(DumpCause::Unreadable { code }) => {
                 write!(
                     f,

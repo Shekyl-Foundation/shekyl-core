@@ -660,8 +660,10 @@ per-row page counts are the arena's own. The body is:
   arena started before that reports itself unprotected. Its read-back on
   macOS is owed (§13). On Windows the step reads the error mode and the
   `LocalDumps` policy (§7). A failure there carries a `DumpCause`
-  (`NotHardened`, `Captures`, `Unreadable`), and the refusal's message
-  names the key and the fix. The step also registers the body with Windows
+  (`NotHardened`, `Captures`, `KeyUnreadable`, `Unreadable`), and the
+  refusal's message names the key and the fix. When the `LocalDumps` key
+  itself cannot be opened, the only fix it names is to make the key
+  readable. The step also registers the body with Windows
   Error Reporting, which keeps it out of Windows' own reports only. The
   registration is undone at the drop, even when the policy failed the
   step. The policy is read once, at start;
@@ -743,7 +745,10 @@ minidump, and the slot's page was in none of them. That held with the
 slot's address on the stack, and with the registration removed. The
 ordinary copy was in most: a minidump takes ordinary heap memory a stack
 word points at. With `start`, no case wrote a dump, and the arena reported
-`Protected`.
+`Protected`. This was observed on Windows Server 2025, build 26100.33438.
+It is not a stated property of minidumps: nothing yet explains why a
+minidump takes heap a stack word points at and not the slot's page. A
+later Windows is read against this run, not assumed to match it.
 
 **Tests.** Each test reads the system's own account where there is one:
 

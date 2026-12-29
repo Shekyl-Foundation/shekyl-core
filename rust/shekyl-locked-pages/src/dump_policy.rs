@@ -53,8 +53,9 @@ pub(crate) enum Key {
     Absent,
     /// The key exists; its `DumpType` value.
     Present { dump_type: Value },
-    /// The key could not be opened, with the code; or (`None`) the
-    /// program's file name, which names the subkey, could not be read.
+    /// The key could not be opened, with the code; or (`None`, the
+    /// program's subkey only) the program's file name, which names the
+    /// subkey, could not be read.
     Unreadable(Option<i64>),
 }
 
@@ -77,7 +78,13 @@ pub(crate) fn judge(error_mode: u32, policy: LocalDumps) -> Result<(), DumpCause
     let global = match policy.global {
         // No policy: Windows Error Reporting writes no local dump.
         Key::Absent => return Ok(()),
-        Key::Unreadable(code) => return Err(DumpCause::Unreadable { code }),
+        // The key itself: nothing under it can be read, and only making it
+        // readable helps. Its code is always the registry's.
+        Key::Unreadable(code) => {
+            return Err(code.map_or(DumpCause::Unreadable { code: None }, |code| {
+                DumpCause::KeyUnreadable { code }
+            }))
+        }
         Key::Present { dump_type } => dump_type,
     };
     // The program's subkey's values override the global ones, one by one;
@@ -239,7 +246,7 @@ mod tests {
         let m = HARDENED_MODE;
         assert_eq!(
             judge(m, policy(Key::Unreadable(Some(5)), Key::Absent)),
-            Err(DumpCause::Unreadable { code: Some(5) })
+            Err(DumpCause::KeyUnreadable { code: 5 })
         );
         assert_eq!(
             judge(m, policy(present(Value::Dword(1)), Key::Unreadable(None))),

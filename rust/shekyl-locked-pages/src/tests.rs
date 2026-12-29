@@ -576,6 +576,19 @@ fn a_refusals_message_names_the_key_and_the_fix() {
         "{unreadable}"
     );
 
+    // The key itself unreadable: no subkey value can help, so the message
+    // names no `DumpType` fix.
+    let key_unreadable = text(refusal(Some(DumpCause::KeyUnreadable { code: 5 })));
+    assert!(
+        key_unreadable.contains(&format!("{key} exists but could not be read (error 5)")),
+        "{key_unreadable}"
+    );
+    assert!(
+        key_unreadable.ends_with("Make the key readable"),
+        "{key_unreadable}"
+    );
+    assert!(!key_unreadable.contains("DumpType"), "{key_unreadable}");
+
     let unhardened = text(refusal(Some(DumpCause::NotHardened { mode: 0 })));
     assert!(unhardened.contains("error mode 0x0"), "{unhardened}");
     assert!(unhardened.contains("shekyl_process::start"), "{unhardened}");
