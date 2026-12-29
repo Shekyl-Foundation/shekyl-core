@@ -1,12 +1,13 @@
 # Secret storage — locked, dump-excluded pages for the long-lived secrets (`LS-`, `SSR-`)
 
-**Status:** OPEN — Round 0 posed 2026-12-28 (rule 126). Rick's brief of
-2026-12-28 ruled the scope (`LS-R1`…`LS-R3`, §1) and posed `LS-Q1`…`LS-Q9`;
-this document holds the findings from the code, the measurements, and a pick
-for each. Rick ruled §12's items on 2026-12-28 and 2026-12-29: the text of
-rules 135 and 35, the binaries rule 135 covers and their gate, the PR that
-carries them, prism, and macOS (§1). `LS-Q1`…`LS-Q9` are open; the rule
-text does not rule them, and no code is written before Rick does.
+**Status:** RULED — Round 0 (rule 126) posed 2026-12-28 and ruled by Rick
+on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
+section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
+§1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
+starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`). One point is
+open: the daemon's inbound connections have no ceiling on Windows, so
+`LS-Q2`'s rule for a count the network drives has no cap to size from
+there (§4).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -172,8 +173,10 @@ secret, in the GUI's graph as well as core's.
   worse than not having it.
 - libsodium is a C library; rule 125 rules it out.
 
-**Pick: (b).** The only candidate that keeps one owner for every OS call of
-this kind and leaves `HeapSecret`'s contract unchanged. Cost: one crate and
+**RULED (Rick, 2026-12-29): (b).** A new crate, `shekyl-locked-pages`, alone
+makes the OS calls, and `HeapSecret` is built on it. It lands in its own PR,
+before any type moves onto it. It keeps one owner for every OS call of this
+kind and leaves `HeapSecret`'s contract unchanged; the cost is one crate and
 its PR, and `shekyl-heap-secret` takes one dependency.
 
 ## 4. `LS-Q2` — one page per secret, or one locked arena
@@ -192,17 +195,39 @@ decapsulation key parsed is 3,168, an ML-DSA-65 key decoded 17,536, read by
 | one held persona's serving keys | 3 | 2,465 | 3 | 1 | 3 | 1 |
 | the live receipt signer | 2 | 118,672 | 30 | 29 | 9 | 8 |
 | 100 sent transactions' stored keys | 100 | 3,200 | 100 | 1 | 100 | 1 |
+| the daemon, fixed: the channel's static keys, the onion key, the body store's key, the SOCKS credential | 7 | at most 4,061 | 7 | 1 | 7 | 1 |
+| one P2P connection's Noise session (two directions, a chaining and a cipher key each) | 4 | 128 | 4 | — | 4 | — |
+| one RPC channel session (the same, and a header key each way) | 6 | 192 | 6 | — | 6 | — |
 
 Whole processes, 4 KiB pages:
 
 | process | one per secret | arena | limit as found |
 | --- | --- | --- | --- |
 | desk wallet, no persona, 1,000 sent | 1,020 | 11 | Windows 44, FreeBSD 16, Linux login 2,047 |
-| desk wallet, one serving persona, 100 sent | 161 | 36 | same |
-| desk wallet, 8 personas, 1,000 sent | 1,138 | 66 | same |
+| desk wallet, one serving persona, 100 sent (until slice 7) | 161 | 36 | same |
+| desk wallet, 8 personas, 1,000 sent (until slice 7) | 1,138 | 66 | same |
 | custody half, 260 slots | 2,088 | 676 | Linux unit 2,047 |
 | custody half, 1,000 slots | 8,008 | 2,595 | Linux unit 2,047 |
 | serving half, 1,000 slots, one live | 3,039 | 632 | Linux unit 2,047 |
+| `shekyld` at its caps under the Linux unit: 12 outbound and at most 65,536 inbound P2P connections, 25 + 4 RPC channel sessions | 262,373 | 2,051 (16 KiB: 513) | Linux unit 2,047 |
+
+The desk-wallet persona rows end with slice 7 (`STAKING_SERVICE.md` §8):
+from then a wallet holds no persona, and the staking halves do.
+
+**`shekyld`'s caps.** The outbound degree is a protocol constant, 12
+(`shekyl-relay-privacy/src/params.rs`, `P2P_DEFAULT_OUT_PEERS`). There is no
+operator inbound cap: the inbound ceiling is the process's descriptor limit
+less what it already holds (`shekyl-peer-policy/src/inbound_ceiling.rs`),
+and the Linux unit sets `LimitNOFILE=65536`, so 65,536 is its upper bound.
+The RPC side takes `rpc-connections-max` (25 by default) and 4 reserved
+slots (`RESERVED_SLOTS`, `SESSIONS_PER_CLIENT`). The SOCKS fields are bounded
+by SOCKS5's 255 bytes each. At those caps the arena is at most 8.4 MB,
+about the 8 MiB a systemd unit may lock by default; `LS-Q9` holds
+`shekyld`'s unit.
+**On Windows the inbound count has no ceiling**: the probe reports no
+per-process descriptor limit there (`shekyl-p2p/src/descriptors.rs`), and
+the network takes the ceiling as unbounded. A count sized from its cap has
+no cap to size from there. That is open, for Rick.
 
 **Findings.** One page per secret exceeds the Windows default with a single
 persona, and a custody half's slot count takes it past every default: a
@@ -213,12 +238,18 @@ times worse in bytes and leaves the arena's count of bytes where it is.
 Under either shape the stored transaction keys are the one class that grows
 with use, and a custody half's slots are the other.
 
-**Pick: one locked arena per process**, a slab of fixed size classes in
-locked, dump-excluded pages, sized at start and grown by whole locked
-chunks, with every long-lived secret type allocated from it. A custody
-half's arena is sized from its slots, which the install knows. Cost: an
-allocator (size classes, a free list wiped on free) and a growth path that
-can be refused (`LS-Q3`).
+**RULED (Rick, 2026-12-29): one locked arena per process**, a slab of fixed
+size classes in locked, dump-excluded pages, sized at start and grown by
+whole locked chunks, with every long-lived secret type allocated from it. A
+custody half's arena is sized from its slots, which the install knows. Cost:
+an allocator (size classes, a free list wiped on free) and a growth path
+that can be refused (`LS-Q3`).
+- **A count the network drives** (the daemon's session keys, per peer) is
+  sized at start from its connection cap and never grown on demand. A
+  connection past that size is refused at admission.
+- **The arena crate's PR carries:** guard pages at both ends of each
+  mapping; no bookkeeping stored inside a live secret's slot; Miri in CI;
+  and Crypto Audit's review.
 
 **The stored transaction keys, a choice of their own.** The ledger's
 `tx_meta.tx_keys` is held in memory while the wallet is open
@@ -228,8 +259,7 @@ they cost 32 bytes each, 128 a page. A desk wallet holds them, so the
 limits that count are a desk wallet's: with no persona (3 fixed pages),
 FreeBSD's 64 KiB login limit is passed at about 1,660 sends, and an 8 MiB
 Linux login limit at about 261,000. Windows is not bounded by its default:
-the arena raises its own working-set minimum (`LS-Q5`). A FreeBSD wallet
-with one serving persona is past its login limit with no sends at all.
+the arena raises its own working-set minimum (`LS-Q5`).
 - (i) Keep them in the arena. No format change; the wallet's arena grows
   by a page per 128 sends.
 - (ii) Keep them out of memory: the ledger loads without them and a proof
@@ -238,13 +268,15 @@ with one serving persona is past its login limit with no sends at all.
   block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
   148's inventory.
 
-**Pick: (i).** Only on FreeBSD does a desk wallet reach its limit through
-its sent keys, and there (ii) does not rescue it: a persona alone passes
-that limit, and the wallet then runs unlocked and says so (`LS-Q3`). On
-Linux and Windows the growth is a page per 128 sends inside what the arena
-already handles. (ii) costs a format change for that one case. Reopen if
-a wallet on Linux, Windows or macOS reaches its limit through its sent
-keys.
+**RULED (Rick, 2026-12-29): (i), in the arena.** On Linux and Windows the
+growth is a page per 128 sends inside what the arena already handles: an
+8 MiB login limit is reached at about 261,000 sends, and Windows raises its
+own limit. Only on FreeBSD does a desk wallet reach its limit through its
+sent keys, at about 1,660 sends, and from there it runs unlocked and says so
+(`LS-Q3`), as for any refused lock. (ii) would move that point for FreeBSD
+alone, at the cost of a format change. This does not rest on a persona
+passing a limit: after slice 7 a wallet holds no persona. Reopen if a
+wallet on Linux, Windows or macOS reaches its limit through its sent keys.
 
 ## 5. `LS-Q3` — when the lock is refused
 
@@ -260,9 +292,14 @@ limit found and the size needed. **At growth**: refuse the new slot's
 admission with the same alarm; the slots already held keep serving.
 Running unlocked would be a silent downgrade a monitor cannot see.
 
+**RULED (Rick, 2026-12-29): as picked, for both.** The desk wallet's
+warning stays in the status read for as long as it is true; it is not shown
+once and dismissed.
+
 **Desk wallet (`shekyl-cli`, the GUI).** The person cannot raise a
 kernel limit, and refusing to open their wallet strands their money.
-**Pick: run unlocked and say so**, once at open and in the status read
+**Pick: run unlocked and say so**, at open and in the status read for as
+long as it is true
 ("Your keys are not protected from swap on this computer: …"), with the
 size needed, and lock again at the next start that can. The dump half does
 not depend on the limit (`harden_process` holds it at process scope), so
@@ -290,10 +327,16 @@ GUI half words them).
 - A fork inherits a shared mapping; the source sets neither `VM_DONTCOPY`
   nor `VM_WIPEONFORK`.
 
-**Pick: not now.** `mlock` + `MADV_DONTDUMP` meets `LS-R2`; direct-map
-removal is beyond it. Reopen when a threat in scope reads kernel memory
-through the direct map and the services have a measured accounting
-behaviour on every supported kernel.
+**RULED (Rick, 2026-12-29): not now**, for two reasons:
+- `mlock` + `MADV_DONTDUMP` meets `LS-R2`, and direct-map removal is beyond
+  it;
+- a Linux-only mechanism gives Linux and Windows different guarantees for
+  the same wallet.
+
+Reopen when a threat in scope reads kernel memory, the limit behaviour is
+measured and explained on every supported kernel, and the reopening says
+what the other platforms get. The crate is shaped so that another kind of
+backing memory can be added without changing its users.
 
 ## 7. `LS-Q5` — Windows: `VirtualLock` under a virtual service account
 
@@ -305,10 +348,13 @@ no per-page core-dump bit; `harden_process`'s filter ends a fault before
 Windows Error Reporting writes, and `WerRegisterExcludedMemoryBlock`
 excludes a block from a WER report.
 
-**Pick:** the arena raises the working-set minimum at start to its size
-plus margin (sized as `LS-Q2`), locks with `VirtualLock`, and registers
-each chunk with `WerRegisterExcludedMemoryBlock`. Owed before the build: a
-measured WER report of a test process with an excluded block, read back.
+**RULED (Rick, 2026-12-29): as picked, with two conditions.** The arena
+raises the working-set minimum at start, locks with `VirtualLock`, and
+registers each chunk with `WerRegisterExcludedMemoryBlock`.
+- The minimum is the arena's size (sized as `LS-Q2`) plus a stated margin,
+  not a round figure.
+- The WER exclusion is proved by a crash report of a test process with an
+  excluded block, read back, before the Windows code merges.
 
 ## 8. `LS-Q9` — `shekyld`, wallet-rpc and the tunnel's units
 
@@ -322,11 +368,15 @@ action, which kills the process. wallet-rpc's unit is a user unit
 to the user's manager. macOS's `org.shekyl.shekyld.plist` sets only file
 limits.
 
-**Pick:** each carries `LS-R1`'s two lines, and the tunnel's filter adds
-`@memlock` in the same change as the arena. Each holds long-lived secrets
-(§2.1). Owed: wallet-rpc's user unit read on systemd 255 (the floor) with
-`memory.swap.max` read back; `shekyld`'s resident memory on the floor
-device with swap off, since its cache can no longer page out.
+**RULED (Rick, 2026-12-29), per unit:**
+- **The tunnel: yes.** Its filter adds `@memlock` in the same PR as the
+  arena, never after.
+- **wallet-rpc: yes**, once the setting is read back in a user unit on
+  systemd 255 (the floor). If it needs the memory controller delegated to
+  the user's manager, the docs say so.
+- **`shekyld`: held** until its resident memory is measured on a Pi 4 with
+  swap off, under sync and under load, since its cache can no longer page
+  out. Rick rules on the number.
 
 ## 9. `LS-Q6` — keys expanded from a seed
 
@@ -347,16 +397,39 @@ slightly):
 | Ed25519 sign | 0.18 ms | — | 0.09 ms | each hybrid signature's classical half |
 | ML-KEM-768 decapsulate | 0.38 ms | 0.22 ms | 0.22 ms | every candidate output the scan reads |
 
-**Pick: box the expanded key in the arena; expand nothing at use.** FN-DSA's
+**RULED (Rick, 2026-12-29): expanded keys are held in the arena; nothing is
+expanded at use.** For each foreign secret type the docs state whether it is
+fully inline or owns memory of its own, and the gate (`LS-Q8`) carries the
+answer per type. One that owns memory is kept encoded in the arena and
+decoded at each use. The receipt signer is held decoded only if its type is
+shown fully inline.
+
+Read at the workspace's pins, every foreign secret type held long is fully
+inline:
+
+| type | crate | layout |
+| --- | --- | --- |
+| `SigningKey1024` | `fn-dsa-sign` 0.4.0 | fixed arrays: the key, its basis and its signing buffers (`src/lib.rs`) |
+| `ml_kem_768::DecapsKey` | `fips203` 0.5.0 | `[u8; DK_LEN]` (`src/types.rs`) |
+| `ml_dsa_65::PrivateKey` | `fips204` 0.5.2 | fixed arrays of `T([i32; 256])` (`src/types.rs`) |
+| `SigningKey` | `ed25519-dalek` 2.2.0 | `[u8; 32]` and the public key |
+| `StaticSecret` | `x25519-dalek` 2.0.1 | `[u8; 32]` |
+| `Scalar` | `curve25519-dalek` 4.1.3 | `[u8; 32]` |
+
+So the receipt signer is held decoded. `shekyl-dkg`'s `ThresholdKeys` keeps
+its core behind an `Arc` of its own; it is first-party, and the build moves
+that allocation into the arena.
+
+**The reasoning.** FN-DSA's
 expansion is 120 times its sign, on the serving path. ML-KEM's adds 77 % to
 every decapsulation of a scan. ML-DSA's expansion is 0.67 ms, 38 % of a held sign,
 on a signature rare enough to afford it, but it saves only 4 KiB a key,
 and the arena makes pages cheap. The one real choice is the receipt signer: held decoded (29
 pages, 1.42 ms) or held encoded and decoded at each sign (1 page, 1.87 ms,
-+0.45 ms a receipt). Pick held decoded: it is one per wallet and on the
-hot path.
++0.45 ms a receipt). It is held decoded: it is one per serving half, on the
+hot path, and its type is fully inline.
 
-**What stays outside, and what covers it.** The one-computation types
+**What stays outside, and what covers it (ruled to be stated).** The one-computation types
 (§2.1's 120 rows: an output's secrets, a handshake's ephemerals, a release
 seed between derivation and use) are not `LS-R2`'s. They are wiped on drop
 (rule 35); `harden_process` keeps them out of a dump; `LS-R1`'s
@@ -365,10 +438,19 @@ can reach swap for the length of one operation.
 
 ## 10. `LS-Q7` and `LS-Q8` — the inventory, and the gate that keeps it
 
-`LS-Q7` is §2.1 and its file.
+**`LS-Q7`: RULED (Rick, 2026-12-29).** §2.1's file is accepted as the list
+the build works from.
 
 **`LS-Q8`: problem.** Without a gate the next long-lived field is held in a
-plain box. **Pick:** a source scan (`syn`, the same walk) that fails on a
+plain box. **RULED (Rick, 2026-12-29): the gate as picked**, with three
+additions:
+- a PR that moves a row from long-lived to anything else says why in its
+  description;
+- the three `unsure` rows are resolved before the build ends;
+- the wallet's ML-KEM key is held once, and the scanner borrows it (§2.1:
+  it is held three times today).
+
+The gate: a source scan (`syn`, the same walk) that fails on a
 non-test field with an inline secret type whose (path, item.field) has no
 row in the file, and on a row with no field; it asserts its subject (rule
 47): the crate count walked and the row count are each above a floor, and
