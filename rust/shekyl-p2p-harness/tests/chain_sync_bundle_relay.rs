@@ -299,7 +299,10 @@ impl Witness {
 
 /// The keys a block here pays.
 fn miner_keys() -> MinerKeys {
-    let wallet = shekyl_harness_wallet::MinerWallet::from_seed(&[0x6b; 32]);
+    let wallet = shekyl_harness_wallet::MinerWallet::from_account(
+        &[0x6b; 32],
+        shekyl_crypto_pq::account::Network::Regtest,
+    );
     let recipient = wallet.recipient();
     MinerKeys {
         spend_public: recipient.spend_public,

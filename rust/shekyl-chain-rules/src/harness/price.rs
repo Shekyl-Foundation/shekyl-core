@@ -42,26 +42,12 @@ pub fn priced<'id, V: ChainView<'id>>(
     view: &V,
     candidate: Candidate,
 ) -> Result<Candidate, ViewRead<V::Fault>> {
-    priced_paying(view, candidate, MinerWallet::harness())
-}
-
-/// [`priced`] for a chain whose coinbases pay `miner`: a chain that
-/// carries a network's identity pays that network's harness miner
-/// ([`MinerWallet::harness_regtest`]), not the harness id's.
-///
-/// # Errors
-///
-/// As [`priced`].
-pub fn priced_paying<'id, V: ChainView<'id>>(
-    view: &V,
-    candidate: Candidate,
-    miner: &MinerWallet,
-) -> Result<Candidate, ViewRead<V::Fault>> {
     let connecting = Tip::connecting_height(view.tip().map_err(ViewRead::View)?.as_ref());
-    priced_at_paying(view, connecting, candidate, miner)
+    priced_at(view, connecting, candidate)
 }
 
-/// `candidate` with its coinbase paying what CEN-F18 requires on `view` at
+/// `candidate` with its coinbase paying the harness miner
+/// ([`MinerWallet::harness`]) what CEN-F18 requires on `view` at
 /// `connecting`.
 ///
 /// At genesis the configured emission stands (F11): the coinbase is
@@ -83,22 +69,9 @@ pub fn priced_paying<'id, V: ChainView<'id>>(
 pub fn priced_at<'id, V: ChainView<'id>>(
     view: &V,
     connecting: BlockHeight,
-    candidate: Candidate,
-) -> Result<Candidate, ViewRead<V::Fault>> {
-    priced_at_paying(view, connecting, candidate, MinerWallet::harness())
-}
-
-/// [`priced_at`] re-paying `miner` ([`priced_paying`]).
-///
-/// # Errors
-///
-/// As [`priced_at`].
-pub fn priced_at_paying<'id, V: ChainView<'id>>(
-    view: &V,
-    connecting: BlockHeight,
     mut candidate: Candidate,
-    miner: &MinerWallet,
 ) -> Result<Candidate, ViewRead<V::Fault>> {
+    let miner = MinerWallet::harness();
     // Genesis: the configured coinbase stands (F11). Quote once so a
     // corrupt parent read is still a fault, and do not rewrite the amount.
     if connecting.is_zero() {

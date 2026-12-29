@@ -36,8 +36,8 @@
 //!   address rotation. `TxRequest` carries no standalone `payment_id` field
 //!   and the `IntegratedAddress` type is not modeled.
 //! - **Subaddresses and flat index namespaces.** End-state 5 (FA-2): one
-//!   primary address per account; signing uses `output_claim` offset `m₀`
-//!   at index 0. Exchanges that need stronger isolation use multiple wallet
+//!   primary address per account; signing uses the base spend key, with no
+//!   offset. Exchanges that need stronger isolation use multiple wallet
 //!   files (separate keys are a strictly stronger boundary than shared keys).
 //! - **The `export_outputs` / `import_outputs` / `export_key_images` /
 //!   `import_key_images` four-call dance — and cold signing itself.**

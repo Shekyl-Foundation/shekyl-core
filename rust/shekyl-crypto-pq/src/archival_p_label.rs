@@ -11,7 +11,9 @@ use hkdf::Hkdf;
 use sha2::Sha512;
 use zeroize::Zeroizing;
 
-use crate::account::{salt_for, Network, KEM_INFO, MASTER_SEED_BYTES, SPEND_INFO, VIEW_INFO};
+use crate::account::{
+    salt_for, Network, SaltForKey, KEM_INFO, MASTER_SEED_BYTES, SPEND_INFO, VIEW_INFO,
+};
 use crate::derivation::{HKDF_SALT_OUTPUT_DERIVE, LABEL_OUTPUT_PQC};
 use crate::message_signing::MSG_SIGN_IDENTITY_SEED_LEN;
 
@@ -413,4 +415,16 @@ pub(super) fn p_expand<const N: usize>(
     p_slot: u32,
 ) -> Zeroizing<[u8; N]> {
     expand_info(master_seed, net, label.info(), p_slot)
+}
+
+/// HKDF-Expand `master_seed` to an ML-KEM `d_z` under `(net)` salt and a
+/// row: the same bytes as [`p_expand`], held as the [`SaltForKey`] ML-KEM
+/// keygen takes.
+pub(super) fn p_expand_key(
+    master_seed: &[u8; MASTER_SEED_BYTES],
+    net: Network,
+    label: ArchivalPLabel<WIDE_LABEL_BYTES>,
+    p_slot: u32,
+) -> SaltForKey<WIDE_LABEL_BYTES> {
+    SaltForKey::derive(master_seed, net, &p_info(label.info(), p_slot))
 }

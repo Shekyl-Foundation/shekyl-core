@@ -210,7 +210,7 @@ fn mining_address(network: shekyl_address::Network) -> String {
     )
 }
 /// The address of the harness's regtest miner
-/// (`MinerWallet::harness_regtest`): a chain mined to it is spendable by
+/// (`MinerWallet::harness`): a chain mined to it is spendable by
 /// `shekyl_harness_spender::Spender`.
 fn harness_address() -> String {
     use shekyl_crypto_pq::account::account_from_seed;

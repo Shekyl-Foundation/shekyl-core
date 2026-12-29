@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 use shekyl_address::multisig_address::MultisigAddressPayload;
 use shekyl_address::Network;
 use shekyl_crypto_pq::claim_key::{refuse_repeated_anchor, MemberClaimSeed};
-use shekyl_crypto_pq::derivation::derive_output_secrets;
+use shekyl_crypto_pq::derivation::{derive_group_transport_secret, derive_output_secrets};
 use shekyl_crypto_pq::kem::{
     HybridKemPublicKey, HybridX25519MlKem, KeyEncapsulation, MlKemDecapsKey, X25519_KEM_CT_LEN,
 };
@@ -103,8 +103,10 @@ pub fn found_group(n: u8, m: u8) -> (MultisigAddressPayload, Vec<MemberFile>) {
         member_pks.iter().map(kem_bytes).collect(),
     )
     .unwrap();
-    let mut transport = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(transport.as_mut());
+    // The dealer derives the transport secret from a group seed it draws.
+    let mut group_seed = Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(group_seed.as_mut());
+    let transport = derive_group_transport_secret(Network::Testnet, &group_seed);
     let envelope_keys: Vec<_> = (0..n)
         .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
         .collect();
