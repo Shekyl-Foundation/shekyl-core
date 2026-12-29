@@ -3,11 +3,20 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! An announced block that arrives short of its transactions costs one
-//! 2009. The reply is merged into what the announce carried and the whole
-//! is bound; the reply is never asked about in turn. A 2009 the owner had
-//! no room to send drops the announce, and the body planner fetches the
-//! block.
+//! An announced block is filled from the bodies the pool shows, and one
+//! announcer is asked for the rest (`runs::fill`, PR2-Q4). The entry's
+//! assembly is the one resolver: the model offers what the announce
+//! carried, and asks a 2009 only for the indices the entry answers missing.
+//! The reply is bound index by index, merged and offered again; it is
+//! never asked about in turn. One 2009 goes out first; another announcer
+//! is asked as well each [`ASK_ANOTHER_AFTER`] it goes unanswered, up to
+//! three, one place kept for an outbound session. A session that closes,
+//! passes its 2009's deadline or cannot be asked is passed over, unclosed.
+//! A fill whose body the entry's side drops is offered again under the
+//! next announcer, or ends and leaves the block to the body planner.
+//!
+//! The model checks after every step that each fill has a 2009 out or its
+//! body on the entry's side (`check_fills`).
 
 #![cfg(test)]
 
@@ -21,8 +30,9 @@ use shekyl_draw_rng::RelayRng;
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
 use shekyl_wire::{BlockBody, PowBlob, TxBody};
 
-use crate::model::{Event, HashClass, Proved, Sync};
+use crate::model::{Event, HashClass, Outcome, Proved, Sync};
 use crate::proof::{fixed, serialized};
+use crate::runs::fill::{ASKED_MOST, ASK_ANOTHER_AFTER};
 use crate::scenarios::Prefix;
 use crate::{CloseCause, Command, PeerClaim};
 
@@ -45,10 +55,18 @@ struct World {
     hash: BlockHash,
     /// Its three transactions, in the block's order.
     txs: Vec<TxBody>,
+    /// The model's clock: tests move it with [`World::advance`].
+    now: Instant,
 }
 
 impl World {
+    /// Session 1 dialed by this node.
     fn new() -> Self {
+        Self::with_first(crate::Direction::Outbound)
+    }
+
+    /// Session 1 opened in `direction`.
+    fn with_first(direction: crate::Direction) -> Self {
         let rules = fixed(1, 64);
         let fixture = chain_of(8);
         let listed: Vec<_> = (21..24).map(|k| listed_on(&fixture, point_at(k))).collect();
@@ -92,6 +110,7 @@ impl World {
             block: serialized(&block),
             hash,
             txs,
+            now: Instant::now(),
         };
         let view = Prefix(&world.records);
         let tip = view.tip().expect("answers").expect("a tip");
@@ -99,6 +118,7 @@ impl World {
         world.drive(Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(1),
+            direction,
         });
         // The entry has reported no room yet, so nothing is planned into
         // a body span and nothing is offered until a test says there is.
@@ -112,18 +132,29 @@ impl World {
 
     /// Session 1 claims `count` blocks of `work`, topped by `top`.
     fn claim(&mut self, count: u64, work: u128, top: BlockHash) -> Vec<Command<u8>> {
+        self.claim_as(1, count, work, top)
+    }
+
+    /// `session` claims `count` blocks of `work`, topped by `top`.
+    fn claim_as(
+        &mut self,
+        session: u8,
+        count: u64,
+        work: u128,
+        top: BlockHash,
+    ) -> Vec<Command<u8>> {
         let view = Prefix(&self.records);
         let mut out = Vec::new();
         self.sync
             .step_claim(
-                1,
+                session,
                 PeerClaim {
                     count: ChainCount::from_raw(count),
                     work: CumulativeDifficulty::from_raw(work),
                     top,
                 },
                 &view,
-                Instant::now(),
+                self.now,
                 &mut NoDraw,
                 &mut out,
             )
@@ -135,7 +166,7 @@ impl World {
         let view = Prefix(&self.records);
         let mut out = Vec::new();
         self.sync
-            .step(event, &view, Instant::now(), &mut NoDraw, &mut out)
+            .step(event, &view, self.now, &mut NoDraw, &mut out)
             .expect("the view answers");
         out
     }
@@ -150,25 +181,81 @@ impl World {
         }
     }
 
+    /// Move the model's clock on by `by`, and let it plan: what that
+    /// emitted. The step is a deadline nothing armed.
+    fn advance(&mut self, by: Duration) -> Vec<Command<u8>> {
+        self.now += by;
+        self.drive(Event::Deadline {
+            session: 1,
+            request: u64::MAX,
+        })
+    }
+
+    /// The block's arrival in `out`: its tag and the session it is under.
+    fn offered_under(&self, out: &[Command<u8>]) -> Option<(u64, u8)> {
+        out.iter().find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == self.hash)
+                .map(|arrival| (arrival.tag, arrival.session)),
+            _ => None,
+        })
+    }
+
+    /// The block announced empty by session 1 and then by each of
+    /// `others`, offered, and found short of `missing`: what the entry's
+    /// answer emitted.
+    fn announced_by_all_and_short(&mut self, others: &[u8], missing: Vec<u64>) -> Vec<Command<u8>> {
+        self.announce(0);
+        for &session in others {
+            let body = self.body(0);
+            self.announce_as(session, body);
+        }
+        let (tag, _) = self.offer();
+        self.entry(tag, Outcome::MissingBodies { indices: missing })
+    }
+
+    /// A second session at main's tip, dialed by this node.
+    fn open(&mut self, session: u8) {
+        self.open_as(session, crate::Direction::Outbound);
+    }
+
+    /// A second session at main's tip, opened in `direction`.
+    fn open_as(&mut self, session: u8, direction: crate::Direction) {
+        self.drive(Event::SessionOpened {
+            session,
+            transit: Duration::from_secs(1),
+            direction,
+        });
+        let tip = self.records.last().expect("eight records").clone();
+        self.claim_as(session, 8, tip.cumulative_difficulty.to_raw(), tip.hash);
+    }
+
     /// Session 1 announces the block with its first `carried`
     /// transactions, and its proof lands: what that emitted.
     fn announce(&mut self, carried: usize) -> Vec<Command<u8>> {
-        let out = self.drive(Event::Announce {
-            session: 1,
-            body: self.body(carried),
-        });
-        let (job, item) = out
-            .iter()
-            .find_map(|command| match command {
-                Command::Prove {
-                    job,
-                    class: HashClass::Unsolicited,
-                    items,
-                    ..
-                } => items.first().map(|item| (*job, item.clone())),
-                _ => None,
-            })
-            .expect("the announce is proven");
+        self.announce_as(1, self.body(carried))
+    }
+
+    /// `session` announces `body`, and its proof lands: what that emitted.
+    /// A header already in `T` is not proven again.
+    fn announce_as(&mut self, session: u8, body: BlockBody) -> Vec<Command<u8>> {
+        let out = self.drive(Event::Announce { session, body });
+        let Some((job, item)) = out.iter().find_map(|command| match command {
+            Command::Prove {
+                job,
+                class: HashClass::Unsolicited,
+                items,
+                ..
+            } => items.first().map(|item| (*job, item.clone())),
+            _ => None,
+        }) else {
+            assert!(
+                self.sync.tree.contains(self.hash),
+                "the announce is proven: {out:?}"
+            );
+            return out;
+        };
         let pow = PowBlob::read(&item.pow).expect("preimage");
         let formed = form_header(
             &pow,
@@ -185,16 +272,67 @@ impl World {
             results: vec![Proved::Formed(Box::new(formed))],
         })
     }
+
+    /// The block's arrival in `out`, by tag, with the transactions it
+    /// carries.
+    fn offer_in(&self, out: &[Command<u8>]) -> Option<(u64, Vec<Vec<u8>>)> {
+        out.iter().find_map(|command| match command {
+            Command::Offer { arrivals } => arrivals
+                .iter()
+                .find(|arrival| arrival.header.hash() == self.hash)
+                .map(|arrival| (arrival.tag, arrival.body.txs.clone())),
+            _ => None,
+        })
+    }
+
+    /// Room at the entry: the arrival it offers.
+    fn offer(&mut self) -> (u64, Vec<Vec<u8>>) {
+        let out = self.drive(Event::Room { seats: 4 });
+        self.offer_in(&out)
+            .unwrap_or_else(|| panic!("the block is offered: {out:?}"))
+    }
+
+    /// The entry's answer to the arrival `tag`.
+    fn entry(&mut self, tag: u64, outcome: Outcome) -> Vec<Command<u8>> {
+        self.drive(Event::Entry { tag, outcome })
+    }
+
+    /// The block announced empty by session 1, offered, and found short of
+    /// `missing` by the entry: what that answer emitted.
+    fn found_short(&mut self, missing: Vec<u64>) -> Vec<Command<u8>> {
+        let out = self.announce(0);
+        assert!(asked_any(&out).is_empty(), "{out:?}");
+        let (tag, _) = self.offer();
+        self.entry(tag, Outcome::MissingBodies { indices: missing })
+    }
+
+    fn whole(&self, index: usize) -> Vec<u8> {
+        match &self.txs[index] {
+            TxBody::Full(bytes) => bytes.clone(),
+            TxBody::Skeleton(_) => panic!("the fixture is whole"),
+        }
+    }
 }
 
+/// The 2009s in `out` to session 1.
 fn asked(out: &[Command<u8>]) -> Vec<Vec<u64>> {
+    asked_any(out)
+        .into_iter()
+        .filter(|(session, _, _)| *session == 1)
+        .map(|(_, indices, _)| indices)
+        .collect()
+}
+
+/// Every 2009 in `out`: its session, indices and deadline id.
+fn asked_any(out: &[Command<u8>]) -> Vec<(u8, Vec<u64>, u64)> {
     out.iter()
         .filter_map(|command| match command {
             Command::RequestMissingTxs {
-                session: 1,
+                session,
                 indices,
+                id,
                 ..
-            } => Some(indices.clone()),
+            } => Some((*session, indices.clone(), *id)),
             _ => None,
         })
         .collect()
@@ -212,122 +350,777 @@ fn offered(out: &[Command<u8>]) -> Vec<BlockHash> {
         .collect()
 }
 
-fn closes(out: &[Command<u8>]) -> Vec<&CloseCause> {
+fn closes(out: &[Command<u8>]) -> Vec<(u8, &CloseCause)> {
     out.iter()
         .filter_map(|command| match command {
-            Command::Close { cause, .. } => Some(cause),
+            Command::Close { session, cause } => Some((*session, cause)),
             _ => None,
         })
         .collect()
 }
 
-/// The announce carries the first of three transactions. The 2009 names
-/// the other two; the reply carries those two alone; the three together
-/// bind, and the block is offered. Nothing more is asked.
-///
-/// Red edit: in `on_missing_txs`, bind the reply's transactions in place
-/// of the merged body — two of three do not bind, and an honest sender is
-/// closed. Until 2026-12-22 the reply was read as a fresh announce and
-/// asked about again from its own count, without end.
-#[test]
-fn a_partial_announce_is_completed_by_one_reply() {
-    let mut world = World::new();
-    let out = world.announce(1);
-    assert_eq!(asked(&out), vec![vec![1, 2]], "{out:?}");
-    assert!(offered(&out).is_empty(), "a short block is not offered");
-    let out = world.drive(Event::MissingTxs {
-        session: 1,
-        block: world.hash,
-        txs: world.txs[1..].to_vec(),
-    });
-    assert!(
-        asked(&out).is_empty(),
-        "a reply is not asked about: {out:?}"
-    );
-    assert!(closes(&out).is_empty(), "{out:?}");
-    let out = world.drive(Event::Room { seats: 4 });
-    assert_eq!(
-        offered(&out),
-        vec![world.hash],
-        "the whole block is offered"
-    );
-    assert!(asked(&out).is_empty(), "{out:?}");
+fn fetched(out: &[Command<u8>], hash: BlockHash) -> bool {
+    out.iter().any(|command| {
+        matches!(command, Command::RequestBodies { request, .. }
+            if request.hashes.contains(hash.as_bytes()))
+    })
 }
 
-/// A reply that leaves the announce short does not bind: its sender is
-/// closed, and nothing is asked again. Red edit: in `on_missing_txs`, ask
-/// for what is still missing — a peer that answers each round short keeps
-/// this node asking for as long as it likes.
+/// An announce that carries none of its transactions is offered to the
+/// entry as it is, and nothing is asked: when the pool shows every body,
+/// the entry connects the block and no 2009 is ever sent.
+///
+/// Red edit: in `finish_announced`, ask the announcer for every index
+/// from what it carried to what its block lists before offering, as dev
+/// did until PR2-Q4. The announce emits a 2009 for all three.
 #[test]
-fn a_reply_that_leaves_the_announce_short_closes_and_asks_nothing() {
+fn an_announce_is_offered_before_anything_is_asked() {
     let mut world = World::new();
     let out = world.announce(0);
-    assert_eq!(asked(&out), vec![vec![0, 1, 2]], "{out:?}");
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    let (tag, carried) = world.offer();
+    assert!(carried.is_empty(), "the announce carried nothing");
+    let out = world.entry(
+        tag,
+        Outcome::Connected {
+            height: BlockHeight::from_raw(8),
+        },
+    );
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(world.sync.fills.is_empty(), "the fill ends at the connect");
+}
+
+/// The entry found one listed transaction missing, and exactly that index
+/// is asked. The reply is merged and the block offered again with it.
+///
+/// Red edit: in `plan_fills`, ask for every listed index from what the
+/// announce carried. The 2009 names all three.
+#[test]
+fn exactly_the_index_the_entry_found_missing_is_asked() {
+    let mut world = World::new();
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
     let out = world.drive(Event::MissingTxs {
         session: 1,
         block: world.hash,
-        txs: world.txs[..1].to_vec(),
+        txs: vec![world.txs[1].clone()],
     });
-    assert!(asked(&out).is_empty(), "{out:?}");
+    assert!(asked_any(&out).is_empty(), "a reply is not asked about");
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let (_, carried) = world.offer_in(&out).expect("offered again at once");
+    assert_eq!(
+        carried,
+        vec![world.whole(1)],
+        "the supplied body rides the offer; the entry fills the rest"
+    );
+}
+
+/// A block being filled is not the body planner's: while its 2009 is out,
+/// and while the merged body is offered, no 2013 fetches it again. Dev
+/// fetched every announced block a second time this way, right after the
+/// 2009's answer, from the same peer.
+///
+/// Red edit: leave `fills` out of `body_accounted`. The planner fetches
+/// the block while its 2009 is out.
+#[test]
+fn a_block_being_filled_is_not_fetched_by_a_2013() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert!(!fetched(&out, hash), "{out:?}");
+    let planned = world.drive(Event::Room { seats: 4 });
+    assert!(!fetched(&planned, hash), "the 2009 is out: {planned:?}");
+    let replied = world.drive(Event::MissingTxs {
+        session: 1,
+        block: hash,
+        txs: world.txs[1..2].to_vec(),
+    });
+    assert!(!fetched(&replied, hash), "{replied:?}");
     assert!(
-        matches!(closes(&out).as_slice(), [CloseCause::Bind(_)]),
+        world.offer_in(&replied).is_some(),
+        "offered again: {replied:?}"
+    );
+    let planned = world.drive(Event::Room { seats: 4 });
+    assert!(!fetched(&planned, hash), "the body is offered: {planned:?}");
+}
+
+/// A second session announces the block while the first's 2009 is out,
+/// and a third while the block is at the entry: one 2009 in all, before
+/// [`ASK_ANOTHER_AFTER`] has passed.
+///
+/// Red edit: in `announced_again`, bind the announce whenever no body is
+/// accounted, without looking for a fill, and leave `fills` out of
+/// `body_accounted`. Session 2's announce is bound and offered again.
+#[test]
+fn announcers_while_a_request_is_out_send_one_2009() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    let out = world.announce(0);
+    assert!(asked_any(&out).is_empty());
+    // Session 3 announces while the block is at the entry.
+    let body = world.body(0);
+    let out = world.announce_as(3, body);
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    let (tag, _) = world.offer();
+    let out = world.entry(tag, Outcome::MissingBodies { indices: vec![2] });
+    assert_eq!(asked_any(&out).len(), 1, "{out:?}");
+    let body = world.body(0);
+    let out = world.announce_as(2, body);
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    let announcers = &world
+        .sync
+        .fills
+        .get(&world.hash)
+        .expect("a fill")
+        .announcers;
+    assert_eq!(announcers, &vec![1, 3, 2], "kept, oldest first");
+}
+
+/// A 2009 that reaches its deadline before another announcer was asked
+/// ends: its session is passed over, nobody is closed, the next announcer
+/// is asked for the same indices, and its reply is what the block is
+/// offered with. A late reply from the first changes nothing.
+///
+/// Red edit: in `on_deadline`, leave out the `fill_deadline` call. The
+/// fill waits on the silent session and asks nobody else.
+#[test]
+fn a_2009_past_its_deadline_passes_its_session_over_unclosed() {
+    let mut world = World::new();
+    world.open(2);
+    let out = world.found_short(vec![0, 2]);
+    let first = asked_any(&out);
+    let [(1, indices, id)] = first.as_slice() else {
+        panic!("session 1 alone is asked: {out:?}");
+    };
+    let (indices, id) = (indices.clone(), *id);
+    let body = world.body(0);
+    world.announce_as(2, body);
+    let out = world.drive(Event::Deadline {
+        session: 1,
+        request: id,
+    });
+    assert!(closes(&out).is_empty(), "a deadline closes nobody: {out:?}");
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &indices));
+    let late = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[0].clone(), world.txs[2].clone()],
+    });
+    assert!(
+        offered(&late).is_empty() && closes(&late).is_empty(),
+        "{late:?}"
+    );
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[0].clone(), world.txs[2].clone()],
+    });
+    let (_, carried) = world.offer_in(&out).expect("offered again at once");
+    assert_eq!(carried, vec![world.whole(0), world.whole(2)]);
+}
+
+/// The asked session closes: the next announcer is asked.
+///
+/// Red edit: in `release_session`, leave out `fills_without`. The fill
+/// waits on a session that is gone.
+#[test]
+fn a_closed_asked_session_is_passed_over_for_the_next_announcer() {
+    let mut world = World::new();
+    world.open(2);
+    world.found_short(vec![1]);
+    let body = world.body(0);
+    world.announce_as(2, body);
+    let out = world.drive(Event::SessionClosed { session: 1 });
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![1]));
+}
+
+/// A reply whose transaction is not the one the block lists at the index
+/// asked closes its sender, as a body that does not match its header does,
+/// and the next announcer is asked. The header stays.
+///
+/// Red edit: in `on_missing_txs`, merge the reply without `bind_supplied`.
+/// The wrong transaction rides the offer and nobody is closed.
+#[test]
+fn a_reply_that_does_not_match_closes_its_sender_and_the_next_is_asked() {
+    let mut world = World::new();
+    world.open(2);
+    world.found_short(vec![1]);
+    let body = world.body(0);
+    world.announce_as(2, body);
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[2].clone()],
+    });
+    assert!(
+        matches!(closes(&out).as_slice(), [(1, CloseCause::Bind(_))]),
         "{out:?}"
     );
-    assert!(offered(&out).is_empty());
+    assert!(offered(&out).is_empty(), "{out:?}");
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![1]));
+    assert!(world.sync.tree.contains(world.hash), "the header stays");
 }
 
-/// The same short announce again, while its 2009 is out, asks nothing: one
-/// (session, block) has one 2009. Red edit: drop the `short` check in
-/// `ask_missing`.
+/// A reply short of the indices asked closes its sender the same way.
+///
+/// Red edit: in `G2::listed_at`, leave out the count check. The short
+/// reply binds, nobody is closed, and the block is offered again.
 #[test]
-fn a_short_announce_repeated_while_its_request_is_out_asks_once() {
+fn a_reply_short_of_the_indices_asked_closes_its_sender() {
     let mut world = World::new();
-    assert_eq!(asked(&world.announce(1)).len(), 1);
-    let out = world.drive(Event::Announce {
+    world.found_short(vec![0, 1]);
+    let out = world.drive(Event::MissingTxs {
         session: 1,
-        body: world.body(1),
+        block: world.hash,
+        txs: vec![world.txs[0].clone()],
     });
-    assert!(asked(&out).is_empty(), "{out:?}");
-    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(
+        matches!(closes(&out).as_slice(), [(1, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
 }
 
-/// The session's table had no room for the 2009, so the owner did not
-/// send it. The announce is dropped, not refused: nobody is closed, a
-/// reply that comes anyway changes nothing, and the body planner asks for
-/// the block in a 2013 like any body this node does not hold.
+/// An announce whose carried transaction is not the one its block lists
+/// there is refused as today: the sender is closed, nothing is offered,
+/// and the header stays.
+///
+/// Red edit: in `finish_announced`, leave out `bind_announced`. The body
+/// reaches the entry, whose assembly appends the unlisted transaction and
+/// refuses the block, marking a valid header invalid.
 #[test]
-fn a_2009_the_owner_did_not_send_drops_the_announce_and_a_2013_fetches_the_block() {
+fn an_announce_carrying_a_transaction_its_block_does_not_list_there_is_refused() {
     let mut world = World::new();
-    assert_eq!(asked(&world.announce(1)).len(), 1);
+    let mut body = world.body(0);
+    body.txs = vec![world.txs[1].clone()];
+    let out = world.announce_as(1, body);
+    assert!(
+        matches!(closes(&out).as_slice(), [(1, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
+    assert!(world.sync.fills.is_empty());
+    let out = world.drive(Event::Room { seats: 4 });
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(world.sync.tree.contains(world.hash), "the header stays");
+}
+
+/// The owner had no room to send the 2009 and nobody else announced: the
+/// fill ends, nobody is closed, a reply that comes anyway changes nothing,
+/// and the body planner fetches the block in a 2013.
+///
+/// Red edit: in `on_missing_txs_unasked`, keep the session. The fill waits
+/// for a reply nobody asked for, and the block is never fetched.
+#[test]
+fn a_2009_the_owner_did_not_send_with_no_other_announcer_leaves_the_block_to_a_2013() {
+    let mut world = World::new();
+    assert_eq!(asked(&world.found_short(vec![1])).len(), 1);
     let out = world.drive(Event::MissingTxsUnasked {
         session: 1,
         block: world.hash,
     });
     assert!(closes(&out).is_empty(), "{out:?}");
-    // Red edit: in `on_missing_txs_unasked`, keep the announce. The
-    // session then holds an announce for a request nobody sent, and its
-    // next short copy of the block asks nothing.
-    assert!(
-        world.sync.peers.get(&1).expect("open").short.is_empty(),
-        "no 2009 is out, so no announce is kept for one"
-    );
-    let spans = |out: &[Command<u8>], hash: BlockHash| {
-        out.iter().any(|command| {
-            matches!(command, Command::RequestBodies { request, .. }
-                if request.hashes.contains(hash.as_bytes()))
-        })
-    };
+    assert!(world.sync.fills.is_empty(), "nobody is left to ask");
     let hash = world.hash;
     let planned = world.drive(Event::Room { seats: 4 });
     assert!(
-        spans(&planned, hash),
-        "the block is fetched by a 2013: {planned:?}"
+        fetched(&out, hash) || fetched(&planned, hash),
+        "a 2013 fetches it: {out:?} {planned:?}"
     );
     let out = world.drive(Event::MissingTxs {
         session: 1,
         block: world.hash,
-        txs: world.txs[1..].to_vec(),
+        txs: world.txs[1..2].to_vec(),
     });
     assert!(offered(&out).is_empty(), "nothing was asked: {out:?}");
     assert!(closes(&out).is_empty(), "{out:?}");
+}
+
+/// The entry finds the block short a third time: the pool is churning
+/// under it, and the body planner fetches it whole.
+///
+/// Red edit: raise `MAX_ROUNDS` past three. A third 2009 is sent.
+#[test]
+fn a_block_found_short_three_times_is_left_to_a_2013() {
+    let mut world = World::new();
+    world.found_short(vec![0]);
+    for index in [1usize, 2] {
+        let replied = world.drive(Event::MissingTxs {
+            session: 1,
+            block: world.hash,
+            txs: vec![world.txs[index - 1].clone()],
+        });
+        let (tag, _) = world.offer_in(&replied).expect("offered again at once");
+        let out = world.entry(
+            tag,
+            Outcome::MissingBodies {
+                indices: vec![u64::try_from(index).expect("small")],
+            },
+        );
+        if index == 1 {
+            assert_eq!(asked(&out), vec![vec![1]], "a second round: {out:?}");
+        } else {
+            assert!(asked_any(&out).is_empty(), "no third 2009: {out:?}");
+            assert!(world.sync.fills.is_empty());
+        }
+    }
+}
+
+fn armed_fill(out: &[Command<u8>]) -> Option<Instant> {
+    out.iter().find_map(|command| match command {
+        Command::ArmFill { deadline, .. } => Some(*deadline),
+        _ => None,
+    })
+}
+
+/// The ordinary case: three announcers, and the first answers within
+/// [`ASK_ANOTHER_AFTER`]. Exactly one 2009 goes out, and none after.
+///
+/// Red edit: set `ASK_ANOTHER_AFTER` to zero. A second 2009 goes out at
+/// the next step.
+#[test]
+fn exactly_one_2009_goes_out_in_the_ordinary_case() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    let mut sent = asked_any(&world.announced_by_all_and_short(&[2, 3], vec![1]));
+    sent.extend(asked_any(&world.advance(ASK_ANOTHER_AFTER / 2)));
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(world.offered_under(&out).is_some(), "{out:?}");
+    sent.extend(asked_any(&out));
+    sent.extend(asked_any(&world.advance(ASK_ANOTHER_AFTER * 3)));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, 1);
+}
+
+/// The first announcer asked goes silent: the second is asked at
+/// [`ASK_ANOTHER_AFTER`], not at the first's deadline, and the wake for
+/// it is armed when the first is asked. Slowness closes nobody.
+///
+/// Red edit: in `ask_for`, ask nothing for a fill already asked. The
+/// second announcer is asked only at the first's deadline.
+#[test]
+fn a_silent_first_announcer_has_the_next_asked_after_ten_seconds() {
+    let mut world = World::new();
+    world.open(2);
+    let out = world.announced_by_all_and_short(&[2], vec![1]);
+    let first = asked_any(&out);
+    assert!(matches!(first.as_slice(), [(1, _, _)]), "{out:?}");
+    assert_eq!(armed_fill(&out), Some(world.now + ASK_ANOTHER_AFTER));
+    let out = world.advance(
+        ASK_ANOTHER_AFTER
+            .checked_sub(Duration::from_secs(1))
+            .expect("over a second"),
+    );
+    assert!(asked_any(&out).is_empty(), "not yet: {out:?}");
+    let out = world.advance(Duration::from_secs(1));
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![1]));
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+}
+
+/// Inbound sessions announce first and go silent: two are asked, ten
+/// seconds apart, and the third place stays empty for an outbound
+/// session. One that announces later is asked at once.
+///
+/// Red edit: set `ASKED_INBOUND_MOST` to `ASKED_MOST`. The third inbound
+/// announcer is asked at twenty seconds.
+#[test]
+fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
+    let mut world = World::with_first(crate::Direction::Inbound);
+    world.open_as(2, crate::Direction::Inbound);
+    world.open_as(3, crate::Direction::Inbound);
+    world.open_as(4, crate::Direction::Outbound);
+    let mut sent = asked_any(&world.announced_by_all_and_short(&[2, 3], vec![1]));
+    for _ in 0..4 {
+        sent.extend(asked_any(&world.advance(ASK_ANOTHER_AFTER)));
+    }
+    let sessions: Vec<u8> = sent.iter().map(|(session, _, _)| *session).collect();
+    assert_eq!(sessions, vec![1, 2], "two inbound places only");
+    let body = world.body(0);
+    let out = world.announce_as(4, body);
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!(next[0].0, 4, "the outbound place is its");
+    assert_eq!(ASKED_MOST, 3);
+}
+
+/// The first announcer answers after the second was asked: its reply
+/// still fills the block, and the second's later reply is dropped without
+/// fault.
+///
+/// Red edit: in `ask_for`, take this round's earlier 2009s out of the
+/// record when another announcer is asked, as one-at-a-time did. The
+/// first's reply is not recognised and the block is not offered.
+#[test]
+fn a_late_reply_from_a_peer_already_asked_still_fills_the_block() {
+    let mut world = World::new();
+    world.open(2);
+    world.announced_by_all_and_short(&[2], vec![1]);
+    let out = world.advance(ASK_ANOTHER_AFTER);
+    assert_eq!(asked_any(&out).len(), 1, "{out:?}");
+    world.advance(Duration::from_secs(2));
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(1)
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(closes(&out).is_empty(), "{out:?}");
+}
+
+/// The entry finds the block short again after the second announcer's
+/// reply filled the first round, while the first's 2009 of that round is
+/// still out. The first is not asked again: the second is. The first's
+/// late reply closes nobody.
+///
+/// Red edit: in `next_to_ask`, leave out the check for a 2009 already out.
+/// The second round asks session 1, the oldest announcer.
+#[test]
+fn a_session_with_a_2009_out_is_not_asked_again_and_its_late_reply_closes_nobody() {
+    let mut world = World::new();
+    world.open(2);
+    world.announced_by_all_and_short(&[2], vec![1]);
+    world.advance(ASK_ANOTHER_AFTER);
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    let (tag, session) = world.offered_under(&out).expect("offered again");
+    assert_eq!(session, 2);
+    let out = world.entry(tag, Outcome::MissingBodies { indices: vec![2] });
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![2]));
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(
+        closes(&out).is_empty() && offered(&out).is_empty(),
+        "{out:?}"
+    );
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[2].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+}
+
+/// The announcer closes while its body is held for the entry's room: the
+/// fill ends with nobody to offer under, and a second session that
+/// announces and claims the block afterwards has it offered.
+///
+/// Red edit: in `Held::drop_session`, return no hashes. The fill outlives
+/// its body, and the step's fill check fails at the close.
+#[test]
+fn an_announcer_that_closes_while_its_body_is_held_leaves_the_block_to_the_next() {
+    let mut world = World::new();
+    world.open(2);
+    world.announce(0);
+    assert!(world.sync.held.contains(world.hash), "no room yet: held");
+    world.drive(Event::SessionClosed { session: 1 });
+    assert!(world.sync.fills.is_empty(), "nobody left to offer under");
+    let body = world.body(0);
+    world.announce_as(2, body);
+    let out = world.drive(Event::Room { seats: 4 });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+}
+
+/// The announcer closes while its body is with the entry: a second
+/// session that announces the block afterwards has it offered again.
+///
+/// Red edit: in `Offered::drop_session`, return no hashes. The fill
+/// outlives its body, and the step's fill check fails at the close.
+#[test]
+fn an_announcer_that_closes_while_its_body_is_with_the_entry_leaves_the_block_to_the_next() {
+    let mut world = World::new();
+    world.open(2);
+    world.announce(0);
+    let (first, _) = world.offer();
+    world.drive(Event::SessionClosed { session: 1 });
+    assert!(world.sync.fills.is_empty(), "nobody left to offer under");
+    let body = world.body(0);
+    let out = world.announce_as(2, body);
+    let (tag, session) = world.offered_under(&out).expect("offered again");
+    assert_eq!(session, 2);
+    assert_ne!(tag, first);
+}
+
+/// The announcer closes while its body is with the entry, a second
+/// announcer is kept, and the entry's answer arrives after the close: the
+/// block is offered again under the second at the close, the late answer
+/// names a tag no longer known and changes nothing, and the second is
+/// asked once the entry finds the new offer short.
+///
+/// Red edit: in `offer_again`, end the fill instead of offering under the
+/// next announcer. The block is not offered again at the close.
+#[test]
+fn the_entrys_answer_after_its_announcer_closed_changes_nothing_and_the_next_is_offered() {
+    let mut world = World::new();
+    world.open(2);
+    world.announce(0);
+    let body = world.body(0);
+    world.announce_as(2, body);
+    let (first, _) = world.offer();
+    let out = world.drive(Event::SessionClosed { session: 1 });
+    let (second, session) = world
+        .offered_under(&out)
+        .expect("offered again at the close");
+    assert_eq!(session, 2);
+    let out = world.entry(first, Outcome::MissingBodies { indices: vec![1] });
+    assert!(
+        asked_any(&out).is_empty() && closes(&out).is_empty(),
+        "{out:?}"
+    );
+    let out = world.entry(second, Outcome::MissingBodies { indices: vec![1] });
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![1]));
+}
+
+impl World {
+    /// The block announced empty by session 1 and found short, the 2009
+    /// unsent with nobody else to ask, and the block fetched from session
+    /// 1 in a 2013 that goes unanswered: the 2013's id.
+    fn fetched_from_a_silent_session(&mut self) -> u64 {
+        assert_eq!(asked(&self.found_short(vec![1])).len(), 1);
+        let hash = self.hash;
+        let mut out = self.drive(Event::MissingTxsUnasked {
+            session: 1,
+            block: hash,
+        });
+        out.extend(self.drive(Event::Room { seats: 4 }));
+        assert!(self.sync.fills.is_empty(), "the fill ended");
+        out.iter()
+            .find_map(|command| match command {
+                Command::RequestBodies {
+                    session: 1,
+                    id,
+                    request,
+                    ..
+                } if request.hashes.contains(hash.as_bytes()) => Some(*id),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("a 2013 to session 1: {out:?}"))
+    }
+
+    /// Session 2, opened after the 2013 went out, announces the block
+    /// empty; the entry finds index 1 missing: the 2009's id, to session 2.
+    fn announced_while_the_2013_is_out(&mut self) -> u64 {
+        self.open(2);
+        let body = self.body(0);
+        let out = self.announce_as(2, body);
+        let (tag, session) = match self.offered_under(&out) {
+            Some(offered) => offered,
+            None => {
+                let room = self.drive(Event::Room { seats: 4 });
+                self.offered_under(&room)
+                    .unwrap_or_else(|| panic!("the announce is offered: {out:?} {room:?}"))
+            }
+        };
+        assert_eq!(session, 2);
+        let out = self.entry(tag, Outcome::MissingBodies { indices: vec![1] });
+        let asked = asked_any(&out);
+        assert_eq!(asked.len(), 1, "{out:?}");
+        assert_eq!((asked[0].0, &asked[0].1), (2, &vec![1]));
+        asked[0].2
+    }
+
+    /// Session 1's answer to the 2013 `request`: the whole block.
+    fn answer_the_2013(&mut self, request: u64) -> Vec<Command<u8>> {
+        use shekyl_levin::PortableMap as _;
+        let bytes = shekyl_levin::ResponseBodies {
+            bodies: vec![self.body(self.txs.len())],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        }
+        .store()
+        .expect("the response encodes");
+        self.drive(Event::Bodies {
+            session: 1,
+            request,
+            bytes,
+        })
+    }
+}
+
+/// The body planner has a 2013 out for the block to a session that stays
+/// silent. Another session's announce is still bound and offered, and the
+/// index the entry finds missing is asked of it in a 2009: a peer that
+/// does not answer a 2013 cannot hold the block from being filled.
+///
+/// Red edit: in `announced_again`, skip a block `body_accounted` counts,
+/// which counts a body span, in place of `body_taken`. Session 2's announce
+/// is dropped: nothing is offered and nothing is asked.
+#[test]
+fn an_announce_while_a_2013_is_out_to_a_silent_session_is_filled() {
+    let mut world = World::new();
+    world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    assert!(world.sync.fills.contains_key(&world.hash));
+}
+
+/// The silent session's 2013 answer arrives while the block is being
+/// filled, its 2009 out to another session: nobody is closed, nothing is
+/// offered, and the fill stays asked. The 2009's reply then fills the
+/// block, offered once.
+///
+/// Red edit: in `on_bodies`, leave out the check for a fill or a body on
+/// the entry's side. The 2013's copy is held and offered beside the fill.
+#[test]
+fn a_late_2013_answer_while_the_block_is_filled_closes_nobody_and_offers_nothing() {
+    let mut world = World::new();
+    let request = world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    let out = world.answer_the_2013(request);
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(!world.sync.held.contains(world.hash));
+    assert!(matches!(
+        world.sync.fills.get(&world.hash).map(|fill| &fill.stage),
+        Some(crate::runs::fill::Stage::Asked { .. })
+    ));
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
+    assert_eq!(offered(&out).len(), 1, "{out:?}");
+}
+
+/// The silent session's 2013 answer arrives after the filled block has
+/// connected: nobody is closed, nothing is offered, and nothing is held.
+///
+/// Red edit: in `on_bodies`, leave out the check for a fill or a body on
+/// the entry's side. The 2013's copy of the connected block is held.
+#[test]
+fn a_late_2013_answer_after_the_block_is_filled_closes_nobody_and_offers_nothing() {
+    let mut world = World::new();
+    let request = world.fetched_from_a_silent_session();
+    world.announced_while_the_2013_is_out();
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    let (tag, _) = world
+        .offered_under(&out)
+        .expect("the filled block is offered");
+    let out = world.entry(
+        tag,
+        Outcome::Connected {
+            height: BlockHeight::from_raw(8),
+        },
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(world.sync.fills.is_empty(), "the fill ends at the connect");
+    let out = world.answer_the_2013(request);
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(!world.sync.held.contains(world.hash), "nothing is held");
+}
+
+/// The announcer whose reply filled the first round closes while the
+/// block is with the entry, so the block is offered again under the
+/// second, whose 2009 of that round is still out, and the entry finds it
+/// short again. The fill does not end with an announcer left: the round
+/// waits, and when the second's late reply to the first round comes, it
+/// closes nobody and the second is asked for the new round's index.
+///
+/// Red edit: in `ask_for`, end a short fill whenever nobody can be asked
+/// now (leave out the wait on an earlier round's 2009). The fill ends at
+/// the entry's answer, and the second is never asked.
+#[test]
+fn a_round_whose_announcers_all_have_an_earlier_2009_out_waits_for_one() {
+    let mut world = World::new();
+    world.open(2);
+    world.announced_by_all_and_short(&[2], vec![1]);
+    let out = world.advance(ASK_ANOTHER_AFTER);
+    assert_eq!(asked_any(&out).len(), 1, "the second is asked too: {out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    let (first, session) = world.offered_under(&out).expect("filled");
+    assert_eq!(session, 1);
+    let out = world.drive(Event::SessionClosed { session: 1 });
+    let (second, session) = world
+        .offered_under(&out)
+        .expect("offered again at the close");
+    assert_eq!(session, 2);
+    assert_ne!(second, first);
+    let out = world.entry(second, Outcome::MissingBodies { indices: vec![2] });
+    assert!(asked_any(&out).is_empty(), "{out:?}");
+    assert!(
+        world.sync.fills.contains_key(&world.hash),
+        "the fill ended with an announcer left"
+    );
+    assert!(!fetched(&out, world.hash), "fetched whole: {out:?}");
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let next = asked_any(&out);
+    assert_eq!(next.len(), 1, "{out:?}");
+    assert_eq!((next[0].0, &next[0].1), (2, &vec![2]));
+    let out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: world.hash,
+        txs: vec![world.txs[2].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(2)
+    );
 }
