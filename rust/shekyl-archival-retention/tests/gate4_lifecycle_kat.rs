@@ -65,11 +65,14 @@ fn build_gate4_document() -> Value {
     let join_vin = ArchivalBondPostVin::join_market(
         hybrid_pk_bytes,
         p_id,
-        bond_spend_pk.clone(),
-        shekyl_archival_retention::ReceiptSignPk::from_bytes(
-            [0x5C; shekyl_archival_retention::RECEIPT_SIGN_PK_LEN],
-        ),
-        [0x0Eu8; ENDPOINT_BYTES],
+        shekyl_archival_retention::bond_wire::JoinMarketTerms {
+            bond_spend_pk: bond_spend_pk.clone(),
+            receipt_sign_pk: shekyl_archival_retention::ReceiptSignPk::from_bytes(
+                [0x5C; shekyl_archival_retention::RECEIPT_SIGN_PK_LEN],
+            ),
+            endpoint: [0x0Eu8; ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+        },
         HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::new(vec![JOIN_SHARD]).unwrap(),
@@ -191,21 +194,15 @@ fn gate4_emission_phase2_vectors(emission: &Value) {
     );
 }
 
-/// The JoinMarket this KAT judges, and why it is not the fixture's.
-///
-/// `gate4_lifecycle_kat_v1.json`'s `join.wire_hex` is a **keyless**
-/// JoinMarket (`post_kind` 0). That kind is retired (2026-10-12, ruling on
-/// PR #1046; `FN_DSA_HYBRID.md` `FND-19`): the receipt key is mandatory and
-/// the byte is refused at parse. The fixture is not regenerated here,
-/// because `tests/unit_tests/archival_bond_post_integration.cpp` parses the
-/// same `join` object with the C++ decoder, which knows kind 0 and cannot
-/// read kind 5 — a regenerated fixture would fail that file at its loader.
-/// So the pinned bytes are held to one thing, that they are refused as the
-/// retired kind, and the join the rest of this KAT judges is the one
-/// [`build_gate4_document`] builds today: the same persona, bond-spend key,
-/// endpoint, shard and floor, with a receipt key. Everything else in the
-/// fixture — the conservation, the negative epoch, the emission — is still
-/// read from the pinned file.
+/// The JoinMarket this KAT judges: the fixture's `join`, held equal to the
+/// one [`build_gate4_document`] builds today (the same persona, bond-spend
+/// key, endpoint, shard and floor, with the receipt key and the registered
+/// exit-outputs hash). A fixture that drifts from the builder fails here, not
+/// in a leg that reads it; it moves only through
+/// `regenerate_gate4_lifecycle_fixture`, under a decision-log entry (last
+/// 2026-12-26, `REGISTERED_EXIT_OUTPUTS.md` REO-D1). Everything else in the
+/// fixture (the conservation, the negative epoch, the emission) is read from
+/// the pinned file.
 fn join_wire_of_record(kat: &Value) -> Vec<u8> {
     let pinned = decode_hex(kat["join"]["wire_hex"].as_str().expect("join wire"));
     assert_eq!(

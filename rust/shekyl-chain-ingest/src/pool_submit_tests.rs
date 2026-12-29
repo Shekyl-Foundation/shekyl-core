@@ -294,11 +294,11 @@ async fn join_posts_are_accepted_through_the_pools_owner() {
     let posts = [
         (
             FIRST_POST_COINBASE,
-            compact.join(shard_set(shards), ENDPOINT),
+            compact.join(shard_set(shards), ENDPOINT, spender.network()),
         ),
         (
             FIRST_POST_COINBASE + 1,
-            whole.join(complete_tree(), ENDPOINT),
+            whole.join(complete_tree(), ENDPOINT, spender.network()),
         ),
     ];
     let listed: Vec<shekyl_wire::Transaction> = posts
@@ -365,15 +365,15 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
     let posts = [
         (
             FIRST_POST_COINBASE,
-            compact.join(shard_set(shards), ENDPOINT),
+            compact.join(shard_set(shards), ENDPOINT, spender.network()),
         ),
         (
             FIRST_POST_COINBASE + 1,
-            compact.join(complete_tree(), ENDPOINT),
+            compact.join(complete_tree(), ENDPOINT, spender.network()),
         ),
         (
             FIRST_POST_COINBASE + 2,
-            whole.join(complete_tree(), ENDPOINT),
+            whole.join(complete_tree(), ENDPOINT, spender.network()),
         ),
     ];
     let listed: Vec<shekyl_wire::Transaction> = posts

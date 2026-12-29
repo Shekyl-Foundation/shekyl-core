@@ -60,7 +60,7 @@ pub mod coinbase;
 use std::sync::LazyLock;
 
 use shekyl_crypto_pq::account::{account_from_seed, Network, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::ArchivalPKeys;
+use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination, ExitKeys};
 use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, ML_KEM_768_DK_LEN};
 use zeroize::Zeroizing;
@@ -102,6 +102,18 @@ impl Recipient {
             claim_anchor: *keys.payment_destination().anchor(),
         }
     }
+
+    /// A slot's exit keys — where its release pays the bond back
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    #[must_use]
+    pub fn exit(exit: &ExitDestination) -> Self {
+        Self {
+            spend_public: *exit.spend_pk().as_canonical_bytes(),
+            x25519_pk: *exit.x25519_pk(),
+            ml_kem_ek: exit.ml_kem_ek().to_vec(),
+            claim_anchor: *exit.anchor(),
+        }
+    }
 }
 
 /// What a wallet needs to recognise and spend an output paid to it: the
@@ -139,6 +151,18 @@ impl Owner<'_> {
             ml_kem_dk: keys.custody.ml_kem_dk.as_canonical_bytes(),
             spend_public: keys.custody.spend_pk.as_canonical_bytes(),
             spend_secret: keys.custody.spend_sk.as_canonical_bytes(),
+        }
+    }
+
+    /// A slot's exit keys: what spends the two outputs its release paid
+    /// ([`Recipient::exit`], `REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    #[must_use]
+    pub fn exit(keys: &ExitKeys) -> Owner<'_> {
+        Owner {
+            x25519_sk: keys.view_sk().as_canonical_bytes(),
+            ml_kem_dk: keys.ml_kem_dk().as_canonical_bytes(),
+            spend_public: keys.spend_pk().as_canonical_bytes(),
+            spend_secret: keys.spend_sk().as_canonical_bytes(),
         }
     }
 }

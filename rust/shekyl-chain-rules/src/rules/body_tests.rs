@@ -387,6 +387,7 @@ fn cen_g10_two_bond_posts_for_one_p_are_refused_whatever_their_kinds() {
             [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
         ),
         endpoint: [0xe0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
     };
     // Mixed kinds — a JoinMarket and a Release for one P — still two posts.
     let block = candidate_on(
@@ -441,6 +442,7 @@ fn the_block_archival_keys_refuse_the_body_the_block_rows_refuse() {
             [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
         ),
         endpoint: [0xe0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
     };
     let refused = [
         (

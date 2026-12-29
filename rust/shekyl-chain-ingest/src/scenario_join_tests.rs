@@ -86,8 +86,8 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
 
     let compact = Persona::on(Network::Regtest, 1);
     let whole = Persona::on(Network::Regtest, 2);
-    let join_compact = compact.join(shard_set(shards.clone()), ENDPOINT);
-    let join_whole = whole.join(complete_tree(), ENDPOINT);
+    let join_compact = compact.join(shard_set(shards.clone()), ENDPOINT, spender.network());
+    let join_whole = whole.join(complete_tree(), ENDPOINT, spender.network());
     let listed = vec![
         spender.spend_coinbase_posting(
             scenario.wallet(),
@@ -328,7 +328,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
         slot: TxSlot::Listed(0),
         input: 1,
     };
-    let rejoin = compact.join(shard_set(vec![0]), ENDPOINT);
+    let rejoin = compact.join(shard_set(vec![0]), ENDPOINT, spender.network());
     refused_at(
         scenario
             .mine_listing(vec![spender.spend_coinbase_posting(
@@ -342,7 +342,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
         CenRow::J14,
         at_post,
     );
-    let mut reinstate = whole.join_post(complete_tree(), ENDPOINT);
+    let mut reinstate = whole.join_post(complete_tree(), ENDPOINT, spender.network());
     reinstate.kind = BondPostKind::Other(shekyl_archival_retention::BondPostKind::Reinstate as u8);
     let reinstate = whole.post_by_hand(reinstate);
     refused_at(
@@ -364,7 +364,7 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
     // bonded, so the arm under test is reached only because the verify
     // reads the money before the record — `FloorMismatch` ahead of
     // `RecordExists`, the retention crate's order.
-    let mut under_bonded = compact.join_post(shard_set(shards), ENDPOINT);
+    let mut under_bonded = compact.join_post(shard_set(shards), ENDPOINT, spender.network());
     under_bonded.bonded_total_atomic = ARCHIVAL_BOND_FLOOR_ATOMIC;
     under_bonded.bond_credit = ARCHIVAL_BOND_FLOOR_ATOMIC;
     let under_bonded = compact.post_by_hand(under_bonded);

@@ -444,9 +444,12 @@ finding was read at the ground. Paths under `engine/` are in
   before the post can spend the funding, or post the bond with a hash of
   its own keys and collect it at the exit. From the post on, a bond
   whose record carries the wallet's hash can go only to the exit keys.
-  The wallet's bond watch already sights every post of its personas
-  (STS-F12), so the wallet can check the hash on chain at its next open.
-  The window is ruled accepted (§3).
+  The wallet's bond watch sights every post of its personas (STS-F12)
+  and keeps the hash each join carried, so the wallet checks it against
+  the hash its seed gives at that sighting and at every open, and sends
+  no release for a join that registered other outputs
+  (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The window is ruled accepted
+  (§3).
 - **STS-F27 — the Tor supervisor already tells a newer copy of a
   descriptor from its own.** It fetches a descriptor from the
   directories and reads its revision counter
@@ -1449,11 +1452,12 @@ its own status.
   The destination is four fixed-width fields, and every value of those
   widths is read; a key that does not parse is refused
   where an output is built to it. The destination is set by the wallet's
-  derivation or by the authenticated block, and by nothing else. The open
-  derives each probe-window slot's exit keys once, for the release watch,
-  and builds that slot's persona bundle from that value. A bonded slot
-  outside the window is not in the set (STS-F18); the open derives its
-  exit keys for the bundle and drops them. The hash of the release's two
+  derivation or by the authenticated block, and by nothing else. One
+  function at open names the slots: the exit keys cover the probe window
+  the release watch reads and every slot with a persona bundle, each
+  derived once and moved into the key owner, and each bundle takes its
+  destination from that set. A bundle slot with no exit keys is a typed
+  error at open (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The hash of the release's two
   outputs is not stored: the custody keys compute it from their release
   key and their destination (Rick, 2026-12-27).
 

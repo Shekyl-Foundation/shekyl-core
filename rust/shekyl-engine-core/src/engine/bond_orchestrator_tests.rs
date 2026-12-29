@@ -369,6 +369,7 @@ async fn probe_adopted_slot_refuses_first_stake_before_pscan_corroboration() {
                 &[crate::scan::BondSightingObserved {
                     block_height: shekyl_types::BlockHeight::from_raw(10),
                     slot: 0,
+                    exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
                 }],
             );
         });
@@ -463,6 +464,7 @@ async fn apply_scan_result_refuses_an_uncached_sighting_without_advancing_the_ti
         .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 999,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }]))
         .await
         .expect_err("uncached slot is malformed");
@@ -484,6 +486,103 @@ async fn apply_scan_result_refuses_an_uncached_sighting_without_advancing_the_ti
         engine.ledger_copy().staking.bonded_slots.is_empty(),
         "a refused sighting must not adopt"
     );
+}
+
+/// A join that registered release outputs other than the seed's is
+/// recorded with the hash it carried, read as another's, and warned of
+/// again at every open, because the row is a chain fact the wallet keeps
+/// (`STAKING_SERVICE.md` STS-F26). Its release is not sent
+/// (`ReleaseNotReady::JoinRegisteredOtherOutputs`, tested in
+/// `stake_engine::release_tests`).
+///
+/// Red edits: build each row in `first_sighting_per_slot` with a zero hash,
+/// and the recorded hash is not the post's; drop the open's
+/// `warn_differing` in `assemble`, and the reopen warns of nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_hash_join_is_recorded_and_warned_and_survives_a_reopen() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let base_path = tmp.path().join("wallet");
+    let creds = Credentials::password_only(b"wrong-hash join");
+    let seed = fixed_seed();
+    let params = EngineCreateParams::for_test_full(&base_path, &creds, &seed);
+    let network = params.network;
+    let engine = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create FULL wallet");
+    let expected = engine
+        .ledger_owner()
+        .exit_registration(0)
+        .await
+        .expect("the owner runs")
+        .expected
+        .expect("the open derives slot 0's hash: it is in the probe window");
+    let mut other = expected.to_bytes();
+    other[0] ^= 0xff;
+    let other = shekyl_types::ExitOutputsHash::from_bytes(other);
+
+    engine
+        .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
+            block_height: shekyl_types::BlockHeight::from_raw(1),
+            slot: 0,
+            exit_outputs: other,
+        }]))
+        .await
+        .expect("adoption merge")
+        .expect("the merge seals")
+        .write()
+        .expect("the seal writes");
+    let registration = engine
+        .ledger_owner()
+        .exit_registration(0)
+        .await
+        .expect("the owner runs");
+    assert_eq!(
+        registration.sighted,
+        Some(other),
+        "the row keeps the post's hash"
+    );
+    assert_eq!(registration.expected, Some(expected));
+    assert_eq!(
+        engine.ledger_owner().with_state(|state| state
+            .expected_exit_outputs
+            .differing(&state.ledger.staking.bond_sightings)),
+        vec![0],
+        "the sighting reads as another's"
+    );
+    engine.close(&creds).await.expect("close");
+
+    // The open's check runs on this thread (`assemble`), so the thread's
+    // capture sees it.
+    let captured = shekyl_test_log::capture(tracing::Level::WARN);
+    let opened = Engine::<SoloSigner>::open_full(
+        &base_path,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+    )
+    .expect("reopen")
+    .into_wallet();
+    let warned = captured.text();
+    drop(captured);
+    assert!(
+        warned.contains("p_slot=0") && warned.contains("when=\"open\""),
+        "the open warns of slot 0: {warned}"
+    );
+    assert!(
+        warned.contains("keys this wallet does not hold"),
+        "the warning says what it means: {warned}"
+    );
+    let registration = opened
+        .ledger_owner()
+        .exit_registration(0)
+        .await
+        .expect("the owner runs");
+    assert_eq!(
+        registration.sighted,
+        Some(other),
+        "the row survives the reopen"
+    );
+    assert_eq!(registration.expected, Some(expected));
+    opened.close(&creds).await.expect("close reopened");
 }
 
 /// A mid-session bond-watch recovery (adoption flips `staking_enabled`
@@ -516,6 +615,7 @@ async fn recovered_mid_session_first_stake_names_the_reopen_remedy() {
         .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }]))
         .await
         .expect("adoption merge")
@@ -605,14 +705,17 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
                 crate::scan::BondSightingObserved {
                     block_height: shekyl_types::BlockHeight::from_raw(1),
                     slot: 0,
+                    exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
                 },
                 crate::scan::BondSightingObserved {
                     block_height: shekyl_types::BlockHeight::from_raw(2),
                     slot: 1,
+                    exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
                 },
                 crate::scan::BondSightingObserved {
                     block_height: shekyl_types::BlockHeight::from_raw(2),
                     slot: 2,
+                    exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
                 },
             ],
         })
@@ -649,6 +752,7 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
             bond_sightings: vec![crate::scan::BondSightingObserved {
                 block_height: shekyl_types::BlockHeight::from_raw(3),
                 slot: 1,
+                exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
             }],
         })
         .await
@@ -663,7 +767,7 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
             .bond_sightings
             .get(&0)
             .copied()
-            .map(shekyl_types::BlockHeight::to_raw),
+            .map(|row| row.height.to_raw()),
         Some(1),
         "a row below the fork survives untouched"
     );
@@ -672,7 +776,7 @@ async fn apply_scan_result_reorg_replaces_orphaned_sighting_rows() {
             .bond_sightings
             .get(&1)
             .copied()
-            .map(shekyl_types::BlockHeight::to_raw),
+            .map(|row| row.height.to_raw()),
         Some(3),
         "a re-mined post's row moves to its new canonical height"
     );
@@ -713,6 +817,7 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
         .apply_scan_result(first_scan_result(vec![crate::scan::BondSightingObserved {
             block_height: shekyl_types::BlockHeight::from_raw(1),
             slot: 0,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }]))
         .await
         .expect("cached slot is adopted")
@@ -742,7 +847,7 @@ async fn apply_scan_result_adopts_a_cached_slot_and_advances_the_tip() {
             .bond_sightings
             .get(&0)
             .copied()
-            .map(shekyl_types::BlockHeight::to_raw),
+            .map(|row| row.height.to_raw()),
         Some(1)
     );
 }

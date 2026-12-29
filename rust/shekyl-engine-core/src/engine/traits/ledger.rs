@@ -83,6 +83,13 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
         &self,
     ) -> impl Future<Output = Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped>> + Send;
 
+    /// The hash `slot`'s join must register, from the seed, and the hash its
+    /// sighted join carried (`STAKING_SERVICE.md` STS-F26).
+    fn exit_registration(
+        &self,
+        slot: u32,
+    ) -> impl Future<Output = Result<crate::engine::bond_watch::ExitRegistration, LedgerStopped>> + Send;
+
     /// Durably record `tip` as the height the stopped persona at `slot`
     /// ended its serving at. Written once: `Ok(false)` for a slot that is not
     /// stopped or that already carries a tip. The caller read `tip` from a
@@ -144,6 +151,14 @@ impl LedgerEngine for LedgerHandle {
     ) -> impl Future<Output = Result<BTreeMap<u32, Option<BlockHeight>>, LedgerStopped>> + Send
     {
         LedgerHandle::serving_ends(self)
+    }
+
+    fn exit_registration(
+        &self,
+        slot: u32,
+    ) -> impl Future<Output = Result<crate::engine::bond_watch::ExitRegistration, LedgerStopped>> + Send
+    {
+        LedgerHandle::exit_registration(self, slot)
     }
 
     fn record_serving_end(

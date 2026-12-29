@@ -447,6 +447,7 @@ mod tests {
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN]
             ),
             endpoint: [4; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         }))
         .is_ok());
         assert!(wire_bond_post_input(&producer_vin(BondKind::Release)).is_ok());

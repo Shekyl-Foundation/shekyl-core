@@ -33,6 +33,7 @@
 //! bond_spend_pk        u32 len ‖ bytes            len ≤ MAX_BOND_KEY_BYTES
 //! receipt_sign_pk      [u8; 1837]                  fixed width, no length prefix
 //! endpoint             [u8; 32]
+//! exit_outputs         [u8; 32]                    the registered release hash (REO-D2)
 //! join_settlement_epoch u64
 //! bonded_total         u64                         atomic units
 //! holdings             u8 kind
@@ -70,7 +71,7 @@ use shekyl_types::archival::{
     MAX_CLAIMED_EPOCH_ENTRIES, MAX_CLAIM_AGE_W_EPOCHS, MAX_HOLDINGS_SHARDS, RECEIPT_SIGN_PK_LEN,
     SETTLEMENT_ROW_LEN,
 };
-use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
+use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
 use crate::reader::{put_bytes, put_count, Reader};
@@ -88,6 +89,7 @@ impl Canonical for BondRecord {
         put_bytes(out, &self.bond_spend_pk);
         out.extend_from_slice(self.receipt_sign_pk.as_bytes());
         out.extend_from_slice(&self.endpoint);
+        out.extend_from_slice(self.exit_outputs.as_bytes());
         out.extend_from_slice(&self.join_settlement_epoch.to_raw().to_le_bytes());
         out.extend_from_slice(&self.bonded_total.to_raw().to_le_bytes());
         match &self.holdings {
@@ -137,6 +139,8 @@ impl Canonical for BondRecord {
             r.array::<RECEIPT_SIGN_PK_LEN>("buffer ends inside the receipt_sign_pk")?,
         );
         let endpoint = r.array::<32>("buffer ends inside the endpoint")?;
+        let exit_outputs =
+            ExitOutputsHash::from_bytes(r.array::<32>("buffer ends inside the exit_outputs hash")?);
         let join_settlement_epoch = SettlementEpoch::from_raw(r.u64()?);
         let bonded_total = AtomicUnits::from_raw(r.u64()?);
         let holdings = match r.u8()? {
@@ -219,6 +223,7 @@ impl Canonical for BondRecord {
             bond_spend_pk,
             receipt_sign_pk,
             endpoint,
+            exit_outputs,
             join_settlement_epoch,
             bonded_total,
             holdings,

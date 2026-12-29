@@ -41,6 +41,7 @@ fn base() -> BondRecord {
         bond_spend_pk: vec![0x22; 32],
         receipt_sign_pk: ReceiptSignPk::from_bytes([0x44; RECEIPT_SIGN_PK_LEN]),
         endpoint: [0x33; 32],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x55; 32]),
         join_settlement_epoch: SettlementEpoch::from_raw(3),
         bonded_total: AtomicUnits::from_raw(5_000_000_000),
         holdings: Holdings::CompleteTree,
@@ -141,7 +142,7 @@ fn every_cap_is_a_refusal_one_past_it_before_any_allocation() {
     let mut bytes = base().encode();
     // base() is a complete tree: its holdings byte is the last of the
     // fixed prefix. Rewrite it to compact + an over-cap count.
-    let kind_at = 4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 8 + 8;
+    let kind_at = 4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 32 + 8 + 8;
     assert_eq!(bytes[kind_at], HoldingsKind::CompleteTree as u8);
     bytes.truncate(kind_at);
     bytes.push(HoldingsKind::ShardSetCompact as u8);
@@ -179,7 +180,7 @@ fn the_decode_refuses_what_the_type_makes_unrepresentable() {
     // A duplicate shard inside a compact holding — the row a desynced C++
     // writer could have produced — is SI-14's decode-side refusal.
     let mut bytes = base().encode();
-    let kind_at = 4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 8 + 8;
+    let kind_at = 4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 32 + 8 + 8;
     bytes.truncate(kind_at);
     bytes.push(HoldingsKind::ShardSetCompact as u8);
     bytes.extend_from_slice(&2u32.to_le_bytes());
@@ -489,6 +490,9 @@ fn record_from_v7_fields(f: &serde_json::Value) -> BondRecord {
         // C++ decoder read. The check still earns its place — a v7 field
         // the record or its codec loses fails it exactly as before.
         receipt_sign_pk: ReceiptSignPk::from_bytes([0x44; RECEIPT_SIGN_PK_LEN]),
+        // Nor has it the registered exit-outputs hash (REO-D2): supplied
+        // here, outside the comparison, as the receipt key is.
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x55; 32]),
         endpoint: hex_bytes(&f["endpoint_hex"])
             .try_into()
             .expect("32-byte endpoint"),
@@ -638,11 +642,14 @@ fn the_receipt_key_is_fixed_width_between_bond_spend_pk_and_the_endpoint() {
     );
     let endpoint_at = key_at + RECEIPT_SIGN_PK_LEN;
     assert_eq!(&bytes[endpoint_at..endpoint_at + 32], &[0x33; 32]);
-    // hybrid (4 + 64) ‖ spend (4 + 32) ‖ key ‖ endpoint ‖ epoch ‖ total ‖
-    // kind ‖ two empty counts ‖ the unpaid byte.
+    // The registered exit-outputs hash follows the endpoint (REO-D2).
+    let exit_outputs_at = endpoint_at + 32;
+    assert_eq!(&bytes[exit_outputs_at..exit_outputs_at + 32], &[0x55; 32]);
+    // hybrid (4 + 64) ‖ spend (4 + 32) ‖ key ‖ endpoint ‖ exit outputs ‖
+    // epoch ‖ total ‖ kind ‖ two empty counts ‖ the unpaid byte.
     assert_eq!(
         bytes.len(),
-        4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 8 + 8 + 1 + 4 + 4 + 1
+        4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32 + 32 + 8 + 8 + 1 + 4 + 4 + 1
     );
 
     let mut other_key = [0x44; RECEIPT_SIGN_PK_LEN];
@@ -659,6 +666,30 @@ fn the_receipt_key_is_fixed_width_between_bond_spend_pk_and_the_endpoint() {
     assert_eq!(
         BondRecord::decode(&other_bytes).unwrap().receipt_sign_pk,
         other.receipt_sign_pk
+    );
+}
+
+/// A record cut inside the registered exit-outputs hash is refused under
+/// the hash's name (REO-D2), and a record of the layout before it — the
+/// endpoint straight into the join epoch — does not read as a shorter
+/// record: the epoch and the total are read as hash bytes, and what is
+/// left does not decode. Red edit: read the hash only when bytes remain.
+#[test]
+fn a_record_truncated_in_the_exit_outputs_hash_is_refused() {
+    let bytes = base().encode();
+    let hash_at = 4 + 64 + 4 + 32 + RECEIPT_SIGN_PK_LEN + 32;
+    for cut in [hash_at, hash_at + 1, hash_at + 31] {
+        assert_eq!(
+            BondRecord::decode(&bytes[..cut]),
+            Err(invalid("buffer ends inside the exit_outputs hash")),
+            "cut at {cut}"
+        );
+    }
+    let mut hashless = bytes.clone();
+    hashless.drain(hash_at..hash_at + 32);
+    assert!(
+        BondRecord::decode(&hashless).is_err(),
+        "a record without the hash is not a record"
     );
 }
 
