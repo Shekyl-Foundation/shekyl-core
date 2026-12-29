@@ -303,7 +303,7 @@ reads (`SLO-Q3`), and each has a test.
 
 | Rule | Reads | Decision |
 | --- | --- | --- |
-| Claims first | the persona's `P`, its claim `R`, the settled epoch | A release, or a `P12` or `P13` drain, does not start while an epoch is settled and unclaimed or a claim record is live. `U5` is not this rule: it reserves no persona output. |
+| Claims first | the persona's `P`, its claim `R`, the settled epoch, the epoch the claims were read in | A release, or a `P12` or `P13` drain, does not start while an epoch is settled and unclaimed or a claim record is live. No epoch served and not yet settled exists when either can start (`STAKE_LIFECYCLE.md` §4). A release does not start on claims read in an earlier epoch than the one it connects in. `U5` is not this rule: it reserves no persona output. |
 | One live record per kind per persona | the persona's `R` of that kind, including a file save whose subject is that record | A second round of the kind does not start. |
 | Disjoint reservations | every `R`, `P2` to `P5`, and the plan save | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. |
 | A background claim's inputs against a user request on the same persona | the persona's `P` and `R`, the user ask | Cannot arise (`SLO-C3`). A claim is owed only from `P8` on. `U1`, `U2`, `U3` act on the open stake. `U4` at `P8` is the stop and spends no input (`SLO-C2`); at `P9` to `P13` it refuses `ExitInProgress`. `U5` is not delivered to a persona, so it reserves nothing here. `U6` acts on the outcomes. In PR B a delivery that would reserve a persona input for that ask raises an internal-fault alarm, a refusal and not a panic, and implements no yield. |

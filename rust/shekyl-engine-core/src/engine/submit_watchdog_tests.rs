@@ -252,7 +252,7 @@ fn release_confirmed_absent_clears_only_the_named_tx() {
 fn healthy() -> DaemonHealth {
     DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 10_000,
+        count: shekyl_types::ChainCount::from_raw(10_000),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     }
@@ -351,7 +351,7 @@ fn health_gates_the_ladder() {
     let h = held(0);
     let behind = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 5_000,
+        count: shekyl_types::ChainCount::from_raw(5_000),
         synchronized: false,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
@@ -372,7 +372,7 @@ fn health_gates_the_ladder() {
 
     let peerless = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
-        height: 6_000,
+        count: shekyl_types::ChainCount::from_raw(6_000),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
@@ -387,7 +387,7 @@ fn health_gates_the_ladder() {
     for synchronized in [true, false] {
         let offline = DaemonHealth {
             p2p: crate::engine::traits::daemon::DaemonP2p::Offline,
-            height: 6_000,
+            count: shekyl_types::ChainCount::from_raw(6_000),
             synchronized,
             top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
         };
@@ -453,7 +453,7 @@ fn a_daemon_with_peers_reaches_the_probe_not_the_peerless_alarm() {
             past,
             DaemonHealth {
                 p2p: health.p2p,
-                height: health.height,
+                count: health.count,
                 synchronized: health.synchronized,
                 top_hash: health.top_hash,
             },
@@ -698,7 +698,7 @@ fn behind_and_peerless_alarms_peerless_not_syncing() {
     let h = held(0);
     let behind_and_peerless = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
-        height: 5_000,
+        count: shekyl_types::ChainCount::from_raw(5_000),
         synchronized: false,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
@@ -732,7 +732,7 @@ fn the_ladder_and_the_constructor_read_the_same_flag() {
     ] {
         let health = DaemonHealth {
             p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-            height,
+            count: shekyl_types::ChainCount::from_raw(height),
             synchronized,
             top_hash: hash,
         };
@@ -753,7 +753,7 @@ fn in_chain_under_the_ceiling_ignores_health() {
     let tx = sight(1_000, RelaySight::InChain);
     let peerless = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: false },
-        height: 5_000,
+        count: shekyl_types::ChainCount::from_raw(5_000),
         synchronized: false,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
