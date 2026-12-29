@@ -104,7 +104,7 @@ pub use send_journal_block::{
     SendDestination, SendEndRule, SendInputRef, SendJournalBlock, SendRecipient, SendRecord,
     SendState, SentInputs, WatchOrigin, SEND_JOURNAL_BLOCK_VERSION,
 };
-pub use staking_block::{StakingBlock, STAKING_BLOCK_VERSION};
+pub use staking_block::{BondSighting, StakingBlock, STAKING_BLOCK_VERSION};
 pub use sync_state_block::{SyncStateBlock, SYNC_STATE_BLOCK_VERSION};
 pub use transfer::{
     AwaitingConfirmation, FcmpPrecomputedPath, LeafMark, ReceivedOutput, TransferDetails,

@@ -571,6 +571,13 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) §3
   - Target: pre-genesis
 
+- **A join that registered other outputs raises an alarm the person sees (STS-F26).** The wallet detects such a join at each sighting and at every open, logs it at warn with the slot, and sends no release for it (`REGISTERED_EXIT_OUTPUTS.md` REO-D4, #2097); the person is not yet told. The next PR builds the alarm condition, its wallet RPC view and the GUI half, before the alpha.14 cut (Rick, 2026-12-28). The condition does not clear by itself: the record is permanent, so it stays until the person acknowledges it or the bond is gone. Its text says the bond will pay keys this wallet does not hold and the machine that posted it is not to be trusted. Its name is `ExitRegistration` (Rick, 2026-12-28); the grammar lane confirms its wire keyword. Falsify by a wallet RPC reply on `dev` that names the slot of such a join.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) REO-D4
+  - Target: pre-genesis
+- **The open derives the expected exit-outputs hashes only for the slots the sighting watch covers.** `ExpectedExitOutputs::derive` runs over every slot of the probe-id cache, which is filled once per slot and never pruned, so the open's cost grows with every slot the wallet has ever watched: 7.9 ms a slot on a Pi 4, 261 ms at 33 slots (`REGISTERED_EXIT_OUTPUTS.md` REO-D4, #2097). Derive the hashes only for the slots the sighting watch covers, and state what bounds that set. To do after the open PRs land (Rick, 2026-12-28). Falsify by an open whose derived set is the watch's, with its bound stated in the design.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) REO-D4
+  - Target: pre-genesis
+
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**
   - Target: pre-genesis
 

@@ -5,8 +5,12 @@ design round for [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which
 Rick gave the DRS lane on 2026-12-23. STS-Q12 rules *what* this does;
 this document says *how*. Rick ruled REO-Q1, REO-Q2 and REO-Q3 on
 2026-12-24 (§5), and that a persona id joins once (REO-D6). No question
-is open. The registered hash is not built; the join-once rule's test on
-the store is.
+is open. The consensus half, the wallet half and the forged chains
+are built: the JoinMarket carries the hash (REO-D1), the bond record
+keeps it (REO-D2, schema 38), CEN-J38 refuses a release that does not
+pay it (REO-D3), every producer builds the release ahead (REO-D4), and
+Chain L, Chain M and the in-tree chains are forged with it (REO-D5).
+The join-once rule's test on the store is built.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs`, `archival_p` and `output` modules
@@ -45,7 +49,7 @@ keys. It can no longer pay anyone else.
 | What the judge may assume | `tx_form` runs before `tx_against`, `validate.rs:691-741`: H21 holds a release to two spends and two outputs, `rules/tx.rs:801-809`; I19 holds `extra` to one `0x06` field of `1120·n` bytes and one `0x07` field of `64·n`, every leaf point canonical, `rules/tx_extra.rs:52-89` | REO-D3 |
 | The outputs' fields | Output `key`, `view_tag`, `transaction.rs:875-890`; `CtBase{enc_amounts, enc_labels, commitments}`, `:933-947`; `pqc_kem_per_output`, `pqc_leaf_entries_per_output`, `rust/shekyl-wire/src/tx_extra/mod.rs:443-467` | REO-D3 |
 | The hash | `exit_outputs_hash(&NetworkId, &[AmountFreeOutput; 2])` over each output's key, view tag, amount tag byte, encrypted label, KEM ciphertext and leaf point (REO-Q3), `rust/shekyl-crypto-pq/src/exit_outputs.rs:181-184`; the label `RELEASE_EXIT_OUTPUTS`, `exit_outputs.rs:88`; `AmountFreeOutput::from_output` for a chain-side check, `exit_outputs.rs:162` | REO-D3, REO-D7 |
-| Producers | Wallet join `rust/shekyl-engine-core/src/engine/stake_engine/bond.rs:80-195`; wallet release `stake_engine/release.rs:253-420`, today with a random `TxKey`, `stake_engine/bond_post_assemble.rs:103-104`; harness `rust/shekyl-harness-spender/src/persona.rs:181-311`; rules fixture `rust/shekyl-chain-rules/src/harness/fixture/archival.rs:263-293`; the forge, `rust/shekyl-chain-forge/executor/mod.rs:1231-1269`, `executor/posts.rs:241-310` | REO-D4 |
+| Producers | Wallet join `rust/shekyl-engine-core/src/engine/stake_engine/bond.rs`; wallet release `stake_engine/release.rs`, its outputs built under the custody keys' release key in `stake_engine/bond_post_assemble.rs` (`BondSlotKey::BondSpend`); harness `rust/shekyl-harness-spender/src/persona.rs:181-311`; rules fixture `rust/shekyl-chain-rules/src/harness/fixture/archival.rs:263-293`; the forge, `rust/shekyl-chain-forge/executor/mod.rs:1231-1269`, `executor/posts.rs:241-310` | REO-D4 |
 | Chains and vectors that carry a join | Chain L and Chain M (hosted, `rust/shekyl-chain-forge/chains/hosted.toml:82-128`, fetched by CI, `.github/workflows/build.yml:603`, read by `shekyl-chain-ingest`'s `chain_l` tests); the small chain and the producer plan (`plans/small.toml:60-61`, `plans/producer.toml:46-47`); the bond-post vector `rust/shekyl-chain-ingest/tests/vectors/bond-post/`; the bench corpora `block_path_bond_post_{unit,full}.corpus` | REO-D5 |
 
 ## 3. The design
@@ -76,7 +80,10 @@ transaction and the network from `judge_bond_post`. It builds the two
 `AmountFreeOutput`s from the outputs, `CtBase`'s encrypted amounts and
 labels, and `extra`'s `0x06` and `0x07` fields, and refuses, never
 indexes, if any is missing (rule 44), though H21 and I19 have already
-held the shape on both paths.
+held the shape on both paths. It also refuses an `extra` that carries a
+second `0x06` or `0x07` field itself, without relying on I19 (Rick,
+2026-12-26): a release with two leaf fields has no one set of outputs,
+and the first copy matching the registration says nothing of the second.
 
 **REO-D4: every producer builds the release ahead.** The wallet derives
 the exit keys and the release key (`derive_exit_keys`,
@@ -87,6 +94,60 @@ outputs are the registered ones. The harness, the rules fixture and the
 forge do the same. A transaction key is a 32-byte seed (`OKC-Q2`), and
 `TxKey::from_release_seed` takes the slot's
 `shekyl-archival-p-release-tx-seed-v1` output as that seed.
+
+In the wallet each of these has one owner (RULED 2026-12-26, Rick;
+points 1 and 2 RULED again 2026-12-27, on the persona's two halves of
+#2104). Each per-slot value has one derivation and one owner:
+
+| Value | Owner | How it gets there |
+|---|---|---|
+| The exit spend and view secrets | the KeyActor alone | moved in at spawn, derived at open where the seed is borrowed (`lifecycle::assemble`) |
+| The release transaction's seed | the persona's custody half (`PersonaCustodyKeys`) | already there since #2104 (`release_tx_key`) |
+| The exit destination (public) | the custody half, as a carried value | set when the persona's bundle is built, from the exit keys the open derived |
+| The hash, for the join and the release | not stored | a method on the custody keys, over their own release key and destination |
+| The hash the wallet expects (STS-F26) | the bond watch | a public map by slot, built at open |
+
+1. The key owner holds no seed. Every key is derived at open, where the
+   seed's borrow is, and moved into its owner. The exit spend and view
+   secrets never leave the KeyActor. One function names the slots: the
+   KeyActor gets exit keys for the slots the bond watch covers and for
+   every slot with a bundle, and each bundle takes its destination from
+   that set. A bundle slot with no exit keys is a typed error at open.
+2. The StakeEngine holds the destination and the release seed inside
+   the persona's custody half, which is the set `STAKING_SERVICE.md` §7
+   hands the service. The custody block stores the destination, so a
+   restarted service can build its release. The exit keys' claim anchor
+   waits for `OKC-Q1` slice 2, and then goes inside the destination's
+   type.
+3. The join and release handlers read them from the StakeEngine's own
+   state. `AssembleBond` and `AssembleRelease` do not carry them, and the
+   orchestrator never sees them.
+4. `BondPostAssembleArgs` does not grow optional fields. The release's
+   own transaction key is a type the caller cannot leave out.
+5. The consensus rule (REO-D3) is a pure check over the chain view. It
+   adds no state and keeps no second copy of the record.
+
+The wallet checks the hash twice (STS-F26, RULED 2026-12-27 and
+2026-12-28). At open it derives the hash it expects for each watched slot
+(`ExpectedExitOutputs`, `engine/bond_watch.rs`). The bond watch keeps, on
+each sighting row, the hash the join carried: a chain fact, so a rescan
+rebuilds it and a reorg drops it with the row (rule 148; the staking
+block is version 7). At each sighting and at every open the wallet
+compares the two, and a join that registered other outputs is logged at
+warn with its slot. Its release is not sent
+(`ReleaseNotReady::JoinRegisteredOtherOutputs`), decided by
+`ExitRegistration`: the sighted hash against the seed's, and a missing
+derivation is its own refusal. The release also reads the record's
+`exit_outputs` from the daemon's claim reply (RPC 4.28, the reply's
+persona half). The dispatch asks the stake engine for the custody keys'
+hash and does not send when that differs from the record
+(`ReleaseNotReady::PaysUnregisteredOutputs`, the CEN-J38 mirror). The
+watch's hash is not a stand-in for the custody hash. A release the node
+refuses under CEN-J38 ends for the session
+and is not tried again; the refusal is the node's and no chain fact, so
+it is not stored, and the next open checks again. The alarm itself, the
+wallet RPC view and the GUI half are the next PR's, before alpha.14
+(`docs/FOLLOWUPS.md`).
 
 **REO-D5: the chains are forged again inside this PR.** A join is 32
 bytes longer, so Chain L and Chain M no longer parse under the new code.

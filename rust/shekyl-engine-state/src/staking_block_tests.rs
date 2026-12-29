@@ -21,6 +21,18 @@ fn anchors(persona: [u8; 32], exit: [u8; 32]) -> SlotClaimAnchors {
     postcard::from_bytes(&wire).expect("two anchors are 64 bytes")
 }
 
+/// A sighting row at `height`, whose hash is the height's bytes: two rows
+/// are equal exactly when their heights are, so a row the scan moved is
+/// seen to carry the hash of the post it found.
+fn row(height: u64) -> BondSighting {
+    let mut hash = [0u8; 32];
+    hash[..8].copy_from_slice(&height.to_le_bytes());
+    BondSighting {
+        height: BlockHeight::from_raw(height),
+        exit_outputs: ExitOutputsHash::from_bytes(hash),
+    }
+}
+
 fn populated() -> StakingBlock {
     StakingBlock {
         block_version: STAKING_BLOCK_VERSION,
@@ -33,7 +45,7 @@ fn populated() -> StakingBlock {
             (5, PCanonicalId::from_bytes([0x55; 32])),
         ]),
         slot_claim_anchors: BTreeMap::from([(3, anchors([0xa1; 32], [0xb2; 32]))]),
-        bond_sightings: BTreeMap::from([(3, BlockHeight::from_raw(987_654_321))]),
+        bond_sightings: BTreeMap::from([(3, row(987_654_321))]),
         stopped_slots: BTreeMap::from([(2, Some(BlockHeight::from_raw(123_456)))]),
     }
 }
@@ -115,14 +127,14 @@ fn debug_redacts_persona_history_rows() {
 #[test]
 fn committed_sighting_row_is_never_rewritten() {
     let mut b = StakingBlock::empty();
-    assert!(b.record_first_sighting(4, BlockHeight::from_raw(100)));
-    assert!(!b.record_first_sighting(4, BlockHeight::from_raw(200)));
-    assert_eq!(b.bond_sightings.get(&4), Some(&BlockHeight::from_raw(100)));
+    assert!(b.record_first_sighting(4, row(100)));
+    assert!(!b.record_first_sighting(4, row(200)));
+    assert_eq!(b.bond_sightings.get(&4), Some(&row(100)));
     // A LOWER height in a later call must not pull a committed bar back.
-    assert!(!b.record_first_sighting(4, BlockHeight::from_raw(40)));
-    assert_eq!(b.bond_sightings.get(&4), Some(&BlockHeight::from_raw(100)));
+    assert!(!b.record_first_sighting(4, row(40)));
+    assert_eq!(b.bond_sightings.get(&4), Some(&row(100)));
     // A different slot inserts independently.
-    assert!(b.record_first_sighting(5, BlockHeight::from_raw(200)));
+    assert!(b.record_first_sighting(5, row(200)));
 }
 
 /// The reorg edge: rows at or above the fork are orphaned evidence and
@@ -133,16 +145,16 @@ fn committed_sighting_row_is_never_rewritten() {
 #[test]
 fn discard_sightings_at_or_above_drops_orphaned_rows_only() {
     let mut b = StakingBlock::empty();
-    b.record_first_sighting(1, BlockHeight::from_raw(30));
-    b.record_first_sighting(2, BlockHeight::from_raw(50));
-    b.record_first_sighting(3, BlockHeight::from_raw(80));
+    b.record_first_sighting(1, row(30));
+    b.record_first_sighting(2, row(50));
+    b.record_first_sighting(3, row(80));
     let dropped = b.discard_sightings_at_or_above(BlockHeight::from_raw(50));
     assert_eq!(dropped, vec![2, 3], "fork at 50 orphans 50 and 80");
-    assert_eq!(b.bond_sightings.get(&1), Some(&BlockHeight::from_raw(30)));
+    assert_eq!(b.bond_sightings.get(&1), Some(&row(30)));
     assert!(!b.bond_sightings.contains_key(&2));
     // The re-scan re-sights the re-mined post at its canonical height.
-    assert!(b.record_first_sighting(2, BlockHeight::from_raw(80)));
-    assert_eq!(b.bond_sightings.get(&2), Some(&BlockHeight::from_raw(80)));
+    assert!(b.record_first_sighting(2, row(80)));
+    assert_eq!(b.bond_sightings.get(&2), Some(&row(80)));
 }
 
 /// One scan leaves the map at the heights it found. A confirmed row
@@ -154,7 +166,7 @@ fn discard_sightings_at_or_above_drops_orphaned_rows_only() {
 #[test]
 fn a_scan_writes_the_height_it_found() {
     let mut b = StakingBlock::empty();
-    let at = BlockHeight::from_raw;
+    let at = row;
     b.record_first_sighting(0, at(10));
     b.record_first_sighting(1, at(30));
     b.record_first_sighting(2, at(50));
@@ -168,7 +180,10 @@ fn a_scan_writes_the_height_it_found() {
         (5, at(40)),
         (6, at(25)),
     ]);
-    let update = b.apply_scan_sightings(&(at(20)..at(80)), &sighted);
+    let update = b.apply_scan_sightings(
+        &(BlockHeight::from_raw(20)..BlockHeight::from_raw(80)),
+        &sighted,
+    );
     assert_eq!(update.removed, vec![3]);
     assert_eq!(update.rewritten, vec![2, 5]);
     assert_eq!(
@@ -192,16 +207,49 @@ fn a_scan_writes_the_height_it_found() {
     );
 }
 
+/// The scan that reads a post again rebuilds its row's hash, at the same
+/// height too: the hash is a chain fact (rule 148), and a stored row that
+/// disagrees with the post the chain holds takes the post's. A row whose
+/// post the scan found unchanged is not rewritten.
+///
+/// Red edit: keep an in-range row whenever the scan found its slot at the
+/// same height, and slot 1 keeps the stale hash.
+#[test]
+fn a_scan_rebuilds_the_hash_of_a_post_it_reads_again() {
+    let mut b = StakingBlock::empty();
+    let stale = BondSighting {
+        height: BlockHeight::from_raw(30),
+        exit_outputs: ExitOutputsHash::from_bytes([0xA7; 32]),
+    };
+    b.record_first_sighting(0, row(25));
+    b.record_first_sighting(1, stale);
+    let update = b.apply_scan_sightings(
+        &(BlockHeight::from_raw(20)..BlockHeight::from_raw(40)),
+        &BTreeMap::from([(0, row(25)), (1, row(30))]),
+    );
+    assert_eq!(update.rewritten, vec![1]);
+    assert!(update.removed.is_empty());
+    assert_eq!(b.bond_sightings.get(&0), Some(&row(25)));
+    assert_eq!(
+        b.bond_sightings.get(&1),
+        Some(&row(30)),
+        "the row takes the hash the chain's post carries"
+    );
+}
+
 /// `record_first_sighting` refuses to lower a row. The scan still
 /// writes the height it found when that insert ran first. Red edit:
 /// leave the unread row unchanged inside `apply_scan_sightings`.
 #[test]
 fn a_scan_rewrites_a_row_an_insert_refused_to_lower() {
     let mut b = StakingBlock::empty();
-    let at = BlockHeight::from_raw;
+    let at = row;
     b.record_first_sighting(5, at(95));
     assert!(!b.record_first_sighting(5, at(40)));
-    let update = b.apply_scan_sightings(&(at(20)..at(80)), &BTreeMap::from([(5, at(40))]));
+    let update = b.apply_scan_sightings(
+        &(BlockHeight::from_raw(20)..BlockHeight::from_raw(80)),
+        &BTreeMap::from([(5, at(40))]),
+    );
     assert_eq!(update.rewritten, vec![5]);
     assert_eq!(b.bond_sightings.get(&5), Some(&at(40)));
     assert!(!b.record_first_sighting(5, at(40)));
@@ -420,7 +468,11 @@ proptest! {
             (any::<[u8; 32]>(), any::<[u8; 32]>()),
             0..8,
         ),
-        sightings in proptest::collection::btree_map(any::<u32>(), any::<u64>(), 0..8),
+        sightings in proptest::collection::btree_map(
+            any::<u32>(),
+            (any::<u64>(), any::<[u8; 32]>()),
+            0..8,
+        ),
         stopped in proptest::collection::btree_map(
             any::<u32>(),
             proptest::option::of(any::<u64>()),
@@ -442,7 +494,15 @@ proptest! {
                 .collect(),
             bond_sightings: sightings
                 .into_iter()
-                .map(|(k, v)| (k, BlockHeight::from_raw(v)))
+                .map(|(k, (height, hash))| {
+                    (
+                        k,
+                        BondSighting {
+                            height: BlockHeight::from_raw(height),
+                            exit_outputs: ExitOutputsHash::from_bytes(hash),
+                        },
+                    )
+                })
                 .collect(),
             stopped_slots: stopped
                 .into_iter()

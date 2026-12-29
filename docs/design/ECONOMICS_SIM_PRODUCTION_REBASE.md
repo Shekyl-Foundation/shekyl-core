@@ -6179,6 +6179,12 @@ No market claim has settled at this height.
 | Drain | 2 → 2 | 20,387 | 1.891996 | 4 → 2 | 33,859 | 3.142251 |
 | Four fixed fees excluding claim | | | **9.300634** | | | **7.711736** |
 
+Since 2026-12-26 the market post carries the registered exit-outputs
+hash (`REGISTERED_EXIT_OUTPUTS.md` REO-D1), 32 bytes more: the same post
+now weighs 24,955 and pays 2.315924 SKL, so each fixed total rises by
+0.002969 SKL. The sim's two quote tests pin the new figures; the table
+is the reading at the alpha.13 tip.
+
 The first column uses the wallet's `PLaneShape` conventions for a
 market stake. The alpha.13 entry command selects a complete tree.
 On this path

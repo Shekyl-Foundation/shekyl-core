@@ -38,6 +38,15 @@ pub enum KeyError {
         /// (named at the call site, not synthesized).
         detail: &'static str,
     },
+    /// A persona bundle's slot is not in the exit-key set the open
+    /// derived, so the bundle has no exit destination to carry. The open
+    /// names both sets in one function (`OpenSlots`), so this is a defect
+    /// in that naming, never a property of the seed or the file.
+    #[error("persona slot {slot} has a bundle and no exit keys")]
+    BundleSlotWithoutExitKeys {
+        /// The bundle's slot.
+        slot: u32,
+    },
 }
 
 // --- KeyEngine runtime ops -------------------------------------------------

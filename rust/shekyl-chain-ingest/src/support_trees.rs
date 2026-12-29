@@ -147,7 +147,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
             BlockHeight::from_raw(FIRST_POST_COINBASE),
             join_height,
             FEE,
-            Some(&persona.join(shard_set(vec![0]), ENDPOINT)),
+            Some(&persona.join(shard_set(vec![0]), ENDPOINT, spender.network())),
             &recipient,
         );
         let PersonaPair {
@@ -165,7 +165,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
                     BlockHeight::from_raw(coinbase),
                     join_height,
                     FEE,
-                    Some(&tree.join(complete_tree(), ENDPOINT)),
+                    Some(&tree.join(complete_tree(), ENDPOINT, spender.network())),
                 )
             })
             .collect();
@@ -387,7 +387,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
 
     // The released record stays, so the persona cannot join again (J14,
     // `RecordExists`), and a former tree never becomes a pair in `D`.
-    let rejoin = released.join(shard_set(vec![0]), ENDPOINT);
+    let rejoin = released.join(shard_set(vec![0]), ENDPOINT, spender.network());
     let rejoining = spender.spend_coinbase_posting(
         drive.scenario.wallet(),
         BlockHeight::from_raw(REJOIN_COINBASE),

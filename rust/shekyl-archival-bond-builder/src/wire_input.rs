@@ -33,10 +33,12 @@ pub fn bond_post_input(vin: &ArchivalBondPostVin) -> Input {
             bond_spend_pk,
             receipt_sign_pk,
             endpoint,
+            exit_outputs,
         } => BondPostKind::JoinMarket {
             bond_spend_pk: bond_spend_pk.clone(),
             receipt_sign_pk: receipt_sign_pk.clone(),
             endpoint: *endpoint,
+            exit_outputs: *exit_outputs,
         },
         BondKind::Reinstate | BondKind::Release => BondPostKind::Other(vin.kind.tag() as u8),
     };
@@ -115,6 +117,7 @@ mod tests {
                     [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
                 ),
                 endpoint: [0xE0; 32],
+                exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0xE1; 32]),
             },
             tree(),
         ));
@@ -126,6 +129,7 @@ mod tests {
                     [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN]
                 ),
                 endpoint: [0xE0; 32],
+                exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0xE1; 32]),
             }
         );
         assert_eq!(join.holdings, Holdings::CompleteTree);

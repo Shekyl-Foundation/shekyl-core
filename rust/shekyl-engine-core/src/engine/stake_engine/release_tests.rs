@@ -49,7 +49,24 @@ fn ready() -> ReleaseRecordState {
         // recorded by, derived as the predicate derives it.
         read_at: passes_recorded_from(STOPPED_AT),
         served_until: Some(STOPPED_AT),
+        registered_exit_outputs: REGISTERED,
     }
+}
+
+/// The hash the record-state tests' records registered, and the hash their
+/// release pays: one value, so the J38 mirror passes unless a test moves one.
+const REGISTERED: ExitOutputsHash = ExitOutputsHash::from_bytes([0x5e; 32]);
+
+/// Another hash: a join that registered outputs this release does not pay.
+const OTHER_OUTPUTS: ExitOutputsHash = ExitOutputsHash::from_bytes([0xa7; 32]);
+
+/// The hash `slot`'s release pays, from the custody keys the actor tests'
+/// stake engine holds for it.
+fn registered_by(slot: u32) -> ExitOutputsHash {
+    derive_bundle(slot)
+        .custody
+        .exit_outputs_hash()
+        .expect("the custody keys hash their release")
 }
 
 /// A stop so far below the height the actor tests' records are read at
@@ -90,6 +107,7 @@ fn bonded_source(kind: HoldingsKind, tip: BlockHeight, last_served: ServeAnchor)
                 bonded_total_atomic: BONDED_TOTAL,
                 bad_interval_count: 0,
                 last_served,
+                exit_outputs: REGISTERED,
             }),
             epochs: vec![],
         },
@@ -127,7 +145,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
         let record =
             ReleaseRecordState::from_claim_source(&fetched, Some(stopped)).expect("a bond record");
         assert_eq!(
-            record.ensure_exit_ready(),
+            record.ensure_exit_ready(REGISTERED),
             Err(ReleaseNotReady::LastPassesInFlight {
                 served_until: stopped,
                 read_at: tip,
@@ -146,7 +164,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
         "premise: the wait ends inside the late pass's own cooldown"
     );
     assert_eq!(
-        record.ensure_exit_ready(),
+        record.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::CooldownNotElapsed {
             last_served: ServeAnchor::ServedAt(served_in),
             current_settlement_epoch: settled,
@@ -159,7 +177,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
     let fetched = bonded_source(kind, ready_from, ServeAnchor::OutsideWindow);
     ReleaseRecordState::from_claim_source(&fetched, Some(stopped))
         .expect("a bond record")
-        .ensure_exit_ready()
+        .ensure_exit_ready(REGISTERED)
         .expect("with its last passes recorded and none in the window, the exit is ready");
 }
 
@@ -207,7 +225,7 @@ fn a_persona_with_no_recorded_serving_end_is_not_ready() {
     let mut r = ready();
     r.served_until = None;
     assert_eq!(
-        r.ensure_exit_ready(),
+        r.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::ServingEndNotRecorded)
     );
     // The same through the constructor every production caller uses.
@@ -219,7 +237,7 @@ fn a_persona_with_no_recorded_serving_end_is_not_ready() {
     assert_eq!(
         ReleaseRecordState::from_claim_source(&fetched, None)
             .expect("a bond record")
-            .ensure_exit_ready(),
+            .ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::ServingEndNotRecorded)
     );
 }
@@ -233,15 +251,49 @@ fn consensus_refusals_come_before_the_wait_for_the_last_passes() {
     cooling.read_at = STOPPED_AT;
     cooling.current_settlement_epoch = 4;
     assert!(matches!(
-        cooling.ensure_exit_ready(),
+        cooling.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::CooldownNotElapsed { .. })
     ));
     let mut slashed = ready();
     slashed.bonded_total_atomic = 0;
     slashed.served_until = None;
     assert_eq!(
-        slashed.ensure_exit_ready(),
+        slashed.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::NothingToRelease)
+    );
+}
+
+/// A release against a record that registered other outputs is not sent
+/// (Rick's test 3, 2026-12-27). The record comparison is the custody hash
+/// against the record, and the sighting is not this function's. It is
+/// ordered as consensus orders it: after the cooldown (J16), before the
+/// wallet's own wait. Red edit: delete the `registered_exit_outputs`
+/// comparison from `pays_registered`, and the first read comes back `Ok(())`.
+#[test]
+fn a_release_against_a_record_with_another_hash_is_not_sent() {
+    let mut r = ready();
+    r.registered_exit_outputs = OTHER_OUTPUTS;
+    assert_eq!(
+        r.ensure_exit_ready(REGISTERED),
+        Err(ReleaseNotReady::PaysUnregisteredOutputs)
+    );
+
+    let mut cooling = r;
+    cooling.current_settlement_epoch = 4;
+    assert!(
+        matches!(
+            cooling.ensure_exit_ready(REGISTERED),
+            Err(ReleaseNotReady::CooldownNotElapsed { .. })
+        ),
+        "J16 before J38, as consensus orders them"
+    );
+
+    let mut waiting = r;
+    waiting.served_until = None;
+    assert_eq!(
+        waiting.ensure_exit_ready(REGISTERED),
+        Err(ReleaseNotReady::PaysUnregisteredOutputs),
+        "consensus's refusal before the wallet's wait"
     );
 }
 
@@ -260,7 +312,7 @@ fn the_wait_for_the_last_passes_renders_no_height() {
 #[test]
 fn a_ready_record_passes_every_precondition() {
     ready()
-        .ensure_exit_ready()
+        .ensure_exit_ready(REGISTERED)
         .expect("a ready record must not be refused");
 }
 
@@ -269,7 +321,7 @@ fn a_full_interval_log_is_refused_with_its_bound() {
     let mut r = ready();
     r.bad_interval_count = MAX_BOND_BAD_INTERVALS;
     assert_eq!(
-        r.ensure_exit_ready(),
+        r.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::IntervalLogFull {
             count: MAX_BOND_BAD_INTERVALS,
             max: MAX_BOND_BAD_INTERVALS,
@@ -296,7 +348,7 @@ fn the_refusal_order_is_the_verifiers_where_two_conditions_both_hold() {
     r.bonded_total_atomic = 0;
     r.bad_interval_count = MAX_BOND_BAD_INTERVALS;
     assert_eq!(
-        r.ensure_exit_ready(),
+        r.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::NothingToRelease),
         "both conditions hold; the verifier names the balance first"
     );
@@ -306,13 +358,13 @@ fn the_refusal_order_is_the_verifiers_where_two_conditions_both_hold() {
     let mut only_zero = ready();
     only_zero.bonded_total_atomic = 0;
     assert_eq!(
-        only_zero.ensure_exit_ready(),
+        only_zero.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::NothingToRelease)
     );
     let mut only_full = ready();
     only_full.bad_interval_count = MAX_BOND_BAD_INTERVALS;
     assert_eq!(
-        only_full.ensure_exit_ready(),
+        only_full.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::IntervalLogFull {
             count: MAX_BOND_BAD_INTERVALS,
             max: MAX_BOND_BAD_INTERVALS,
@@ -425,6 +477,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             bonded_total_atomic: BONDED_TOTAL,
             bad_interval_count: 0,
             last_served: ServeAnchor::ServedAt(4),
+            exit_outputs: registered_by(slot),
         }),
         epochs: vec![],
     };
@@ -522,6 +575,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
                 bonded_total_atomic: BONDED_TOTAL,
                 bad_interval_count: 0,
                 last_served: ServeAnchor::ServedAt(4),
+                exit_outputs: registered_by(slot),
             }),
             epochs: vec![],
         },
@@ -652,6 +706,91 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
         .expect("the debit auth must verify under bond_spend_pk");
 }
 
+/// The actor builds no release for a record that registered other outputs
+/// than its custody keys pay (Rick's test 3, 2026-12-27), and builds one for
+/// the record that registered them: the hash it checks is the custody keys',
+/// never the record's own. Red edit: in `release_half`, check the record
+/// against its own hash (`paying = msg.record.registered_exit_outputs`), and
+/// the first record assembles.
+#[tokio::test]
+async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
+    let slot = 5u32;
+    let stake = spawn_over(&[slot], &[], Some(slot));
+    let p_slot = PSlot::from_raw(slot);
+    let pays = stake
+        .release_outputs_hash(p_slot)
+        .await
+        .expect("the custody keys' hash");
+    assert_eq!(
+        pays,
+        registered_by(slot),
+        "the release pays the custody keys' hash, which is the hash the dispatch asks for"
+    );
+    let mine = stake
+        .persona_canonical_id(p_slot)
+        .await
+        .expect("project this persona's canonical id");
+    let record = |exit_outputs| {
+        ClaimSourceFor::for_test(
+            mine,
+            EmissionClaimSource {
+                chain_height: ChainCount::from_raw(30001),
+                tip_hash: crate::engine::test_support::test_block_hash_at(30_000),
+                current_settled_epoch: 4 + RELEASE_COOLDOWN_EPOCHS,
+                bond: Some(BondContext {
+                    join_settlement_epoch: 1,
+                    holdings: HoldingsDescriptor {
+                        kind: HoldingsKind::ShardSetCompact,
+                        shard_ids: ShardSet::new(vec![4]).expect("one shard"),
+                    },
+                    claimed_settlement_epochs: vec![1],
+                    bonded_total_atomic: BONDED_TOTAL,
+                    bad_interval_count: 0,
+                    last_served: ServeAnchor::ServedAt(4),
+                    exit_outputs,
+                }),
+                epochs: vec![],
+            },
+        )
+    };
+
+    let (funding, tree_ctx) = exit_funding(slot);
+    let err = stake
+        .assemble_release(AssembleRelease {
+            p_slot,
+            record: ReleaseRecordState::from_claim_source(&record(OTHER_OUTPUTS), LONG_STOPPED)
+                .expect("bond record"),
+            funding,
+            tree_ctx: tree_ctx.clone(),
+            exit: exit_at_test_fee(),
+        })
+        .await
+        .expect_err("a record that registered other outputs builds no release");
+    assert!(
+        matches!(
+            err,
+            StakeEngineError::ReleaseNotReady(ReleaseNotReady::PaysUnregisteredOutputs)
+        ),
+        "expected PaysUnregisteredOutputs, got {err:?}"
+    );
+
+    let (funding, _) = exit_funding(slot);
+    stake
+        .assemble_release(AssembleRelease {
+            p_slot,
+            record: ReleaseRecordState::from_claim_source(
+                &record(registered_by(slot)),
+                LONG_STOPPED,
+            )
+            .expect("bond record"),
+            funding,
+            tree_ctx,
+            exit: exit_at_test_fee(),
+        })
+        .await
+        .expect("the record that registered this persona's outputs assembles");
+}
+
 /// A record read for one persona cannot be spent through another's slot.
 ///
 /// The constructor is what makes this hard to get wrong — record facts and
@@ -677,6 +816,7 @@ fn the_record_carries_the_persona_it_was_read_for() {
             bonded_total_atomic: 2_250_000_000,
             bad_interval_count: 1,
             last_served: ServeAnchor::ServedAt(4),
+            exit_outputs: REGISTERED,
         }),
         epochs: vec![],
     };
@@ -734,7 +874,7 @@ fn a_record_served_at_epoch_zero_is_refused_by_its_own_anchor() {
     r.current_settlement_epoch = 0;
 
     let err = r
-        .ensure_exit_ready()
+        .ensure_exit_ready(REGISTERED)
         .expect_err("a record inside its cooldown must be refused");
     assert_eq!(
         err,
@@ -763,14 +903,14 @@ fn the_cooldown_boundary_is_refused_below_and_allowed_at() {
     let boundary = 4 + RELEASE_COOLDOWN_EPOCHS;
     r.current_settlement_epoch = boundary - 1;
     assert_eq!(
-        r.ensure_exit_ready(),
+        r.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::CooldownNotElapsed {
             last_served: ServeAnchor::ServedAt(4),
             current_settlement_epoch: boundary - 1,
         })
     );
     r.current_settlement_epoch = boundary;
-    r.ensure_exit_ready()
+    r.ensure_exit_ready(REGISTERED)
         .expect("the boundary epoch itself is elapsed");
 }
 
@@ -783,7 +923,7 @@ fn a_record_outside_the_window_is_ready_at_any_epoch() {
     let mut r = ready();
     r.last_served = ServeAnchor::OutsideWindow;
     r.current_settlement_epoch = 0;
-    r.ensure_exit_ready().expect(
+    r.ensure_exit_ready(REGISTERED).expect(
         "no recorded pass in the window, and the last passes all recorded, leaves no anchor to wait for",
     );
 }
