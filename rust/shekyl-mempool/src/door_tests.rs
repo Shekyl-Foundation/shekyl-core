@@ -27,7 +27,7 @@ fn judged(tx: &shekyl_wire::Transaction) -> Judged {
             &view,
             &at,
             &KeyImages::default(),
-            &shekyl_chain_rules::HARNESS_NETWORK_ID,
+            &shekyl_chain_rules::HARNESS_NETWORK,
             &AdmissionPolicy::GENESIS,
             crate::Kept::default(),
         ) {

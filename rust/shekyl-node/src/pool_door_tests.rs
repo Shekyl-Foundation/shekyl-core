@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK_ID};
+use shekyl_chain_rules::{AdmissionPolicy, RuleSet, HARNESS_NETWORK};
 use shekyl_chain_store::store::{ChainStore, SnapshotView};
 use shekyl_levin::{ResponseTxpoolComplementSize, CAP_RESPONSE_TXPOOL_COMPLEMENT};
 use shekyl_mempool::owner::{spawn, Capacity, Outside, OwnerParts, OwnerThread, PoolRead, PoolRow};
@@ -386,7 +386,7 @@ impl HeldBehind {
             Arc::new(ChainStore::create(dir.path().join("chain"), epoch).expect("an empty chain"));
         let pool = {
             let snap = store.begin_read().expect("read");
-            Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK_ID).expect("an empty pool")
+            Pool::empty(&SnapshotView::new(&snap), HARNESS_NETWORK).expect("an empty pool")
         };
         let permits = shekyl_processor_budget::testing::floor_budget();
         let owner = spawn(OwnerParts {

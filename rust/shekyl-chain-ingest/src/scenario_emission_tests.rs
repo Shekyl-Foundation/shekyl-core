@@ -100,7 +100,7 @@ use crate::scenario_shard::{
 use crate::schedule::ChainRules;
 use crate::support_trees::{drive_support_trees, price_trees_claim};
 use shekyl_harness_spender::{Linked, Owner, Recipient, Spender};
-use shekyl_network::{Network, NetworkId};
+use shekyl_network::Network;
 
 use shekyl_daemon_rpc::submit::SubmitCaller;
 use shekyl_mempool::owner::Answer;
@@ -144,7 +144,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         rules,
         closed,
     } = chain_l::resume_at("scenario-emission-claim", "shard-0-closed").await;
-    let network = scenario.network_id();
+    let network = scenario.network();
     let [closed] = closed.as_slice() else {
         panic!("one shard closed");
     };
@@ -343,7 +343,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         other.input,
         terms.clone(),
         FEE,
-        &backing.network,
+        &network,
         &backing.tree,
     );
     assert_eq!(claim.persona, persona.id());
@@ -526,7 +526,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         twin_other.input,
         terms.clone(),
         FEE,
-        &twin_backing.network,
+        &network,
         &twin_backing.tree,
     );
     let twin_tx = Transaction::from_bytes(&twin.bytes).expect("the twin's bytes parse");
@@ -557,7 +557,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             other.input,
             terms,
             FEE,
-            &backing.network,
+            &network,
             &backing.tree,
         );
         Transaction::from_bytes(&broken.bytes).expect("the broken claim's bytes parse")
@@ -679,7 +679,7 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
     // connect.
     let (mut scenario, mut mined, rules, filled) =
         forged_fill::connect("scenario-emission-support-trees", settled_epoch(), 1).await;
-    let network = scenario.network_id();
+    let network = scenario.network();
     let [closed] = filled.closed.as_slice() else {
         panic!("one shard closed");
     };
@@ -809,7 +809,7 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
 fn the_claims_proofs_are_verified_once(
     store: &ChainStore,
     rules: &ChainRules,
-    network: NetworkId,
+    network: shekyl_network::ChainNetwork,
     claim: &Transaction,
     other: &Transaction,
 ) {
@@ -840,7 +840,7 @@ fn the_claims_proofs_are_verified_once(
     // claim is not this fact's, so J25 verifies its proofs there, and
     // they were framed under this network. Step 2 is handed the pass
     // step 1 proved on this network, so J25 is the row that refuses.
-    let elsewhere = Network::Testnet.network_id();
+    let elsewhere = Network::Testnet.chain_network();
     assert_ne!(elsewhere, network, "the scenario is not on testnet");
     let pass = judge_lone_stateless(claim, &rule_set, &network, at.claims(), None)
         .expect("step 1 admits the claim");

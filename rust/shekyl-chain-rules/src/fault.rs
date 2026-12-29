@@ -44,7 +44,7 @@
 use core::fmt;
 
 use shekyl_fcmp::LeafInput;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::{
     BlockHash, BlockHeight, GlobalOutputIndex, PCanonicalId, SettlementEpoch, ShardId,
 };
@@ -119,17 +119,18 @@ pub enum Stale {
         /// Whether `form` may be run again.
         retry: Retry,
     },
-    /// The network id `form` bound every signature and proof under is not
-    /// the id `validate` was given (`trust.network_id()`). A signature is
-    /// valid on one network (NI-Q4). A mismatch means the two stages
-    /// described different networks — a driver defect, the same class as
-    /// [`Self::RuleSet`]. A fault, never a refusal. The id is sixteen
-    /// bytes, so both values travel by value.
+    /// The network `form` bound every signature, proof and persona id under
+    /// is not the network `validate` was given (`trust.network()`): its
+    /// name, its id or both differ. A signature is valid on one network
+    /// (NI-Q4), and a persona's id is framed under one name. A mismatch
+    /// means the two stages described different networks — a driver
+    /// defect, the same class as [`Self::RuleSet`]. A fault, never a
+    /// refusal. The value is thirty-two bytes, so both travel by value.
     Network {
         /// What `form` bound.
-        formed_under: NetworkId,
+        formed_under: ChainNetwork,
         /// What `validate` was given.
-        in_force: NetworkId,
+        in_force: ChainNetwork,
         /// Whether `form` may be run again.
         retry: Retry,
     },

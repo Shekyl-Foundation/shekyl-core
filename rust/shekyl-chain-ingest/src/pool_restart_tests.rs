@@ -17,7 +17,7 @@ use crate::pool_door_tests::{matured, paying_the_floor};
 
 /// An empty pool over the scenario's chain, as a starting node makes one.
 fn empty_pool(view: &shekyl_chain_store::store::SnapshotView<'_>) -> Pool {
-    Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read")
+    Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read")
 }
 
 /// Two spends held, one shown; a block mines the other; the reconcile at

@@ -243,6 +243,7 @@ mod end_to_end {
         let stake = spawn_over(&[0], &[], None);
         let keys = derive_bundle(0);
         let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
+            &keys.net().name_id(),
             &keys
                 .custody
                 .hybrid_sign_pk

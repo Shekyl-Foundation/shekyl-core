@@ -10,7 +10,7 @@ use super::*;
 use crate::account::{Network, MASTER_SEED_BYTES};
 use crate::archival_p::{
     derive_archival_p_keys, derive_control_key, derive_exit_keys, derive_release_tx_key_seed,
-    ExitKeys,
+    derive_slot_claim_anchors, ExitKeys,
 };
 use crate::kem::{ML_KEM_768_CT_LEN, X25519_KEM_CT_LEN};
 use crate::leaf_commitment::PQC_LEAF_POINT_LEN;
@@ -53,27 +53,23 @@ fn public_material(net: Network, slot: u32) -> Vec<(&'static str, Vec<u8>)> {
 }
 
 fn ahead(net: Network, slot: u32) -> [AmountFreeOutput; RELEASE_OUTPUTS] {
-    release_outputs_ahead(&release_key(net, slot), &exit(net, slot).destination())
-        .expect("the outputs build ahead")
+    release_outputs_ahead(
+        &release_key(net, slot),
+        &exit(net, slot).destination(&derive_slot_claim_anchors(&MASTER, net, slot)),
+    )
+    .expect("the outputs build ahead")
 }
 
 /// The release as a builder makes it: both outputs to the exit keys, placed
 /// by the key, paying `amounts`.
 fn built(net: Network, slot: u32, amounts: [u64; RELEASE_OUTPUTS]) -> Vec<OutputData> {
     let tx_key = release_key(net, slot);
-    let dest = exit(net, slot).destination();
+    let dest = exit(net, slot).destination(&derive_slot_claim_anchors(&MASTER, net, slot));
     tx_key
         .place(amounts.to_vec())
         .into_iter()
         .map(|(position, amount)| {
-            construct_output(
-                position,
-                dest.x25519_pk(),
-                dest.ml_kem_ek(),
-                dest.spend_pk().as_canonical_bytes(),
-                amount,
-            )
-            .expect("an output builds")
+            construct_output(position, dest.recipient(), amount).expect("an output builds")
         })
         .collect()
 }
@@ -101,6 +97,7 @@ fn exit_and_control_keys_are_not_the_personas() {
     let persona = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, NET, SLOT).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, NET, SLOT),
     )
     .expect("a persona derives");
     let exit = exit(NET, SLOT);
@@ -195,6 +192,7 @@ fn the_exit_keys_scan_the_built_release() {
     let persona = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, NET, SLOT).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, NET, SLOT),
     )
     .expect("a persona derives");
     let amounts = [700, 900];
@@ -228,8 +226,15 @@ fn the_exit_keys_scan_the_built_release() {
             &recovered.recovered_spend_key,
             keys.spend_pk().as_canonical_bytes()
         );
+        // The record binds the exit keys' anchor: the one the destination
+        // carries, which the exit keys' own scan rebuilds the entry with.
+        let anchors = derive_slot_claim_anchors(&MASTER, NET, SLOT);
         assert_eq!(
-            recovered.pqc_leaf.entry_bytes(),
+            recovered.leaf_entry(&anchors.exit()).to_bytes(),
+            output.pqc_leaf.entry_bytes()
+        );
+        assert_ne!(
+            recovered.leaf_entry(&anchors.persona()).to_bytes(),
             output.pqc_leaf.entry_bytes()
         );
         assert!(scan(

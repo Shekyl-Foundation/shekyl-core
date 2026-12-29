@@ -24,7 +24,7 @@ fn a_transaction_the_chain_holds_is_a_duplicate_and_is_not_judged() {
     let tx = listed_on(&base, [0x41; 32]);
     let chain = base.with_transaction(tx.txid_parts().hash);
     let admission = chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         pool.admit(
             tx,
             ReadScope::Shown,
@@ -47,7 +47,7 @@ fn duplicate_names_a_transaction_the_chain_carries_and_nothing_else() {
     let txid = tx.txid_parts().hash;
     let chain = base.clone().with_transaction(txid);
     let (carried, absent) = chain.with_view(|view| {
-        let pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let carried = pool.duplicate(&txid, ReadScope::Shown, &view).unwrap();
         let absent = base.with_view(|bare| pool.duplicate(&txid, ReadScope::Shown, &bare).unwrap());
         (carried, absent)
@@ -61,7 +61,7 @@ fn a_refused_transaction_leaves_no_trace() {
     let chain = spendable_chain();
     let tx = listed_on(&chain, [0x42; 32]);
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let admission = pool
             .admit_from(
                 tx,
@@ -135,7 +135,7 @@ fn an_unshown_entry_is_a_duplicate_only_to_a_caller_who_may_know() {
     let chain = spendable_chain();
     let tx = listed_on(&chain, [0x45; 32]);
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let txid = pool.plant(tx, planted(false));
         let asked = |pool: &Pool, scope| pool.duplicate(&txid, scope, &view).unwrap();
         assert_eq!(asked(&pool, ReadScope::Held), Some(Duplicate::InPool));
@@ -159,7 +159,7 @@ fn the_final_check_hides_an_unshown_entry_and_its_conflicts_only() {
     let stem = listed_on(&chain, [0x50; 32]);
     let shown = listed_on(&chain, [0x51; 32]);
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         pool.plant(stem.clone(), planted(false));
         pool.plant(shown.clone(), planted(true));
         let hides = |tx: &shekyl_wire::Transaction| pool.hides(&tx.txid_parts().hash, tx);
@@ -182,7 +182,7 @@ fn the_shown_map_follows_every_write() {
     let chain = spendable_chain();
     let (stem, shown) = (listed_on(&chain, [0x53; 32]), listed_on(&chain, [0x54; 32]));
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let stem = pool.plant(stem, planted(false));
         let shown = pool.plant(shown, planted(true));
         assert!(pool.shown_images_agree(), "held");
@@ -210,7 +210,7 @@ fn a_refill_of_a_held_entry_leaves_it_unpublished_and_a_block_publishes_it() {
     let chain = spendable_chain();
     let tx = listed_on(&chain, [0x43; 32]);
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let txid = pool.plant(tx.clone(), planted(false));
         let mut offer = |arrival, scope| {
             pool.admit_from(
@@ -252,7 +252,7 @@ fn an_unshown_entry_offered_by_a_caller_who_may_not_know_is_judged_fresh() {
     let tx = listed_on(&chain, [0x44; 32]);
     let fresh = listed_on(&chain, [0x46; 32]);
     chain.with_view(|view| {
-        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK_ID).unwrap();
+        let mut pool = Pool::empty(&view, shekyl_chain_rules::HARNESS_NETWORK).unwrap();
         let txid = pool.plant(tx.clone(), planted(false));
         let offer = |pool: &mut Pool, tx: &shekyl_wire::Transaction, scope| {
             pool.admit_from(

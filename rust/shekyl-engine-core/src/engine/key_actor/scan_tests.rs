@@ -23,6 +23,7 @@ pub(super) fn block_paying(owner: &AllKeysBlob, n: usize) -> shekyl_scanner::Sca
         n,
         &kem,
         owner.spend_pk.as_canonical_bytes(),
+        &owner.claim_anchor(),
         &shekyl_scanner::bench_fixtures::fresh_tx_key(),
     )
 }
@@ -60,10 +61,12 @@ fn the_most_outputs_a_block_holds_are_a_shape_the_scanner_takes() {
 }
 
 /// A maximum block ([`the_most_outputs_a_block_holds`]) whose every
-/// output pays the wallet whose KEM key is `kem` and spend key `spend`.
+/// output pays the wallet whose KEM key is `kem`, spend key `spend` and
+/// claim anchor `anchor`.
 fn maximum_block_to(
     kem: &shekyl_crypto_pq::kem::HybridKemPublicKey,
     spend: &[u8; 32],
+    anchor: &shekyl_crypto_pq::claim_key::ClaimAnchor,
 ) -> shekyl_scanner::ScannableBlock {
     let (outputs, txs) = the_most_outputs_a_block_holds();
     let all: Vec<_> = (0..txs)
@@ -72,6 +75,7 @@ fn maximum_block_to(
                 outputs,
                 kem,
                 spend,
+                anchor,
                 &shekyl_scanner::bench_fixtures::fresh_tx_key(),
             )
         })
@@ -126,6 +130,7 @@ async fn one_transaction_s_scan_on_this_machine() {
             outputs,
             kem,
             owner.spend_pk.as_canonical_bytes(),
+            &owner.claim_anchor(),
             &shekyl_scanner::bench_fixtures::fresh_tx_key(),
         );
         let mut steps = shekyl_scanner::bench_fixtures::scannable_block_carrying_all(&[tx])
@@ -179,7 +184,11 @@ async fn one_transaction_s_scan_on_this_machine() {
 async fn a_signing_asked_while_a_maximum_block_is_scanned_waits_one_transaction() {
     let (_, txs) = the_most_outputs_a_block_holds();
     let owner = make_blob(TEST_SEED);
-    let block = maximum_block_to(&kem_of(&owner), owner.spend_pk.as_canonical_bytes());
+    let block = maximum_block_to(
+        &kem_of(&owner),
+        owner.spend_pk.as_canonical_bytes(),
+        &owner.claim_anchor(),
+    );
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
     let cancel = tokio_util::sync::CancellationToken::new();
     let scanning = {
@@ -245,8 +254,16 @@ async fn a_maximum_block_s_scan_on_this_machine() {
     let (outputs, txs) = the_most_outputs_a_block_holds();
     let owner = make_blob(TEST_SEED);
     let other = shekyl_scanner::bench_fixtures::make_bench_wallet();
-    let ours = maximum_block_to(&kem_of(&owner), owner.spend_pk.as_canonical_bytes());
-    let theirs = maximum_block_to(&other.wallet_kem_pk, owner.spend_pk.as_canonical_bytes());
+    let ours = maximum_block_to(
+        &kem_of(&owner),
+        owner.spend_pk.as_canonical_bytes(),
+        &owner.claim_anchor(),
+    );
+    let theirs = maximum_block_to(
+        &other.wallet_kem_pk,
+        owner.spend_pk.as_canonical_bytes(),
+        &owner.claim_anchor(),
+    );
     let handle = KeyEngineHandle::spawn_for_test(make_blob(TEST_SEED));
     for (name, block, found_each) in [("ours", ours, outputs * txs), ("theirs", theirs, 0)] {
         let mut millis = Vec::with_capacity(ROUNDS);

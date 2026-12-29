@@ -33,7 +33,7 @@ use zeroize::Zeroizing;
 use shekyl_scanner::{
     bench_fixtures::{
         build_typical_case_scannable_block, build_worst_case_scannable_block, fresh_tx_key,
-        make_bench_wallet, BenchWalletKeys,
+        make_bench_wallet, BenchWalletKeys, BENCH_CLAIM_ANCHOR,
     },
     ScannableBlock, Scanner,
 };
@@ -42,6 +42,7 @@ fn fresh_scanner(wallet: &BenchWalletKeys) -> Scanner {
     Scanner::new(
         wallet.view_pair.clone(),
         Zeroizing::new(*wallet.spend_secret),
+        BENCH_CLAIM_ANCHOR,
     )
 }
 

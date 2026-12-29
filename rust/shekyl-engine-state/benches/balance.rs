@@ -26,7 +26,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Through
 use curve25519_dalek::Scalar;
 
 use shekyl_curve_primitives::Commitment;
-use shekyl_engine_state::{transfer::SPENDABLE_AGE, TransferDetails};
+use shekyl_engine_state::{transfer::SPENDABLE_AGE, LeafMark, TransferDetails};
 use shekyl_scanner::BalanceSummary;
 
 fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
@@ -55,7 +55,7 @@ fn synthetic_transfer(seed: u64, height: u64) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(height) + SPENDABLE_AGE,
-        unspendable: None,
+        leaf_mark: LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

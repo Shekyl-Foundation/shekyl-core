@@ -487,9 +487,12 @@ for a privacy gain. A bare Pedersen point in `0x07` would give it up: a
 quantum adversary opens `CM` to any key. The record is kept beside the
 point, at no circuit cost and no new primitive:
 
-    0x07 per output  =  CM (32 B)  ‖  cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h) (32 B)
+    0x07 per output  =  CM (32 B)  ‖  cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount_le_u64 ‖ r_h) (32 B)
 
-with `pk` the **canonical hybrid key bytes** (`HybridPublicKey::to_canonical_bytes`),
+with `a` the recipient's claim anchor and the amount in atomic units
+(`OKC-D2`, [`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §12.2),
+
+`pk` the **canonical hybrid key bytes** (`HybridPublicKey::to_canonical_bytes`),
 not `k` — the record exists to survive into a lattice-only world, so it
 must not depend on an Ed25519-scalar-field reduction that V4 retires;
 committing to the key bytes directly lets `PL-D5` open it at V4 without
@@ -501,8 +504,9 @@ count-pin does not cover). The hash half is **not** in the
 leaf (the leaf holds `CM.x` only, as before) and is checked by nothing live
 — exactly the status of today's `0x07` hash — but it is Keccak-chained into
 the txid and the block, so a quantum adversary cannot open it to a second
-key, and it is what `PL-D5`'s transparent claim (§7.5) opens: reveal `pk`
-and `r_h`, recompute the record, compare. What it buys is bounded and stated: nothing against
+key, and it is what `PL-D5`'s transparent claim (§7.5) opens: reveal `pk`,
+the claim keys `a` frames, the amount and `r_h`, recompute the record,
+compare. What it buys is bounded and stated: nothing against
 theft in the live path (`PL-D2`), nothing for privacy, and nothing `PL-D4`
 does not supersede; it protects the migration path for every output created
 before `PL-D4` lands — and with `PL-D4` ruled to V4 (§6.5) that is **every
@@ -735,9 +739,11 @@ criteria.** None. **Re-evaluation shape.** Not applicable.
 
 ### 7.5 `PL-D5` — the transparent claim (named, not designed)
 
-The thing R4 keeps possible: a claim that reveals the output, `pk` and
-`r_h`; consensus recomputes `cSHAKE256("shekyl/pqc-leaf-record-v1", pk ‖ r_h)`
-and checks it against the record half of the `0x07` value in the
+The thing R4 keeps possible: a claim that reveals the output, `pk`, the
+claim keys, the amount and `r_h`; consensus recomputes the anchor `a` from
+the claim keys and
+`cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount_le_u64 ‖ r_h)`
+([`PQ_OUTPUT_KEY_CUSTODY.md`](PQ_OUTPUT_KEY_CUSTODY.md) §5.1) and checks it against the record half of the `0x07` value in the
 Keccak-chained block, verifies the ML-DSA signature under `pk`, and marks
 the output spent transparently. That check is post-quantum binding under
 `PL-D3` + `PL-D3a` — it opens the **hash record**, which is why the record

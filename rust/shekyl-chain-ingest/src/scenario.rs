@@ -287,6 +287,7 @@ impl<P: Pow> Scenario<P> {
                     spend_public: recipient.spend_public,
                     x25519_pk: recipient.x25519_pk,
                     ml_kem_ek: recipient.ml_kem_ek.clone(),
+                    claim_anchor: recipient.claim_anchor,
                 }
             },
             params: shekyl_economics::economic_params().clone(),
@@ -614,7 +615,7 @@ impl<P: Pow> Scenario<P> {
             Ok(references) => references,
             Err(never) => match never {},
         };
-        let network = self.network_id();
+        let network = self.network();
         self.job(seed, |job| {
             form(
                 candidate,
@@ -756,7 +757,7 @@ impl<P: Pow> Scenario<P> {
                         seed: mined.seed,
                         target: mined.target,
                         references: &ReferenceClaims::EMPTY,
-                        network: self.rules.trust().network_id(),
+                        network: self.rules.trust().network(),
                     },
                     job,
                     FormAttempt::FIRST,
@@ -796,7 +797,7 @@ impl<P: Pow> Scenario<P> {
                         seed,
                         target,
                         references: &ReferenceClaims::EMPTY,
-                        network: self.rules.trust().network_id(),
+                        network: self.rules.trust().network(),
                     },
                     job,
                     FormAttempt::FIRST,
@@ -828,7 +829,7 @@ impl<P: Pow> Scenario<P> {
                         seed: block.seed,
                         target: block.target,
                         references: &ReferenceClaims::EMPTY,
-                        network: self.rules.trust().network_id(),
+                        network: self.rules.trust().network(),
                     },
                     job,
                     FormAttempt::FIRST,

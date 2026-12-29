@@ -43,9 +43,9 @@
 //!
 //! The pipeline's fetch and bond-post filter need the claimant's canonical
 //! id **before** assembly, and the id is derivable only from the persona's
-//! public identity key — actor-held state. The seam derives it from the
-//! actor's read-only projection
-//! ([`StakeEngineHandle::persona_identity`](crate::engine::stake_engine::StakeEngineHandle::persona_identity)) rather than a caller-supplied
+//! public identity key and the network's name — actor-held state. The seam
+//! reads it from the actor's read-only projection
+//! ([`StakeEngineHandle::persona_canonical_id`](crate::engine::stake_engine::StakeEngineHandle::persona_canonical_id)) rather than a caller-supplied
 //! id that could disagree with the slot (a mismatch would fetch one
 //! persona's epochs and sign with another's keys — a claim the daemon
 //! rejects, but a foot-gun the seam can simply not have). Deliberately
@@ -58,7 +58,6 @@
 
 use std::sync::Arc;
 
-use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
     PendingEmissionClaim, PendingPostState, RecordKind, SealAdmission,
@@ -119,10 +118,6 @@ pub(crate) enum EmissionClaimRequestError {
     /// [`Self::Claim`].
     #[error("stake engine: {0}")]
     Stake(#[from] StakeEngineError),
-    /// The activated persona's public identity key failed canonical
-    /// encoding — a corrupted resident key; fail closed.
-    #[error("persona identity encoding: {0}")]
-    Identity(shekyl_crypto_pq::CryptoError),
     /// The dispatch tip could not be read, and the fault names its remedy.
     /// A plain miss stays [`Self::State`]'s caller; this arm is the channel,
     /// the peer check, and a service at this computer.
@@ -348,20 +343,15 @@ where
         // (see `load_seal_basis`: reading them concurrently pairs stale funding
         // with a current generation and reopens the race the counter closes).
         // The identity fetch stays concurrent because it touches neither store.
-        let (identity, basis) = tokio::join!(
-            stake.persona_identity(p_slot),
+        let (p_canonical_id, basis) = tokio::join!(
+            stake.persona_canonical_id(p_slot),
             load_seal_basis(self_arc.clone(), &store),
         );
-        let identity = identity?;
+        let p_canonical_id = p_canonical_id?;
         let basis = basis.map_err(|e| match e {
             SealBasisError::Pending(e) => EmissionClaimRequestError::state("reserved gindexes", e),
             SealBasisError::PScan(e) => EmissionClaimRequestError::state("pscan state load", e),
         })?;
-        let bond_id_bytes = identity
-            .bond_id
-            .to_canonical_bytes()
-            .map_err(EmissionClaimRequestError::Identity)?;
-        let p_canonical_id = p_canonical_id_from_hybrid_pubkey(&bond_id_bytes);
 
         // Sealed funding records, borrowed from the loaded seal (empty when
         // no P-scan seal exists yet — a wallet that never scanned has nothing

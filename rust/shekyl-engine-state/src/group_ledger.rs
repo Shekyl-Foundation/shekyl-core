@@ -36,8 +36,10 @@
 //! - [`GROUP_LEDGER_BLOCK_VERSION`] ↔ `schemas/group_ledger_block.snap`
 //! - [`GROUP_WALLET_LEDGER_FORMAT_VERSION`] ↔ `schemas/group_wallet_ledger.snap`
 //!
-//! Version 2 of each is this layout: the block's tip is `None` until the
-//! first block is scanned.
+//! Version 2 of each: the block's tip is `None` until the first block is
+//! scanned. Version 3 of each is this layout: a coin keeps whether its
+//! record differs beside the group's leaf point (`record_differs`,
+//! `PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
 
 use std::collections::HashSet;
 
@@ -62,13 +64,16 @@ use crate::tx_meta_block::TxMetaBlock;
 /// Version of [`GroupLedgerBlock`]'s layout. Bumps with
 /// `schemas/group_ledger_block.snap`; a file of another version is refused,
 /// not migrated (pre-genesis, rule 15). Version 2: a block that has scanned
-/// nothing has no tip, so a group's first scan reads genesis.
-pub const GROUP_LEDGER_BLOCK_VERSION: u32 = 2;
+/// nothing has no tip, so a group's first scan reads genesis. Version 3: a
+/// coin keeps whether its record differs beside the group's leaf point
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5); a version-2 block is refused and the
+/// group's ledger is scanned again.
+pub const GROUP_LEDGER_BLOCK_VERSION: u32 = 3;
 
 /// Version of [`GroupWalletLedger`]'s layout. Bumps with
-/// `schemas/group_wallet_ledger.snap`. Version 2 carries version 2 of
+/// `schemas/group_wallet_ledger.snap`. Version 3 carries version 3 of
 /// [`GroupLedgerBlock`].
-pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 2;
+pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 3;
 
 /// Stable name of the load-time check that a group ledger's outputs are a
 /// set: one output key, and one key image, each.
@@ -147,6 +152,7 @@ pub struct GroupCoin {
     source_ciphertext: HybridCiphertext,
     leaf_point: [u8; 32],
     committed_form: CommittedForm,
+    record_differs: bool,
     own_ciphertext: HybridCiphertext,
     spent: Option<SpentAt>,
 }
@@ -171,6 +177,7 @@ impl GroupCoin {
             },
             leaf_point: *receipt.leaf_point(),
             committed_form: CommittedForm(receipt.committed_form().clone()),
+            record_differs: receipt.record_differs(),
             own_ciphertext: HybridCiphertext {
                 x25519: *receipt.own_x25519_ct(),
                 ml_kem: receipt.own_ml_kem_ct().to_vec(),
@@ -239,6 +246,13 @@ impl GroupCoin {
     #[must_use]
     pub fn committed_form(&self) -> &MultisigCommittedForm {
         &self.committed_form.0
+    }
+    /// The published record differs beside the group's leaf point
+    /// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5): the coin is the group's and
+    /// spendable, and marked to be moved.
+    #[must_use]
+    pub fn record_differs(&self) -> bool {
+        self.record_differs
     }
     /// This member's own `0x0D` ciphertext: its per-output signing key
     /// comes from it.

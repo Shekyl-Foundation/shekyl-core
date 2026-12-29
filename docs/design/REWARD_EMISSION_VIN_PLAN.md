@@ -277,7 +277,7 @@ the vin signs it:
 emission_auth_msg = cSHAKE256(
   customization = "shekyl/archival-emission-auth-v1",
   input = length-prefixed (TupleHash-style) concat, in order, of:
-    P_canonical_id            // 32 B = §6.1 cSHAKE(P_pubkey) — pseudonym identity
+    P_canonical_id            // 32 B = §6.1 frame(archival-p-id-v2, name_id, [P_pubkey]) — pseudonym identity
     P_pubkey.canonical_bytes  // exact hybrid key (no substitution)
     holdings_digest           // canonical HoldingsDescriptor encoding
     settlement_epochs         // exact claimed set, count-prefixed (epoch replay)
@@ -311,7 +311,7 @@ Hash family: **cSHAKE256**, matching the §6.1 `P_canonical_id` derivation
 `17-dependency-discipline.mdc`). This is a vin-layer consensus digest, **not**
 an FCMP transcript challenge, so it correctly joins the cSHAKE/archival family
 rather than the Blake2b FCMP transcript family — no new hash family enters
-either path. Domain tag distinct from §6.1's `shekyl/archival-p-id-v1` and from
+either path. Domain tag distinct from §6.1's `shekyl/archival-p-id-v2` and from
 the membership transcript tags.
 
 Open sub-questions for the round: (1) is **Auth-P** necessary, or is the

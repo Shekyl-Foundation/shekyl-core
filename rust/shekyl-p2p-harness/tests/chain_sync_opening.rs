@@ -239,6 +239,7 @@ async fn during_the_opening_a_local_block_connects_and_is_not_relayed() {
             spend_public: recipient.spend_public,
             x25519_pk: recipient.x25519_pk,
             ml_kem_ek: recipient.ml_kem_ek.clone(),
+            claim_anchor: recipient.claim_anchor,
         }
     };
     let mut node = Node::start_mining(

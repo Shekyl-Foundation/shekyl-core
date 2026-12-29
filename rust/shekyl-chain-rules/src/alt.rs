@@ -328,11 +328,11 @@ pub fn alt_against<'id, H: AltChainView<'id>>(
             retry: formed.attempt().next(),
         }));
     }
-    let network = formed.network_id();
-    if network != trust.network_id() {
+    let network = formed.network();
+    if network != trust.network() {
         return Err(Fault::Stale(Stale::Network {
             formed_under: network,
-            in_force: trust.network_id(),
+            in_force: trust.network(),
             retry: formed.attempt().next(),
         }));
     }

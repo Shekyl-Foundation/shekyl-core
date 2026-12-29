@@ -31,6 +31,7 @@ use shekyl_archival_retention::{
     p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin,
     BondPostKind as RetentionBondPostKind,
 };
+use shekyl_network::NameId;
 use shekyl_types::{BlockHash, TxHash};
 use shekyl_wire::transaction::{BondPost, BondPostKind, Ct, Input, Transaction, MAX_TX_SIZE};
 
@@ -96,11 +97,12 @@ impl ParsedSubmission {
     /// The emission vin's derived claimant id + claimed epochs — the
     /// Phase-B probe key for a [`SubmitTxKind::Emission`] submission
     /// (§8.7.2 row E6; the claim is independently re-derived by the
-    /// verifier's E2 auth-binding leg).
-    pub fn emission_probe(&self) -> Option<([u8; 32], &[u64])> {
+    /// verifier's E2 auth-binding leg), derived under the name of the
+    /// network the engine judges on (`name`).
+    pub fn emission_probe(&self, name: &NameId) -> Option<([u8; 32], &[u64])> {
         self.emission_vin.as_ref().map(|vin| {
             (
-                *p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey).as_bytes(),
+                *p_canonical_id_from_hybrid_pubkey(name, &vin.p_pubkey).as_bytes(),
                 vin.settlement_epochs.as_slice(),
             )
         })
@@ -127,16 +129,17 @@ impl ParsedSubmission {
         })
     }
 
-    /// What the two readings ask, off these bytes.
+    /// What the two readings ask, off these bytes, on the network named
+    /// `name`.
     #[must_use]
-    pub fn probes(&self) -> Probes {
+    pub fn probes(&self, name: &NameId) -> Probes {
         Probes {
             txid: self.txid,
             key_images: self.key_images.clone(),
             reference_block: self.reference_block,
             bond: self.bond_probe(),
             emission: self
-                .emission_probe()
+                .emission_probe(name)
                 .map(|(id, epochs)| (shekyl_types::PCanonicalId::from_bytes(id), epochs.to_vec())),
         }
     }

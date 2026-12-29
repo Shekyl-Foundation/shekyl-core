@@ -183,7 +183,7 @@ async fn sign_message_round_trips_through_wallet_file() {
     // a verify-failed answer.
     assert!(matches!(
         verify_message(network, "not-an-address", message, &armored),
-        Err(VerifyMessageError::InvalidAddress)
+        Err(VerifyMessageError::InvalidAddress(_))
     ));
 
     // Classical-only display form: the bound segment cannot be rebuilt.
@@ -192,7 +192,15 @@ async fn sign_message_round_trips_through_wallet_file() {
         .expect("classical display form");
     assert!(matches!(
         verify_message(network, &classical, message, &armored),
-        Err(VerifyMessageError::ClassicalOnly)
+        Err(VerifyMessageError::InvalidAddress(
+            shekyl_address::AddressClass::DisplayOnly
+        ))
+    ));
+    assert!(matches!(
+        verify_message(network, &classical.to_ascii_uppercase(), message, &armored),
+        Err(VerifyMessageError::InvalidAddress(
+            shekyl_address::AddressClass::DisplayOnly
+        ))
     ));
 
     wallet.close(&creds).await.expect("close");
@@ -235,8 +243,9 @@ async fn sign_message_outer_with_real_keys() {
         crate::engine::prover_owner::ProverHandle::spawn(),
     );
 
-    let segment = shekyl_address::BoundClassicalSegment::from_address_parts(&classical, &ml_kem_ek)
-        .expect("segment assembles");
+    let segment =
+        shekyl_address::BoundClassicalSegment::from_address_parts(network, &classical, &ml_kem_ek)
+            .expect("segment assembles");
 
     let message = b"actor end to end";
     let (preimage, sig_pq) =

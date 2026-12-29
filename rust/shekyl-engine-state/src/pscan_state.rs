@@ -96,7 +96,11 @@ use crate::pscan_cursor::PScanCursor;
 /// migration at any step: pre-genesis, a version mismatch means re-scan (rule 15).
 /// Distinct from the inner [`PScanCursor`]'s own version (nested, like the wallet
 /// ledger over its sub-blocks).
-pub const PSCAN_STATE_VERSION: u32 = 14;
+/// **v15** (2026-12-27): a persona's id is framed under the network's name
+/// (`archival-p-id-v2`), so every id the state keys a bond-post match, a
+/// watch floor or a pending release by is another value in the same layout.
+/// A v14 file is refused and the persona scan runs again.
+pub const PSCAN_STATE_VERSION: u32 = 15;
 
 /// Diagnostic name of this block. `crate::version_gate::gate_leading_version`
 /// stamps it on [`WalletLedgerError::UnsupportedBlockVersion`] when the outer

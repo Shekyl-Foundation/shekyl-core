@@ -389,7 +389,7 @@ fn cen_d7_fakechain_validate_mints_past_n() {
             seed,
             target: crate::harness::expected_target(&chain, &seven),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &crate::harness::MockSubstrate::default(),
         crate::fault::FormAttempt::FIRST,

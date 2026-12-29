@@ -103,7 +103,6 @@ mod tests {
         AddressError, PaymentAddress, ShekylAddress, FULL_SEGMENT_COUNT, SEGMENT_SEPARATOR,
     };
     use crate::{Network, MSG_SIGN_PK_LEN, PQC_PAYLOAD_LEN};
-    use shekyl_encoding::EncodingError;
 
     fn fixture(net: Network) -> ShekylAddress {
         ShekylAddress::new(
@@ -111,6 +110,7 @@ mod tests {
             [0xaa; 32],
             [0xbb; 32],
             [0xee; MSG_SIGN_PK_LEN],
+            [0xa5; crate::CLAIM_ANCHOR_LEN],
             vec![0xcc; PQC_PAYLOAD_LEN],
         )
     }
@@ -135,6 +135,9 @@ mod tests {
 
     fn assert_refused(encoded: &str, spelling: Spelling, what: &str) {
         match ShekylAddress::decode(encoded) {
+            // A whole address in capitals is its own refusal; one segment
+            // in capitals is mixed case.
+            Err(AddressError::Uppercase { .. }) if matches!(spelling, Spelling::Uppercase) => {}
             Err(AddressError::Bech32m(err)) => {
                 assert!(
                     spelling.refused_by(&err),
@@ -195,19 +198,25 @@ mod tests {
         }
     }
 
-    /// The display form has one string too. `CLASSICAL_SEGMENT_LEN`
-    /// leaves one padding bit, so every spelling applies, the extra
-    /// character included. A layout that drops that bit fails the
-    /// unwrap below.
+    /// The display form has one string too. `CLASSICAL_SEGMENT_LEN` is
+    /// 145 bytes, 1,160 bits, a whole number of characters: there is no
+    /// padding bit to set, so every spelling but non-zero padding applies,
+    /// and that absence is pinned. A layout change that brings a padding
+    /// bit back brings the spelling back here.
     #[test]
     fn a_classical_only_address_has_one_string() {
         for net in Network::ALL {
             let display = fixture(net).encode_classical_display().unwrap();
             for spelling in Spelling::ALL {
-                let respelled = spelling
-                    .of(&display)
-                    .unwrap_or_else(|| panic!("{net} display admits {spelling:?}"));
-                assert_refused(&respelled, spelling, &format!("{net} display"));
+                match spelling.of(&display) {
+                    Some(respelled) => {
+                        assert_refused(&respelled, spelling, &format!("{net} display"));
+                    }
+                    None => assert!(
+                        matches!(spelling, Spelling::NonZeroPadding),
+                        "{net} display admits {spelling:?}"
+                    ),
+                }
             }
         }
     }
@@ -219,7 +228,7 @@ mod tests {
         let full = fixture(Network::Mainnet).encode().unwrap();
         assert!(matches!(
             PaymentAddress::decode(&full.to_uppercase(), Network::Mainnet),
-            Err(AddressError::Bech32m(EncodingError::NotLowercase))
+            Err(AddressError::Uppercase { .. })
         ));
         assert!(PaymentAddress::decode(&full, Network::Mainnet).is_ok());
     }

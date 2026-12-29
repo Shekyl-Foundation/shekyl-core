@@ -8039,3 +8039,78 @@ bond into the exit derivations and the registered hash, so two bonds under one
 slot pay different outputs; and it answers gate 6's finding that a new
 pseudonym on the same holdings re-links (T-A1,
 `design/ARCHIVAL_FIREWALL_GATE6.md`).
+
+## 2026-12-27 — The record binds the recipient's claim anchor and the amount (`-v2`); its binding is `input:ClaimAnchor`
+
+**Decision** (Rick, 2026-12-27; `OKC-Q1` slice 2, `design/PQ_OUTPUT_KEY_CUSTODY.md`
+§5.1, §12.2). The record beside `CM` in `tx_extra` `0x07` is
+`cSHAKE256("shekyl/pqc-leaf-record-v2", pk ‖ a ‖ amount_le_u64 ‖ r_h)`, with `a`
+the recipient's claim anchor. A leaf is built in two steps. The opening, `CM`,
+`r`, `r_h` and the guard counter, comes from the shared secret, the index and
+the key. The record comes from the opening, the anchor and the amount. A spend
+and the registered exit outputs read only the opening, so the anchor and the
+amount reach nothing they read. The registry binds the row `input:ClaimAnchor`,
+`ClaimAnchor` joins the closed input list (`design/NETWORK_IDENTITY.md`
+§2.4.1), and the record's row leaves the binding ratchet's pending section
+(pin 5 → 4).
+
+**Why the `derived:` ruling no longer applies.** The `-v1` record was ruled
+`derived:`, a value a claim's verifier recomputes from its own chain, and stayed
+pending because no census rule recomputes it. That was the only binding open to
+it: the `-v1` record had no network-bound input, since `pk` and `r_h` are
+per-output values that name no network. The `-v2` record's input includes the
+anchor, the frame of the recipient's two claim keys under the network's
+`name_id`, so its binding is in its input as any other `input:` row's is. An
+anchor that is not the name frame of its two keys can be written into a record
+but can never be claimed, since a claim's verifier recomputes the frame with the
+network's name_id.
+
+**What moved.** `PQC_LEAF_COMMITMENT_KAT.json` and `PQC_SCAN_OUTPUT_KAT.json`
+are regenerated. Each now holds the anchor and the amount as inputs; in each,
+only the record moves, and the point, the blinds and the counter are
+byte-identical. The registered exit outputs' hash covers the point alone and
+does not move. Every chain captured or forged moves, with the recipients files'
+anchors.
+
+**Reopen** only with V4's claim design, if what a claim opens is not
+`(pk, a, amount, r_h)`.
+
+## 2026-12-27 — A persona's id is framed under the network's name (`archival-p-id-v2`); one value carries the network's name and id
+
+**Decision** (Rick, 2026-12-27; `OKC-Q1` slice 2). A persona's public id is
+`P_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [hybrid_sign_pk])`
+read to 32 bytes: the signing envelope's frame over the persona's identity key,
+bound by the network's `name_id`. Every caller passes the network's name; there
+is no default. The registry binds the row `name` at width 32, and the `-v1` row
+leaves the binding ratchet's input-raw section (pin 4 → 3).
+
+The validator takes one value, `ChainNetwork`, holding the network's name and
+its id; the trust pins both, and `validate` and the alt-chain judge compare
+the whole value. `CEN-J11` (a bond post's id is its key's) and `CEN-J20` (the
+emission slot's key derives the vin's id) recompute an id, so both move from
+`tx_form`, which stays bytes-only and takes no name, to the network-bound
+stage, `judge_slot_stateless`, right after the transaction is bound to its
+network and before its signatures. The check still runs before anything is
+stored or counted under the id, and before pool admission or relay, and its
+verdict is unchanged. A transaction wrong in `J11` or `J20` and in a `tx_form`
+row is now named by the `tx_form` row. A lone transaction's pass is kept
+under the whole value: a pass kept under one name is refused under another.
+
+**Why.** The `-v1` id hashed the key alone, so it named no network, and sat in
+the ratchet's input-raw section because the `input:SaltForKey` binding it was
+registered under never held: the key is read off the vin, not derived under
+`salt_for`. Under `-v2` the binding is in the input, as for `ek-bind-v2`.
+
+**What moved.** Every persona id, so every bond record key and every pinned
+value that holds one: `ARCHIVAL_P_DERIVE_V2`'s Tier-2 `p_canonical_id_hex`
+(now recomputed by the Python oracle from the pinned identity key),
+`EMISSION_AUTH_MSG_V1` (field 1 is the persona's id, so the framed inventory is
+pinned per network and every digest moves; the wire does not),
+the emission connect and Gate-4 lifecycle KATs, and the persisted blocks that
+store an id (`STAKING_BLOCK_VERSION` 5 → 6, `PSCAN_STATE_VERSION` 14 → 15,
+`PENDING_POST_VERSION` 25 → 26, `STAKING_OUTCOMES_VERSION` 1 → 2; no
+migration). Every chain captured or forged moves. The harness personas derive
+under mainnet's name.
+
+**Reopen** only with V4's identity design, if a persona's id is no longer a
+hash of its identity key.

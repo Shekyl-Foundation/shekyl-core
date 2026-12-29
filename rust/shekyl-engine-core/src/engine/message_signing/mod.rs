@@ -164,20 +164,18 @@ impl From<KeyEngineError> for SignMessageError {
 /// Refusals of the session-less [`verify_message`].
 ///
 /// Address-shape failures stay distinct from the crypto taxonomy so the
-/// RPC projection can keep SM-R-6's shape-first `-32602` on a bad or
-/// classical-only address without collapsing it into
-/// [`MessageSigError::Malformed`] (which is about the *signature*
-/// string).
+/// RPC projection can give each address class its own code, rather than
+/// collapsing the address into [`MessageSigError::Malformed`] (which is
+/// about the *signature* string). The display form is
+/// [`shekyl_address::AddressClass::DisplayOnly`]: the bound segment cannot
+/// be reconstructed from it.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VerifyMessageError {
-    /// The address string is not a valid Shekyl address for this network.
-    #[error("address is not a valid Shekyl address for this network")]
-    InvalidAddress,
-    /// Classical-only display form: the bound segment (including
-    /// `ek_bind_tag`) cannot be reconstructed, so there is nothing
-    /// honest to verify against.
-    #[error("verify_message requires the full address, not the classical-only form")]
-    ClassicalOnly,
+    /// The address string was refused. The class is what the caller should
+    /// do ([`shekyl_address::AddressError::class`]); the refusal's detail is
+    /// logged where it is decoded.
+    #[error("address refused: {0:?}")]
+    InvalidAddress(shekyl_address::AddressClass),
     /// Crypto-layer taxonomy (malformed / corrupted / unsupported
     /// scheme / unbound identity / verify-failed).
     #[error(transparent)]
@@ -192,7 +190,7 @@ fn bound_segment(ctx: &MessageSignCtx<'_>) -> Result<BoundClassicalSegment, Sign
     let ml_kem_ek = addr.ml_kem_encap_key().ok_or_else(|| {
         SignMessageError::Internal("pqc_public_key shorter than the x25519 prefix".into())
     })?;
-    BoundClassicalSegment::from_address_parts(&addr.classical_address_bytes, ml_kem_ek)
+    BoundClassicalSegment::from_address_parts(ctx.network, &addr.classical_address_bytes, ml_kem_ek)
         .map_err(|e| SignMessageError::Internal(format!("bound-segment assembly: {e}")))
 }
 
@@ -300,18 +298,18 @@ pub fn verify_message(
 
 /// Full hybrid address only: the signature binds the bound classical
 /// segment, which the classical-only display form cannot reconstruct.
+/// The door is [`shekyl_address::PaymentAddress`], the same admission a
+/// send uses.
 fn decode_signer_address(
     s: &str,
     network: shekyl_address::Network,
 ) -> Result<ShekylAddress, VerifyMessageError> {
-    let address = ShekylAddress::decode_for_network(s, network).map_err(|e| {
-        tracing::warn!(detail = %e, "verify_message address decode failed");
-        VerifyMessageError::InvalidAddress
-    })?;
-    if !address.has_pqc_segment() {
-        return Err(VerifyMessageError::ClassicalOnly);
-    }
-    Ok(address)
+    shekyl_address::PaymentAddress::decode(s, network)
+        .map(shekyl_address::PaymentAddress::into_inner)
+        .map_err(|e| {
+            tracing::warn!(detail = %e, "verify_message address decode failed");
+            VerifyMessageError::InvalidAddress(e.class())
+        })
 }
 
 // ── Engine delegator (thin shell; assemble the ctx and forward) ─────
