@@ -27,6 +27,6 @@ mod socket;
 
 #[cfg(unix)]
 pub use socket::{
-    bind_owner_only_socket, Cleared, ListenerLine, OwnerOnlyListener, OwnerSocketRefusal,
-    SocketRefusal, OWNER_ONLY_SOCKET_MODE,
+    bind_owner_only_socket, BoundSocket, Cleared, ListenerLine, OwnerOnlyListener,
+    OwnerSocketRefusal, Removal, SocketRefusal, OWNER_ONLY_SOCKET_MODE,
 };

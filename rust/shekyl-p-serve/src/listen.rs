@@ -30,7 +30,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(unix)]
 use shekyl_os_account::directory::{account_alone, AccountAloneFault};
 #[cfg(unix)]
-use shekyl_owner_socket::{bind_owner_only_socket, OwnerSocketRefusal};
+use shekyl_owner_socket::{bind_owner_only_socket, BoundSocket, OwnerSocketRefusal};
 
 use crate::serve::{EffectiveSendBuffer, InstalledSendBufferError};
 
@@ -200,6 +200,24 @@ impl ServeTarget {
     }
 }
 
+/// What one bind made: where its endpoint listens, and on a Unix system
+/// the socket file itself, which only that endpoint's stop removes
+/// ([`remove_socket`]). On Windows the loopback port closes with its
+/// listener, so there is nothing more.
+#[derive(Debug)]
+pub(crate) struct Bound {
+    target: ServeTarget,
+    #[cfg(unix)]
+    socket: BoundSocket,
+}
+
+impl Bound {
+    /// Where the endpoint listens.
+    pub(crate) fn target(&self) -> &ServeTarget {
+        &self.target
+    }
+}
+
 /// Why the endpoint bound nothing.
 #[derive(Debug)]
 pub enum BindRefused {
@@ -357,37 +375,48 @@ impl Accepting for tokio::net::TcpListener {
 pub(crate) fn bind_socket(
     dir: &ServeSocketDir,
     name: &ServeSocketName,
-) -> Result<(tokio::net::UnixListener, ServeTarget), BindRefused> {
+) -> Result<(tokio::net::UnixListener, Bound), BindRefused> {
     let path = dir.socket_path(name);
     let listener = bind_owner_only_socket(&path).map_err(BindRefused::Socket)?;
-    let listener = listener.into_tokio().map_err(BindRefused::Io)?;
-    Ok((listener, ServeTarget(Target::Socket(path))))
+    let (listener, socket) = listener.into_tokio_bound().map_err(BindRefused::Io)?;
+    Ok((
+        listener,
+        Bound {
+            target: ServeTarget(Target::Socket(path)),
+            socket,
+        },
+    ))
 }
 
 /// Bind an ephemeral loopback port (`SH-5`): `127.0.0.1:0`, never a
 /// routable interface and never a wildcard.
 #[cfg(windows)]
-pub(crate) async fn bind_loopback() -> Result<(tokio::net::TcpListener, ServeTarget), BindRefused> {
+pub(crate) async fn bind_loopback() -> Result<(tokio::net::TcpListener, Bound), BindRefused> {
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .map_err(BindRefused::Io)?;
     let addr = listener.local_addr().map_err(BindRefused::Io)?;
-    Ok((listener, ServeTarget(Target::Loopback(addr))))
+    Ok((
+        listener,
+        Bound {
+            target: ServeTarget(Target::Loopback(addr)),
+        },
+    ))
 }
 
-/// Remove the socket at `target` when its endpoint stops (`SH-8`). Only the
-/// name this endpoint derived and bound, and only while it is still a
-/// socket: the directory is shared with the account's other sockets, and it
-/// is never listed.
+/// Remove the socket `bound`'s bind made when its endpoint stops (`SH-8`),
+/// and nothing else: the name this endpoint derived, while it is still the
+/// file the bind made (the same device and inode), through the directory
+/// held since the bind and under its lock (`BoundSocket::remove`). Another
+/// endpoint that bound the name after this one's socket was removed keeps
+/// its socket. The directory is shared with the account's other sockets,
+/// and it is never listed.
 #[cfg(unix)]
-pub(crate) fn remove_socket(target: &ServeTarget) {
-    use std::os::unix::fs::FileTypeExt;
-
-    let path = target.path();
-    if std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_socket()) {
-        // A failure leaves a stale socket, which the next start removes.
-        drop(std::fs::remove_file(path));
-    }
+pub(crate) fn remove_socket(bound: &Bound) {
+    // Every outcome stands. A socket left that is this bind's is a stopped
+    // server's, which the next start removes; one that is not this bind's
+    // is not this endpoint's to remove.
+    drop(bound.socket.remove());
 }
 
 #[cfg(test)]

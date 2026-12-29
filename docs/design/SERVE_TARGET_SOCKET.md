@@ -574,9 +574,18 @@ At start, at the socket's own path and nowhere else, by the existing
 - anything else at the path (a regular file, a link, another account's
   object): the start fails and names what it found. It is not removed.
 
-The host removes its socket when it stops. It never lists the directory
-and never removes a name it did not derive: the directory is shared with
-the account's other sockets.
+The host removes its socket when it stops, and only the socket its own
+bind made. The bind records the file's device and inode and keeps the
+directory open. The stop takes the directory's lock, as a start does,
+and removes the name through that descriptor only while it is still
+that file (`shekyl_owner_socket::BoundSocket`; Rick, 2026-12-28).
+It removes before its listener closes: an open listener keeps the
+inode, so no socket bound since can have the same device and inode.
+Suppose the first host's socket is removed under it, and a second host
+binds the same name. When the first host stops, the second's socket
+stays. The host never lists the directory and never removes a name it
+did not derive: the directory is shared with the account's other
+sockets.
 
 ### 4.6 `SH-9` — PROPOSED: no fallback, and each failure keeps its layer
 

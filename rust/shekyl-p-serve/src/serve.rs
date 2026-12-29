@@ -147,7 +147,7 @@ pub use send_buffer::{
     EffectiveSendBuffer, EffectiveSendBufferError, InstalledSendBuffer, InstalledSendBufferError,
 };
 
-use crate::listen::{Accepting, BindRefused, ServeTarget};
+use crate::listen::{Accepting, BindRefused, Bound, ServeTarget};
 #[cfg(unix)]
 use crate::listen::{ServeSocketDir, ServeSocketName};
 
@@ -335,7 +335,7 @@ impl ServePlace {
 /// shape and *orders* it: it stops tor first, so the drop happens only
 /// once no onion descriptor points at this port.
 pub struct PServeEndpoint {
-    target: ServeTarget,
+    bound: Bound,
     accept_task: JoinHandle<()>,
     counters: ServeCounterReader,
 }
@@ -404,20 +404,20 @@ impl PServeEndpoint {
         probes: Option<Probes>,
     ) -> Result<Self, BindRefused> {
         #[cfg(unix)]
-        let (listener, target) = crate::listen::bind_socket(&place.dir, &place.name)?;
+        let (listener, bound) = crate::listen::bind_socket(&place.dir, &place.name)?;
         #[cfg(windows)]
-        let (listener, target) = {
+        let (listener, bound) = {
             let ServePlace {} = place;
             crate::listen::bind_loopback().await?
         };
-        Ok(Self::serve(listener, target, provider, signer, probes))
+        Ok(Self::serve(listener, bound, provider, signer, probes))
     }
 
     /// Start answering on `listener`. The one accept loop, whichever way
     /// the listener was made.
     fn serve<L: Accepting>(
         listener: L,
-        target: ServeTarget,
+        bound: Bound,
         provider: Arc<dyn ShardProvider>,
         signer: Arc<dyn PassSigner>,
         probes: Option<Probes>,
@@ -492,7 +492,7 @@ impl PServeEndpoint {
             }
         });
         Self {
-            target,
+            bound,
             accept_task,
             counters,
         }
@@ -515,7 +515,7 @@ impl PServeEndpoint {
     /// endpoint. `shekyl-p-host` rests on exactly that.
     #[must_use]
     pub fn target(&self) -> &ServeTarget {
-        &self.target
+        self.bound.target()
     }
 
     /// See [`ServeCounterReader::served_count`].
@@ -575,10 +575,13 @@ impl PServeEndpoint {
 
 impl Drop for PServeEndpoint {
     fn drop(&mut self) {
-        self.accept_task.abort();
-        // The host removes its socket when it stops (`SH-8`).
+        // The host removes the socket it bound when it stops (`SH-8`).
+        // Before the abort: the accept task owns the listener, and a
+        // listener still open keeps the socket's inode, so no socket bound
+        // since can carry the identity the removal compares.
         #[cfg(unix)]
-        crate::listen::remove_socket(&self.target);
+        crate::listen::remove_socket(&self.bound);
+        self.accept_task.abort();
     }
 }
 

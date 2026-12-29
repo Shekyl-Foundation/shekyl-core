@@ -227,6 +227,52 @@ async fn binds_its_socket_owner_only_and_removes_it_on_stop() {
     );
 }
 
+/// An endpoint that stops removes only the socket it bound (`SH-8`). The
+/// first endpoint's socket is removed under it, and a second endpoint binds
+/// the same name in the same place. When the first stops, the second's
+/// socket is still there and still serves. Red edit: compare only the name
+/// in `shekyl_owner_socket::BoundSocket::remove` (drop its device and inode
+/// check), and the second's socket is gone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stopping_endpoint_leaves_a_socket_another_endpoint_bound() {
+    let shard: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    let place = crate::test_support::TestPlace::new();
+    let signer = || {
+        Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
+            OWN_HEIGHT,
+        )))
+    };
+    let first = PServeEndpoint::bind(place.place(), FixtureProvider::new([]), signer())
+        .await
+        .expect("the first bind");
+    let path = first.target().path().to_owned();
+    std::fs::remove_file(&path).expect("the first socket is removed under it");
+    let second = PServeEndpoint::bind(
+        place.place(),
+        FixtureProvider::new([(7, shard.clone())]),
+        signer(),
+    )
+    .await
+    .expect("the second bind takes the same name");
+    assert_eq!(second.target().path(), path);
+
+    drop(first);
+    assert!(
+        std::fs::symlink_metadata(&path).is_ok(),
+        "the second endpoint's socket is still there"
+    );
+    let served = fetch(second.target(), "/shard/7").await;
+    assert!(head_of(&served).starts_with("HTTP/1.1 200 OK"));
+    assert_eq!(payload_tail(&served, shard.len()), &shard[..]);
+
+    drop(second);
+    assert!(
+        std::fs::symlink_metadata(&path).is_err(),
+        "the second endpoint removes its own socket when it stops"
+    );
+}
+
 /// On Windows the endpoint binds loopback only. A wildcard or routable bind
 /// would make it reachable without the rendezvous and attributable to the
 /// host's IP.
