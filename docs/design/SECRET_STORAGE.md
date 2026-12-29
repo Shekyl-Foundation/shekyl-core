@@ -3,9 +3,10 @@
 **Status:** OPEN — Round 0 posed 2026-12-28 (rule 126). Rick's brief of
 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`, §1) and posed `LS-Q1`…`LS-Q9`;
 this document holds the findings from the code, the measurements, and a pick
-for each. Rick ruled §12's items the same day: rule 135's text, rule 35 by
-paired PRs, rule 135's binaries and their gate, prism, and macOS (§1).
-`LS-Q1`…`LS-Q9` are open, and no code is written before Rick rules them.
+for each. Rick ruled §12's items on 2026-12-28 and 2026-12-29: the text of
+rules 135 and 35, the binaries rule 135 covers and their gate, the PR that
+carries them, prism, and macOS (§1). `LS-Q1`…`LS-Q9` are open; the rule
+text does not rule them, and no code is written before Rick does.
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -436,19 +437,25 @@ a `long` row whose type is not the arena's fails.
   caller gets the protection by holding the type, never by calling an OS
   function itself. `docs/ci/inline-secret-fields.tsv` names them." It
   replaces `SSR-R1`'s text, which had the types in `shekyl-crypto-pq` lock
-  themselves at construction. The text names `LS-Q1`'s and `LS-Q2`'s picks
-  (a new crate, one arena), and those questions are open.
-- **Rule 35. RULED (Rick, 2026-12-28): paired PRs in core, the GUI wallet
-  and prism, merged together.** Rule 35 is an estate rule and carries the
-  same sentence as rule 135. Its copies are held to core `dev`'s
-  `ESTATE_MANIFEST`, so the GUI's and prism's PRs merge in the same hour
-  as core's.
-- **Rule 135's binaries. RULED (Rick, 2026-12-28): the list adds
-  `shekyl-rpc-tunnel`, `shekyl-stakerd` and `shekyl-shardd`, and a gate
-  holds it by reading the release matrix** (`rust/xtask/matrix.toml`'s
-  `binaries`). The list named `shekyld`, `shekyl-cli` and
-  `shekyl-wallet-rpc` only; the tunnel and the staking halves hold
-  long-lived secrets too.
+  themselves at construction. The text names `LS-Q1`'s and `LS-Q2`'s
+  picks (a new crate, one arena); it does not rule them, and `LS-Q1`…`LS-Q9`
+  stay open (Rick, 2026-12-29).
+- **Rule 135's binaries. RULED (Rick, 2026-12-29): rule 135 names no
+  binary.** Its first bullet says every binary in the release matrix, and
+  a gate reads `rust/xtask/matrix.toml`'s `binaries`. The staking halves
+  are covered when they enter the matrix.
+- **Rule 35's sentence. RULED (Rick, 2026-12-29).** Its OS-level bullet
+  becomes: "**The long-lived secret types are held in locked storage.**
+  Their bytes live in storage that is locked out of swap and excluded from
+  core dumps when it is mapped. A caller gets the protection by holding
+  the type, never by calling an OS function itself. Each repository's own
+  rule names the storage and lists the types."
+- **Where the rules change. RULED (Rick, 2026-12-28 and 2026-12-29).**
+  Rules 35 and 135 and `ESTATE_MANIFEST` change in their own core PR,
+  paired with the GUI wallet's and prism's PRs and merged with them. The
+  three land after the `shekyl-locked-pages` crate's PR, not in this
+  round's PR. Rule 35's copies are held to core `dev`'s manifest, so the
+  GUI's and prism's PRs merge in the same hour as core's.
 - **FOLLOWUPS** row "The long-lived secret types are not locked…" names
   `LS-R2` as its owner and this round's rulings as its blocker.
 - **`memfd_secret`'s source and the shipped kernels** (`LS-Q4`).
