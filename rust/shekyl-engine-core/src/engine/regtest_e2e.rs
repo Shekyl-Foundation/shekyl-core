@@ -9323,6 +9323,11 @@ mod tip_gate;
 #[path = "regtest_e2e_sv_walk.rs"]
 mod sv_walk;
 
+// The walk's second Tor, which the persona's live test reads through too.
+#[cfg(unix)]
+#[path = "regtest_e2e_outside_tor.rs"]
+pub(crate) mod outside_tor;
+
 #[path = "regtest_e2e_tor.rs"]
 mod tor;
 

@@ -809,9 +809,17 @@ applies where the target is a Unix socket and is deleted there.
   from a second account is refused by the directory (run where the test
   host has a second account; elsewhere the directory's mode is asserted).
 - **Through a real Tor.** A live test publishes the host's onion over
-  the Unix target on Linux and macOS and fetches a shard through it. The
-  response is the one the Windows build gives over TCP for the same
-  shard and key: same head, same body, same envelope.
+  the Unix target on Linux and macOS and fetches a shard through it:
+  `a_persona_and_a_daemon_each_keep_their_own_tor`, on `tor-pin-verify`'s
+  Unix entries. A reader on a Tor of its own reads the persona's shard
+  through the onion, once the onion is confirmed and again once the
+  persona's next Tor confirms it. The reader is the daemon's fetch
+  client. It checks the head, every body byte against the shard's rows,
+  and the envelope's countersignature under the persona's receipt key:
+  the checks it makes of any response, the Windows build's over TCP
+  among them. The envelope is not compared byte for byte, because no two
+  responses carry the same one. Its signature is randomized, and it signs
+  each request's fresh nonce.
 - **The start failures.** One test for each row of §4.6's table.
 
 ### 5.5 `SH-15` — RULED (Rick, 2026-12-28): the holder cuts a requester that is not progressing
