@@ -81,11 +81,12 @@ mod view;
 pub use claim::{PayloadRefused, PeerClaim};
 pub use locator::locator;
 pub use model::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, CloseCause, Command, CommandTables, Event,
-    HashClass, HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved, Requesting, SpanOn,
-    Spent, Sync, ALARM_RETRY, BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
+    AheadOfClock, BoundArrival, CapUnread, ClaimError, CloseCause, Command, CommandTables,
+    Direction, Event, HashClass, HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved,
+    Requesting, SpanOn, Spent, Sync, ALARM_RETRY, BODY_REQUESTS_IN_FLIGHT, HEADERS_PER_PROOF_JOB,
 };
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
+pub use runs::fill::{ASKED_INBOUND_MOST, ASKED_MOST, ASK_ANOTHER_AFTER, MAX_ROUNDS};
 pub use shekyl_chain_rules::HeaderView;
 pub use state::{Declaration, SyncState};
 pub use view::{BodiesInFlight, HeaderInFlight, SessionMode, SessionView, SyncView};
