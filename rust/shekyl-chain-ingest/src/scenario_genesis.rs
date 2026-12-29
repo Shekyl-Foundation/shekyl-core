@@ -14,7 +14,7 @@
 //! [`pinned_genesis`], the assembly the node connects, and it is connected
 //! through the connector's door, where CEN-E1 holds it to the pin; its
 //! miner is the wallet regtest derives from the harness seed
-//! ([`MinerWallet::harness_regtest`]). Every network-bound signature the
+//! ([`MinerWallet::harness`]). Every network-bound signature the
 //! chain's spends carry is then over regtest's id, which the spender reads
 //! from [`Scenario::network_id`] (`Spender::on`).
 //!
@@ -105,7 +105,7 @@ impl<P: Pow> Scenario<P> {
         let rules = ChainRules::new(Network::Regtest, Some(NonZeroU128::MIN), schedule)
             .unwrap_or_else(|refused| panic!("regtest's row permits every lever: {refused}"));
         let mut scenario = Self::open_under(name, pow, rules);
-        let miner = MinerWallet::harness_regtest();
+        let miner = MinerWallet::harness();
         let recipient = miner.recipient();
         scenario.miner = MinerKeys {
             spend_public: recipient.spend_public,

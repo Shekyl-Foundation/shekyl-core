@@ -99,12 +99,13 @@ use shekyl_engine_state::pending_post_block::{
 
 use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_types::{BlockHeight, ExitOutputsHash};
+use shekyl_types::BlockHeight;
 use tokio::sync::RwLock;
 
 use super::backing_set::{BackingSet, PersonaPairError};
 use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned};
 use super::bond_orchestrator::anchored_reference_block;
+use super::bond_watch::RegistrationRefusal;
 use super::curve_tree_actor::CurveTreeHandleError;
 use super::daemon::synced_chain_facts::{ChainAnchor, TimelineBreak};
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
@@ -557,29 +558,32 @@ where
             .get(&p_slot.index())
             .copied()
             .flatten();
-        // The wallet's own two facts of the release's outputs: the hash its
-        // seed gives the slot, which is the hash this release pays, and the
-        // hash its scan sighted the join carry (`STAKING_SERVICE.md`
-        // STS-F26). A slot with a bundle always has the first: the open
-        // derives it for every slot it derives exit keys for.
+        // The wallet's own facts of the join, from its scan and the hash
+        // the open derived (`STAKING_SERVICE.md` STS-F26). A slot with a
+        // bundle always has the derived hash. Its absence is named before
+        // the record's readiness: no block lifts an open fault, so a
+        // cooling bond is not waited out for a release the open cannot build.
         let registration = ledger.exit_registration(p_slot.index()).await?;
-        let paying = registration
-            .expected
-            .ok_or(ReleaseRequestError::NoExpectedExitOutputs)?;
-        let record =
-            ReleaseRecordState::from_claim_source(&fetched, served_until, registration.sighted)
-                .ok_or(ReleaseRequestError::NoBondRecord)?;
+        registration_refusal(registration.require_derived())?;
+        let record = ReleaseRecordState::from_claim_source(&fetched, served_until)
+            .ok_or(ReleaseRequestError::NoBondRecord)?;
 
-        // Readiness BEFORE any curve-tree work, with consensus's own
-        // predicates in consensus's own order — so a zero-balance record
-        // refuses as `NothingToRelease` here rather than as a funding
-        // shortfall three stages later. The wallet's own wait comes last in
-        // it: the passes the persona signed before it stopped are all
-        // recorded (`ReleaseNotReady::LastPassesInFlight`), which consensus
-        // does not ask. The actor re-runs the same function
-        // on the same operands at assembly (`ensure_exit_ready` is called,
-        // not restated, at both sites, so the two verdicts cannot drift).
-        exit_readiness(&record, at, paying)?;
+        // Readiness BEFORE any curve-tree work, in consensus's own order,
+        // so a zero-balance record refuses as `NothingToRelease` here rather
+        // than as a funding shortfall three stages later. The hash the
+        // release pays is the custody keys', asked of the stake engine
+        // ([`StakeEngineHandle::release_outputs_hash`](super::stake_engine::StakeEngineHandle::release_outputs_hash)).
+        // The watch's hash is not a stand-in for it. The sighting check
+        // sits between that comparison and the last-passes wait: a zero
+        // bond and a cooldown keep the names consensus gives them, and the
+        // scan's refusal is still named before the wallet's own wait.
+        // Assembly runs `terms_hold`, `pays_registered` and `passes_recorded`
+        // again, through `ensure_exit_ready`, over the same custody hash.
+        record_refusal(record.terms_hold(), at)?;
+        let pays = stake.release_outputs_hash(p_slot).await?;
+        record_refusal(record.pays_registered(pays), at)?;
+        registration_refusal(registration.sighting_matches())?;
+        record_refusal(record.passes_recorded(), at)?;
 
         // Anchor, the persona's pair, then membership paths (the WI-2 shape).
         let chain_tip = chain_tip.ok_or_else(|| {
@@ -822,14 +826,24 @@ where
 /// depth. Whatever the bond held, the bonded total is the one operand: a
 /// demoted complete tree ends as an empty compact record at zero (ABS-D1),
 /// as a market bond slashed of every shard does.
-fn exit_readiness(
-    record: &ReleaseRecordState,
+/// A record-state refusal, with a zero bond named as the slashed exit.
+fn record_refusal(
+    ready: Result<(), ReleaseNotReady>,
     at: ChainAnchor,
-    paying: ExitOutputsHash,
 ) -> Result<(), ReleaseRequestError> {
-    record.ensure_exit_ready(paying).map_err(|e| match e {
+    ready.map_err(|reason| match reason {
         ReleaseNotReady::NothingToRelease => ReleaseRequestError::FullySlashed { at },
         other => StakeEngineError::from(other).into(),
+    })
+}
+
+/// A registration refusal, in the release path's own names.
+fn registration_refusal(ready: Result<(), RegistrationRefusal>) -> Result<(), ReleaseRequestError> {
+    ready.map_err(|reason| match reason {
+        RegistrationRefusal::NoExpected => ReleaseRequestError::NoExpectedExitOutputs,
+        RegistrationRefusal::OtherOutputs => {
+            StakeEngineError::ReleaseNotReady(ReleaseNotReady::JoinRegisteredOtherOutputs).into()
+        }
     })
 }
 

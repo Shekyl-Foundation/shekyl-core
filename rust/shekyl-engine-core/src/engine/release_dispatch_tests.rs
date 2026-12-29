@@ -14,7 +14,7 @@ use shekyl_types::PCanonicalId;
 use super::super::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
 use super::super::transaction_submitter::{BroadcastSubmitError, SubmitterError};
 use super::{
-    admit_exit_record, exit_readiness, released_on_first_send_failure, ReleaseRequestError,
+    admit_exit_record, record_refusal, released_on_first_send_failure, ReleaseRequestError,
 };
 
 /// The release predicate, outcome by outcome — the behavioral half of
@@ -241,7 +241,7 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
             exit_outputs: PAYS,
         });
         let fetched = ClaimSourceFor::for_test(p_id, source);
-        ReleaseRecordState::from_claim_source(&fetched, served_until, None).expect("a bond record")
+        ReleaseRecordState::from_claim_source(&fetched, served_until).expect("a bond record")
     };
     let at = bondless_source().anchor();
 
@@ -250,7 +250,7 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
     // ended: nothing is released, so no pass is outrun.
     let slashed = record(HoldingsKind::ShardSetCompact, 0, None);
     assert!(matches!(
-        exit_readiness(&slashed, at, PAYS),
+        record_refusal(slashed.ensure_exit_ready(PAYS), at),
         Err(ReleaseRequestError::FullySlashed { at: named }) if named == at
     ));
 
@@ -271,7 +271,10 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
         1,
         Some(shekyl_types::BlockHeight::from_raw(0)),
     );
-    assert!(matches!(exit_readiness(&bonded, at, PAYS), Ok(())));
+    assert!(matches!(
+        record_refusal(bonded.ensure_exit_ready(PAYS), at),
+        Ok(())
+    ));
 }
 
 /// Every unvouchable state is refused **before** the record is read —

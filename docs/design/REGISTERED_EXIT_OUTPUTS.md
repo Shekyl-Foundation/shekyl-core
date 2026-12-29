@@ -5,11 +5,12 @@ design round for [`STAKING_SERVICE.md`](STAKING_SERVICE.md) §7, which
 Rick gave the DRS lane on 2026-12-23. STS-Q12 rules *what* this does;
 this document says *how*. Rick ruled REO-Q1, REO-Q2 and REO-Q3 on
 2026-12-24 (§5), and that a persona id joins once (REO-D6). No question
-is open. The consensus half is built: the JoinMarket carries the hash
-(REO-D1), the bond record keeps it (REO-D2, schema 38), and CEN-J38
-refuses a release that does not pay it (REO-D3). The wallet half (REO-D4)
-and the forged chains (REO-D5) are not built yet. The join-once rule's
-test on the store is built.
+is open. The consensus half, the wallet half and the forged chains
+are built: the JoinMarket carries the hash (REO-D1), the bond record
+keeps it (REO-D2, schema 38), CEN-J38 refuses a release that does not
+pay it (REO-D3), every producer builds the release ahead (REO-D4), and
+Chain L, Chain M and the in-tree chains are forged with it (REO-D5).
+The join-once rule's test on the store is built.
 
 **Ground:** every code anchor was read at `dev` `27eca1d13c`. Anchors in
 `shekyl-crypto-pq`'s `exit_outputs`, `archival_p` and `output` modules
@@ -131,14 +132,18 @@ The wallet checks the hash twice (STS-F26, RULED 2026-12-27 and
 (`ExpectedExitOutputs`, `engine/bond_watch.rs`). The bond watch keeps, on
 each sighting row, the hash the join carried: a chain fact, so a rescan
 rebuilds it and a reorg drops it with the row (rule 148; the staking
-block is version 6). At each sighting and at every open the wallet
+block is version 7). At each sighting and at every open the wallet
 compares the two, and a join that registered other outputs is logged at
 warn with its slot. Its release is not sent
-(`ReleaseNotReady::JoinRegisteredOtherOutputs`). The release also reads
-the record's `exit_outputs` from the daemon's claim reply (RPC 4.28, the
-reply's persona half), and does not send when the custody keys' hash
-differs from it (`ReleaseNotReady::PaysUnregisteredOutputs`, the CEN-J38
-mirror). A release the node refuses under CEN-J38 ends for the session
+(`ReleaseNotReady::JoinRegisteredOtherOutputs`), decided by
+`ExitRegistration`: the sighted hash against the seed's, and a missing
+derivation is its own refusal. The release also reads the record's
+`exit_outputs` from the daemon's claim reply (RPC 4.28, the reply's
+persona half). The dispatch asks the stake engine for the custody keys'
+hash and does not send when that differs from the record
+(`ReleaseNotReady::PaysUnregisteredOutputs`, the CEN-J38 mirror). The
+watch's hash is not a stand-in for the custody hash. A release the node
+refuses under CEN-J38 ends for the session
 and is not tried again; the refusal is the node's and no chain fact, so
 it is not stored, and the next open checks again. The alarm itself, the
 wallet RPC view and the GUI half are the next PR's, before alpha.14
