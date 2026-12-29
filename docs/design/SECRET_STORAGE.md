@@ -4,8 +4,8 @@
 on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
 section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
 §1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
-starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`), opened as a
-draft and merged once the PR freeze lifts. The daemon's inbound bound was
+starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`, §15), opened as
+a draft and merged once the PR freeze lifts. The daemon's inbound bound was
 ruled the same day (§4).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
@@ -602,3 +602,87 @@ back, and §4's counts at a 16 KiB page.
   `derive_output_secrets`: what each needs that the function does not yet
   return. Not in Rick's brief; kept for the build.
 - `SSR-Q5` — **RETIRED into §13** (the tests that observe the locking).
+
+## 15. The crate: `shekyl-locked-pages` (rule 126)
+
+The crate `LS-Q1` ruled, built to `LS-Q2`'s four conditions. Nothing links
+it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
+(§2.1) moves onto that.
+
+**One arena per process, sized at start.** `start(&Plan, OnRefusal)` makes
+the process's arena once; a second call is `AlreadyStarted`. A `Plan`
+counts every slot the process will hold, by length rounded up to 16 bytes.
+A count the network drives is counted at its cap (`LS-Q2`), so the plan is
+the process's whole demand. After `start` the arena maps, locks and grows
+nothing. A request the plan did not count is `Unavailable::NotPlanned`, and
+one past its count is `AllHeld`. Neither is met from memory the process did
+not lock. `Plan::locked_len` gives what a plan locks on this system, so
+the daemon's inbound bound (§4) can be computed before the arena exists.
+
+**One mapping.** The arena is a guard page, the body and a guard page. The
+guards have no access, so a run off either end of the body faults. Each
+length's slots are one run inside the body, starting at a page, so §4's
+per-row page counts are the arena's own. The body is:
+
+- locked: `mlock`, or on Windows `VirtualLock` after the working-set
+  minimum is raised by the body's length (`LS-Q5`: the process's own
+  minimum before the arena is the stated margin);
+- kept out of a core dump: `MADV_DONTDUMP` on Linux, `MADV_NOCORE` on
+  FreeBSD, and on Windows an exclusion registered with Windows Error
+  Reporting and removed at the drop. macOS has no per-page mark, and its
+  dump exclusion is owed (§13);
+- wiped in a forked child: `MADV_WIPEONFORK` on Linux, `INHERIT_ZERO` on
+  FreeBSD, `VM_INHERIT_NONE` on macOS. Windows does not fork.
+
+**Refusal (`LS-Q3`).** Under `OnRefusal::Refuse`, every service's choice, a
+failed step ends `start` with a `Refusal`. It names the step, the system's
+code, the lock limit when the step failed, and the bytes needed. Under
+`OnRefusal::RunUnlocked`, the desk wallet's choice, every step is still
+tried. `Arena::protection` reports `Unprotected` with the first refusal for
+as long as the process runs, and the wallet's status read shows it. Only a
+failed mapping ends `start` in both modes.
+
+**Handles.** `LockedBytes<N>` owns one slot of `N` bytes. It starts zero and
+has no `Deref` and no `Clone`. `Locked<T>` owns one slot holding a `T` whose
+bytes are all inline (§9 records each foreign type). It is built from a
+value with no secret in it, and the owner writes the secret in place, as
+the receipt signer does with an `Option` that starts `None`. A type aligned
+to more than 16 bytes is refused at compile time. Dropping a handle drops
+its value in place, wipes the slot and gives it back. Which slots are free
+is a list in ordinary memory, allocated at start with room for every slot,
+so no bookkeeping sits in a slot, live or free. `Debug` prints no byte.
+Handles borrow the arena for `'static`. The process's arena is never
+dropped, so no handle outlives its pages.
+
+**Another backing (`LS-Q4`).** `os::Backing` names the kind of memory a
+mapping is made of, and has one kind, anonymous pages. Another kind is
+added there without changing a caller of the arena.
+
+**Where `unsafe` is (rule 145).** The root denies it. The items that call
+the system (`os/unix.rs`, `os/windows.rs`) and the handles' reads and writes
+through a slot's address (`slot.rs`) each allow it for themselves, with a
+`// SAFETY:` comment per block.
+
+**Miri (`LS-Q2`).** Miri cannot run `mmap` or `VirtualLock`. Under Miri
+the mapping is heap memory and every lock call succeeds (`os/heap.rs`), so
+Miri checks the arena's pointer work: slot offsets, alignment, wiping and
+each handle's borrows. `.github/workflows/miri.yml` runs the crate's tests
+under a dated nightly when the crate changes.
+
+**Tests.** Each test reads the system's own account where there is one:
+
+- **Linux:** `/proc/self/smaps` shows the body `lo`, `dd` and `wf`, and each
+  guard `---p`.
+- **Unix:** in a child process with `RLIMIT_MEMLOCK` at zero, `Refuse` is
+  refused at the lock and `RunUnlocked` says why. The child fails if the
+  lock was not refused, since root or `CAP_IPC_LOCK` would prove nothing.
+- **Windows:** `VirtualQuery` shows each guard `PAGE_NOACCESS`, and
+  `QueryWorkingSetEx` shows each body page locked.
+- **Every platform, and under Miri:** a slot starts zero and is wiped when
+  given back; a full length is refused and an unplanned one is not
+  planned; slots are aligned and do not overlap; a held value is dropped
+  once; handles cross threads.
+
+Each test was shown to fail with what it checks removed: on a build VM at
+`4d25d8d519`, eight edits each failed a test, and two edits each stopped
+Miri with undefined behaviour.
