@@ -568,7 +568,12 @@ fn a_reinstate_leaves_the_drawable_set_unchanged() {
         );
         let verdict = MockChain::default().with_view(|view| {
             transition
-                .apply_input(&view, &reinstate(shards), locus)
+                .apply_input(
+                    &view,
+                    crate::HARNESS_NETWORK.name(),
+                    &reinstate(shards),
+                    locus,
+                )
                 .expect("no view fault")
         });
         (verdict, transition.posts[&persona].record.clone())

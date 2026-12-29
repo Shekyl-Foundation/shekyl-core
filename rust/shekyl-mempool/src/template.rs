@@ -45,7 +45,7 @@ use crate::record::ReceivedHour;
 use shekyl_chain_rules::{
     judge_lone_against, BlockArchivalKeys, CenRow, ChainView, Fault, InvalidBlock, RuleSet,
 };
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::TxHash;
 use shekyl_units::AtomicUnits;
 use shekyl_wire::Transaction;
@@ -200,7 +200,7 @@ pub fn select_shown<'id, V: ChainView<'id>>(
     shown_bodies: &[ShownBody],
     parent: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     budget: u64,
     admit: impl FnMut(u64, u64) -> bool,
 ) -> Result<Selected, Fault<V::Fault>> {
@@ -227,7 +227,7 @@ fn choose<'id, V: ChainView<'id>>(
     mut candidates: Vec<Candidate<'_>>,
     parent: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     budget: u64,
     mut admit: impl FnMut(u64, u64) -> bool,
 ) -> Result<Selected, Fault<V::Fault>> {
@@ -237,7 +237,7 @@ fn choose<'id, V: ChainView<'id>>(
 
     let mut selected = Selected::default();
     let mut spent = KeyImages::default();
-    let mut archival = BlockArchivalKeys::default();
+    let mut archival = BlockArchivalKeys::new(network);
     for candidate in candidates {
         let weight = candidate.weight;
         if selected.weight.saturating_add(weight) > budget {

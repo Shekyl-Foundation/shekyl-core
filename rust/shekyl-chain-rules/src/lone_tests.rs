@@ -26,7 +26,7 @@ fn pass_on(chain: &MockChain, tx: &Transaction) -> StatelessPass {
     StatelessPass {
         txid: tx.txid_parts().hash,
         rule_set: RuleSet::GENESIS,
-        network: shekyl_network::HARNESS_NETWORK_ID,
+        network: shekyl_network::ChainNetwork::HARNESS,
         proven,
         coverage: RuleCoverage::EMPTY,
     }
@@ -45,7 +45,7 @@ fn in_window_of(chain: &MockChain) -> ReferenceClaims {
 fn only_a_spend_with_its_reference_in_the_window_stands_on_an_extension() {
     use crate::harness::fixture::{anchored_on, chain_of, listed_on};
     use crate::rules::tx::{bond_post, emission, spend, with_inputs};
-    let network = shekyl_network::HARNESS_NETWORK_ID;
+    let network = crate::HARNESS_NETWORK;
     let base = spendable_chain();
     let stands = |tx: &Transaction, pass: &StatelessPass, at: &MockChain| {
         pass.stands_on_extension(tx, &RuleSet::GENESIS, &network, &in_window_of(at))
@@ -101,6 +101,39 @@ fn only_a_spend_with_its_reference_in_the_window_stands_on_an_extension() {
     }
 }
 
+/// A pass is kept under the whole network value, its name and its id: a
+/// pass kept under one name is refused under another with the same id,
+/// since J11 and J20 recompute a persona's id under the name. Under the
+/// same value it stands.
+#[test]
+fn a_pass_kept_under_one_name_is_refused_under_another() {
+    let base = spendable_chain();
+    let tx = crate::harness::fixture::listed_on(&base, [0x53; 32]);
+    let pass = pass_on(&base, &tx);
+    let claims = in_window_of(&base);
+    assert_eq!(
+        pass.standing_under(&tx, &RuleSet::GENESIS, &crate::HARNESS_NETWORK, &claims),
+        Some(pass),
+        "the pass stands under the network it was kept under"
+    );
+    let renamed = shekyl_network::ChainNetwork::for_tests(
+        shekyl_network::Network::Testnet.name_id(),
+        *crate::HARNESS_NETWORK.id(),
+    );
+    assert_eq!(
+        pass.standing_under(&tx, &RuleSet::GENESIS, &renamed, &claims),
+        None,
+        "a pass kept under one name stands under another"
+    );
+    let other_id =
+        shekyl_network::ChainNetwork::for_tests(*crate::HARNESS_NETWORK.name(), [0x4f; 16]);
+    assert_eq!(
+        pass.standing_under(&tx, &RuleSet::GENESIS, &other_id, &claims),
+        None,
+        "a pass kept under one id stands under another"
+    );
+}
+
 /// A pass whose reference has no claim now stands as step 1 would record it
 /// with no claim: no reference, and its class's proof row dropped (step 1
 /// records it only on a verify). One whose claim holds stands as it is; one
@@ -110,7 +143,7 @@ fn only_a_spend_with_its_reference_in_the_window_stands_on_an_extension() {
 fn a_pass_whose_reference_left_the_claims_stands_without_it() {
     use crate::harness::fixture::{anchored_on, chain_of, listed_on};
     use crate::rules::tx::{bond_post, emission, spend, with_inputs};
-    let network = shekyl_network::HARNESS_NETWORK_ID;
+    let network = crate::HARNESS_NETWORK;
     let base = spendable_chain();
     let one_on = chain_of(crate::REFERENCE_BLOCK_MIN_AGE.to_raw() + 1);
     let aged = chain_of(crate::REFERENCE_BLOCK_MAX_AGE.to_raw() + 2);

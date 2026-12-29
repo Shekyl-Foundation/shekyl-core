@@ -24,8 +24,9 @@
 //!
 //! Self-pinned (drift tripwire only; no implementation outside this crate
 //! vouches for them): the ML-KEM-768 encap/decap keys, the SLH-DSA-192s
-//! message-signing key inside `classical_address_bytes`, and therefore the
-//! `pqc_public_key` suffix.
+//! message-signing key and the claim anchor inside `classical_address_bytes`
+//! (both need an SLH-DSA key generation), and therefore the `pqc_public_key`
+//! suffix.
 //!
 //! Regenerating is a decision, not a command; the regenerator refuses
 //! unless the invocation cites the decision-log entry:
@@ -598,7 +599,8 @@ fn kat_regenerate_address_derivation_v3() {
         ],
         "oracle_self_pinned": [
             "tier2 ml_kem_ek_hex, ml_kem_dk_hex, and the ML-KEM suffix of pqc_public_key_hex (fips203 keygen)",
-            "tier2 classical_address_bytes_hex bytes 65.. (the SLH-DSA-192s message-signing public key)"
+            "tier2 classical_address_bytes_hex bytes 65..113 (the SLH-DSA-192s message-signing public key)",
+            "tier2 classical_address_bytes_hex bytes 113..145 (the claim anchor, PQ_OUTPUT_KEY_CUSTODY.md section 12.1)"
         ],
         "regeneration_decision": decision,
         "regeneration_note": "Re-recorded from ADDRESS_DERIVATION_V2 by the V3_WALLET_DECISION_LOG.md entry of 2026-11-03 (One secret, one derivation): the seed format and passphrase leave the derivation, and the salt binds the network's name.",

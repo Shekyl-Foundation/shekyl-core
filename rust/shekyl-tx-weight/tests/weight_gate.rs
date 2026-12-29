@@ -69,6 +69,11 @@ use shekyl_tx_weight::{
 use shekyl_wire::transaction::{PQC_HYBRID_SINGLE_KEY_LEN, PQC_HYBRID_SINGLE_SIG_LEN};
 use shekyl_wire::Transaction;
 
+/// The claim anchor every output here is paid under. Nothing here scans
+/// an output, so its record need only be well formed; any 32 bytes serve.
+const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+    shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
 /// `MAX_INPUTS` is crate-internal to `shekyl-tx-weight` on purpose (it comes
 /// from `shekyl-fcmp`, its upstream home). Read it from that home, not from a
 /// re-export, for the same reason the crate itself does.
@@ -97,9 +102,12 @@ fn enc_field() -> EncryptedOutputField {
     let tx_key = shekyl_crypto_pq::TxKey::random().expect("the OS draws a key");
     shekyl_crypto_pq::output::construct_output(
         tx_key.output_positions(1).at(0).unwrap(),
-        &pk.x25519,
-        &pk.ml_kem,
-        &spend,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &spend,
+            &pk.x25519,
+            &pk.ml_kem,
+            TEST_CLAIM_ANCHOR,
+        ),
         1,
     )
     .expect("an output constructs")

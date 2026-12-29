@@ -40,7 +40,7 @@ fn td(gindex: u64, amount: u64, mined: u64) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: BlockHeight::from_raw(mined) + SPENDABLE_AGE,
-        unspendable: None,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }
@@ -178,7 +178,7 @@ fn unspendable_money_is_beside_the_balance() {
             | UnspendableReason::MultisigLeafMismatch => {}
         }
         let mut row = td(1, 1_000, 10);
-        row.unspendable = Some(reason);
+        row.leaf_mark = shekyl_engine_state::LeafMark::Unspendable(reason);
         let summary =
             BalanceSummary::compute_all_served(&[row], at_tip(), &SendJournalBlock::empty());
         assert_eq!(summary.unspendable, units(1_000), "{reason:?}");
@@ -255,13 +255,19 @@ fn build(outputs: &[GenOutput], sends: &[GenSend]) -> (Vec<TransferDetails>, Sen
         .map(|(i, g)| {
             let mut row = td(i as u64, g.amount, g.mined);
             row.spent = g.spent;
-            row.unspendable = g.unspendable.then_some(UnspendableReason::PqcLeafMismatch);
+            row.leaf_mark = g
+                .unspendable
+                .then_some(UnspendableReason::PqcLeafMismatch)
+                .map_or(
+                    shekyl_engine_state::LeafMark::Spendable,
+                    shekyl_engine_state::LeafMark::Unspendable,
+                );
             row
         })
         .collect();
     let mut journal = SendJournalBlock::empty();
     let mut free: Vec<usize> = (0..rows.len())
-        .filter(|&i| !rows[i].spent && rows[i].unspendable.is_none())
+        .filter(|&i| !rows[i].spent && rows[i].unspendable().is_none())
         .collect();
     for (n, gen) in sends.iter().enumerate() {
         let mut inputs = Vec::new();

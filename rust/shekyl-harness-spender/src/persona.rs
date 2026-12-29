@@ -39,7 +39,9 @@ use shekyl_archival_retention::{
     ShardSet,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors, ArchivalPKeys,
+};
 use shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX;
 use shekyl_tx_builder::{InputTerm, OutputTerm};
 use shekyl_types::archival::{BondRecord, Holdings, ReceiptSignPk};
@@ -96,6 +98,7 @@ impl Persona {
         let keys = derive_archival_p_keys(
             master,
             &derive_exit_keys(master, network, p_slot).expect("exit keys derive"),
+            &derive_slot_claim_anchors(master, network, p_slot),
         )
         .expect("a master seed derives a persona");
         Self {
@@ -160,11 +163,11 @@ impl Persona {
         self.keys.bond_post_keys().receipt_pk().to_receipt_sign_pk()
     }
 
-    /// `P_canonical_id`, derived from the identity key as the verifier
-    /// derives it.
+    /// `P_canonical_id`, derived from the identity key under the name of
+    /// the network the persona was derived for, as the verifier derives it.
     #[must_use]
     pub fn id(&self) -> PCanonicalId {
-        p_canonical_id_from_hybrid_pubkey(&self.identity())
+        p_canonical_id_from_hybrid_pubkey(&self.keys.net().name_id(), &self.identity())
     }
 
     /// The identity key's signature over a slot's signing hash — what the

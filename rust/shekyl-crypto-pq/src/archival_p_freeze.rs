@@ -28,15 +28,17 @@ const VECTORS_JSON: &str =
 
 /// SHA-256 over the concatenated on-disk corpus files (`manifest.json` then
 /// `vectors.json`). Rotated only by a **deliberate corpus change** routed through
-/// the KAT regenerator — either a derivation-version bump or an in-version
-/// amendment that adds a frozen label and changes no existing vector. `V2` is
+/// the KAT regenerator — a derivation-version bump, an in-version amendment
+/// that adds a frozen label and changes no existing vector, or a change to a
+/// value pinned beside the keys (`p_canonical_id`, framed under the network's
+/// name since `archival-p-id-v2`, `V3_WALLET_DECISION_LOG.md` 2026-12-27). `V2` is
 /// a version bump: the labels are `V1`'s, and the HKDF salt moved to
 /// `salt_for(net)`, bound to the network's name with no seed format
 /// (`V3_WALLET_DECISION_LOG.md`, 2026-11-03). Never incidentally: an
 /// unexplained change here is corpus drift, which is the tripwire.
 pub const ARCHIVAL_P_DERIVE_MANIFEST_HASH: [u8; 32] = [
-    0xcb, 0xfa, 0xe2, 0x49, 0xbd, 0x82, 0x47, 0x0d, 0xce, 0x06, 0xdb, 0x29, 0xbf, 0x28, 0xc6, 0x6d,
-    0x6a, 0x2d, 0xa9, 0xe0, 0xc2, 0x3d, 0xc3, 0x5b, 0x41, 0xac, 0x7a, 0x71, 0x2d, 0x25, 0xb9, 0x45,
+    0xc4, 0xcc, 0x63, 0xf6, 0x5f, 0xd6, 0x53, 0x54, 0x35, 0xee, 0xbf, 0x5c, 0xb6, 0x70, 0x9a, 0x9b,
+    0xcd, 0xe4, 0x12, 0x0a, 0xac, 0xdb, 0x2f, 0xa5, 0x89, 0x4f, 0xc3, 0x84, 0x84, 0x07, 0xe2, 0xdb,
 ];
 
 /// Recompute the corpus digest from the embedded file bytes.

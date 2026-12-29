@@ -28,7 +28,7 @@ fn two_planted() -> (Pool, [TxHash; 2]) {
         crate::Limits {
             max_weight: u64::MAX,
         },
-        shekyl_chain_rules::HARNESS_NETWORK_ID,
+        shekyl_chain_rules::HARNESS_NETWORK,
     );
     let a = pool.plant(listed_on(&chain, [0x41; 32]), ADMITTED);
     let b = pool.plant(listed_on(&chain, [0x42; 32]), ADMITTED);

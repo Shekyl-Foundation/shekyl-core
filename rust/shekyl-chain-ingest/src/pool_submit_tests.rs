@@ -12,7 +12,6 @@ use shekyl_chain_rules::AdmissionPolicy;
 use shekyl_daemon_rpc::submit::{NoVerdict, OfferDoor, SubmitCaller, SubmitEngine};
 use shekyl_mempool::owner::Outside;
 use shekyl_mempool::Pool;
-use shekyl_network::NetworkId;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::UnixSeconds;
 
@@ -29,7 +28,7 @@ pub(crate) fn body(tx: &shekyl_wire::Transaction) -> Vec<u8> {
 
 /// A submit engine on `network` as this harness runs one: no origin
 /// observer, so the owner is told `untracked`, and no relay to nudge.
-pub(crate) fn engine(network: NetworkId) -> SubmitEngine {
+pub(crate) fn engine(network: shekyl_network::ChainNetwork) -> SubmitEngine {
     SubmitEngine::new(network, None, None)
 }
 
@@ -59,7 +58,7 @@ async fn the_engine_submits_through_the_pools_owner_and_its_door() {
     );
     let txid = paid.txid_parts().hash;
     let pool = OnCopy::of(&mut scenario, "pool-submit-copy").await;
-    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let engine = engine(shekyl_network::ChainNetwork::HARNESS);
     let operator = pool.owner.operator();
     let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
     let again = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
@@ -132,7 +131,7 @@ async fn a_queued_offer_ends_when_its_reference_ages_out() {
     );
     let node = owner.node();
     let operator = owner.operator();
-    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let engine = engine(shekyl_network::ChainNetwork::HARNESS);
     let told = async |tx| submit(&engine, &operator, tx, SubmitCaller::Owner).await;
     // Asked until `done`: the pool's own thread ends the offer.
     let until = async |tx, done: fn(&Result<Verdict, NoVerdict>) -> bool| {
@@ -200,7 +199,7 @@ async fn a_twin_of_an_accepted_spend_is_a_double_spend_conflict() {
         fee + 1_000,
     );
     let pool = OnCopy::of(&mut scenario, "pool-submit-twin-copy").await;
-    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let engine = engine(shekyl_network::ChainNetwork::HARNESS);
     let operator = pool.owner.operator();
     let first = submit(&engine, &operator, &paid, SubmitCaller::Owner).await;
     let second = submit(&engine, &operator, &twin, SubmitCaller::Owner).await;
@@ -286,8 +285,8 @@ async fn join_posts_are_accepted_through_the_pools_owner() {
 
     let (mut scenario, mined, shards, connecting, floor, rules) =
         closed_shards_lane("pool-submit-join").await;
-    let network = scenario.network_id();
-    let spender = shekyl_harness_spender::Spender::on(network, &mined);
+    let network = scenario.network();
+    let spender = shekyl_harness_spender::Spender::on(*network.id(), &mined);
     let (compact, whole) = (
         Persona::on(Network::Regtest, 1),
         Persona::on(Network::Regtest, 2),
@@ -357,8 +356,8 @@ async fn two_posts_by_one_persona_are_held_and_the_template_selects_one() {
 
     let (mut scenario, mined, shards, connecting, floor, _) =
         closed_shards_lane("pool-template-g10").await;
-    let network = scenario.network_id();
-    let spender = shekyl_harness_spender::Spender::on(network, &mined);
+    let network = scenario.network();
+    let spender = shekyl_harness_spender::Spender::on(*network.id(), &mined);
     let (compact, whole) = (
         Persona::on(Network::Regtest, 1),
         Persona::on(Network::Regtest, 2),
@@ -467,7 +466,7 @@ async fn a_foreign_caller_is_told_nothing_the_stem_phase_holds() {
         )
     };
     let pool = OnCopy::of(&mut scenario, "pool-submit-foreign-copy").await;
-    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let engine = engine(shekyl_network::ChainNetwork::HARNESS);
     let operator = pool.owner.operator();
     let foreign = pool.owner.outside(Outside::Rpc(1));
     // Each verdict with the proofs it cost, counted on the owner's workers
@@ -573,7 +572,7 @@ async fn a_full_pool_answers_a_stem_duplicate_as_a_fresh_spend_at_its_rate() {
         },
     )
     .await;
-    let engine = engine(shekyl_network::HARNESS_NETWORK_ID);
+    let engine = engine(shekyl_network::ChainNetwork::HARNESS);
     let operator = pool.owner.operator();
     let foreign = pool.owner.outside(Outside::Rpc(1));
     let owned = submit(&engine, &operator, &held, SubmitCaller::Owner)
@@ -642,7 +641,7 @@ async fn a_lone_nodes_own_transaction_is_listed_once_the_relay_shows_it() {
         crate::test_support::job_seat(&board, Some(crate::test_support::harness_keys()), sync);
     assert_eq!(
         submit(
-            &engine(shekyl_network::HARNESS_NETWORK_ID),
+            &engine(shekyl_network::ChainNetwork::HARNESS),
             &owner.operator(),
             &paid,
             SubmitCaller::Owner

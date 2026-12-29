@@ -364,20 +364,6 @@ mod tests {
     /// Every member's file of a new `n`-member group. `tag` sets the group's
     /// spend point and transport secret, so two tags are two groups.
     fn group(n: u8, tag: u8) -> Vec<MemberFile> {
-        let address = MultisigAddressPayload::new(
-            Network::Testnet,
-            n,
-            2,
-            [tag; 32],
-            [0x71; 32],
-            vec![0x40; HYBRID_KEM_PUBKEY_LEN],
-            (0..n).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
-        )
-        .unwrap();
-        let keys: Vec<_> = (0..n)
-            .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
-            .collect();
-        let publics: Vec<_> = keys.iter().map(|(pk, _)| pk.clone()).collect();
         let claim_seed =
             |i: u8| MemberClaimSeed::from_bytes(Zeroizing::new([tag ^ (0xC0 + i); 32]));
         let anchors: Vec<_> = (0..n)
@@ -388,6 +374,25 @@ mod tests {
                     .anchor()
             })
             .collect();
+        let (b, y) = ([tag; 32], [0x71; 32]);
+        let group =
+            shekyl_crypto_pq::claim_key::group_anchor(Network::Testnet, &b, &y, 2, n, &anchors)
+                .unwrap();
+        let address = MultisigAddressPayload::new(
+            Network::Testnet,
+            n,
+            2,
+            b,
+            y,
+            *group.as_bytes(),
+            vec![0x40; HYBRID_KEM_PUBKEY_LEN],
+            (0..n).map(|i| vec![i; HYBRID_KEM_PUBKEY_LEN]).collect(),
+        )
+        .unwrap();
+        let keys: Vec<_> = (0..n)
+            .map(|_| mint_multisig_envelope_keypair(&mut OsRng).unwrap())
+            .collect();
+        let publics: Vec<_> = keys.iter().map(|(pk, _)| pk.clone()).collect();
         (0u8..)
             .zip(keys)
             .map(|(i, (_, envelope_secret))| {

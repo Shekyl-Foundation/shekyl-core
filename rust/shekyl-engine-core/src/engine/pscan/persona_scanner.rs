@@ -132,7 +132,10 @@ pub(crate) fn guaranteed_scanner_for_persona(
 ) -> Result<GuaranteedScanner, PersonaScanError> {
     let view_pair = archival_guaranteed_view_pair(p_keys)?;
     let spend_secret = Zeroizing::new(*p_keys.custody.spend_sk.as_canonical_bytes());
-    Ok(GuaranteedScanner::new(view_pair, spend_secret))
+    // The records of a payment to `P` bind its persona destination's
+    // claim anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
+    let anchor = *p_keys.payment_destination().anchor();
+    Ok(GuaranteedScanner::new(view_pair, spend_secret, anchor))
 }
 
 #[cfg(test)]
@@ -157,6 +160,7 @@ mod tests {
         let persona = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 0),
         )
         .expect("derive a test persona");
 
@@ -170,6 +174,7 @@ mod tests {
             1,
             &kem_pk,
             persona.custody.spend_pk.as_canonical_bytes(),
+            persona.payment_destination().anchor(),
             &fresh_tx_key(),
         );
 
@@ -191,11 +196,13 @@ mod tests {
         let mine = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 0).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 0),
         )
         .expect("derive persona 0");
         let other = derive_archival_p_keys(
             &seed,
             &derive_exit_keys(&seed, Network::Regtest, 1).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, Network::Regtest, 1),
         )
         .expect("derive persona 1");
 
@@ -208,6 +215,7 @@ mod tests {
             1,
             &other_kem,
             other.custody.spend_pk.as_canonical_bytes(),
+            other.payment_destination().anchor(),
             &fresh_tx_key(),
         );
 

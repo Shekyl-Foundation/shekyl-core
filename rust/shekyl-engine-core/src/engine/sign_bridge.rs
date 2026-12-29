@@ -11,7 +11,7 @@ use std::num::NonZeroU64;
 
 use shekyl_address::{MultisigAddressPayload, Network, PaymentAddress, ShekylAddress};
 use shekyl_bulletproofs::Bulletproof;
-use shekyl_crypto_pq::account::AllKeysBlob;
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::TxKey;
@@ -36,21 +36,6 @@ use super::traits::key::{
 use crate::outbound_label::label_plaintext_for_recipient;
 
 /// Spend key for a self-paid change output: the wallet's **base** spend key
-/// `D = b·G`. V3.0 is primary-only and the spend witness carries no claim
-/// offset (`x = ho + b`; see `SignerSecrets::source_secrets_bundle`),
-/// so change MUST be paid to the base key — the same key any external sender
-/// pays to — for the wallet to detect it (scanner `B' == D`) and spend it
-/// (SAL open) later. The pre-fix `D + m₀·G` change was unspendable AND
-/// invisible to the scanner.
-///
-/// The key's bytes are used as they are. `LocalKeys` holds only
-/// [`CheckedKeys`](super::local_keys::CheckedKeys), whose one constructor
-/// requires `SpendPublicKey::prime_order_point` to accept the key, and a
-/// prime-order point's encoding is its own compression.
-fn change_spend_pk(keys: &AllKeysBlob) -> [u8; 32] {
-    *keys.spend_pk.as_canonical_bytes()
-}
-
 /// An output the request had already checked was refused. The payee and
 /// the crypto error stay in the log. [`KeyEngineError::Primitive`]'s detail
 /// is a static string, so the error itself cannot travel on the fault.
@@ -200,27 +185,26 @@ fn recipient_keys(
     destination: &TxDestination,
     network: Network,
 ) -> Result<PaymentKeys<'_>, KeyEngineError> {
-    let (spend_key, view_key, ml_kem_ek): (_, _, Cow<'_, [u8]>) = match destination {
+    match destination {
         TxDestination::Address(address) => {
             let decoded = decode_recipient(address, network)?;
-            (
+            RecipientKeys::from_edwards(
                 decoded.spend_key,
-                decoded.view_key,
+                &decoded.view_key,
                 Cow::Owned(decoded.ml_kem_encap_key),
+                ClaimAnchor::from_wire_unverified(decoded.claim_anchor),
             )
+            .map(PaymentKeys::Single)
+            .map_err(|source| refused_output(payee, &source))
         }
-        TxDestination::OwnPersona(persona) => (
-            *persona.spend_pk().as_canonical_bytes(),
-            *persona.view_pk().as_canonical_bytes(),
-            Cow::Borrowed(persona.ml_kem_ek().as_slice()),
-        ),
+        // The destination is already one recipient. Nothing is re-mapped.
+        TxDestination::OwnPersona(persona) => Ok(PaymentKeys::Single(RecipientKeys::from_solo(
+            persona.recipient(),
+        ))),
         // A group's address is its keys: the builder encapsulates to the
         // group's KEM key and each member's (`Payee::Group`).
-        TxDestination::Group(group) => return Ok(PaymentKeys::Group(group.address())),
-    };
-    RecipientKeys::from_edwards(spend_key, &view_key, ml_kem_ek)
-        .map(PaymentKeys::Single)
-        .map_err(|source| refused_output(payee, &source))
+        TxDestination::Group(group) => Ok(PaymentKeys::Group(group.address())),
+    }
 }
 
 /// What one payment's output is built to: a single signer's keys, or a
@@ -560,7 +544,11 @@ pub(crate) fn prepare_tx(
         .enumerate()
         .map(|(payee, payment)| recipient_keys(payee, &payment.destination, network))
         .collect::<Result<Vec<_>, _>>()?;
-    let change_pk = change_spend_pk(keys);
+    // Change pays the account the inputs were spent from: its base spend
+    // point (`D = b·G`, no claim offset), Montgomery image, encapsulation
+    // key and claim anchor. `CheckedKeys` has already required that spend
+    // point to be prime order, so these bytes are its compression.
+    let change_recipient = keys.payment_recipient();
     let sentinel = sentinel_plaintext();
     let network_id = network.network_id();
     let mut recipients: Vec<Recipient<'_>> = payment_outputs
@@ -575,12 +563,7 @@ pub(crate) fn prepare_tx(
     // fee is the with-change fee, the change output is always built.
     if let Some(change_amount) = change.map(NonZeroU64::get) {
         recipients.push(Recipient {
-            payee: Payee::Single {
-                spend_key: &change_pk,
-                view_x25519: &keys.x25519_pk,
-                ml_kem_ek: &keys.ml_kem_ek,
-                label_plaintext: &sentinel,
-            },
+            payee: Payee::solo(change_recipient, &sentinel),
             amount: change_amount,
         });
     }
@@ -707,20 +690,20 @@ mod tests {
         use super::super::traits::key::OutputDestination;
         let outputs = vec![
             TxOutputContext::Payment {
-                dest: OutputDestination {
+                dest: Box::new(OutputDestination {
                     destination: TxDestination::Address("shekyl1payee".into()),
                     rid: Some(PaymentRequestId(42)),
-                },
+                }),
                 amount: 5,
             },
             TxOutputContext::Change {
                 subaddress_index: 0,
             },
             TxOutputContext::Payment {
-                dest: OutputDestination {
+                dest: Box::new(OutputDestination {
                     destination: TxDestination::Address("shekyl1other".into()),
                     rid: None,
-                },
+                }),
                 amount: 7,
             },
         ];
@@ -737,10 +720,10 @@ mod tests {
             LabelPlaintextKind::Sentinel
         );
         let unechoable = vec![TxOutputContext::Payment {
-            dest: OutputDestination {
+            dest: Box::new(OutputDestination {
                 destination: TxDestination::Address("shekyl1payee".into()),
                 rid: Some(PaymentRequestId(0)),
-            },
+            }),
             amount: 1,
         }];
         assert!(matches!(
@@ -793,7 +776,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(shekyl_crypto_hash::keccak256(&transcript)),
-            "3c582cdb9713baf99c3ef953a73a3ff9b3042d1cbdfbb2ced827dd0c871e4ba0"
+            "dd8a5e59a30534d748bcf3fa0b833983368a7911763499bb42efb53f2de0ad63"
         );
     }
 
@@ -976,23 +959,21 @@ mod tests {
         const AMOUNT: u64 = 1_000_000;
 
         let keys = LocalKeys::from_test_seed(SEED);
-        // (1) change spend key is the bare base key — no claim offset.
-        let change_pk = change_spend_pk(keys.keys());
+        // (1) change is the account's payment recipient: the bare base key,
+        // no claim offset. This is the value `prepare_tx` pays.
+        let change = keys.keys().payment_recipient();
         assert_eq!(
-            change_pk,
-            *keys.keys().spend_pk.as_canonical_bytes(),
+            change.spend_key(),
+            keys.keys().spend_pk.as_canonical_bytes(),
             "change must return to the base spend key D = b·G"
         );
 
-        // Build the change output exactly as `sign_tx` does.
         let constructed = construct_output(
             TxKey::seeded(TX_KEY)
                 .output_positions(usize::try_from(OUT_IDX).unwrap() + 1)
                 .at(OUT_IDX)
                 .unwrap(),
-            &keys.keys().x25519_pk,
-            &keys.keys().ml_kem_ek,
-            &change_pk,
+            change,
             AMOUNT,
         )
         .expect("construct change output");
@@ -1014,7 +995,8 @@ mod tests {
         )
         .expect("scanner detects the self-paid change output");
         assert_eq!(
-            recovered.recovered_spend_key, change_pk,
+            recovered.recovered_spend_key,
+            *change.spend_key(),
             "scanner must recover the base spend key for change"
         );
 
@@ -1090,9 +1072,14 @@ mod tests {
                 .output_positions(usize::try_from(OUT_IDX).unwrap() + 1)
                 .at(OUT_IDX)
                 .unwrap(),
-            &recipient_x25519,
-            &decoded.ml_kem_encap_key,
-            &decoded.spend_key,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &decoded.spend_key,
+                &recipient_x25519,
+                &decoded.ml_kem_encap_key,
+                shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                    decoded.claim_anchor,
+                ),
+            ),
             AMOUNT,
         )
         .expect("construct payment output");
@@ -1124,9 +1111,14 @@ mod tests {
                 .output_positions(usize::try_from(OUT_IDX).unwrap() + 1)
                 .at(OUT_IDX)
                 .unwrap(),
-            &decoded.view_key,
-            &decoded.ml_kem_encap_key,
-            &decoded.spend_key,
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &decoded.spend_key,
+                &decoded.view_key,
+                &decoded.ml_kem_encap_key,
+                shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified(
+                    decoded.claim_anchor,
+                ),
+            ),
             AMOUNT,
         )
         .expect("construct output to the wrong point (daemon-acceptable)");

@@ -11,7 +11,7 @@
 //! [`emission_wire`](crate::emission_wire).
 
 use shekyl_network::envelope::{framed_fields, Framed64, IdDomain, W64};
-use shekyl_network::NetworkId;
+use shekyl_network::{ChainNetwork, NameId};
 use shekyl_types::TxSignableHash;
 
 use crate::bond_wire::encode_holdings_descriptor;
@@ -104,11 +104,13 @@ impl ArchivalRewardEmissionVin {
     /// `frame(role domain, network_id, [field 1, …, field 9])`. The id is the
     /// network's 16-byte genesis-derived id (`NETWORK_IDENTITY.md` NI-F11)
     /// at position 0, so the message is valid on one network whatever the
-    /// transaction around it carries.
+    /// transaction around it carries. `network` is one value carrying that
+    /// id and the network's name, which field 1 is framed under.
     ///
     /// Field inventory ([`Self::auth_msg_framed`]; TupleHash-style: each
     /// field prefixed with its u64-LE byte length, in this order):
-    /// 1. `P_canonical_id` (§6.1 derivation from `p_pubkey`)
+    /// 1. `P_canonical_id` (§6.1 derivation from `p_pubkey`, under the
+    ///    network's name)
     /// 2. `p_pubkey` canonical bytes (no key substitution)
     /// 3. holdings canonical encoding (§3.4.1 bytes, shared with the bond wire)
     /// 4. `settlement_epochs` (u64-LE each — epoch replay)
@@ -134,15 +136,15 @@ impl ArchivalRewardEmissionVin {
     /// struct that `write()` would reject.
     pub fn auth_msg(
         &self,
-        network_id: &NetworkId,
+        network: &ChainNetwork,
         reward_commits: &[RewardCommit],
         tx_signable: &TxSignableHash,
         role: EmissionAuthRole,
     ) -> Result<Framed64, WireError> {
-        let fields = self.auth_msg_fields(reward_commits, tx_signable)?;
+        let fields = self.auth_msg_fields(network.name(), reward_commits, tx_signable)?;
         Ok(role
             .domain()
-            .frame(network_id, fields.each_ref().map(Vec::as_slice)))
+            .frame(network.id(), fields.each_ref().map(Vec::as_slice)))
     }
 
     /// Both role digests in one pass: the field inventory is built once and
@@ -151,15 +153,15 @@ impl ArchivalRewardEmissionVin {
     /// which always need both.
     pub fn auth_msgs(
         &self,
-        network_id: &NetworkId,
+        network: &ChainNetwork,
         reward_commits: &[RewardCommit],
         tx_signable: &TxSignableHash,
     ) -> Result<EmissionAuthMsgs, WireError> {
-        let fields = self.auth_msg_fields(reward_commits, tx_signable)?;
+        let fields = self.auth_msg_fields(network.name(), reward_commits, tx_signable)?;
         let fields = fields.each_ref().map(Vec::as_slice);
         Ok(EmissionAuthMsgs {
-            backing: EMISSION_AUTH_BACKING.frame(network_id, fields),
-            claim: EMISSION_AUTH_CLAIM.frame(network_id, fields),
+            backing: EMISSION_AUTH_BACKING.frame(network.id(), fields),
+            claim: EMISSION_AUTH_CLAIM.frame(network.id(), fields),
         })
     }
 
@@ -168,6 +170,7 @@ impl ArchivalRewardEmissionVin {
     /// one field, the concatenation of its fixed-width entries.
     fn auth_msg_fields(
         &self,
+        name: &NameId,
         reward_commits: &[RewardCommit],
         tx_signable: &TxSignableHash,
     ) -> Result<[Vec<u8>; 9], WireError> {
@@ -181,7 +184,7 @@ impl ArchivalRewardEmissionVin {
             commits.extend_from_slice(&rc.one_time_key);
         }
         Ok([
-            p_canonical_id_from_hybrid_pubkey(&self.p_pubkey)
+            p_canonical_id_from_hybrid_pubkey(name, &self.p_pubkey)
                 .to_bytes()
                 .to_vec(),
             self.p_pubkey.clone(),
@@ -206,10 +209,11 @@ impl ArchivalRewardEmissionVin {
     /// As [`Self::validate`].
     pub fn auth_msg_framed(
         &self,
+        name: &NameId,
         reward_commits: &[RewardCommit],
         tx_signable: &TxSignableHash,
     ) -> Result<Vec<u8>, WireError> {
-        let fields = self.auth_msg_fields(reward_commits, tx_signable)?;
+        let fields = self.auth_msg_fields(name, reward_commits, tx_signable)?;
         Ok(framed_fields(&fields.each_ref().map(Vec::as_slice)))
     }
 }

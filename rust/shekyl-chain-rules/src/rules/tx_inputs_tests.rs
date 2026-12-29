@@ -7,14 +7,16 @@
 //! sites — the pool's `Lone` slot through `tx_form`, and a `Listed` slot
 //! through `validate`.
 
-use super::{I14, I5, J12, J28};
+use super::{I14, I5, J11, J12, J28};
 use crate::census::CenRow;
 use crate::coverage::RuleCoverage;
 use crate::harness::fixture::{coinbase, join_market, listed, persona, point, G, TWO_G};
 use crate::rule_set::RuleSet;
-use crate::rules::tx::{emission, refused_listed, refused_lone, spend, with_inputs};
-use crate::rules::TxContext;
+use crate::rules::tx::{
+    emission, refused_listed, refused_lone, refused_lone_on_network, spend, with_inputs,
+};
 use crate::rules::TxRule;
+use crate::rules::{run_tx_on_network, TxContext};
 use crate::validate::tx_form;
 use crate::verdict::TxSlot;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
@@ -367,25 +369,45 @@ fn j11_the_hint_is_the_recompute_over_a_canonical_key() {
         join_with(|post| post.hybrid_public_key.push(0x00)),
         join_with(|post| post.hybrid_public_key.clear()),
     ] {
-        refused_lone(&refused, CenRow::J11);
+        refused_lone_on_network(&refused, CenRow::J11);
         refused_listed(&refused, CenRow::J11);
     }
-    assert!(
-        tx_form(&join_market(KI, P), TxSlot::Lone, &RuleSet::GENESIS)
-            .expect("the fixture join recomputes")
-            .contains(CenRow::J11)
-    );
     for (name, tx, slot) in [
+        ("join", join_market(KI, P), TxSlot::Lone),
         ("spend", listed(KI), TxSlot::Lone),
         ("coinbase", coinbase(0), TxSlot::Miner),
     ] {
         assert!(
-            tx_form(&tx, slot, &RuleSet::GENESIS)
+            !tx_form(&tx, slot, &RuleSet::GENESIS)
                 .unwrap_or_else(|r| panic!("{name}: {r}"))
                 .contains(CenRow::J11),
-            "{name}: J11 recorded vacuous"
+            "{name}: J11 ran in tx_form"
         );
+        let mut coverage = RuleCoverage::EMPTY;
+        let cx = TxContext::derive(&tx, slot, &mut coverage)
+            .unwrap_or_else(|r| panic!("{name} classifies: {r}"))
+            .on_network(crate::HARNESS_NETWORK);
+        run_tx_on_network::<J11>(&cx, &mut coverage).unwrap_or_else(|r| panic!("{name}: {r}"));
+        assert!(coverage.contains(CenRow::J11), "{name}: J11 not recorded");
     }
+}
+
+/// CEN-J11 recomputes the id under the network's name: the fixture join,
+/// whose id is its key's under the harness network's name, is refused on a
+/// network with the same id and another name.
+#[test]
+fn j11_recomputes_under_the_networks_name() {
+    let join = join_market(KI, P);
+    let renamed = shekyl_network::ChainNetwork::for_tests(
+        shekyl_network::Network::Testnet.name_id(),
+        *crate::HARNESS_NETWORK.id(),
+    );
+    let mut coverage = RuleCoverage::EMPTY;
+    let cx = TxContext::derive(&join, TxSlot::Lone, &mut coverage)
+        .expect("the join classifies")
+        .on_network(renamed);
+    let refused = run_tx_on_network::<J11>(&cx, &mut coverage).expect_err("another name refuses");
+    assert_eq!(refused.rule, CenRow::J11);
 }
 
 /// CEN-J12: a JoinMarket whose `bond_spend_pk` is not canonical-length is
@@ -393,8 +415,8 @@ fn j11_the_hint_is_the_recompute_over_a_canonical_key() {
 /// commits the persona's bond-spend key and passes; a Release carries no
 /// key by the wire type and passes the row (the C++'s
 /// `join_market_coupled_fields_absent`, unrepresentable here); the row is
-/// vacuous on a spend. A short key with a bad hint is J11's: the C++
-/// judges the key and hint first.
+/// vacuous on a spend. A post with a short identity key too is J12's:
+/// J11 runs once the transaction is bound to its network, after `tx_form`.
 #[test]
 fn j12_a_join_market_commits_a_canonical_bond_spend_pk() {
     let with_bond_spend_pk = |edit: fn(&mut Vec<u8>)| {
@@ -437,7 +459,7 @@ fn j12_a_join_market_commits_a_canonical_bond_spend_pk() {
             bond_spend_pk.truncate(5);
         }
     });
-    refused_lone(&both, CenRow::J11);
+    refused_lone(&both, CenRow::J12);
 }
 
 // ---- census 4.J, the JoinMarket's receipt key (FN-DSA increment 3) -------
@@ -598,7 +620,8 @@ fn j28_a_receipt_key_that_does_not_parse_is_refused() {
 /// the fixture join's bytes with the kind byte set to `0`, an unknown kind,
 /// do not parse (the JoinMarket's coupled fields are no holdings), and
 /// neither do they with the key cut out under kind 5. And the older rows name first: a post wrong in `bond_spend_pk`
-/// too is J12's, and one wrong in its hint J11's.
+/// too is J12's. One wrong in its identity key too is still J28's: J11 runs
+/// once the transaction is bound to its network, after `tx_form`.
 #[test]
 fn j28_no_join_market_without_a_key_parses_and_older_rows_name_first() {
     let join = join_market(KI, P);
@@ -652,5 +675,5 @@ fn j28_no_join_market_without_a_key_parses_and_older_rows_name_first() {
     });
     refused_lone(&both_keys, CenRow::J12);
     let hint_too = with(|post| post.hybrid_public_key.truncate(5));
-    refused_lone(&hint_too, CenRow::J11);
+    refused_lone(&hint_too, CenRow::J28);
 }

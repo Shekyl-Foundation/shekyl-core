@@ -262,6 +262,7 @@ async fn a_node_posts_no_template_while_it_is_behind() {
             spend_public: recipient.spend_public,
             x25519_pk: recipient.x25519_pk,
             ml_kem_ek: recipient.ml_kem_ek.clone(),
+            claim_anchor: recipient.claim_anchor,
         }
     };
     let mut node = Node::start_mining(

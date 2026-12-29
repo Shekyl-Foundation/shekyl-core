@@ -13,12 +13,15 @@ with `name_id` the network's 16-byte name binding,
 cSHAKE256(S = "shekyl/network-name-v1", X = "shekyl/<network>")[..16]. The
 canonical payload (address version 0x02, `multisig_address.rs`) is
 `version(1) || group_version(1) || spend_auth_version(1) || network_code(1) ||
-n(1) || m(1) || B(32) || Y(32) || group_kem_pk(1216) || kem_pk[0] || kem_pk[1]`,
-built here from the fixture's values. Before trusting that builder, this script
+n(1) || m(1) || B(32) || Y(32) || group_anchor(32) || group_kem_pk(1216) ||
+kem_pk[0] || kem_pk[1]`, built here from the fixture's values. The group
+anchor is the payload's bytes as carried; the fingerprint does not check it is
+the frame of the members' anchors (a member file does, PQ_OUTPUT_KEY_CUSTODY.md
+§12.3). Before trusting that builder, this script
 checks its shared parts against the `-v1` fingerprint pinned before the name
 entered: the version 0x01 layout (no group KEM key), mainnet, hashed alone
 under `shekyl/multisig-address-v1`. The version 0x02 payload differs from it
-only by the version byte and the inserted group key. The hash goes through
+only by the version byte, the inserted group anchor and the inserted group key. The hash goes through
 `stdlib_cshake.py`, which shares nothing with the Rust and is anchored before
 use.
 
@@ -54,23 +57,24 @@ HYBRID_KEM_PUBKEY_LEN = 1216
 MULTISIG_ADDRESS_VERSION, GROUP_VERSION, SPEND_AUTH_VERSION = 2, 1, 2
 N, M = 2, 2
 B_GROUP, Y_GROUP = b"\xb1" * 32, b"\x71" * 32
+GROUP_ANCHOR = b"\xa7" * 32
 GROUP_KEM = b"\xc0" * HYBRID_KEM_PUBKEY_LEN
 
 
-def _payload(version: int, name: str, group_kem: bytes) -> bytes:
+def _payload(version: int, name: str, group_anchor: bytes, group_kem: bytes) -> bytes:
     header = bytes([version, GROUP_VERSION, SPEND_AUTH_VERSION, CODES[name], N, M])
     kems = b"".join(bytes([i]) * HYBRID_KEM_PUBKEY_LEN for i in range(N))
-    return header + B_GROUP + Y_GROUP + group_kem + kems
+    return header + B_GROUP + Y_GROUP + group_anchor + group_kem + kems
 
 
 def payload(name: str) -> bytes:
     """The version 0x02 payload the vectors pin."""
-    return _payload(MULTISIG_ADDRESS_VERSION, name, GROUP_KEM)
+    return _payload(MULTISIG_ADDRESS_VERSION, name, GROUP_ANCHOR, GROUP_KEM)
 
 
 def prior_v1_payload(name: str) -> bytes:
-    """The version 0x01 layout the anchor was pinned over: no group KEM key."""
-    return _payload(1, name, b"")
+    """The version 0x01 layout the pin was taken over: no group anchor or KEM key."""
+    return _payload(1, name, b"", b"")
 
 
 def fingerprint(name: str) -> str:
@@ -83,7 +87,8 @@ def build() -> dict:
             "Multisig address fingerprints (NETWORK_IDENTITY.md NI-R15; the signing "
             "envelope §2.6): frame(shekyl/multisig-address-v3, name_id, [canonical "
             "payload]), name_id the network's name binding, for one fixed 2-of-2 address "
-            "version 0x02 payload (B = 0xB1 x32, Y = 0x71 x32, group KEM key = 0xC0 x1216, "
+            "version 0x02 payload (B = 0xB1 x32, Y = 0x71 x32, group anchor = 0xA7 x32, "
+            "group KEM key = 0xC0 x1216, "
             "member KEM key i = byte i x1216) on each network. "
             "Written and checked by scripts/kat/multisig_fingerprint_oracle.py; read by "
             "shekyl-address's address_fingerprint_kat."
