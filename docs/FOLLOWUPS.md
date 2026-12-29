@@ -43,6 +43,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane with settlement, [serve-credit wargames](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §17 and request rule §5.1
   - Target: pre-genesis
 
+- **Derive stuffing capacity before the design round changes the zone.** Replace the fixed year 1, 10 and 30 limits in `stuffing.rs::in_scope` with [§5.52’s heavier-block bound](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) from the run’s medians, block limits and retained honest archival bytes. Reproduce 18,709, 19,132 and 80,475 additional shards on the published baseline and test that changing the zone changes the campaign exclusions.
+  - Owner: economics sim lane, [input ruling 6](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
+  - Target: pre-genesis
+
 - **Check whether per-bond work precision is sufficient for small portfolios.** [H’s year-one results](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) show a 2.14–2.32% rounding loss at ten shards under fresh yearly placement, one size at a time and zero operating cost. In L, measure lost credit and zero-credit bonds down to one shard per bond.
   - Owner: economics sim and settlement lanes, [input ruling 9](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence) and [reward arithmetic](design/ARCHIVAL_REWARD_ARITHMETIC.md)
   - Target: pre-genesis

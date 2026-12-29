@@ -409,6 +409,11 @@ members = [
     # plaintext listener's hang-up hold. Depends on the server crate, which
     # takes no HTTP.
     "shekyl-rpc-channel-http",
+    # The staking service's keystore: one file for each sealed persona
+    # block and the half's wrapping key from the platform's store
+    # (STAKING_SERVICE.md section 8, slice 4). shekyl-crypto-pq seals and
+    # opens every block; this crate reads no seed.
+    "shekyl-persona-keystore",
     # The RPC channel's stream adapter: AsyncRead and AsyncWrite over
     # ClassedRecord, for hyper and axum (RPC_CHANNEL.md section 4.4, RT-W9
     # step 5b). Depends on shekyl-noise, never on the handshake.
