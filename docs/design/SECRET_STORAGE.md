@@ -383,17 +383,30 @@ registers each chunk with `WerRegisterExcludedMemoryBlock`.
 
 **Findings** (`contrib/packaging/linux/`). None sets `MemorySwapMax=` or
 `LimitMEMLOCK=`. `shekyl-rpc-tunnel.service` sets
-`SystemCallFilter=@system-service`, and on systemd 257 that set omits
-`@memlock` (`mlock`, `mlock2`, `munlock`) and `memfd_secret` (`madvise` is
-in it): a locking type's first `mlock` there gets the filter's default
-action, which kills the process. wallet-rpc's unit is a user unit
-(`%h`, `%t`), where `MemorySwapMax=` needs the memory controller delegated
-to the user's manager. macOS's `org.shekyl.shekyld.plist` sets only file
-limits.
+`SystemCallFilter=@system-service`. That set includes `@memlock` (`mlock`,
+`mlock2`, `mlockall`, `munlock`, `munlockall`) and `madvise`, so a locking
+type can lock its pages there and mark them out of core dumps. It does not
+include `memfd_secret`, by name or through any set it names (§6).
+wallet-rpc's unit is a user unit (`%h`, `%t`), where `MemorySwapMax=` needs
+the memory controller delegated to the user's manager. macOS's
+`org.shekyl.shekyld.plist` sets only file limits.
+
+**The first finding was wrong.** This section first said that on systemd
+257 `@system-service` omits `@memlock`, so that a locking type's first
+`mlock` under the tunnel's unit would get the filter's default action and
+kill the process; the tunnel's first ruling rested on it. The set includes
+`@memlock`. That was established from systemd's own source, the
+`SYSCALL_FILTER_SET_SYSTEM_SERVICE` entry of `src/shared/seccomp-util.c` at
+v240, v251 and v255, each of which names `@memlock`, and from
+`systemd-analyze syscall-filter @system-service` on systemd 257, which lists
+it.
 
 **RULED (Rick, 2026-12-29), per unit:**
-- **The tunnel: yes.** Its filter adds `@memlock` in the same PR as the
-  arena, never after.
+- **The tunnel: no change.** Its first ruling, that the filter adds
+  `@memlock` in the arena's PR, is withdrawn with the finding it rested on:
+  `@system-service` already includes `@memlock`. In its place: where the
+  tunnel's unit is exercised, a process under the unit's real
+  `SystemCallFilter` locks a page and reads it back as locked.
 - **wallet-rpc: yes**, once the setting is read back in a user unit on
   systemd 255 (the floor). If it needs the memory controller delegated to
   the user's manager, the docs say so.
