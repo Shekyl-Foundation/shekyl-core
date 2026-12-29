@@ -570,9 +570,12 @@ pub(crate) enum ReleaseNotReady {
 
     /// The wallet's own check (`STAKING_SERVICE.md` STS-F26): the join the
     /// bond watch sighted for this persona registered other release outputs
-    /// than the wallet's seed gives it. Its bond returns to keys this wallet
-    /// does not hold, so the release is not sent. Not consensus's: it reads
-    /// the wallet's own scan, never the node's record. No block lifts it.
+    /// than the wallet's seed gives it. Decided by
+    /// [`ExitRegistration::sighting_matches`](crate::engine::bond_watch::ExitRegistration::sighting_matches),
+    /// which compares the sighted hash with the seed's, never with the hash
+    /// the custody keys pay. Its bond returns to keys this wallet does not
+    /// hold, so the release is not sent. Not consensus's: it reads the
+    /// wallet's own scan, never the node's record. No block lifts it.
     #[error(
         "this persona's join registered release outputs this wallet's seed does not give it, \
          so its release is not sent"

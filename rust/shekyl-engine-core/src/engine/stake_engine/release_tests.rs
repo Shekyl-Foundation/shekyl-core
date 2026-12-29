@@ -50,7 +50,6 @@ fn ready() -> ReleaseRecordState {
         read_at: passes_recorded_from(STOPPED_AT),
         served_until: Some(STOPPED_AT),
         registered_exit_outputs: REGISTERED,
-        sighted_exit_outputs: Some(REGISTERED),
     }
 }
 
@@ -143,8 +142,8 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
         BlockHeight::from_raw(ready_from.to_raw() - 1),
     ] {
         let fetched = bonded_source(kind, tip, ServeAnchor::OutsideWindow);
-        let record = ReleaseRecordState::from_claim_source(&fetched, Some(stopped), None)
-            .expect("a bond record");
+        let record =
+            ReleaseRecordState::from_claim_source(&fetched, Some(stopped)).expect("a bond record");
         assert_eq!(
             record.ensure_exit_ready(REGISTERED),
             Err(ReleaseNotReady::LastPassesInFlight {
@@ -157,8 +156,8 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
 
     // The wait is over and the pass is recorded. The cooldown counts it.
     let fetched = bonded_source(kind, ready_from, ServeAnchor::ServedAt(served_in));
-    let record = ReleaseRecordState::from_claim_source(&fetched, Some(stopped), None)
-        .expect("a bond record");
+    let record =
+        ReleaseRecordState::from_claim_source(&fetched, Some(stopped)).expect("a bond record");
     let settled = shekyl_archival_retention::settlement_epoch_at_height(ready_from.to_raw() + 1);
     assert!(
         settled < served_in + RELEASE_COOLDOWN_EPOCHS,
@@ -176,7 +175,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
     // And had the persona truly served nothing, the same read is the exit:
     // the wait ends, it does not turn into a refusal of its own.
     let fetched = bonded_source(kind, ready_from, ServeAnchor::OutsideWindow);
-    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), None)
+    ReleaseRecordState::from_claim_source(&fetched, Some(stopped))
         .expect("a bond record")
         .ensure_exit_ready(REGISTERED)
         .expect("with its last passes recorded and none in the window, the exit is ready");
@@ -236,7 +235,7 @@ fn a_persona_with_no_recorded_serving_end_is_not_ready() {
         ServeAnchor::OutsideWindow,
     );
     assert_eq!(
-        ReleaseRecordState::from_claim_source(&fetched, None, None)
+        ReleaseRecordState::from_claim_source(&fetched, None)
             .expect("a bond record")
             .ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::ServingEndNotRecorded)
@@ -265,11 +264,11 @@ fn consensus_refusals_come_before_the_wait_for_the_last_passes() {
 }
 
 /// A release against a record that registered other outputs is not sent
-/// (Rick's test 3, 2026-12-27): the J38 mirror refuses it with the sighting
-/// agreeing, so the refusal is the record's alone. It is ordered as consensus
-/// orders it: after the cooldown (J16), before the wallet's own checks. Red
-/// edit: delete the `registered_exit_outputs` comparison from
-/// `ensure_exit_ready`, and the first read comes back `Ok(())`.
+/// (Rick's test 3, 2026-12-27). The record comparison is the custody hash
+/// against the record, and the sighting is not this function's. It is
+/// ordered as consensus orders it: after the cooldown (J16), before the
+/// wallet's own wait. Red edit: delete the `registered_exit_outputs`
+/// comparison from `pays_registered`, and the first read comes back `Ok(())`.
 #[test]
 fn a_release_against_a_record_with_another_hash_is_not_sent() {
     let mut r = ready();
@@ -296,27 +295,6 @@ fn a_release_against_a_record_with_another_hash_is_not_sent() {
         Err(ReleaseNotReady::PaysUnregisteredOutputs),
         "consensus's refusal before the wallet's wait"
     );
-}
-
-/// The wallet's own check (`STAKING_SERVICE.md` STS-F26): a join its scan
-/// sighted with another hash is not released to, though the node's record
-/// agrees with the seed. A join not sighted yet is not refused by it. Red
-/// edit: delete the `sighted_exit_outputs` comparison from
-/// `ensure_exit_ready`, and the first read comes back `Ok(())`.
-#[test]
-fn a_join_sighted_with_another_hash_is_not_released_to() {
-    let mut r = ready();
-    r.sighted_exit_outputs = Some(OTHER_OUTPUTS);
-    assert_eq!(
-        r.ensure_exit_ready(REGISTERED),
-        Err(ReleaseNotReady::JoinRegisteredOtherOutputs)
-    );
-
-    let mut unsighted = ready();
-    unsighted.sighted_exit_outputs = None;
-    unsighted
-        .ensure_exit_ready(REGISTERED)
-        .expect("a join not sighted yet is held to the record's hash alone");
 }
 
 /// The refusal says the exit waits and keeps the heights out of its text: a
@@ -510,7 +488,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let err = stake
         .assemble_release(AssembleRelease {
             p_slot,
-            record: ReleaseRecordState::from_claim_source(&theirs, LONG_STOPPED, None)
+            record: ReleaseRecordState::from_claim_source(&theirs, LONG_STOPPED)
                 .expect("bond record"),
             funding,
             tree_ctx: tree_ctx.clone(),
@@ -534,7 +512,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let post = stake
         .assemble_release(AssembleRelease {
             p_slot,
-            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED, None)
+            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
                 .expect("bond record"),
             funding,
             tree_ctx,
@@ -605,7 +583,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
     let post = stake
         .assemble_release(AssembleRelease {
             p_slot,
-            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED, None)
+            record: ReleaseRecordState::from_claim_source(&ours, LONG_STOPPED)
                 .expect("bond record"),
             funding,
             tree_ctx,
@@ -739,6 +717,15 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     let slot = 5u32;
     let stake = spawn_over(&[slot], &[], Some(slot));
     let p_slot = PSlot::from_raw(slot);
+    let pays = stake
+        .release_outputs_hash(p_slot)
+        .await
+        .expect("the custody keys' hash");
+    assert_eq!(
+        pays,
+        registered_by(slot),
+        "the release pays the custody keys' hash, which is the hash the dispatch asks for"
+    );
     let mine = stake
         .persona_canonical_id(p_slot)
         .await
@@ -771,12 +758,8 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     let err = stake
         .assemble_release(AssembleRelease {
             p_slot,
-            record: ReleaseRecordState::from_claim_source(
-                &record(OTHER_OUTPUTS),
-                LONG_STOPPED,
-                None,
-            )
-            .expect("bond record"),
+            record: ReleaseRecordState::from_claim_source(&record(OTHER_OUTPUTS), LONG_STOPPED)
+                .expect("bond record"),
             funding,
             tree_ctx: tree_ctx.clone(),
             exit: exit_at_test_fee(),
@@ -798,7 +781,6 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
             record: ReleaseRecordState::from_claim_source(
                 &record(registered_by(slot)),
                 LONG_STOPPED,
-                None,
             )
             .expect("bond record"),
             funding,
@@ -839,7 +821,7 @@ fn the_record_carries_the_persona_it_was_read_for() {
         epochs: vec![],
     };
     let fetched = ClaimSourceFor::for_test(want, source);
-    let state = ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED, None)
+    let state = ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED)
         .expect("the response carries a bond record");
     assert_eq!(state.p_id(), want);
     assert_ne!(state.p_id(), PCanonicalId::from_bytes([0x5A; 32]));
@@ -866,7 +848,7 @@ fn a_response_without_a_bond_record_yields_no_state() {
         epochs: vec![],
     };
     let fetched = ClaimSourceFor::for_test(PCanonicalId::from_bytes([1; 32]), source);
-    assert!(ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED, None).is_none());
+    assert!(ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED).is_none());
 }
 
 /// Epoch 0 is a real settlement epoch, and this is the refusal that proves

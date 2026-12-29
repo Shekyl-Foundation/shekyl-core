@@ -198,12 +198,56 @@ pub(crate) fn release_watch_map(staking: &StakingBlock) -> BTreeMap<PCanonicalId
 /// its seed gives the slot, and the hash its sighted join carried. Each is
 /// `None` when the wallet has none (rule 43): a slot this open derived no
 /// exit keys for, or a join the bond watch has not sighted.
+///
+/// These two are the sighting check (`STAKING_SERVICE.md` STS-F26). The
+/// hash the release pays is the custody keys', asked of the stake engine,
+/// and is not this value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ExitRegistration {
     /// The hash the seed gives the slot ([`ExpectedExitOutputs::of`]).
     pub(crate) expected: Option<ExitOutputsHash>,
     /// The hash the slot's sighted join registered.
     pub(crate) sighted: Option<ExitOutputsHash>,
+}
+
+/// Why [`ExitRegistration`] will not admit a release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegistrationRefusal {
+    /// The open derived no hash for this slot. A bundle slot has one; its
+    /// absence is a fault in the open, and the release is not sent.
+    NoExpected,
+    /// The sighted join registered a hash other than the seed's. Its bond
+    /// returns to keys this wallet does not hold.
+    OtherOutputs,
+}
+
+impl ExitRegistration {
+    /// The open derived the hash this slot's join must register.
+    pub(crate) fn require_derived(&self) -> Result<(), RegistrationRefusal> {
+        if self.expected.is_none() {
+            Err(RegistrationRefusal::NoExpected)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The sighted join, when the scan has seen one, registered
+    /// [`Self::expected`].
+    ///
+    /// A join not sighted yet holds: the record's hash binds the release
+    /// until the scan reads the post. [`RegistrationRefusal::NoExpected`]
+    /// when the open derived none, which [`Self::require_derived`] also
+    /// names, so a caller that checked that first does not see it here.
+    pub(crate) fn sighting_matches(&self) -> Result<(), RegistrationRefusal> {
+        let Some(expected) = self.expected else {
+            return Err(RegistrationRefusal::NoExpected);
+        };
+        if self.sighted.is_some_and(|sighted| sighted != expected) {
+            Err(RegistrationRefusal::OtherOutputs)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The hash of the release outputs each slot's join must register, from
@@ -707,6 +751,31 @@ mod tests {
         let rows = std::collections::BTreeMap::from([(0, row(1)), (1, row(7)), (5, row(7))]);
         assert_eq!(expected.differing(&rows), vec![1]);
         assert_eq!(expected.warn_differing(&rows, "test"), vec![1]);
+    }
+
+    /// The release admits a sighting that matches the seed, and a join the
+    /// scan has not seen. A sighting of another hash is refused, and so is
+    /// a slot the open derived no hash for. Red edit: compare with `==` in
+    /// `ExitRegistration::sighting_matches`, and the other hash is admitted.
+    #[test]
+    fn a_sighted_join_with_another_hash_is_refused_and_an_unsighted_join_holds() {
+        let hash = |byte| shekyl_types::ExitOutputsHash::from_bytes([byte; 32]);
+        let reg = |expected, sighted| super::ExitRegistration { expected, sighted };
+        assert_eq!(
+            reg(Some(hash(1)), Some(hash(7))).sighting_matches(),
+            Err(super::RegistrationRefusal::OtherOutputs)
+        );
+        assert_eq!(reg(Some(hash(1)), Some(hash(1))).sighting_matches(), Ok(()));
+        assert_eq!(
+            reg(Some(hash(1)), None).sighting_matches(),
+            Ok(()),
+            "a join not sighted yet is not this check's refusal"
+        );
+        assert_eq!(reg(Some(hash(1)), None).require_derived(), Ok(()));
+        assert_eq!(
+            reg(None, Some(hash(7))).require_derived(),
+            Err(super::RegistrationRefusal::NoExpected)
+        );
     }
 
     /// The membership check is `contains`, not an order-assuming
