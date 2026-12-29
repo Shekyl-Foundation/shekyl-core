@@ -70,13 +70,13 @@ jobs:
           cargo "+$MIRI_NIGHTLY" miri test --locked -p shekyl-locked-pages > miri.out 2>&1 || code=$?
           cat miri.out
           # A run whose tests were filtered or cfg'd away passes as nothing
-          # run (rule 47): ten tests run under Miri at 4d25d8d519.
+          # run (rule 47): sixteen tests run under Miri at e3a8f1245e.
           passed=$(awk '/^test result: ok\./ { for (i = 2; i <= NF; i++) if ($i == "passed;") s += $(i - 1) } END { print s + 0 }' miri.out)
           echo "Miri: exit $code, $passed tests passed"
           if [ "$code" -ne 0 ]; then
             exit "$code"
           fi
-          if [ "$passed" -lt 10 ]; then
-            echo "::error::$passed tests passed under Miri; the floor is 10"
+          if [ "$passed" -lt 16 ]; then
+            echo "::error::$passed tests passed under Miri; the floor is 16"
             exit 1
           fi

@@ -721,6 +721,30 @@ fault does (`DC-Q21`). A panic in a shipped program ends through
 `start`'s hook with `TerminateProcess`, not `__fastfail` (`DC-F46`); a
 direct `abort` is still `__fastfail`.
 
+**The second read-back on Windows (2026-12-29, at `a030e96a66`).** A
+probe cleared the error mode it was handed (`DC-F44`), called
+`shekyl_process::start` or not, put a marker in a slot and a copy in
+ordinary memory, and ended one of six ways under a `LocalDumps` key for
+the probe alone:
+
+| Case | `DumpType` 2, no `start` (the control) | `DumpType` 2, `start` |
+| --- | --- | --- |
+| fault, stack overflow, panic, `abort`, failed allocation | a full dump, holding the slot and the copy | no dump |
+| heap corruption the system detects | no dump | no dump |
+
+The heap control failed by three routes: the process ended with
+`0xC0000374` and Windows Error Reporting filed nothing, so that row
+shows nothing either way. Under `DumpType` 2 the hardened arena reported
+`Unprotected` with `Captures`, and its message named the program's
+subkey and the fix.
+
+Under `DumpType` 1, with no `start`, each of the five cases wrote a
+minidump, and the slot's page was in none of them. That held with the
+slot's address on the stack, and with the registration removed. The
+ordinary copy was in most: a minidump takes ordinary heap memory a stack
+word points at. With `start`, no case wrote a dump, and the arena reported
+`Protected`.
+
 **Tests.** Each test reads the system's own account where there is one:
 
 - **Linux:** `/proc/self/smaps` shows the body `lo`, `dd` and `wf`, and each
