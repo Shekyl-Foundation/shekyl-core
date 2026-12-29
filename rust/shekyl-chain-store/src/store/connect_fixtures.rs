@@ -85,15 +85,6 @@ impl Identity {
         self.trust().network()
     }
 
-    /// The miner every coinbase the fixtures build pays, and the wallet a
-    /// spend of one is made from.
-    pub(super) fn miner(self) -> &'static MinerWallet {
-        match self {
-            Self::Harness => MinerWallet::harness(),
-            Self::Regtest => MinerWallet::harness_regtest(),
-        }
-    }
-
     /// The persona at `slot`, derived under the chain's network name.
     pub(super) fn persona(self, slot: u32) -> Persona {
         match self {
@@ -208,7 +199,7 @@ pub(super) fn candidate_over(
 /// One constructor. `rules` names the header version and the coinbase's
 /// unlock window. `identity` names the miner the coinbase pays and the
 /// timestamp ([`Identity::timestamp`]). The coinbase amount is zero:
-/// [`priced_as`] writes what CEN-F18 owes, and a harness genesis is endowed
+/// [`priced`] writes what CEN-F18 owes, and a harness genesis is endowed
 /// afterwards ([`endow_genesis`]). The unlock saturates, as the harness
 /// coinbase does, so a record built at `u64::MAX` is bytes rather than a
 /// panic — the rules refuse it, and the store tests that exercise the
@@ -241,7 +232,7 @@ pub(super) fn candidate_carrying(
             section_root: SectionRoot::from_bytes(shekyl_archival_retention::empty_section_root()),
         },
         miner_transaction: shekyl_harness_wallet::coinbase::paying(
-            identity.miner().recipient(),
+            MinerWallet::harness().recipient(),
             height,
             unlock_time,
             0,
@@ -367,19 +358,6 @@ pub(super) fn priced<'b, 'id>(
     }
 }
 
-/// [`priced`] paying `identity`'s miner.
-pub(super) fn priced_as<'b, 'id>(
-    identity: Identity,
-    view: &BatchView<'b, 'id>,
-    candidate: Candidate,
-) -> Result<Candidate, StoreError> {
-    match fixture::priced_paying(view, candidate, identity.miner()) {
-        Ok(candidate) => Ok(candidate),
-        Err(ViewRead::View(fault)) => Err(fault),
-        Err(ViewRead::Corrupt(corrupt)) => panic!("fixture view is corrupt: {corrupt:?}"),
-    }
-}
-
 /// [`priced`] against the **committed** store — for a test that needs a
 /// block's identity (to build its child, to read it back) before the batch
 /// that connects it. Opens a batch that only reads.
@@ -493,7 +471,7 @@ pub(super) fn judge_or_corrupt_as<'b, 'id>(
     candidate: Candidate,
     rules: &RuleSet,
 ) -> Result<Result<ChainValid<'id, BatchView<'b, 'id>>, Corrupt>, StoreError> {
-    let candidate = priced_as(identity, view, candidate)?;
+    let candidate = priced(view, candidate)?;
     let formed = match formed_as(identity, view, candidate, rules)? {
         Ok(formed) => formed,
         Err(refused) => panic!("the fixtures satisfy every stateless rule: {refused}"),
@@ -517,7 +495,7 @@ pub(super) fn judge_with_memo_as<'b, 'id>(
     rules: &RuleSet,
     memo: Option<&mut DrawableMemo>,
 ) -> Result<ChainValid<'id, BatchView<'b, 'id>>, StoreError> {
-    let candidate = priced_as(identity, view, candidate)?;
+    let candidate = priced(view, candidate)?;
     match judge_as_built(identity, view, candidate, rules, memo)? {
         Ok(valid) => Ok(valid),
         Err(refused) => panic!("the fixtures satisfy every landed rule: {refused}"),

@@ -15,7 +15,8 @@
 //! 2. a cSHAKE row marked `id` or `name` is declared as an `IdDomain` or
 //!    `NameDomain` constant of that kind and width, and a constant of either
 //!    type has a row marked accordingly;
-//! 3. an HKDF row marked `name` is defined beside a call of `salt_for`;
+//! 3. an HKDF row marked `name` is defined beside a call of `salt_for`, or
+//!    of `SaltForKey::derive`, the mint that calls it;
 //! 4. both Noise handshakes take their prologue from a `&NetworkId`;
 //! 5. an `input:<type>` row is held at every production function that
 //!    applies its domain constant. The function carries the type in a
@@ -53,7 +54,7 @@ const CENSUS: &str = include_str!("../../../docs/design/CONSENSUS_RULE_CENSUS.md
 
 /// The ratchet's pinned section sizes. Lower a pin when a row leaves; a
 /// raise is a new hole and needs a ruling.
-const INPUT_RAW_EXPECTED: usize = 3;
+const INPUT_RAW_EXPECTED: usize = 0;
 const UNFRAMED_EXPECTED: usize = 2;
 const PENDING_EXPECTED: usize = 4;
 
@@ -73,19 +74,18 @@ const HEDGED_NONCES: [&str; 6] = [
 ];
 
 /// `input:<type>` (§2.4, closed) and the Rust type a site must take for it.
-/// `None`: no type exists yet, so every such row is in the ratchet.
-const INPUT_TYPES: [(&str, Option<&str>); 11] = [
-    ("TxSignableHash", Some("TxSignableHash")),
-    ("SigningPayloadHash", Some("SigningPayloadHash")),
-    ("Framed32", Some("Framed32")),
-    ("Framed64", Some("Framed64")),
-    ("BlockHash", Some("BlockHash")),
-    ("TxId", Some("TxHash")),
-    ("TreeRoot", Some("CurveTreeRoot")),
-    ("SaltForKey", None),
-    ("StaticPublic", Some("StaticPublic")),
-    ("Mac1Tag", Some("Mac1Tag")),
-    ("ClaimAnchor", Some("ClaimAnchor")),
+const INPUT_TYPES: [(&str, &str); 11] = [
+    ("TxSignableHash", "TxSignableHash"),
+    ("SigningPayloadHash", "SigningPayloadHash"),
+    ("Framed32", "Framed32"),
+    ("Framed64", "Framed64"),
+    ("BlockHash", "BlockHash"),
+    ("TxId", "TxHash"),
+    ("TreeRoot", "CurveTreeRoot"),
+    ("SaltForKey", "SaltForKey"),
+    ("StaticPublic", "StaticPublic"),
+    ("Mac1Tag", "Mac1Tag"),
+    ("ClaimAnchor", "ClaimAnchor"),
 ];
 
 /// `local:<why>` (§2.4, closed).
@@ -211,7 +211,8 @@ struct Facts {
     consts: BTreeMap<String, String>,
     /// Every function parameter and struct field type, its tokens spaced.
     param_types: Vec<String>,
-    /// Whether the file calls (or defines) `salt_for`.
+    /// Whether the file calls (or defines) `salt_for`, or calls
+    /// `SaltForKey::derive`, which expands under it.
     salt_for: bool,
     /// The prologue argument of each `Sym::new` / `SymmetricState::new`.
     prologue_args: Vec<String>,
@@ -283,6 +284,11 @@ impl<'ast> Visit<'ast> for Facts {
                 .collect();
             if segs.last().is_some_and(|s| s == "salt_for") {
                 self.salt_for = true;
+            }
+            if let [.., ty, f] = segs.as_slice() {
+                if ty == "SaltForKey" && f == "derive" {
+                    self.salt_for = true;
+                }
             }
             if segs.len() >= 2
                 && segs[segs.len() - 1] == "new"
@@ -515,16 +521,7 @@ fn check(
                 continue;
             }
             let listed = ratchet.input_raw.contains(&row.literal);
-            let Some(rust_type) = INPUT_TYPES
-                .iter()
-                .find(|(name, _)| *name == t)
-                .and_then(|(_, rust)| *rust)
-            else {
-                if !listed {
-                    bad.push(format!(
-                        "{at}: input:{t} has no Rust type yet and it is not in the ratchet"
-                    ));
-                }
+            let Some(&(_, rust_type)) = INPUT_TYPES.iter().find(|(name, _)| *name == t) else {
                 continue;
             };
             let apps = input_sites::applications(&workspace, row.konst, row.literal, rust_type);
@@ -787,8 +784,8 @@ fn control_a_domain_of_the_wrong_kind_or_width_is_refused() {
 #[test]
 fn control_an_hkdf_name_row_away_from_salt_for_is_refused() {
     // The row must sit in a file that neither calls nor defines salt_for.
-    // derivation.rs calls it (the multisig transport secret), so its rows
-    // cannot serve; leaf_commitment.rs keys only from per-output secrets.
+    // derivation.rs calls its mint (the multisig transport secret), so its
+    // rows cannot serve; leaf_commitment.rs keys only from per-output secrets.
     let reg = with_column("shekyl-pqc-leaf-blind", 5, "name");
     refused_with(&reg, RATCHET, CENSUS, "neither calls nor defines salt_for");
 }

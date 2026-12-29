@@ -130,7 +130,7 @@ NOT_SHIPPED: dict[str, str] = {
     "shekyl-economics-sim": "the economics simulation: design and verification runs over the "
     "production economics crates",
     "shekyl-harness-spender": "test support: the wallet-side spender (CHAIN_FORGE.md §11.1)",
-    "shekyl-harness-wallet": "test support: the fixture miner wallet (CHAIN_FORGE.md §11.1)",
+    "shekyl-harness-wallet": "test support: the harness miner wallet (CHAIN_FORGE.md §11.1)",
     "shekyl-p-transport": "per-persona SOCKS client for a daemon read. RT-W12 carries "
     "chain reads on the operator's channel, so no shipped binary links it; the "
     "circuit-isolation measurement still uses it",

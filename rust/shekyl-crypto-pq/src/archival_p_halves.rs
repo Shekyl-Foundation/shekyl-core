@@ -35,14 +35,14 @@ use shekyl_onion_key::{OnionKeypair, ONION_PUBLIC_KEY_BYTES};
 
 use super::slot::{ExitDestination, ExitKeys, ReleaseTxKeySeed, SlotClaimAnchors};
 use super::{
-    build_hybrid, p_expand, payment_keys_from, ArchivalPLabelRef, BondPostKeys, PaymentKeys,
-    PersonaDestination, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
+    build_hybrid, p_expand, p_expand_key, payment_keys_from, ArchivalPLabelRef, BondPostKeys,
+    PaymentKeys, PersonaDestination, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
     ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO, ARCHIVAL_P_KEM_INFO,
     ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO, ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
     ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO, ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES,
     WIDE_LABEL_BYTES,
 };
-use crate::account::{Network, MASTER_SEED_BYTES};
+use crate::account::{Network, SaltForKey, MASTER_SEED_BYTES};
 use crate::claim_key::{ClaimAnchor, CLAIM_ANCHOR_LEN};
 use crate::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
@@ -58,6 +58,9 @@ macro_rules! persona_seed_width {
     (wide) => {
         WIDE_LABEL_BYTES
     };
+    (key) => {
+        WIDE_LABEL_BYTES
+    };
     (seed) => {
         SEED_LABEL_BYTES
     };
@@ -68,8 +71,50 @@ macro_rules! persona_seed_row {
     (wide $label:ident) => {
         ArchivalPLabelRef::Wide($label)
     };
+    (key $label:ident) => {
+        ArchivalPLabelRef::Wide($label)
+    };
     (seed $label:ident) => {
         ArchivalPLabelRef::Seed($label)
+    };
+}
+
+/// What a row of a seed set holds, by the row's kind. A `key` row is an
+/// ML-KEM `d_z`, held as the [`SaltForKey`] ML-KEM keygen takes.
+macro_rules! persona_seed_holder {
+    (wide) => { HeapSecret<WIDE_LABEL_BYTES> };
+    (seed) => { HeapSecret<SEED_LABEL_BYTES> };
+    (key) => { SaltForKey<WIDE_LABEL_BYTES> };
+}
+
+/// Expand a row under `(master_seed, net, p_slot)`, by the row's kind.
+macro_rules! persona_seed_expand {
+    (key, $label:ident, $m:expr, $n:expr, $p:expr) => {
+        p_expand_key($m, $n, $label, $p)
+    };
+    ($kind:ident, $label:ident, $m:expr, $n:expr, $p:expr) => {
+        HeapSecret::copied_from(&p_expand($m, $n, $label, $p))
+    };
+}
+
+/// A row's bytes, by the row's kind.
+macro_rules! persona_seed_bytes {
+    (key, $v:expr) => {
+        $v.as_bytes()
+    };
+    ($kind:ident, $v:expr) => {
+        $v.as_array()
+    };
+}
+
+/// Read a row from the front of a cursor, by the row's kind. A `key` row is
+/// the one place a 64-byte [`SaltForKey`] is loaded from bytes.
+macro_rules! persona_seed_take {
+    (key, $c:expr) => {
+        take::<WIDE_LABEL_BYTES>($c).map(SaltForKey::from_custody_block)
+    };
+    ($kind:ident, $c:expr) => {
+        take_heap($c)
     };
 }
 
@@ -87,7 +132,7 @@ macro_rules! persona_seed_set {
     ) => {
         $(#[$meta])*
         pub struct $name {
-            $( $(#[$fmeta])* $field: HeapSecret<{ persona_seed_width!($width) }>, )+
+            $( $(#[$fmeta])* $field: persona_seed_holder!($width), )+
         }
 
         /// The labels this seed set expands, in the order its fixed-width
@@ -106,7 +151,7 @@ macro_rules! persona_seed_set {
                 p_slot: u32,
             ) -> Self {
                 Self {
-                    $( $field: HeapSecret::copied_from(&p_expand(master_seed, net, $label, p_slot)), )+
+                    $( $field: persona_seed_expand!($width, $label, master_seed, net, p_slot), )+
                 }
             }
         }
@@ -115,7 +160,7 @@ macro_rules! persona_seed_set {
             /// Append the fixed-width form: each row's bytes in list order.
             /// The caller sizes `out` so that this does not reallocate.
             fn write_to(&self, out: &mut Vec<u8>) {
-                $( out.extend_from_slice(self.$field.as_array()); )+
+                $( out.extend_from_slice(persona_seed_bytes!($width, self.$field)); )+
             }
 
             /// Read the fixed-width form from the front of `cursor`. Every
@@ -123,7 +168,7 @@ macro_rules! persona_seed_set {
             /// wrong; `None` when the bytes run out.
             fn read_from(cursor: &mut &[u8]) -> Option<Self> {
                 Some(Self {
-                    $( $field: take_heap(cursor)?, )+
+                    $( $field: persona_seed_take!($width, cursor)?, )+
                 })
             }
         }
@@ -161,7 +206,7 @@ persona_seed_set! {
         /// The payment view scalar's wide form.
         view: wide ARCHIVAL_P_VIEW_INFO,
         /// ML-KEM-768's `d_z`.
-        kem: wide ARCHIVAL_P_KEM_INFO,
+        kem: key ARCHIVAL_P_KEM_INFO,
         /// The identity key's Ed25519 half.
         account_sign: seed ARCHIVAL_P_ACCOUNT_SIGN_INFO,
         /// The identity key's ML-DSA-65 half.
@@ -843,11 +888,7 @@ fn build_custody(
         ml_kem_ek,
         ml_kem_dk,
         x25519_pk,
-    } = payment_keys_from(
-        seeds.spend.as_array(),
-        seeds.view.as_array(),
-        seeds.kem.as_array(),
-    )?;
+    } = payment_keys_from(seeds.spend.as_array(), seeds.view.as_array(), &seeds.kem)?;
     let (hybrid_sign_pk, hybrid_sign_sk) =
         build_hybrid(seeds.account_sign.as_array(), seeds.ml_dsa.as_array())?;
     let (bond_spend_pk, bond_spend_sk) = build_hybrid(

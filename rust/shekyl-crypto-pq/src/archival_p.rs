@@ -135,7 +135,9 @@ use ed25519_dalek::SigningKey;
 use fips204::traits::SerDes as _;
 use zeroize::Zeroizing;
 
-use crate::account::{ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
+use crate::account::{
+    ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, SaltForKey, MASTER_SEED_BYTES,
+};
 use crate::claim_key::ClaimAnchor;
 use crate::derivation::keygen_from_seed;
 use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
@@ -156,9 +158,9 @@ pub use label::*;
 
 // The info string and the expansion are `label`'s: a row is expanded where
 // it is declared, under `salt_for`.
-use label::p_expand;
 #[cfg(test)]
 use label::{expand_info, p_info};
+use label::{p_expand, p_expand_key};
 
 /// HKDF-Expand to the wide form scalar consumers wide-reduce.
 fn p_expand_64(
@@ -219,8 +221,8 @@ pub fn derive_p_kem_d_z(
     master_seed: &[u8; MASTER_SEED_BYTES],
     net: Network,
     p_slot: u32,
-) -> Zeroizing<[u8; 64]> {
-    p_expand_64(master_seed, net, ARCHIVAL_P_KEM_INFO, p_slot)
+) -> SaltForKey<64> {
+    p_expand_key(master_seed, net, ARCHIVAL_P_KEM_INFO, p_slot)
 }
 
 /// `P` identity Ed25519 RFC 8032 seed (32 B).
@@ -428,7 +430,7 @@ struct PaymentKeys {
 fn payment_keys_from(
     spend_wide: &[u8; 64],
     view_wide: &[u8; 64],
-    kem_d_z: &[u8; 64],
+    kem_d_z: &SaltForKey<64>,
 ) -> Result<PaymentKeys, CryptoError> {
     // --- Ed25519 spend (scalar consumer) ---
     let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));
