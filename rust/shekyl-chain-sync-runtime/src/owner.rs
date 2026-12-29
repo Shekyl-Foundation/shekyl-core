@@ -89,7 +89,7 @@
 //!   When this task ends its seats drop, and each session it still held
 //!   closes as this node's own close.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,8 +138,9 @@ use crate::session::Session;
 use crate::transit::{micros, Transit};
 use crate::warning::Warnings;
 use shekyl_chain_sync::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, CommandTables, Declaration, Event,
-    Job, Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    AheadOfClock, BoundArrival, ClaimError, Command, CommandTables, Declaration, Event, Job,
+    Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    UnsentCause,
 };
 
 /// The owner row's name in the thread ledger.
@@ -558,38 +559,68 @@ fn encode_notice<C: NoticeKind>(notice: &C::Payload) -> Result<Encoded<C>, Strin
 }
 
 /// A body request the owner did not send, told to the model after the
-/// batch that planned it. The fault stays with the notice until the model
-/// has applied it, so a stall published from that application names this
-/// read and not a later one in the same batch.
-struct UnsentNotice {
-    session: Session,
-    request: u64,
-    on: SpanOn,
-    disposition: CapDisposition,
-    fault: CapNotRead,
+/// batch that planned it.
+enum UnsentNotice {
+    /// Its answer's cap did not read. The fault stays with the notice
+    /// until the model has applied it, so a stall published from that
+    /// application names this read and not a later one in the same batch.
+    Cap {
+        session: Session,
+        request: u64,
+        on: SpanOn,
+        disposition: CapDisposition,
+        fault: Box<CapNotRead>,
+    },
+    /// The session had no body place when the batch reached it. The
+    /// model plans one span a call, into a place the table showed, and a
+    /// batch defers every call back into the model until it has drained
+    /// ([`Owner::event`]), so this is a broken invariant, logged as an
+    /// error. The model drops the span and blames nobody.
+    NoPlace { session: Session, request: u64 },
 }
 
 impl UnsentNotice {
     fn event(&self) -> Event<Session> {
-        match self.disposition {
-            CapDisposition::Store => Event::Unsent {
-                session: self.session,
-                request: self.request,
-                cause: CapUnread::Store,
+        match *self {
+            Self::Cap {
+                session,
+                request,
+                disposition,
+                ..
+            } => match disposition {
+                CapDisposition::Store => Event::Unsent {
+                    session,
+                    request,
+                    cause: UnsentCause::Store,
+                },
+                CapDisposition::Branch => Event::Unsent {
+                    session,
+                    request,
+                    cause: UnsentCause::Branch,
+                },
+                CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
+                    session,
+                    request,
+                    block,
+                    verdict,
+                },
             },
-            CapDisposition::Branch => Event::Unsent {
-                session: self.session,
-                request: self.request,
-                cause: CapUnread::Branch,
-            },
-            CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
-                session: self.session,
-                request: self.request,
-                block,
-                verdict,
+            Self::NoPlace { session, request } => Event::Unsent {
+                session,
+                request,
+                cause: UnsentCause::NoPlace,
             },
         }
     }
+}
+
+/// What a batch of the model's commands puts off until it has drained
+/// ([`Owner::event`]).
+enum Deferred {
+    /// An event for the model.
+    Event(Event<Session>),
+    /// A sample of the door's room, taken when it runs.
+    Room,
 }
 
 /// The fault of the branch the model has marked uncapped. Kept only while
@@ -707,14 +738,30 @@ impl CommandTables<Session> for Tables<'_> {
 enum Unasked {
     /// The session is held and had no place for it: nothing was sent,
     /// and the session keeps its standing. Only a request the model does
-    /// not plan against the tables (a 2016, a 2009) meets this: the
-    /// header and body planners ask for a place first ([`Tables`]).
+    /// not plan against the tables (a 2016, a 2009) should meet this: the
+    /// header and body planners ask for a place first ([`Tables`]). A
+    /// header or body request that meets it is logged as an error, and
+    /// its wait is still ended ([`Sent::NoPlace`]).
     NoRoom,
     /// Its payload did not encode: no bytes were built, nothing was sent,
     /// and the place stays with this owner.
     DoesNotEncode,
     /// The session is not held: the session layer said it closed.
     Gone,
+}
+
+/// What came of sending one of the model's requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    /// It went out.
+    Out,
+    /// The session's table had no place for it ([`Unasked::NoRoom`]):
+    /// nothing went out, the session is still held, and the model is
+    /// still waiting on it.
+    NoPlace,
+    /// It did not go out and the model waits on nothing: the payload did
+    /// not encode, and the model has forgotten it, or the session is gone.
+    Not,
 }
 
 /// What the owner keeps beside the model.
@@ -747,6 +794,10 @@ struct Owner<C: Clock + Clone, R> {
     /// there is no place on a session whose handshake has not completed.
     sessions: BTreeMap<Session, Seat>,
     seats: Option<usize>,
+    /// A batch of the model's commands is being run ([`Self::commands`]).
+    draining: bool,
+    /// What that batch put off: run in order once it has drained.
+    deferred: VecDeque<Deferred>,
     /// The header frontier, published for the ingest's ranked list after
     /// each batch of commands (`RANDOMX_CACHE_ACTOR.md` §5.1). The ingest
     /// holds the receiver; neither service calls the other.
@@ -1026,6 +1077,8 @@ where
         transit: Transit::default(),
         sessions: BTreeMap::new(),
         seats: None,
+        draining: false,
+        deferred: VecDeque::new(),
         frontier,
         state_tx,
         published,
@@ -1294,7 +1347,19 @@ where
     }
 
     /// Hand one event to the model and run what it asks for.
+    ///
+    /// An event raised while a batch of commands is being run waits until
+    /// that batch has drained. The model plans each request against the
+    /// command tables as they stood when it was called, and its commands
+    /// run in order after it returns, so nothing may take a place between:
+    /// a call back into the model from inside the batch would plan against
+    /// tables in which the batch's own requests have not taken theirs, and
+    /// could send one into a place the batch is about to use.
     fn event(&mut self, event: Event<Session>) {
+        if self.draining {
+            self.deferred.push_back(Deferred::Event(event));
+            return;
+        }
         let out = self.apply(event);
         self.commands(out);
     }
@@ -1305,8 +1370,14 @@ where
     /// `commands` publishes the stall, so the line names this read.
     fn tell_unsent(&mut self, notice: UnsentNotice) {
         let out = self.apply(notice.event());
-        if let CapDisposition::Branch = notice.disposition {
-            self.note_branch_stall(notice.on, notice.fault);
+        if let UnsentNotice::Cap {
+            on,
+            disposition: CapDisposition::Branch,
+            fault,
+            ..
+        } = notice
+        {
+            self.note_branch_stall(on, *fault);
         }
         self.commands(out);
     }
@@ -1848,48 +1919,50 @@ where
         Ok(())
     }
 
-    /// Send the model's header request `id`. `true` when it went out.
+    /// Send the model's header request `id`.
     ///
     /// The model plans one only on a session whose table had a 2011 place
     /// when it was called ([`Tables`]), and counts what it planned in that
-    /// call against them; the commands run in order after it returns and
-    /// nothing else takes a place between, so a place is there. A payload
-    /// that does not encode was not sent, and the model forgets it.
-    fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> bool {
+    /// call against them; the commands run in order after it returns, and
+    /// an event raised while they run waits until they have all run
+    /// ([`Self::event`]), so a place is there. A payload that does not
+    /// encode was not sent, and the model forgets it.
+    fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> Sent {
         match self.ask::<Headers>(session, request, Out::Headers(id), |places| {
             &mut places.headers
         }) {
             Ok(()) => {
                 self.transit.note_headers(session, Instant::now());
-                true
+                Sent::Out
             }
             Err(Unasked::DoesNotEncode) => {
                 self.sync.not_encoded(session, id);
-                false
+                Sent::Not
             }
             Err(Unasked::NoRoom) => {
                 tracing::error!(%session, id, "a header request was planned with no place: not sent");
-                false
+                Sent::NoPlace
             }
-            Err(Unasked::Gone) => false,
+            Err(Unasked::Gone) => Sent::Not,
         }
     }
 
     /// Send the model's body request `id`, whose answer may be
-    /// `answer_cap` bytes. `true` when it went out.
+    /// `answer_cap` bytes.
     ///
     /// The planner asked whether the session had a place before it planned
     /// this request, one span a call, and the commands run in order after
-    /// it returns: a place is there. A payload that does not encode was
-    /// not sent: the span leaves, and the session is not excluded for a
-    /// request it was not sent.
+    /// it returns, an event raised while they run waiting until they have
+    /// all run ([`Self::event`]): a place is there. A payload that does not
+    /// encode was not sent: the span leaves, and the session is not
+    /// excluded for a request it was not sent.
     fn ask_bodies(
         &mut self,
         session: Session,
         id: u64,
         request: RequestBodies,
         answer_cap: u64,
-    ) -> bool {
+    ) -> Sent {
         let hashes = request.hashes.len();
         let asking = BodiesAsk {
             request,
@@ -1900,17 +1973,17 @@ where
         }) {
             Ok(()) => {
                 self.transit.note_bodies(session, Instant::now(), hashes);
-                true
+                Sent::Out
             }
             Err(Unasked::DoesNotEncode) => {
                 self.sync.not_encoded(session, id);
-                false
+                Sent::Not
             }
             Err(Unasked::NoRoom) => {
                 tracing::error!(%session, id, "a body request was planned with no place: not sent");
-                false
+                Sent::NoPlace
             }
-            Err(Unasked::Gone) => false,
+            Err(Unasked::Gone) => Sent::Not,
         }
     }
 
@@ -2325,8 +2398,15 @@ where
         });
     }
 
-    /// Report the door's room when it moved.
+    /// Report the door's room when it moved. Inside a batch the sample is
+    /// taken once the batch has drained ([`Self::event`]).
     fn room(&mut self) {
+        if self.draining {
+            if !matches!(self.deferred.back(), Some(Deferred::Room)) {
+                self.deferred.push_back(Deferred::Room);
+            }
+            return;
+        }
         let room = self.door.room();
         if self.seats == Some(room) {
             return;
@@ -2522,6 +2602,8 @@ where
     }
 
     fn commands(&mut self, out: Vec<Command<Session>>) {
+        debug_assert!(!self.draining, "a batch runs inside another");
+        self.draining = true;
         // Bundle bodies the store held for a waiting block: told to the
         // model after this batch, so its handling never runs while this
         // batch is being drained.
@@ -2549,10 +2631,14 @@ where
                         "a header request"
                     );
                     // The deadline starts when the request is sent. It
-                    // ends the model's wait and closes nobody. A request
-                    // the table refused was not sent, and has no deadline.
-                    if self.ask_headers(session, id, &request) {
-                        self.arm(deadline, session, id);
+                    // ends the model's wait and closes nobody, so a
+                    // request the table had no place for arms it too:
+                    // nothing else would end that wait. One that did not
+                    // encode the model has forgotten, and one to a
+                    // session gone ends with the session.
+                    match self.ask_headers(session, id, &request) {
+                        Sent::Out | Sent::NoPlace => self.arm(deadline, session, id),
+                        Sent::Not => {}
                     }
                 }
                 Command::ArmOpening {
@@ -2575,10 +2661,20 @@ where
                     match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
                         Ok(cap) => {
                             // The deadline starts when the request is sent.
-                            // A cap that did not read, above, arms none: no
-                            // answer is coming.
-                            if self.ask_bodies(session, id, request, cap) {
-                                self.arm(deadline, session, id);
+                            // A cap that did not read, below, arms none: no
+                            // answer is coming. Nor does a request the table
+                            // had no place for: a body deadline excludes its
+                            // session, which was never asked. The model is
+                            // told, and frees the span.
+                            match self.ask_bodies(session, id, request, cap) {
+                                Sent::Out => self.arm(deadline, session, id),
+                                Sent::NoPlace => {
+                                    unsent.push(UnsentNotice::NoPlace {
+                                        session,
+                                        request: id,
+                                    });
+                                }
+                                Sent::Not => {}
                             }
                         }
                         Err(fault) => {
@@ -2597,12 +2693,12 @@ where
                                     "a body request's answer cap did not read: not sent"
                                 ),
                             }
-                            unsent.push(UnsentNotice {
+                            unsent.push(UnsentNotice::Cap {
                                 session,
                                 request: id,
                                 on,
                                 disposition,
-                                fault,
+                                fault: Box::new(fault),
                             });
                         }
                     }
@@ -2699,6 +2795,11 @@ where
                 }
             }
         }
+        self.draining = false;
+        // Taken before the notices below run batches of their own: each of
+        // those runs what it put off at its own end, and what this batch
+        // put off runs after them all, in the order it was raised.
+        let deferred = std::mem::take(&mut self.deferred);
         for notice in unsent {
             self.tell_unsent(notice);
         }
@@ -2710,6 +2811,12 @@ where
         }
         self.publish_frontier();
         self.publish_warnings();
+        for item in deferred {
+            match item {
+                Deferred::Event(event) => self.event(event),
+                Deferred::Room => self.room(),
+            }
+        }
     }
 
     /// Offer bound arrivals to the entry. A refused span answers every

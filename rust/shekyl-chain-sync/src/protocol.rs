@@ -102,16 +102,17 @@ pub enum Event<K> {
         request: u64,
     },
     /// A body request the owner did not send: its answer's cap did not
-    /// read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). No deadline was armed
-    /// for it, since no answer is coming, and the session, never asked, is
-    /// not blamed.
+    /// read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5), or the session's
+    /// table had no place for it ([`UnsentCause::NoPlace`]). No deadline
+    /// was armed for it, since no answer is coming, and the session, never
+    /// asked, is not blamed.
     Unsent {
         /// The session the request was planned for.
         session: K,
         /// The request id.
         request: u64,
-        /// What did not read.
-        cause: CapUnread,
+        /// Why it was not sent.
+        cause: UnsentCause,
     },
     /// A body request the owner did not send because a block on the
     /// span's branch claims what no valid block claims
@@ -259,21 +260,27 @@ pub enum SpanOn {
     },
 }
 
-/// Why a body request's answer cap did not read, so the request was not
-/// sent ([`Event::Unsent`]; `ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). A cap
-/// that does not read is never the peer's fault: it is this node's own
-/// state, and the next peer would meet the same span. A block whose claim
-/// is refused is not a cap that does not read: it is an invalid block
-/// ([`Event::ClaimRefused`]).
+/// Why a body request was not sent ([`Event::Unsent`]). None of these is
+/// the peer's fault: each is this node's own state, and the session was
+/// never asked. A block whose claim is refused is not one of them: it is
+/// an invalid block ([`Event::ClaimRefused`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CapUnread {
-    /// This node's store did not read. Body planning stops, as at
-    /// [`Outcome::StoreUnreadable`]; that is not a stall.
+pub enum UnsentCause {
+    /// The answer's cap did not read because this node's store did not
+    /// read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5). Body planning stops,
+    /// as at [`Outcome::StoreUnreadable`]; that is not a stall.
     Store,
-    /// The claims or sizes of the branch the span lies on did not read.
-    /// The span is not planned again until that branch or the chain moves:
-    /// a block taken on it, a connect, the branch dropped, `H*` moving.
+    /// The answer's cap did not read because the claims or sizes of the
+    /// branch the span lies on did not read (§18.5). The span is not
+    /// planned again until that branch or the chain moves: a block taken
+    /// on it, a connect, the branch dropped, `H*` moving.
     Branch,
+    /// The session's table had no body place when the owner came to send
+    /// it. The planner asks for a place before it plans, so this is the
+    /// owner's own fault, which it logs as an error. The span leaves the
+    /// session and is planned again as any free span is; nothing is
+    /// marked, and nobody is excluded.
+    NoPlace,
 }
 
 impl SpanOn {

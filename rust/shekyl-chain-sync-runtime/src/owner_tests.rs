@@ -645,3 +645,36 @@ fn a_bundle_not_taken_leaves_only_that_bundle_unrecorded() {
     assert!(own.has(session, &second), "the bundle it was sent is kept");
     assert!(own.has(other, &first), "another session keeps its record");
 }
+
+/// A body request the session's table had no place for reaches the model
+/// as unsent for that cause, for the request it was: the model frees the
+/// span and marks nothing (Rick, 2026-12-28). Never as a cap that did not
+/// read, which would stop body planning or stall a branch, and never
+/// through a deadline, whose expiry excludes the session as a body source.
+///
+/// Red edit: map `UnsentNotice::NoPlace` to `UnsentCause::Store`.
+#[test]
+fn a_body_request_with_no_place_is_told_as_unsent_for_no_place() {
+    use super::UnsentNotice;
+    use crate::session::Session;
+    use shekyl_chain_sync::{Event, UnsentCause};
+    use shekyl_p2p_session::SocketId;
+
+    let session = Session::new(SocketId::from_ffi(5).expect("an id"));
+    let notice = UnsentNotice::NoPlace {
+        session,
+        request: 41,
+    };
+    assert!(
+        matches!(
+            notice.event(),
+            Event::Unsent {
+                session: told,
+                request: 41,
+                cause: UnsentCause::NoPlace,
+            } if told == session
+        ),
+        "{:?}",
+        notice.event()
+    );
+}

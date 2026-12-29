@@ -112,8 +112,8 @@ impl<K: Copy + Ord> HeaderRoom<K> {
 }
 
 pub use crate::protocol::{
-    AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
-    Job, OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
+    AheadOfClock, BoundArrival, CloseCause, Command, Event, HashClass, HeadersFormFault, Job,
+    OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent, UnsentCause,
 };
 
 /// How long a refused latch write waits before it is asked again.
