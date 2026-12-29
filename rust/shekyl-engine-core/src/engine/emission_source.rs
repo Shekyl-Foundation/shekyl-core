@@ -187,6 +187,12 @@ pub struct BondContext {
     /// The release-cooldown anchor. See [`ServeAnchor`] for why this is not an
     /// `Option<u64>`.
     pub last_served: ServeAnchor,
+    /// The hash of the release outputs the join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if its
+    /// outputs hash to it (CEN-J38). A record always has one, so a bond the
+    /// reply gives without it is refused at decode, never read as a zero
+    /// hash.
+    pub exit_outputs: shekyl_types::ExitOutputsHash,
 }
 
 impl BondContext {
@@ -415,9 +421,23 @@ impl EmissionClaimSource {
                         .map_or(ServeAnchor::OutsideWindow, |epoch| {
                             ServeAnchor::ServedAt(epoch.0)
                         }),
+                    exit_outputs: reply
+                        .exit_outputs
+                        .0
+                        .map(|hash| shekyl_types::ExitOutputsHash::from_bytes(hash.to_bytes()))
+                        .ok_or_else(|| {
+                            EmissionSourceError::Malformed(
+                                "a bond record without `exit_outputs`".into(),
+                            )
+                        })?,
                 })
             }
         };
+        if bond.is_none() && reply.exit_outputs.0.is_some() {
+            return Err(EmissionSourceError::Malformed(
+                "`exit_outputs` without a bond record".into(),
+            ));
+        }
         let epochs = reply
             .epoch
             .iter()

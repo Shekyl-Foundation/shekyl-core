@@ -39,9 +39,19 @@ impl<K: Copy + Eq> Held<K> {
         self.0.is_empty()
     }
 
-    /// The session closed: its bodies are not offered.
-    pub(crate) fn drop_session(&mut self, session: K) {
-        self.0.retain(|_, arrival| arrival.session != session);
+    /// The session closed: its bodies are not offered. The hashes
+    /// dropped go to `Sync::bodies_dropped`.
+    #[must_use]
+    pub(crate) fn drop_session(&mut self, session: K) -> Vec<BlockHash> {
+        let mut dropped = Vec::new();
+        self.0.retain(|hash, arrival| {
+            let keep = arrival.session != session;
+            if !keep {
+                dropped.push(*hash);
+            }
+            keep
+        });
+        dropped
     }
 }
 
@@ -81,15 +91,22 @@ impl<K: Copy + Eq> Offered<K> {
         Some(arrival)
     }
 
-    /// The session closed: its offers are forgotten.
-    pub(crate) fn drop_session(&mut self, session: K) {
+    /// The session closed: its offers are forgotten, and an answer the
+    /// entry gives one later has an unknown tag. The hashes dropped go to
+    /// `Sync::bodies_dropped`.
+    #[must_use]
+    pub(crate) fn drop_session(&mut self, session: K) -> Vec<BlockHash> {
         let tag_of = &mut self.tag_of;
+        let mut dropped = Vec::new();
         self.by_tag.retain(|_, arrival| {
             let keep = arrival.session != session;
             if !keep {
-                tag_of.remove(&arrival.header.hash());
+                let hash = arrival.header.hash();
+                tag_of.remove(&hash);
+                dropped.push(hash);
             }
             keep
         });
+        dropped
     }
 }

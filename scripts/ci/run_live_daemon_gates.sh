@@ -414,10 +414,13 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_release_accepted_and_connected
   engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
   # The exit-key scan and the drain from the exit keys (STAKING_SERVICE.md
-  # §7): a complete-tree bond, a release built by the test that pays the
-  # slot's exit keys, the scan, a close and reopen, and the cadence's drain
-  # leg. No shard fill and no levered schedule. Green on a build VM, debug
-  # test build, release daemon, 2026-12-25: 339 s.
+  # §7): a complete-tree bond whose join registers its release's outputs,
+  # the product unstake and the cadence's release leg paying the slot's
+  # exit keys (REGISTERED_EXIT_OUTPUTS.md REO-D4), the scan, a close and
+  # reopen, and the cadence's drain leg. No shard fill and no levered
+  # schedule: the walk mines the exit's late-pass wait (504 blocks on the
+  # shipped schedule). Green on a build VM, debug test build, release
+  # daemon, 2026-12-28: 1491 s.
   engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding

@@ -1127,3 +1127,96 @@ fn the_wait_for_the_last_passes_is_read_on_every_advance() {
         assert_eq!(next_look(&err), NextLook::NextAdvance, "{err:?}");
     }
 }
+
+/// A refusal no block lifts ends the release for the session: the record
+/// registered other outputs (CEN-J38's mirror), the wallet's own sighting of
+/// the join did (`STAKING_SERVICE.md` STS-F26), the open derived no hash, or
+/// the node refused what was sent under CEN-J38. Another consensus row stays a
+/// fault, looked at again. Red edits: drop the J38 arm from `next_look`, and
+/// the node's refusal is a fault, tried on every advance; drop the row guard,
+/// and every terminal consensus refusal ends the release.
+#[test]
+fn a_release_no_block_can_admit_ends() {
+    let not_ready = |r| ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(r));
+    let refused_under = |row: &str| {
+        ReleaseRequestError::Submit(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: TerminalErrorKind::ConsensusRule {
+                    row: shekyl_engine_state::pending_post_block::CenRowName::parse(row)
+                        .expect("a row name fits"),
+                },
+            },
+        ))
+    };
+    for e in [
+        not_ready(ReleaseNotReady::PaysUnregisteredOutputs),
+        not_ready(ReleaseNotReady::JoinRegisteredOtherOutputs),
+        ReleaseRequestError::NoExpectedExitOutputs,
+        refused_under(RELEASE_OUTPUTS_ROW),
+    ] {
+        assert_eq!(next_look(&e), NextLook::Ended, "{e:?}");
+    }
+    assert_eq!(next_look(&refused_under("CEN-J16")), NextLook::Fault);
+}
+
+/// The row the wallet ends a release on is the census's: the wallet does not
+/// link the rules crate in production, so its name is held to the census
+/// here. Red edit: name another row in `RELEASE_OUTPUTS_ROW`.
+#[test]
+fn the_release_outputs_row_is_the_censuss() {
+    assert_eq!(
+        RELEASE_OUTPUTS_ROW,
+        shekyl_chain_rules::CenRow::J38.as_str()
+    );
+}
+
+/// A refusal that ends the release puts the slot in the session's ended set,
+/// and logs nothing as a fault; one a block lifts does not. Red edit: drop
+/// the insert from `judge_exit_refusal`, and the slot is tried again on the
+/// next advance.
+#[test]
+fn an_ended_release_is_kept_for_the_session() {
+    let state = std::sync::Mutex::new(ReleaseLegState::default());
+    let slot = PSlot::from_raw(3);
+    let look = judge_exit_refusal(
+        &state,
+        slot,
+        &ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
+            ReleaseNotReady::PaysUnregisteredOutputs,
+        )),
+    );
+    assert_eq!(look, NextLook::Ended);
+    let s = state.lock().expect("state");
+    assert!(s.ended.contains(&slot));
+    assert!(s.warned.is_empty(), "an ended release is not a fault");
+    drop(s);
+
+    let other = PSlot::from_raw(4);
+    judge_exit_refusal(&state, other, &ReleaseRequestError::DaemonSyncing);
+    assert!(!state.lock().expect("state").ended.contains(&other));
+}
+
+/// The leg sends nothing more for a slot whose release ended this session.
+/// On this rig a fire that reaches the seam faults and is recorded in
+/// `warned`, so an empty map is the evidence it was not tried. Red edit: drop
+/// the `ended` check from the leg, and the fire reaches the seam.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_release_is_not_tried_again() {
+    let (_tmp, arc, mut leg, state) = bonded_staker(3, 53).await;
+    arc.read()
+        .await
+        .persist_stop(PSlot::from_raw(3))
+        .await
+        .expect("save the stop");
+    state
+        .lock()
+        .expect("state")
+        .ended
+        .insert(PSlot::from_raw(3));
+    leg.fire(crate::engine::test_support::chain_with_tip(tip()))
+        .await;
+    assert!(
+        state.lock().expect("state").warned.is_empty(),
+        "the ended release was not tried"
+    );
+}

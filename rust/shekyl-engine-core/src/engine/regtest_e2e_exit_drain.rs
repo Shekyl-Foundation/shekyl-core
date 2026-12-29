@@ -6,68 +6,46 @@
 //! The exit-key scan and the drain from the exit keys, against a live
 //! regtest daemon (`STAKING_SERVICE.md` §7).
 //!
-//! A persona is funded and bonded through the production entry. Its
-//! release is built by the test, because no production path builds a
-//! release that pays the exit keys yet: the same persona-keyed parts the
-//! exit's own assembly uses, with the two outputs paying the slot's exit
-//! keys under the slot's release transaction key, so they are the outputs
-//! [`release_outputs_ahead`] names. From there everything is production's:
-//! the wallet's scan knows the release by its bond input and finds both
-//! outputs under the exit keys, the wallet is closed and opened again, and
-//! the cadence's drain leg moves them to the wallet's own address on the
-//! send path. A rescan at the end rebuilds the same exit rows from the
-//! chain.
+//! Everything is production's. A persona is funded and bonded through the
+//! production entry, and its join registers the hash of its release's two
+//! outputs (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The product verb stops it,
+//! and the cadence's release leg sends its exit, which pays the slot's exit
+//! keys under the slot's release key: the outputs the join registered, or
+//! consensus would refuse it (REO-D3). The wallet's scan knows the release
+//! by its bond input and finds both outputs under the exit keys, the wallet
+//! is closed and opened again, and the cadence's drain leg moves them to the
+//! wallet's own address on the send path. A rescan at the end rebuilds the
+//! same exit rows from the chain.
 
 #![cfg(test)]
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_archival_bond_builder::build_release_vin;
-use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
-use shekyl_crypto_pq::account::{account_from_seed, MASTER_SEED_BYTES, SEED_BYTES};
+use shekyl_crypto_pq::account::{account_from_seed, SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{
-    derive_archival_p_keys, derive_exit_keys, derive_release_tx_key_seed, derive_slot_claim_anchors,
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors,
 };
-use shekyl_crypto_pq::exit_outputs::{release_outputs_ahead, RELEASE_OUTPUTS};
-use shekyl_crypto_pq::label::sentinel_plaintext;
-use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, HybridSecretKey, SignatureScheme as _};
-use shekyl_crypto_pq::TxKey;
+use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, RELEASE_OUTPUTS};
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::send_journal_block::SendState;
 use shekyl_engine_state::KeySet;
-use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
-use shekyl_tx_builder::{
-    open_spend, sign_transaction_with_terms, tx_prefix_hash_from_parts_with_extra, AuthSlots,
-    SpendLayout,
-};
-use shekyl_types::{PCanonicalId, SigningPayloadHash, TxHash};
-use shekyl_units::AtomicUnits;
+use shekyl_types::TxHash;
+use shekyl_wire::exit_outputs::release_exit_outputs;
 use shekyl_wire::Transaction;
 use tokio::sync::RwLock;
 
-use super::super::backing_set::BackingSet;
-use super::super::bond_assembly::{
-    finalize_bond_tx, wire_bond_post_input, FundingInputContext, SpentRecordsDurablyPruned,
-};
-use super::super::bond_orchestrator::anchored_reference_block;
 use super::super::emission_source::fetch_claim_source_for;
-use super::super::fee_policy::ValidatedFeeEstimates;
-use super::super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::super::pscan::seal_basis::load_seal_basis;
-use super::super::signing_assembly::{membership_path_from, tree_context_from};
-use super::super::stake_engine::{
-    prepare_funding_inputs, split_across_minimum_outputs, PSlot, ReleaseRecordState,
-};
-use super::super::traits::daemon::TxSubmitOutcome;
 use super::super::traits::DaemonEngine;
-use super::super::tx_fee_model::InputCount;
+use super::super::unstake_facade::UnstakeOutcome;
 use super::super::{DaemonClient, Engine, SoloSigner};
 use super::{
     mine_until_pool_drains, pscan_until, refresh, regtest_expectation,
     stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding, RegtestDaemon,
     PSCAN_TEST_REORG_DEPTH,
 };
+use crate::StakeFacade;
 
 const SLOT: u32 = 0;
 const FUNDING_CUSHION: u64 = 12_000_000_000;
@@ -76,228 +54,6 @@ const NETWORK: shekyl_address::Network = shekyl_address::Network::Regtest;
 const LOOKS: usize = 24;
 
 type Wallet = Arc<RwLock<Engine<SoloSigner>>>;
-
-/// A release of `persona`'s whole bond whose two outputs pay slot
-/// [`SLOT`]'s exit keys, as wire bytes, with the two amounts it pays.
-///
-/// `Err` names a wait: the wallet's reference view cannot prove the
-/// persona's pair yet, and the caller mines and asks again.
-async fn release_paying_the_exit_keys(
-    arc: &Wallet,
-    master_seed: &[u8; MASTER_SEED_BYTES],
-    persona: PCanonicalId,
-) -> Result<(Vec<u8>, [u64; RELEASE_OUTPUTS]), String> {
-    let slot = PSlot::from_raw(SLOT);
-    let (daemon, curve_tree, store, ledger, reorg_depth) = {
-        let g = arc.read().await;
-        (
-            g.daemon().clone(),
-            g.curve_tree.clone(),
-            g.pending_store(),
-            g.ledger.clone(),
-            g.file().effective_max_reorg_depth(),
-        )
-    };
-    let snapshot = ledger.snapshot().await.expect("the ledger owner runs");
-    let tip = snapshot
-        .synced_height
-        .ok_or("the wallet has scanned nothing")?;
-    let fee_estimates = ValidatedFeeEstimates::try_new(
-        daemon
-            .get_fee_estimates()
-            .await
-            .expect("the node's fee estimates"),
-    )
-    .expect("the node's fee estimates are sound");
-    let Ok(basis) = load_seal_basis(arc.clone(), &store).await else {
-        panic!("the wallet's staking records read")
-    };
-    let funding_records = basis
-        .pscan()
-        .map(PScanState::funding_outputs)
-        .unwrap_or(&[]);
-    let record_rpc = daemon.bounded(Duration::from_secs(10));
-    let fetched = fetch_claim_source_for(&record_rpc, persona)
-        .await
-        .expect("the bond record reads");
-    let record = ReleaseRecordState::from_claim_source(
-        &fetched,
-        None,
-        // Read with the record: the persona never serves, so it is owed
-        // no claim in this or any epoch.
-        crate::engine::pending_post_gate::NoClaimOwed::for_test(
-            slot,
-            fetched.source().current_settled_epoch,
-        ),
-    )
-    .expect("the persona has a record");
-    let bonded = record.bonded_total_atomic();
-
-    // The exit's own anchor, pair, price and paths
-    // (`Engine::submit_release`).
-    let (reference, tree_depth) =
-        anchored_reference_block(&curve_tree, Some(tip), move |h| snapshot.block_hash_at(h))
-            .await
-            .map_err(|e| e.to_string())?;
-    let pair = BackingSet::of_persona(
-        funding_records,
-        slot,
-        shekyl_engine_state::SpendHorizon::anchored(tip, reference.height, reorg_depth),
-    )
-    .designate_pair(&SpentRecordsDurablyPruned::for_test(), basis.reserved())
-    .map_err(|e| e.to_string())?
-    .into_records();
-    let layers = shekyl_tx_weight::SpendLayers::new(tree_depth)
-        .expect("the reference tree has leaves")
-        .as_proof();
-    let exit = PLaneShape::new(
-        PLaneLeg::exit(bonded),
-        InputCount::clamped(pair.len()),
-        layers,
-    )
-    .price(fee_estimates)
-    .expect("the exit is priced");
-    let paths = curve_tree
-        .assemble_tx(
-            reference,
-            pair.iter()
-                .map(super::super::ownership::p_assemble_input)
-                .collect(),
-        )
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let tree_ctx = tree_context_from(&paths.tree());
-    let mut path_of = paths.paths().map(|(_, path)| membership_path_from(path));
-    let funding: Vec<FundingInputContext> = pair
-        .map(|record| FundingInputContext {
-            record,
-            path: path_of
-                .next()
-                .expect("the batch answers one path per input"),
-        })
-        .into();
-
-    // The exit's own balance (`AssembleRelease`): the pair and the bond in,
-    // the fee and two outputs out.
-    let exit_keys = derive_exit_keys(master_seed, NETWORK, SLOT).expect("the exit keys");
-    let anchors = derive_slot_claim_anchors(master_seed, NETWORK, SLOT);
-    let keys =
-        derive_archival_p_keys(master_seed, &exit_keys, &anchors).expect("the persona's keys");
-    let vin = build_release_vin(keys.bond_post_keys(), bonded).expect("the release input");
-    assert_eq!(
-        p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &vin.vin().hybrid_public_key),
-        persona,
-        "the release is the bonded persona's"
-    );
-    let fee = exit.fee().to_raw();
-    let funding_total: u64 = funding.iter().map(|ctx| ctx.record.amount.to_raw()).sum();
-    let payout = funding_total + vin.vin().bond_debit - fee;
-    let amounts = split_across_minimum_outputs(payout).expect("the payout fills two outputs");
-
-    // The two outputs pay the slot's exit keys under the slot's release
-    // transaction key: the outputs a wallet can name before it bonds.
-    let destination = exit_keys.destination(&anchors);
-    let tx_key = TxKey::from_release_seed(&derive_release_tx_key_seed(master_seed, NETWORK, SLOT));
-    let label = sentinel_plaintext();
-    let recipient = destination.recipient();
-    let recipients: Vec<Recipient<'_>> = amounts
-        .iter()
-        .map(|&amount| Recipient {
-            payee: Payee::solo(recipient, &label),
-            amount,
-        })
-        .collect();
-    let built = BuiltSpend::build(&tx_key, &recipients).expect("the outputs build");
-    let ahead = release_outputs_ahead(&tx_key, &destination).expect("the outputs ahead");
-    for (output, named) in built.outputs().iter().zip(&ahead) {
-        assert_eq!(output.output_key, named.key);
-        assert_eq!(output.view_tag, named.view_tag);
-        assert_eq!(
-            output.pqc_leaf[..named.pqc_leaf_point.len()],
-            named.pqc_leaf_point
-        );
-    }
-    let output_infos: Vec<_> = built.outputs().iter().map(|b| b.info.clone()).collect();
-    let output_keys: Vec<[u8; 32]> = built.outputs().iter().map(|b| b.output_key).collect();
-    let view_tags: Vec<Option<u8>> = built.outputs().iter().map(|b| Some(b.view_tag)).collect();
-    let tx_extra = built.extra().to_vec();
-
-    // Prove, sign and encode, as the exit's assembly does
-    // (`prepare_bond_post`, then `finish_bond_post_tx`), with the bond slot signed by the
-    // bond spend key.
-    let prepared = prepare_funding_inputs(&keys, funding).expect("the pair's spend inputs");
-    let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
-    let extra_inputs = vec![wire_bond_post_input(vin.vin()).expect("the release input encodes")];
-    let prefix_hash = tx_prefix_hash_from_parts_with_extra(
-        &key_images,
-        &extra_inputs,
-        &output_keys,
-        &vec![0; output_keys.len()],
-        &view_tags,
-        &tx_extra,
-    )
-    .expect("the prefix hashes");
-    let mut spend_inputs = Vec::new();
-    let mut pqc_pubkeys = Vec::new();
-    for p in prepared {
-        spend_inputs.push(p.spend);
-        pqc_pubkeys.push(p.pqc_pubkey);
-    }
-    let network_id = NETWORK.network_id();
-    let debit_term = vin.debit_term();
-    let (signed, spend_inputs) = tokio::task::spawn_blocking(move || {
-        sign_transaction_with_terms(
-            &network_id,
-            prefix_hash,
-            &spend_inputs,
-            &output_infos,
-            AtomicUnits::from_raw(fee),
-            &[debit_term],
-            &[],
-            &tree_ctx,
-        )
-        .map(|signed| (signed, spend_inputs))
-    })
-    .await
-    .expect("the proof task joins")
-    .expect("the release proves");
-    let output_amounts = vec![0; output_keys.len()];
-    let open = open_spend(
-        signed,
-        &spend_inputs,
-        SpendLayout {
-            key_images,
-            extra_inputs,
-            output_keys,
-            output_amounts,
-            view_tags,
-            tx_extra,
-            fee,
-            slots: AuthSlots {
-                spend: pqc_pubkeys,
-                extra: vec![keys
-                    .custody
-                    .bond_spend_pk
-                    .to_canonical_bytes()
-                    .expect("the bond spend key encodes")],
-            },
-        },
-        &network_id,
-    )
-    .expect("the spend opens");
-    let bond_sig = bond_slot_signature(
-        &keys.custody.bond_spend_sk,
-        open.sole_extra_payload().expect("the bond slot's payload"),
-    );
-    let wire = open.seal(vec![bond_sig]).expect("the spend seals");
-    let bytes = finalize_bond_tx(persona, &wire)
-        .expect("the release encodes")
-        .bytes()
-        .to_vec();
-    exit.confirm(&bytes)
-        .expect("the release has the weight it was priced at");
-    Ok((bytes, amounts))
-}
 
 /// The transaction `hash` as the node serves it in the block at `height`,
 /// with the chain-wide index of its first output: the block's first index,
@@ -390,37 +146,114 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "nothing has paid the exit keys yet"
     );
 
-    // 1. The release, mining between looks until the wallet's reference
-    //    view can prove the persona's pair.
-    let mut release = None;
-    for look in 0..LOOKS {
-        match release_paying_the_exit_keys(&arc, &master_seed, persona).await {
-            Ok(built) => {
-                release = Some(built);
-                break;
-            }
-            Err(wait) => {
-                eprintln!("release look {look}: {wait}; mining more");
-                daemon.generate_blocks(10).await;
-                refresh(&arc).await;
-            }
-        }
-    }
-    let (release_bytes, amounts) = release.expect("the release builds within the ladder");
-    let total: u64 = amounts.iter().sum();
     let client = arc.read().await.daemon().clone();
-    let release_hash = match client
-        .submit_transaction(release_bytes)
+    let record_rpc = client.bounded(Duration::from_secs(10));
+    let bonded = fetch_claim_source_for(&record_rpc, persona)
         .await
-        .expect("the node answers the release")
-    {
-        TxSubmitOutcome::Submitted { hash } => hash,
-        other => daemon.panic_with_log("the node admits the release", format!("{other:?}")),
+        .expect("the bond record reads")
+        .source()
+        .bond
+        .as_ref()
+        .expect("the confirmed bond has a record")
+        .bonded_total_atomic;
+    // The persona's coins as its scan holds them before the exit: the pair
+    // the exit spends is among them.
+    let coins: std::collections::BTreeMap<u64, u64> = {
+        let store = arc.read().await.pending_store();
+        let Ok(basis) = load_seal_basis(arc.clone(), &store).await else {
+            panic!("the wallet's staking records read")
+        };
+        basis
+            .pscan()
+            .map(PScanState::funding_outputs)
+            .unwrap_or(&[])
+            .iter()
+            .map(|record| (record.gindex.to_raw(), record.amount.to_raw()))
+            .collect()
     };
+
+    // 1. The release, as production sends it: the product verb stops the
+    //    persona, and the cadence's release leg sends its exit once the
+    //    persona's last passes are recorded and the wallet's reference view
+    //    can prove its pair, mining between looks. The claim leg fires
+    //    first, as in production.
+    let stopped = StakeFacade::unstake(arc.clone())
+        .await
+        .unwrap_or_else(|e| daemon.panic_with_log("unstake", e));
+    assert!(
+        matches!(stopped, UnstakeOutcome::Stopped { .. }),
+        "a bonded persona's unstake stops it: {stopped:?}"
+    );
+    let alarms = arc.read().await.operator_alarms();
+    let [mut claim_leg, mut release_leg] =
+        super::super::cadence::exit_legs(Arc::downgrade(&arc), &alarms);
+    // The release leg's first fire saves the tip the persona's serving
+    // ended at; the exit then waits `L + W₂` blocks past it for any late
+    // pass. Mine them.
+    let count = daemon.chain_count().await;
+    claim_leg.fire(count).await;
+    release_leg.fire(count).await;
+    let stopped_at = arc
+        .read()
+        .await
+        .ledger
+        .serving_ends()
+        .await
+        .expect("the owner runs")
+        .get(&SLOT)
+        .copied()
+        .flatten()
+        .expect("the release leg saves the tip the stopped persona's serving ended at");
+    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
+        stopped_at,
+        shekyl_archival_retention::SettlementSchedule::effective(),
+    )
+    .expect("the reach fits");
+    eprintln!(
+        "the persona stopped at {stopped_at}; its last passes are recorded from {ready_from}"
+    );
+    daemon
+        .generate_blocks(ready_from.to_raw() - stopped_at.to_raw())
+        .await;
+    refresh(&arc).await;
+    let mut sent = None;
+    for look in 0..LOOKS {
+        let count = daemon.chain_count().await;
+        claim_leg.fire(count).await;
+        release_leg.fire(count).await;
+        let (_, pending) = arc
+            .read()
+            .await
+            .sealed_staking_records()
+            .expect("the staking records read");
+        sent = pending.and_then(|p| {
+            p.releases()
+                .iter()
+                .find(|r| r.persona == persona)
+                .map(|r| (r.tx_bytes.clone(), r.funding_gindexes.clone()))
+        });
+        if sent.is_some() {
+            break;
+        }
+        eprintln!("release look {look}: no exit sent yet; mining more");
+        daemon.generate_blocks(3).await;
+        refresh(&arc).await;
+    }
+    let (release_bytes, pair) = sent.expect("the release leg sends the exit within the ladder");
+    let release_tx = Transaction::read(&mut release_bytes.as_slice()).expect("the release parses");
+    let release_hash = release_tx.hash();
+    let shekyl_wire::Ct::Fcmp {
+        fee: release_fee, ..
+    } = release_tx.ct
+    else {
+        panic!("the release is an FCMP++ spend")
+    };
+    assert_eq!(pair.len(), 2, "the exit spends the persona's pair");
+    let pair_total: u64 = pair.iter().map(|gindex| coins[&gindex.to_raw()]).sum();
+    let total = bonded + pair_total - release_fee;
     mine_until_pool_drains(&daemon, "the release paying the exit keys", 1).await;
     // The node's height is its block count: the tip is one below.
     let release_height = daemon.height().await - 1;
-    let record_rpc = client.bounded(Duration::from_secs(10));
     assert_eq!(
         fetch_claim_source_for(&record_rpc, persona)
             .await
@@ -431,7 +264,27 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
             .expect("the release keeps the record's row")
             .bonded_total_atomic,
         0,
-        "the release connected: the bond is debited whole"
+        "the release connected, so it paid the outputs the join registered: \
+         the bond is debited whole"
+    );
+    // The outputs it paid are the ones the slot's custody keys hash: the
+    // persona's own release key, to its exit destination.
+    let custody = derive_archival_p_keys(
+        &master_seed,
+        &derive_exit_keys(&master_seed, NETWORK, SLOT).expect("the slot's exit keys"),
+        &derive_slot_claim_anchors(&master_seed, NETWORK, SLOT),
+    )
+    .expect("the persona's keys")
+    .custody;
+    assert_eq!(
+        release_exit_outputs(&release_tx)
+            .map(|outputs| exit_outputs_hash(&NETWORK.network_id(), &outputs)),
+        Some(
+            custody
+                .exit_outputs_hash()
+                .expect("the custody keys hash their release")
+        ),
+        "the release pays the outputs its custody keys build"
     );
 
     // 2. The scan finds both outputs under the slot's exit keys, at the
@@ -452,10 +305,11 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         assert_eq!(*spent_by, None);
         found_amounts.push(*amount);
     }
-    found_amounts.sort_unstable();
-    let mut paid = amounts.to_vec();
-    paid.sort_unstable();
-    assert_eq!(found_amounts, paid, "the amounts are the release's");
+    assert_eq!(
+        found_amounts.iter().sum::<u64>(),
+        total,
+        "the outputs hold the bond and the pair, less the release's fee"
+    );
     eprintln!(
         "the scan found the release's two outputs under slot {SLOT}'s exit keys: {total} in all"
     );
@@ -632,19 +486,4 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         spent,
         "a rescan rebuilds the exit rows the first scan kept"
     );
-}
-
-/// The bond slot's signature over the payload the open spend names for
-/// it, under the transaction-authorization domain, as the exit's own
-/// signing step makes it.
-fn bond_slot_signature(bond_spend_sk: &HybridSecretKey, payload: &SigningPayloadHash) -> Vec<u8> {
-    HybridEd25519MlDsa
-        .sign(
-            bond_spend_sk,
-            shekyl_crypto_pq::signature::SCHEME_DOMAIN_PQC_AUTH_TX,
-            payload.as_bytes(),
-        )
-        .expect("the bond slot signs")
-        .to_canonical_bytes()
-        .expect("the signature encodes")
 }

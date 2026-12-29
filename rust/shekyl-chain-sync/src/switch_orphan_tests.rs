@@ -144,6 +144,7 @@ fn a_header_anchored_at_a_demoted_block_leaves_t_and_the_page_is_judged() {
             Event::SessionOpened {
                 session,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         sync.step_claim(

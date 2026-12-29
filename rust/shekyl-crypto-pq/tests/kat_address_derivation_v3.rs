@@ -204,13 +204,12 @@ fn assert_tier2_expected(
 }
 
 fn wide_for(kind: &str, master: &[u8; MASTER_SEED_BYTES], net: Network) -> [u8; 64] {
-    let wide = match kind {
-        "derive_spend_wide" => derive_spend_wide(master, net),
-        "derive_view_wide" => derive_view_wide(master, net),
-        "derive_kem_d_z" => derive_kem_d_z(master, net),
+    match kind {
+        "derive_spend_wide" => *derive_spend_wide(master, net),
+        "derive_view_wide" => *derive_view_wide(master, net),
+        "derive_kem_d_z" => *derive_kem_d_z(master, net).as_bytes(),
         other => unreachable!("not a wide kind: {other}"),
-    };
-    *wide
+    }
 }
 
 fn run_tier1(v: &Tier1Vector) {
@@ -253,7 +252,14 @@ fn run_tier1(v: &Tier1Vector) {
             }
         }
         "ml_kem_chacha_seed" => {
-            let d_z = decode_hex(v.d_z_hex.as_ref().expect("d_z_hex"), &v.id);
+            // ML-KEM keygen takes only a d_z derived under salt_for, so the
+            // row's d_z is derived from its master seed and checked against
+            // the d_z_hex an outside implementation hashes.
+            let master = decode_hex(v.master_seed_hex.as_ref().expect("master_seed_hex"), &v.id);
+            let net = parse_network(v.network.as_ref().expect("network"));
+            let d_z = derive_kem_d_z(&master, net);
+            let exp_d_z: [u8; 64] = decode_hex(v.d_z_hex.as_ref().expect("d_z_hex"), &v.id);
+            assert_eq!(*d_z.as_bytes(), exp_d_z, "{} d_z", v.id);
             let got = ml_kem_chacha_seed_from_d_z(&d_z);
             let exp: [u8; 32] = decode_hex(
                 v.expected
@@ -457,12 +463,14 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
         }
     }
 
-    let d_z_sample = [0x7Au8; 64];
+    let d_z = derive_kem_d_z(&MASTER_11, Network::Mainnet);
     out.push(serde_json::json!({
-        "id": "ml_kem_chacha_seed_sample",
+        "id": "ml_kem_chacha_seed_mainnet",
         "kind": "ml_kem_chacha_seed",
-        "d_z_hex": hex::encode(d_z_sample),
-        "expected": { "chacha_seed_hex": hex::encode(*ml_kem_chacha_seed_from_d_z(&d_z_sample)) }
+        "master_seed_hex": hex::encode(MASTER_11),
+        "network": Network::Mainnet.name(),
+        "d_z_hex": hex::encode(d_z.as_bytes()),
+        "expected": { "chacha_seed_hex": hex::encode(*ml_kem_chacha_seed_from_d_z(&d_z)) }
     }));
 
     // Mainnet/stagenet and testnet/regtest: every network on one side of a

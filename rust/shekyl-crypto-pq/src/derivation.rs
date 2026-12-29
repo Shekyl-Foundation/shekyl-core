@@ -347,20 +347,16 @@ pub const LABEL_MULTISIG_GROUP_TRANSPORT: &[u8] = b"shekyl/multisig-transport-v1
 /// The group transport secret, from the dealer's group seed.
 ///
 /// HKDF-SHA-512 with salt [`crate::account::salt_for`]`(network)` and info
-/// [`LABEL_MULTISIG_GROUP_TRANSPORT`]. The dealer (slice 3) derives it once
-/// and writes the bytes into every member file. The file stores them; it
-/// does not derive them. The ceremony blobs' AEAD (R-4) keys from those bytes.
+/// [`LABEL_MULTISIG_GROUP_TRANSPORT`], held as the
+/// [`crate::account::SaltForKey`] the ceremony blobs' AEAD (R-4) keys from.
+/// The dealer (slice 3) derives it once and gives every member file a copy.
+/// The file stores it; it does not derive it.
 #[must_use]
 pub fn derive_group_transport_secret(
     network: crate::account::Network,
     group_seed: &[u8; 32],
-) -> zeroize::Zeroizing<[u8; 32]> {
-    let salt = crate::account::salt_for(network);
-    let hk = Hkdf::<Sha512>::new(Some(&salt), group_seed);
-    let mut out = zeroize::Zeroizing::new([0u8; 32]);
-    hk.expand(LABEL_MULTISIG_GROUP_TRANSPORT, out.as_mut())
-        .expect("32 bytes is within HKDF-SHA-512's output");
-    out
+) -> crate::account::SaltForKey<32> {
+    crate::account::SaltForKey::derive(group_seed, network, LABEL_MULTISIG_GROUP_TRANSPORT)
 }
 
 /// Derive the on-wire view-tag pre-filter byte from ML-KEM shared secret only.
@@ -492,16 +488,16 @@ mod tests {
         use crate::account::Network;
         let a = derive_group_transport_secret(Network::Testnet, &[1; 32]);
         assert_eq!(
-            *a,
-            *derive_group_transport_secret(Network::Testnet, &[1; 32])
+            a.as_bytes(),
+            derive_group_transport_secret(Network::Testnet, &[1; 32]).as_bytes()
         );
         assert_ne!(
-            *a,
-            *derive_group_transport_secret(Network::Mainnet, &[1; 32])
+            a.as_bytes(),
+            derive_group_transport_secret(Network::Mainnet, &[1; 32]).as_bytes()
         );
         assert_ne!(
-            *a,
-            *derive_group_transport_secret(Network::Testnet, &[2; 32])
+            a.as_bytes(),
+            derive_group_transport_secret(Network::Testnet, &[2; 32]).as_bytes()
         );
     }
 

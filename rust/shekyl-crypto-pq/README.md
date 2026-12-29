@@ -5,12 +5,10 @@ per-output PQC keys. The crate's documentation is its rustdoc (`cargo doc -p she
 
 ## Upstream
 
-One file was adapted from monero-oxide: `src/output_claim.rs`, the output spend offset, from the
-subaddress derivation in monero-oxide's wallet (`monero-oxide/wallet/src/view_pair.rs`), through an
-earlier Shekyl fork of that wallet; the commit it was taken at is not recorded. It is Shekyl's own
-code now. The upstream watch (`rust/UPSTREAM_WATCH.toml`) maps that upstream file to this crate from
-2026-12-04, starting where the crates forked in the un-vendor's slice 2 start (upstream
-`066229801a`). Each upstream commit it lists is ported here or recorded below with its reason.
+No file here is adapted from monero-oxide. The upstream watch (`rust/UPSTREAM_WATCH.toml`) maps
+monero-oxide's Cypher Stack audit folder to this crate, starting where the crates forked in the
+un-vendor's slice 2 start (upstream `066229801a`). Each upstream commit it lists is ported here or
+recorded below with its reason.
 
 ### Upstream commits read
 

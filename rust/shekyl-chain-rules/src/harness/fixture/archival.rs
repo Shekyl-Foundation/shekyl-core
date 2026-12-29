@@ -253,6 +253,17 @@ pub fn emission_vin_for(p_pubkey: Vec<u8>, epochs: &[u64]) -> Input {
 /// bond, whatever its shards (`bond_floor_of(CompleteTree, _)`, ABS-D1).
 pub const TREE_BOND: u64 = shekyl_archival_retention::archival_params().tree_bond_atomic;
 
+/// The exit-outputs hash a fixture join registers
+/// (`REGISTERED_EXIT_OUTPUTS.md` REO-D1). A fixture persona has no slot,
+/// so no exit keys or release key to build its release ahead from, and no
+/// fixture body releases a record a fixture join wrote: a test that judges
+/// a Release plants the record itself, registering the hash of that
+/// release's own outputs (`tx_bond_tests`). The production producers —
+/// the wallet, the harness persona (`shekyl-harness-spender`) and the
+/// forge through it — register the hash of the release they build.
+pub const FIXTURE_EXIT_OUTPUTS: shekyl_types::ExitOutputsHash =
+    shekyl_types::ExitOutputsHash::from_bytes([0xe1; 32]);
+
 /// A **JoinMarket bond post** for the persona tagged `p` (CEN-H21's shape
 /// on [`balanced_bond_post`]): a complete-tree holding bonded at
 /// [`TREE_BOND`], funded by the spend of `key_image`. The one archival
@@ -286,6 +297,7 @@ pub fn join_market_holding(
                 bond_spend_pk: who.bond_spend,
                 receipt_sign_pk: who.receipt,
                 endpoint: [0xe0; 32],
+                exit_outputs: FIXTURE_EXIT_OUTPUTS,
             },
             holdings,
             bonded_total_atomic: bonded,

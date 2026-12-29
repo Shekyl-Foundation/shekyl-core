@@ -9,8 +9,9 @@
 //! The principal funds a persona with one output. Its join spends that
 //! output and nothing else, and pays the persona two. From there every
 //! transaction of the persona's spends its two coins and pays it two: a
-//! claim, a reinstatement, the release. The exit drain spends the release's
-//! two to the principal. `shekyl-archival-bond-builder` designates the two
+//! claim, a reinstatement. The release pays its two to the slot's exit keys,
+//! the outputs the join registered, and the exit drain spends them under
+//! those keys to the principal. `shekyl-archival-bond-builder` designates the two
 //! coins, for the wallet and for this crate.
 
 use shekyl_archival_retention::{archival_params, bond_floor, HoldingsDescriptor};
@@ -19,6 +20,7 @@ use shekyl_chain_ingest::emission_assembly::{pair_paid_by, PersonaPair};
 use shekyl_chain_ingest::priced::{assert_priced, fee_at, SIZING_FEE};
 use shekyl_chain_ingest::scenario_archival::{complete_tree, shard_set};
 use shekyl_chain_ingest::scenario_shard::{maturity, mine_to};
+use shekyl_crypto_pq::archival_p::derive_exit_keys;
 use shekyl_harness_spender::{Owner, Persona, PostedBond, Recipient, Sourced};
 use shekyl_network::Network;
 use shekyl_types::{BlockCount, BlockHeight};
@@ -138,11 +140,11 @@ impl Forge {
         })
     }
 
-    /// The outputs `keys`, paid to persona `slot` at `paid_at`, sourced for
-    /// the next block, once for each of `N` builds.
+    /// The outputs `keys`, paid to `owner` at `paid_at`, sourced for the
+    /// next block, once for each of `N` builds.
     fn persona_coins<const N: usize>(
         &mut self,
-        persona: &Persona,
+        owner: &Owner<'_>,
         keys: &[[u8; 32]],
         paid_at: BlockHeight,
     ) -> Result<(shekyl_harness_spender::Spender, [Vec<Sourced>; N]), ForgeFault> {
@@ -157,10 +159,9 @@ impl Forge {
         let network = self.scenario().network_id();
         let spender = spender_owning_before(network, self.whole_chain(), paid_at, keys)
             .anchored_as_a_wallet();
-        let owner = Owner::persona(persona.keys());
         let sourced = std::array::from_fn(|_| {
             keys.iter()
-                .map(|key| spender.owned_input(&owner, *key, connecting))
+                .map(|key| spender.owned_input(owner, *key, connecting))
                 .collect()
         });
         Ok((spender, sourced))
@@ -178,7 +179,8 @@ impl Forge {
         make: impl for<'p> Fn(&'p Persona) -> PostedBond<'p>,
     ) -> Result<PersonaPair, ForgeFault> {
         let connecting = self.connecting();
-        let (spender, [to_size, to_list]) = self.persona_coins(persona, keys, paid_at)?;
+        let (spender, [to_size, to_list]) =
+            self.persona_coins(&Owner::persona(persona.keys()), keys, paid_at)?;
         let spend = self.next_spend();
         let seeds = self.seeds.spend(spend);
         let rate = self.scenario().connecting_default_rate().await;
@@ -281,11 +283,14 @@ impl Forge {
         if self.stopped.is_some() {
             return Ok(());
         }
-        let persona =
-            Persona::from_master(&self.seeds.persona_master(slot), Network::Regtest, slot);
+        // The release paid the pair to the slot's exit keys (CEN-J38), so
+        // they, not the persona's own keys, spend it.
+        let exit = derive_exit_keys(&self.seeds.persona_master(slot), Network::Regtest, slot)
+            .expect("a master seed derives the slot's exit keys");
         let keys = pair.into_spends();
         let connecting = self.connecting();
-        let (spender, [to_size, to_list]) = self.persona_coins(&persona, &keys, paid_at)?;
+        let (spender, [to_size, to_list]) =
+            self.persona_coins(&Owner::exit(&exit), &keys, paid_at)?;
         let spend = self.next_spend();
         let seeds = self.seeds.spend(spend);
         let rate = self.scenario().connecting_default_rate().await;

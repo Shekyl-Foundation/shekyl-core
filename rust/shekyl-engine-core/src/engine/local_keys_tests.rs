@@ -266,9 +266,6 @@ fn source_secrets_bundle_rejects_low_order_x25519_component() {
 ///
 /// - 8 distinct `(output_index, tx_hash)` pairs to exercise the
 ///   `derive_output_secrets` HKDF-SHA-512 context-binding paths.
-/// - Index sensitivity (`output_spend_offset_scalar` for non-zero
-///   indices) is pinned in `shekyl-crypto-pq::output_claim` unit tests;
-///   this test exercises only the primary claim index (`m₀`).
 ///
 /// Per the M3a Round 4a `pub(crate)` visibility lock on
 /// [`LocalKeys`], [`SourceSecretsBundle`], and [`KeyEngineError`],
@@ -1070,8 +1067,16 @@ fn join_market_bond_post_signs_and_verifies_through_prover() {
     let fee: u64 = 1_000;
 
     // ── Construct the bond vin (no on-vin signature — SA-2b) ─────────
-    let built = build_join_market_vin(p_keys.bond_post_keys(), holdings.clone(), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        p_keys.bond_post_keys(),
+        holdings.clone(),
+        [0xEE; 32],
+        p_keys
+            .custody
+            .exit_outputs_hash()
+            .expect("the custody keys hash their release"),
+    )
+    .expect("build JoinMarket vin");
     assert_eq!(built.vin().bond_credit, floor);
     assert_eq!(built.vin().bond_debit, 0);
 

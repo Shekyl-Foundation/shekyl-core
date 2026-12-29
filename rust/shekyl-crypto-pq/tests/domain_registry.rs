@@ -26,13 +26,9 @@
 //! differently, and comparing spellings would let a real same-mechanism
 //! collision hide behind escape encoding. Mechanism 2 (HKDF) is keyed by
 //! `salt|info`, because a derivation's
-//! separation comes from the (salt, info) pair, not the info alone: the three
-//! shared info labels (`shekyl-ed25519-spend/-view/-ml-kem-768`) appear as both a
-//! const (composed `salt_for` salt) and the harness fixture wallet's inline
-//! `fixture_expand` (fixed `shekyl-master-derive-v1` salt, test-only) —
-//! legitimately distinct derivations that a
-//! bare-info test would wrongly report as a collision, and which SA-3b is NOT
-//! permitted to "fix" (it mutates zero domain values).
+//! separation comes from the (salt, info) pair, not the info alone: one info
+//! under two salts is two derivations, which a bare-info test would wrongly
+//! report as a collision.
 //!
 //! `test-only` rows are the segregation census: domains minted by test/bench
 //! code. They are excluded from production distinctness (test-vs-test collisions
@@ -71,7 +67,7 @@ const PRODUCTION_PINS: [(&str, usize, usize); 7] = [
     ("2", 61, 0), // the keystore blocks (STS-Q18): +1 (persona-keystore-aead-v1, a block kind's cipher key from the half's wrapping key); the OKC-Q1 build slice 6a (OKC-D4): +4 (archival-p-claim-ml-dsa-65-v1, archival-p-claim-slh-dsa-v1, a persona destination's claim keys; archival-p-exit-claim-ml-dsa-65-v1, archival-p-exit-claim-slh-dsa-v1, the exit keys' claim keys); the OKC-Q1 build slice 1 (OKC-D2): +2 (claim-key-ml-dsa-65-v1, claim-key-slh-dsa-v1, an account's claim keys); the transaction seed (Rick, 2026-12-23): +2 (tx-seed-key-v1, tx-seed-kem-root-v1; multisig-intent-tx-key-v1 became multisig-intent-tx-seed-v1, archival-p-release-tx-key-v1 became archival-p-release-tx-seed-v1 and tx-output-order-v1 became -v2 in place); the staking service slice 1 (STS-Q12, STS-Q16, STS-F19): +6 (archival-p-exit-ed25519-spend-v1, -exit-ed25519-view-v1, -exit-ml-kem-768-v1, the exit keys; archival-p-control-ed25519-v1, -control-ml-dsa-65-v1, the control key; archival-p-release-tx-key-v1); the prefs file deleted (2026-11-21): -1 (shekyl-prefs-hmac-v1, deleted with its code); multisig E′ slice 4a-1 (R-24): +1 (tx-output-order-v1); (R-14): +4 (multisig-intent-tx-key-v1, multisig-intent-pseudo-out-blind-v1, multisig-intent-rerandomize-v1, multisig-intent-seed-fingerprint-v1); multisig E′ slice 1: -5 (the Option D shekyl-v31-* labels, with multisig_receiving.rs), +3 (multisig-transport-v1; output-multisig-key-hashes; shekyl-v31-hybrid-sign, moved to multisig_output.rs); one derivation (NI-R7, 2026-11-03): -4 (the fixed-salt seed derivation left production for the harness fixture wallet: shekyl-master-derive-v1 + its three infos, now test-only); persona SLH-DSA key deleted (2026-10-18, FND-25): -1 (archival-p msg-sign identity); receipt key: +2 (archival-p-receipt-ed25519-v1, archival-p-receipt-fn-dsa-1024-v1); PL-D3: +2 (pqc-leaf-blind, pqc-leaf-record-blind); fork-(ii) layout: +1 (archival-p msg-sign identity, the 7th P label)
     ("3", 1, 7), // serai's crates first-party (2026-12-04): +4 frozen (shekyl-frost's FROST, FROST_rho, nonce, commitments)
     ("4", 8, 0), // PL-D3: -1 (shekyl-pqc-leaf retired; the leaf key hash is mech 1 now)
-    ("5", 6, 8), // SA-3c: -1 (snapshot-id left mechanism 5)
+    ("5", 5, 8), // SaltForKey (2026-12-29): -1 (shekyl-subaddr-v1, deleted with its code); SA-3c: -1 (snapshot-id left mechanism 5)
     ("6", 1, 0),
     ("7", 4, 0), // RT-W8: the RPC channel's Noise prologue label (rpc-channel-v2 since RT-W16, in place of the retired -v1; the count is unchanged); mac1 (2026-10-20): +1 (rpc-mac1-v1, the mac1 key's label); +1 (rpc-busy-v1, the busy reply's label); RT-W9 step 5: +1 (noise-record-header-v1, ClassedRecord's header-protection key)
 ];
@@ -83,9 +79,10 @@ const PRODUCTION_PINS: [(&str, usize, usize); 7] = [
 // the keystore blocks (STS-Q18): +1 (SHEKYLPK, a persona keystore block's magic).
 const EXCLUDED_EXPECTED: usize = 11;
 // One derivation (NI-R7): +4 (the harness fixture wallet's fixed salt and its three infos).
+// SaltForKey (2026-12-29): -4 (the fixture wallet derives as a regtest account; its salt and infos are deleted).
 // CF-1c: +1 (shekyl/chain-forge/seed-v1, the chain forge's seed derivation).
 // serai's crates first-party (2026-12-04): +3 (shekyl-transcript's test suite: d, d1, d2).
-const TEST_ONLY_EXPECTED: usize = 15;
+const TEST_ONLY_EXPECTED: usize = 11;
 /// Labels mainnet used and then retired: none before genesis (Rick,
 /// 2026-11-05). The binding gate refuses their reuse in code.
 const RETIRED_EXPECTED: usize = 0;
@@ -303,38 +300,4 @@ fn test_domains_are_segregated_from_production() {
         "test-domain segregation violations:\n{}",
         violations.join("\n")
     );
-}
-
-/// Guards the mechanism-2 model itself: the three shared info labels MUST still
-/// appear as two rows each (const site + the harness's inline fixture_expand), distinct only by
-/// salt. If a future edit collapses one, this fails — surfacing that the
-/// salt-keyed distinctness model no longer matches the code, rather than letting
-/// the main test pass on a silently-changed shape.
-#[test]
-fn shared_info_labels_stay_salt_separated() {
-    let rows = parsed_registry();
-    for shared in [
-        "shekyl-ed25519-spend",
-        "shekyl-ed25519-view",
-        "shekyl-ml-kem-768",
-    ] {
-        let occurrences: Vec<&Row> = rows
-            .iter()
-            .filter(|r| r.mech == "2" && r.literal == shared)
-            .collect();
-        assert_eq!(
-            occurrences.len(),
-            2,
-            "mech-2 info {shared:?}: expected exactly 2 salt-separated occurrences, found {}",
-            occurrences.len()
-        );
-        // Their distinctness identities must differ (the salt qualifier is what
-        // separates them).
-        assert_ne!(
-            identity(occurrences[0]),
-            identity(occurrences[1]),
-            "mech-2 info {shared:?}: the two occurrences share a distinctness key — \
-             salt separation was lost"
-        );
-    }
 }

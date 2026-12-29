@@ -260,7 +260,16 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// and keeps no more than `UNKNOWN_TAG_MAX` bytes of a keyword it does not
 /// know. A 4.26 daemon never sent past these either; a 4.26 reader reads
 /// every 4.27 reply.
-pub const CORE_RPC_VERSION_MINOR: u32 = 27;
+///
+/// 4.28: `archival_claim_show` carries `exit_outputs`, the hash of the
+/// release outputs the bond record's join registered
+/// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2; Rick, 2026-12-28), in the reply's
+/// persona half and `null` exactly when `joined_epoch` is. A release
+/// connects only if its outputs hash to it (CEN-J38), so a wallet reads it
+/// before it sends one and sends none whose outputs hash to anything else.
+/// A 4.27 reader refuses the new key, so it refuses a 4.28 claim reply after
+/// the version read reports the daemon newer.
+pub const CORE_RPC_VERSION_MINOR: u32 = 28;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -274,15 +283,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 27)` is `(4 << 16) | 27` = 262171. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 28)` is `(4 << 16) | 28` = 262172. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_171);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 27);
+        assert_eq!(CORE_RPC_VERSION, 262_172);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 28);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 27);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.27");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 28);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.28");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

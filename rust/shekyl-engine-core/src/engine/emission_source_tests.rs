@@ -219,6 +219,7 @@ fn fixture_source() -> EmissionClaimSource {
             // carrying 0 could not tell the two apart.
             bad_interval_count: 2,
             last_served: ServeAnchor::OutsideWindow,
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x6e; 32]),
         }),
         epochs: vec![
             EpochSnapshot {
@@ -299,6 +300,11 @@ fn decodes_fixture_field_for_field() {
 
     let bond = src.bond.as_ref().unwrap();
     assert_eq!(bond.join_settlement_epoch, 1);
+    assert_eq!(
+        bond.exit_outputs,
+        shekyl_types::ExitOutputsHash::from_bytes([0x6e; 32]),
+        "the record's registered hash is read, never defaulted"
+    );
     assert_eq!(bond.holdings.kind, HoldingsKind::ShardSetCompact);
     assert_eq!(bond.holdings.shard_ids, [4, 9]);
     assert_eq!(bond.claimed_settlement_epochs, [1]);
@@ -396,9 +402,39 @@ fn no_bond_record_decodes_none() {
     assert!(src.epochs.is_empty());
 }
 
+/// The registered hash goes with the bond record and only with it: a
+/// record without it, or a hash with no record, is a malformed reply, never
+/// a zero hash or a record read without the hash its release must pay.
+///
+/// Red edits: map a null `exit_outputs` to a zero hash in the decode, and
+/// the first reply decodes; drop the hash-without-record check, and the
+/// second does.
+#[test]
+fn the_registered_hash_comes_with_the_bond_record_and_only_with_it() {
+    let mut no_hash = fixture();
+    no_hash["exit_outputs"] = Value::Null;
+    assert!(matches!(decode(&no_hash), Err(Refused::Malformed)));
+
+    let mut no_record = source_json(&EmissionClaimSource {
+        bond: None,
+        epochs: vec![],
+        ..fixture_source()
+    });
+    assert_eq!(no_record["exit_outputs"], Value::Null, "fixture: no record");
+    no_record["exit_outputs"] = json!(hex::encode([0x6e; 32]));
+    assert!(matches!(decode(&no_record), Err(Refused::Malformed)));
+}
+
 #[test]
 fn missing_mandatory_scalar_is_no_reply() {
-    for field in ["settled_epoch", "height", "hash", "joined_epoch", "holding"] {
+    for field in [
+        "settled_epoch",
+        "height",
+        "hash",
+        "joined_epoch",
+        "holding",
+        "exit_outputs",
+    ] {
         let mut v = fixture();
         v.as_object_mut().unwrap().remove(field);
         assert!(

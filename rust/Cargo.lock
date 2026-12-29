@@ -3921,9 +3921,6 @@ dependencies = [
 name = "shekyl-harness-wallet"
 version = "3.1.0"
 dependencies = [
- "curve25519-dalek",
- "hkdf",
- "sha2",
  "shekyl-address",
  "shekyl-crypto-pq",
  "shekyl-harness-wallet",
@@ -4420,6 +4417,7 @@ dependencies = [
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-link",
+ "shekyl-mempool",
  "shekyl-miner",
  "shekyl-network",
  "shekyl-p2p-session",

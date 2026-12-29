@@ -593,6 +593,11 @@ census_rows! {
         J14 implemented(crate::rules::tx_bond::J14),
         J15 implemented(crate::rules::tx_bond::J15),
         J16 implemented(crate::rules::tx_bond::J16),
+        // J38 (minted 2026-12-26 with its implementation,
+        // `REGISTERED_EXIT_OUTPUTS.md` REO-D3): a Release pays the outputs
+        // its join registered. Filed after J16, which it follows in the
+        // Release arm, not by number — J27's precedent.
+        J38 implemented(crate::rules::tx_bond::J38),
         // J17 is bucket 3 (REJECTED, immutable-bond 2026-09-20; slice 8 Q1
         // (a) 2026-10-04). The census keeps the id marked REJECTED; this
         // registry does not. CEN-F12 is the precedent.
