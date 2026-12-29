@@ -390,7 +390,6 @@ mod windows {
 #[cfg(unix)]
 mod unix {
     use std::io;
-    use std::os::unix::fs::MetadataExt;
     use std::os::unix::net::UnixListener;
     use std::path::{Path, PathBuf};
 
@@ -398,7 +397,8 @@ mod unix {
     use shekyl_daemon_config::OwnerSocketPlan;
     use shekyl_options::{Code, Diagnostic, Source};
     use shekyl_owner_socket::{
-        bind_owner_only_socket, BoundSocket, Cleared, OwnerSocketRefusal, Removal, SocketRefusal,
+        bind_owner_only_socket, BoundFile, BoundSocket, Cleared, OwnerSocketRefusal, Removal,
+        SocketRefusal,
     };
 
     /// The bound listener, as [`OwnerSocket::into_parts`] hands it to the
@@ -456,7 +456,8 @@ mod unix {
     pub struct Place {
         path: PathBuf,
         dir: PathBuf,
-        ident: (u64, u64),
+        /// The file the bind made, recorded under the directory lock.
+        file: BoundFile,
     }
 
     impl OwnerSocket {
@@ -489,7 +490,7 @@ mod unix {
             }
             let (listener, socket) = bound.into_std_bound();
             // From here a failure must not leave the bound path behind.
-            let rendezvous = Rendezvous::of(plan, socket).map_err(unusable)?;
+            let rendezvous = Rendezvous::of(plan, socket);
             Ok(Self {
                 rendezvous,
                 listener,
@@ -544,22 +545,19 @@ mod unix {
     }
 
     impl Rendezvous {
-        /// The socket just bound at the plan's path. If its identity cannot
-        /// be read, the socket is removed here, while its listener is still
-        /// open.
-        fn of(plan: &OwnerSocketPlan, socket: BoundSocket) -> Result<Self, String> {
-            let meta = std::fs::symlink_metadata(&plan.path).map_err(|e| {
-                removed(&plan.path, socket.remove());
-                format!("the bound socket cannot be read back: {e}")
-            })?;
-            Ok(Self {
+        /// The socket just bound at the plan's path. Its identity is the
+        /// file the bind recorded under the directory lock, so a path stat
+        /// after that lock is released cannot adopt a replacement as this
+        /// daemon's socket.
+        fn of(plan: &OwnerSocketPlan, socket: BoundSocket) -> Self {
+            Self {
                 place: Place {
                     path: plan.path.clone(),
                     dir: plan.dir.clone(),
-                    ident: (meta.dev(), meta.ino()),
+                    file: socket.file(),
                 },
                 socket,
-            })
+            }
         }
 
         /// Where the socket is.
@@ -600,7 +598,7 @@ mod unix {
         /// something else.
         pub fn check(&self) -> Result<(), String> {
             match std::fs::symlink_metadata(&self.path) {
-                Ok(meta) if (meta.dev(), meta.ino()) == self.ident => Ok(()),
+                Ok(meta) if self.file.is(&meta) => Ok(()),
                 Ok(_) => Err("was replaced by something else".to_owned()),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     if self.dir.is_dir() {
@@ -718,6 +716,7 @@ mod unix {
 
         /// This test's account: the owner of a directory it just made.
         fn euid() -> u32 {
+            use std::os::unix::fs::MetadataExt;
             let probe = tempfile::tempdir().unwrap();
             std::fs::metadata(probe.path()).unwrap().uid()
         }

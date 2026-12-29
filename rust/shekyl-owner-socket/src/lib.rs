@@ -7,10 +7,10 @@
 //!
 //! One bind for every Shekyl listener on a Unix socket
 //! ([`bind_owner_only_socket`]): the wallet RPC, the daemon's owner socket,
-//! the daemon's console leg and the tunnel. It is a crate of its own so a
-//! listener that is not an RPC binds the same way. The serving host is
-//! that listener. Its bind is not built yet. When it lands, it binds here,
-//! and the RPC transport's client stack stays out of its graph.
+//! the daemon's console leg, the tunnel, and the serving host. It is a
+//! crate of its own so a listener that is not an RPC binds the same way,
+//! and the RPC transport's client stack stays out of the serving host's
+//! graph.
 //!
 //! On Windows this crate is empty. The owner-only pipe is `shekyl-win-sec`'s.
 
@@ -23,10 +23,14 @@
 pub const SOCKET_PROBE_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(unix)]
+mod bound;
+#[cfg(unix)]
 mod socket;
 
 #[cfg(unix)]
+pub use bound::{BoundFile, BoundSocket, Removal};
+#[cfg(unix)]
 pub use socket::{
-    bind_owner_only_socket, BoundSocket, Cleared, ListenerLine, OwnerOnlyListener,
-    OwnerSocketRefusal, Removal, SocketRefusal, OWNER_ONLY_SOCKET_MODE,
+    bind_owner_only_socket, Cleared, ListenerLine, OwnerOnlyListener, OwnerSocketRefusal,
+    SocketRefusal, OWNER_ONLY_SOCKET_MODE,
 };
