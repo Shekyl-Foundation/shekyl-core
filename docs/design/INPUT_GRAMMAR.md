@@ -439,7 +439,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | fee | — | *view* — a fee quote | —:view |
 | balance | —, stake | *view* — a balance breakdown | —:view, stake:view |
 | chain | — | the chain the daemon holds; bare, *view* — its health | —:view |
-| exit | — | *verb* — leave the prompt | —:verb |
+| exit | —, claim | bare, *verb* — leave the prompt; under `claim`, the bond's exit, the release that returns the bond to the exit keys (`exit_outputs`, 4.28) | —:verb |
 | status | wallet, stake, mine, sync, daemon | *view* — the current state | wallet:view, stake:view, mine:view, sync:view, daemon:view |
 | stop | mine, daemon | *verb* — stop | mine:verb, daemon:verb |
 | set | option, password, note | *verb* — assign a value | option:verb, password:verb, note:verb |
@@ -496,7 +496,7 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | decode | tx | *verb* — decode a transaction blob | tx:verb |
 | make | uri | *verb* — compose | uri:verb |
 | read | uri | *verb* — decode | uri:verb |
-| outputs | stake | *view* — the staking-side outputs | stake:view |
+| outputs | stake, exit | under `stake`, *view* — the staking-side outputs; under `exit`, the two outputs the bond's release pays, named by their hash (`exit_outputs`, 4.28) | stake:view |
 | add | stake, ban | *verb* — add | stake:verb, ban:verb |
 | release | stake | *verb* — post the bond's exit | stake:verb |
 | collect | stake | *verb* — collect the released funds | stake:verb |
@@ -1070,7 +1070,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
-**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); `epochs` → `epoch` (a list).
+**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
 - Its epoch element: `settlement_epoch` → `id`; `close_block_height` → `closing_height`; `sigma_work_milli` → `work` (milli, IG-Q54); `budget_atomic`, `has_budget_row` → `budget` (amount, `null`: no budget row); `bonds` → `bond`; `shards` → `shard`; `credit_pairs` → `credit`; `claimant_bond_idx` (`u64::MAX` for none) → `claimant` (an index into `bond`, `null` for none).
 - Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
 - Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).

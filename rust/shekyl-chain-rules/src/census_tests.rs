@@ -205,6 +205,8 @@ fn the_implemented_rows_are_exactly_the_landed_slices() {
             // priced and viable at the parent.
             CenRow::J15,
             CenRow::J16,
+            // REO-D3 (2026-12-26): a Release pays its registered outputs.
+            CenRow::J38,
             CenRow::J18,
             // Slice 6 row 6 (2026-10-08): the bond post's funding half —
             // its reference context (`judge_reference`'s bond-post arm,
@@ -462,7 +464,10 @@ fn registries_are_the_expected_size_at_this_increment() {
     // bucket 3 and left this registry. J1–J3 and J7–J10 stay as entries
     // retired by ruling (`SO-D12g`), each naming the bundle rows that carry
     // its subject.
-    assert_eq!(CenRow::ALL.len(), 154);
+    // 154 → 155 on 2026-12-26: CEN-J38 (a Release pays the outputs its
+    // join registered) minted with its implementation
+    // (`REGISTERED_EXIT_OUTPUTS.md` REO-D3).
+    assert_eq!(CenRow::ALL.len(), 155);
     assert_eq!(PolicyRow::ALL.len(), 8);
 }
 

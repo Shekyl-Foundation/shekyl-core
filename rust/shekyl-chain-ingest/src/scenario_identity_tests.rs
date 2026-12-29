@@ -129,7 +129,7 @@ async fn regtest_chain(name: &str) -> Chain {
         spender.push(block);
     }
     let persona = Persona::on(Network::Regtest, SLOT);
-    let join = persona.join(complete_tree(), ENDPOINT);
+    let join = persona.join(complete_tree(), ENDPOINT, spender.network());
     let spend = spender.spend_coinbase_posting(
         scenario.wallet(),
         first_coinbase,

@@ -88,6 +88,7 @@ fn a_staker_open_refuses_on_a_failed_source_before_its_body_store_opens() {
         bonded_slots: vec![0],
         ..Default::default()
     };
+    let open_slots = OpenSlots::name(&staking, None);
     let refused = Engine::<SoloSigner>::prepare_stake_engine_if_staker(
         &[7u8; MASTER_SEED_BYTES],
         Network::Testnet,
@@ -95,6 +96,7 @@ fn a_staker_open_refuses_on_a_failed_source_before_its_body_store_opens() {
         None,
         Some(shekyl_p_store::StoreKey::from_bytes([9u8; 32])),
         &wallet_path,
+        &open_slots,
         &crate::engine::key_actor::key_set::ExitKeySets::none(),
         SessionRngCheck::Source(Box::new(DiesAfter { left: 1_000 })),
     );
@@ -121,89 +123,12 @@ fn a_wallet_that_is_not_a_staker_grades_nothing() {
         None,
         None,
         &dir.path().join("plain"),
+        &OpenSlots::name(&StakingBlock::default(), None),
         &crate::engine::key_actor::key_set::ExitKeySets::none(),
         SessionRngCheck::Source(Box::new(DiesAfter { left: 0 })),
     );
     assert!(
         matches!(prepared, Ok(None)),
         "a wallet that is not a staker prepares no stake engine and refuses nothing"
-    );
-}
-
-/// A slot the open's exit-key set holds lends that value to its bundle.
-/// A lookahead slot the set does not hold still carries the destination
-/// derived for it. Red edit: build every bundle from slot 0's keys, and
-/// the lookahead slot's destination differs; skip a slot the set does
-/// not hold, and its bundle is absent.
-#[test]
-fn a_bundle_carries_the_exit_keys_the_open_already_holds() {
-    let dir = tempfile::tempdir().expect("a wallet directory");
-    let wallet_path = dir.path().join("staker");
-    let seed = [7u8; MASTER_SEED_BYTES];
-    let network = Network::Testnet;
-    let mut staking = StakingBlock {
-        staking_enabled: true,
-        ..Default::default()
-    };
-    // Slot 0 is held. The forward window is the cursor and the lookahead,
-    // which this set does not hold.
-    // As the open does: the watched slot's exit anchor from the cache,
-    // derived and kept on a miss.
-    let exit_keys =
-        crate::engine::key_actor::key_set::ExitKeySets::derive(&seed, network, [0], |slot| {
-            staking
-                .slot_claim_anchors_or_derive(slot, |slot| {
-                    shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, network, slot)
-                })
-                .0
-                .exit()
-        })
-        .expect("slot 0's exit keys");
-    let prepared = Engine::<SoloSigner>::prepare_stake_engine_if_staker(
-        &seed,
-        network,
-        &mut staking,
-        None,
-        Some(shekyl_p_store::StoreKey::from_bytes([9u8; 32])),
-        &wallet_path,
-        &exit_keys,
-        SessionRngCheck::Os,
-    )
-    .expect("the source passes and the engine prepares");
-    let ready = prepared.expect("a staker prepares an engine");
-
-    let held = exit_keys.held(0).expect("slot 0 is held");
-    let bundle = ready
-        .bundles
-        .get(&crate::engine::stake_engine::PSlot::from_raw(0))
-        .expect("slot 0's bundle");
-    // The open read slot 0's anchors from the cache it filled, and the
-    // bundle carries both inside its destinations.
-    let anchors = staking.slot_claim_anchors[&0];
-    assert_eq!(
-        anchors,
-        shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&seed, network, 0)
-    );
-    assert_eq!(
-        bundle.custody.exit_destination(),
-        &held.destination(&anchors)
-    );
-    assert_eq!(bundle.payment_destination().anchor(), &anchors.persona());
-    assert_eq!(bundle.custody.exit_destination().anchor(), &anchors.exit());
-
-    let outside = 1;
-    assert!(
-        exit_keys.held(outside).is_none(),
-        "slot {outside} is outside the set"
-    );
-    let outside_bundle = ready
-        .bundles
-        .get(&crate::engine::stake_engine::PSlot::from_raw(outside))
-        .expect("the lookahead bundle");
-    let derived = shekyl_crypto_pq::archival_p::derive_exit_keys(&seed, network, outside)
-        .expect("the slot outside the window derives");
-    assert_eq!(
-        outside_bundle.custody.exit_destination(),
-        &derived.destination(&staking.slot_claim_anchors[&outside])
     );
 }

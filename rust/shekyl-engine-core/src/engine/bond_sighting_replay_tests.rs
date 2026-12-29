@@ -22,6 +22,7 @@ fn sighting(slot: u32, raw: u64) -> BondSightingObserved {
     BondSightingObserved {
         block_height: BlockHeight::from_raw(raw),
         slot,
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
     }
 }
 
@@ -55,7 +56,7 @@ fn scan_result(
 }
 
 fn row(staking: &shekyl_engine_state::StakingBlock, slot: u32) -> Option<BlockHeight> {
-    staking.bond_sightings.get(&slot).copied()
+    staking.bond_sightings.get(&slot).map(|row| row.height)
 }
 
 /// A rescan keeps the sighting rows through its reset, and its replay has no

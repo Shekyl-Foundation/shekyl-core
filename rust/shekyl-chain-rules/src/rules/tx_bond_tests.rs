@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! Fixtures for the bond-post rows, CEN-J13/J14/J15/J16/J18 — the arms a
-//! view with **no bonds** can witness. `MockChain` holds no records by
+//! view with **no bonds** can witness. CEN-J38's suite is [`j38`]. `MockChain`
+//! holds no records by
 //! policy (`harness.rs`, `archival_reads!(empty, r_market from …)`; DRS-E4
 //! §5.2, *No `Mock*` archival state*). The one planted archival read is
 //! J15's market price, for the reason `MockChain::with_r_market` gives.
@@ -101,9 +102,19 @@ fn judged_post<'id, V: ChainView<'id, Fault = Infallible>>(
     tx: &Transaction,
     view: &V,
 ) -> (Verdict<()>, RuleCoverage) {
+    judged_post_on(tx, view, crate::HARNESS_NETWORK)
+}
+
+/// [`judged_post`] on `network`.
+fn judged_post_on<'id, V: ChainView<'id, Fault = Infallible>>(
+    tx: &Transaction,
+    view: &V,
+    network: shekyl_network::ChainNetwork,
+) -> (Verdict<()>, RuleCoverage) {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(tx, TxSlot::Lone, &mut coverage)
-        .unwrap_or_else(|r| panic!("the post classifies: {r}"));
+        .unwrap_or_else(|r| panic!("the post classifies: {r}"))
+        .on_network(network);
     let verdict = defined(judge_bond_post(&cx, view, &RuleSet::GENESIS, &mut coverage));
     (verdict, coverage)
 }
@@ -766,7 +777,8 @@ fn the_post_rows_are_vacuous_off_the_bond_post_class() {
         ] {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, slot, &mut coverage)
-                .unwrap_or_else(|refused| panic!("{name} classifies: {refused}"));
+                .unwrap_or_else(|refused| panic!("{name} classifies: {refused}"))
+                .on_network(crate::HARNESS_NETWORK);
             defined(judge_bond_post(
                 &cx,
                 &view,
@@ -896,6 +908,7 @@ fn tree_record(bonded: u64, intervals: usize) -> BondRecord {
         bond_spend_pk: who.bond_spend.clone(),
         receipt_sign_pk: who.receipt,
         endpoint: [4; 32],
+        exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
         join_settlement_epoch: SettlementEpoch::from_raw(0),
         bonded_total: AtomicUnits::from_raw(bonded),
         holdings: RecordHoldings::CompleteTree,
@@ -968,3 +981,6 @@ fn j16_a_release_its_record_already_refuses_buys_no_scan() {
         "a Release its record's guards pass reaches the scan"
     );
 }
+
+#[path = "tx_bond_j38_tests.rs"]
+mod j38;

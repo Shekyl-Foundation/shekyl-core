@@ -769,6 +769,7 @@ mod support_settlement_tests {
             bond_spend_pk: vec![2],
             receipt_sign_pk: ReceiptSignPk::from_bytes([3; RECEIPT_SIGN_PK_LEN]),
             endpoint: [4; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
             join_settlement_epoch: SettlementEpoch::from_raw(0),
             bonded_total: AtomicUnits::from_raw(ARCHIVAL_TREE_BOND_ATOMIC),
             holdings: Holdings::CompleteTree,

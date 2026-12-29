@@ -40,7 +40,7 @@ use super::persona::{
 };
 #[cfg(test)]
 use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
-use super::release::{AssembleRelease, AssembledReleasePost};
+use super::release::{AssembleRelease, AssembledReleasePost, ReleaseOutputsHash};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
 use crate::engine::bond_assembly::FundingInputContext;
@@ -427,6 +427,20 @@ impl StakeEngineHandle {
         msg: AssembleRelease,
     ) -> Result<AssembledReleasePost, StakeEngineError> {
         self.actor.ask(msg).await.map_err(collapse_send_error)
+    }
+
+    /// The hash of the outputs the persona at `p_slot` pays on a release:
+    /// its custody keys ([`super::release::release_pays`]). Public. The
+    /// dispatch compares it with the bond record. An unheld slot is
+    /// [`StakeEngineError::LookaheadExhausted`].
+    pub(crate) async fn release_outputs_hash(
+        &self,
+        p_slot: PSlot,
+    ) -> Result<shekyl_types::ExitOutputsHash, StakeEngineError> {
+        self.actor
+            .ask(ReleaseOutputsHash { p_slot })
+            .await
+            .map_err(collapse_send_error)
     }
 
     /// Assemble the full, broadcast-ready emission-claim transaction

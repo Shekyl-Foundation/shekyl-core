@@ -86,9 +86,12 @@ impl Prices {
         let vin = ArchivalBondPostVin::join_market(
             key(),
             [0; 32],
-            key(),
-            ReceiptSignPk::from_bytes([0; RECEIPT_SIGN_PK_LEN]),
-            [0; ENDPOINT_BYTES],
+            shekyl_archival_retention::bond_wire::JoinMarketTerms {
+                bond_spend_pk: key(),
+                receipt_sign_pk: ReceiptSignPk::from_bytes([0; RECEIPT_SIGN_PK_LEN]),
+                endpoint: [0; ENDPOINT_BYTES],
+                exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+            },
             holdings.clone(),
             bond,
         );
@@ -212,7 +215,7 @@ fn alpha13_tip_prices_the_separate_backing_comparison() {
         legs.map(|tx| (tx.weight, tx.fee)),
         [
             (13_619, 1_263_898_000), // Funding send
-            (24_923, 2_312_955_000), // Market post
+            (24_955, 2_315_924_000), // Market post, with REO-D1's 32-byte hash
             (36_238, 3_363_032_000), // Whole mint
             (41_289, 3_831_785_000), // Release after one claim
             (20_387, 1_891_996_000), // Two-input drain

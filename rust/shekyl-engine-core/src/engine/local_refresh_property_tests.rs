@@ -117,6 +117,7 @@ fn test_bond_tx(
                 [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0xEE; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
         },
     )
 }

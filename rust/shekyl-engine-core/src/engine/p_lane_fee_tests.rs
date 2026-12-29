@@ -53,6 +53,9 @@ fn the_priced_join_market_input_is_the_built_ones_length() {
             keys.bond_post_keys(),
             holdings.clone(),
             keys.onion_keypair().public_key(),
+            keys.custody
+                .exit_outputs_hash()
+                .expect("the custody keys hash their release"),
         )
         .expect("a bond over these holdings builds");
         let input = wire_bond_post_input(built.vin()).expect("a JoinMarket maps to the wire");

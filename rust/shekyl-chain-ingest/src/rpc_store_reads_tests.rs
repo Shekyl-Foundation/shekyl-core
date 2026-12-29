@@ -275,7 +275,7 @@ async fn the_claim_window_is_the_same_for_a_persona_with_a_bond() {
         .await;
     let spender = Spender::on(s.network_id(), &mined);
     let persona = Persona::at(1);
-    let join = persona.join(complete_tree(), ENDPOINT);
+    let join = persona.join(complete_tree(), ENDPOINT, spender.network());
     let joined = s
         .mine_listing(vec![spender.spend_coinbase_posting(
             s.wallet(),
