@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
+  - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
+  - Target: pre-genesis
+
 - **A rustdoc failure must not hide the test results (Rick, 2026-12-28).** In `rust-audit-test.yml`'s "Rust: audit, test, determinism" job, the rustdoc step (and the lint steps before it) runs before the test steps, so a failure there skips them. On #2118 a broken doc link stopped the job, and two failing `shekyl-harness-wallet` tests went unseen until the link was fixed. Run the test steps whatever the docs and lint steps decide: the job still fails on either, and no step is added or run twice. Falsify by: one run of a PR with a broken doc link and a failing test reports both.
   - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R30`: where each check runs, and its cost)
   - Target: pre-genesis
