@@ -104,6 +104,25 @@ built and patched as above, on the same hosts. What had been read at
 `000647c81e`: the warm-up's structure only, per block (seconds behind,
 bytes received against the block's transactions) and the rehearsal's send
 groups; no texture or catch figure.
+**Started again 2026-12-29, before the run, on a new stagenet.**
+`0a6d688641` holds #2118, which changes the address format and the leaf
+record, and with them stagenet's genesis, now
+`ad6d828326050df0ba9d4140840359aa6001cf36a345147459d63a5edbf8db83`. Its
+nodes cannot talk to `000647c81e`'s, and its wallet server refuses the
+warm-up's wallet files. Stagenet was started again from its genesis at
+2026-12-29 13:12Z on the same eight hosts, with the same peers and
+onions: new node data, new funder and sender wallets, the load hosts
+mining from the first block, and a fresh harness run with new seeds and
+keys and the registered start funding, then its ladder round and the
+load's one fill (below). The warm-up's chain, wallets and captures are
+kept aside on their hosts and removed after the run. What had been read
+on the old chain is what is named above and the rehearsed high step
+(below); nothing else carries over. The 48 hours start at 2026-12-30
+00:00Z, a cycle's first step, if a short check in the cycle from
+2026-12-29 16:00Z passes (Rick, 2026-12-29): bytes received per block
+against the block's transactions, seconds behind per block, the asks for
+missing transactions per block, and the wallet's refusals while its node
+is behind.
 
 - **`paced`:** `dev` as it is.
 - **`unpaced`:** `dev` with one line changed, kept beside this record as
@@ -211,6 +230,15 @@ lock and 112 s blocks, and gave 61 to 71 an hour for the warm-up's high
 step). The run's rate is reported per cycle, not as one mean, with the
 plans made above the band in each step (`plan_reason` in the harness's
 record). The rate is not tuned further.
+**Read 2026-12-29, the rehearsed high step** (06:00 to 08:00Z, after the
+fill, on the warm-up's chain at `000647c81e`): 67, 68, 68 and 72 an hour
+on the four load hosts, against about 90 expected; no plan above the
+band; 196 to 230 draws per host skipped as `immature`. One load host was
+building the run's binaries in the step's first 26 minutes. The rate is
+not tuned. **On the new stagenet** (above) the fill is made once more,
+since the first was on the abandoned chain: the same fill, in the `low`
+or `typical` step of the cycle from 2026-12-29 16:00Z, mined and mature
+before the run; its time is added here when it is done.
 
 **The own sends.** Each measuring host runs TRC-1's wallet send loop
 (`infrastructure/trc1/send_loop.py`, `--min-wait 120 --max-wait 240`): one
@@ -220,6 +248,10 @@ spendable 16 blocks later (10 to mature and 6 for the reference anchor),
 about 32 minutes at the 120 s block time, in which at most 16 sends start.
 No send waits on the lock. Each wallet holds 45 outputs of 20 SKL, from
 three fan-outs of 15 paid by a load host's funder.
+**Changed 2026-12-28, before the run (Rick):** each wallet holds at least
+1,905 SKL, 1.5 times the 48 hours' fees at the rehearsal's rate, still in
+outputs of 20 SKL. On the new stagenet each sender wallet gets seven
+fan-outs of 15, 105 outputs and 2,100 SKL, mature before the run.
 
 **Instrument.** `shekyl-dev` `infrastructure/texture/capture.py` with the
 changes this run needs, at a `shekyl-dev` commit named by a dated line
