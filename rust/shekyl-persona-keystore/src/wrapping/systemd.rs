@@ -20,7 +20,10 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use shekyl_crypto_pq::archival_p::{PersonaWrappingKey, PERSONA_WRAPPING_KEY_BYTES};
 use zeroize::Zeroizing;
 
-use super::{CredentialBinding, Fetched, InstallError, Refusal, CREDENTIAL_NAME};
+use super::{
+    CredentialBinding, DetectError, Fetched, InstallError, Refusal, CREDENTIAL_NAME,
+    FIRST_UNIT_CREDENTIAL_SYSTEMD, UNIT_CREDENTIAL_DIRECTORY,
+};
 
 /// Ciphertext `systemd-creds encrypt` wrote for one wrapping key on systemd
 /// 257, both `--with-key=host` and `--with-key=host+tpm2 --tpm2-pcrs=`
@@ -43,6 +46,11 @@ pub(super) const CREDENTIAL_CIPHERTEXT_LIMIT: usize =
 /// The most of a program's standard error kept for the alarm.
 const SAID_LIMIT: usize = 1024;
 
+/// The most of a probe's standard output read: `systemctl --version`'s
+/// feature list and `has-tpm2`'s six lines are each under 1 KiB on systemd
+/// 257.
+const PROBE_LIMIT: usize = 4096;
+
 /// One pipe of output past the limit. A writer that finishes inside it is
 /// reaped for its own exit. A writer still going after this much was read
 /// is stopped, and the length is why: the default pipe holds this many
@@ -55,6 +63,10 @@ pub(super) struct Tools {
     pub(super) systemd_creds: PathBuf,
     pub(super) systemctl: PathBuf,
     pub(super) credentials_root: PathBuf,
+    /// systemd's marker that it runs the host (`sd_booted`).
+    pub(super) booted: PathBuf,
+    /// Where the unit's encrypted credential is kept.
+    pub(super) unit_credentials: PathBuf,
 }
 
 impl Tools {
@@ -63,35 +75,117 @@ impl Tools {
             systemd_creds: PathBuf::from("/usr/bin/systemd-creds"),
             systemctl: PathBuf::from("/usr/bin/systemctl"),
             credentials_root: PathBuf::from("/run/credentials"),
+            booted: PathBuf::from("/run/systemd/system"),
+            unit_credentials: PathBuf::from(UNIT_CREDENTIAL_DIRECTORY),
         }
     }
 }
 
-/// What the install finds: systemd's version, and whether `systemd-creds
-/// has-tpm2` succeeds. Only the install asks.
-pub(super) fn detect(tools: &Tools) -> super::Host {
-    let version = Command::new(&tools.systemctl)
-        .arg("--version")
+/// What the install finds ([`super::detect_host`]). Only the install asks.
+pub(super) fn detect(tools: &Tools) -> Result<super::Host, DetectError> {
+    match std::fs::symlink_metadata(&tools.booted) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(super::Host {
+                systemd: None,
+                tpm: false,
+            });
+        }
+        Err(error) => {
+            return Err(DetectError::Booted {
+                path: tools.booted.clone(),
+                error,
+            })
+        }
+        Ok(_) => {}
+    }
+    let said = probe(Command::new(&tools.systemctl).arg("--version"))
+        .map_err(|why| DetectError::Version { why })?;
+    let version = systemd_version(&said).ok_or_else(|| DetectError::Version {
+        why: format!("its first line is {:?}", said.lines().next().unwrap_or("")),
+    })?;
+    if version < FIRST_UNIT_CREDENTIAL_SYSTEMD {
+        return Ok(super::Host {
+            systemd: Some(version),
+            tpm: false,
+        });
+    }
+    // Its exit status is the set of what is missing, so a failure and "no"
+    // share it: the first word is the answer.
+    let tpm_said = probe_any_exit(Command::new(&tools.systemd_creds).arg("has-tpm2"))
+        .map_err(|why| DetectError::Tpm { version, why })?;
+    let tpm = match tpm_said.lines().next() {
+        Some("yes") => true,
+        Some("no" | "partial") => false,
+        first => {
+            return Err(DetectError::Tpm {
+                version,
+                why: format!("its first line is {:?}", first.unwrap_or("")),
+            })
+        }
+    };
+    Ok(super::Host {
+        systemd: Some(version),
+        tpm,
+    })
+}
+
+/// `command`'s standard output when it exits successfully; why not
+/// otherwise.
+fn probe(command: &mut Command) -> Result<String, String> {
+    let (status, out) = run_probe(command)?;
+    if status.success() {
+        Ok(out)
+    } else {
+        Err(format!("it exited {status}"))
+    }
+}
+
+/// `command`'s standard output whatever its exit, when it exited and was
+/// not killed; why not otherwise.
+fn probe_any_exit(command: &mut Command) -> Result<String, String> {
+    let (status, out) = run_probe(command)?;
+    if status.code().is_some() {
+        Ok(out)
+    } else {
+        Err(format!("it ended without an exit status ({status})"))
+    }
+}
+
+/// Run `command` with no environment and no input, keeping at most
+/// [`PROBE_LIMIT`] bytes of its standard output. One that writes more is
+/// stopped and refused.
+fn run_probe(command: &mut Command) -> Result<(ExitStatus, String), String> {
+    let mut child = command
         .env_clear()
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| systemd_version(&String::from_utf8_lossy(&out.stdout)));
-    let tpm = version.is_some()
-        && Command::new(&tools.systemd_creds)
-            .arg("has-tpm2")
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-    super::Host {
-        systemd: version,
-        tpm,
-    }
+        .spawn()
+        .map_err(|error| format!("it could not be run: {error}"))?;
+    let mut out = vec![0u8; PROBE_LIMIT + 1];
+    let read = match child.stdout.take() {
+        Some(mut stdout) => read_up_to(&mut stdout, &mut out),
+        None => Ok(0),
+    };
+    let read = match read {
+        Ok(read) if read <= PROBE_LIMIT => read,
+        Ok(_) => {
+            drop(child.kill());
+            drop(child.wait());
+            return Err(format!("it wrote more than {PROBE_LIMIT} bytes"));
+        }
+        Err(error) => {
+            drop(child.kill());
+            drop(child.wait());
+            return Err(format!("its output could not be read: {error}"));
+        }
+    };
+    let status = child
+        .wait()
+        .map_err(|error| format!("it could not be waited for: {error}"))?;
+    out.truncate(read);
+    let text = String::from_utf8(out).map_err(|_| "it did not write text".to_owned())?;
+    Ok((status, text))
 }
 
 /// The version `systemctl --version` names on its first line,
