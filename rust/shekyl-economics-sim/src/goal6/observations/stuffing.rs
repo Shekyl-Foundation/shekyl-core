@@ -65,9 +65,54 @@ pub(super) struct Campaign {
     shards_per_bond: u64,
     fresh: Income,
     held: Income,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    immediate: Option<Response>,
+}
+
+/// Use the observed youngest eligible cohort, even when its minimum
+/// is zero. Never substitute a count from a different age or market.
+#[derive(Clone, Copy, Serialize)]
+struct Cohort {
+    youngest_age_epochs: u64,
+    minimum_p10_p50_p90: [u64; 4],
+}
+
+impl Cohort {
+    fn youngest(ages: &std::collections::BTreeMap<u64, Histogram>) -> Option<Self> {
+        let (&youngest_age_epochs, counts) = ages.first_key_value()?;
+        let (&min, _) = counts.first_key_value().expect("observed cohort");
+        let [low, median, high] = crate::stranding::percentiles(
+            counts.iter().map(|(&holders, &n)| (holders, n)),
+            counts.values().sum(),
+        )
+        .expect("nonempty cohort");
+        Some(Self {
+            youngest_age_epochs,
+            minimum_p10_p50_p90: [min, low, median, high],
+        })
+    }
 }
 
 #[derive(Serialize)]
+struct Response {
+    #[serde(flatten)]
+    cohort: Cohort,
+    fresh: [Income; 4],
+    held: [Income; 4],
+}
+
+/// §5.52 fixed-median exclusions with observed honest bytes retained.
+/// These are the published campaign exclusions, not relay guarantees.
+fn in_scope(year: u64, delta: u64) -> bool {
+    match year {
+        1 => delta <= 18_709,
+        10 => delta <= 19_132,
+        30 => delta <= 80_475,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Serialize)]
 struct Income {
     age_milli: u64,
     attacker_work_milli: u64,
@@ -80,7 +125,7 @@ struct Income {
     miner_enforced: Comparison,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Comparison {
     income_over_cost: Option<f64>,
     first_holder_count_below_cost: Option<u64>,
@@ -88,7 +133,7 @@ struct Comparison {
     miner_reach: Vec<Reach>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Reach {
     hashrate_pct: u64,
     shards_per_year: u64,
@@ -130,20 +175,35 @@ impl Market<'_> {
     }
 
     fn income(&self, site: Site, delta: u64, age: u64) -> Income {
-        let sole = self.split(delta, age, 1);
+        self.payout(site, delta, age, 0)
+    }
+
+    fn responses(&self, site: Site, delta: u64, cohort: Cohort, sole: &Income) -> [Income; 4] {
+        cohort.minimum_p10_p50_p90.map(|others| {
+            if others == 0 {
+                sole.clone()
+            } else {
+                self.payout(site, delta, sole.age_milli, others)
+            }
+        })
+    }
+
+    fn payout(&self, site: Site, delta: u64, age: u64, others: u64) -> Income {
+        let paid = self.split(delta, age, others + 1);
         // Reconcile from individual reward remainders, independently
         // of subtracting the two paid totals from the purse.
-        let sigma = u128::from(sole.sigma);
+        let sigma = u128::from(paid.sigma);
+        assert!(sigma > 0, "campaign has no credited work");
         let remainder = |w| (u128::from(self.budget) * u128::from(w)) % sigma;
-        let mut dust = remainder(sole.bond_milli) * u128::from(sole.bonds);
-        let mut honest = 0;
+        let mut dust = remainder(paid.bond_milli) * u128::from(paid.bonds) * u128::from(others + 1);
+        let mut honest = others * paid.attacker;
         for (&work, &n) in self.histogram {
-            honest += n * reward_share_floor(self.budget, work, sole.sigma);
+            honest += n * reward_share_floor(self.budget, work, paid.sigma);
             dust += remainder(work) * u128::from(n);
         }
         assert_eq!(dust % sigma, 0);
         let rounding = u64::try_from(dust / sigma).expect("bounded by the purse");
-        assert_eq!(honest + sole.attacker + rounding, self.budget);
+        assert_eq!(honest + paid.attacker + rounding, self.budget);
 
         // Annualize the epoch payout without truncating fractional epochs.
         // Only display ratios use floating point. Equality covers the cost.
@@ -173,18 +233,18 @@ impl Market<'_> {
                 })
                 .collect();
             Comparison {
-                income_over_cost: (cost > 0).then(|| annual(sole.attacker) as f64 / bill as f64),
+                income_over_cost: (cost > 0).then(|| annual(paid.attacker) as f64 / bill as f64),
                 first_holder_count_below_cost,
                 miner_reach,
             }
         };
         Income {
             age_milli: age,
-            attacker_work_milli: sole.bond_milli * sole.bonds,
-            attacker_epoch_atomic: sole.attacker,
+            attacker_work_milli: paid.bond_milli * paid.bonds,
+            attacker_epoch_atomic: paid.attacker,
             honest_epoch_atomic: honest,
             rounding_epoch_atomic: rounding,
-            annual_skl_per_shard: annual(sole.attacker) as f64
+            annual_skl_per_shard: annual(paid.attacker) as f64
                 / divisor as f64
                 / crate::burden::COIN as f64,
             relay: compare(site.relay_atomic, None),
@@ -216,6 +276,7 @@ impl Summary {
             epoch_blocks: input.epoch_blocks,
             age_weight: params.archival().reward_age_weight_milli,
         };
+        let cohort = Cohort::youngest(&self.holder_counts_by_age_epochs);
         for site in years
             .iter()
             .take_while(|y| y.year <= self.year)
@@ -228,6 +289,16 @@ impl Summary {
                 market.epoch_blocks,
             );
             for delta in A4_DELTA_SWEEP {
+                let fresh = market.income(site, delta, 0);
+                let held = market.income(site, delta, age);
+                let immediate =
+                    cohort
+                        .filter(|_| in_scope(site.stuffing_year, delta))
+                        .map(|cohort| Response {
+                            cohort,
+                            fresh: market.responses(site, delta, cohort, &fresh),
+                            held: market.responses(site, delta, cohort, &held),
+                        });
                 self.a4.push(Campaign {
                     limits: "pending review, fresh yearly placement, one honest size, zero operating cost, all serve. Sole attacker except holder sensitivity. Gross before bond, claim and release fees. Last-block cost without median or fee feedback. Intervening income unknown, do not sum years.",
                     site,
@@ -235,8 +306,7 @@ impl Summary {
                     closed_shards: input.snapshot.closed_shards,
                     delta,
                     shards_per_bond: A4_ATTACKER_HOLDINGS,
-                    fresh: market.income(site, delta, 0),
-                    held: market.income(site, delta, age),
+                    fresh, held, immediate,
                 });
             }
         }
@@ -298,6 +368,23 @@ mod tests {
         assert_eq!(market.split(8, 0, 2).attacker, 8);
         assert_eq!(market.split(8, 0, 3).attacker, 4);
         assert_eq!(fresh.miner_enforced.first_holder_count_below_cost, Some(3));
+        let cohort = Cohort::youngest(&std::collections::BTreeMap::from([
+            (7, Histogram::from([(9, 500)])),
+            (2, Histogram::from([(0, 1), (1, 4), (2, 5)])),
+        ]))
+        .unwrap();
+        assert_eq!(cohort.youngest_age_epochs, 2);
+        assert_eq!(cohort.minimum_p10_p50_p90, [0, 0, 1, 2]);
+        let response = market.responses(site, 8, cohort, &fresh);
+        assert_eq!(
+            serde_json::to_value(&response[0]).unwrap(),
+            serde_json::to_value(&fresh).unwrap()
+        );
+        assert_eq!(response.map(|x| x.attacker_epoch_atomic), [16, 16, 8, 4]);
+        assert!(!in_scope(1, 50_000));
+        assert!(!in_scope(10, 50_000));
+        assert!(in_scope(30, 50_000));
+        assert!(!in_scope(30, 100_000));
         let aged = market.income(site, 8, 500);
         assert_eq!(aged.attacker_work_milli, 16_000);
         assert_eq!(aged.attacker_epoch_atomic, 20);
