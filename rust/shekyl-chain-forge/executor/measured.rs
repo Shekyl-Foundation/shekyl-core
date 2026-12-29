@@ -358,7 +358,7 @@ impl Forge {
         let params = shekyl_economics::economic_params();
         let rate = self.scenario().connecting_default_rate().await;
         let coinbase = self.tip_coinbase_weight();
-        let wallet = MinerWallet::harness_regtest();
+        let wallet = MinerWallet::harness();
         let outputs = usize::try_from(shape.outputs).expect("a count fits");
         // The layers, read off a sized ballast spend at this height.
         let ballast = self.ballast.as_mut().ok_or_else(no_ballast)?;

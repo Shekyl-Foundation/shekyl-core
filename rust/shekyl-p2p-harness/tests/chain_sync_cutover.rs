@@ -256,7 +256,10 @@ async fn a_node_posts_no_template_while_it_is_behind() {
     let held = source("posting-src", &corpus, &steps).await;
     let (count, _, _) = held.tip().expect("a chain");
     let keys = {
-        let wallet = shekyl_harness_wallet::MinerWallet::from_seed(&[0x5e; 32]);
+        let wallet = shekyl_harness_wallet::MinerWallet::from_account(
+            &[0x5e; 32],
+            shekyl_crypto_pq::account::Network::Regtest,
+        );
         let recipient = wallet.recipient();
         shekyl_block_template::MinerKeys {
             spend_public: recipient.spend_public,

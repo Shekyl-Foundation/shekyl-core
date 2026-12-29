@@ -266,9 +266,6 @@ fn source_secrets_bundle_rejects_low_order_x25519_component() {
 ///
 /// - 8 distinct `(output_index, tx_hash)` pairs to exercise the
 ///   `derive_output_secrets` HKDF-SHA-512 context-binding paths.
-/// - Index sensitivity (`output_spend_offset_scalar` for non-zero
-///   indices) is pinned in `shekyl-crypto-pq::output_claim` unit tests;
-///   this test exercises only the primary claim index (`m₀`).
 ///
 /// Per the M3a Round 4a `pub(crate)` visibility lock on
 /// [`LocalKeys`], [`SourceSecretsBundle`], and [`KeyEngineError`],
