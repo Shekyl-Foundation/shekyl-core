@@ -5,8 +5,11 @@ on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
 section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
 §1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
 starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`), opened as a
-draft and merged once the PR freeze lifts. The daemon's inbound bound was
-ruled the same day (§4).
+draft. The daemon's inbound bound was ruled the same day (§4), and later
+that day, after a wargame of growth, Rick amended `LS-Q2` and `LS-Q3`: the
+arena does not grow, a custody half's slots are planned with spares, the
+sent transactions' keys leave memory, and a full arena is a path of its
+own (§4, §5).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -261,17 +264,42 @@ Under either shape the stored transaction keys are the one class that grows
 with use, and a custody half's slots are the other.
 
 **RULED (Rick, 2026-12-29): one locked arena per process**, a slab of fixed
-size classes in locked, dump-excluded pages, sized at start and grown by
-whole locked chunks, with every long-lived secret type allocated from it. A
-custody half's arena is sized from its slots, which the install knows. Cost:
-an allocator (size classes, a free list wiped on free) and a growth path
-that can be refused (`LS-Q3`).
+size classes in locked, dump-excluded pages, mapped once at start, with
+every long-lived secret type allocated from it. Cost: an allocator (size
+classes, a free list wiped on free) and a path for an arena that is full
+(`LS-Q3`).
 - **A count the network drives** (the daemon's session keys, per peer) is
   sized at start from its connection cap and never grown on demand. For
   the daemon's inbound sessions that cap is the bound above.
 - **The arena crate's PR carries:** guard pages at both ends of each
   mapping; no bookkeeping stored inside a live secret's slot; Miri in CI;
   and Crypto Audit's review.
+
+**The arena does not grow. RULED (Rick, 2026-12-29), after a wargame of
+growth.** It is mapped once at start, and the `shekyl-locked-pages`
+crate's allocator is accepted as built. The reasons:
+- the OS can refuse a growth as it can refuse the first lock, so growth
+  adds to the path for a full arena and does not replace it;
+- it moves a failure from start to the middle of a run;
+- it enlarges the one crate with `unsafe` code that holds every key;
+- with a fixed arena, nothing after start changes what the process has
+  locked, and the daemon's inbound bound assumes that;
+- a growing arena shows activity in the process's locked-memory total;
+- on Windows it means raising the working set in the middle of a run.
+
+Reopen on a class of secret that grows and can be neither moved out of
+memory nor planned at start.
+
+**A custody half's slots. RULED (Rick, 2026-12-29):** planned with
+headroom, the slots it holds at start plus a spare count. A handoff past
+the spares is refused, and the message says that a restart plans for it.
+**Proposed spare count: 32**, the bond watch's adoption step at each open
+and rescan (`STAKING_SERVICE.md` §4.9), so one open's adoptions fit
+without a restart. At about 2.6 arena pages a slot (the 1,000-slot row
+above), 32 spares cost about 83 pages, 332 KiB with 4 KiB pages. Open for
+Rick: a custody half whose own state was lost starts holding no slots and
+is handed every slot again (`STAKING_SERVICE.md` §4.9), so with spares
+alone it takes a restart for each 32 slots.
 
 **The stored transaction keys, a choice of their own.** The ledger's
 `tx_meta.tx_keys` is held in memory while the wallet is open
@@ -290,28 +318,31 @@ the arena raises its own working-set minimum (`LS-Q5`).
   block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
   148's inventory.
 
-**RULED (Rick, 2026-12-29): (i), in the arena.** On Linux and Windows the
-growth is a page per 128 sends inside what the arena already handles: an
-8 MiB login limit is reached at about 261,000 sends, and Windows raises its
-own limit. Only on FreeBSD does a desk wallet reach its limit through its
-sent keys, at about 1,660 sends, and from there it runs unlocked and says so
-(`LS-Q3`), as for any refused lock. (ii) would move that point for FreeBSD
-alone, at the cost of a format change. This does not rest on a persona
-passing a limit: after slice 7 a wallet holds no persona. Reopen if a
-wallet on Linux, Windows or macOS reaches its limit through its sent keys.
+**RULED (Rick, 2026-12-29): (ii), out of memory. The ruling for (i) is
+reversed.** The ledger loads without the sent transactions' keys, and a
+proof reads the one it needs from the file. The wallet's arena holds only
+the keys of transactions still pending. The reason: `shekyl-wallet-rpc` is
+a service and refuses to run without its lock (`LS-Q3`), and a busy one
+passes the default 8 MiB at about 261,000 sends under either arena design.
+- **Cost accepted:** a new persisted block, `TX_META_BLOCK_VERSION`'s bump
+  (rule 142) and its row in rule 148's inventory. No migration code.
+- **Before it is built:** a persisted-format change in the wallet's file,
+  so its design is posed with the Wallet lane first, and the posing says
+  who builds it.
 
 ## 5. `LS-Q3` — when the lock is refused
 
 **Problem.** `mlock`, `VirtualLock` or the dump advice can be refused at
-start (a limit too small) or at growth (a slot added past it). Rule 82:
+start (a limit too small), and a running arena can be full (a secret asked
+for past what start planned; the arena does not grow, `LS-Q2`). Rule 82:
 the person or operator who sees the failure must be able to act on it.
 
 **Service (a staking half, `shekyld`, wallet-rpc, the tunnel).** The
 operator can act: the install writes the limit (`LimitMEMLOCK=` sized from
 the slots it installs, the `daemon` login class on FreeBSD, the working-set
 minimum on Windows). **Pick: refuse to start**, with an alarm naming the
-limit found and the size needed. **At growth**: refuse the new slot's
-admission with the same alarm; the slots already held keep serving.
+limit found and the size needed. **When the arena is full**: refuse the
+new slot, with the same alarm; the slots already held keep serving.
 Running unlocked would be a silent downgrade a monitor cannot see.
 
 **RULED (Rick, 2026-12-29): as picked, for both.** The desk wallet's
@@ -325,10 +356,18 @@ long as it is true
 ("Your keys are not protected from swap on this computer: …"), with the
 size needed, and lock again at the next start that can. The dump half does
 not depend on the limit (`harden_process` holds it at process scope), so
-only the swap half is ever lost. **At growth** (a sent transaction's key; a
-persona added, until slice 7): same.
+only the swap half is ever lost. **When the arena is full** (a pending
+transaction's key past the plan; a persona added, until slice 7): it holds
+that one secret in ordinary memory and says so in the status read, for as
+long as it holds it.
 Cost: a status field and two sentences (rule 81: no protocol words; the
 GUI half words them).
+
+**RULED (Rick, 2026-12-29), the full arena:** for a service, refuse the
+new slot; for a desk wallet, hold that one secret in ordinary memory and
+say so in the status read. The next change after the crate, the one that
+moves the secret types onto the arena, records each secret held in ordinary
+memory, so that the status read stays true.
 
 ## 6. `LS-Q4` — `memfd_secret` on Linux
 
