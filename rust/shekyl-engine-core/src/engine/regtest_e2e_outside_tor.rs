@@ -13,7 +13,7 @@
 #![cfg(test)]
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,8 @@ pub(crate) struct OutsideTor {
     child: Option<Child>,
     /// The SOCKS port a reader dials through.
     pub(crate) socks: SocketAddr,
+    /// Its notice log, for a test that fails on a read through it.
+    log: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -76,6 +78,7 @@ impl OutsideTor {
         let mut tor = Self {
             child: Some(child),
             socks,
+            log: log.clone(),
             _dir: dir,
         };
         let deadline = Instant::now() + OUTSIDE_TOR_READY;
@@ -101,6 +104,13 @@ impl OutsideTor {
             );
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
+    }
+}
+
+impl OutsideTor {
+    /// The end of its notice log, for a failure's message.
+    pub(crate) fn log_tail(&self) -> String {
+        tail(&std::fs::read_to_string(&self.log).unwrap_or_default())
     }
 }
 

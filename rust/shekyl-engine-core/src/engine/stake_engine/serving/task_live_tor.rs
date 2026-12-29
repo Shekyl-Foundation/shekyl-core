@@ -192,8 +192,14 @@ fn serve_sockets(dir: &std::path::Path) -> usize {
 /// socket in its directory, and its endpoint opened the shard for the
 /// read.
 #[cfg(unix)]
-async fn reads_the_shard(reader: &PFetchClient, served: &ServedShard, through: &str) {
+async fn reads_the_shard(
+    outside: &crate::engine::regtest_e2e::outside_tor::OutsideTor,
+    served: &ServedShard,
+    through: &str,
+) {
     use std::sync::atomic::Ordering;
+
+    let reader = PFetchClient::new(outside.socks);
 
     assert_eq!(
         serve_sockets(&served.socket_dir),
@@ -238,7 +244,8 @@ async fn reads_the_shard(reader: &PFetchClient, served: &ServedShard, through: &
             }
             Err(e) => panic!(
                 "a reader outside could not read the persona's shard {through}, attempt \
-                 {attempt} of {READ_ATTEMPTS}: {e}"
+                 {attempt} of {READ_ATTEMPTS}: {e}\nthe reader's Tor log, its end:\n{}",
+                outside.log_tail()
             ),
         }
     }
@@ -465,8 +472,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
 
     // A reader outside reads the shard through the onion.
     let outside = OutsideTor::start(&tor_binary).await;
-    let reader = PFetchClient::new(outside.socks);
-    reads_the_shard(&reader, &served, "through the persona's first Tor").await;
+    reads_the_shard(&outside, &served, "through the persona's first Tor").await;
 
     // 2. The persona's Tor dies. The endpoint stays and the onion returns.
     assert!(
@@ -505,7 +511,7 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         Some("reachable"),
         "the daemon's onion moved while the persona's Tor came back"
     );
-    reads_the_shard(&reader, &served, "through the persona's next Tor").await;
+    reads_the_shard(&outside, &served, "through the persona's next Tor").await;
 
     // 3. The daemon's Tor dies. The persona does not move.
     assert!(
