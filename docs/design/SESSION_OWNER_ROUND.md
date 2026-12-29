@@ -545,3 +545,11 @@ Where the code contradicted this document, and what was built instead.
   place a request later in the same batch was to take, and that request
   was never sent
   (`a_span_offered_in_a_batch_leaves_the_next_request_its_place`).
+  The batch publishes its frontier and its stall after that delivery
+  (`Owner::commit` in the sync owner). An offer spends the model's seats
+  when it is planned; a refusal freezes them at zero and the room sample
+  restores the door's count. Publishing before the sample reads the spent
+  count, and a node that was stalled logs that it is no longer stalled
+  and then that it is stalled again. Two room asks with nothing raised
+  between them are one sample, taken when the batch commits
+  (`a_room_sample_beside_another_with_nothing_between_is_one_sample`).

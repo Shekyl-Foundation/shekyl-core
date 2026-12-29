@@ -79,17 +79,19 @@
 //!   saying what it asked; the reply comes back with that key and the
 //!   place, and is matched by nothing else (`LO-2`). A notice's place comes
 //!   back when its last cell is cut. The model does not emit a header or
-//!   body request with no place, and a request it did emit that finds none
-//!   is forgotten here: the link does not have it. A 2009 or a 2016 with no
-//!   place is not sent, and the model is told. A reply to a header place
-//!   the model is not judging frees that place. A reply to any other
+//!   body request with no place. One it did emit that finds none was not
+//!   sent: a body request is told back as unsent and its span leaves, and a
+//!   header request's deadline is armed, which ends the wait and closes
+//!   nobody. A 2009 or a 2016 with no place is not sent, and the model is
+//!   told. A reply to a header place the model is not judging frees that
+//!   place. A reply to any other
 //!   request the model does not await is dropped, with no fault to the
 //!   peer. A place dropped unspent closes its session, so every place is
 //!   spent, held, or dropped with the session's seat once it has closed.
 //!   When this task ends its seats drop, and each session it still held
 //!   closes as this node's own close.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -614,13 +616,57 @@ impl UnsentNotice {
     }
 }
 
-/// What a batch of the model's commands puts off until it has drained
-/// ([`Owner::event`]).
-enum Deferred {
-    /// An event for the model.
+/// Whether a batch of the model's commands is running.
+///
+/// [`Batch::Open`] delivers [`Owner::event`] and [`Owner::room`] to the
+/// model now. [`Batch::Draining`] keeps what they raise until
+/// [`Owner::commit`]. The queue exists only while the batch is draining,
+/// and it leaves with the batch: there is no drained batch that still
+/// holds what it raised, and no open batch with a queue beside it.
+enum Batch {
+    /// No batch is running.
+    Open,
+    /// [`Owner::commands`] is running one batch, and this is what it has
+    /// raised.
+    Draining(Raised),
+}
+
+/// What one draining batch raised for the model, in the order it was raised.
+struct Raised {
+    items: Vec<RaisedItem>,
+}
+
+/// One thing a batch raised for the model.
+enum RaisedItem {
+    /// An event, delivered as it was raised.
     Event(Event<Session>),
-    /// A sample of the door's room, taken when it runs.
+    /// A sample of the door's room. Taken when the batch commits, not when
+    /// the sample was asked for: the door can still seat or return a span
+    /// while the rest of the batch runs.
     Room,
+}
+
+impl Raised {
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    fn event(&mut self, event: Event<Session>) {
+        self.items.push(RaisedItem::Event(event));
+    }
+
+    /// Ask for a sample of the door when this batch commits.
+    ///
+    /// The sample reads the door then. Two asks with nothing raised
+    /// between them read that same door, so the second ask, sitting
+    /// beside the first, is the same sample. A sample a nested batch
+    /// takes while the first is delivered is that batch's own, taken at
+    /// its own commit.
+    fn room(&mut self) {
+        if !matches!(self.items.last(), Some(RaisedItem::Room)) {
+            self.items.push(RaisedItem::Room);
+        }
+    }
 }
 
 /// The fault of the branch the model has marked uncapped. Kept only while
@@ -794,10 +840,9 @@ struct Owner<C: Clock + Clone, R> {
     /// there is no place on a session whose handshake has not completed.
     sessions: BTreeMap<Session, Seat>,
     seats: Option<usize>,
-    /// A batch of the model's commands is being run ([`Self::commands`]).
-    draining: bool,
-    /// What that batch put off: run in order once it has drained.
-    deferred: VecDeque<Deferred>,
+    /// `Open` between batches. [`Batch::Draining`] while [`Self::commands`]
+    /// runs one, holding what the batch raises for [`Self::commit`].
+    batch: Batch,
     /// The header frontier, published for the ingest's ranked list after
     /// each batch of commands (`RANDOMX_CACHE_ACTOR.md` §5.1). The ingest
     /// holds the receiver; neither service calls the other.
@@ -1077,8 +1122,7 @@ where
         transit: Transit::default(),
         sessions: BTreeMap::new(),
         seats: None,
-        draining: false,
-        deferred: VecDeque::new(),
+        batch: Batch::Open,
         frontier,
         state_tx,
         published,
@@ -1348,16 +1392,18 @@ where
 
     /// Hand one event to the model and run what it asks for.
     ///
-    /// An event raised while a batch of commands is being run waits until
-    /// that batch has drained. The model plans each request against the
-    /// command tables as they stood when it was called, and its commands
-    /// run in order after it returns, so nothing may take a place between:
-    /// a call back into the model from inside the batch would plan against
-    /// tables in which the batch's own requests have not taken theirs, and
-    /// could send one into a place the batch is about to use.
+    /// An event raised while a batch is draining waits on that batch
+    /// ([`Batch`]). The model plans each request against the command
+    /// tables as they stood when it was called, and its commands run in
+    /// order after it returns, so nothing may take a place between: a
+    /// call back into the model from inside the batch would plan against
+    /// tables in which the batch's own requests have not taken theirs,
+    /// and could send one into a place the batch is about to use.
+    /// [`Self::commit`] delivers what the batch raised after those places
+    /// are taken, and publishes only then.
     fn event(&mut self, event: Event<Session>) {
-        if self.draining {
-            self.deferred.push_back(Deferred::Event(event));
+        if let Batch::Draining(raised) = &mut self.batch {
+            raised.event(event);
             return;
         }
         let out = self.apply(event);
@@ -2407,12 +2453,10 @@ where
     }
 
     /// Report the door's room when it moved. Inside a batch the sample is
-    /// taken once the batch has drained ([`Self::event`]).
+    /// asked of the batch and taken when it commits ([`Raised::room`]).
     fn room(&mut self) {
-        if self.draining {
-            if !matches!(self.deferred.back(), Some(Deferred::Room)) {
-                self.deferred.push_back(Deferred::Room);
-            }
+        if let Batch::Draining(raised) = &mut self.batch {
+            raised.room();
             return;
         }
         let room = self.door.room();
@@ -2610,8 +2654,11 @@ where
     }
 
     fn commands(&mut self, out: Vec<Command<Session>>) {
-        debug_assert!(!self.draining, "a batch runs inside another");
-        self.draining = true;
+        assert!(
+            matches!(self.batch, Batch::Open),
+            "a batch runs inside another"
+        );
+        self.batch = Batch::Draining(Raised::new());
         // Bundle bodies the store held for a waiting block: told to the
         // model after this batch, so its handling never runs while this
         // batch is being drained.
@@ -2813,11 +2860,34 @@ where
                 }
             }
         }
-        self.draining = false;
-        // Taken before the notices below run batches of their own: each of
-        // those runs what it put off at its own end, and what this batch
-        // put off runs after them all, in the order it was raised.
-        let deferred = std::mem::take(&mut self.deferred);
+        let Batch::Draining(raised) = std::mem::replace(&mut self.batch, Batch::Open) else {
+            unreachable!("this batch was draining");
+        };
+        self.commit(unsent, unasked_txs, held_bodies, raised);
+    }
+
+    /// Deliver what the batch held back, then publish.
+    ///
+    /// The unsent notices, the unasked missing-transaction requests and the
+    /// held bundle bodies run first. Each may run a batch of its own, and
+    /// that batch commits, delivering what it raised, before the next
+    /// notice. What this batch raised is delivered after all three, in the
+    /// order it was raised.
+    ///
+    /// The frontier and the stall line are published after that delivery.
+    /// An offer spends the model's seats when it is planned. A refusal
+    /// freezes them at zero and the room sample restores the door's count.
+    /// Publishing before the sample reads the spent count: a stall is false
+    /// at zero seats, so a node that was stalled logs that it is no longer
+    /// stalled, and the sample then logs that it is stalled again. The line
+    /// names the seats the sample restored.
+    fn commit(
+        &mut self,
+        unsent: Vec<UnsentNotice>,
+        unasked_txs: Vec<(Session, BlockHash)>,
+        held_bodies: Vec<Event<Session>>,
+        raised: Raised,
+    ) {
         for notice in unsent {
             self.tell_unsent(notice);
         }
@@ -2827,14 +2897,14 @@ where
         for held in held_bodies {
             self.event(held);
         }
-        self.publish_frontier();
-        self.publish_warnings();
-        for item in deferred {
+        for item in raised.items {
             match item {
-                Deferred::Event(event) => self.event(event),
-                Deferred::Room => self.room(),
+                RaisedItem::Event(event) => self.event(event),
+                RaisedItem::Room => self.room(),
             }
         }
+        self.publish_frontier();
+        self.publish_warnings();
     }
 
     /// Offer bound arrivals to the entry. A refused span answers every
