@@ -565,7 +565,7 @@ where
         // cooling bond is not waited out for a release the open cannot build.
         let registration = ledger.exit_registration(p_slot.index()).await?;
         registration_refusal(registration.require_derived())?;
-        let record = ReleaseRecordState::from_claim_source(&fetched, served_until)
+        let record = ReleaseRecordState::from_claim_source(&fetched, served_until, claims)
             .ok_or(ReleaseRequestError::NoBondRecord)?;
 
         // Readiness BEFORE any curve-tree work, in consensus's own order,
@@ -576,14 +576,16 @@ where
         // The watch's hash is not a stand-in for it. The sighting check
         // sits between that comparison and the last-passes wait: a zero
         // bond and a cooldown keep the names consensus gives them, and the
-        // scan's refusal is still named before the wallet's own wait.
-        // Assembly runs `terms_hold`, `pays_registered` and `passes_recorded`
-        // again, through `ensure_exit_ready`, over the same custody hash.
+        // scan's refusal is still named before the wallet's own two waits.
+        // Assembly runs `terms_hold`, `pays_registered`, `passes_recorded`
+        // and `claims_counted` again, through `ensure_exit_ready`, over the
+        // same custody hash.
         record_refusal(record.terms_hold(), at)?;
         let pays = stake.release_outputs_hash(p_slot).await?;
         record_refusal(record.pays_registered(pays), at)?;
         registration_refusal(registration.sighting_matches())?;
         record_refusal(record.passes_recorded(), at)?;
+        record_refusal(record.claims_counted(), at)?;
 
         // Anchor, the persona's pair, then membership paths (the WI-2 shape).
         let chain_tip = chain_tip.ok_or_else(|| {
