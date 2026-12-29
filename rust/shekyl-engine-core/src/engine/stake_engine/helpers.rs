@@ -117,7 +117,7 @@ pub(crate) fn construct_vouts_to_base(
     error_site: &'static str,
     capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
-    construct_vouts_to(VoutPayee::base(keys), tx_key, amounts, error_site, capture)
+    construct_vouts_to(&VoutPayee::base(keys), tx_key, amounts, error_site, capture)
 }
 
 /// Construct `amounts` as vouts to `payee`, under the transaction key
@@ -127,7 +127,7 @@ pub(crate) fn construct_vouts_to_base(
 /// place in `amounts`, so the emission path lifts its reward commit without
 /// a second loop or a parallel construction site.
 pub(crate) fn construct_vouts_to(
-    payee: VoutPayee<'_>,
+    payee: &VoutPayee<'_>,
     tx_key: &shekyl_crypto_pq::TxKey,
     amounts: &[u64],
     error_site: &'static str,

@@ -488,8 +488,9 @@ fn judge_release<'id, V: ChainView<'id>>(
 /// id, to the hash its join registered. A release whose outputs cannot be
 /// read is not paying them.
 fn pays_registered_outputs(cx: &TxContext<'_, ChainNetwork>, record: &BondRecord) -> bool {
-    release_exit_outputs(cx.tx)
-        .is_some_and(|outputs| exit_outputs_hash(cx.network().id(), &outputs) == record.exit_outputs)
+    release_exit_outputs(cx.tx).is_some_and(|outputs| {
+        exit_outputs_hash(cx.network().id(), &outputs) == record.exit_outputs
+    })
 }
 
 /// Reinstate, J18 then J13 (`blockchain.cpp:4581`, `:4607`). The terms do
