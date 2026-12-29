@@ -49,6 +49,7 @@ fn a_header_run_survives_an_announce() {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -206,6 +207,7 @@ fn unplaced_announcements(heavier: bool) -> (HeaderAsks, HeaderAsks) {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -333,6 +335,7 @@ fn a_node_that_missed_a_block_catches_up_after_its_announce_is_dropped() {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -488,6 +491,7 @@ fn proofs_for_a_child_of_the_local_tip(height_known: bool) -> Vec<Command<u8>> {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -594,6 +598,7 @@ fn a_first_block_announced_to_an_empty_chain_is_judged() {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),

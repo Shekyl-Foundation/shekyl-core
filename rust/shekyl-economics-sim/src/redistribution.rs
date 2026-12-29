@@ -128,7 +128,8 @@ pub fn a2_report(
 
     writeln!(
         out,
-        "\nA2 — distributional shift (W6) at {L}. Scarcity bands {BANDS:?} (per mille, r). Reward in SKL per epoch.",
+        "\n{history}\nA2 — distributional shift (W6) at {L}. Scarcity bands {BANDS:?} (per mille, r). Reward in SKL per epoch.",
+        history = crate::stage2::HISTORICAL_CONTROL,
         BANDS = SCARCITY_BANDS,
         L = label,
     )?;

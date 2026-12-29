@@ -7,7 +7,9 @@
 //! the release the wallet registers ahead.
 
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_exit_keys, derive_release_tx_key_seed, ExitDestination};
+use shekyl_crypto_pq::archival_p::{
+    derive_exit_keys, derive_release_tx_key_seed, derive_slot_claim_anchors, ExitDestination,
+};
 use shekyl_crypto_pq::exit_outputs::RELEASE_OUTPUTS;
 use shekyl_crypto_pq::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
 use shekyl_crypto_pq::label::sentinel_plaintext;
@@ -29,7 +31,7 @@ fn release_key() -> TxKey {
 fn exit() -> ExitDestination {
     derive_exit_keys(&MASTER, NET, SLOT)
         .expect("exit keys derive")
-        .destination()
+        .destination(&derive_slot_claim_anchors(&MASTER, NET, SLOT))
 }
 
 /// The release as the builder makes it: both outputs to the exit keys under
@@ -37,15 +39,8 @@ fn exit() -> ExitDestination {
 fn built_release(amounts: [u64; RELEASE_OUTPUTS]) -> Transaction {
     let exit = exit();
     let label = sentinel_plaintext();
-    let spend_key = *exit.spend_pk().as_canonical_bytes();
-    let payee = || Payee::Single {
-        spend_key: &spend_key,
-        view_x25519: exit.x25519_pk(),
-        ml_kem_ek: exit.ml_kem_ek(),
-        label_plaintext: &label,
-    };
     let recipients = amounts.map(|amount| Recipient {
-        payee: payee(),
+        payee: Payee::solo(exit.recipient(), &label),
         amount,
     });
     let built = BuiltSpend::build(&release_key(), &recipients).expect("the release builds");

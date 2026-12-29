@@ -197,7 +197,7 @@ pub(crate) fn prepare_bond_post(
         // Every bond-post vout pays one recipient: their places name
         // nothing.
         positions: _,
-    } = construct_vouts_to(payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?;
+    } = construct_vouts_to(&payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?;
 
     let prepared = prepare_funding_inputs(args.keys, args.funding)?;
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();

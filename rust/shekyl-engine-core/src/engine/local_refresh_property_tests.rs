@@ -88,6 +88,11 @@ fn test_persona(slot: u32) -> shekyl_crypto_pq::archival_p::ArchivalPKeys {
             slot,
         )
         .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &PROPERTY_TEST_MASTER_SEED,
+            Network::Regtest,
+            slot,
+        ),
     )
     .expect("derive test persona")
 }

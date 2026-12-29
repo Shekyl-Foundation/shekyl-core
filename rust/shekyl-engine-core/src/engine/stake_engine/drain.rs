@@ -100,7 +100,7 @@ impl StakeEngine {
                 msg.funding,
                 &msg.tree_ctx,
                 msg.priced,
-                &self.network,
+                self.network.id(),
             )
         });
         match prepared {
@@ -128,7 +128,7 @@ impl StakeEngine {
         let DrainFinish { rest, reply } = finish;
         let finished = proofs.and_then(|signed| {
             let keys = self.held_keys(slot)?;
-            finish_drain_tx(keys, rest, signed, &self.network)
+            finish_drain_tx(keys, rest, signed, self.network.id())
         });
         answer(reply, finished);
     }

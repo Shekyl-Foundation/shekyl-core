@@ -71,7 +71,8 @@ use curve25519_dalek::scalar::Scalar;
 use hkdf::Hkdf;
 use sha2::Sha512;
 use shekyl_crypto_pq::account::{account_from_seed, ml_kem_keypair_from_d_z, Network, SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
+use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination, ExitKeys};
+use shekyl_crypto_pq::claim_key::{ClaimAnchor, MemberClaimSeed};
 use shekyl_crypto_pq::kem::{HybridKemSecretKey, ML_KEM_768_DK_LEN};
 use zeroize::Zeroizing;
 
@@ -111,6 +112,8 @@ pub struct Recipient {
     pub x25519_pk: [u8; 32],
     /// ML-KEM-768 encapsulation key.
     pub ml_kem_ek: Vec<u8>,
+    /// The claim anchor an output's record binds (`OKC-D2`).
+    pub claim_anchor: ClaimAnchor,
 }
 
 impl Recipient {
@@ -122,6 +125,7 @@ impl Recipient {
             spend_public: *keys.custody.spend_pk.as_canonical_bytes(),
             x25519_pk: keys.custody.x25519_pk,
             ml_kem_ek: keys.custody.ml_kem_ek.to_vec(),
+            claim_anchor: *keys.payment_destination().anchor(),
         }
     }
 
@@ -133,6 +137,7 @@ impl Recipient {
             spend_public: *exit.spend_pk().as_canonical_bytes(),
             x25519_pk: *exit.x25519_pk(),
             ml_kem_ek: exit.ml_kem_ek().to_vec(),
+            claim_anchor: *exit.anchor(),
         }
     }
 }
@@ -174,6 +179,18 @@ impl Owner<'_> {
             spend_secret: keys.custody.spend_sk.as_canonical_bytes(),
         }
     }
+
+    /// A slot's exit keys: what spends the two outputs its release paid
+    /// ([`Recipient::exit`], `REGISTERED_EXIT_OUTPUTS.md` REO-D4).
+    #[must_use]
+    pub fn exit(keys: &ExitKeys) -> Owner<'_> {
+        Owner {
+            x25519_sk: keys.view_sk().as_canonical_bytes(),
+            ml_kem_dk: keys.ml_kem_dk().as_canonical_bytes(),
+            spend_public: keys.spend_pk().as_canonical_bytes(),
+            spend_secret: keys.spend_sk().as_canonical_bytes(),
+        }
+    }
 }
 
 /// A miner's wallet, secrets included: the Edwards spend pair and the
@@ -196,12 +213,15 @@ impl MinerWallet {
     /// of `shekyl-ed25519-view` (its public key the raw scalar times the
     /// basepoint, as `HybridX25519MlKem::keypair_generate` forms it), and
     /// the ML-KEM-768 pair is `ml_kem_keypair_from_d_z` over the 64-byte
-    /// expand of `shekyl-ml-kem-768`.
+    /// expand of `shekyl-ml-kem-768`. Its claim anchor is that of the
+    /// claim keys `seed` derives as a member's claim seed on regtest
+    /// (`MemberClaimSeed`): a name frame of two real keys, as every anchor
+    /// an output binds is.
     ///
     /// # Panics
     ///
-    /// ML-KEM-768 key generation is total over a 64-byte seed; a failure
-    /// is a broken primitive, not a seed to handle.
+    /// ML-KEM-768 and the claim keys' generation are total over their
+    /// seeds; a failure is a broken primitive, not a seed to handle.
     #[must_use]
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         let spend = Zeroizing::new(Scalar::from_bytes_mod_order(fixture_expand::<32>(
@@ -225,6 +245,10 @@ impl MinerWallet {
                 spend_public: EdwardsPoint::mul_base(&spend).compress().to_bytes(),
                 x25519_pk: (*view * X25519_BASEPOINT).to_bytes(),
                 ml_kem_ek: ml_kem_ek.to_vec(),
+                claim_anchor: MemberClaimSeed::from_bytes(Zeroizing::new(*seed))
+                    .claim_public_keys(Network::Regtest)
+                    .expect("claim key generation is total over a 32-byte seed")
+                    .anchor(),
             },
         }
     }
@@ -276,6 +300,7 @@ impl MinerWallet {
                 spend_public: *keys.spend_pk.as_canonical_bytes(),
                 x25519_pk: keys.x25519_pk,
                 ml_kem_ek: keys.ml_kem_ek.to_vec(),
+                claim_anchor: keys.claim_anchor(),
             },
         }
     }

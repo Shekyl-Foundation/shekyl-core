@@ -334,6 +334,12 @@ MultisigAddressPayload {
     b_group:             [u8; 32]   // B = b·G. Every member holds b.
     y_group:             [u8; 32]   // Y = y·T. y is FROST-shared, M-of-N.
 
+    group_anchor:        [u8; 32]
+    // The group's claim anchor: the frame of the members' claim anchors over
+    // B, Y, M and N (PQ_OUTPUT_KEY_CUSTODY.md §12.3). A payer writes it into
+    // each output's PQC leaf record. A member file refuses an address whose
+    // group anchor is not that frame.
+
     group_kem_pubkey:    HybridKemPubkey
     // X25519 (32 B) + ML-KEM-768 (1184 B) = 1216 B. Every member holds the
     // secret. A payer's one 0x06 ciphertext per output is to this key.
@@ -359,8 +365,8 @@ different byte string and the same point, and the group secret would open
 that member's slot. `new`, `from_canonical_bytes` and the output
 constructor refuse it, and they refuse a key that repeats another.
 
-Canonical payload: `70 + (N + 1) × 1216` bytes
-(`HEADER_LEN(6) + 2 × GROUP_POINT_LEN(32) + (1 + N) × 1216`). This is the
+Canonical payload: `102 + (N + 1) × 1216` bytes
+(`HEADER_LEN(6) + 2 × GROUP_POINT_LEN(32) + CLAIM_ANCHOR_LEN(32) + (1 + N) × 1216`). This is the
 fingerprint preimage and the file contents.
 
 **The full address is file-based, not a Bech32m string.** At these sizes it
@@ -370,9 +376,9 @@ the short identifier participants compare.
 
 | N | Canonical bytes |
 |---|---|
-| 2 | 3,718 B |
-| 3 | 4,934 B |
-| 5 | 7,366 B |
+| 2 | 3,750 B |
+| 3 | 4,966 B |
+| 5 | 7,398 B |
 
 ### 6.3 Address handling, fingerprint UX, and provenance
 

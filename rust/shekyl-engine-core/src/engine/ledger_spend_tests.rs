@@ -54,7 +54,7 @@ fn output(seed: u8) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: BlockHeight::from_raw(100) + SPENDABLE_AGE,
-        unspendable: None,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }
@@ -306,7 +306,6 @@ fn wallet_with_an_exit_output() -> WalletLedger {
         .push(shekyl_engine_state::ExitTransfer {
             slot: 3,
             details: output(2),
-            record_differs: false,
         });
     wallet
 }
@@ -438,7 +437,6 @@ fn each_paid_slot_is_answered_with_what_its_exit_keys_hold() {
         .push(shekyl_engine_state::ExitTransfer {
             slot: 3,
             details: output(2),
-            record_differs: false,
         });
     assert!(super::exit_holdings_of(&unscanned, depth, serves_all).is_empty());
 }

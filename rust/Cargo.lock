@@ -2700,7 +2700,6 @@ dependencies = [
  "bech32",
  "serde",
  "serde_json",
- "shekyl-crypto-hash",
  "shekyl-encoding",
  "shekyl-network",
  "tempfile",
@@ -4421,6 +4420,7 @@ dependencies = [
  "shekyl-hasher",
  "shekyl-levin",
  "shekyl-link",
+ "shekyl-mempool",
  "shekyl-miner",
  "shekyl-network",
  "shekyl-p2p-session",
@@ -4494,6 +4494,18 @@ dependencies = [
  "shekyl-timing-engine",
  "shekyl-transport-layer",
  "tracing",
+]
+
+[[package]]
+name = "shekyl-persona-keystore"
+version = "3.1.0"
+dependencies = [
+ "shekyl-crypto-pq",
+ "shekyl-os-account",
+ "shekyl-win-sec",
+ "tempfile",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]

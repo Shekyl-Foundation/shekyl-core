@@ -7,7 +7,7 @@
   },
   "seed": "4caafe22ad997dbcdf53d5a74394c7d9f594482231d080f2e43bb364170cdf9d",
   "network": "regtest",
-  "genesis_hash": "c54053ed3e2e73bf574ed2935eaf51ea3300281fcf173e522ff7659a8b49cd57",
+  "genesis_hash": "14d750a3e6c51abfb83ada68a1ac32207137d5c21864b98d0eeb9a3e16feb8a8",
   "schedule": {
     "settlement_epoch_blocks": 300,
     "reorg_cap_blocks": 10,
@@ -18,8 +18,8 @@
   "blocks": 1508,
   "tip_height": 1505,
   "transactions": 293,
-  "corpus_sha256": "b759d90c629558ccf0a1eb5b648d1624a4a9ad2a9a656c6348254f19313599bd",
-  "trace_sha256": "241a778b89ab6a9241aea6ffe1695ae03e9ff7b641e6becf089f633b89cd1587",
+  "corpus_sha256": "4ece26e4459f00ed6150e392d942ab2c978a3deeac682842e4416551f5790422",
+  "trace_sha256": "6df8f5bad77635fc479ddd71e5b4c4776f5d594e16873268f4949c79493fb78a",
   "events": [
     {
       "name": "first-spend-2in",

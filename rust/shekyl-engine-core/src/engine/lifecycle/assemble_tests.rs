@@ -83,19 +83,20 @@ fn the_os_random_source_passes_the_check() {
 fn a_staker_open_refuses_on_a_failed_source_before_its_body_store_opens() {
     let dir = tempfile::tempdir().expect("a wallet directory");
     let wallet_path = dir.path().join("staker");
-    let staking = StakingBlock {
+    let mut staking = StakingBlock {
         staking_enabled: true,
         bonded_slots: vec![0],
         ..Default::default()
     };
+    let open_slots = OpenSlots::name(&staking, None);
     let refused = Engine::<SoloSigner>::prepare_stake_engine_if_staker(
         &[7u8; MASTER_SEED_BYTES],
         Network::Testnet,
-        &staking,
+        &mut staking,
         None,
         Some(shekyl_p_store::StoreKey::from_bytes([9u8; 32])),
         &wallet_path,
-        &OpenSlots::name(&staking, None),
+        &open_slots,
         &crate::engine::key_actor::key_set::ExitKeySets::none(),
         SessionRngCheck::Source(Box::new(DiesAfter { left: 1_000 })),
     );
@@ -118,7 +119,7 @@ fn a_wallet_that_is_not_a_staker_grades_nothing() {
     let prepared = Engine::<SoloSigner>::prepare_stake_engine_if_staker(
         &[7u8; MASTER_SEED_BYTES],
         Network::Testnet,
-        &StakingBlock::default(),
+        &mut StakingBlock::default(),
         None,
         None,
         &dir.path().join("plain"),

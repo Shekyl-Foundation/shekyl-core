@@ -29,6 +29,7 @@ mod growth_trace;
 mod honest_step;
 mod horizon;
 mod jg_grid;
+mod launch;
 mod market_year;
 mod median_window;
 mod miner_stuffer;
@@ -70,6 +71,8 @@ use std::io::Write;
 /// Human-readable progress and summaries go to **stderr** via `eprintln!`.
 /// This lets callers do `cargo run -p shekyl-economics-sim > results.json`
 /// while still seeing progress on the terminal.
+///
+/// `--launch` reads the four year-one stuffing paths without placement.
 ///
 /// `--goal6` reads one full history. Select it with `--scenario=NAME`
 /// (baseline by default). `--miner-net` tests the alternative template.
@@ -140,6 +143,7 @@ const NAMED_RUNS: &[&str] = &[
     "--draw-capacity",
     "--gate7",
     "--goal6",
+    "--launch",
     "--placement",
     "--placement-year",
     "--placement-role",
@@ -236,6 +240,16 @@ fn main() {
     // four runs (both zones, on standard traffic and on steady), so it
     // takes no other mode, no control flag and no spread.
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|arg| arg == "--launch") {
+        if argv.len() != 1 {
+            refuse("--launch runs alone on its four named traffic paths");
+        }
+        let reports = launch::run(&params);
+        let mut out = std::io::stdout().lock();
+        serde_json::to_writer(&mut out, &reports).expect("write launch readings");
+        writeln!(out).expect("write failed");
+        return;
+    }
     if argv.iter().any(|arg| arg == "--goal6") {
         let (params, scenario, placement) =
             goal6::select(params, &argv).unwrap_or_else(|reason| refuse(&reason));
@@ -772,6 +786,7 @@ mod tests {
                 "--draw-capacity",
                 "--gate7",
                 "--goal6",
+                "--launch",
                 "--placement",
                 "--placement-year",
                 "--placement-role",

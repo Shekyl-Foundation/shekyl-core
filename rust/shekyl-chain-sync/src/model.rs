@@ -112,8 +112,8 @@ impl<K: Copy + Ord> HeaderRoom<K> {
 }
 
 pub use crate::protocol::{
-    AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Event, HashClass, HeadersFormFault,
-    Job, OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
+    AheadOfClock, BoundArrival, CapUnread, CloseCause, Command, Direction, Event, HashClass,
+    HeadersFormFault, Job, OfferedBody, Outcome, ProveItem, Proved, SpanOn, Spent,
 };
 
 /// How long a refused latch write waits before it is asked again.
@@ -221,6 +221,12 @@ pub struct Sync<K, R> {
     /// Seats still free. `None` until the first `Room`. An offer spends
     /// one per arrival. `NoRoom` freezes this at zero until the next `Room`.
     pub(crate) seats: Option<usize>,
+    /// Announced blocks being filled from the pool and one announcer
+    /// (`runs::fill`).
+    pub(crate) fills: BTreeMap<BlockHash, crate::runs::fill::Fill<K>>,
+    /// The fills' armed wake, by id, and when it fires: the next time an
+    /// asked fill may ask another announcer.
+    pub(crate) fill_wake: Option<(u64, Instant)>,
     /// The entry could not read the store. Body planning stays stopped:
     /// a later seat report does not ask for the body or offer it again.
     pub(crate) unreadable: bool,
@@ -311,6 +317,8 @@ where
             next_id: 1,
             next_tag: 1,
             seats: None,
+            fills: BTreeMap::new(),
+            fill_wake: None,
             unreadable: false,
             uncapped: None,
             held: crate::arrivals::Held::new(),
@@ -780,13 +788,18 @@ where
         // The header places this call may still emit into. It starts at
         // the table and shrinks as this call emits ([`HeaderRoom`]).
         let mut room = HeaderRoom::new();
-        self.expire_waiting(now);
+        let expired = self.expire_waiting(now);
+        self.bodies_dropped(expired);
         let header_response = match &event {
             Event::Headers { session, .. } => Some(*session),
             _ => None,
         };
         match event {
-            Event::SessionOpened { session, transit } => {
+            Event::SessionOpened {
+                session,
+                transit,
+                direction,
+            } => {
                 let claim = self.pending.remove(&session);
                 if self.peers.is_empty() {
                     // The opening starts, bounded by this session's header
@@ -800,7 +813,8 @@ where
                         deadline: header_deadline(now, transit),
                     });
                 }
-                self.peers.insert(session, Peer::open(transit, claim));
+                self.peers
+                    .insert(session, Peer::open(transit, direction, claim));
                 if self.local.is_none() {
                     self.observe(main, None)?;
                 }
@@ -863,13 +877,19 @@ where
                 session,
                 block,
                 bodies,
-            } => self.on_bundle_bodies(session, block, bodies, out),
+            } => {
+                let dropped = self.on_bundle_bodies(session, block, bodies, out);
+                self.bodies_dropped(dropped);
+            }
             Event::HeldBundleBodies {
                 session,
                 block,
                 bodies,
                 asked,
-            } => self.on_held_bundle_bodies(session, block, bodies, asked, out),
+            } => {
+                let dropped = self.on_held_bundle_bodies(session, block, bodies, asked, out);
+                self.bodies_dropped(dropped);
+            }
         }
         self.settle_opening();
         let after = self.state();
@@ -889,7 +909,10 @@ where
         }
         self.plan_follow_ups(main, tables, &mut room, now, out)?;
         self.plan(main, tables, &mut room, now, rng, out)?;
+        self.plan_fills(now, out);
         self.plan_bodies(tables, now, out);
+        #[cfg(test)]
+        self.check_fills();
         Ok(())
     }
 

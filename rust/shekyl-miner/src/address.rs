@@ -9,6 +9,7 @@
 use shekyl_address::{AddressError, Network, PaymentAddress};
 use shekyl_block_template::MinerKeys;
 use shekyl_crypto_pq::account::{coinbase_recipient, RecipientRefused};
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 
 /// Why an address cannot be mined to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,7 @@ impl MiningAddress {
             keys: MinerKeys {
                 spend_public: address.spend_key,
                 x25519_pk,
+                claim_anchor: ClaimAnchor::from_wire_unverified(address.claim_anchor),
                 ml_kem_ek: address.ml_kem_encap_key,
             },
         })
@@ -147,6 +149,7 @@ mod tests {
             [0x11; 32],
             BASEPOINT,
             [0x22; MSG_SIGN_PK_LEN],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0x33; PQC_PAYLOAD_LEN],
         )
     }

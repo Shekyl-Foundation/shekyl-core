@@ -155,13 +155,14 @@ pub(super) fn bond_post_alone(
 
 // ---- the trips ------------------------------------------------------------
 
-/// A JoinMarket kind whose `bond_spend_pk` is `bond_spend_pk_len` bytes.
+/// A JoinMarket kind whose `bond_spend_pk` is `bond_spend_pk_len` bytes,
+/// committing the persona's real receipt key: CEN-J28 runs in `tx_form`,
+/// before the network-bound CEN-J11, so a key that does not parse would
+/// answer for J11's trip.
 fn join_market_kind(bond_spend_pk_len: usize) -> BondPostKind {
     BondPostKind::JoinMarket {
         bond_spend_pk: vec![0xC0; bond_spend_pk_len],
-        receipt_sign_pk: shekyl_types::archival::ReceiptSignPk::from_bytes(
-            [0x5c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
-        ),
+        receipt_sign_pk: persona([0xB0; 32]).receipt,
         endpoint: [0xE0; shekyl_wire::transaction::BOND_POST_ENDPOINT_LEN],
         exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
     }

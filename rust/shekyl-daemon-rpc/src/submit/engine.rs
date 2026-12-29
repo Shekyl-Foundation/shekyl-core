@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use shekyl_chain_rules::{CenRow, PolicyRow};
 use shekyl_mempool::owner::{Answer, Carriage, OfferReply, OperatorDoor, OutsideDoor};
 use shekyl_mempool::{Admission, Duplicate, Judged};
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_rpc_types::kinds::Height;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
@@ -302,7 +302,7 @@ pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8]) + Send + Sync>;
 ///
 /// [`offer`]: SubmitEngine::offer
 pub struct SubmitEngine {
-    network: NetworkId,
+    network: ChainNetwork,
     origins: Option<OriginHold>,
     nudge: Option<RelayNudge>,
     /// What a caller was told is queued and is not judged yet.
@@ -319,7 +319,11 @@ impl SubmitEngine {
     /// An engine on `network`, reading this node's origin holds through
     /// `origins` and nudging the relay with `nudge`.
     #[must_use]
-    pub fn new(network: NetworkId, origins: Option<OriginHold>, nudge: Option<RelayNudge>) -> Self {
+    pub fn new(
+        network: ChainNetwork,
+        origins: Option<OriginHold>,
+        nudge: Option<RelayNudge>,
+    ) -> Self {
         Self {
             network,
             origins,
@@ -367,7 +371,7 @@ impl SubmitEngine {
         };
         // ── The debit arm's possession pre-gate (§8.7.1.1 UB0) ──────────
         if parsed.bond_post_is_release() {
-            if let Err(reject) = verify_debit_slot_possession(&parsed, &self.network) {
+            if let Err(reject) = verify_debit_slot_possession(&parsed, self.network.id()) {
                 tracing::info!(
                     reason = %reject.reason(),
                     "submit rejected: release bond-post slot failed the possession pre-gate"
@@ -392,7 +396,7 @@ impl SubmitEngine {
         door.offer(
             offered,
             Box::new(SubmitReply {
-                probes: parsed.probes(),
+                probes: parsed.probes(self.network.name()),
                 parsed,
                 caller,
                 baseline: None,

@@ -36,9 +36,11 @@
 //! divergent bit on ARM means an ARM-phone user cannot recover their own bond.
 //!
 //! The Tier-2 `p_canonical_id_hex` is computed here via an **inline** cSHAKE256
-//! (independent of `shekyl-archival-retention::id`). The companion cross-check
-//! in `shekyl-archival-retention` recomputes it through `id.rs` and asserts the
-//! same pinned value, proving the two cSHAKE paths agree.
+//! of the envelope frame, `frame("shekyl/archival-p-id-v2", name_id, [identity
+//! key])` (independent of `shekyl-archival-retention::id`). The companion
+//! cross-check in `shekyl-archival-retention` recomputes it through `id.rs`
+//! and asserts the same pinned value, proving the two cSHAKE paths agree, and
+//! the Python oracle recomputes it from the pinned identity key.
 
 use std::path::PathBuf;
 
@@ -48,7 +50,8 @@ use shekyl_crypto_pq::archival_p::{
     derive_archival_p_keys, derive_exit_keys, derive_p_account_sign_seed,
     derive_p_bond_spend_ed_seed, derive_p_bond_spend_ml_dsa_seed, derive_p_hs_id_seed,
     derive_p_kem_d_z, derive_p_ml_dsa_seed, derive_p_onion_keypair, derive_p_receipt_ed_seed,
-    derive_p_receipt_fn_dsa_seed, derive_p_spend_wide, derive_p_view_wide, ArchivalPKeys,
+    derive_p_receipt_fn_dsa_seed, derive_p_spend_wide, derive_p_view_wide,
+    derive_slot_claim_anchors, ArchivalPKeys,
 };
 use shekyl_crypto_pq::archival_p_freeze::archival_p_derive_manifest_self_check;
 
@@ -57,9 +60,9 @@ const MANIFEST_JSON: &str =
 const VECTORS_JSON: &str =
     include_str!("../../../docs/test_vectors/ARCHIVAL_P_DERIVE_V2/vectors.json");
 
-/// cSHAKE256 customization for the archival principal identity (mirrors
-/// `shekyl-archival-retention::id::P_CANONICAL_ID_CUSTOMIZATION`).
-const P_CANONICAL_ID_CUSTOMIZATION: &[u8] = b"shekyl/archival-p-id-v1";
+/// The frame's domain for the archival principal identity (mirrors
+/// `shekyl-archival-retention::id::P_CANONICAL_ID`).
+const P_CANONICAL_ID_DOMAIN: &[u8] = b"shekyl/archival-p-id-v2";
 
 /// The manifest's `derivation_version`: the corpus version and the salt it
 /// was derived under.
@@ -82,12 +85,17 @@ fn inline_cshake256_32(customization: &[u8], input: &[u8]) -> [u8; 32] {
     out
 }
 
+/// `frame(P_CANONICAL_ID_DOMAIN, name_id, [identity key])`, spelled out: the
+/// network's 16-byte name, then the key behind its u64-LE length.
 fn p_canonical_id(keys: &ArchivalPKeys) -> [u8; 32] {
     let bond_bytes = keys
         .hybrid_bond_id()
         .to_canonical_bytes()
         .expect("hybrid_bond_id canonical bytes");
-    inline_cshake256_32(P_CANONICAL_ID_CUSTOMIZATION, &bond_bytes)
+    let mut input = keys.net().name_id().as_bytes().to_vec();
+    input.extend_from_slice(&u64::try_from(bond_bytes.len()).expect("fits").to_le_bytes());
+    input.extend_from_slice(&bond_bytes);
+    inline_cshake256_32(P_CANONICAL_ID_DOMAIN, &input)
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +196,7 @@ fn keys_for(v_network: &str, master_hex: &str, p_slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &master,
         &derive_exit_keys(&master, net, p_slot).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&master, net, p_slot),
     )
     .expect("derive_archival_p_keys")
 }
@@ -257,6 +266,7 @@ fn run_tier1(v: &Tier1Vector) {
             let bundle = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, v.p_slot),
             )
             .expect("bundle derives for a pinned vector");
             assert_eq!(
@@ -333,11 +343,13 @@ fn run_tier1(v: &Tier1Vector) {
             let a = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, v.p_slot).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, v.p_slot),
             )
             .unwrap();
             let b = derive_archival_p_keys(
                 &master,
                 &derive_exit_keys(&master, net, p_slot_b).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&master, net, p_slot_b),
             )
             .unwrap();
             assert_pinned_pair(
@@ -687,10 +699,18 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
     let hs_id_testnet = derive_p_hs_id_seed(m, Network::Testnet, 0);
     let hs_id_stagenet = derive_p_hs_id_seed(m, Network::Stagenet, 0);
     let hs_id_regtest = derive_p_hs_id_seed(m, Network::Regtest, 0);
-    let slot0 =
-        derive_archival_p_keys(m, &derive_exit_keys(m, net, 0).expect("exit keys derive")).unwrap();
-    let slot7 =
-        derive_archival_p_keys(m, &derive_exit_keys(m, net, 7).expect("exit keys derive")).unwrap();
+    let slot0 = derive_archival_p_keys(
+        m,
+        &derive_exit_keys(m, net, 0).expect("exit keys derive"),
+        &derive_slot_claim_anchors(m, net, 0),
+    )
+    .unwrap();
+    let slot7 = derive_archival_p_keys(
+        m,
+        &derive_exit_keys(m, net, 7).expect("exit keys derive"),
+        &derive_slot_claim_anchors(m, net, 7),
+    )
+    .unwrap();
 
     out.extend([
         pair(
@@ -769,6 +789,7 @@ fn build_tier2_vector(
     let k = derive_archival_p_keys(
         master,
         &derive_exit_keys(master, net, p_slot).expect("exit keys derive"),
+        &derive_slot_claim_anchors(master, net, p_slot),
     )
     .unwrap();
     serde_json::json!({
@@ -841,7 +862,7 @@ fn kat_regenerate_archival_p_derive_v2() {
             "per-label HKDF outputs, the hs_id public key on all four networks, and",
             "the label/network/slot separation properties; Tier-2 pins whole",
             "ArchivalPKeys bundles on all four networks plus p_canonical_id",
-            "(inline cSHAKE256). vectors_sha256_hex covers the exact on-disk bytes",
+            "(inline frame under the network's name). vectors_sha256_hex covers the exact on-disk bytes",
             "of vectors.json (verify with `sha256sum vectors.json`).",
             "Belongs on the aarch64 qemu lane: a divergent bit means an ARM user",
             "cannot recover a bond.",
@@ -860,14 +881,14 @@ fn kat_regenerate_archival_p_derive_v2() {
             "tier1 *_network_separation / *_label_separation out_a_hex / out_b_hex",
             "tier2 spend_sk_hex, view_sk_hex (HKDF then reduction mod l)",
             "tier2 spend_pk_hex, view_pk_hex (Ed25519 base-point multiplication)",
-            "tier2 x25519_pk_hex (Edwards-to-Montgomery map of view_pk)"
+            "tier2 x25519_pk_hex (Edwards-to-Montgomery map of view_pk)",
+            "tier2 p_canonical_id_hex (the envelope frame of the pinned hybrid_sign_pk_hex under the network's name)"
         ],
         "oracle_self_pinned": [
             "tier1 slot_separation (hybrid Ed25519 + ML-DSA-65 public keys)",
             "tier2 ml_kem_ek_hex, ml_kem_dk_hex (fips203 keygen)",
             "tier2 hybrid_sign_pk_hex, hybrid_sign_sk_hex, bond_spend_pk_hex, bond_spend_sk_hex (ML-DSA-65 halves)",
-            "tier2 receipt_sign_pk_hex (FN-DSA-1024 half)",
-            "tier2 p_canonical_id_hex (cSHAKE256 of the hybrid identity key; cross-checked against shekyl-archival-retention's id.rs, not against an outside implementation)"
+            "tier2 receipt_sign_pk_hex (FN-DSA-1024 half)"
         ],
         "regeneration_decision": decision,
         "regeneration_note": "Re-recorded from ARCHIVAL_P_DERIVE_V1 by the V3_WALLET_DECISION_LOG.md entry of 2026-11-03 (One secret, one derivation): the labels are unchanged; the salt drops the seed format and binds the network's name.",

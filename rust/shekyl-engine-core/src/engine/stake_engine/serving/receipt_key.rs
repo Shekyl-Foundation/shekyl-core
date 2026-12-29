@@ -373,6 +373,7 @@ mod tests {
             .expect("held → signs");
 
         let id = p_canonical_id_from_hybrid_pubkey(
+            &shekyl_network::Network::Mainnet.name_id(),
             &derive_bundle(SLOT)
                 .hybrid_bond_id()
                 .to_canonical_bytes()
@@ -472,7 +473,7 @@ mod tests {
             BTreeSet::from([slot(SLOT)]),
             Some(slot(SLOT)),
             ephemeral_body_store(),
-            [0; 16],
+            shekyl_network::ChainNetwork::HARNESS,
             crate::engine::prover_owner::ProverHandle::spawn(),
         );
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));

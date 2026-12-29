@@ -119,8 +119,9 @@ mod fill;
 
 pub use fill::{Admission, Fill, Refusal};
 
-/// The keys a coinbase output is paid to: the miner's Edwards spend key
-/// and the two halves of the hybrid KEM encapsulation target.
+/// The keys a coinbase output is paid to: the miner's Edwards spend key,
+/// the two halves of the hybrid KEM encapsulation target, and the claim
+/// anchor the output's record binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MinerKeys {
     /// The recipient's Edwards spend public key (`B`).
@@ -129,6 +130,8 @@ pub struct MinerKeys {
     pub x25519_pk: [u8; 32],
     /// ML-KEM-768 encapsulation key.
     pub ml_kem_ek: Vec<u8>,
+    /// The claim anchor the mining address carries (`OKC-D2`).
+    pub claim_anchor: shekyl_crypto_pq::claim_key::ClaimAnchor,
 }
 
 /// The emission and fee-burn operands at the connecting height — what
@@ -560,9 +563,12 @@ fn coinbase(cx: &TemplateContext<'_>, amount: u64) -> Result<Transaction, Templa
     // change to hide.
     let od = construct_output(
         OutputPosition::for_block_producer(cx.tx_key, 0),
-        &cx.miner.x25519_pk,
-        &cx.miner.ml_kem_ek,
-        &cx.miner.spend_public,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &cx.miner.spend_public,
+            &cx.miner.x25519_pk,
+            &cx.miner.ml_kem_ek,
+            cx.miner.claim_anchor,
+        ),
         amount,
     )
     .map_err(TemplateError::Output)?;

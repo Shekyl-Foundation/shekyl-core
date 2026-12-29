@@ -1,0 +1,11 @@
+onion 2snbjp4qizeldsnf6hnxye53fo6s5th2uduzccygifoevvr32ufwinyd.onion
+endpoint d49a14bf904648b1c9a5f1db7c13bb2bbd2eccfaa0e9910b06415c4ad63bd50b
+tip 10000
+shard 0
+body_len 3001503
+confirmed_utc_ms 1798426147154
+target tcp
+sndbuf_asked 16384
+sndbuf 16384
+stall_bound ruled
+end

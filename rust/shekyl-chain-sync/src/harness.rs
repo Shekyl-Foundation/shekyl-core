@@ -154,6 +154,7 @@ where
         Event::SessionOpened {
             session,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
         main,
         Instant::now(),
@@ -403,6 +404,7 @@ fn a_lighter_run_kept_for_its_continuation_does_not_hold_the_draw() {
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -519,6 +521,7 @@ fn the_latch_does_not_withhold_synced() {
             Event::SessionOpened {
                 session: 1,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -572,6 +575,7 @@ fn a_missed_deadline_ends_the_request_and_does_not_close() {
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),
@@ -605,7 +609,7 @@ fn payload_refused_is_only_an_impossible_claim() {
         main.with_view(|view| {
             let mut out = Vec::new();
             sync.step(
-                Event::SessionOpened { session: 1, transit: Duration::from_secs(1) },
+                Event::SessionOpened { session: 1, transit: Duration::from_secs(1), direction: crate::Direction::Outbound },
                 &view,
                 Instant::now(),
                 &mut NoDraw,
@@ -851,6 +855,7 @@ fn no_header_request_is_drawn_while_a_run_is_being_proven() {
             Event::SessionOpened {
                 session: 2,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             &view,
             Instant::now(),

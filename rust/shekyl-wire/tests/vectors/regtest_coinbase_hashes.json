@@ -1,14 +1,14 @@
 {
   "0": {
-    "block_hash": "c54053ed3e2e73bf574ed2935eaf51ea3300281fcf173e522ff7659a8b49cd57",
-    "miner_tx_hash": "a5ca12760a3c9869a3867d3a7b40a88c8260c5bafcbbc3b8a6adf2671cfb7d72"
+    "block_hash": "14d750a3e6c51abfb83ada68a1ac32207137d5c21864b98d0eeb9a3e16feb8a8",
+    "miner_tx_hash": "9b2438d706ee7085f67e2d954d8f87fb27121ffb07c07a19e9363d656cbf1153"
   },
   "1": {
-    "block_hash": "5fdffef060adc22eda1f2f6509f33d06dd524fbd36900b084ff1f3ebc48a6289",
-    "miner_tx_hash": "f502b7192d89f4f5020834a919cd8f9ceab5feb378e45e219eb4eb8ca6beeeeb"
+    "block_hash": "bac2c8e92e3caf6170d22b9a62472e25c2e10b51c6ee8ed9bbd9ebb9218a44ce",
+    "miner_tx_hash": "549772636e9db414d7a823a985b7ae7eff397ad39d61320d64763bbe8b086a71"
   },
   "2": {
-    "block_hash": "813d1696994e19c211068d0f0e44aae820d9dada305e005465669e7df7762109",
-    "miner_tx_hash": "586e578ac376b7e9590c903cfda93cb2abd1932b11165e075d72a6da8a271594"
+    "block_hash": "67b6afa799a52fc786f29440f43f7e683a39a6c9076a490030fb6b4d952c13e4",
+    "miner_tx_hash": "4020d65fd28de9943d6b00feff72873f4a6b17f59720a7ae6f24fde53ebdfcf4"
   }
 }

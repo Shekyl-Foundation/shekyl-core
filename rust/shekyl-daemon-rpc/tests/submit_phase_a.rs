@@ -311,7 +311,9 @@ fn emission_tx_classifies_and_carries_the_decoded_vin() {
     );
     // E1: the vin decoded once at admission; the probe accessor exposes the
     // derived claimant id + claimed epochs for Phase B.
-    let (p_id, epochs) = parsed.emission_probe().expect("probe facts present");
+    let (p_id, epochs) = parsed
+        .emission_probe(shekyl_network::ChainNetwork::HARNESS.name())
+        .expect("probe facts present");
     assert_eq!(epochs, &[11, 12]);
     assert_ne!(p_id, [0u8; 32], "the claimant id is derived, never zero");
 }

@@ -68,7 +68,8 @@ use crate::fee_model::{FeePoint, OrdinaryTx};
 use crate::stage2::LastBlock;
 
 /// How the cheapest packing changed the block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Placement {
     /// No honest body dropped, and the reward unchanged.
     FreeRoom,
@@ -224,14 +225,25 @@ impl AttackKind {
     }
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct RelayPacking {
+    at_floor: bool,
+    transactions: u64,
+    stuffed: u64,
+    blocks: u64,
+}
+
 /// A miner's cheapest shard at one block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct MinerShard {
     /// Atomic units per shard.
     pub(crate) cost_atomic: u128,
     /// Blocks the miner must mine to land one shard at that price.
     pub(crate) blocks: u64,
     pub(crate) placement: Placement,
+    pub(crate) dropped: u64,
+    pub(crate) stuffed: u64,
+    pub(crate) archival_bytes_per_block: u128,
 }
 
 /// What one attacker pays for one shard.
@@ -289,6 +301,63 @@ impl Envelope {
 
     fn miner(&self, kind: AttackKind) -> MinerShard {
         self.attack(kind).cost.miner()
+    }
+
+    /// At the sampled depth, the pool either appends the relay bodies
+    /// after the honest listing or lists them first at the higher rate.
+    /// This estimates packing only. The envelope prices the shard across
+    /// depth boundaries and gives a relay buyer no guaranteed blocks.
+    pub(crate) fn relay_packing(&self, last: &LastBlock, params: &SimParams) -> RelayPacking {
+        let AttackCost::Relay {
+            rate,
+            at_floor,
+            atomic,
+        } = self.attack(AttackKind::Relay).cost
+        else {
+            unreachable!("relay column")
+        };
+        let block = Block::new(last, params.economic(), params.relay());
+        let mut fill = if at_floor {
+            block.honest
+        } else {
+            Fill::empty(
+                block.median,
+                block.honest.coinbase_weight(),
+                last.already_generated,
+                last.volume,
+                params.economic(),
+            )
+            .expect("the sampled block fits")
+        };
+        let shape = required_price(stuffer_shape(block.depth, rate));
+        let txs = required_price(crate::calibration::stuffer_campaign(
+            last.chain_leaves,
+            1,
+            rate,
+        ));
+        assert_eq!(txs.cost_atomic, atomic);
+        let stuffed = fill
+            .admit_up_to(
+                required_price(shape.tx_weight(block.depth, rate)),
+                required_price(shape.tx_fee_atomic(block.depth, rate)),
+                txs.txs,
+            )
+            .taken;
+        RelayPacking {
+            at_floor,
+            transactions: txs.txs,
+            stuffed,
+            blocks: txs.txs.div_ceil(stuffed),
+        }
+    }
+
+    /// Gross stuffing prices. A4 accounts for the earned reward separately.
+    pub(crate) fn stuffing_costs(&self) -> (u128, MinerShard, MinerShard) {
+        (
+            self.attack(AttackKind::Relay).cost.atomic(),
+            self.miner(AttackKind::MinerUnenforced),
+            self.miner(AttackKind::MinerEnforced),
+        )
     }
 
     /// The cheapest shard among the attackers `priced` selects.
@@ -821,6 +890,9 @@ impl PricedPacking {
             cost_atomic: (txs * self.block_cost).div_ceil(stuffed),
             blocks: u64::try_from(txs.div_ceil(stuffed)).unwrap_or(u64::MAX),
             placement: self.placement(),
+            dropped: self.dropped,
+            stuffed: self.stuffed,
+            archival_bytes_per_block: self.block_bytes,
         }
     }
 
@@ -866,7 +938,11 @@ pub(crate) const ROWS: [(&str, u64, &str); 4] = [
 ];
 
 /// Hashrate shares and time budgets (blocks) the shard counts are read at.
-const SHARES_PCT: [u64; 2] = [10, 33];
+pub(crate) const SHARES_PCT: [u64; 2] = [10, 33];
+
+pub(crate) fn shard_capacity(budget: u64, pct: u64, blocks: u64) -> u64 {
+    budget * pct / 100 / blocks.max(1)
+}
 
 /// Print the envelope (§5.10). SKL per shard; the last two columns are the
 /// minimum on the chain as it stands and once the floor is enforced on a
@@ -960,7 +1036,7 @@ pub(crate) fn print_envelope(
             .iter()
             .flat_map(|&pct| {
                 budgets.iter().map(move |&(label, n)| {
-                    format!("{pct}%/{label} {}", n * pct / 100 / blocks.max(1))
+                    format!("{pct}%/{label} {}", shard_capacity(n, pct, blocks))
                 })
             })
             .collect();
@@ -1132,6 +1208,14 @@ mod tests {
         }
         for offered in [5, 22, 1_000] {
             let e = envelope_at(&block_at(offered, &params), &params);
+            assert_eq!(
+                e.stuffing_costs(),
+                (
+                    relay_of(&e).2,
+                    e.miner(AttackKind::MinerUnenforced),
+                    e.miner(AttackKind::MinerEnforced)
+                )
+            );
             let mut seen = [false; AttackKind::ALL.len()];
             for attack in &e.attacks {
                 assert!(!seen[attack.kind.column()], "one column per attacker");

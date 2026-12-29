@@ -41,7 +41,7 @@ bond record before the first paying emission. Full emission crypto bill:
 
 | Axis | Stale §3 (claim era) | Rebased model (§2.4 + emission leg) |
 |------|----------------------|-------------------------------------|
-| Instance primary key | `StakeId` = cSHAKE(`shekyl/stake-id-v1`, tx_hash ‖ index) | `P_canonical_id` = cSHAKE(`shekyl/archival-p-id-v1`, `HybridPublicKey`) |
+| Instance primary key | `StakeId` = cSHAKE(`shekyl/stake-id-v1`, tx_hash ‖ index) | `P_canonical_id` = frame(`shekyl/archival-p-id-v2`, `name_id`, [`HybridPublicKey`]) |
 | Claim dedup | Wallet learns from on-chain nullifier `N_{i,S}` | Consensus `bond.claimed_settlement_epochs.check_and_set(E)` |
 | `claimed_epochs` locus | Wallet-sealed `EpochSet` (§3.3.2) | Public consensus state on `ArchivalBondRecord` |
 | Yield lifecycle | `Locked` / `Accruing` / `Claimable` (tier lock + ρ×weight) | Continuous serve-while-good; **emit** is an action |
@@ -65,7 +65,7 @@ designated output changes**; `P_canonical_id`-keyed instances survive it.
    `ArchivalBondRecord` lookup (emission §6.1). One key, wallet and chain agree.
 2. **Carry §3.3.3 discipline verbatim** — cSHAKE256, SP 800-185 customization domain,
    full 32-byte output, wallet-internal KAT, `v1` bump = migration — **only** swap:
-   - customization: `"shekyl/archival-p-id-v1"`
+   - customization: `"shekyl/archival-p-id-v2"`, framed under the network's `name_id`
    - input: `HybridPublicKey::to_canonical_bytes()` (from [`ARCHIVAL_FIREWALL_GATE6.md`](ARCHIVAL_FIREWALL_GATE6.md) §9.5)
 3. **Delete `StakeId` / `shekyl/stake-id-v1`** from the rebased FSM — no output-derived
    primary key. The `funding_outputs` pool an emission designates backing from is **not** instance

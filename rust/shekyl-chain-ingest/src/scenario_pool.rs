@@ -217,7 +217,7 @@ impl<P: Pow> Scenario<P> {
 
     /// [`Self::admit`]'s judgement.
     async fn judge(&mut self, listed: &[Transaction]) -> Result<(), PoolRefused> {
-        let network = self.network_id();
+        let network = self.network();
         let now = UnixSeconds::from_raw(self.substrate.now().to_raw());
         let policy = shekyl_chain_rules::AdmissionPolicy::GENESIS;
         self.read_chain(|view, rule_set| {

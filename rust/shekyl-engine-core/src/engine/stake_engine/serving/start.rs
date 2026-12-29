@@ -215,12 +215,12 @@ where
             .persona_onion_identity(active.p_slot)
             .await
             .map_err(|e| ServingStartError::Identity(Box::new(e)))?;
-        let p_id = shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey(
-            &active
-                .bond_id
-                .to_canonical_bytes()
-                .map_err(|e| ServingStartError::Identity(Box::new(e)))?,
-        );
+        // The persona's id from its keys, framed under their network's name
+        // (`persona_canonical_id`).
+        let p_id = stake
+            .persona_canonical_id(active.p_slot)
+            .await
+            .map_err(|e| ServingStartError::Identity(Box::new(e)))?;
 
         // The `SF-D5` gate's height (`WSS-24`), on this same reader.
         //

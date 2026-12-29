@@ -867,11 +867,15 @@ impl SlashedChain {
 /// seed moved regtest's genesis and network id, and with them the shard
 /// fill forged on it);
 /// `2de0ef93b1f86f8e12143ae3195e9f19cbb62100036fc500a4d82b070d1f9d23`
+/// (25 216 bytes, 56 rows, until `OKC-Q1` slice 2, 2026-12-28, which
+/// framed a persona's id under the network's name (`archival-p-id-v2`)
+/// and re-made every genesis on the re-issued recipients, and with them
+/// the shard fill forged on regtest's);
+/// `b57f0a1e05b9a54e2e0f2f0a2e6016dd08fb0ba3d1bea829422aca03b71cb62e`
 /// (25 216 bytes, 56 rows, until `REGISTERED_EXIT_OUTPUTS.md` REO-D2,
-/// 2026-12-26, which adds the 32-byte registered exit-outputs hash to each
+/// 2026-12-29, which adds the 32-byte registered exit-outputs hash to each
 /// of the four bond records).
-const SLASHED_SNAPSHOT_BODY_KECCAK: &str =
-    "6632705638ba5d65559d397fea5433963e1a85a33af2c683d3f4e1d59542a6c3";
+const SLASHED_SNAPSHOT_BODY_KECCAK: &str = "PIN_AFTER_RUN";
 
 /// Each family's byte range inside a body, walked by the record framing
 /// alone (`n_rows u64`, then `len u32 ‖ row` each) — the test's own

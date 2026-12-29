@@ -38,11 +38,11 @@ const ORACLE_CORPUS: [(&[u8], &str); 2] = [
     (
         include_bytes!("vectors/regtest_coinbase_h0.tx"),
         // regtest's genesis miner_tx (h0)
-        "a5ca12760a3c9869a3867d3a7b40a88c8260c5bafcbbc3b8a6adf2671cfb7d72",
+        "9b2438d706ee7085f67e2d954d8f87fb27121ffb07c07a19e9363d656cbf1153",
     ),
     (
         include_bytes!("vectors/regtest_coinbase_h1.tx"),
-        "f502b7192d89f4f5020834a919cd8f9ceab5feb378e45e219eb4eb8ca6beeeeb",
+        "549772636e9db414d7a823a985b7ae7eff397ad39d61320d64763bbe8b086a71",
     ),
 ];
 

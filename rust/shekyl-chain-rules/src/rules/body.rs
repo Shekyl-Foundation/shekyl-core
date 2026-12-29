@@ -98,6 +98,7 @@ use std::collections::BTreeSet;
 use shekyl_archival_retention::{
     bond_post_block_unique, emission_block_claims_unique, p_canonical_id_from_hybrid_pubkey,
 };
+use shekyl_network::{ChainNetwork, NameId};
 use shekyl_types::TxHash;
 use shekyl_wire::{Input, Transaction};
 
@@ -137,6 +138,44 @@ impl G2 {
                 },
             )),
         }
+    }
+
+    /// The carried list is the declared list's first `carried.len()`
+    /// entries: an announce carries a prefix of what its block lists, and
+    /// the rest is resolved later (`bind_announced`).
+    pub(crate) fn listed_prefix(declared: &[TxHash], carried: &[TxHash]) -> Verdict<()> {
+        let Some(head) = declared.get(..carried.len()) else {
+            return Err(InvalidBlock::new(Self::ROW, Locus::Block));
+        };
+        Self::listed_match(head, carried)
+    }
+
+    /// Each supplied hash is the declared one at the index it was supplied
+    /// for, one for each index (`bind_supplied`).
+    pub(crate) fn listed_at(
+        declared: &[TxHash],
+        indices: &[u64],
+        supplied: &[TxHash],
+    ) -> Verdict<()> {
+        if indices.len() != supplied.len() {
+            return Err(InvalidBlock::new(Self::ROW, Locus::Block));
+        }
+        for (index, hash) in indices.iter().zip(supplied) {
+            let at = usize::try_from(*index).ok();
+            match at.and_then(|at| declared.get(at).map(|listed| (at, listed))) {
+                Some((_, listed)) if listed == hash => {}
+                Some((at, _)) => {
+                    return Err(InvalidBlock::new(
+                        Self::ROW,
+                        Locus::Tx {
+                            slot: TxSlot::Listed(at),
+                        },
+                    ))
+                }
+                None => return Err(InvalidBlock::new(Self::ROW, Locus::Block)),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -193,8 +232,8 @@ impl BlockRule for G1 {
 pub enum ArchivalKey {
     /// An emission vin's claims — one `(P, E)` per settlement epoch — CEN-G9.
     Claims {
-        /// `P_canonical_id`, derived from the vin's hybrid pubkey as the
-        /// C++ extractor derives it.
+        /// `P_canonical_id`, derived from the vin's hybrid pubkey under the
+        /// network's name.
         p: [u8; 32],
         /// The epochs claimed, in vin order.
         epochs: Vec<u64>,
@@ -207,22 +246,34 @@ pub enum ArchivalKey {
 }
 
 impl ArchivalKey {
-    /// The key `input` carries, if it is a parseable archival vin.
+    /// The key `input` carries, if it is a parseable archival vin. `name`
+    /// is the network's `name_id`, which an emission's persona id is framed
+    /// under; a bond post carries its id.
     #[must_use]
-    pub fn of(input: &Input) -> Option<Self> {
+    pub fn of(input: &Input, name: &NameId) -> Option<Self> {
         match input {
             Input::ArchivalRewardEmission { canonical_bytes } => {
                 // CEN-J19's parse — length-exact, as the FFI extractor's.
                 let vin = J19::parse(canonical_bytes)?;
                 Some(Self::Claims {
-                    p: *p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey).as_bytes(),
+                    p: *p_canonical_id_from_hybrid_pubkey(name, &vin.p_pubkey).as_bytes(),
                     epochs: vin.settlement_epochs,
                 })
             }
+            Input::BondPost(_) => Self::of_bond_post(input),
+            Input::Gen(_) | Input::ToKey { .. } => None,
+        }
+    }
+
+    /// The key `input` carries if it is a bond post: the id the post
+    /// carries, which no network's name enters.
+    #[must_use]
+    pub fn of_bond_post(input: &Input) -> Option<Self> {
+        match input {
             Input::BondPost(post) => Some(Self::BondPost {
                 p: *post.p_canonical_id.as_bytes(),
             }),
-            Input::Gen(_) | Input::ToKey { .. } => None,
+            _ => None,
         }
     }
 }
@@ -233,13 +284,25 @@ impl ArchivalKey {
 /// filler added, in that order, so [`Self::add`] refusing a transaction is
 /// those rows refusing the block that would list it next — by the same
 /// decision bodies: G9's and G10's from `shekyl-archival-retention`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct BlockArchivalKeys {
+    name: NameId,
     claims: Vec<([u8; 32], u64)>,
     bond_posts: Vec<[u8; 32]>,
 }
 
 impl BlockArchivalKeys {
+    /// No keys yet, for a block on `network`: its name is what an
+    /// emission's persona id is framed under.
+    #[must_use]
+    pub fn new(network: &ChainNetwork) -> Self {
+        Self {
+            name: *network.name(),
+            claims: Vec::new(),
+            bond_posts: Vec::new(),
+        }
+    }
+
     /// Add `tx`'s archival keys after those already added.
     ///
     /// # Errors
@@ -252,7 +315,7 @@ impl BlockArchivalKeys {
             .prefix
             .inputs
             .iter()
-            .filter_map(ArchivalKey::of)
+            .filter_map(|input| ArchivalKey::of(input, &self.name))
             .collect();
         if keys.is_empty() {
             return Ok(());
@@ -324,8 +387,9 @@ impl BlockRule for G9 {
         _view: &V,
     ) -> Result<Verdict<()>, ViewRead<V::Fault>> {
         let mut pairs: Vec<(Locus, ([u8; 32], u64))> = Vec::new();
+        let network = cx.network();
         for (locus, item) in listed_inputs(cx) {
-            if let Some(ArchivalKey::Claims { p, epochs }) = ArchivalKey::of(item) {
+            if let Some(ArchivalKey::Claims { p, epochs }) = ArchivalKey::of(item, network.name()) {
                 pairs.extend(epochs.into_iter().map(|epoch| (locus, (p, epoch))));
             }
         }
@@ -353,11 +417,14 @@ impl BlockRule for G10 {
         cx: &BlockContext<'_>,
         _view: &V,
     ) -> Result<Verdict<()>, ViewRead<V::Fault>> {
+        let network = cx.network();
         let ids: Vec<(Locus, [u8; 32])> = listed_inputs(cx)
-            .filter_map(|(locus, item)| match ArchivalKey::of(item) {
-                Some(ArchivalKey::BondPost { p }) => Some((locus, p)),
-                _ => None,
-            })
+            .filter_map(
+                |(locus, item)| match ArchivalKey::of(item, network.name()) {
+                    Some(ArchivalKey::BondPost { p }) => Some((locus, p)),
+                    _ => None,
+                },
+            )
             .collect();
         let keys: Vec<[u8; 32]> = ids.iter().map(|(_, id)| *id).collect();
         Ok(if bond_post_block_unique(&keys) {

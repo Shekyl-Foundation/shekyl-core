@@ -81,7 +81,7 @@ async fn a_post_is_keyed_by_the_recompute_and_a_release_by_the_record_key() {
         let height = next(&chain);
         let mut post = signer.join_post(complete_tree(), ENDPOINT, spender.network());
         assert_eq!(
-            p_canonical_id_from_hybrid_pubkey(&post.hybrid_public_key),
+            p_canonical_id_from_hybrid_pubkey(scenario.network().name(), &post.hybrid_public_key),
             signer.id(),
             "the constructor's hint recomputes"
         );

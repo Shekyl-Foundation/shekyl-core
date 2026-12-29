@@ -293,6 +293,9 @@ fn samples() -> Vec<WalletRpcError> {
             }
         }),
         InvalidRecipient => [E::InvalidRecipient],
+        Address => shekyl_engine_core::engine::AddressClass::ALL
+            .into_iter()
+            .map(|class| E::Address { class }),
         InsufficientFunds => [E::InsufficientFunds {
             short: FundsShort { required: 2, shortfall: 1 },
         }],

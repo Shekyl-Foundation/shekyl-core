@@ -4042,10 +4042,14 @@ async fn e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx() {
     let (kem_pk, _kem_sk) = HybridX25519MlKem
         .keypair_generate()
         .expect("hybrid KEM keypair generation");
+    /// The coinbase's record binds it. Nothing scans the coinbase here.
+    const MINER_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+        shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0x5d; 32]);
     let miner = MinerKeys {
         spend_public: EdwardsPoint::mul_base(&spend_secret).compress().to_bytes(),
         x25519_pk: kem_pk.x25519,
         ml_kem_ek: kem_pk.ml_kem,
+        claim_anchor: MINER_ANCHOR,
     };
     let params = EconomicParams::default();
     let rule_set = RuleSet::GENESIS;
@@ -4836,6 +4840,11 @@ pub(super) fn persona_destination(
     let keys = derive_archival_p_keys(
         &normalize_seed(seed),
         &derive_exit_keys(&normalize_seed(seed), Network::Regtest, slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &normalize_seed(seed),
+            Network::Regtest,
+            slot,
+        ),
     )
     .expect("derive persona keys");
     super::pending::TxDestination::OwnPersona(keys.payment_destination())
@@ -5819,9 +5828,14 @@ async fn stake_persona_and_submit_bond(
     take_up_plan_funding(&arc, &plan_persona).await;
 
     // A stake on a shard with no price yet names the first block its join is
-    // admissible at (SL-D17). The plan is due no earlier than that, and the
-    // chain is mined to exactly there, so the daemon below judges the join at
-    // the block the wallet computed.
+    // admissible at (SL-D17). The plan is due at the later of its own due
+    // and that block, and only a plan whose own due falls before the block
+    // takes the fresh draw after it. Its own due is the funding's anchor
+    // plus the plan's draw, both from the OS, so either case can come up;
+    // the due is checked against the case the chain is in. The chain is
+    // mined to exactly the first admissible block and signed there (the
+    // sign below skips the draw), so the daemon judges the join at the
+    // block the wallet computed in both.
     if let Some(admission) = pending_block(&arc)
         .await
         .plans()
@@ -5830,14 +5844,24 @@ async fn stake_persona_and_submit_bond(
         .expect("the stake's plan is sealed")
         .admission
     {
-        let due = sealed_plan_due(&arc, &plan_persona)
+        let dues = sealed_plan_dues(&arc, &plan_persona)
             .await
             .expect("the funding is found, so the plan has a due");
         let from = admission.from.to_raw();
-        assert!(
-            due >= from + admission.draw.to_raw(),
-            "due {due} waits for admission at {from} and the fresh draw {}",
-            admission.draw
+        let draw = admission.draw.to_raw();
+        eprintln!(
+            "the plan's own due {}, its join admissible from {from}, the fresh draw {draw}: due {}",
+            dues.own, dues.due
+        );
+        let expected = if dues.own < from {
+            from + draw
+        } else {
+            dues.own
+        };
+        assert_eq!(
+            dues.due, expected,
+            "the plan's own due {} against admission at {from} and the fresh draw {draw}",
+            dues.own
         );
         let count = daemon.height().await;
         assert!(
@@ -6074,6 +6098,23 @@ async fn sealed_plan_due(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     persona: &shekyl_types::PCanonicalId,
 ) -> Option<u64> {
+    sealed_plan_dues(arc, persona).await.map(|dues| dues.due)
+}
+
+/// A sealed plan's due, and the due it would have with no wait for its
+/// join's admission (SL-D17).
+struct PlanDues {
+    due: u64,
+    own: u64,
+}
+
+/// [`sealed_plan_due`], with the plan's own due beside it: the same
+/// [`super::bond_plan::plan_due`] over the same funding, for the plan with
+/// its admission wait taken off.
+async fn sealed_plan_dues(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: &shekyl_types::PCanonicalId,
+) -> Option<PlanDues> {
     let block = pending_block(arc).await;
     let plan = block.plans().iter().find(|p| p.persona == *persona)?;
     let state = super::pscan::start::load_pscan_state_for_engine(arc.clone())
@@ -6084,8 +6125,15 @@ async fn sealed_plan_due(
         .iter()
         .map(|record| (record.gindex, super::bond_plan::FundingPlace::from(record)))
         .collect();
-    super::bond_plan::plan_due(plan, &funding, BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH))
-        .map(shekyl_types::ChainCount::to_raw)
+    let depth = BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH);
+    let own_plan = shekyl_engine_state::PendingBondPlan {
+        admission: None,
+        ..plan.clone()
+    };
+    Some(PlanDues {
+        due: super::bond_plan::plan_due(plan, &funding, depth)?.to_raw(),
+        own: super::bond_plan::plan_due(&own_plan, &funding, depth)?.to_raw(),
+    })
 }
 
 /// Start the production P-scan task, with its dispatch driver, against the

@@ -27,6 +27,10 @@ use shekyl_archival_retention::{
 };
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 
+/// The name the vector's persona id is framed under (`archival-p-id-v2`):
+/// mainnet's, recorded beside the id.
+const NAME: shekyl_network::NameId = shekyl_network::Network::Mainnet.name_id();
+
 const EMISSION_CONNECT_KAT: &str = include_str!("fixtures/emission_connect_kat_v1.json");
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -86,13 +90,14 @@ fn build_connect_document() -> Value {
     let vin = build_connect_vin();
     vin.validate().expect("fixture vin is structurally valid");
     let wire = vin.serialize().expect("canonical wire");
-    let p_id = p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey).to_bytes();
+    let p_id = p_canonical_id_from_hybrid_pubkey(&NAME, &vin.p_pubkey).to_bytes();
     json!({
         "format_version": 1,
         "description": "C-1 connect-arm extraction KAT: wire blob + shekyl_archival_emission_vin_extract outputs",
         "emission_vin": {
             "wire_hex": encode_hex(&wire),
             "p_canonical_id_hex": encode_hex(&p_id),
+            "p_canonical_id_name_hex": encode_hex(NAME.as_bytes()),
             "settlement_epochs": vin.settlement_epochs,
             "reward_amount_plain": vin.reward_amount_plain,
         },
@@ -135,7 +140,7 @@ fn emission_connect_kat_vectors() {
         .collect();
     assert_eq!(parsed.settlement_epochs, expected_epochs);
     assert_eq!(
-        encode_hex(&p_canonical_id_from_hybrid_pubkey(&parsed.p_pubkey).to_bytes()),
+        encode_hex(&p_canonical_id_from_hybrid_pubkey(&NAME, &parsed.p_pubkey).to_bytes()),
         vin_section["p_canonical_id_hex"].as_str().expect("pid hex")
     );
 }

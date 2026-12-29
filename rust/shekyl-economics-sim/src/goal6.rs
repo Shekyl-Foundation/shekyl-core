@@ -106,6 +106,8 @@ struct Year {
     market: Option<AnnualMarket>,
     #[serde(skip_serializing_if = "Option::is_none")]
     historical_a3: Option<observations::Historical>,
+    #[serde(skip)]
+    stuffing_site: Option<observations::Site>,
     release_recovery: Vec<Recovery>,
     incentives: Adversaries,
 }
@@ -298,6 +300,9 @@ pub(crate) fn run(
             &mut report.market_observations,
         )?;
     }
+    for observation in &mut report.market_observations {
+        observation.read_stuffing(&report.years, params);
+    }
     report.placement_scope = scope;
     let timing = format!(
         "fold and yearly measures {:.3}s, market pricing {:.3}s, placement {:.3}s, through year {}",
@@ -328,6 +333,7 @@ fn fold(
     let mut markets = probe.markets.years.into_iter().map(AnnualMarket::new);
     let limit = year_one_fee_ceiling();
     let mut opening = 0;
+    let mut previous_shards = 0;
     let mut years = Vec::with_capacity(aggs.len());
     for ((a, totals), incentives) in aggs.iter().zip(probe.completed).zip(attacks) {
         assert_eq!(incentives.year, a.year);
@@ -353,12 +359,14 @@ fn fold(
             miner_share_of_payout: share(totals.miner),
             staker_share_of_payout: share(totals.staker),
             service,
+            stuffing_site: observations::Site::price(a, previous_shards, params, scope),
             historical_a3: (market.is_some() && !flat && scope.includes_year(a.year))
                 .then(|| observations::Historical::read(a, params)),
             market,
             release_recovery: totals.recovery,
             incentives,
         });
+        previous_shards = a.n;
     }
     assert_eq!(years.len(), aggs.len());
     let (traffic, traffic_seed) = match params.traffic {
@@ -464,6 +472,27 @@ mod tests {
         let mut reader = crate::eup4::YearReader::new(&params, &scenario);
         let plain = a1_year_aggs_probed(&params, &scenario, &mut reader);
         assert_eq!(report.years.len(), 3);
+        // Even when only the later reading is selected, retain the
+        // stuffing-year price. No extra placement is needed to get it.
+        let later = PlacementScope::parse(&["--placement-year=10".into()]).unwrap();
+        let off = PlacementScope::parse(&["--placement=off".into()]).unwrap();
+        let site = observations::Site::price(&plain[0], 0, &params, &later).unwrap();
+        let price = serde_json::to_value(site).unwrap();
+        let (relay, current, enforced) =
+            crate::miner_stuffer::envelope_at(&plain[0].last_block, &params).stuffing_costs();
+        assert_eq!(price["price_height"], plain[0].last_block.chain_height);
+        assert_eq!(price["honest_closures"], plain[0].n);
+        assert_eq!(price["relay_atomic"], serde_json::to_value(relay).unwrap());
+        assert_eq!(
+            price["miner_unenforced"],
+            serde_json::to_value(current).unwrap()
+        );
+        assert_eq!(
+            price["miner_enforced"],
+            serde_json::to_value(enforced).unwrap()
+        );
+        assert!(observations::Site::price(&plain[0], 0, &params, &off).is_none());
+        assert!(report.years[1].stuffing_site.is_none());
         assert_eq!(report.last_valid_year, 3);
         assert!(!report.incomplete_horizon);
         assert!(report.stop.is_none());

@@ -315,15 +315,16 @@ fn tx_entry_points_record_the_landed_rows() {
             CenRow::I16,
             CenRow::I19,
             CenRow::I20,
-            CenRow::J11,
             CenRow::J12,
             CenRow::J28,
             CenRow::J19,
-            CenRow::J20,
             CenRow::J22,
             CenRow::J24
         ]
     );
+    // J11 and J20 recompute a persona's id under the network's name, so
+    // `tx_form`, which takes no name, records neither.
+    assert!(!form.contains(CenRow::J11) && !form.contains(CenRow::J20));
     // `tx_against` at the miner slot: the class derivation records H5/H6
     // here too (it derives its own context, so it evaluated them), and the
     // view-bound rows landed so far — I7 (`NonCoinbase`), I10–I13 (the
@@ -343,7 +344,7 @@ fn tx_entry_points_record_the_landed_rows() {
             TxSlot::Miner,
             &view,
             &RuleSet::GENESIS,
-            &shekyl_network::HARNESS_NETWORK_ID,
+            &shekyl_network::ChainNetwork::HARNESS,
             None,
             FormAttempt::FIRST,
         ))
@@ -389,7 +390,7 @@ fn form_carries_the_clock_the_seed_the_target_and_the_attempt_it_was_given() {
             seed,
             target: expected_target(&MockChain::default(), &RuleSet::GENESIS),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &substrate,
         FormAttempt::FIRST,
@@ -411,8 +412,9 @@ fn form_carries_the_clock_the_seed_the_target_and_the_attempt_it_was_given() {
     // identity) and D2 (the longhash), D1 (the proof against the claimed
     // target), the coinbase's stateless shape (F1, F3, F7, F9, F10), the
     // body's pairing (G2, slice 7), every row `tx_form` records at the
-    // miner slot, the signature sequence (I17, I18) and the verify rows
-    // (I15, J26, J27) — all five vacuous on a coinbase, and `form`'s
+    // miner slot, the network-bound rows (J11, J20), the signature
+    // sequence (I17, I18) and the verify rows (I15, J26, J27) — all seven
+    // vacuous on a coinbase, and `form`'s
     // since 2026-10-16 (`CHAIN_RULES_CRATE.md` §4.6) — and CEN-H19's
     // batch (vacuous: nothing is listed). The transaction stage moved here
     // from `validate` (#1081's review, item 1), so `tx_form`'s own
@@ -434,6 +436,8 @@ fn form_carries_the_clock_the_seed_the_target_and_the_attempt_it_was_given() {
         CenRow::I15,
         CenRow::I17,
         CenRow::I18,
+        CenRow::J11,
+        CenRow::J20,
         CenRow::J26,
         CenRow::J27,
     ] {
@@ -476,7 +480,7 @@ fn a_substrate_that_cannot_read_the_clock_is_a_fault_not_a_verdict() {
             seed: shekyl_types::BlockHash::NULL,
             target: expected_target(&MockChain::default(), &RuleSet::GENESIS),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &NoClock,
         FormAttempt::FIRST,
@@ -497,7 +501,7 @@ fn a_rule_set_claim_the_view_stage_refutes_is_stale_with_a_bounded_retry() {
             seed: shekyl_types::BlockHash::NULL,
             target: expected_target(&MockChain::default(), &admits_two),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -543,7 +547,7 @@ fn a_target_claim_the_view_does_not_derive_is_stale_with_a_bounded_retry() {
             seed: crate::harness::expected_seed(&chain),
             target: wrong,
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -580,7 +584,7 @@ fn the_last_attempt_is_terminal() {
             seed: shekyl_types::BlockHash::NULL,
             target: expected_target(&MockChain::default(), &admits_two),
             references: &crate::block::ReferenceClaims::EMPTY,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         last,

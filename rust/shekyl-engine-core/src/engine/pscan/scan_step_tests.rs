@@ -13,8 +13,8 @@
 use super::*;
 
 use shekyl_archival_retention::{
-    HoldingsDescriptor, HoldingsKind, MembershipOnlyBacking, ShardSet, ShardWorkEntry,
-    WorkEpochClaim,
+    p_canonical_id_from_hybrid_pubkey, ArchivalRewardEmissionVin, HoldingsDescriptor, HoldingsKind,
+    MembershipOnlyBacking, ShardSet, ShardWorkEntry, WorkEpochClaim,
 };
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
@@ -34,6 +34,7 @@ fn persona(slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &SEED,
         &derive_exit_keys(&SEED, Network::Regtest, slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&SEED, Network::Regtest, slot),
     )
     .expect("derive a test persona")
 }
@@ -44,7 +45,7 @@ fn canonical_id(p: &ArchivalPKeys) -> PCanonicalId {
         .hybrid_bond_id()
         .to_canonical_bytes()
         .expect("hybrid id encodes");
-    p_canonical_id_from_hybrid_pubkey(&bytes)
+    p_canonical_id_from_hybrid_pubkey(&p.net().name_id(), &bytes)
 }
 
 /// A block carrying one output addressed to `recipient`.
@@ -57,6 +58,7 @@ fn funding_block(recipient: &ArchivalPKeys) -> ScannableBlock {
         1,
         &kem,
         recipient.custody.spend_pk.as_canonical_bytes(),
+        recipient.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }
@@ -154,6 +156,7 @@ fn funding_sums_owned_outputs_at_the_range_epoch() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -170,10 +173,27 @@ fn funding_sums_owned_outputs_at_the_range_epoch() {
     assert!(res.bond_post_matches.is_empty());
 }
 
-/// [`funding_block`] with one byte of the `0x07` entry's record half
-/// flipped; the KEM ciphertexts and tx pubkey are reused so the output
-/// still recovers — received but unspendable (PL-D3 §6.2).
+/// [`funding_block`] with the `0x07` entry's point replaced by another
+/// point (the basepoint): received but unspendable (PL-D3 §6.2,
+/// `PQ_OUTPUT_KEY_CUSTODY.md` §12.5: another point is unspendable, another
+/// record only marks the output to be moved).
 fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
+    funding_block_with_leaf(p, |leaf_blob| {
+        leaf_blob[..32]
+            .copy_from_slice(curve25519_dalek::constants::ED25519_BASEPOINT_COMPRESSED.as_bytes());
+    })
+}
+
+/// [`funding_block`] with one byte of the `0x07` entry's record flipped
+/// and its point kept: owned, and marked to be moved
+/// (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5).
+fn record_differing_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
+    funding_block_with_leaf(p, |leaf_blob| leaf_blob[63] ^= 0x01)
+}
+
+/// [`funding_block`] with its `0x07` entry edited by `edit`; the KEM
+/// ciphertexts and tx pubkey are reused so the output still recovers.
+fn funding_block_with_leaf(p: &ArchivalPKeys, edit: impl FnOnce(&mut Vec<u8>)) -> ScannableBlock {
     use shekyl_crypto_pq::kem::HYBRID_KEM_CT_LEN;
     use shekyl_scanner::extra::Extra;
 
@@ -188,7 +208,7 @@ fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
             .map(<[u8]>::to_vec)
             .collect();
         let mut leaf_blob = extra.pqc_leaf_entries().expect("fixture 0x07").to_vec();
-        leaf_blob[63] ^= 0x01;
+        edit(&mut leaf_blob);
         let mut tampered = Extra::for_hybrid_transfer(keys[0], kem_cts);
         tampered.push_pqc_leaf_entries(leaf_blob);
         tx.prefix.extra = tampered.serialize();
@@ -197,7 +217,7 @@ fn tampered_funding_block(p: &ArchivalPKeys) -> ScannableBlock {
 }
 
 /// PL-D3 §6.2 on the persona path: an owned output whose published `0x07`
-/// entry does not open to the persona's derivation is received but
+/// point is not the persona's derivation is received but
 /// unspendable — it contributes neither an epoch delta nor a funding
 /// record.
 #[test]
@@ -208,6 +228,7 @@ fn unspendable_persona_output_is_not_funding() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -222,6 +243,29 @@ fn unspendable_persona_output_is_not_funding() {
         res.funding_outputs.is_empty(),
         "an unspendable output leaves no funding record"
     );
+}
+
+/// The complement of [`unspendable_persona_output_is_not_funding`]: an
+/// output whose point is the persona's and whose record differs is the
+/// persona's and spendable (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5), so it is
+/// bond funding and leaves a funding record, as the honest output does.
+#[test]
+fn a_record_differing_persona_output_is_funding() {
+    let p = persona(0);
+    let scanner = guaranteed_scanner_for_persona(&p).expect("scanner");
+    let res = run_dual_extractor(
+        vec![(0, scanner)],
+        &BTreeMap::new(),
+        &Network::Regtest.name_id(),
+        range(20_001, 20_002),
+        &[record_differing_funding_block(&p)],
+        &KeyImageWatchSet::new(),
+    )
+    .expect("extract")
+    .result;
+    assert_eq!(res.funding.len(), 1, "counted as funding");
+    assert!(res.funding[0].amount > AtomicUnits::ZERO);
+    assert_eq!(res.funding_outputs.len(), 1, "one funding record");
 }
 
 /// D-A1 / rule-82 reconciliation pin (the log-channel sibling of
@@ -251,6 +295,7 @@ fn unspendable_warn_is_loud_but_names_no_persona_or_tx() {
         let res = run_dual_extractor(
             vec![(0, scanner)],
             &BTreeMap::new(),
+            &Network::Regtest.name_id(),
             range(20_001, 20_002),
             &[block],
             &KeyImageWatchSet::new(),
@@ -288,6 +333,7 @@ fn funding_records_sum_to_the_epoch_deltas_and_carry_the_slot_tag() {
     let res = run_dual_extractor(
         vec![(7, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -334,6 +380,7 @@ fn funding_output_match_debug_is_redacted() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -370,6 +417,7 @@ fn bond_post_matches_only_known_canonical_ids() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -427,6 +475,7 @@ fn extractor_carries_the_consensus_release_byte() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -456,6 +505,7 @@ fn dual_extracts_funding_and_bond_post_in_one_block() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(7, 8),
         &[block],
         &KeyImageWatchSet::new(),
@@ -475,6 +525,7 @@ fn rejects_a_range_block_count_mismatch() {
     let err = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(0, 3),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -496,6 +547,7 @@ fn rejects_a_step_over_the_dq6_bound() {
     let err = run_dual_extractor(
         Vec::new(),
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(0, MAX_SCAN_STEP_BLOCKS + 1),
         &[],
         &KeyImageWatchSet::new(),
@@ -527,6 +579,7 @@ fn lineage_bond_post_change_for_own_bond_post_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -559,6 +612,7 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
         2,
         &kem,
         p.custody.spend_pk.as_canonical_bytes(),
+        p.payment_destination().anchor(),
         &fresh_tx_key(),
     );
     block.transactions[0].modify(|tx| {
@@ -572,6 +626,7 @@ fn the_wallet_and_the_forge_designate_one_pair_from_one_post() {
     let found = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::from([(canonical_id(&p), 0)]),
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -606,6 +661,7 @@ fn lineage_fails_toward_forbidden_for_plain_transfer() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -637,6 +693,7 @@ fn lineage_fails_toward_forbidden_for_another_personas_bond_post() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -676,6 +733,7 @@ fn lineage_emission_reward_for_own_emission_vin_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -702,6 +760,7 @@ fn lineage_fails_toward_forbidden_for_foreign_emission_vin() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -733,6 +792,7 @@ fn lineage_fails_toward_forbidden_for_another_personas_emission_vin() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -770,6 +830,7 @@ fn lineage_fails_toward_forbidden_for_unparseable_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -796,6 +857,7 @@ fn lineage_fails_toward_forbidden_for_unparseable_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -830,6 +892,7 @@ fn lineage_fails_toward_forbidden_for_trailing_bytes_in_emission_blob() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -870,6 +933,7 @@ fn lineage_fails_toward_forbidden_for_emission_vin_in_a_different_tx() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(5, 6),
         &[block],
         &KeyImageWatchSet::new(),
@@ -905,7 +969,8 @@ fn emission_classifier_missing_tx_hash_yields_no_lift() {
     let hash = tx.txid();
     let txs = std::slice::from_ref(&tx);
     let hashes = [hash];
-    let mut slots = OwnEmissionSlots::new(txs, &hashes, &known);
+    let name = Network::Regtest.name_id();
+    let mut slots = OwnEmissionSlots::new(txs, &hashes, &known, &name);
     assert!(
         slots.contains(hash, 0),
         "premise: the hash-paired tx classifies, so the missing hash is \
@@ -914,7 +979,7 @@ fn emission_classifier_missing_tx_hash_yields_no_lift() {
     assert!(slots.contains(hash, 0), "memoized re-query agrees");
 
     // Negative: no hash, no classification — nothing to lift.
-    let mut slots = OwnEmissionSlots::new(txs, &[], &known);
+    let mut slots = OwnEmissionSlots::new(txs, &[], &known, &name);
     assert!(
         !slots.contains(hash, 0),
         "a hash-less tx must not classify (fail toward rung 3)"
@@ -935,6 +1000,7 @@ fn spendable_height_plain_transfer_is_the_shared_baseline() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[funding_block(&p)],
         &KeyImageWatchSet::new(),
@@ -968,6 +1034,7 @@ fn spendable_height_coinbase_shaped_timelock_floors() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -1002,6 +1069,7 @@ fn lineage_and_spendable_height_round_trip_the_state_seam() {
     let res = run_dual_extractor(
         vec![(0, scanner)],
         &known,
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         &[block],
         &KeyImageWatchSet::new(),
@@ -1039,6 +1107,7 @@ fn arm_c_matches_watched_key_images_only() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         std::slice::from_ref(&block),
         &watch,
@@ -1055,6 +1124,7 @@ fn arm_c_matches_watched_key_images_only() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_002),
         std::slice::from_ref(&block),
         &KeyImageWatchSet::new(),
@@ -1101,6 +1171,7 @@ fn trailing_key_images_collect_after_an_in_step_discovery() {
     let out = run_dual_extractor(
         vec![(0, scanner)],
         &BTreeMap::new(),
+        &Network::Regtest.name_id(),
         range(20_001, 20_003),
         &[discovery, later],
         &KeyImageWatchSet::new(),

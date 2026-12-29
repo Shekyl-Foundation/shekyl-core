@@ -21,6 +21,7 @@
 use proptest::prelude::*;
 
 use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT as G, scalar::Scalar};
+use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::{
     derivation::derive_output_secrets,
     kem::{HybridKemPublicKey, HybridKemSecretKey, HybridX25519MlKem, KeyEncapsulation},
@@ -55,9 +56,12 @@ fn run_round_trip(
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &recipient_pk.x25519,
-        &recipient_pk.ml_kem,
-        &spend_key,
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &spend_key,
+            &recipient_pk.x25519,
+            &recipient_pk.ml_kem,
+            ClaimAnchor::from_wire_unverified([0xa5; 32]),
+        ),
         amount,
     )
     .expect("construct_output failed");

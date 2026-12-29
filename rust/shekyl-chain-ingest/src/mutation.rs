@@ -606,13 +606,6 @@ impl Mutation {
     }
 }
 
-/// Whether `input` is a parseable bond post — the rule's own parse
-/// (`ArchivalKey::of`), so the family and the validator agree on what has a
-/// key.
-fn carries_a_bond_post(input: &Input) -> bool {
-    matches!(ArchivalKey::of(input), Some(ArchivalKey::BondPost { .. }))
-}
-
 /// Whether two archival keys collide under their rule: one `P` (G10).
 /// G9's shared-`(P, E)` rule has no mutation here
 /// (`DuplicateBondPost` docs), so a claim key collides only with itself.
@@ -637,8 +630,7 @@ impl Mutation {
             .transactions
             .iter()
             .flat_map(|tx| tx.prefix.inputs.iter())
-            .filter(|input| carries_a_bond_post(input))
-            .filter_map(ArchivalKey::of)
+            .filter_map(ArchivalKey::of_bond_post)
             .collect();
         if keys.is_empty() {
             return Err(Unmutable::NoBondPostToDuplicate);
@@ -653,7 +645,7 @@ impl Mutation {
                         .prefix
                         .inputs
                         .iter()
-                        .filter_map(ArchivalKey::of)
+                        .filter_map(ArchivalKey::of_bond_post)
                         .any(|theirs| keys.iter().any(|ours| collides(ours, &theirs)))
             })
             .cloned()

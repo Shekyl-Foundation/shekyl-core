@@ -49,6 +49,7 @@ fn join_market_construct_verifies_against_retention() {
     let keys = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
     let holdings = shard_set(vec![7, 42]);
@@ -108,6 +109,7 @@ fn imbalanced_funding_is_rejected_before_proving() {
     let keys = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
     let built = build_join_market_vin(
@@ -136,6 +138,7 @@ fn wrong_credit_amount_breaks_the_balance() {
     let keys = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
     let holdings = shard_set(vec![7, 42]);
@@ -184,6 +187,7 @@ fn join_market_commits_the_personas_receipt_key() {
     let keys = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys");
     let built = build_join_market_vin(
@@ -219,6 +223,7 @@ fn join_market_commits_the_personas_receipt_key() {
     let other = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 1).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&MASTER, Network::Mainnet, 1),
     )
     .expect("derive P keys");
     assert_ne!(

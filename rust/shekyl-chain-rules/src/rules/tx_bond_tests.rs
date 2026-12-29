@@ -106,14 +106,14 @@ fn judged_post<'id, V: ChainView<'id, Fault = Infallible>>(
     tx: &Transaction,
     view: &V,
 ) -> (Verdict<()>, RuleCoverage) {
-    judged_post_on(tx, view, crate::HARNESS_NETWORK_ID)
+    judged_post_on(tx, view, crate::HARNESS_NETWORK)
 }
 
-/// [`judged_post`] on the network whose id is `network`.
+/// [`judged_post`] on `network`.
 fn judged_post_on<'id, V: ChainView<'id, Fault = Infallible>>(
     tx: &Transaction,
     view: &V,
-    network: shekyl_network::NetworkId,
+    network: shekyl_network::ChainNetwork,
 ) -> (Verdict<()>, RuleCoverage) {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(tx, TxSlot::Lone, &mut coverage)
@@ -184,7 +184,7 @@ fn j13_a_join_signs_with_the_identity_key() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -203,7 +203,7 @@ fn j13_a_join_signs_with_the_identity_key() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST,
             )),
@@ -278,7 +278,7 @@ fn j14_refuses_a_join_whose_statics_fail_the_verify() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -448,7 +448,7 @@ fn j15_admits_a_compact_join_of_a_closed_final_priced_shard() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -536,7 +536,7 @@ fn j15_refuses_a_compact_join_one_operand_from_admissible() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -616,7 +616,7 @@ fn j16_a_release_with_no_record_is_refused_on_the_missing_record() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -659,7 +659,7 @@ fn j18_a_reinstate_with_no_record_is_refused_on_the_missing_record() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -693,7 +693,7 @@ fn an_unnamed_kind_is_l7_in_the_sequence() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST,
             )),
@@ -782,7 +782,7 @@ fn the_post_rows_are_vacuous_off_the_bond_post_class() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, slot, &mut coverage)
                 .unwrap_or_else(|refused| panic!("{name} classifies: {refused}"))
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             defined(judge_bond_post(
                 &cx,
                 &view,
@@ -1184,8 +1184,9 @@ fn j38_the_registered_hash_binds_the_network() {
     let chain = spendable_chain();
     let release = whole_release(&chain);
     let record = registering(registered_by(&release));
-    let mut other = crate::HARNESS_NETWORK_ID;
-    other[0] ^= 1;
+    let mut other_id = crate::HARNESS_NETWORK_ID;
+    other_id[0] ^= 1;
+    let other = shekyl_network::ChainNetwork::for_tests(*crate::HARNESS_NETWORK.name(), other_id);
     let verdict = chain.with_view(|view| {
         let view = PlantedRecord {
             inner: view,

@@ -149,7 +149,10 @@ pub fn persona(tag: [u8; 32]) -> FixturePersona {
                     },
                 );
             assert!(displaced.is_none(), "a tag's identity key is derived once");
-            let id = p_canonical_id_from_hybrid_pubkey(&identity);
+            let id = p_canonical_id_from_hybrid_pubkey(
+                shekyl_network::ChainNetwork::HARNESS.name(),
+                &identity,
+            );
             let receipt = HybridEd25519FnDsa::keypair_from_seeds(
                 &receipt_seed_of(tag, RECEIPT_ED_HALF),
                 &receipt_seed_of(tag, RECEIPT_FN_DSA_HALF),

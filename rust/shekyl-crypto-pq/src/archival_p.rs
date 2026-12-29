@@ -136,6 +136,7 @@ use fips204::traits::SerDes as _;
 use zeroize::Zeroizing;
 
 use crate::account::{ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, MASTER_SEED_BYTES};
+use crate::claim_key::ClaimAnchor;
 use crate::derivation::keygen_from_seed;
 use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use crate::kem::ML_KEM_768_EK_LEN;
@@ -499,6 +500,12 @@ pub struct ArchivalPKeys {
 }
 
 impl ArchivalPKeys {
+    /// The network the keys were derived under ([`PersonaCustodyKeys::net`]).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.custody.net()
+    }
+
     /// The bond-record identity public key ([`PersonaCustodyKeys::hybrid_bond_id`]).
     #[must_use]
     pub fn hybrid_bond_id(&self) -> &HybridPublicKey {
@@ -528,7 +535,9 @@ impl ArchivalPKeys {
 }
 
 /// A persona's payment destination: the spend, view and ML-KEM-768
-/// encapsulation keys an output to it is built from, public only.
+/// encapsulation keys an output to it is built from, public only, and the
+/// persona destination's claim anchor, which the record of an output paid
+/// here binds (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
 ///
 /// Fields are private and the sole producer is
 /// [`PersonaCustodyKeys::payment_destination`], so holding one witnesses that the
@@ -540,7 +549,11 @@ impl ArchivalPKeys {
 pub struct PersonaDestination {
     spend_pk: SpendPublicKey,
     view_pk: ViewPublicKey,
+    /// The view key's Montgomery image, copied from the same custody
+    /// half that holds `view_pk`. A payment uses this and does not map again.
+    view_x25519: [u8; 32],
     ml_kem_ek: Box<[u8; ML_KEM_768_EK_LEN]>,
+    anchor: ClaimAnchor,
 }
 
 impl PersonaDestination {
@@ -564,6 +577,26 @@ impl PersonaDestination {
     pub fn ml_kem_ek(&self) -> &[u8; ML_KEM_768_EK_LEN] {
         &self.ml_kem_ek
     }
+
+    /// The persona destination's claim anchor: the record of an output paid
+    /// here binds it.
+    #[must_use]
+    pub fn anchor(&self) -> &ClaimAnchor {
+        &self.anchor
+    }
+
+    /// This destination as the recipient an output is built to. The spend
+    /// point, the Montgomery image, the encapsulation key and the anchor
+    /// are this one value.
+    #[must_use]
+    pub fn recipient(&self) -> crate::recipient::SoloRecipient<'_> {
+        crate::recipient::SoloRecipient::mapped(
+            self.spend_pk.as_canonical_bytes(),
+            &self.view_x25519,
+            self.ml_kem_ek.as_slice(),
+            self.anchor,
+        )
+    }
 }
 
 impl std::fmt::Debug for PersonaDestination {
@@ -586,9 +619,17 @@ pub struct BondPostKeys<'a> {
     identity_pk: &'a HybridPublicKey,
     bond_spend_pk: &'a HybridPublicKey,
     receipt_pk: &'a FnDsaHybridPublicKey,
+    net: Network,
 }
 
 impl BondPostKeys<'_> {
+    /// The network the keys were derived under: a persona's id is framed
+    /// under its name (`shekyl/archival-p-id-v2`).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
+    }
+
     /// `P`'s public identity (`hybrid_bond_id` / `hybrid_sign_pk`) — the key
     /// the bond record is named by and credit paths authorize against.
     #[must_use]
@@ -617,8 +658,11 @@ impl BondPostKeys<'_> {
 
 /// Derive the full `ArchivalPKeys` bundle for the network and slot of
 /// `exit`, that slot's exit keys, which the caller derived from the same
-/// `master_seed` ([`derive_exit_keys`]). The custody half carries their
-/// destination; a bundle is not built without them.
+/// `master_seed` ([`derive_exit_keys`]), with `anchors`, that slot's two
+/// claim anchors ([`derive_slot_claim_anchors`]; the wallet reads them from
+/// its per-slot cache and derives them on a miss). The custody half carries
+/// the exit destination, its anchor inside, and the persona anchor its
+/// payment destination binds; a bundle is not built without them.
 ///
 /// `master_seed` is the wallet's normalized 64-byte master seed.
 /// Byte-for-byte deterministic across architectures — pinned by the
@@ -626,8 +670,9 @@ impl BondPostKeys<'_> {
 pub fn derive_archival_p_keys(
     master_seed: &[u8; MASTER_SEED_BYTES],
     exit: &ExitKeys,
+    anchors: &SlotClaimAnchors,
 ) -> Result<ArchivalPKeys, CryptoError> {
-    let (custody, serving) = halves::derive_persona_halves(master_seed, exit)?;
+    let (custody, serving) = halves::derive_persona_halves(master_seed, exit, anchors)?;
     Ok(ArchivalPKeys {
         p_slot: exit.p_slot(),
         custody,
@@ -694,7 +739,7 @@ pub use halves::{
 pub use halves::{
     PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey, PersonaHandoff, PersonaWrappingKey,
     PERSONA_BODY_STORE_BLOCK_VERSION, PERSONA_CUSTODY_BLOCK_VERSION, PERSONA_KEYSTORE_AEAD_INFO,
-    PERSONA_KEYSTORE_MAGIC, PERSONA_SERVING_BLOCK_VERSION,
+    PERSONA_KEYSTORE_MAGIC, PERSONA_SERVING_BLOCK_VERSION, PERSONA_WRAPPING_KEY_BYTES,
 };
 
 pub use slot::{

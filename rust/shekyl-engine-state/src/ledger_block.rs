@@ -123,10 +123,16 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 ///   key owner with the output's other derived secrets (`OWNERSHIP_ROUND.md`
 ///   `OW-R5` package 3). A version-17 block is refused; pre-genesis does not
 ///   migrate it, and a rescan rebuilds it.
-/// - Version `19` (this version) keeps an output's commitment as its point
+/// - Version `19` keeps an output's commitment as its point
 ///   and amount ([`crate::OutputCommitment`]) where it kept the opening, so
 ///   no row holds the mask: a spend derives it in the key owner from the
 ///   output's secrets. A version-18 block is refused; pre-genesis does not
+///   migrate it, and a rescan rebuilds it.
+/// - Version `20` (this version) gives a row [`crate::LeafMark`]: the
+///   published leaf matches, its record differs (owned, spendable, marked
+///   to be moved), or the output can never be spent
+///   (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5). An exit row reads the mark from
+///   its details. A version-19 block is refused; pre-genesis does not
 ///   migrate it, and a rescan rebuilds it.
 ///
 /// Any field addition / removal / renaming inside the block, or any
@@ -135,7 +141,7 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 /// the `.cursor/rules/15-deletion-and-debt.mdc` "no in-Shekyl
 /// migration code" rule (Shekyl is pre-genesis; `rm -rf ~/.shekyl` is
 /// the migration path).
-pub const LEDGER_BLOCK_VERSION: u32 = 19;
+pub const LEDGER_BLOCK_VERSION: u32 = 20;
 
 /// The most recently scanned block — "where the wallet is" on the
 /// chain. A wallet that has scanned nothing has no tip
@@ -287,21 +293,14 @@ pub enum KeySet {
 pub struct ExitTransfer {
     /// The slot whose exit keys own the output.
     pub slot: u32,
-    /// The output, as the scan under those keys recovered it.
+    /// The output, as the scan under those keys recovered it. A release
+    /// can publish the output's leaf point with another record beside it
+    /// (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`): the registered hash covers
+    /// the point and not the record. Such an output is the slot's and
+    /// spendable, and `details.leaf_mark` marks it to be moved, as it
+    /// marks any key set's (`PQ_OUTPUT_KEY_CUSTODY.md` §12.5); the drain to
+    /// the Principal moves it.
     pub details: TransferDetails,
-    /// The release published this output's leaf point and another record
-    /// beside it (`REGISTERED_EXIT_OUTPUTS.md` `REO-Q3`). The registered
-    /// hash covers the point and not the record, so a release can do this.
-    /// The output is reported and stays spendable: `details.unspendable`
-    /// is `None` for it.
-    ///
-    /// The report today is one warn line when the row joins the ledger
-    /// ([`LedgerIndexes::ingest_exit_transfers`](crate::LedgerIndexes::ingest_exit_transfers)).
-    /// Nothing else reads the flag. The alarm the person sees, and what it
-    /// tells them to do, are Crypto Audit's Round 1 on `REO-Q3`
-    /// (`PQ_OUTPUT_KEY_CUSTODY.md` `OKC-Q1`); that round's build reads
-    /// this flag or replaces it.
-    pub record_differs: bool,
 }
 
 /// C7 (`docs/design/WALLET_SEND_RECORD.md` §2): **`LedgerBlock` holds
@@ -583,6 +582,7 @@ impl LedgerBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::LeafMark;
     use curve25519_dalek::{constants::ED25519_BASEPOINT_POINT, Scalar};
     use proptest::prelude::*;
     use shekyl_crypto_pq::{handle::derive_output_handle, kem::HybridCiphertext};
@@ -685,7 +685,7 @@ mod tests {
                 internal_output_index,
             )),
             eligible_height: shekyl_types::BlockHeight::from_raw(100) + SPENDABLE_AGE,
-            unspendable: None,
+            leaf_mark: LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: crate::ReceiveAttribution::default(),
         }

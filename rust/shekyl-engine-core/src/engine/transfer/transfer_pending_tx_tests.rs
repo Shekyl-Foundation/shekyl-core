@@ -94,6 +94,7 @@ fn test_payment_address() -> String {
         test_recipient_spend_pk(),
         *blob.view_pk.as_canonical_bytes(),
         *blob.msg_sign_pk(),
+        *blob.claim_anchor().as_bytes(),
         blob.ml_kem_ek.to_vec(),
     )
     .encode()
@@ -217,9 +218,12 @@ fn make_recovered_output(seed: u8, global_index: u64, amount: u64) -> RecoveredW
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        &test_recipient_spend_pk(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &test_recipient_spend_pk(),
+            &blob.x25519_pk,
+            &blob.ml_kem_ek,
+            test_account_blob().claim_anchor(),
+        ),
         amount,
     )
     .expect("construct_output for test wallet output");
@@ -313,9 +317,12 @@ fn populate_ledger(
                     .output_positions(usize::try_from(output_index).unwrap() + 1)
                     .at(output_index)
                     .unwrap(),
-                &blob.x25519_pk,
-                &blob.ml_kem_ek,
-                &test_recipient_spend_pk(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &test_recipient_spend_pk(),
+                    &blob.x25519_pk,
+                    &blob.ml_kem_ek,
+                    test_account_blob().claim_anchor(),
+                ),
                 amount,
             )
             .expect("construct_output for test ledger output");
@@ -446,9 +453,23 @@ async fn assert_recipient_refused(pending: &TestPendingTx, request: TxRequest, r
     assert_eq!(pending.outstanding(), 0, "a refusal selects nothing");
 }
 
+async fn assert_address_refused(
+    pending: &TestPendingTx,
+    request: TxRequest,
+    class: shekyl_address::AddressClass,
+) {
+    let err = pending.build(request).await.unwrap_err();
+    assert!(
+        matches!(&err, SendError::RecipientAddress(got) if got.class() == class),
+        "expected {class:?}, got {err:?}"
+    );
+    assert_eq!(pending.outstanding(), 0, "a refusal selects nothing");
+}
+
 /// `LocalPendingTx::build` refuses a recipient before it looks at the
 /// balance. The same small synced ledger pays a real address with
-/// `InsufficientFunds` and refuses the others as `InvalidRecipient`.
+/// `InsufficientFunds`, refuses each bad address by its class, and an empty
+/// list as `InvalidRecipient`.
 ///
 /// Deleting both `check_recipients` calls (`build` and `build_select_sync`)
 /// turns the bad-address cases into `InsufficientFunds` and lets the empty
@@ -468,7 +489,7 @@ async fn build_refuses_a_bad_recipient_before_the_balance() {
 
     let mut garbage = standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC);
     garbage.recipients[0].destination = TxDestination::Address("notanaddress".into());
-    assert_recipient_refused(&pending, garbage, "recipient is not a Shekyl address").await;
+    assert_address_refused(&pending, garbage, shekyl_address::AddressClass::Damaged).await;
 
     let display = ShekylAddress::decode(&test_payment_address())
         .expect("the test address decodes")
@@ -476,18 +497,18 @@ async fn build_refuses_a_bad_recipient_before_the_balance() {
         .expect("the display form encodes");
     let mut display_req = standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC);
     display_req.recipients[0].destination = TxDestination::Address(display);
-    assert_recipient_refused(
+    assert_address_refused(
         &pending,
         display_req,
-        "recipient address cannot receive a payment",
+        shekyl_address::AddressClass::DisplayOnly,
     )
     .await;
 
     let testnet = test_pending_tx_on(Arc::clone(&ledger), Network::Testnet);
-    assert_recipient_refused(
+    assert_address_refused(
         &testnet,
         standard_request(RECIPIENT_REFUSAL_ASK_ATOMIC),
-        "recipient address is for another network",
+        shekyl_address::AddressClass::WrongNetwork,
     )
     .await;
 
@@ -811,9 +832,12 @@ async fn funded_ledger_and_unregistered_tree_on(
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &blob.x25519_pk,
-            &blob.ml_kem_ek,
-            &test_recipient_spend_pk(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                &test_recipient_spend_pk(),
+                &blob.x25519_pk,
+                &blob.ml_kem_ek,
+                test_account_blob().claim_anchor(),
+            ),
             amt,
         )
         .expect("construct_output for consistent tree leaf");
@@ -3138,6 +3162,11 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
         &[0x33u8; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x33u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
             .expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &[0x33u8; MASTER_SEED_BYTES],
+            Network::Mainnet,
+            0,
+        ),
     )
     .expect("derive archival P keys");
     let holdings = HoldingsDescriptor {
@@ -3174,9 +3203,12 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &blob.x25519_pk,
-        &blob.ml_kem_ek,
-        &test_recipient_spend_pk(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            &test_recipient_spend_pk(),
+            &blob.x25519_pk,
+            &blob.ml_kem_ek,
+            test_account_blob().claim_anchor(),
+        ),
         input_amount,
     )
     .expect("construct funding output");
@@ -3290,9 +3322,12 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
                     .output_positions(usize::try_from(index).unwrap() + 1)
                     .at(index)
                     .unwrap(),
-                &blob.x25519_pk,
-                &blob.ml_kem_ek,
-                &test_recipient_spend_pk(),
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &test_recipient_spend_pk(),
+                    &blob.x25519_pk,
+                    &blob.ml_kem_ek,
+                    test_account_blob().claim_anchor(),
+                ),
                 amount,
             )
             .expect("construct change output");
