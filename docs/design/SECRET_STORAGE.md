@@ -630,7 +630,11 @@ per-row page counts are the arena's own. The body is:
   `Arena::working_set_margin` reports it for each run);
 - kept out of a core dump: `MADV_DONTDUMP` on Linux, `MADV_NOCORE` on
   FreeBSD, and on Windows an exclusion registered with Windows Error
-  Reporting and removed at the drop. macOS has no per-page mark: there the
+  Reporting and removed at the drop. `LS-Q5`'s read-back (2026-12-29, at
+  `90e3155fa4`) found that the exclusion does not keep the body out of a
+  `LocalDumps` full dump: a marker in a slot was in the dump, as it was
+  with no exclusion registered. Windows Error Reporting's own reports of
+  the same crashes held no memory. This is open with Rick. macOS has no per-page mark: there the
   step succeeds only when the process's hard core limit is zero, as
   `harden_process` sets it, so an arena started before that reports itself
   unprotected. Its read-back on macOS is owed (§13);
