@@ -251,7 +251,7 @@ async fn chain_l_is_regtests_alone() {
             )
         })
         .collect();
-    let regtest = Network::Regtest.network_id();
+    let regtest = Network::Regtest.chain_network();
     let mut listed = 0usize;
     let mut judged = Vec::new();
     for (height, held) in chain.main.iter().enumerate() {
@@ -283,7 +283,13 @@ async fn chain_l_is_regtests_alone() {
             judge_lone_stateless(tx, &in_force, &regtest, &claims, None)
                 .unwrap_or_else(|refused| panic!("block {height} under regtest: {refused:?}"));
             for other in OTHERS {
-                match judge_lone_stateless(tx, &in_force, &other.network_id(), &claims, None) {
+                // Regtest's name beside the other id: the lock is the id's
+                // (under another name a bond post is CEN-J11's first).
+                let under = shekyl_network::ChainNetwork::for_tests(
+                    Network::Regtest.name_id(),
+                    other.network_id(),
+                );
+                match judge_lone_stateless(tx, &in_force, &under, &claims, None) {
                     Err(refused) => assert_eq!(
                         refused.rule,
                         CenRow::I18,

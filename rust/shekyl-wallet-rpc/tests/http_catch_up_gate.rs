@@ -289,7 +289,8 @@ async fn every_gated_method_refuses_while_the_wallet_is_behind() {
 
 /// An address that cannot be paid or proved to is the request's own fault,
 /// refused as one whatever the wallet's state: on a service held behind,
-/// a send or a proof to it answers `-29100`, not the gap. Red edit: check
+/// a send or a proof to it answers its address class (`-29137
+/// ADDRESS_DAMAGED` here), not the gap. Red edit: check
 /// the address after the gate in `build_pending_tx` or `get_tx_proof`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bad_address_is_refused_before_the_gate() {
@@ -300,7 +301,7 @@ async fn a_bad_address_is_refused_before_the_gate() {
     for method in ["build_pending_tx", "get_tx_proof"] {
         let params = gated_call(method, "not-an-address").expect("a gated method");
         let reply = rpc(state.clone(), method, params).await;
-        assert_eq!(reply["error"]["code"], -29100, "{method}: {reply}");
+        assert_eq!(reply["error"]["code"], -29137, "{method}: {reply}");
     }
 }
 

@@ -784,17 +784,21 @@ Must match emission leg §6.1 exactly:
 
 ```text
 bond_bytes = HybridPublicKey::to_canonical_bytes()   // scheme_id = 1 (ed25519_ml_dsa_65)
-p_canonical_id = cSHAKE256(
-  customization = "shekyl/archival-p-id-v1",
-  input         = bond_bytes
-)[0..32]
+p_canonical_id = frame("shekyl/archival-p-id-v2", name_id, [bond_bytes])[0..32]
+               = cSHAKE256(
+                   customization = "shekyl/archival-p-id-v2",
+                   input         = name_id ‖ u64_le(len(bond_bytes)) ‖ bond_bytes
+                 )[0..32]
 ```
 
-**Verifier rule:** wallet, daemon, and consensus must compute the same `bond_bytes` from the
-same `HybridPublicKey`. Any encoding drift between wallet derivation and emission vin is a
-consensus fault.
+`name_id` is the network's 16-byte name binding (`NETWORK_IDENTITY.md` §2.2); every
+caller passes it, and there is no default.
 
-**Customization versioning:** `shekyl/archival-p-id-v1` is independent of HKDF label
+**Verifier rule:** wallet, daemon, and consensus must compute the same `bond_bytes` from the
+same `HybridPublicKey`, under the same network's name. Any encoding drift between wallet
+derivation and emission vin is a consensus fault.
+
+**Customization versioning:** `shekyl/archival-p-id-v2` is independent of HKDF label
 versioning — both bump only on a documented hard-fork / migration (V4 or identity redesign).
 
 ### 9.6 Signing and scanning contracts
@@ -968,7 +972,7 @@ belt, but the vin ML-DSA check must land before any quantum spend-authority clai
 |----------|---------|-------------|---------------|
 | HKDF info labels `…-v1` | §9.3 table | V4 lattice-only migration specifies successor primitives | New labels `…-v2`; new KAT suite; hybrid `scheme_id` coexistence per [`VERSIONING.md`](../VERSIONING.md) |
 | `shekyl-archival-p-hs-id-ed25519-v1` (GF-9 HS identity) | §9.3 table / §10.7 | Tor ships a post-quantum v3 onion identity **and** Shekyl adopts it | **No hybrid `scheme_id` coexistence path** — this row is Ed25519-*only* because rend-spec-v3 is, so the successor is not a `…-v2` label but a change of Tor's HS-identity primitive, outside Shekyl's control. Until then the row stays classical by necessity (blast radius bounded to `.onion` reachability, §9.3 non-hybrid note). **The `.onion` is never committed to the on-chain bond record** (reachability is announced/broadcast, not consensus — verified: no onion/`hs_id` field in `shekyl-wire` or `bond_wire`), so this label change is **wallet-local, not a consensus event: no bond-record migration, no fork** — unlike the `shekyl/archival-p-id-v1` row below, whose re-eval requires a bond-record migration doc. |
-| `shekyl/archival-p-id-v1` | §9.5 | `HybridPublicKey` canonical encoding changes | New customization string; bond-record migration doc |
+| `shekyl/archival-p-id-v2` | §9.5 | `HybridPublicKey` canonical encoding changes | New customization string; bond-record migration doc |
 | `scheme_id = 1` on `P` spends | §9.6 | `scheme_id = 3` (lattice threshold) ships for archival spends | PHASE_2B + emission leg amendment; multisig `P` (V3.1) may precede |
 
 **Not a reopening criterion:** "uncertainty about long-term PQC posture" — that is why V3 is

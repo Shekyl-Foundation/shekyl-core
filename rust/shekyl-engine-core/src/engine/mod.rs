@@ -444,7 +444,7 @@ pub use tx_counts::{InputCount, OutputCount};
 // Re-exported so binary-layer consumers of [`Engine::primary_address`]
 // can name the return type without a direct `shekyl-address` dependency,
 // mirroring the `Network` re-export above.
-pub use shekyl_address::ShekylAddress;
+pub use shekyl_address::{AddressClass, AddressError, ShekylAddress};
 // Re-exported so consumers of [`DaemonClient::fetch_scannable_block`] can
 // name the return type without a direct `shekyl-scanner` dependency —
 // same shape as `ShekylAddress` above. Canonical definition stays in

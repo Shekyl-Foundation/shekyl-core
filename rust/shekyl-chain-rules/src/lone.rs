@@ -10,7 +10,7 @@
 //! one slot, and the pass it keeps is this module's. The block path calls
 //! [`crate::tx_against`] and passes no kept fact.
 
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_wire::Transaction;
 
 use crate::block::{ReferenceClaims, VerifiedReference};
@@ -39,7 +39,7 @@ use crate::view::ChainView;
 pub struct StatelessPass {
     txid: shekyl_types::TxHash,
     rule_set: RuleSet,
-    network: NetworkId,
+    network: ChainNetwork,
     proven: Option<VerifiedReference>,
     coverage: RuleCoverage,
 }
@@ -70,7 +70,7 @@ impl StatelessPass {
         &self,
         tx: &Transaction,
         rule_set: &RuleSet,
-        network: &NetworkId,
+        network: &ChainNetwork,
         claims: &ReferenceClaims,
     ) -> bool {
         self.standing_under(tx, rule_set, network, claims)
@@ -99,7 +99,7 @@ impl StatelessPass {
         &self,
         tx: &Transaction,
         rule_set: &RuleSet,
-        network: &NetworkId,
+        network: &ChainNetwork,
         claims: &ReferenceClaims,
     ) -> Option<Self> {
         let now = claimed(tx, claims);
@@ -115,7 +115,7 @@ impl StatelessPass {
 
     /// Whether this pass judged `tx` under `rule_set` on `network`: the
     /// same rule set, network and hash.
-    fn judged(&self, tx: &Transaction, rule_set: &RuleSet, network: &NetworkId) -> bool {
+    fn judged(&self, tx: &Transaction, rule_set: &RuleSet, network: &ChainNetwork) -> bool {
         self.rule_set == *rule_set && self.network == *network && self.txid == tx.txid_parts().hash
     }
 
@@ -158,7 +158,7 @@ impl StatelessPass {
         &self,
         tx: &Transaction,
         rule_set: &RuleSet,
-        network: &NetworkId,
+        network: &ChainNetwork,
         claims: &ReferenceClaims,
     ) -> bool {
         matches!(lone_class(tx), Some(rules::tx::TxClass::Spend { .. }))
@@ -205,7 +205,7 @@ fn lone_class(tx: &Transaction) -> Option<rules::tx::TxClass> {
 pub fn judge_lone_stateless(
     tx: &Transaction,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     claims: &ReferenceClaims,
     prior: Option<&StatelessPass>,
 ) -> Verdict<StatelessPass> {
@@ -274,7 +274,7 @@ pub fn judge_lone_against<'id, V: ChainView<'id>>(
     tx: &Transaction,
     view: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     verified: Option<VerifiedReference>,
     kept: Option<&EmissionProofs>,
 ) -> Result<Verdict<AgainstPass>, Fault<V::Fault>> {

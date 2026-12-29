@@ -147,7 +147,7 @@ impl AmountFreeOutput {
                 .kem_ml_kem
                 .try_into()
                 .expect("an ML-KEM-768 encapsulation is ML_KEM_768_CT_LEN bytes"),
-            pqc_leaf_point: parts.pqc_leaf.point,
+            pqc_leaf_point: *parts.pqc_leaf_point,
         }
     }
 
@@ -215,9 +215,7 @@ pub fn release_outputs_ahead(
             .expect("a placement holds every output it was given");
         Ok(AmountFreeOutput::from_ahead(&solo_output_ahead(
             position,
-            exit.x25519_pk(),
-            exit.ml_kem_ek(),
-            exit.spend_pk().as_canonical_bytes(),
+            exit.recipient(),
             &label,
         )?))
     };

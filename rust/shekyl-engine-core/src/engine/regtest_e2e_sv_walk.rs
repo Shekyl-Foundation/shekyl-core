@@ -243,6 +243,11 @@ impl Rig {
         let verifying_key = derive_archival_p_keys(
             &master,
             &derive_exit_keys(&master, Network::Regtest, slot).expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+                &master,
+                Network::Regtest,
+                slot,
+            ),
         )
         .expect("derive the persona's keys")
         .serving

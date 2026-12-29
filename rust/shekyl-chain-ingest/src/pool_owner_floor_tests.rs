@@ -486,7 +486,7 @@ async fn the_form_step_at_its_worst() {
                         &design,
                         view,
                         rule_set,
-                        &shekyl_network::HARNESS_NETWORK_ID,
+                        &shekyl_network::ChainNetwork::HARNESS,
                         None,
                     )
                     .expect("judged");

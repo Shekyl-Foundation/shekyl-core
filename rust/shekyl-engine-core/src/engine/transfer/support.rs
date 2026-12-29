@@ -234,7 +234,9 @@ pub(super) fn map_handle_err_to_reanchor(err: &CurveTreeHandleError) -> Reanchor
 
 pub(super) fn build_error_kind(err: &SendError) -> BuildErrorKind {
     match err {
-        SendError::InvalidRecipient { .. } => BuildErrorKind::InvalidRecipient,
+        SendError::InvalidRecipient { .. } | SendError::RecipientAddress(_) => {
+            BuildErrorKind::InvalidRecipient
+        }
         SendError::Fee(FeeEstimatorError::DaemonFeeUnreasonable(_)) => BuildErrorKind::FeeRefused,
         SendError::InsufficientFunds { .. } => BuildErrorKind::InsufficientFunds,
         SendError::SpendUnavailableRebuilding { .. } => BuildErrorKind::RebuildingMembershipData,

@@ -158,13 +158,13 @@ pub fn formed_under(
         seed,
         target,
         references,
-        crate::HARNESS_NETWORK_ID,
+        shekyl_network::ChainNetwork::HARNESS,
     )
 }
 
-/// [`formed_under`] on the network whose id is `network`: what a fixture
+/// [`formed_under`] on `network` (its name and id): what a fixture
 /// judged under a pinned [`Trust`](crate::Trust) forms with, since
-/// `validate` refuses a token formed under another id than its trust's.
+/// `validate` refuses a token formed under another network than its trust's.
 #[track_caller]
 pub fn formed_under_network(
     candidate: Candidate,
@@ -172,7 +172,7 @@ pub fn formed_under_network(
     seed: BlockHash,
     target: Target,
     references: &ReferenceClaims,
-    network: shekyl_network::NetworkId,
+    network: shekyl_network::ChainNetwork,
 ) -> StructurallyValid {
     match form(
         candidate,
@@ -197,16 +197,16 @@ pub fn formed_under_network(
 /// I12's comparison hold and the view stage judges the candidate.
 #[track_caller]
 pub fn formed_on(chain: &MockChain, candidate: Candidate) -> StructurallyValid {
-    formed_on_network(chain, candidate, crate::HARNESS_NETWORK_ID)
+    formed_on_network(chain, candidate, shekyl_network::ChainNetwork::HARNESS)
 }
 
-/// [`formed_on`] on the network whose id is `network` (see
+/// [`formed_on`] on `network` (see
 /// [`formed_under_network`]).
 #[track_caller]
 pub fn formed_on_network(
     chain: &MockChain,
     candidate: Candidate,
-    network: shekyl_network::NetworkId,
+    network: shekyl_network::ChainNetwork,
 ) -> StructurallyValid {
     let references = expected_references(chain, &candidate);
     formed_under_network(
@@ -236,7 +236,7 @@ pub fn judge_on(chain: &MockChain, candidate: Candidate) -> Verdict<()> {
             seed: expected_seed(chain),
             target: expected_target(chain, &RuleSet::GENESIS),
             references: &references,
-            network: crate::HARNESS_NETWORK_ID,
+            network: shekyl_network::ChainNetwork::HARNESS,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,
@@ -282,7 +282,7 @@ pub fn token_for_one_rule(chain: &MockChain, candidate: Candidate) -> Structural
     StructurallyValid::new(
         candidate,
         RuleSet::GENESIS,
-        crate::HARNESS_NETWORK_ID,
+        shekyl_network::ChainNetwork::HARNESS,
         crate::coverage::RuleCoverage::EMPTY,
         crate::header_facts::HeaderFacts::for_harness(
             header,

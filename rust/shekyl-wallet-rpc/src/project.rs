@@ -81,7 +81,7 @@ pub fn transfer_state(td: &ReceivedOutput, spend_locks: &InFlightSpendLocks) -> 
 /// Wire string for a row's received-but-unspendable reason
 /// (`TransferView::unspendable_reason`); `None` for a spendable row.
 pub fn unspendable_reason_word(td: &ReceivedOutput) -> Option<UnspendableReasonWord> {
-    td.unspendable.map(UnspendableReasonWord::from)
+    td.unspendable().map(UnspendableReasonWord::from)
 }
 
 /// Project ledger receive-attribution to the RPC view (no cleartext labels).
@@ -709,7 +709,8 @@ mod tests {
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Confirmed);
         assert_eq!(unspendable_reason_word(&td), None);
 
-        td.unspendable = Some(UnspendableReason::PqcLeafMismatch);
+        td.leaf_mark =
+            shekyl_engine_state::LeafMark::Unspendable(UnspendableReason::PqcLeafMismatch);
         assert_eq!(transfer_state(&td, &no_locks), TransferState::Unspendable);
         let view = transfer_view(&td, &no_locks, &std::collections::BTreeMap::new());
         assert_eq!(view.state, TransferState::Unspendable);
@@ -724,7 +725,8 @@ mod tests {
             "the sender's tx is named"
         );
 
-        td.unspendable = Some(UnspendableReason::PqcLeafEntryAbsent);
+        td.leaf_mark =
+            shekyl_engine_state::LeafMark::Unspendable(UnspendableReason::PqcLeafEntryAbsent);
         assert_eq!(
             unspendable_reason_word(&td).map(UnspendableReasonWord::as_str),
             Some("pqc-leaf-entry-absent")

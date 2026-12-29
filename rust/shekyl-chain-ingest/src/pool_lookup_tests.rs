@@ -63,7 +63,7 @@ fn step1(store: &ChainStore, tx: &Transaction) -> StatelessPass {
         judge_lone_stateless(
             tx,
             rule_set,
-            &shekyl_network::HARNESS_NETWORK_ID,
+            &shekyl_network::ChainNetwork::HARNESS,
             at.claims(),
             None,
         )
@@ -79,7 +79,7 @@ impl Direct {
     fn holding(store: &ChainStore, spends: &[&Transaction]) -> Self {
         at_tip(store, |view, rule_set| {
             let mut pool =
-                Pool::empty(view, shekyl_network::HARNESS_NETWORK_ID).expect("the limits read");
+                Pool::empty(view, shekyl_network::ChainNetwork::HARNESS).expect("the limits read");
             let at = AtTip::read(view, *rule_set).expect("the tip's facts");
             for tx in spends {
                 let admitted = pool
@@ -220,7 +220,7 @@ async fn a_reconcile_by_lookup_judges_as_the_door_does() {
     // step 1 for it before the door refuses it at CEN-I11.
     at_tip(&store, |view, rule_set| {
         let at = AtTip::read(view, *rule_set).expect("the tip's facts");
-        let network = shekyl_network::HARNESS_NETWORK_ID;
+        let network = shekyl_network::ChainNetwork::HARNESS;
         let afresh = judge_lone_stateless(&aging, rule_set, &network, at.claims(), None)
             .expect("step 1 admits it without a claim");
         assert_eq!(afresh.proven(), None, "the reference has no claim");

@@ -644,7 +644,8 @@ async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
     .await;
     assert!(discarded.get("error").is_none(), "{discarded}");
 
-    // Build with invalid recipient → -29100 (or invalid params / funds).
+    // Build with an undecodable recipient → -29137 ADDRESS_DAMAGED (or
+    // invalid params / funds).
     let build = rpc(
         state,
         json!({
@@ -661,9 +662,9 @@ async fn queries_balance_address_transfers_on_a_new_wallet_at_the_tip() {
     assert!(build.get("error").is_some(), "{build}");
     let code = build["error"]["code"].as_i64().unwrap();
     // The node serves no fee estimate (-29102); a bad address
-    // may also surface as -29100 / invalid params / internal.
+    // may also surface as -29137 / invalid params / internal.
     assert!(
-        code == -29100 || code == -29101 || code == -29102 || code == -32602 || code == -32603,
+        code == -29137 || code == -29101 || code == -29102 || code == -32602 || code == -32603,
         "unexpected build error code {code}: {build}"
     );
 }

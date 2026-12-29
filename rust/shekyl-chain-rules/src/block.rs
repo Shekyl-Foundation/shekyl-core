@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_retention::BundleBody;
 use shekyl_difficulty::CumulativeDifficulty;
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::archival::BundleReferences;
 use shekyl_types::{
     BlockHash, BlockHeight, CurveTreeRoot, PowHash, PqcAuthHash, PrunableHash, Timestamp, TxHash,
@@ -241,8 +241,8 @@ impl Candidate {
 pub struct StructurallyValid {
     candidate: Candidate,
     rule_set: RuleSet,
-    /// The network id `form` bound signatures and proofs under.
-    network: NetworkId,
+    /// The network `form` bound signatures, proofs and persona ids under.
+    network: ChainNetwork,
     coverage: RuleCoverage,
     /// Header, identity, clock, seed, target, attempt and the longhash.
     /// The accessors read this; the claims are not stored a second time.
@@ -258,7 +258,7 @@ impl StructurallyValid {
     pub(crate) fn new(
         candidate: Candidate,
         rule_set: RuleSet,
-        network: NetworkId,
+        network: ChainNetwork,
         coverage: RuleCoverage,
         facts: crate::header_facts::HeaderFacts<crate::header_facts::Proven>,
         references: Vec<Option<VerifiedReference>>,
@@ -273,10 +273,11 @@ impl StructurallyValid {
         }
     }
 
-    /// The network id `form` bound signatures and proofs under. `validate`
-    /// checks it against the trust's id before any emission auth reads it.
+    /// The network `form` bound signatures, proofs and persona ids under:
+    /// its name and id. `validate` checks it against the trust's whole
+    /// value before any emission auth reads it.
     #[must_use]
-    pub const fn network_id(&self) -> NetworkId {
+    pub const fn network(&self) -> ChainNetwork {
         self.network
     }
 

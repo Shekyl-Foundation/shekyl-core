@@ -13,7 +13,6 @@ use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::fn_dsa_hybrid::{
     FnDsaHybridSecretKey, FnDsaHybridSignature, FnDsaHybridSigner,
 };
-use shekyl_crypto_pq::signature::HybridPublicKey;
 use shekyl_scanner::GuaranteedScanner;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::BroadcastTimelineObserver;
@@ -477,20 +476,17 @@ impl std::fmt::Debug for FundedSlots {
     }
 }
 
-/// The public identity of a held persona `P`.
+/// The public identity of a held persona `P`: the slot it was derived for.
 ///
-/// Carries **only public material** — the typed [`HybridPublicKey`] that rides
-/// the wire as `P_pubkey`, plus the slot it was derived for. Returning the
-/// typed key (rather than raw bytes, and never the secret bundle) makes "no
-/// secret crosses the actor boundary" a property the type system checks:
-/// `HybridPublicKey` has no secret field. `Clone + Debug` is sound for the same
-/// reason.
+/// Carries **only public material**, never the secret bundle, so "no secret
+/// crosses the actor boundary" is a property the type system checks.
+/// `Clone + Debug` is sound for the same reason. The persona's public id is
+/// the actor's to derive, under the network's name
+/// ([`StakeEngineHandle::persona_canonical_id`](super::StakeEngineHandle::persona_canonical_id)).
 #[derive(Clone, Debug)]
 pub(crate) struct PersonaIdentity {
     /// The slot this persona was derived for.
     pub p_slot: PSlot,
-    /// The persona's public bond identity key (= `hybrid_bond_id`, `P_pubkey`).
-    pub bond_id: HybridPublicKey,
 }
 
 impl PersonaIdentity {
@@ -498,7 +494,6 @@ impl PersonaIdentity {
     pub(crate) fn from_keys(keys: &ArchivalPKeys) -> Self {
         Self {
             p_slot: PSlot::from_raw(keys.p_slot),
-            bond_id: keys.hybrid_bond_id().clone(),
         }
     }
 }
@@ -879,9 +874,10 @@ pub(crate) struct StakeEngineArgs {
     /// when none serves. Must be present in `bundles` when `Some` (a bonded
     /// slot is always in the derive-forward set).
     pub active: Option<PSlot>,
-    /// The id of the network the personas are on; the spends the engine
-    /// assembles sign under it (`NETWORK_IDENTITY.md` NI-Q4).
-    pub network: shekyl_network::NetworkId,
+    /// The network the personas are on: the spends the engine assembles
+    /// sign under its id (`NETWORK_IDENTITY.md` NI-Q4), and a persona's id
+    /// is framed under its name.
+    pub network: shekyl_network::ChainNetwork,
     /// Where the actor publishes how far an open stake is. The handle holds
     /// the reading end.
     pub progress: tokio::sync::watch::Sender<Option<super::open_stake::StakeProgress>>,

@@ -559,6 +559,7 @@ mod tests {
             [0xaa; 32],
             [0xbb; 32],
             [0xee; shekyl_address::MSG_SIGN_PK_LEN],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0xcc; shekyl_address::PQC_PAYLOAD_LEN],
         )
         .encode()

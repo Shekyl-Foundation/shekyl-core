@@ -157,7 +157,7 @@ fn verdict_under<'b, 'id>(
             seed: expected_seed(view)?,
             target: expected_target(view, rules)?,
             references: &references,
-            network: shekyl_chain_rules::HARNESS_NETWORK_ID,
+            network: shekyl_chain_rules::HARNESS_NETWORK,
         },
         &FixtureSubstrate::HARNESS,
         FormAttempt::FIRST,

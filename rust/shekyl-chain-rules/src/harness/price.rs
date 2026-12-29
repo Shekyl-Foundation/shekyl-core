@@ -12,10 +12,10 @@
 //! first coinbase output with the owed amount and repeats while that
 //! amount's varint moves the block weight. "Re-pays", not "writes": the
 //! fixture coinbase is a real output to the harness miner, so the amount
-//! carries a commitment and an encrypted amount with it, and
-//! [`shekyl_harness_wallet::coinbase::repay`] re-derives all three
-//! together — a patched amount over a stale commitment would be an
-//! output no wallet could spend.
+//! carries a commitment, an encrypted amount and its leaf entry's record
+//! with it, and [`shekyl_harness_wallet::coinbase::repay`] re-derives all
+//! four together — a patched amount over a stale commitment or record
+//! would be an output no wallet could spend.
 
 use shekyl_economics::REPRICING_PASSES;
 use shekyl_harness_wallet::coinbase::repay;

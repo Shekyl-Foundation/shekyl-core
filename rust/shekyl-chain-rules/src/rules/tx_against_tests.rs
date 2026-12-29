@@ -103,7 +103,7 @@ fn i7_a_spent_key_image_is_refused_and_a_fresh_one_records() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST,
             )),
@@ -117,7 +117,7 @@ fn i7_a_spent_key_image_is_refused_and_a_fresh_one_records() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&fresh, TxSlot::Lone, &mut coverage)
             .expect("a spend classifies")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         let Ok(verdict) = run_tx_against::<I7, _, _>(&cx, &view, &mut coverage);
         verdict.expect("an unspent image passes");
         assert!(coverage.contains(CenRow::I7));
@@ -197,7 +197,7 @@ fn i7_looks_up_an_archival_shapes_funding_spend_too() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST,
             )),
@@ -242,7 +242,7 @@ fn i7_propagates_a_view_fault() {
             TxSlot::Lone,
             &view,
             &RuleSet::GENESIS,
-            &shekyl_network::HARNESS_NETWORK_ID,
+            &shekyl_network::ChainNetwork::HARNESS,
             None,
             FormAttempt::FIRST
         )
@@ -358,7 +358,7 @@ fn i10_refuses_an_unrecorded_reference() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST,
             )),
@@ -389,7 +389,7 @@ fn i12_a_missing_root_at_the_reference_height_is_corrupt_not_a_verdict() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 None,
                 FormAttempt::FIRST
             ),
@@ -452,7 +452,7 @@ fn j21_refuses_an_unrecorded_reference_and_one_the_window_refuses() {
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST,
                 )),
@@ -489,7 +489,7 @@ fn j21_refuses_a_declared_depth_the_reference_does_not_hold() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("an emission classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             assert_refused(
                 judged(judge_reference(
                     &cx,
@@ -536,7 +536,7 @@ fn j21_a_missing_root_or_leaf_count_at_the_reference_is_corrupt_not_a_verdict() 
                     TxSlot::Lone,
                     &view,
                     &RuleSet::GENESIS,
-                    &shekyl_network::HARNESS_NETWORK_ID,
+                    &shekyl_network::ChainNetwork::HARNESS,
                     None,
                     FormAttempt::FIRST
                 ),
@@ -582,7 +582,7 @@ fn j27_refuses_an_unrecorded_reference_and_one_the_window_refuses() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("a bond post classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             assert_refused(
                 judged(judge_reference(
                     &cx,
@@ -629,7 +629,7 @@ fn j27_refuses_a_declared_depth_the_reference_does_not_hold() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("a bond post classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             assert_refused(
                 judged(judge_reference(
                     &cx,
@@ -732,7 +732,7 @@ fn j27_refuses_a_proof_the_yielded_context_does_not_verify() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
             .expect("a bond post classifies")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         let mut steps = RuleCoverage::EMPTY;
         let context = defined(reference_context(
             &cx,
@@ -789,7 +789,7 @@ fn i12_a_claim_the_chain_does_not_yield_is_stale_not_a_verdict() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("a bond post classifies")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             match judge_reference(&cx, &view, verified, FormAttempt::FIRST, &mut coverage) {
                 Err(Fault::Stale(Stale::Reference {
                     slot,
@@ -819,7 +819,7 @@ fn i12_a_claim_the_chain_does_not_yield_is_stale_not_a_verdict() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
             .expect("a bond post classifies")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         let context = judged(judge_reference(
             &cx,
             &view,
@@ -853,7 +853,7 @@ fn i17_derives_the_wires_signing_preimage_and_records_the_row() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
         .expect("a spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     let hashes = I17::signed_hashes(&cx, &mut coverage);
     assert_eq!(
         hashes,
@@ -879,7 +879,7 @@ fn i17_yields_only_where_pqc_auths_are() {
     let cb = coinbase(1);
     let cx = TxContext::derive(&cb, TxSlot::Miner, &mut coverage)
         .expect("a coinbase classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     assert!(
         I17::signed_hashes(&cx, &mut coverage).is_empty(),
         "the coinbase yields nothing"
@@ -887,7 +887,7 @@ fn i17_yields_only_where_pqc_auths_are() {
     let spend = listed_on(&chain, KI);
     let cx = TxContext::derive(&spend, TxSlot::Lone, &mut coverage)
         .expect("a spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     assert_eq!(
         I17::signed_hashes(&cx, &mut coverage).len(),
         spend.prefix.inputs.len(),
@@ -926,7 +926,7 @@ fn i18_an_anchored_spends_signatures_verify_and_the_row_is_recorded() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
         .expect("a spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     judge_signatures(&cx, &mut coverage).expect("a signed spend's signatures verify");
     assert!(coverage.contains(CenRow::I17));
     assert!(coverage.contains(CenRow::I18), "recorded by the sequence");
@@ -965,7 +965,7 @@ fn i18_refuses_a_forged_signature_at_its_input() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
         .expect("the forged spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     assert_refused(
         judge_signatures(&cx, &mut coverage),
         CenRow::I18,
@@ -983,7 +983,7 @@ fn i18_refuses_a_forged_signature_at_its_input() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
         .expect("the forged spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     let hashes = I17::signed_hashes(&cx, &mut coverage);
     assert!(I18::check(&cx, &hashes, &mut coverage).is_err());
     assert!(
@@ -994,7 +994,7 @@ fn i18_refuses_a_forged_signature_at_its_input() {
     let intact = listed_on(&chain, KI);
     let cx = TxContext::derive(&intact, TxSlot::Lone, &mut coverage)
         .expect("a spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     assert!(I18::check(&cx, &[], &mut coverage).is_err());
     assert!(
         !coverage.contains(CenRow::I18),
@@ -1019,7 +1019,7 @@ fn i18_refuses_a_signature_over_a_body_that_has_since_changed() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
         .expect("a spend classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     assert_refused(
         judge_signatures(&cx, &mut coverage),
         CenRow::I18,
@@ -1078,7 +1078,7 @@ fn i18_the_identity_signature_covers_the_join_markets_receipt_key() {
     let mut coverage = RuleCoverage::EMPTY;
     let cx = TxContext::derive(&signed, TxSlot::Lone, &mut coverage)
         .expect("a join classifies")
-        .on_network(crate::HARNESS_NETWORK_ID);
+        .on_network(crate::HARNESS_NETWORK);
     judge_signatures(&cx, &mut coverage)
         .expect("the identity key signed the post it posted, receipt key included");
     assert!(coverage.contains(CenRow::I18));
@@ -1095,7 +1095,7 @@ fn i18_the_identity_signature_covers_the_join_markets_receipt_key() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&tampered, TxSlot::Lone, &mut coverage)
             .expect("the tampered join classifies")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         // Every slot's message binds the whole prefix, so the first slot
         // judged refuses; the post's own slot is held separately below.
         let refused = judge_signatures(&cx, &mut coverage).expect_err("a moved receipt key");
@@ -1226,7 +1226,7 @@ fn the_doors_no_anchor_exits_each_end_in_a_refusal() {
             let mut coverage = RuleCoverage::EMPTY;
             let cx = TxContext::derive(&tx, TxSlot::Lone, &mut coverage)
                 .expect("a spend")
-                .on_network(crate::HARNESS_NETWORK_ID);
+                .on_network(crate::HARNESS_NETWORK);
             let proven = judge_proofs(&cx, &claims, &mut coverage)
                 .unwrap_or_else(|r| panic!("{name}: the proof exit, not a refusal: {r:?}"));
             assert_eq!(proven, None, "{name}: no anchor");
@@ -1235,7 +1235,7 @@ fn the_doors_no_anchor_exits_each_end_in_a_refusal() {
                 TxSlot::Lone,
                 &view,
                 &RuleSet::GENESIS,
-                &shekyl_network::HARNESS_NETWORK_ID,
+                &shekyl_network::ChainNetwork::HARNESS,
                 proven,
                 FormAttempt::FIRST,
             ) {
@@ -1266,7 +1266,7 @@ fn the_doors_no_anchor_exits_each_end_in_a_refusal() {
         let mut coverage = RuleCoverage::EMPTY;
         let cx = TxContext::derive(&in_window, TxSlot::Lone, &mut coverage)
             .expect("a spend")
-            .on_network(crate::HARNESS_NETWORK_ID);
+            .on_network(crate::HARNESS_NETWORK);
         assert!(
             !matches!(judge_proofs(&cx, &claims, &mut coverage), Ok(None)),
             "a claimed reference is verified, not skipped"

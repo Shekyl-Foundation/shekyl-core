@@ -416,6 +416,7 @@ impl Node {
             spend_public: address.spend,
             x25519_pk: address.x25519,
             ml_kem_ek: address.ml_kem.clone(),
+            claim_anchor: address.claim_anchor,
         });
         let miner_address = mine_address
             .map(|address| MiningAddress::decode(&address.text, nettype))
@@ -1162,7 +1163,7 @@ fn start_pool_owner(
     let pool = {
         let snap = store.begin_read()?;
         let view = SnapshotView::new(&snap);
-        Pool::empty(&view, rules.trust().network_id())
+        Pool::empty(&view, rules.trust().network())
             .map_err(|error| OpenError::Pool(format!("{error:?}")))?
     };
     let events: shekyl_mempool::owner::EventSink = Arc::new({

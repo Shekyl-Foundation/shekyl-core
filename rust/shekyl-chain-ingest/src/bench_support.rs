@@ -519,7 +519,7 @@ impl BlockPath {
     #[cfg(feature = "harness")]
     #[must_use]
     pub fn proofs_s(&self, candidate: &Candidate, claimed: &Claimed) -> f64 {
-        let network = self.rules.trust().network_id();
+        let network = self.rules.trust().network();
         let started = Instant::now();
         for (n, tx) in candidate.transactions.iter().enumerate() {
             assert!(
@@ -704,7 +704,7 @@ where
         claimed.height,
         &bundles,
         &claimed.rule_set,
-        &formed.network_id(),
+        formed.network().id(),
     )
     .unwrap_or_else(|fault| panic!("the section at {}: {fault:?}", claimed.height));
     let judging = started.elapsed();
@@ -853,7 +853,7 @@ fn formed_under<S: Substrate<Fault = std::convert::Infallible>>(
             seed: claimed.seed,
             target: claimed.target,
             references: &claimed.references,
-            network: rules.trust().network_id(),
+            network: rules.trust().network(),
         },
         clock,
         FormAttempt::FIRST,

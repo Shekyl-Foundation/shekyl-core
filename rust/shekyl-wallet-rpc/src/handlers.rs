@@ -387,6 +387,7 @@ mod tests {
             [0xAA; 32],
             [0xBB; 32],
             [0xEE; 48],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             vec![0xCC; 1184],
         )
         .encode()
@@ -406,8 +407,8 @@ mod tests {
     #[tokio::test]
     async fn check_tx_proof_is_wallet_less_and_gates_on_params_first() {
         // No wallet is open; the wallet-less check must NOT answer
-        // WalletClosed. With an undecodable address it refuses -29100
-        // before dialing the (unreachable) test daemon.
+        // WalletClosed. With an undecodable address it refuses -29137
+        // ADDRESS_DAMAGED before dialing the (unreachable) test daemon.
         let tenants = test_tenants();
         let err = dispatch(
             &tenants,
@@ -417,7 +418,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(err.code(), WalletRpcErrorCode::InvalidRecipient);
+        assert_eq!(err.code(), WalletRpcErrorCode::AddressDamaged);
     }
 
     /// Both note methods are routed, not RESERVED.

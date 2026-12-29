@@ -30,6 +30,11 @@ pub(crate) fn derive_bundle(p_slot: u32) -> ArchivalPKeys {
     derive_archival_p_keys(
         &TEST_SEED,
         &derive_exit_keys(&TEST_SEED, Network::Mainnet, p_slot).expect("exit keys derive"),
+        &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+            &TEST_SEED,
+            Network::Mainnet,
+            p_slot,
+        ),
     )
     .expect("oracle derivation succeeds on mainnet")
 }
@@ -70,7 +75,7 @@ pub(crate) fn spawn_over_on(
         bonded,
         active.map(PSlot::from_raw),
         ephemeral_body_store(),
-        shekyl_network::HARNESS_NETWORK_ID,
+        shekyl_network::ChainNetwork::HARNESS,
         prover,
     )
 }
@@ -113,9 +118,12 @@ pub(crate) fn constructed_record_with_entry(
             .output_positions(usize::try_from(index_in_transaction).unwrap() + 1)
             .at(index_in_transaction)
             .unwrap(),
-        &keys.custody.x25519_pk,
-        &keys.custody.ml_kem_ek,
-        keys.custody.spend_pk.as_canonical_bytes(),
+        shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+            keys.custody.spend_pk.as_canonical_bytes(),
+            &keys.custody.x25519_pk,
+            &keys.custody.ml_kem_ek,
+            *keys.payment_destination().anchor(),
+        ),
         amount,
     )
     .expect("fixture output constructs");

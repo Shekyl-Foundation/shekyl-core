@@ -90,15 +90,14 @@ pub(crate) fn construct_vouts_to_base(
     mut capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
+    // The persona's payment destination is the recipient
+    // (`PQ_OUTPUT_KEY_CUSTODY.md` §12.4).
+    let destination = keys.payment_destination();
+    let recipient = destination.recipient();
     let recipients: Vec<Recipient<'_>> = amounts
         .iter()
         .map(|&amount| Recipient {
-            payee: Payee::Single {
-                spend_key: keys.custody.spend_pk.as_canonical_bytes(),
-                view_x25519: &keys.custody.x25519_pk,
-                ml_kem_ek: &keys.custody.ml_kem_ek,
-                label_plaintext: &label,
-            },
+            payee: Payee::solo(recipient, &label),
             amount,
         })
         .collect();

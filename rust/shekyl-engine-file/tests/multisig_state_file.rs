@@ -38,6 +38,7 @@ fn group_address(fill: u8) -> MultisigAddressPayload {
         2,
         [fill; 32],
         [fill.wrapping_add(1); 32],
+        [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
         vec![fill; HYBRID_KEM_PUBKEY_LEN],
         (1..=N)
             .map(|k| vec![fill + k; HYBRID_KEM_PUBKEY_LEN])

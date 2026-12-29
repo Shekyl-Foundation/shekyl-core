@@ -136,10 +136,10 @@ async fn two_spends_connect_and_the_per_slot_rows_record() {
 async fn seeded_spenders_build_byte_identical_spends_that_connect() {
     let mut scenario = Scenario::open("spend-seeded");
     let mined = scenario.mine(AT).await;
-    let network = scenario.network_id();
+    let network = scenario.network();
     let wallet = scenario.wallet();
     let fee = Family::Main.fee();
-    let spender = Spender::on(network, &mined);
+    let spender = Spender::on(*network.id(), &mined);
     let build = |seed: &[u8; 32]| {
         let mut plan = SpendPlan::from_seed(seed);
         let first = plan.next_spend();
@@ -206,7 +206,7 @@ async fn seeded_spenders_build_byte_identical_spends_that_connect() {
     let resigned =
         spender
             .drawing(resign_seeds)
-            .signed_under(&a, wallet, h(0), h(AT), None, &network);
+            .signed_under(&a, wallet, h(0), h(AT), None, network.id());
     let mut resigns_again = SpendPlan::from_seed(&[7u8; 32]);
     let _first = resigns_again.next_spend();
     let _second = resigns_again.next_spend();
@@ -216,7 +216,7 @@ async fn seeded_spenders_build_byte_identical_spends_that_connect() {
         h(0),
         h(AT),
         None,
-        &network,
+        network.id(),
     );
     assert_eq!(
         resigned.serialize(),
@@ -228,7 +228,7 @@ async fn seeded_spenders_build_byte_identical_spends_that_connect() {
         a.serialize(),
         "a re-sign draws its own seeds"
     );
-    let resigned_from_os = spender.signed_under(&a, wallet, h(0), h(AT), None, &network);
+    let resigned_from_os = spender.signed_under(&a, wallet, h(0), h(AT), None, network.id());
     assert_ne!(
         resigned.serialize(),
         resigned_from_os.serialize(),

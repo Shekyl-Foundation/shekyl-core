@@ -16,7 +16,7 @@
 //! verifier will not size. A caller that is timing the verify refuses that
 //! arm. Returning a bool would count it as verified.
 
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_wire::Transaction;
 
 use crate::block::{ReferenceClaims, VerifiedReference};
@@ -34,7 +34,7 @@ use crate::verdict::{TxSlot, Verdict};
 pub fn listed_proof(
     tx: &Transaction,
     n: usize,
-    network: NetworkId,
+    network: ChainNetwork,
     claims: &ReferenceClaims,
 ) -> Verdict<Option<VerifiedReference>> {
     let mut coverage = RuleCoverage::EMPTY;

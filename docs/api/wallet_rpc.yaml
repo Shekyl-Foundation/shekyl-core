@@ -1090,6 +1090,20 @@ info:
   # what it was; a client that names the codes in its own source renames
   # them with this version. Messages, data and meanings are unchanged.
   # api_version stays 1.
+  #
+  # 0.63.0 (follows 0.62.0): an address string that is refused answers
+  # one of eight codes, one per thing its holder should do
+  # (shekyl_address::AddressClass): -29135 ADDRESS_EARLIER_VERSION,
+  # -29136 ADDRESS_OTHER_NETWORK, -29137 ADDRESS_DAMAGED, -29138
+  # ADDRESS_SPLICED, -29139 ADDRESS_DISPLAY_ONLY, -29140
+  # ADDRESS_LATER_VERSION, -29141 ADDRESS_FOREIGN, -29142
+  # ADDRESS_UPPERCASE. Build, the transaction
+  # and reserve proofs, and verify_message's signer address answer them:
+  # build and the proofs answered -29100, and verify_message -32602.
+  # -29100 INVALID_RECIPIENT stays for a request that cannot be paid for
+  # another reason. A client that matched -29100 for a bad address adds
+  # the eight arms. api_version stays 1.
+  #
   # 0.65.0 (follows 0.64.0): operator_alarm gains the condition
   # serve-socket and its alarm serve-socket-refused {cause}: the persona's
   # host did not start because it could not make the socket its onion
@@ -1467,6 +1481,14 @@ components:
         - -29132   # SAVE_RENAME_UNCONFIRMED
         - -29133   # SAVE_INTERNAL_FAULT
         - -29134   # SAVE_ON_NETWORK_DRIVE
+        - -29135   # ADDRESS_EARLIER_VERSION
+        - -29136   # ADDRESS_OTHER_NETWORK
+        - -29137   # ADDRESS_DAMAGED
+        - -29138   # ADDRESS_SPLICED
+        - -29139   # ADDRESS_DISPLAY_ONLY
+        - -29140   # ADDRESS_LATER_VERSION
+        - -29141   # ADDRESS_FOREIGN
+        - -29142   # ADDRESS_UPPERCASE
         # -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused
         # a refresh or rescan while another scan ran. The sync leg is the
         # wallet's only scanner and a refresh is a request to it, so there
@@ -1750,11 +1772,16 @@ components:
                                           read is not refused: every open
                                           makes it mode 0600. Unix only
 
-          -29100 INVALID_RECIPIENT        build/proofs: the address is not
-                                          one this wallet can pay, including
-                                          a solo address or a group whose
-                                          points or KEM no payment can be
-                                          made to (refused before selection)
+          -29100 INVALID_RECIPIENT        build: the request cannot be paid
+                                          for a reason other than how an
+                                          address string decodes: no
+                                          recipient, a group address of
+                                          another network, a solo address
+                                          or a group whose points or KEM no
+                                          payment can be made to, a rid the
+                                          label cannot echo (refused before
+                                          selection). A refused address
+                                          string answers -29135..-29142
           -29101 INSUFFICIENT_FUNDS       build and stake: the balance does
                                           not cover it. data: {"required":
                                           "...", "shortfall": "..."}, atomic
@@ -2034,6 +2061,47 @@ components:
                                           wallet sent nothing — move the
                                           wallet to a local drive and
                                           submit again, or discard
+          -29135 ADDRESS_EARLIER_VERSION  build/proofs/verify_message: the
+                                          address was written by an earlier
+                                          Shekyl version (it decodes whole
+                                          in the earlier layout, every
+                                          checksum valid) — ask its owner
+                                          for a current one. -29135..-29142
+                                          are the address classes, one code
+                                          each; a refused address string
+                                          answers exactly one
+          -29136 ADDRESS_OTHER_NETWORK    the same methods: an address of
+                                          another Shekyl network — check
+                                          which network was meant. An
+                                          earlier-version address of
+                                          another network answers this
+          -29137 ADDRESS_DAMAGED          the same methods: the string was
+                                          changed or cut (a checksum, a
+                                          length, the segment count, its
+                                          encoding, mixed case) — copy it
+                                          again from its source
+          -29138 ADDRESS_SPLICED          the same methods: every segment
+                                          decodes, but the PQC segments are
+                                          not the classical segment's (the
+                                          ek-binding tag fails) — do not
+                                          pay it; get the address again
+                                          from its source
+          -29139 ADDRESS_DISPLAY_ONLY     the same methods: the display
+                                          form, which carries no
+                                          encapsulation key — ask for the
+                                          full address
+          -29140 ADDRESS_LATER_VERSION    the same methods: an address
+                                          version this wallet does not read
+                                          — update the wallet
+          -29141 ADDRESS_FOREIGN          the same methods: a string whose
+                                          prefix is no Shekyl network's
+          -29142 ADDRESS_UPPERCASE        the same methods: a complete
+                                          address written entirely in
+                                          capitals, valid once lowercased —
+                                          write it in lowercase. Mixed case
+                                          is -29137. Another network, the
+                                          display form or an earlier
+                                          version answers its own code first
           -29200 REFRESH_IN_PROGRESS      RETIRED (0.41.0), never reused:
                                           the sync leg is the only scanner
           -29201 DAEMON_UNREACHABLE       refresh/rescan/proofs/build: the
@@ -5641,10 +5709,12 @@ components:
     # the daemon. It is constant-time with respect to NOTHING — every
     # input is public; do not add timing hardening here.
     #
-    # Error taxonomy (the contract-level fact of this section): shape
-    # errors are -32602 (malformed signature string, undecodable or
-    # classical-only address — shape-first, the get_transfer_by_id
-    # precedent); every other outcome is an ANSWER with its own code:
+    # Error taxonomy (the contract-level fact of this section): a
+    # malformed signature string is -32602 (shape-first, the
+    # get_transfer_by_id precedent); a refused address answers its
+    # class's code, -29135..-29142, the classical-only display form
+    # -29139 ADDRESS_DISPLAY_ONLY; every other outcome is an ANSWER with
+    # its own code:
     # -29800 not-by-that-address, -29801 corrupted paste, -29802
     # unknown scheme. The signature string is judged BEFORE the
     # address, so the paste taxonomy is a property of the paste alone.
@@ -5694,7 +5764,9 @@ components:
         address. Works with no wallet open; reads only the server's
         network binding (the address must belong to it). Requires the
         FULL address form — the classical-only display form cannot
-        reconstruct the bound segment the signature covers (-32602).
+        reconstruct the bound segment the signature covers (-29139
+        ADDRESS_DISPLAY_ONLY). A refused address answers its class's code,
+        -29135..-29142.
       properties:
         address:
           type: string

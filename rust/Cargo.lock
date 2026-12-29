@@ -2700,7 +2700,6 @@ dependencies = [
  "bech32",
  "serde",
  "serde_json",
- "shekyl-crypto-hash",
  "shekyl-encoding",
  "shekyl-network",
  "tempfile",
