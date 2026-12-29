@@ -39,7 +39,7 @@ const POOL_PERMITS: usize = 4;
 pub fn start_pool(store: &Arc<ChainStore>, rules: ChainRules, shown: &Arc<Notify>) -> OwnerThread {
     let pool = {
         let snap = store.begin_read().expect("the store reads");
-        Pool::empty(&SnapshotView::new(&snap), rules.trust().network_id())
+        Pool::empty(&SnapshotView::new(&snap), rules.trust().network())
             .expect("the pool's limits read")
     };
     let budget = Budget::new(NonZeroUsize::new(POOL_PERMITS).expect("non-zero"));
