@@ -129,6 +129,14 @@ in the run that stays on one block for minutes while others move on is
 recorded, with the time and the block, and reported: a watcher reads every
 node's block count each 30 s and flags a node left on one block for 3
 minutes while another has moved past it (`stuck.sh` beside `go.sh`).
+**Changed 2026-12-29, before the run:** the watcher at `shekyl-dev`
+`111b34ef` timed how long a node's own count had not changed, and flagged
+a node at 16:21Z that was one reading behind the first node to connect a
+block after a gap of more than 3 minutes; all eight nodes agreed seconds
+later. At `b3a66f17` it times how long a node has been below the highest
+count; its test covers both cases and its red edit, the old rule, was run
+red. It runs again after each report, every report kept, for the whole 48
+hours (Rick, 2026-12-29).
 
 - **`paced`:** `dev` as it is.
 - **`unpaced`:** `dev` with one line changed, kept beside this record as
@@ -265,6 +273,28 @@ before the run; its time is added here when it is done.
 **Ruled 2026-12-29:** that one fill is enough for a start at 2026-12-30
 00:00Z. If the start slips by more than a day, the six wallets on each
 load host are filled again before it, with outputs of 60 SKL.
+**Done 2026-12-29:** the fill went out in the `low` step from 18:03Z to
+19:08Z, 24 transactions, all accepted: 43, 38, 100 and 90 new outputs on
+the four load hosts, mature before the run.
+
+**Read 2026-12-29, before the run, at Rick's ask: why some wallets on two
+load hosts hold more than 80 outputs** that can each fund a send. Not
+top-ups (none was made) and not the fill (it gave those wallets nothing,
+as they held more than 40). The harness's own splits: on those two hosts
+the start funding was paid inside the `high` step from 14:00Z, and the
+load began at once. `plan()` counts a wallet's mature outputs against the
+band, so a wallet whose start outputs had not matured read 1 to 7, below
+the band's floor of 8, and split itself into 15 outputs; those were
+immature too, and the next plan split again. Each wallet made 1 to 13
+splits, from 15:30Z to 15:58Z, and two wallets one more each in the
+`low` step. The wallets' outputs over 1.3 SKL, confirmed and mature, at
+19:15Z: 73, 109, 24, 42, 3 and 71 on one host, 51, 31, 104, 108, 17 and
+114 on the other; up to 112 in a wallet came from its own splits, and
+none in the one wallet there that the fill reached. The other
+two load hosts were funded after that step and hold 2 to 54. The harness
+counts only unspent outputs; spent ones are not in its count. The load is
+not changed: those wallets plan consolidations (`above band`) until they
+are back inside the band, and the run reports them per step.
 
 **The own sends.** Each measuring host runs TRC-1's wallet send loop
 (`infrastructure/trc1/send_loop.py`, `--min-wait 120 --max-wait 240`): one
