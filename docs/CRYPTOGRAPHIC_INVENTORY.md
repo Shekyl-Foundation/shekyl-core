@@ -420,9 +420,18 @@ multisig member's claim keys take the account's two infos over its own
 salts and 53 infos, and the five mechanisms total 153 (158 with the two
 micro-buckets).
 
+The serving socket's cutover (`SH-7`, `SERVE_TARGET_SOCKET.md` §4.4) adds
+one mechanism-1 customization, `shekyl/serve-socket-name-v1`: the first
+12 bytes of cSHAKE256 over the network id and the persona's onion key
+name the persona's serving socket (`shekyl-p-serve`,
+`ServeSocketName::derive`). It is a file name on the persona's own
+computer, never sent and never read as evidence of anything. Mechanism 1
+is 64, and the five mechanisms total 154 (159 with the two
+micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
-| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 63 | 0 |
+| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 64 | 0 |
 | 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 53 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
@@ -435,7 +444,7 @@ three info labels (`shekyl-ed25519-spend/-view/-ml-kem-768`) are reused by the w
 derivation and the harness fixture wallet's test-only derivation, which differ only by
 salt — legitimately distinct, not a collision.
 
-**Frozen vs. live.** 15 of the 153 are **frozen-inherited** (mech-3: the FROST
+**Frozen vs. live.** 15 of the 154 are **frozen-inherited** (mech-3: the FROST
 ciphersuite id/context, the SAL-multisig transcript root and four of `shekyl-frost`'s own labels; mech-5: the FCMP++
 generator and Bulletproof(+) DSTs). Frozen strings are byte-identical to the
 un-vendored upstream, are pinned by derived-output KATs, and are **rule-93
