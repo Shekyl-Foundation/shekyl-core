@@ -93,6 +93,17 @@ at toolchain 1.97.1 with `cargo xtask build`, `--measurement-spans` for the
 measuring builds; the floor device built its own. The `unpaced` source
 differs from `dev` by the patch beside this record and nothing else, and
 the two builds' wallet servers are the same bytes.
+**Re-named 2026-12-29, before the run:** `dev` `0a6d688641`, #2140's
+merge, which also holds #2118. At `000647c81e` a node fetched each block's
+transactions twice, once by asking the announcer for them and once with
+the block's body, about 2.0 times their size on every measuring host,
+which slowed blocks and added traffic to the links this run reads (Rick,
+2026-12-28). #2140 fills an announced block from the node's pool and asks
+only for what the pool lacks. Both builds are made again from this commit,
+built and patched as above, on the same hosts. What had been read at
+`000647c81e`: the warm-up's structure only, per block (seconds behind,
+bytes received against the block's transactions) and the rehearsal's send
+groups; no texture or catch figure.
 
 - **`paced`:** `dev` as it is.
 - **`unpaced`:** `dev` with one line changed, kept beside this record as
