@@ -308,6 +308,45 @@ mod tests {
         }
     }
 
+    /// An owned create gives the staged file its owner and mode through
+    /// the creating handle: a link put at the staged name before the commit
+    /// leaves its target's mode as it was, and the file it replaced was
+    /// already the owner's, `0600`. Changing to another owner needs the
+    /// superuser, so this names this account. Red edit: set the mode by the
+    /// staged path in the commit.
+    #[cfg(unix)]
+    #[test]
+    fn an_owned_create_changes_only_its_own_file() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let meta = std::fs::metadata(dir.path()).unwrap();
+        let owner = crate::private_file::Owner {
+            uid: meta.uid(),
+            gid: meta.gid(),
+        };
+        let live = dir.path().join("store");
+        let staged =
+            StagedWrite::<Create>::create_owned(&live, NEW, Access::OwnerOnly, owner).unwrap();
+        let made = std::fs::symlink_metadata(creating(&live)).unwrap();
+        assert_eq!((made.uid(), made.gid()), (owner.uid, owner.gid));
+        assert_eq!(made.mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(creating(&live)).unwrap(), NEW);
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("target");
+        std::fs::write(&target, OLD).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::remove_file(creating(&live)).unwrap();
+        std::os::unix::fs::symlink(&target, creating(&live)).unwrap();
+        drop(staged.commit());
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().mode() & 0o777,
+            0o644,
+            "the target's mode is untouched"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), OLD);
+    }
+
     /// The refusal is the system's at the last step, not a look beforehand:
     /// a file that appears between the write and the commit is kept.
     #[test]
