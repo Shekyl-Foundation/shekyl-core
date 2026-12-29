@@ -29,12 +29,17 @@ pub(super) fn page_size() -> usize {
     PAGE
 }
 
+/// The body alone, as an allocation of its own: a slot's address then
+/// carries the body's bounds, so a run off either end of the body is out of
+/// bounds to Miri, as the guard pages make it a fault outside Miri. There
+/// are no guard pages to allocate.
 #[allow(unsafe_code)]
-pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
-    let layout = Layout::from_size_align(total, page).map_err(|_| OsFailure::no_code(Step::Map))?;
-    // SAFETY: `total` is at least three pages, so the layout is not empty.
-    let base = unsafe { alloc_zeroed(layout) };
-    NonNull::new(base).ok_or(OsFailure::no_code(Step::Map))
+pub(super) fn map(body_len: usize, _total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
+    let layout =
+        Layout::from_size_align(body_len, page).map_err(|_| OsFailure::no_code(Step::Map))?;
+    // SAFETY: the body is at least one page, so the layout is not empty.
+    let body = unsafe { alloc_zeroed(layout) };
+    NonNull::new(body).ok_or(OsFailure::no_code(Step::Map))
 }
 
 #[allow(clippy::unnecessary_wraps, reason = "the platforms' signature")]
@@ -65,11 +70,11 @@ pub(super) fn wipe(body: NonNull<u8>, len: usize) {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn unmap(base: NonNull<u8>, total: usize) {
-    if let Ok(layout) = Layout::from_size_align(total, PAGE) {
-        // SAFETY: `base` came from `alloc_zeroed` with this layout and is
+pub(super) fn unmap(body: NonNull<u8>, body_len: usize, page: usize) {
+    if let Ok(layout) = Layout::from_size_align(body_len, page) {
+        // SAFETY: `body` came from `alloc_zeroed` with this layout and is
         // freed once, at its owner's drop.
-        unsafe { dealloc(base.as_ptr(), layout) };
+        unsafe { dealloc(body.as_ptr(), layout) };
     }
 }
 

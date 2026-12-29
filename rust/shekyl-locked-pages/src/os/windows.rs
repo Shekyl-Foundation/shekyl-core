@@ -51,9 +51,10 @@ pub(super) fn page_size() -> usize {
 }
 
 /// Reserve and commit `total` bytes, readable and writable, then take every
-/// access from the first page and the last.
+/// access from the first page and the last; the body, `body_len` bytes one
+/// page in, is returned.
 #[allow(unsafe_code)]
-pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
+pub(super) fn map(body_len: usize, total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
     // SAFETY: a fresh allocation at an address of the system's choosing.
     let base = unsafe {
         VirtualAlloc(
@@ -84,10 +85,15 @@ pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
     };
     if !guarded {
         let failure = failed(Step::Guard);
-        unmap(base, total);
+        // SAFETY: as above: the allocation just made, which nothing refers
+        // to. `MEM_RELEASE` takes a size of zero.
+        let _ = unsafe { VirtualFree(base.as_ptr().cast::<c_void>(), 0, MEM_RELEASE) };
         return Err(failure);
     }
-    Ok(base)
+    debug_assert_eq!(total, body_len + 2 * page);
+    // SAFETY: one page in is inside the allocation, which is `total` bytes,
+    // at least three pages.
+    Ok(unsafe { base.add(page) })
 }
 
 #[allow(unsafe_code)]
@@ -151,10 +157,11 @@ pub(super) fn wipe(body: NonNull<u8>, len: usize) {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn unmap(base: NonNull<u8>, _total: usize) {
-    // SAFETY: `base` is an allocation this module made, released once, at
-    // its owner's drop. `MEM_RELEASE` takes a size of zero.
-    let _ = unsafe { VirtualFree(base.as_ptr().cast::<c_void>(), 0, MEM_RELEASE) };
+pub(super) fn unmap(body: NonNull<u8>, _body_len: usize, page: usize) {
+    // SAFETY: `body` is one page into an allocation `map` made, released
+    // once, at its owner's drop. `MEM_RELEASE` takes the allocation's base
+    // and a size of zero.
+    let _ = unsafe { VirtualFree(body.as_ptr().sub(page).cast::<c_void>(), 0, MEM_RELEASE) };
 }
 
 /// A Windows process sets its own working set, which bounds what it may

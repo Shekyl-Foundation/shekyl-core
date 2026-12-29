@@ -45,9 +45,10 @@ pub(super) fn page_size() -> usize {
 }
 
 /// Map `total` bytes, readable and writable, then take every access from
-/// the first page and the last.
+/// the first page and the last; the body, `body_len` bytes one page in, is
+/// returned.
 #[allow(unsafe_code)]
-pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
+pub(super) fn map(body_len: usize, total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
     // SAFETY: an anonymous private mapping at an address of the kernel's
     // choosing; nothing of ours is at the address it returns.
     let base = unsafe {
@@ -77,10 +78,14 @@ pub(super) fn map(total: usize, page: usize) -> Result<NonNull<u8>, OsFailure> {
     };
     if !guarded {
         let failure = failed(Step::Guard);
-        unmap(base, total);
+        // SAFETY: as above: the mapping just made, which nothing refers to.
+        let _ = unsafe { libc::munmap(base.as_ptr().cast::<c_void>(), total) };
         return Err(failure);
     }
-    Ok(base)
+    debug_assert_eq!(total, body_len + 2 * page);
+    // SAFETY: one page in is inside the mapping, which is `total` bytes,
+    // at least three pages.
+    Ok(unsafe { base.add(page) })
 }
 
 #[allow(unsafe_code)]
@@ -122,16 +127,33 @@ pub(super) fn keep_out_of_dumps(body: NonNull<u8>, len: usize) -> Result<(), OsF
     }
 }
 
-/// macOS has no per-page core-dump mark. The process's core limit, which
-/// `harden_process` sets to zero, is what keeps the body out of a core
-/// file there.
+/// macOS has no per-page core-dump mark. The process's core limit is what
+/// keeps the body out of a core file there, so the step succeeds only when
+/// the hard limit is zero (`harden_process` sets soft and hard to zero; a
+/// soft limit alone could be raised again). Otherwise it fails with no
+/// system code, and a desk wallet reports itself unprotected for as long
+/// as that is true (`LS-Q3`).
 #[cfg(target_os = "macos")]
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "one signature for every platform; Linux and FreeBSD can fail here"
-)]
 pub(super) fn keep_out_of_dumps(_body: NonNull<u8>, _len: usize) -> Result<(), OsFailure> {
-    Ok(())
+    if core_limit_is_zero() {
+        Ok(())
+    } else {
+        Err(OsFailure::no_code(Step::ExcludeFromDump))
+    }
+}
+
+/// Whether this process's hard core limit is zero; `false` when it cannot
+/// be read.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn core_limit_is_zero() -> bool {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit` writes the struct it is given.
+    let read = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit) };
+    read == 0 && limit.rlim_max == 0
 }
 
 pub(super) fn unregister_exclusion(_body: NonNull<u8>) {}
@@ -180,11 +202,17 @@ pub(super) fn wipe(body: NonNull<u8>, len: usize) {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn unmap(base: NonNull<u8>, total: usize) {
-    // SAFETY: `base` and `total` are a mapping this module made, unmapped
-    // once, at its owner's drop. A failure leaves the pages mapped and
-    // wiped; there is nothing further to do with it.
-    let _ = unsafe { libc::munmap(base.as_ptr().cast::<c_void>(), total) };
+pub(super) fn unmap(body: NonNull<u8>, body_len: usize, page: usize) {
+    // SAFETY: `body` is one page into a mapping `map` made of a guard page,
+    // `body_len` bytes and a guard page; it is unmapped once, at its owner's
+    // drop. A failure leaves the pages mapped and wiped; there is nothing
+    // further to do with it.
+    let _ = unsafe {
+        libc::munmap(
+            body.as_ptr().sub(page).cast::<c_void>(),
+            body_len + 2 * page,
+        )
+    };
 }
 
 #[allow(unsafe_code)]

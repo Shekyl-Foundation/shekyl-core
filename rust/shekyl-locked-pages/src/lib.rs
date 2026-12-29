@@ -27,6 +27,11 @@
 //! no bookkeeping inside a slot; which slots are free is recorded in
 //! ordinary memory outside the arena, and a free slot holds zeros.
 //!
+//! **A forked child must exec or exit without touching any handle.** In a
+//! child the arena's body is zeros (Linux, FreeBSD) or unmapped (macOS), so
+//! a handle there refers to bytes that are no longer its value. Nothing in
+//! the tree forks without an exec.
+//!
 //! Every system call is in the `os` module, each item there allowing
 //! `unsafe_code` for itself; the handles' pointer reads are in `slot`, item
 //! by item (rule 145).
@@ -250,6 +255,8 @@ pub struct Arena {
     mapping: Mapping,
     classes: Vec<Class>,
     protection: Protection,
+    /// The working-set minimum the arena's was added to (Windows).
+    margin: Option<usize>,
 }
 
 impl core::fmt::Debug for Arena {
@@ -257,6 +264,7 @@ impl core::fmt::Debug for Arena {
         f.debug_struct("Arena")
             .field("locked_len", &self.mapping.body_len())
             .field("protection", &self.protection)
+            .field("margin", &self.margin)
             .finish_non_exhaustive()
     }
 }
@@ -318,6 +326,7 @@ impl Arena {
         let needed = Some(mapping.body_len());
 
         let mut first = None;
+        let mut margin = None;
         let mut step = |result: Result<(), OsFailure>| -> Result<(), Refusal> {
             if let Err(failure) = result {
                 let refused = refusal(failure, needed);
@@ -330,7 +339,7 @@ impl Arena {
             }
             Ok(())
         };
-        step(raise_working_set(mapping.body_len()))?;
+        step(raise_working_set(mapping.body_len()).map(|raised_from| margin = raised_from))?;
         step(mapping.lock())?;
         step(mapping.keep_out_of_dumps())?;
         step(mapping.wipe_in_children())?;
@@ -355,6 +364,7 @@ impl Arena {
             mapping,
             classes,
             protection,
+            margin,
         })
     }
 
@@ -363,6 +373,13 @@ impl Arena {
     /// runs (`LS-Q3`).
     pub fn protection(&self) -> Protection {
         self.protection
+    }
+
+    /// The margin the arena's working-set minimum was raised over: the
+    /// process's own minimum before the arena (Windows, `LS-Q5`). `None`
+    /// where there is no working set, or the raise failed.
+    pub fn working_set_margin(&self) -> Option<usize> {
+        self.margin
     }
 
     /// The bytes the arena holds locked: its body, a whole number of pages.
@@ -470,17 +487,20 @@ fn refusal(failure: OsFailure, needed: Option<usize>) -> Refusal {
 
 /// On Windows, raise the working-set minimum by the arena's length before
 /// locking it: `VirtualLock` locks at most the minimum, less a few pages.
-/// The new minimum is the process's minimum before the arena, the margin
-/// `LS-Q5` names, plus the arena; the maximum is raised to match when it is
-/// lower. Elsewhere there is no working set to raise.
-fn raise_working_set(len: usize) -> Result<(), OsFailure> {
+/// The new minimum is the process's minimum before the arena (the margin
+/// `LS-Q5` names) plus the arena's length; the maximum is raised to match
+/// when it is lower. Returns the minimum it raised from, kept as
+/// [`Arena::working_set_margin`] so each run states its margin. Elsewhere
+/// there is no working set to raise, and it returns `None`.
+fn raise_working_set(len: usize) -> Result<Option<usize>, OsFailure> {
     let _held = WORKING_SET.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(current) = os::working_set() else {
-        return Ok(());
+        return Ok(None);
     };
-    let (min, max) = current?;
-    let min = min
+    let (before, max) = current?;
+    let min = before
         .checked_add(len)
         .ok_or(OsFailure::no_code(Step::WorkingSet))?;
-    os::set_working_set(min, max.max(min))
+    os::set_working_set(min, max.max(min))?;
+    Ok(Some(before))
 }

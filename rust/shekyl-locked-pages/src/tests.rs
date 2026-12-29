@@ -246,7 +246,7 @@ fn linux_reports_the_body_locked_marked_and_the_guards_inaccessible() {
             body_region.flags
         );
     }
-    for guard in [first.as_ptr().addr(), last.as_ptr().addr()] {
+    for guard in [first, last] {
         let region = find(guard);
         assert_eq!(region.perms, "---p", "the guard at {guard:#x}");
         assert!(region.end >= guard + page);
@@ -388,6 +388,10 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
 
     let arena = kept(&Plan::new().bytes::<4096>(2), OnRefusal::Refuse);
     assert_eq!(arena.protection(), Protection::Protected);
+    assert!(
+        arena.working_set_margin().is_some(),
+        "the minimum the arena raised from is kept"
+    );
     let (first, last, page) = arena.mapping().guards();
     let body = arena.mapping().body();
 
@@ -405,8 +409,8 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
         assert_ne!(written, 0, "VirtualQuery answered");
         info.Protect
     };
-    assert_eq!(protect(first.as_ptr()), PAGE_NOACCESS);
-    assert_eq!(protect(last.as_ptr()), PAGE_NOACCESS);
+    assert_eq!(protect(core::ptr::without_provenance(first)), PAGE_NOACCESS);
+    assert_eq!(protect(core::ptr::without_provenance(last)), PAGE_NOACCESS);
     assert_eq!(protect(body.as_ptr()), PAGE_READWRITE);
 
     let pages = arena.locked_len() / page;
@@ -427,4 +431,82 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
         assert_eq!(flags & 1, 1, "the page is in the working set");
         assert_eq!((flags >> 22) & 1, 1, "the page is locked");
     }
+}
+
+/// macOS: the body is kept out of a core file only by a hard core limit of
+/// zero, so an arena started with a core limit above zero reports itself
+/// unprotected at that step, and one started at zero does not. The limits
+/// are set in a child process, so no other test runs under them.
+#[cfg(all(target_os = "macos", not(miri)))]
+#[test]
+fn macos_a_core_limit_above_zero_is_unprotected() {
+    let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "tests::child_under_core_limits",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CORE_LIMIT_CHILD, "1")
+        .output()
+        .expect("the child runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "the child failed: {:?}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("test tests::child_under_core_limits ... ok"),
+        "the child test did not run: {stdout}"
+    );
+}
+
+#[cfg(all(target_os = "macos", not(miri)))]
+const CORE_LIMIT_CHILD: &str = "SHEKYL_LOCKED_PAGES_CORE_LIMIT_CHILD";
+
+/// The child of `macos_a_core_limit_above_zero_is_unprotected`. Without its
+/// parent's mark it does nothing: it is not a test of its own.
+#[cfg(all(target_os = "macos", not(miri)))]
+#[test]
+#[ignore = "the child process of the macOS core-limit test; run by its parent"]
+#[allow(unsafe_code)]
+fn child_under_core_limits() {
+    if std::env::var_os(CORE_LIMIT_CHILD).is_none() {
+        return;
+    }
+    let set = |soft: libc::rlim_t, hard: libc::rlim_t| {
+        let limit = libc::rlimit {
+            rlim_cur: soft,
+            rlim_max: hard,
+        };
+        // SAFETY: sets this child process's own core limit from a struct it
+        // reads.
+        let set = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const limit) };
+        assert_eq!(set, 0, "the child set its core limit");
+    };
+    // The dump step itself, on a mapping of its own: the arena records only
+    // the first step that fails, and on this host the lock may fail first.
+    let dump_step = || {
+        let mut mapping = os::Mapping::map(os::Backing::Anonymous, 1).expect("maps");
+        mapping.keep_out_of_dumps().map_err(|failure| failure.step)
+    };
+    let plan = Plan::new().bytes::<32>(1);
+
+    // A soft limit of zero under a hard limit above it can be raised again.
+    set(0, 1 << 20);
+    assert_eq!(dump_step(), Err(Step::ExcludeFromDump));
+    assert!(
+        matches!(
+            kept(&plan, OnRefusal::RunUnlocked).protection(),
+            Protection::Unprotected(_)
+        ),
+        "an arena with a hard core limit above zero reported protected"
+    );
+
+    // Soft and hard at zero, as `harden_process` sets them.
+    set(0, 0);
+    assert_eq!(dump_step(), Ok(()));
 }

@@ -24,7 +24,8 @@ use crate::Arena;
 ///
 /// There is no `Deref` and no `Clone`: the bytes are reached through
 /// [`LockedBytes::as_array`] and [`LockedBytes::as_array_mut`] and never
-/// copied by the handle. `Debug` prints the length only.
+/// copied by the handle. `Debug` prints the length only. A forked child
+/// must not touch it (see the crate's documentation).
 pub struct LockedBytes<const N: usize> {
     arena: &'static Arena,
     class: usize,
@@ -98,6 +99,11 @@ impl<const N: usize> core::fmt::Debug for LockedBytes<N> {
 ///
 /// Dropping the handle drops the `T` in place, then wipes the whole slot
 /// and gives it back. `Debug` prints the type's size only.
+///
+/// A forked child must exec or exit without touching it: there the slot
+/// holds zeros (Linux, FreeBSD) or is unmapped (macOS), and all-zero bytes
+/// need not be a valid `T`, so reading or dropping it would be undefined
+/// behaviour.
 pub struct Locked<T> {
     arena: &'static Arena,
     class: usize,

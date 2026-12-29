@@ -626,11 +626,14 @@ per-row page counts are the arena's own. The body is:
 
 - locked: `mlock`, or on Windows `VirtualLock` after the working-set
   minimum is raised by the body's length (`LS-Q5`: the process's own
-  minimum before the arena is the stated margin);
+  minimum before the arena is the stated margin, and
+  `Arena::working_set_margin` reports it for each run);
 - kept out of a core dump: `MADV_DONTDUMP` on Linux, `MADV_NOCORE` on
   FreeBSD, and on Windows an exclusion registered with Windows Error
-  Reporting and removed at the drop. macOS has no per-page mark, and its
-  dump exclusion is owed (§13);
+  Reporting and removed at the drop. macOS has no per-page mark: there the
+  step succeeds only when the process's hard core limit is zero, as
+  `harden_process` sets it, so an arena started before that reports itself
+  unprotected. Its read-back on macOS is owed (§13);
 - wiped in a forked child: `MADV_WIPEONFORK` on Linux, `INHERIT_ZERO` on
   FreeBSD, `VM_INHERIT_NONE` on macOS. Windows does not fork.
 
@@ -652,7 +655,9 @@ its value in place, wipes the slot and gives it back. Which slots are free
 is a list in ordinary memory, allocated at start with room for every slot,
 so no bookkeeping sits in a slot, live or free. `Debug` prints no byte.
 Handles borrow the arena for `'static`. The process's arena is never
-dropped, so no handle outlives its pages.
+dropped, so no handle outlives its pages. A forked child must exec or exit
+without touching a handle: its body is zeros or unmapped there, and
+all-zero bytes need not be a valid `T`.
 
 **Another backing (`LS-Q4`).** `os::Backing` names the kind of memory a
 mapping is made of, and has one kind, anonymous pages. Another kind is
@@ -664,9 +669,11 @@ through a slot's address (`slot.rs`) each allow it for themselves, with a
 `// SAFETY:` comment per block.
 
 **Miri (`LS-Q2`).** Miri cannot run `mmap` or `VirtualLock`. Under Miri
-the mapping is heap memory and every lock call succeeds (`os/heap.rs`), so
-Miri checks the arena's pointer work: slot offsets, alignment, wiping and
-each handle's borrows. `.github/workflows/miri.yml` runs the crate's tests
+the body is a heap allocation of its own and every lock call succeeds
+(`os/heap.rs`), so Miri checks the arena's pointer work: slot offsets,
+alignment, wiping and each handle's borrows. A run off either end of the
+body is out of that allocation, so Miri stops it where the guard pages
+would fault. `.github/workflows/miri.yml` runs the crate's tests
 under a dated nightly when the crate changes.
 
 **Tests.** Each test reads the system's own account where there is one:
@@ -676,8 +683,10 @@ under a dated nightly when the crate changes.
 - **Unix:** in a child process with `RLIMIT_MEMLOCK` at zero, `Refuse` is
   refused at the lock and `RunUnlocked` says why. The child fails if the
   lock was not refused, since root or `CAP_IPC_LOCK` would prove nothing.
-- **Windows:** `VirtualQuery` shows each guard `PAGE_NOACCESS`, and
-  `QueryWorkingSetEx` shows each body page locked.
+- **macOS:** in a child process, the dump step fails under a hard core
+  limit above zero and holds at zero.
+- **Windows:** `VirtualQuery` shows each guard `PAGE_NOACCESS`,
+  `QueryWorkingSetEx` shows each body page locked, and the margin is kept.
 - **Every platform, and under Miri:** a slot starts zero and is wiped when
   given back; a full length is refused and an unplanned one is not
   planned; slots are aligned and do not overlap; a held value is dropped
@@ -685,4 +694,6 @@ under a dated nightly when the crate changes.
 
 Each test was shown to fail with what it checks removed: on a build VM at
 `4d25d8d519`, eight edits each failed a test, and two edits each stopped
-Miri with undefined behaviour.
+Miri with undefined behaviour. A wipe 48 bytes past the body's last slot
+passed Miri while the guards were part of the body's allocation
+(`dd17e7872e`) and stopped it once the body was its own (`21d052df1f`).

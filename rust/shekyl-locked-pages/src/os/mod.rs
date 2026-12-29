@@ -11,7 +11,10 @@
 //! page. The guards are mapped with no access, so a read or a write that
 //! runs off either end of the body faults instead of reaching another
 //! mapping. Only the body is locked, kept out of core dumps and wiped in a
-//! forked child; the guards hold nothing.
+//! forked child; the guards hold nothing. The record keeps the body's
+//! address; each platform finds its guards from it. Under Miri the body is
+//! an allocation of its own, so a run off its end is out of bounds there
+//! too.
 //!
 //! [`Backing`] names the kind of memory a mapping is made of. There is one
 //! kind today, anonymous pages. `memfd_secret` was ruled out for now
@@ -65,8 +68,8 @@ impl OsFailure {
 /// The body's address is page-aligned and stays where it is until the
 /// mapping is dropped; moving the `Mapping` moves only this record.
 pub(crate) struct Mapping {
-    base: NonNull<u8>,
-    total: usize,
+    body: NonNull<u8>,
+    body_len: usize,
     page: usize,
     /// Whether the body was locked, so the drop unlocks only what it
     /// locked.
@@ -100,10 +103,10 @@ impl Mapping {
             .checked_mul(2)
             .and_then(|guards| body.checked_add(guards))
             .ok_or(too_long)?;
-        let base = platform::map(total, page)?;
+        let body = platform::map(body, total, page)?;
         Ok(Self {
-            base,
-            total,
+            body,
+            body_len: total - 2 * page,
             page,
             locked: false,
             excluded: false,
@@ -112,9 +115,7 @@ impl Mapping {
 
     /// The body's first byte.
     pub(crate) fn body(&self) -> NonNull<u8> {
-        // The body starts one page in; `map` made `total` at least three
-        // pages, so the offset is inside the mapping.
-        offset_by(self.base, self.page)
+        self.body
     }
 
     /// The address `offset` bytes into the body, for a run of `len` bytes
@@ -124,14 +125,13 @@ impl Mapping {
         if end > self.body_len() {
             return None;
         }
-        // The body starts one page in and `offset` is inside it, so the sum
-        // is inside the mapping.
-        Some(offset_by(self.base, self.page.checked_add(offset)?))
+        // `offset` is inside the body, as checked above.
+        Some(offset_by(self.body, offset))
     }
 
     /// The body's length in bytes, a whole number of pages.
     pub(crate) fn body_len(&self) -> usize {
-        self.total - 2 * self.page
+        self.body_len
     }
 
     /// Lock the body's pages in memory, out of swap.
@@ -160,11 +160,12 @@ impl Mapping {
     }
 
     /// The guard pages' addresses and the page length, for the tests that
-    /// read their protection back from the system (Linux and Windows).
+    /// read their protection back from the system (Linux and Windows). The
+    /// addresses are only passed to the system; nothing reads through them.
     #[cfg(all(test, not(miri), any(target_os = "linux", windows)))]
-    pub(crate) fn guards(&self) -> (NonNull<u8>, NonNull<u8>, usize) {
-        let last = self.total - self.page;
-        (self.base, offset_by(self.base, last), self.page)
+    pub(crate) fn guards(&self) -> (usize, usize, usize) {
+        let body = self.body.as_ptr().addr();
+        (body - self.page, body + self.body_len, self.page)
     }
 }
 
@@ -180,7 +181,7 @@ impl Drop for Mapping {
         if self.locked {
             platform::unlock(self.body(), self.body_len());
         }
-        platform::unmap(self.base, self.total);
+        platform::unmap(self.body, self.body_len, self.page);
     }
 }
 
@@ -206,15 +207,13 @@ pub(crate) fn set_working_set(min: usize, max: usize) -> Result<(), OsFailure> {
     platform::set_working_set(min, max)
 }
 
-/// `base` advanced by `by` bytes. Every caller passes an offset inside the
-/// mapping `base` starts: the body's start (one page in), a run that
-/// [`Mapping::at`] checked ends inside the body, or the last guard
-/// (`total - page`).
+/// `body` advanced by `by` bytes, for an offset [`Mapping::at`] checked is
+/// inside the body.
 #[allow(unsafe_code)]
-fn offset_by(base: NonNull<u8>, by: usize) -> NonNull<u8> {
-    // SAFETY: `by` is less than the mapping's length (see above), so the
-    // result is inside the same allocation and cannot be null.
-    unsafe { base.add(by) }
+fn offset_by(body: NonNull<u8>, by: usize) -> NonNull<u8> {
+    // SAFETY: `by` is less than the body's length, so the result is inside
+    // the body's allocation and cannot be null.
+    unsafe { body.add(by) }
 }
 
 /// `len` rounded up to a multiple of `page`, or `None` past `usize`.
