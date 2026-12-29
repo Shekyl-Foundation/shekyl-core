@@ -21,6 +21,11 @@ pub(crate) mod support {
     };
     use shekyl_units::AtomicUnits;
 
+    /// The claim anchor every output here is paid under. Nothing here scans
+    /// an output, so its record need only be well formed; any 32 bytes serve.
+    const TEST_CLAIM_ANCHOR: shekyl_crypto_pq::claim_key::ClaimAnchor =
+        shekyl_crypto_pq::claim_key::ClaimAnchor::from_wire_unverified([0xa5; 32]);
+
     const TEST_SEED: [u8; 32] = [7u8; 32];
     const TEST_TX_KEY: [u8; 32] = [11u8; 32];
 
@@ -83,9 +88,12 @@ pub(crate) mod support {
                 .ok_or("input amount overflow")?;
             let constructed = construct_output(
                 positions.at(u64::try_from(i).unwrap()).unwrap(),
-                &keys.keys().x25519_pk,
-                &keys.keys().ml_kem_ek,
-                &recipient,
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &recipient,
+                    &keys.keys().x25519_pk,
+                    &keys.keys().ml_kem_ek,
+                    TEST_CLAIM_ANCHOR,
+                ),
                 amount,
             )
             .map_err(|e| format!("construct_output: {e}"))?;
@@ -165,9 +173,12 @@ pub(crate) mod support {
                     .output_positions(usize::try_from(recipient_output_index + j).unwrap() + 1)
                     .at(recipient_output_index + j)
                     .unwrap(),
-                &keys.keys().x25519_pk,
-                &keys.keys().ml_kem_ek,
-                &recipient,
+                shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                    &recipient,
+                    &keys.keys().x25519_pk,
+                    &keys.keys().ml_kem_ek,
+                    TEST_CLAIM_ANCHOR,
+                ),
                 amount,
             )
             .map_err(|e| format!("output construct: {e}"))?;

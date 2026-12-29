@@ -218,7 +218,7 @@ fn judged(
     tx: &Transaction,
     chain: &Chain,
     connected: &Connected,
-    network: &NetworkId,
+    network: &shekyl_network::ChainNetwork,
     claims: &ReferenceClaims,
 ) -> Result<StatelessPass, shekyl_chain_rules::InvalidBlock> {
     judge_lone_stateless(
@@ -234,7 +234,7 @@ fn judged(
 async fn a_regtest_chain_never_validates_as_another_network() {
     let chain = regtest_chain("identity-locks").await;
     let rules = chain.scenario.rules;
-    let regtest = chain.scenario.network_id();
+    let regtest = chain.scenario.network();
 
     // Lock 1 — the levers. The chain's own pair is regtest's to pull and no
     // other network's.
@@ -283,7 +283,9 @@ async fn a_regtest_chain_never_validates_as_another_network() {
     // Lock 3 — signatures and proofs, transaction by transaction. The
     // chain's own body is CEN-I18's under every other id. The same
     // judgement, over that body re-signed for the other id, names the
-    // proof row.
+    // proof row. Each judgement keeps regtest's name beside the other id,
+    // so this lock is the id's: under another name too a bond post is
+    // CEN-J11's, which runs before the signatures.
     let mut judged_bodies = 0;
     for connected in &chain.blocks {
         for tx in &connected.listed {
@@ -295,7 +297,7 @@ async fn a_regtest_chain_never_validates_as_another_network() {
                 "the join's proof was verified against its claim"
             );
             for other in OTHERS {
-                let id = other.network_id();
+                let id = under_regtests_name(other.network_id());
                 match judged(tx, &chain, connected, &id, &claims) {
                     Err(refused) => assert_eq!(refused.rule, CenRow::I18, "{other}: {refused:?}"),
                     Ok(_) => panic!("{other}'s id passed a regtest body"),
@@ -307,7 +309,7 @@ async fn a_regtest_chain_never_validates_as_another_network() {
                 "one re-signed body per other network"
             );
             for signed in &chain.signed_for {
-                let id = signed.network.network_id();
+                let id = under_regtests_name(signed.network.network_id());
                 match judged(&signed.body, &chain, connected, &id, &claims) {
                     Err(refused) => {
                         assert_eq!(refused.rule, CenRow::J27, "{}: {refused:?}", signed.network);
@@ -327,4 +329,10 @@ async fn a_regtest_chain_never_validates_as_another_network() {
 
     // Lock 4 — the wire — is the transport's (module docs).
     chain.scenario.close().await;
+}
+
+/// Regtest's name beside the network id `id`: a judgement that differs from
+/// regtest's in the id alone.
+fn under_regtests_name(id: NetworkId) -> shekyl_network::ChainNetwork {
+    shekyl_network::ChainNetwork::for_tests(Network::Regtest.name_id(), id)
 }

@@ -63,7 +63,7 @@ use shekyl_chain_rules::{
 };
 use std::sync::Arc;
 
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::{BlockHeight, KeyImage};
 use shekyl_wire::Transaction;
 
@@ -303,7 +303,7 @@ pub fn stateless<'id, V: ChainView<'id>>(
     tx: &Transaction,
     chain: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     prior: Option<&StatelessPass>,
 ) -> Result<Result<StatelessPass, InvalidBlock>, Fault<V::Fault>> {
     let connecting = Tip::connecting_height(chain.tip().map_err(Fault::View)?.as_ref());
@@ -330,7 +330,7 @@ pub fn judge<'id, V: ChainView<'id>>(
     chain: &V,
     at: &AtTip,
     pool: &KeyImages,
-    network: &NetworkId,
+    network: &ChainNetwork,
     policy: &AdmissionPolicy,
     kept: Kept,
 ) -> Result<Judged, DoorFault<V::Fault>> {
@@ -426,7 +426,7 @@ pub(crate) fn rejudge<'id, V: ChainView<'id>>(
     chain: &V,
     at: &AtTip,
     pool: &KeyImages,
-    network: &NetworkId,
+    network: &ChainNetwork,
     policy: &AdmissionPolicy,
     extension: Option<&Extension>,
 ) -> Result<Rejudged, DoorFault<V::Fault>> {

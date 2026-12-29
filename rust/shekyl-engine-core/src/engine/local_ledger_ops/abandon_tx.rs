@@ -194,7 +194,7 @@ mod tests {
             source_ciphertext: None,
             output_handle: None,
             eligible_height: shekyl_types::BlockHeight::from_raw(10),
-            unspendable: None,
+            leaf_mark: shekyl_engine_state::LeafMark::Spendable,
             fcmp_precomputed_path: None,
             receive_attribution: shekyl_engine_state::ReceiveAttribution::Unattributed,
         }

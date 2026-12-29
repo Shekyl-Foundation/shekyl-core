@@ -1,10 +1,10 @@
 {
-  "description": "Multisig address fingerprints (NETWORK_IDENTITY.md NI-R15; the signing envelope §2.6): frame(shekyl/multisig-address-v3, name_id, [canonical payload]), name_id the network's name binding, for one fixed 2-of-2 address version 0x02 payload (B = 0xB1 x32, Y = 0x71 x32, group KEM key = 0xC0 x1216, member KEM key i = byte i x1216) on each network. Written and checked by scripts/kat/multisig_fingerprint_oracle.py; read by shekyl-address's address_fingerprint_kat.",
+  "description": "Multisig address fingerprints (NETWORK_IDENTITY.md NI-R15; the signing envelope §2.6): frame(shekyl/multisig-address-v3, name_id, [canonical payload]), name_id the network's name binding, for one fixed 2-of-2 address version 0x02 payload (B = 0xB1 x32, Y = 0x71 x32, group anchor = 0xA7 x32, group KEM key = 0xC0 x1216, member KEM key i = byte i x1216) on each network. Written and checked by scripts/kat/multisig_fingerprint_oracle.py; read by shekyl-address's address_fingerprint_kat.",
   "customization": "shekyl/multisig-address-v3",
   "fingerprints": {
-    "mainnet": "7394a6aa28c2f76ca18a450fae0200727ac16c4587a2fda1852a1ec837cc7d64",
-    "testnet": "73c1104cb3d7f728596813396802ec8a355d0a8446ffa49dea2e93745b52cf92",
-    "stagenet": "fa5fde8a0655e7cc0e8df48d0a32f64722799284437bac4e73268890af55cb2f",
-    "regtest": "e4bcaf3178a5596ff370d3adf5884627a416405ac49ca3df79f92621be2807e0"
+    "mainnet": "af63ce8a8d3165aa8f3c15f74bc53eea0626bcd3363fe57c60ff98a75afafa19",
+    "testnet": "0e8e9dca7020a0187d0b8869094de00bf13f6b7f39fccc3f8db0ef45a9ad884c",
+    "stagenet": "46c4483df78b7f53415571a1e117e2f6bf029594cb179428cccd417ddf00a9c8",
+    "regtest": "53afac6371789c13a3a7eef0b250582e6203eb6c4d5185b11bd4fc57ec731e5a"
   }
 }

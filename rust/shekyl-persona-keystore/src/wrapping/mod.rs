@@ -9,17 +9,21 @@
 //! The install chooses the store once, by the version of systemd it finds,
 //! makes the key there and records what it made ([`install`]). The half
 //! opens its [`BlockStore`] and reads that record ([`BlockStore::wrapping_store`]);
-//! it never works the store out again, so an upgrade of systemd across 250
+//! it never works the store out again, so an upgrade of systemd across 251
 //! or 256 does not stop it (ruled 2026-12-27). The three stores:
 //!
 //! - **systemd 256 and later:** a credential scoped to the half's account.
 //!   `systemd-creds` encrypts and decrypts on standard input and standard
 //!   output ([`systemd`]). This module writes and reads the file.
-//! - **250 to 255:** the unit's `LoadCredentialEncrypted=` credential. The
-//!   install writes it the same way. The half reads systemd's decrypted
-//!   copy at `/run/credentials/<unit>/wrapping-key`, never through the
-//!   service manager's environment (rule 83).
-//! - **below 250, and where there is no systemd:** a key file.
+//! - **251 to 255:** the unit's `LoadCredentialEncrypted=` credential, in
+//!   systemd's encrypted credential directory under a name of the half's
+//!   unit ([`unit_credential_file`]). The install writes it the same way.
+//!   The half reads systemd's decrypted copy at
+//!   `/run/credentials/<unit>/wrapping-key`, never through the service
+//!   manager's environment (rule 83).
+//! - **below 251, and where there is no systemd:** a key file. systemd 250
+//!   has encrypted credentials but no `systemd-creds has-tpm2`, which the
+//!   install needs to choose the binding (ruled 2026-12-28).
 //!
 //! Every file is created whole, owned before its name exists, and read
 //! through the key-file reader. The install holds the directory from the
@@ -29,11 +33,16 @@
 //! [`Fetched::Refused`]. Neither stops the half (STS-Q7 point 1).
 //!
 //! The record, the account's credential and the key file sit in the
-//! keystore's directory beside the blocks, under names no block takes.
+//! keystore's directory beside the blocks, under names no block takes. The
+//! unit's credential is the superuser's and sits in systemd's directory.
+//!
+//! The install asks the host only what it can answer: a probe that fails
+//! is a refusal naming that probe, never "no systemd" or "no TPM"
+//! ([`detect_host`]).
 
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
@@ -41,7 +50,9 @@ use shekyl_crypto_pq::archival_p::{
     PersonaBlockError, PersonaWrappingKey, PERSONA_WRAPPING_KEY_BYTES,
 };
 use shekyl_os_account::key_file::{read_key_file, KeyFileError};
-use shekyl_os_account::private_file::{staged_file, Access, Create, CreateError, StagedWrite};
+use shekyl_os_account::private_file::{
+    staged_file, Access, Create, CreateError, Owner, StagedWrite,
+};
 use zeroize::Zeroizing;
 
 use crate::block_store::{judge_directory_as, BlockStore};
@@ -56,9 +67,23 @@ pub const RECORD_FILE: &str = "wrapping-store";
 /// The credential scoped to the half's account (systemd 256 and later).
 pub const ACCOUNT_CREDENTIAL_FILE: &str = "wrapping-key.cred";
 
-/// The encrypted credential a unit's `LoadCredentialEncrypted=` names
-/// (systemd 250 to 255). It is the superuser's; the half never reads it.
-pub const UNIT_CREDENTIAL_FILE: &str = "wrapping-key-unit.cred";
+/// systemd's directory of encrypted credentials, where a unit's
+/// `LoadCredentialEncrypted=` credential is kept (systemd 251 to 255). The
+/// install makes it, the superuser's alone, when it is absent.
+pub const UNIT_CREDENTIAL_DIRECTORY: &str = "/etc/credstore.encrypted";
+
+/// The encrypted credential the half's unit loads (systemd 251 to 255),
+/// named for the unit so two halves on one host do not share a file. The
+/// unit names this path in full: `LoadCredentialEncrypted=wrapping-key:`
+/// and the path. It is the superuser's; the half never reads it.
+#[must_use]
+pub fn unit_credential_file(unit: &UnitName) -> PathBuf {
+    Path::new(UNIT_CREDENTIAL_DIRECTORY).join(unit_credential_name(unit))
+}
+
+fn unit_credential_name(unit: &UnitName) -> String {
+    format!("{}.{CREDENTIAL_NAME}", unit.as_str())
+}
 
 /// The key file, where there is no credential store.
 pub const KEY_FILE: &str = "wrapping-key";
@@ -70,8 +95,10 @@ pub const CREDENTIAL_NAME: &str = "wrapping-key";
 /// The oldest systemd whose credential can be scoped to an account.
 pub const FIRST_ACCOUNT_CREDENTIAL_SYSTEMD: u32 = 256;
 
-/// The oldest systemd with encrypted credentials.
-pub const FIRST_UNIT_CREDENTIAL_SYSTEMD: u32 = 250;
+/// The oldest systemd whose unit credential the install makes. 250 added
+/// encrypted credentials; 251 added `systemd-creds has-tpm2`, which the
+/// install needs to choose the binding (ruled 2026-12-28).
+pub const FIRST_UNIT_CREDENTIAL_SYSTEMD: u32 = 251;
 
 /// The record's first line: its format and version.
 const RECORD_HEADER: &str = "shekyl-wrapping-store 1";
@@ -131,10 +158,11 @@ impl CredentialBinding {
 pub struct UnitName(String);
 
 impl UnitName {
-    /// `name`, when it is a service unit's name systemd would accept: at
-    /// most 255 bytes, ending `.service`, of letters, digits and `:_.@-`,
-    /// and not starting with `.` or `-`. A path separator cannot appear, so
-    /// the credential's path stays under `/run/credentials/`.
+    /// `name`, when it is a service unit's name systemd would accept, short
+    /// enough that its unit credential's file can be named: at most
+    /// [`UNIT_NAME_LIMIT`] bytes, ending `.service`, of letters, digits and
+    /// `:_.@-`, and not starting with `.` or `-`. A path separator cannot
+    /// appear, so the credential's path stays under `/run/credentials/`.
     pub fn new(name: &str) -> Result<Self, RecordError> {
         let stem = name.strip_suffix(".service").unwrap_or("");
         let well_formed = name.len() <= UNIT_NAME_LIMIT
@@ -157,8 +185,17 @@ impl UnitName {
     }
 }
 
-/// The longest unit name systemd accepts.
-const UNIT_NAME_LIMIT: usize = 255;
+/// The longest unit name the keystore takes: systemd's 255 bytes, less
+/// what the unit credential's file name adds to it while it is written
+/// (`.wrapping-key`, then the staged `.creating`), so that name stays
+/// within a file name's 255 bytes.
+const UNIT_NAME_LIMIT: usize = FILE_NAME_LIMIT
+    - 1
+    - CREDENTIAL_NAME.len()
+    - shekyl_os_account::private_file::CREATING_SUFFIX.len();
+
+/// The longest file name Linux takes, in bytes (`NAME_MAX`).
+const FILE_NAME_LIMIT: usize = 255;
 
 /// Where a half's wrapping key is kept, as the install made it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,7 +206,7 @@ pub enum WrappingStore {
         /// What the credential is bound to.
         binding: CredentialBinding,
     },
-    /// systemd 250 to 255: the unit's `LoadCredentialEncrypted=` credential,
+    /// systemd 251 to 255: the unit's `LoadCredentialEncrypted=` credential,
     /// which systemd decrypts at the unit's start into
     /// `/run/credentials/<unit>/wrapping-key`.
     UnitCredential {
@@ -216,12 +253,15 @@ impl WrappingStore {
         }
     }
 
-    /// The file the install writes for this store.
-    fn file(&self) -> &'static str {
+    /// The file the install writes for this store: in the keystore's
+    /// directory `dir`, or for the unit's credential in systemd's.
+    fn file(&self, dir: &Path, tools: &Tools) -> PathBuf {
         match self {
-            Self::AccountCredential { .. } => ACCOUNT_CREDENTIAL_FILE,
-            Self::UnitCredential { .. } => UNIT_CREDENTIAL_FILE,
-            Self::KeyFile => KEY_FILE,
+            Self::AccountCredential { .. } => dir.join(ACCOUNT_CREDENTIAL_FILE),
+            Self::UnitCredential { unit, .. } => {
+                tools.unit_credentials.join(unit_credential_name(unit))
+            }
+            Self::KeyFile => dir.join(KEY_FILE),
         }
     }
 
@@ -523,6 +563,38 @@ pub enum InstallError {
     Create(PathBuf, CreateError),
 }
 
+/// Why the install could not read the host. Each names the probe that
+/// failed; none is read as "no systemd" or "no TPM".
+#[derive(Debug, thiserror::Error)]
+pub enum DetectError {
+    /// Whether systemd runs this host could not be read: its marker
+    /// directory, `/run/systemd/system`, gave `error`.
+    #[error("whether systemd runs this host ({}): {error}", path.display())]
+    Booted {
+        /// The marker.
+        path: PathBuf,
+        /// What reading it gave.
+        error: io::Error,
+    },
+    /// systemd runs this host, and `systemctl --version` did not name its
+    /// version: `why`.
+    #[error("systemd runs this host, but `systemctl --version` did not name its version: {why}")]
+    Version {
+        /// What it did instead.
+        why: String,
+    },
+    /// `systemd-creds has-tpm2` did not answer yes, no or partial: `why`.
+    #[error(
+        "`systemd-creds has-tpm2` (systemd {version}) did not say whether there is a TPM: {why}"
+    )]
+    Tpm {
+        /// systemd's version.
+        version: u32,
+        /// What it did instead.
+        why: String,
+    },
+}
+
 /// What the install found on this host: the version of systemd, `None`
 /// where there is none, and whether systemd has a TPM to bind to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -534,9 +606,16 @@ pub struct Host {
 }
 
 /// What the install finds on this host. Only the install asks; the half
-/// reads the record.
-#[must_use]
-pub fn detect_host() -> Host {
+/// reads the record. There is no systemd when its marker directory,
+/// `/run/systemd/system`, is absent. Where there is, its version is
+/// `systemctl --version`'s, and from 251 on the TPM is `systemd-creds
+/// has-tpm2`'s first word: `yes`, or `no` or `partial` for none systemd can
+/// use.
+///
+/// # Errors
+///
+/// [`DetectError`], naming the probe that failed.
+pub fn detect_host() -> Result<Host, DetectError> {
     systemd::detect(&systemd::Tools::system())
 }
 
@@ -575,7 +654,10 @@ fn install_with(
         return Err(InstallError::Recorded(dir.to_path_buf()));
     }
     let key = PersonaWrappingKey::generate().map_err(InstallError::Key)?;
-    let material = dir.join(store.file());
+    let material = store.file(dir, tools);
+    if let WrappingStore::UnitCredential { .. } = store {
+        unit_credential_directory(&tools.unit_credentials)?;
+    }
     clear_unrecorded(&material)?;
     let bytes = match store {
         WrappingStore::KeyFile => {
@@ -615,6 +697,23 @@ fn lock_directory(dir: &Path) -> Result<DirectoryLock, InstallError> {
     Ok(DirectoryLock { _file: file })
 }
 
+/// systemd's encrypted credential directory, made the superuser's alone
+/// when it is absent, as systemd's own `tmpfiles.d/credstore.conf` makes
+/// it. One that is there is judged as this account's: only it may enter.
+fn unit_credential_directory(path: &Path) -> Result<(), InstallError> {
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(InstallError::Io(path.to_path_buf(), error)),
+    }
+    judge_directory_as(path, shekyl_os_account::effective_uid()).map_err(|why| {
+        InstallError::Directory {
+            dir: path.to_path_buf(),
+            why,
+        }
+    })
+}
+
 /// Remove a key file a crash left before the record existed. The record
 /// itself is never removed: its creation refuses when the name exists.
 fn clear_unrecorded(path: &Path) -> Result<(), InstallError> {
@@ -625,42 +724,43 @@ fn clear_unrecorded(path: &Path) -> Result<(), InstallError> {
     }
 }
 
-/// Create `path` whole with `bytes`. When `owner` is set, the staged inode
-/// is that account's and that change is synced before the name `path`
-/// exists, so the published file is never a root-owned record the next
-/// install would refuse to touch.
+/// Create `path` whole with `bytes`, mode `0600`. When `owner` is set,
+/// the staged file is that account's from its creating handle, and the
+/// owner and mode are synced with the bytes before the name `path` exists:
+/// the published file is never a root-owned record the next install would
+/// refuse to touch, and nothing names the staged file by its path to
+/// change it, in a directory the half's account may write.
 fn publish(path: &Path, bytes: &[u8], owner: Option<HalfAccount>) -> Result<(), InstallError> {
-    let staged_path = staged_file::<Create>(path);
-    let staged = StagedWrite::<Create>::create(path, bytes, Access::OwnerOnly)
-        .map_err(|error| InstallError::Create(path.to_path_buf(), error.into()))?;
-    if let Some(account) = owner {
-        if let Err(error) = own(&staged_path, account).and_then(|()| sync_owned(&staged_path)) {
-            drop(staged.discard());
-            return Err(error);
-        }
+    publish_staged(path, bytes, owner, |_| {})
+}
+
+/// [`publish`], with `staged` run on the staged file's path between its
+/// creation and its commit: what another process in the directory could do
+/// there. Only the tests pass anything but nothing.
+fn publish_staged(
+    path: &Path,
+    bytes: &[u8],
+    owner: Option<HalfAccount>,
+    staged: impl FnOnce(&Path),
+) -> Result<(), InstallError> {
+    let created = match owner {
+        Some(account) => StagedWrite::<Create>::create_owned(
+            path,
+            bytes,
+            Access::OwnerOnly,
+            Owner {
+                uid: account.uid,
+                gid: account.gid,
+            },
+        ),
+        None => StagedWrite::<Create>::create(path, bytes, Access::OwnerOnly),
     }
-    staged
+    .map_err(|error| InstallError::Create(path.to_path_buf(), error.into()))?;
+    staged(&staged_file::<Create>(path));
+    created
         .commit()
         .map(drop)
         .map_err(|error| InstallError::Create(path.to_path_buf(), error))
-}
-
-/// Give `path` to the half's account, readable and writable by it alone.
-fn own(path: &Path, account: HalfAccount) -> Result<(), InstallError> {
-    chown(path, Some(account.uid), Some(account.gid))
-        .map_err(|error| InstallError::Io(path.to_path_buf(), error))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|error| InstallError::Io(path.to_path_buf(), error))
-}
-
-/// Sync `path` after [`own`], so the ownership is durable before a rename
-/// publishes the inode.
-fn sync_owned(path: &Path) -> Result<(), InstallError> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .and_then(|file| file.sync_all())
-        .map_err(|error| InstallError::Io(path.to_path_buf(), error))
 }
 
 #[cfg(test)]

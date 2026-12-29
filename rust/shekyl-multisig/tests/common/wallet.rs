@@ -124,6 +124,7 @@ pub fn payee() -> &'static ShekylAddress {
             point(),
             point(),
             [0; MSG_SIGN_PK_LEN],
+            [0xa5; shekyl_address::CLAIM_ANCHOR_LEN],
             kem.ml_kem,
         )
     })

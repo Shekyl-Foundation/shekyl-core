@@ -73,7 +73,9 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use fips205::traits::Verifier as _;
-use shekyl_address::{BoundClassicalSegment, ADDRESS_VERSION_V1, PQC_PAYLOAD_LEN};
+use shekyl_address::{
+    BoundClassicalSegment, ADDRESS_VERSION_V1, CLAIM_ANCHOR_LEN, PQC_PAYLOAD_LEN,
+};
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::kem::SHARED_SECRET_LEN;
 use shekyl_crypto_pq::message_signing::{
@@ -275,20 +277,24 @@ struct Outcome {
     checks_hold: bool,
 }
 
-/// The fixed message's bound segment: a v1 classical segment with every key
-/// field drawn, and a drawn encapsulation key. Public data; it only frames
-/// the preimage.
+/// The network every SLH-DSA run signs on.
+const NETWORK: Network = Network::Testnet;
+
+/// The fixed message's bound segment: a v1 classical segment with every
+/// field drawn, the claim anchor included, and a drawn encapsulation key,
+/// on [`NETWORK`]. Public data; it only frames the preimage.
 fn segment(inputs: &mut Inputs) -> BoundClassicalSegment {
     let mut classical = vec![ADDRESS_VERSION_V1];
     classical.extend_from_slice(&inputs.array::<32>());
     classical.extend_from_slice(&inputs.array::<32>());
     classical.extend_from_slice(&inputs.array::<SLH_192S_PK_LEN>());
+    classical.extend_from_slice(&inputs.array::<CLAIM_ANCHOR_LEN>());
     let mut ek = vec![0u8; PQC_PAYLOAD_LEN];
     for chunk in ek.chunks_mut(8) {
         let bytes = inputs.next().to_le_bytes();
         chunk.copy_from_slice(&bytes[..chunk.len()]);
     }
-    BoundClassicalSegment::from_address_parts(&classical, &ek)
+    BoundClassicalSegment::from_address_parts(NETWORK, &classical, &ek)
         .expect("a v1 segment of the right lengths assembles")
 }
 
@@ -454,7 +460,6 @@ fn compare_slh_dsa(
     segment: &BoundClassicalSegment,
     planted: Option<u64>,
 ) -> Outcome {
-    const NETWORK: Network = Network::Testnet;
     let total = sizing.samples + sizing.calibration;
     let entries: Vec<(u8, [u8; MASTER_SEED_BYTES])> = (0..total)
         .map(|_| {

@@ -195,8 +195,10 @@ pub fn build_join_market_vin(
         .to_canonical_bytes()
         .map_err(BondBuildError::IdentityEncode)?;
     // The producer returns the `PCanonicalId` domain newtype; the wire vin stores
-    // the raw `[u8; 32]`, so lift it out at this wire-construction edge.
-    let p_canonical_id = p_canonical_id_from_hybrid_pubkey(&hybrid_public_key).to_bytes();
+    // the raw `[u8; 32]`, so lift it out at this wire-construction edge. The id
+    // is framed under the name of the network the keys were derived for.
+    let p_canonical_id =
+        p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_public_key).to_bytes();
 
     // The GF-1 debit authorizer, JoinMarket-coupled on the wire (§9.11) and
     // committed into the record at connect. It rides the signed tx prefix, so
@@ -348,7 +350,8 @@ pub fn build_release_vin(
         .identity_pk()
         .to_canonical_bytes()
         .map_err(BondBuildError::IdentityEncode)?;
-    let p_canonical_id = p_canonical_id_from_hybrid_pubkey(&hybrid_public_key).to_bytes();
+    let p_canonical_id =
+        p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_public_key).to_bytes();
 
     let vin = ArchivalBondPostVin::release(
         hybrid_public_key,

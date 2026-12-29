@@ -12,7 +12,7 @@ use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, OutputIndexInTx, 
 
 use super::{OutputState, Rule, SpendHorizon, SpendRule};
 use crate::send_journal_block::{InFlightSpendLocks, SendInputRef, SendJournalBlock};
-use crate::transfer::{TransferDetails, UnspendableReason};
+use crate::transfer::{LeafMark, TransferDetails, UnspendableReason};
 
 fn row(gindex: u64, eligible: u64) -> TransferDetails {
     TransferDetails {
@@ -30,7 +30,7 @@ fn row(gindex: u64, eligible: u64) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: BlockHeight::from_raw(eligible),
-        unspendable: None,
+        leaf_mark: LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: crate::ReceiveAttribution::default(),
     }
@@ -196,7 +196,7 @@ fn each_state_outranks_the_ones_below_it() {
     let mut td = row(5, immature);
     assert!(matches!(state_at(&td, at, &none()), OutputState::Incoming));
     assert_eq!(state_at(&td, at, &locked(5)), OutputState::InFlight);
-    td.unspendable = Some(UnspendableReason::PqcLeafMismatch);
+    td.leaf_mark = LeafMark::Unspendable(UnspendableReason::PqcLeafMismatch);
     assert_eq!(state_at(&td, at, &locked(5)), OutputState::Unspendable);
     td.spent = true;
     assert_eq!(state_at(&td, at, &locked(5)), OutputState::Spent);

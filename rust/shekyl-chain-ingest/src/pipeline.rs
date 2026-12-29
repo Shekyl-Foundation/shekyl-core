@@ -1170,7 +1170,7 @@ where
         }
         let pow = Arc::clone(&self.pow);
         let metrics = Arc::clone(self.metrics);
-        let network = self.rules.trust().network_id();
+        let network = self.rules.trust().network();
         self.in_flight.spawn_blocking(move || {
             let formed = pow.run(Class::Chain, seed, &NEVER_STOPS, |job| {
                 let started = std::time::Instant::now();

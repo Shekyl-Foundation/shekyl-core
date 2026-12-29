@@ -165,6 +165,13 @@ impl Network {
         network_id_from_genesis(&self.genesis().hash())
     }
 
+    /// The network as a chain judges it: its name and its id
+    /// ([`ChainNetwork`]).
+    #[must_use]
+    pub fn chain_network(self) -> ChainNetwork {
+        ChainNetwork::from_genesis(self.name_id(), &self.genesis().hash())
+    }
+
     /// Whether this network accepts the staging flag `flag` (NI-R9).
     #[must_use]
     pub fn stages(self, flag: Staging) -> bool {
@@ -583,6 +590,66 @@ impl NameId {
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 16] {
         &self.0
+    }
+}
+
+/// A network as a chain judges it: its name, which anything derived from
+/// keys binds, and its id, which anything signed or proved against the
+/// chain binds (NI-R15). A persona's id is framed under the name
+/// (`shekyl/archival-p-id-v2`), a spend signature under the id, and the
+/// validator checks both, so it takes the two as one value: they come
+/// from one network, and nothing maps an id back to a name.
+///
+/// Built from the network a node runs ([`Network::chain_network`]), or
+/// from a name and the genesis a chain is pinned to
+/// ([`Self::from_genesis`]). Equality is of both halves, so a judgement
+/// kept under one value stands under no other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChainNetwork {
+    name: NameId,
+    id: NetworkId,
+}
+
+impl ChainNetwork {
+    /// The network named `name` whose genesis block hash is
+    /// `genesis_block_hash`: its id is derived from the genesis
+    /// ([`network_id_from_genesis`]).
+    #[must_use]
+    pub fn from_genesis(name: NameId, genesis_block_hash: &[u8; 32]) -> Self {
+        Self {
+            name,
+            id: network_id_from_genesis(genesis_block_hash),
+        }
+    }
+
+    /// The value a harness chain that mines its own genesis is judged
+    /// under: [`HARNESS_NETWORK_ID`] and mainnet's name, the name the
+    /// harness personas derive under. Test-only, as the id is.
+    #[cfg(any(test, feature = "harness"))]
+    pub const HARNESS: Self = Self {
+        name: Network::Mainnet.name_id(),
+        id: HARNESS_NETWORK_ID,
+    };
+
+    /// Any name beside any id, for a test that needs two values differing
+    /// in one half alone. Test-only: every other value comes from one
+    /// network.
+    #[cfg(any(test, feature = "harness"))]
+    #[must_use]
+    pub const fn for_tests(name: NameId, id: NetworkId) -> Self {
+        Self { name, id }
+    }
+
+    /// The name's binding, `name_id`.
+    #[must_use]
+    pub const fn name(&self) -> &NameId {
+        &self.name
+    }
+
+    /// The network id.
+    #[must_use]
+    pub const fn id(&self) -> &NetworkId {
+        &self.id
     }
 }
 

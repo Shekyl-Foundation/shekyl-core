@@ -183,8 +183,11 @@ pub use slashed_exit::{DrainedSlashedExit, SlashedExit};
 /// no release"): the block gains `slashed_exits`, each a [`SlashedExit`]
 /// kept until its persona's drain is done and its slot retired. A v24 file
 /// is refused.
+/// **v26** (2026-12-27): a persona's id is framed under the network's name
+/// (`archival-p-id-v2`), so every persona id the block holds is another
+/// value in the same layout. A v25 file is refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 25;
+pub const PENDING_POST_VERSION: u32 = 26;
 
 /// The block's name in a version refusal, which is how a caller tells the
 /// pending file from the wallet's other files.

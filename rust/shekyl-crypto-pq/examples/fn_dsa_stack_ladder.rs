@@ -64,7 +64,9 @@ use std::io::Write;
 use std::process::{Command, ExitCode};
 
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
-use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys};
+use shekyl_crypto_pq::archival_p::{
+    derive_archival_p_keys, derive_exit_keys, derive_slot_claim_anchors,
+};
 use shekyl_crypto_pq::fn_dsa_hybrid::{FnDsaHybridSigner, HybridEd25519FnDsa};
 use shekyl_crypto_pq::signature::{SignatureScheme, SCHEME_DOMAIN_RECEIPT};
 
@@ -325,6 +327,7 @@ fn operation(op: &str) -> Option<Box<dyn FnMut() -> bool + Send>> {
             derive_archival_p_keys(
                 &MASTER,
                 &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+                &derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
             )
             .is_ok()
         }),

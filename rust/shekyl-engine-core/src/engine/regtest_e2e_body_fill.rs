@@ -320,6 +320,11 @@ impl Draws {
             &normalize_seed(seed),
             &derive_exit_keys(&normalize_seed(seed), Network::Regtest, SLOT)
                 .expect("exit keys derive"),
+            &shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(
+                &normalize_seed(seed),
+                Network::Regtest,
+                SLOT,
+            ),
         )
         .expect("derive persona keys")
         .serving

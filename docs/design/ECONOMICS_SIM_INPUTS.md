@@ -110,15 +110,16 @@ Order agreed 2026-12-25. Each letter has one validation surface. The
 ruling numbers refer to the table above. The observation and its four
 readers (H through L) assume **fresh yearly placement, one holding size
 at a time and zero operating cost**. Each year starts over with the
-priced population. There is no model of continuing incumbents.
+priced population. There is no model of continuing incumbents. K also reads a
+separate launch path without placement, as ruled on 2026-12-28.
 
 | Order | PR | Ruling | Scope | Status |
 | --- | --- | --- | --- | --- |
 | 1 | M | 10 | Continue fee traces and measure residual movement | Done in #2067 |
 | 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Done in #2079 |
 | 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Done in #2085 |
-| 4 | J | 8 | [Measure A4 archive stuffing on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) at fresh and attained ages | Implemented here, readings pending review |
-| 5 | K | 6 | Bracket the A4 replication delay with immediate replication and no replication | Open |
+| 4 | J | 8 | [Measure A4 archive stuffing on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) at fresh and attained ages | Done in #2137 |
+| 5 | K | 6 | [Read immediate replication against J and follow the launch epochs](ECONOMICS_SIM_PRODUCTION_REBASE.md#553-immediate-response-and-launch) | Implemented here, readings pending review |
 | 6 | L | 9 | Sweep attacker holdings from one shard through the production maximum per bond and measure rounding loss | Open |
 | 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
 | 8 | D | 5 | Measure tail share and the crossing height | Open |
@@ -140,6 +141,9 @@ The old Stage 2 A3 narration stays as the historical control, including
 its pre-D1 comparison. The three readers below keep their existing
 inputs. Ruling 8 names A3 and A4 only. It authorizes no change to the
 OQ probes or A2. Ruling 9 concerns the attacker's size in L.
+
+**Ruled 2026-12-28.** Retain OQ-1, OQ-2 and A2 as labelled historical
+controls. None of the three supports a finding or a parameter choice.
 
 | Historical reader | What it reads | Scope of the ruling |
 | --- | --- | --- |
@@ -165,9 +169,23 @@ past the honest average. J measures gross capture from the existing
 purse, before attacker transaction fees. The holder sensitivity adds
 serving bonds in groups of four without assigning a response time.
 
-**Ruling 6 covers two timings.** K varies when other holders replicate
-the stuffed shard. G varies the first year included in A1 clearance.
-The historical two-year values are independent.
+**Ruling 6 covers two timings.** G varies the first year included in
+A1 clearance. K retains the two-year replication lag only in the
+historical A4 control. The 2026-12-28 ruling limits K to two endpoints
+and a separate launch reading.
+
+- No response uses J. Immediate response adds one attacker to H's
+  minimum, p10, p50 and p90 honest counts in the youngest eligible
+  cohort, keeping zero counts. Use §5.52's exclusions with honest
+  volume retained. The ceilings of 18,709, 19,132 and 80,475 select
+  campaigns from J's baseline grid. They do not establish admission
+  or estimate capacity on other traffic paths.
+- Launch uses each settlement's staker funds and real shard ages,
+  maximizes honest work and assumes no responding holders except
+  in the stated sensitivity. Keep J's four-shard bonds. Sample the
+  standard baseline and steady 15 (scenario 9's tail), 5 and 1
+  sends per block from genesis. These sensitivities test free room.
+  They supply no forecast of traffic or participation.
 
 [The market and outside-value change](ECONOMICS_SIM_PRODUCTION_REBASE.md#544-outside-values-and-the-market-holder-floor-2026-12-23)
 in #2005 removed the assumed capital schedule (4) and fiat tariffs (7)
@@ -526,7 +544,7 @@ already classified still requires reviewing the changed row.
 | `profiles` | A3 classes and A4 work profiles. See the decision list above. |
 | `timing` | A1 ramp and A4 response times. See the decision list above. |
 | `attacker` | A4 grouping and historical 2% carry sensitivity. See the decision list above. |
-| `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. Rebase §5.52 pairs the existing A4 sizes and 10% and 33% miner shares with the three observed years. See also EUP §4 and the sweeps above. |
+| `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. Rebase §5.52 pairs the existing A4 sizes and 10% and 33% miner shares with the three observed years. §5.53 uses the same shares, published capacity exclusions, youngest cohort ranks and one-year launch sensitivities above. See also EUP §4 and the sweeps above. |
 | `recapture` | One of 100 holders is the middle recapture sensitivity only. |
 | `draws` | Issue, packing and service controls. Includes the historical maturity scenarios, retry stresses, service-time sweep and measured capacity controls of Rebase §5.41. |
 | `lag` | Bundle return delay. See the decision list above. |

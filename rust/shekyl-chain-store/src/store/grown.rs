@@ -814,8 +814,9 @@ impl Grown {
 }
 
 /// Price a genesis candidate's coinbase at [`genesis_endowment`] with the
-/// wallet's [`repay`] — amount, commitment and ciphertext together — so it
-/// is a coinbase the miner's scan recovers and a spend can be built over.
+/// wallet's [`repay`] — amount, commitment, ciphertext and leaf record
+/// together — so it is a coinbase the miner's scan recovers and a spend can
+/// be built over.
 ///
 /// Pays the harness miner. Only a harness chain endows genesis; a regtest
 /// chain's block 0 is the table genesis, already priced.

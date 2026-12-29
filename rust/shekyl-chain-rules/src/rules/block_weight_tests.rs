@@ -376,7 +376,7 @@ fn validated_on(chain: &MockChain, candidate: Candidate) -> Weights {
             seed: expected_seed(chain),
             target: expected_target(chain, &RuleSet::GENESIS),
             references: &references,
-            network: crate::HARNESS_NETWORK_ID,
+            network: crate::HARNESS_NETWORK,
         },
         &MockSubstrate::default(),
         FormAttempt::FIRST,

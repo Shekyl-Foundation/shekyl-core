@@ -106,6 +106,7 @@ pub(crate) mod tests {
             2,
             [seed; 32],
             [seed.wrapping_add(1); 32],
+            [0xA7; shekyl_address::CLAIM_ANCHOR_LEN],
             kem(0),
             (1..=3).map(kem).collect(),
         )

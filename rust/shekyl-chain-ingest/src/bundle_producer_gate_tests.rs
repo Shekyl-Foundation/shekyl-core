@@ -320,7 +320,7 @@ async fn a_produced_bundle_is_admitted_and_connects() {
     let (mut scenario, mut chain, rules, filled) =
         forged_fill::connect("bundle-producer-gate", epoch(), 1).await;
     let schedule = rules.in_force(BlockHeight::ZERO).settlement_schedule();
-    let network = scenario.network_id();
+    let network = scenario.network();
 
     // 1. Shard 0 closes (the forged shard-fill chain, `forged_fill`); P
     // joins it.
@@ -345,7 +345,7 @@ async fn a_produced_bundle_is_admitted_and_connects() {
     let epoch = SettlementEpoch::from_raw(join_epoch.to_raw() + 1);
 
     // 2. The ring, P serving, the producer.
-    let ring = Arc::new(WitnessRing::new(network));
+    let ring = Arc::new(WitnessRing::new(*network.id()));
     scenario.draw_from(Arc::clone(&ring));
     let p_tip = Arc::new(DaemonTipCache::new(Duration::from_secs(24 * 60 * 60)));
     p_tip.stamp_synced(tip_of(&chain));
@@ -376,7 +376,7 @@ async fn a_produced_bundle_is_admitted_and_connects() {
                     "the queue survives a restart, reconciled"
                 );
                 // A restart's ring is empty: a fresh one, as a new process.
-                ring = Arc::new(WitnessRing::new(network));
+                ring = Arc::new(WitnessRing::new(*network.id()));
                 scenario.draw_from(Arc::clone(&ring));
                 let (restarted_serving, client) =
                     serve(shard, Arc::clone(&body), &p_tip, true).await;
@@ -531,7 +531,7 @@ async fn a_produced_support_bundle_is_admitted_and_connects() {
     let (mut scenario, mut chain, rules, filled) =
         forged_fill::connect("bundle-producer-support", epoch(), 1).await;
     let schedule = rules.in_force(BlockHeight::ZERO).settlement_schedule();
-    let network = scenario.network_id();
+    let network = scenario.network();
 
     // 1. Shard 0 closes and is final (the forged shard-fill chain,
     // `forged_fill`); T joins as a complete tree.
@@ -559,7 +559,7 @@ async fn a_produced_support_bundle_is_admitted_and_connects() {
     chain.push(join);
 
     // 2. The ring, T serving its prefix, the producer.
-    let ring = Arc::new(WitnessRing::new(network));
+    let ring = Arc::new(WitnessRing::new(*network.id()));
     scenario.draw_from(Arc::clone(&ring));
     let p_tip = Arc::new(DaemonTipCache::new(Duration::from_secs(24 * 60 * 60)));
     p_tip.stamp_synced(tip_of(&chain));

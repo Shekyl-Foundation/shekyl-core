@@ -15,8 +15,11 @@ use serde::{Deserialize, Serialize};
 use super::StakingOutcome;
 use crate::error::WalletLedgerError;
 
-/// Schema version of the endings file. Pre-genesis: refuse, don't migrate.
-pub const STAKING_OUTCOMES_VERSION: u32 = 1;
+/// Schema version of the endings file. **v2** (2026-12-27): a persona's id
+/// is framed under the network's name (`archival-p-id-v2`), so the id each
+/// ending names is another value in the same layout; a v1 file is refused.
+/// Pre-genesis: refuse, don't migrate.
+pub const STAKING_OUTCOMES_VERSION: u32 = 2;
 
 /// The file's name in a version refusal.
 pub const STAKING_OUTCOMES_BLOCK: &str = "staking_outcomes";

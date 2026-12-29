@@ -376,7 +376,7 @@ impl StakeEngine {
         // the engine's network id. The backing proof, both auths and both
         // spends' SAL prove over it.
         let tx_signable = tx_signable_for(
-            &self.network,
+            self.network.id(),
             signable_prefix,
             AtomicUnits::from_raw(fee),
             &msg.tree_ctx.reference_block,
@@ -420,7 +420,7 @@ impl StakeEngine {
             .hybrid_sign_pk
             .to_canonical_bytes()
             .map_err(|e| BondAssemblyError::build("identity encoding", e))?;
-        let persona = p_canonical_id_from_hybrid_pubkey(&hybrid_pk_bytes);
+        let persona = p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_pk_bytes);
         let vin_parts = (
             hybrid_pk_bytes.clone(),
             claims.holdings.clone(),
@@ -468,7 +468,7 @@ impl StakeEngine {
             pqc_pubkeys.push(p.pqc_pubkey);
         }
         let spend_request = prepare_spend_proof(
-            &self.network,
+            self.network.id(),
             signable_prefix,
             &spend_inputs,
             &output_infos,
@@ -573,7 +573,7 @@ impl ClaimFinish {
 /// signed, the remaining self-checks, the P-1 mint and the weight check.
 fn complete_claim(
     keys: &ArchivalPKeys,
-    network: &shekyl_network::NetworkId,
+    network: &shekyl_network::ChainNetwork,
     rest: ClaimRest,
     proofs: ClaimProofs,
 ) -> Result<AssembledEmissionClaim, StakeEngineError> {
@@ -710,7 +710,7 @@ fn complete_claim(
                 extra: vec![hybrid_pk_bytes],
             },
         },
-        network,
+        network.id(),
     )
     .map_err(|e| BondAssemblyError::build("open spend", e))?;
     drop(spend_inputs); // secrets end here; nothing below needs them

@@ -49,7 +49,7 @@
 //! every row has landed, so no verdict minted before then can be mistaken
 //! for parity evidence.
 
-use shekyl_network::NetworkId;
+use shekyl_network::ChainNetwork;
 use shekyl_types::BlockHash;
 use shekyl_wire::Transaction;
 
@@ -126,7 +126,7 @@ macro_rules! judge_block {
 /// the seed height (CEN-D3), the target CEN-D4 derives from the headers
 /// below that height ([`target_claim`](crate::target_claim), the one
 /// derivation), each listed body's reference, and the network id read from
-/// the caller's [`Trust`] (`trust.network_id()`, NI-Q4).
+/// the caller's [`Trust`] (`trust.network()`, NI-Q4).
 /// `validate` checks each of them and returns a [`Stale`] fault, not a
 /// refusal, if one moved (a reorg between the stages, a rule-set boundary,
 /// or two stages that named different networks).
@@ -223,8 +223,9 @@ pub struct FormClaims<'a> {
     pub target: Target,
     /// Each listed body's reference, as the caller claims it.
     pub references: &'a ReferenceClaims,
-    /// The network id signatures, proofs and emission auths bind (NI-Q4).
-    pub network: NetworkId,
+    /// The network signatures, proofs and emission auths bind (NI-Q4), and
+    /// persona ids are framed under: its id and its name.
+    pub network: ChainNetwork,
 }
 
 /// [`form`] from a header [`crate::judge_header`] has already proved.
@@ -239,7 +240,7 @@ pub fn form_judged(
     candidate: Candidate,
     judged: &HeaderJudged,
     references: &ReferenceClaims,
-    network: &NetworkId,
+    network: &ChainNetwork,
 ) -> Verdict<StructurallyValid> {
     if shekyl_wire::identity_of_pow_blob(&candidate.block.pow_blob()) != judged.hash() {
         return Err(InvalidBlock::new(CenRow::B6, Locus::Block));
@@ -285,7 +286,7 @@ fn block_rows(
 fn slot_rows(
     candidate: &Candidate,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     references: &ReferenceClaims,
     coverage: &mut RuleCoverage,
 ) -> Verdict<Vec<Option<VerifiedReference>>> {
@@ -339,7 +340,7 @@ pub fn judge_slot_stateless(
     tx: &Transaction,
     slot: TxSlot,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     references: &ReferenceClaims,
     coverage: &mut RuleCoverage,
 ) -> Verdict<Option<VerifiedReference>> {
@@ -348,6 +349,13 @@ pub fn judge_slot_stateless(
     // coverage; H5/H6 were recorded there).
     let mut scratch = RuleCoverage::EMPTY;
     let cx = rules::TxContext::derive(tx, slot, &mut scratch)?.on_network(*network);
+    // The rows that recompute a persona's id, which is framed under the
+    // network's name: J11 (the bond post's id is its key's) and J20 (the
+    // emission slot's key is the vin's persona). Before the signatures, as
+    // they ran in `tx_form` before them, and before anything is stored or
+    // counted under the id.
+    rules::run_tx_on_network::<J11>(&cx, coverage)?;
+    rules::run_tx_on_network::<J20>(&cx, coverage)?;
     judge_signatures(&cx, coverage)?;
     let verified = judge_proofs(&cx, references, coverage)?;
     if slot == TxSlot::Lone {
@@ -439,11 +447,11 @@ pub fn validate_with_memo<'id, V: ChainView<'id>>(
     // The network the signatures were judged under, checked before any
     // emission auth reads it. A mismatch is two stages naming different
     // networks, not a verdict — the same class as the rule set above.
-    let network = formed.network_id();
-    if network != trust.network_id() {
+    let network = formed.network();
+    if network != trust.network() {
         return Err(Fault::Stale(Stale::Network {
             formed_under: network,
-            in_force: trust.network_id(),
+            in_force: trust.network(),
             retry: formed.attempt().next(),
         }));
     }
@@ -495,7 +503,7 @@ pub fn validate_with_memo<'id, V: ChainView<'id>>(
         connecting,
         view,
         rule_set,
-        &network,
+        network.id(),
         formed.attempt(),
         memo.as_deref_mut(),
         &mut coverage,
@@ -604,6 +612,7 @@ pub fn validate_with_memo<'id, V: ChainView<'id>>(
         view,
         connecting,
         rule_set,
+        &network,
         cx.candidate(),
         paid.accrual,
         &mut count_memo,
@@ -722,20 +731,23 @@ pub fn tx_form(tx: &Transaction, slot: TxSlot, _rule_set: &RuleSet) -> Verdict<R
     //    alone.
     // 3. The stateless input-path rows, and 4.J's stateless rows: J2 (the
     //    serve credit's pass records against its vins, after H20 has
-    //    required the region), J11 and J12 (the bond post's key, hint and
-    //    JoinMarket coupling, after H21 has required the shape — the first
-    //    two arms of the C++ `check_archival_bond_post_input`), J28 (the
-    //    JoinMarket's receipt key is a key — after J12, so a post wrong in
-    //    both keys is named by the older row), and the
-    //    emission statics J19, J20, J22, J24 (the vin's parse, the slot's
-    //    key, the signable hash and the reward commit set, after H22 has
-    //    required the shape — the C++ emission arm's byte-only checks, in
-    //    its order; `rules::tx_emission`).
+    //    required the region), J12 (the bond post's JoinMarket coupling,
+    //    after H21 has required the shape — the second arm of the C++
+    //    `check_archival_bond_post_input`), J28 (the JoinMarket's receipt
+    //    key is a key — after J12, so a post wrong in both keys is named by
+    //    the older row), and the emission statics J19, J22, J24 (the vin's
+    //    parse, the signable hash and the reward commit set, after H22 has
+    //    required the shape; `rules::tx_emission`). J11 (the post's key and
+    //    id) and J20 (the slot's key is the vin's persona) recompute a
+    //    persona's id, which is framed under the network's name, so they run
+    //    in [`judge_slot_stateless`] once the judgement is bound to the
+    //    network; a transaction wrong in one of them and in a row here is
+    //    named by the row here.
     judge_tx!(cx, coverage; H1, I4, H3, H4, H7, I19, I20, H9, H10, H11, H14, H15, H16, H17, H18);
     judge_tx!(cx, coverage; H21, H22);
     rules::run_tx_unrecorded::<H19>(&cx)?;
     judge_tx!(
-        cx, coverage; I1, I5, I6, I8, I9, I14, I16, J11, J12, J28, J19, J20, J22, J24
+        cx, coverage; I1, I5, I6, I8, I9, I14, I16, J12, J28, J19, J22, J24
     );
     Ok(coverage)
 }
@@ -775,7 +787,7 @@ pub fn tx_against<'id, V: ChainView<'id>>(
     slot: TxSlot,
     view: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     verified: Option<VerifiedReference>,
     attempt: FormAttempt,
 ) -> Result<Verdict<RuleCoverage>, Fault<V::Fault>> {
@@ -796,7 +808,7 @@ pub(crate) fn judge_against<'id, V: ChainView<'id>>(
     slot: TxSlot,
     view: &V,
     rule_set: &RuleSet,
-    network: &NetworkId,
+    network: &ChainNetwork,
     verified: Option<VerifiedReference>,
     attempt: FormAttempt,
     kept: Option<&EmissionProofs>,

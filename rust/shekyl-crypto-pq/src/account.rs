@@ -124,13 +124,15 @@ pub const CLASSICAL_ADDRESS_BYTES: usize = shekyl_address::CLASSICAL_SEGMENT_LEN
 /// The persisted wallet-envelope field keeps the
 /// `version ‖ spend ‖ view` PREFIX of these bytes (see
 /// `wallet_envelope::EXPECTED_CLASSICAL_ADDRESS_BYTES`): the prefix
-/// detects a seed/file mismatch at full strength — `msg_sign_pk` is
-/// deterministic from the same seed and adds no detection power — and
+/// detects a seed/file mismatch at full strength — `msg_sign_pk` and the
+/// claim anchor are deterministic from the same seed and add no detection
+/// power — and
 /// keeping the stored bytes unchanged keeps every existing wallet file
 /// openable (the field feeds the file-KEK HKDF info).
 pub const CLASSICAL_ADDRESS_PREFIX_BYTES: usize =
-    CLASSICAL_ADDRESS_BYTES - shekyl_address::MSG_SIGN_PK_LEN;
+    CLASSICAL_ADDRESS_BYTES - shekyl_address::MSG_SIGN_PK_LEN - shekyl_address::CLAIM_ANCHOR_LEN;
 const _: () = assert!(shekyl_address::MSG_SIGN_PK_LEN == crate::message_signing::SLH_192S_PK_LEN);
+const _: () = assert!(shekyl_address::CLAIM_ANCHOR_LEN == crate::claim_key::CLAIM_ANCHOR_LEN);
 const _: () = assert!(
     CLASSICAL_ADDRESS_PREFIX_BYTES == crate::wallet_envelope::EXPECTED_CLASSICAL_ADDRESS_BYTES
 );
@@ -450,6 +452,33 @@ impl AllKeysBlob {
             .msg_sign_pk
     }
 
+    /// The account's claim anchor — the fifth classical field, sliced out
+    /// of `classical_address_bytes` as [`Self::msg_sign_pk`] is. The fill
+    /// wrote it from the account's own claim keys, so it is the name frame
+    /// of those keys: the anchor a payment to this account's address binds,
+    /// and the one its scan rebuilds the record with.
+    #[must_use]
+    pub fn claim_anchor(&self) -> crate::claim_key::ClaimAnchor {
+        crate::claim_key::ClaimAnchor::from_wire_unverified(
+            *shekyl_address::ClassicalFields::parse(&self.classical_address_bytes)
+                .expect("blob fill writes a well-formed classical segment")
+                .claim_anchor,
+        )
+    }
+
+    /// This account as the recipient a change output is built to: its
+    /// spend point, the view key's Montgomery image, its encapsulation
+    /// key and its claim anchor, one value.
+    #[must_use]
+    pub fn payment_recipient(&self) -> crate::recipient::SoloRecipient<'_> {
+        crate::recipient::SoloRecipient::mapped(
+            self.spend_pk.as_canonical_bytes(),
+            &self.x25519_pk,
+            &self.ml_kem_ek,
+            self.claim_anchor(),
+        )
+    }
+
     /// The encoded receive address this blob derives. The one
     /// constructor that knows how the blob's public fields become a
     /// [`shekyl_address::ShekylAddress`] — callers do not re-slice.
@@ -523,11 +552,16 @@ pub fn rederive_account(
     // runs only on the create/open paths, where the Argon2 KDF already
     // dominates — do not add it to any per-request path.
     let msg_sign_pk = crate::message_signing::derive_message_signing_public_key(master_seed, net)?;
+    // Fifth classical field: the account's claim anchor over its two claim
+    // keys (OKC-D1). A second full SLH keygen beside the message-signing
+    // key's, on the same create/open paths, for the same reason.
+    let claim_anchor = crate::claim_key::account_claim_public_keys(master_seed, net)?.anchor();
     blob.classical_address_bytes = shekyl_address::classical_segment_bytes(
         shekyl_address::ADDRESS_VERSION_V1,
         blob.spend_pk.as_canonical_bytes(),
         blob.view_pk.as_canonical_bytes(),
         &msg_sign_pk,
+        claim_anchor.as_bytes(),
     );
 
     Ok(blob)

@@ -333,9 +333,10 @@ fn list(
         Some(ShownAnswer::OnAnotherTip) => return Err(NoTemplate::PoolOnAnotherTip),
         Some(ShownAnswer::Bodies(shown)) => shown,
     };
-    // The id an emission's auths sign (CEN-J25, NI-F11): the chain's own,
-    // from the trust its rules pin.
-    let network = producer.rules.trust().network_id();
+    // The network an emission's auths sign under (CEN-J25, NI-F11) and its
+    // persona ids are framed under: the chain's own, from the trust its
+    // rules pin.
+    let network = producer.rules.trust().network();
     let selected = select_shown(&shown, &view, rule_set, &network, bound, |weight, fee| {
         fill.admit(weight, fee)
     })

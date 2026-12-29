@@ -61,7 +61,13 @@ fn group_block(g: &Group, edit: impl FnOnce(&mut Vec<MultisigEntry>)) -> Scannab
     // in its place.
     let other = make_bench_wallet();
     let spend = other.view_pair.spend().compress().to_bytes();
-    let mut block = scannable_block_for_recipient(1, &other.wallet_kem_pk, &spend, &tx_key);
+    let mut block = scannable_block_for_recipient(
+        1,
+        &other.wallet_kem_pk,
+        &spend,
+        &crate::bench_fixtures::BENCH_CLAIM_ANCHOR,
+        &tx_key,
+    );
     let mut kem = out.kem_ciphertext_x25519.to_vec();
     kem.extend_from_slice(&out.kem_ciphertext_ml_kem);
     let mut extra = Extra::for_hybrid_transfer(tx_key.public(), [kem]);
@@ -120,10 +126,14 @@ fn a_solo_wallet_does_not_see_the_group_output() {
     let g = group(3, 2);
     let block = group_block(&g, |_| {});
     let wallet = make_bench_wallet();
-    let found = Scanner::new(wallet.view_pair, wallet.spend_secret)
-        .scan(block)
-        .unwrap()
-        .into_inner();
+    let found = Scanner::new(
+        wallet.view_pair,
+        wallet.spend_secret,
+        crate::bench_fixtures::BENCH_CLAIM_ANCHOR,
+    )
+    .scan(block)
+    .unwrap()
+    .into_inner();
     assert!(found.is_empty());
 }
 

@@ -310,6 +310,7 @@ pub async fn priced_emission_claim(
     parts: EmissionClaimParts<'_>,
 ) -> Transaction {
     let rate = scenario.connecting_default_rate().await;
+    let network = scenario.network();
     let assemble = |seeds: Option<&EmissionSeeds>, tx_key: &TxKey, fee: u64| {
         let backing = parts
             .spender
@@ -325,7 +326,7 @@ pub async fn priced_emission_claim(
             other.input,
             parts.terms.clone(),
             fee,
-            &backing.network,
+            &network,
             &backing.tree,
         );
         Transaction::from_bytes(&claim.bytes).expect("the claim parses")
