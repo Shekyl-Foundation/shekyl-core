@@ -82,7 +82,7 @@ fn wallet_alarm_lines(board: &WalletAlarmResult, replies: &Replies) -> Vec<Strin
     // is turning the checks away.
     let serving_full = board.conditions.iter().any(|row| {
         matches!(
-            row.fault.0.as_ref().map(|fault| &fault.alarm),
+            row.fault.0.as_ref().map(|fault| &fault.problem),
             Some(AlarmView::ServeCapacityFull { .. })
         )
     });
@@ -92,7 +92,7 @@ fn wallet_alarm_lines(board: &WalletAlarmResult, replies: &Replies) -> Vec<Strin
         if let Some(fault) = fault {
             faults.push(format!(
                 "  {name}: {} [incident {}]",
-                alarm_sentence(&fault.alarm, serving_full),
+                alarm_sentence(&fault.problem, serving_full),
                 fault.incident
             ));
         }
@@ -127,7 +127,7 @@ fn wallet_alarm_lines(board: &WalletAlarmResult, replies: &Replies) -> Vec<Strin
             lines.push(format!(
                 "  {}: {} Run `{}`.",
                 condition_name(fault.condition),
-                alarm_sentence(&fault.alarm, serving_full),
+                alarm_sentence(&fault.problem, serving_full),
                 replies.command(Command::WalletAlarmAcknowledge {
                     incident: fault.incident
                 }),
@@ -471,7 +471,7 @@ mod tests {
                 arming: ArmingView::Armed(()),
                 fault: Nullable::value(AlarmIncidentView {
                     incident: 4,
-                    alarm: AlarmView::ChainProgressStalled {
+                    problem: AlarmView::ChainProgressStalled {
                         height: 40,
                         age: 900,
                     },
@@ -480,7 +480,7 @@ mod tests {
             unacknowledged: vec![AlarmOutstandingView {
                 incident: 2,
                 condition: AlarmConditionView::PendingFundsIntegrity,
-                alarm: AlarmView::ReservationSpentElsewhere {
+                problem: AlarmView::ReservationSpentElsewhere {
                     record_count: 1,
                     held_count: 0,
                 },

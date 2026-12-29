@@ -1186,9 +1186,9 @@ pub struct AlarmIncidentView {
     /// takes back. Not persisted; a reopen starts again.
     pub incident: u64,
     /// What is wrong.
-    pub alarm: AlarmView,
+    pub problem: AlarmView,
 }
-wire_names!(["wallet alarm"] struct AlarmIncidentView { incident, alarm });
+wire_names!(["wallet alarm"] struct AlarmIncidentView { incident, problem });
 
 /// One condition's row (`wallet_alarm`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1212,9 +1212,9 @@ pub struct AlarmOutstandingView {
     /// Which condition it was on.
     pub condition: AlarmConditionView,
     /// What was wrong.
-    pub alarm: AlarmView,
+    pub problem: AlarmView,
 }
-wire_names!(["wallet alarm"] struct AlarmOutstandingView { incident, condition, alarm });
+wire_names!(["wallet alarm"] struct AlarmOutstandingView { incident, condition, problem });
 
 /// `wallet_alarm` result (OA-1): every condition the wallet watches for
 /// the operator, and the faults awaiting acknowledgment. It carries no onion

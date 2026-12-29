@@ -486,7 +486,7 @@ wallet_alarm	field	wallet alarm	condition
 wallet_alarm	field	wallet alarm	arming
 wallet_alarm	field	wallet alarm	fault
 wallet_alarm	field	wallet alarm	incident
-wallet_alarm	field	wallet alarm	alarm
+wallet_alarm	field	wallet alarm	problem
 wallet_alarm	field	wallet alarm	cause
 wallet_alarm	field	wallet alarm	decoded
 wallet_alarm	field	wallet alarm	announced

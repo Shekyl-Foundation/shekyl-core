@@ -181,7 +181,7 @@ async fn a_latched_fault_stays_until_its_incident_is_acknowledged() {
         json!([{
             "incident": incident,
             "condition": "pending-funds-integrity",
-            "alarm": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
+            "problem": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
         }]),
     );
 

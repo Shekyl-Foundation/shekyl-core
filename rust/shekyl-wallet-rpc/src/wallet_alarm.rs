@@ -100,7 +100,7 @@ pub fn wallet_alarm_result(board: &AlarmBoard) -> WalletAlarmResult {
             .map(|raised| AlarmOutstandingView {
                 incident: raised.incident().get(),
                 condition: condition_view(raised.condition()),
-                alarm: alarm_view(raised.alarm()),
+                problem: alarm_view(raised.alarm()),
             })
             .collect(),
     }
@@ -109,7 +109,7 @@ pub fn wallet_alarm_result(board: &AlarmBoard) -> WalletAlarmResult {
 fn incident_view(raised: RaisedAlarm) -> AlarmIncidentView {
     AlarmIncidentView {
         incident: raised.incident().get(),
-        alarm: alarm_view(raised.alarm()),
+        problem: alarm_view(raised.alarm()),
     }
 }
 

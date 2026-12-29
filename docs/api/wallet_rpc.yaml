@@ -1110,10 +1110,13 @@ info:
   # wallet_alarm and operator_alarm_acknowledge is
   # wallet_alarm_acknowledge; their schemas are WalletAlarmParams,
   # WalletAlarmResult, WalletAlarmAcknowledgeParams and
-  # WalletAlarmAcknowledgeResult. The parameters, the replies and their
-  # keywords are unchanged. No old name is accepted: a client that calls
-  # the old names calls the new ones with this version. The notes above
-  # name the methods as they were at their version. api_version stays 1.
+  # WalletAlarmAcknowledgeResult. The parameters and the replies are
+  # unchanged but for one key: in an AlarmIncident and an AlarmOutstanding
+  # the alarm key is problem, since an alarm inside the alarm board would
+  # need alarm under alarm in the glossary (Part M; Rick, 2026-12-29). No
+  # old name is accepted: a client that calls the old names calls the new
+  # ones with this version. The notes above name the methods as they were
+  # at their version. api_version stays 1.
   version: 0.66.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -3687,19 +3690,19 @@ components:
 
     AlarmIncident:
       type: object
-      required: [incident, alarm]
+      required: [incident, problem]
       properties:
         incident:
           type: integer
           format: int64
           minimum: 1
           description: The incident this fault belongs to.
-        alarm:
+        problem:
           $ref: "#/components/schemas/AlarmFault"
 
     AlarmOutstanding:
       type: object
-      required: [incident, condition, alarm]
+      required: [incident, condition, problem]
       properties:
         incident:
           type: integer
@@ -3708,7 +3711,7 @@ components:
           description: The incident to name in wallet_alarm_acknowledge.
         condition:
           $ref: "#/components/schemas/AlarmCondition"
-        alarm:
+        problem:
           $ref: "#/components/schemas/AlarmFault"
 
     AlarmCondition:
@@ -3777,7 +3780,8 @@ components:
       minProperties: 1
       maxProperties: 1
       description: >
-        One key, the alarm, its value the payload object or null. Counts,
+        The problem key's value: one key, the alarm, its value the payload
+        object or null. Counts,
         heights, epochs and amounts are integers; age is a duration in
         seconds. transport-degraded {cause}: the persona's Tor is held or
         runs with a fault named; cause is one key (value null), or null for
