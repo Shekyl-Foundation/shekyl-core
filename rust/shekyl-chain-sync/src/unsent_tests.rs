@@ -177,6 +177,7 @@ fn unsent(report: Report) -> Seen {
             Event::SessionOpened {
                 session: SUPPLIER,
                 transit: std::time::Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
         );
         sync.served.insert(refused, SUPPLIER);

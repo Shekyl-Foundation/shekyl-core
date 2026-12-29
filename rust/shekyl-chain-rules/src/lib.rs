@@ -205,8 +205,8 @@ pub use fault::{
 };
 pub use header_facts::{FormedHeader, OpenHeader};
 pub use header_path::{
-    bind_body, form_header, judge_header, judge_header_cheap, HeaderJudged, HeaderProspect,
-    ProspectFault,
+    bind_announced, bind_body, bind_supplied, form_header, judge_header, judge_header_cheap,
+    HeaderJudged, HeaderProspect, ProspectFault,
 };
 pub use lone::{judge_lone_against, judge_lone_stateless, AgainstPass, StatelessPass};
 pub use policy::{policy_form, PolicyRefused};

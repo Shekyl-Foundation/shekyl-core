@@ -205,6 +205,7 @@ where
         Event::SessionOpened {
             session: SESSION,
             transit: Duration::from_secs(1),
+            direction: crate::Direction::Outbound,
         },
     );
     sync

@@ -188,6 +188,7 @@ fn prove<R: Fn(BlockHeight) -> RuleSet>(sync: &mut Sync<u8, R>, built: Extension
                 Event::SessionOpened {
                     session: 9,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
                 &view,
                 Instant::now(),
@@ -327,6 +328,7 @@ fn the_locator_reads_logarithmically() {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(30),
+            direction: crate::Direction::Outbound,
         },
         &view,
         Instant::now(),
@@ -420,6 +422,7 @@ fn a_header_deadline_is_transit_plus_the_response_bound() {
         Event::SessionOpened {
             session: 1,
             transit: Duration::from_secs(30),
+            direction: crate::Direction::Outbound,
         },
         &view,
         now,
@@ -509,6 +512,7 @@ fn adopt_formed<'id, R, H>(
             Event::SessionOpened {
                 session: 9,
                 transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
             },
             main,
             Instant::now(),
@@ -792,6 +796,7 @@ fn a_heavier_unverified_branch_takes_the_long_run_slot() {
                 Event::SessionOpened {
                     session,
                     transit: Duration::from_secs(1),
+                    direction: crate::Direction::Outbound,
                 },
                 &view,
                 Instant::now(),
