@@ -1,9 +1,11 @@
 # Secret storage — locked, dump-excluded pages for the long-lived secrets (`LS-`, `SSR-`)
 
-**Status:** OPEN — Round 0 posed 2026-12-28 (rule 126), no question ruled.
-Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`, §1) and posed
-`LS-Q1`…`LS-Q9`; this document holds the findings from the code, the
-measurements, and a pick for each, and no code is written before Rick rules.
+**Status:** OPEN — Round 0 posed 2026-12-28 (rule 126). Rick's brief of
+2026-12-28 ruled the scope (`LS-R1`…`LS-R3`, §1) and posed `LS-Q1`…`LS-Q9`;
+this document holds the findings from the code, the measurements, and a pick
+for each. Rick ruled §12's items the same day: rule 135's text, rule 35 by
+paired PRs, rule 135's binaries and their gate, prism, and macOS (§1).
+`LS-Q1`…`LS-Q9` are open, and no code is written before Rick rules them.
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -26,6 +28,10 @@ each place.
 - **`LS-R3` — the keystore slice is corrected.** STS-Q7 and
   `STAKING_SERVICE.md` §8 slice 4 say `LS-R1` and `LS-R2`; locking is not
   slice 4's. Done in #2111.
+
+**macOS (Rick, 2026-12-28).** `LS-R2` is not met on macOS until its lock
+limit, its dump exclusion and the 16 KiB page's counts are measured. The
+build owes them (§13).
 
 **Out of scope, and stated so (`LS-R2` does not reach them).** A host's
 hibernation image, a hypervisor's snapshot or live migration of a guest's
@@ -127,7 +133,7 @@ time until the kernel refused.
 | Linux: Debian 13 (6.12, systemd 257); Ubuntu 26.04 (7.0, systemd 259); Ubuntu 24.04 (6.8, systemd 255), the Pi 4 included | 4,096 | 8 MiB on Debian and Ubuntu 26.04; 1–2 GiB in an Ubuntu 24.04 login session | 8 MiB under every systemd (`DefaultLimitMEMLOCK=8388608`): 2,047 pages past the first; `LimitMEMLOCK=64M` gives 16,383. `MemorySwapMax=0` does not change it | `madvise(MADV_DONTDUMP)`: smaps `VmFlags` `dd`; a locked page shows `lo` and `Locked: 4 kB`, `VmLck` in status |
 | FreeBSD 15.1 | 4,096 | 64 KiB for an account: 16 pages | `limits -C daemon` (as `rc.subr` starts a service): 128 MiB, 16,384 pages locked; `vm.max_user_wired` 3,227,141 | `madvise(MADV_NOCORE)` accepted |
 | Windows Server 2025 | 4,096 | working set 204,800–1,413,120 B: 44 pages, then error 1453 | `SetProcessWorkingSetSize(64 MiB, 128 MiB)` succeeds without privilege, for a login account and for a virtual service account (`NT SERVICE\…`, a real service): 16,378 pages | not measured (`LS-Q5`) |
-| macOS | owed | STS-F29: `mlock` without a limit, `mlockall` `ENOSYS` | owed | owed |
+| macOS | owed (§13) | STS-F29: `mlock` without a limit, `mlockall` `ENOSYS` | owed (§13) | owed (§13) |
 
 Locking costs 1–13 µs a page. **`memfd_secret`** is on by default on 6.8,
 6.12 and 7.0. Its mapping shows `/secretmem (deleted)`, VmFlags `dd`, no
@@ -137,7 +143,7 @@ pages are then written one at a time. Run as a system unit on each kernel
 page's fault kills the process with SIGBUS, and under `LimitMEMLOCK=64M`
 all 16,384 pages are written. The same kernel at two limits moves the kill
 point with the limit, so it is the limit, not the mapping's end.
-`MADV_POPULATE_WRITE` is `EINVAL` on it. macOS is owed.
+`MADV_POPULATE_WRITE` is `EINVAL` on it. macOS is owed by the build (§13).
 
 ## 3. `LS-Q1` — where the locking code lives
 
@@ -407,10 +413,11 @@ a `long` row whose type is not the arena's fails.
   `LS-Q3` desk-wallet sentence, which its own words carry. And it must call
   `harden_process` first, which it does through `shekyl-process`.
 - **prism** depends on no shekyl-core crate: it gets nothing. Its own
-  `SecretSeed` (`prism-signer/src/lib.rs:51`) and `SecretInt` stay under its
-  own rules until it links the arena crate.
+  `SecretSeed` (`prism-signer/src/lib.rs:51`) and `SecretInt` move to the
+  arena crate before any prism key is used for real; prism's FOLLOWUPS
+  carries that row (Rick, 2026-12-28).
 
-## 12. Where the brief and the tree differ
+## 12. Where the brief and the tree differ, and the rules
 
 - **The counts.** The brief's per-crate `Zeroizing<[u8;N]>` counts
   (crypto-pq 61, noise 12, …) are fewer than the tree's at the read commit
@@ -420,27 +427,34 @@ a `long` row whose type is not the arena's fails.
   in non-test code (fields, signatures and locals), test-only decided by
   `cfg`; the inventory counts fields only (264: the walk's 251 and 13 by
   hand).
-- **`SSR-R1` against `LS-R2`.** `SSR-R1` (2026-11-08) had the types in
-  `shekyl-crypto-pq` lock themselves at construction; `LS-R2` asks for one
-  shared type. Rule 135's text is `SSR-R1`'s, and rule 35 (an estate rule)
-  carries the same sentence; changing rule 35 changes `ESTATE_MANIFEST` and
-  the copies in the GUI wallet and prism, a PR in each. Proposed text for rule 135's
-  second bullet, for Rick: "**The long-lived secret types are held in
-  locked storage.** Every long-lived secret type in every crate is
-  allocated from `shekyl-locked-pages`' arena, which locks its pages
-  (`mlock`; `VirtualLock` on Windows) and excludes them from core dumps
+- **Rule 135's second bullet. RULED (Rick, 2026-12-28): it takes this
+  text.** "**The long-lived secret types are held in locked storage.**
+  Every long-lived secret type in every crate is allocated from
+  `shekyl-locked-pages`' arena, which locks its pages (`mlock`;
+  `VirtualLock` on Windows) and excludes them from core dumps
   (`MADV_DONTDUMP`, `MADV_NOCORE`, a WER exclusion) when it maps them. A
   caller gets the protection by holding the type, never by calling an OS
-  function itself. `docs/ci/inline-secret-fields.tsv` names them."
-- **Rule 135's binaries** list `shekyld`, `shekyl-cli` and
-  `shekyl-wallet-rpc`; `shekyl-rpc-tunnel` and the staking halves hold
+  function itself. `docs/ci/inline-secret-fields.tsv` names them." It
+  replaces `SSR-R1`'s text, which had the types in `shekyl-crypto-pq` lock
+  themselves at construction. The text names `LS-Q1`'s and `LS-Q2`'s picks
+  (a new crate, one arena), and those questions are open.
+- **Rule 35. RULED (Rick, 2026-12-28): paired PRs in core, the GUI wallet
+  and prism, merged together.** Rule 35 is an estate rule and carries the
+  same sentence as rule 135. Its copies are held to core `dev`'s
+  `ESTATE_MANIFEST`, so the GUI's and prism's PRs merge in the same hour
+  as core's.
+- **Rule 135's binaries. RULED (Rick, 2026-12-28): the list adds
+  `shekyl-rpc-tunnel`, `shekyl-stakerd` and `shekyl-shardd`, and a gate
+  holds it by reading the release matrix** (`rust/xtask/matrix.toml`'s
+  `binaries`). The list named `shekyld`, `shekyl-cli` and
+  `shekyl-wallet-rpc` only; the tunnel and the staking halves hold
   long-lived secrets too.
 - **FOLLOWUPS** row "The long-lived secret types are not locked…" names
-  `SSR-R1` as its owner and "after the alpha.12 cut" as its blocker; the
-  owner is now `LS-R2`, and the blocker is this round's rulings.
+  `LS-R2` as its owner and this round's rulings as its blocker.
 - **`memfd_secret`'s source and the shipped kernels** (`LS-Q4`).
-- **prism.** The brief says the GUI wallet and prism hold secrets through
-  these crates; prism's lock file has no shekyl-core crate (§11).
+- **prism. RULED (Rick, 2026-12-28): the brief's line is corrected.** The
+  brief says the GUI wallet and prism hold secrets through these crates;
+  prism's lock file has no shekyl-core crate (§11).
 
 ## 13. Evidence, and what the build brings
 
@@ -448,7 +462,9 @@ Round 0's evidence is the probe read-back above: smaps `Locked:` and the
 `lo`/`dd` flags on Linux, the lock counts on FreeBSD and Windows, and the
 floor's timings. The build brings tests per platform that read the arena's
 pages back as locked and dump-excluded, each failing with the lock (or the
-advice) removed, and the macOS figures.
+advice) removed. It owes macOS, without which `LS-R2` is not met there
+(§1): the lock limit as found and as a service, the dump exclusion read
+back, and §4's counts at a 16 KiB page.
 
 ## 14. The earlier round's ids (`SSR-`)
 
