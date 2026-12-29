@@ -123,7 +123,7 @@ use crate::rules::tx::TxClass;
 use crate::trust::Trust;
 use crate::verdict::{Locus, TxSlot, Verdict};
 use crate::view::{AtHeight, ChainView, HeaderRecord, HeaderView, RecordedBlock, Tip};
-use shekyl_network::NetworkId;
+use shekyl_network::{ChainNetwork, NetworkId};
 use shekyl_types::BlockHeight;
 use shekyl_wire::Transaction;
 
@@ -289,6 +289,12 @@ impl<'a> BlockContext<'a> {
     /// The untrusted candidate, exactly as received.
     pub(crate) const fn candidate(&self) -> &Candidate {
         self.formed.candidate()
+    }
+
+    /// The network `form` bound the candidate under, which `validate` has
+    /// held equal to the trust's: the name persona ids are framed under.
+    pub(crate) const fn network(&self) -> ChainNetwork {
+        self.formed.network()
     }
 
     /// Isolated-rule tests that read neither the target nor the genesis pin.
@@ -566,11 +572,12 @@ pub(crate) struct Unbound;
 /// moving any rule's signature, as [`FormContext`] is.
 ///
 /// `N` is whether this judgement has named its network. [`Unbound`] is the
-/// shape context. [`NetworkId`] is the signature, proof and emission-auth
-/// context, bound by [`TxContext::on_network`] from the id the caller took
-/// once — the trust's, or the pool's for its lifetime. A function that
-/// hashes the network asks for `TxContext<'_, NetworkId>`, so an unbound
-/// context cannot sign.
+/// shape context. [`ChainNetwork`] is the signature, proof, emission-auth
+/// and persona-id context, bound by [`TxContext::on_network`] from the
+/// value the caller took once — the trust's, or the pool's for its
+/// lifetime. A function that hashes the network's id or name asks for
+/// `TxContext<'_, ChainNetwork>`, so an unbound context cannot sign or
+/// recompute a persona's id.
 pub(crate) struct TxContext<'a, N = Unbound> {
     /// The transaction, exactly as parsed.
     pub(crate) tx: &'a Transaction,
@@ -614,10 +621,10 @@ impl<'a> TxContext<'a, Unbound> {
         })
     }
 
-    /// Name the network this judgement's signatures, proofs and emission
-    /// auths bind. The id is the caller's, taken once.
+    /// Name the network this judgement's signatures, proofs, emission auths
+    /// and persona ids bind. The value is the caller's, taken once.
     #[must_use]
-    pub(crate) const fn on_network(self, network: NetworkId) -> TxContext<'a, NetworkId> {
+    pub(crate) const fn on_network(self, network: ChainNetwork) -> TxContext<'a, ChainNetwork> {
         TxContext {
             tx: self.tx,
             slot: self.slot,
@@ -628,10 +635,15 @@ impl<'a> TxContext<'a, Unbound> {
     }
 }
 
-impl TxContext<'_, NetworkId> {
-    /// The network the signatures and proofs of this judgement bind.
-    pub(crate) const fn network(&self) -> &NetworkId {
+impl TxContext<'_, ChainNetwork> {
+    /// The network this judgement binds: its name and its id.
+    pub(crate) const fn network(&self) -> &ChainNetwork {
         &self.network
+    }
+
+    /// The id the signatures and proofs of this judgement bind.
+    pub(crate) const fn network_id(&self) -> &NetworkId {
+        self.network.id()
     }
 }
 
@@ -650,6 +662,35 @@ pub(crate) trait TxRule: Rule {
     /// Which transactions this rule judges.
     const SCOPE: TxScope;
     fn check(cx: &TxContext<'_>) -> Verdict<()>;
+}
+
+/// A stateless per-transaction rule that reads the network: judges one
+/// transaction from its bytes and the network's name or id, nothing the
+/// chain recorded. Runs in `judge_slot_stateless` after the context is
+/// bound, so at block connect for every slot and at pool admission for a
+/// lone transaction, as a [`TxRule`] does. CEN-J11 and J20 are these: each
+/// recomputes a persona's id, which is framed under the network's name.
+pub(crate) trait TxNetworkRule: Rule {
+    /// Which transactions this rule judges.
+    const SCOPE: TxScope;
+    fn check(cx: &TxContext<'_, ChainNetwork>) -> Verdict<()>;
+}
+
+/// [`run_tx`] for a [`TxNetworkRule`]: run it and record its row, as
+/// vacuous when its scope excludes the transaction's kind.
+pub(crate) fn run_tx_on_network<R: TxNetworkRule>(
+    cx: &TxContext<'_, ChainNetwork>,
+    coverage: &mut RuleCoverage,
+) -> Verdict<()> {
+    if !R::SCOPE.applies_to(cx.kind) {
+        coverage.insert(R::ROW);
+        return Ok(());
+    }
+    let verdict = R::check(cx);
+    if verdict.is_ok() {
+        coverage.insert(R::ROW);
+    }
+    verdict
 }
 
 /// Run one per-transaction rule and record its row: as passed if it ran and

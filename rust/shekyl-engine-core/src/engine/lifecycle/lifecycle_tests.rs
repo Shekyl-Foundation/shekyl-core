@@ -405,17 +405,24 @@ async fn create_and_open_build_the_bond_watch_probe_cache_unconditionally() {
         at_create,
         "the persisted cache reloads identically (derive-once semantics)"
     );
-    // A wallet that is not a staker derives no bundle, so no claim anchor.
+    // A wallet that is not a staker derives no bundle, and its release
+    // watch still covers the window: it caches the anchors of exactly the
+    // watched slots, whose exit anchors the key owner holds (§12.8).
     assert!(
-        reopened.ledger_copy().staking.slot_claim_anchors.is_empty(),
-        "a non-staker caches no anchor"
+        reopened
+            .ledger_copy()
+            .staking
+            .slot_claim_anchors
+            .keys()
+            .eq(at_create.keys()),
+        "a non-staker caches the watched slots' anchors"
     );
 }
 
 /// `PQ_OUTPUT_KEY_CUSTODY.md` §12.8: a staker's open caches the two claim
-/// anchors of every slot it derives a bundle for (bonded slot 3, and the
-/// cursor 4 with the two after it), each the seed's derivation for that
-/// slot. The close saves the map: the wallet file read with no open pass
+/// anchors of every slot its release watch covers and every slot it
+/// derives a bundle for (bonded slot 3, and the cursor 4 with the two after
+/// it), each the seed's derivation for that slot. The close saves the map: the wallet file read with no open pass
 /// holds it, and a reopen loads it as it was. The file read is what tells
 /// a saved map from one the reopen derived again, since both hold the same
 /// bytes. Red edits: drop the open's fill and the map is empty; mark the
@@ -428,10 +435,16 @@ async fn a_staker_open_caches_each_bundle_slot_s_claim_anchors() {
     let creds = crate::engine::test_support::test_creds();
     let network = engine.network();
     let cached = engine.ledger_copy().staking.slot_claim_anchors.clone();
+    let watched = engine.ledger_copy().staking.persona_id_cache.clone();
+    let expected: std::collections::BTreeSet<u32> =
+        watched.keys().copied().chain([3, 4, 5, 6]).collect();
     assert_eq!(
-        cached.keys().copied().collect::<Vec<_>>(),
-        vec![3, 4, 5, 6],
-        "the bonded slot and the lookahead"
+        cached
+            .keys()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected,
+        "the watched slots, the bonded slot and the lookahead"
     );
     let master = shekyl_crypto_pq::account::normalize_seed(&fixed_seed());
     let slot_3 = shekyl_crypto_pq::archival_p::derive_slot_claim_anchors(&master, network, 3);

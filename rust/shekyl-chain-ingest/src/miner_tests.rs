@@ -164,6 +164,7 @@ fn harness_address() -> String {
         wallet.recipient().spend_public,
         EdwardsPoint::mul_base(&view).compress().to_bytes(),
         [0; MSG_SIGN_PK_LEN],
+        *wallet.recipient().claim_anchor.as_bytes(),
         wallet.recipient().ml_kem_ek.clone(),
     )
     .encode()
@@ -305,6 +306,7 @@ async fn the_miner_mines_through_the_connector_and_leaves_a_superseded_job() {
             spend_public: recipient.spend_public,
             x25519_pk: recipient.x25519_pk,
             ml_kem_ek: recipient.ml_kem_ek.clone(),
+            claim_anchor: recipient.claim_anchor,
         },
         "the address the miner is given pays the keys the template pays"
     );

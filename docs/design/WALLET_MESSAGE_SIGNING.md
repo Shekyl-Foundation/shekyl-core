@@ -62,7 +62,7 @@ It is user-facing surface (rules 80/81 apply to its errors and its size).
    (Ed25519 keys); the two PQC segments carry an **ML-KEM-768
    encapsulation key** (1184 B) — an *encryption* key, bound to the
    classical segment by `ek_bind_tag = cSHAKE256("shekyl/ek-bind-v1",
-   ml_kem_ek)[..16]` (`shekyl-address/src/address.rs`). There is no
+   ml_kem_ek)[..16]` (`shekyl-address/src/address/mod.rs`). There is no
    ML-DSA verification key, and no commitment to one, anywhere in the
    address.
 2. **The wallet holds no wallet-level ML-DSA identity.** The secret
@@ -109,7 +109,7 @@ provided the address **commits** to it. So the PQ signing anchor costs
 the address 32 bytes of binding, not a key. The mechanism is already
 in-tree and proven: `ek_bind_tag = cSHAKE256("shekyl/ek-bind-v1",
 ml_kem_ek)[..16]` binds the classical segment to the PQC segments
-(`shekyl-address/src/address.rs:180-187`, verified). A signing-key
+(`shekyl-address/src/address/mod.rs`, `ek_bind_tag`, verified). A signing-key
 commitment is a second instance of that pattern — with one deliberate
 difference ratified below (SM-DQ-7: 32 bytes, not 16).
 
@@ -511,7 +511,7 @@ crypto+engine against the ratified shape with the algorithm behind
 - The §2 impasse dissolved by the commit-not-carry asymmetry (full ek
   forced into the address because encapsulation targets the key; a
   signature vk needs only a 32-byte commitment). Verified in-tree
-  precedent: `ek_bind_tag` (`address.rs:180-187`).
+  precedent: `ek_bind_tag` (`address/mod.rs`, `ek_bind_tag`).
 - Round-0 SM-DQ-1 lead (b) hybrid-vk-certified **superseded on the
   record** by the agile commitment (SM-DQ-7) + decoupled algorithm
   (SM-DQ-8); pre-genesis, the address format is not yet frozen and the

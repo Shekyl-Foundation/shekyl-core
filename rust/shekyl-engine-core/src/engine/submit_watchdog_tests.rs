@@ -40,7 +40,7 @@ fn transfer_at(seed: u8) -> TransferDetails {
         source_ciphertext: None,
         output_handle: None,
         eligible_height: shekyl_types::BlockHeight::from_raw(100) + SPENDABLE_AGE,
-        unspendable: None,
+        leaf_mark: shekyl_engine_state::LeafMark::Spendable,
         fcmp_precomputed_path: None,
         receive_attribution: shekyl_engine_state::ReceiveAttribution::default(),
     }

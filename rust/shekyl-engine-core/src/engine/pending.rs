@@ -100,9 +100,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use shekyl_address::{AddressError, Network, PaymentAddress};
+use shekyl_address::{Network, PaymentAddress};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
-use shekyl_encoding::EncodingError;
 use shekyl_engine_state::{JournalPayee, JournalRecipient, PaymentRequestId, SendDestination};
 #[cfg(test)]
 use shekyl_engine_state::{LedgerBlock, SendJournalBlock, WalletSafetyConstants};
@@ -514,16 +513,13 @@ impl TxRequest {
 const UNPAYABLE_RECIPIENT: &str = "recipient address carries keys no payment can be made to";
 
 /// Whether `destination` can be paid on `network`. An address that does not
-/// decode keeps [`recipient_reason`]. A persona's keys are derived points,
+/// decode is refused with its own [`shekyl_address::AddressError`]. A persona's keys are derived points,
 /// so there is no user-supplied encoding to refuse.
 fn destination_payable(destination: &TxDestination, network: Network) -> Result<(), SendError> {
     match destination {
         TxDestination::Address(address) => {
-            let decoded = PaymentAddress::decode(address, network).map_err(|err| {
-                SendError::InvalidRecipient {
-                    reason: recipient_reason(&err),
-                }
-            })?;
+            let decoded =
+                PaymentAddress::decode(address, network).map_err(SendError::RecipientAddress)?;
             RecipientKeys::of_address(decoded.as_address())
                 .and_then(|keys| keys.check())
                 .map_err(|_| SendError::InvalidRecipient {
@@ -544,30 +540,6 @@ fn destination_payable(destination: &TxDestination, network: Network) -> Result<
             })
         }
         TxDestination::OwnPersona(_) => Ok(()),
-    }
-}
-
-/// The sentence a payer sees for an address the wallet will not pay.
-///
-/// One arm per [`AddressError`]. A catch-all here is how a damaged
-/// address and an unsupported version used to read as "not a Shekyl
-/// address".
-fn recipient_reason(err: &AddressError) -> &'static str {
-    match err {
-        AddressError::NetworkMismatch { .. } => "recipient address is for another network",
-        AddressError::UnsupportedVersion { .. } => {
-            "recipient address uses a version this wallet does not pay"
-        }
-        AddressError::EkBindMismatch => "recipient address is damaged",
-        AddressError::DisplayOnly => "recipient address cannot receive a payment",
-        AddressError::Bech32m(EncodingError::NotLowercase) => {
-            "recipient address must be written in lowercase"
-        }
-        AddressError::Bech32m(_)
-        | AddressError::WrongHrp { .. }
-        | AddressError::BadLength { .. }
-        | AddressError::BadSegmentCount(_)
-        | AddressError::UnknownHrp(_) => "recipient is not a Shekyl address",
     }
 }
 

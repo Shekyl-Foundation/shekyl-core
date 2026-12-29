@@ -11,6 +11,7 @@ use shekyl_archival_retention::{
     claimed_epochs_check_and_set, reinstate_connect, release_connect, ReinstateConnectError,
     ReleaseConnectError,
 };
+use shekyl_network::NameId;
 use shekyl_types::archival::{BondRecord, FirstPayingHeight, HeldShard, Holdings, ReceiptSignPk};
 use shekyl_types::{PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
@@ -30,6 +31,7 @@ impl super::Transition {
     pub(super) fn apply_input<'id, V: ChainView<'id>>(
         &mut self,
         view: &V,
+        name: &NameId,
         input: &Input,
         locus: Locus,
     ) -> Result<Verdict<()>, ViewRead<V::Fault>> {
@@ -51,7 +53,7 @@ impl super::Transition {
                 None => refused(L7::ROW, locus),
             },
             Input::ArchivalRewardEmission { .. } => {
-                let Some(ArchivalKey::Claims { p, epochs }) = ArchivalKey::of(input) else {
+                let Some(ArchivalKey::Claims { p, epochs }) = ArchivalKey::of(input, name) else {
                     return refused(L7::ROW, locus);
                 };
                 self.claim(view, PCanonicalId::from_bytes(p), &epochs, locus)

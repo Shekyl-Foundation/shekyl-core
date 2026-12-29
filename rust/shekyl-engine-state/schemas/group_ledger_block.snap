@@ -958,6 +958,13 @@
                               }
                             },
                             {
+                              "name": "record_differs",
+                              "ty": {
+                                "name": "bool",
+                                "ty": "Bool"
+                              }
+                            },
+                            {
                               "name": "own_ciphertext",
                               "ty": {
                                 "name": "HybridCiphertext",

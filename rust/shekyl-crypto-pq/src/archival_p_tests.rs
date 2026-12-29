@@ -13,6 +13,7 @@ fn keys() -> ArchivalPKeys {
     derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .expect("derive P keys")
 }
@@ -28,6 +29,7 @@ fn identity_pk_matches_the_full_bundle() {
         let full = derive_archival_p_keys(
             &MASTER,
             &derive_exit_keys(&MASTER, Network::Mainnet, slot).expect("exit keys derive"),
+            &derive_slot_claim_anchors(&MASTER, Network::Mainnet, slot),
         )
         .expect("full bundle");
         let fast =
@@ -137,11 +139,13 @@ fn distinct_slots_yield_distinct_personas() {
     let k0 = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 0).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, Network::Mainnet, 0),
     )
     .unwrap();
     let k1 = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 1).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, Network::Mainnet, 1),
     )
     .unwrap();
     assert_ne!(
@@ -205,17 +209,20 @@ fn receipt_key_is_scoped_to_slot_and_network() {
     let other_slot = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Mainnet, 1).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, Network::Mainnet, 1),
     )
     .expect("slot 1");
     let other_net = derive_archival_p_keys(
         &MASTER,
         &derive_exit_keys(&MASTER, Network::Stagenet, 0).expect("exit keys derive"),
+        &derive_slot_claim_anchors(&MASTER, Network::Stagenet, 0),
     )
     .expect("stagenet");
     let other_seed = derive_archival_p_keys(
         &[0x34u8; MASTER_SEED_BYTES],
         &derive_exit_keys(&[0x34u8; MASTER_SEED_BYTES], Network::Mainnet, 0)
             .expect("exit keys derive"),
+        &derive_slot_claim_anchors(&[0x34u8; MASTER_SEED_BYTES], Network::Mainnet, 0),
     )
     .expect("another wallet");
     for (what, other) in [

@@ -71,7 +71,7 @@ async fn every_captured_body_passes_the_doors_consensus_halves_against_its_paren
                     &view,
                     &shekyl_mempool::AtTip::read(&view, rule_set).expect("the tip's facts"),
                     &KeyImages::default(),
-                    &rules.trust().network_id(),
+                    &rules.trust().network(),
                     &AdmissionPolicy::GENESIS,
                     shekyl_mempool::Kept::default(),
                 )

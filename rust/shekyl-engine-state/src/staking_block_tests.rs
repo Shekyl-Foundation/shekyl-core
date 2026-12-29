@@ -208,29 +208,40 @@ fn a_scan_rewrites_a_row_an_insert_refused_to_lower() {
     assert_eq!(b.bond_sightings.get(&5), Some(&at(40)));
 }
 
-/// A slot already cached costs no derivation and keeps its row; each
-/// missing slot is derived once. Red edit: drop the `Vacant` check, and
-/// slot 3 is derived again and its row replaced.
+/// A slot already cached is read, costs no derivation and keeps its row; a
+/// missing slot is derived once and kept. Red edit: derive on an occupied
+/// row, and slot 3 is derived again and its row replaced.
 #[test]
-fn filling_the_anchor_cache_derives_only_the_missing_slots() {
+fn a_cached_slot_is_read_and_a_missing_slot_derived_once() {
     let mut b = populated();
     let kept = b.slot_claim_anchors[&3];
-    let mut asked = Vec::new();
-    let derived = b.fill_slot_claim_anchors([3, 7, 8, 9], |slot| {
-        asked.push(slot);
+    let derive = |slot: u32| {
         let byte = u8::try_from(slot).expect("a small slot");
         anchors([byte; 32], [byte.wrapping_add(0x80); 32])
-    });
-    assert_eq!(derived, 3);
-    assert_eq!(asked, vec![7, 8, 9], "slot 3 was cached");
+    };
+    assert_eq!(
+        b.slot_claim_anchors_or_derive(3, |_| unreachable!("slot 3 is cached")),
+        (kept, false)
+    );
+    let mut asked = Vec::new();
+    for slot in [7, 8, 9] {
+        let (got, derived) = b.slot_claim_anchors_or_derive(slot, |s| {
+            asked.push(s);
+            derive(s)
+        });
+        assert!(derived);
+        assert_eq!(got, derive(slot));
+    }
+    assert_eq!(asked, vec![7, 8, 9]);
     assert_eq!(b.slot_claim_anchors[&3], kept);
     assert_eq!(
         b.slot_claim_anchors.keys().copied().collect::<Vec<_>>(),
         vec![3, 7, 8, 9]
     );
-    assert_eq!(b.slot_claim_anchors[&8], anchors([8; 32], [0x88; 32]));
-    let again = b.fill_slot_claim_anchors([7, 8, 9], |_| unreachable!("all cached"));
-    assert_eq!(again, 0);
+    assert_eq!(
+        b.slot_claim_anchors_or_derive(8, |_| unreachable!("now cached")),
+        (anchors([8; 32], [0x88; 32]), false)
+    );
 }
 
 #[test]

@@ -65,11 +65,12 @@ fn oracle_bond_id(p_slot: u32) -> Vec<u8> {
         .expect("derived bond id is canonical")
 }
 
-fn bond_id_bytes(identity: &PersonaIdentity) -> Vec<u8> {
-    identity
-        .bond_id
-        .to_canonical_bytes()
-        .expect("persona bond id is canonical")
+/// The public id the actor derives for the persona `identity` names.
+async fn id_of(handle: &StakeEngineHandle, identity: &PersonaIdentity) -> PCanonicalId {
+    handle
+        .persona_canonical_id(identity.p_slot)
+        .await
+        .expect("a held persona's id derives")
 }
 
 /// Begin serving `slot`, returning the public identity.
@@ -109,7 +110,6 @@ async fn persona_payment_destination_names_the_asked_slot() {
 /// recovery.
 #[tokio::test]
 async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
-    use shekyl_crypto_pq::montgomery::ed25519_pk_to_x25519_pk;
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
@@ -119,10 +119,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
         .await
         .expect("a held persona hands over a payment destination");
 
-    // The keys `first_stake` pays, used as they are: no address in between.
-    let x25519_pk =
-        ed25519_pk_to_x25519_pk(destination.view_pk().as_canonical_bytes()).expect("montgomery");
-
+    // The destination is the recipient: one value, no second map.
     let amount = 50_000u64;
     let output_index = 7u64;
     let constructed = construct_output(
@@ -130,9 +127,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
             .output_positions(usize::try_from(output_index).unwrap() + 1)
             .at(output_index)
             .unwrap(),
-        &x25519_pk,
-        destination.ml_kem_ek(),
-        destination.spend_pk().as_canonical_bytes(),
+        destination.recipient(),
         amount,
     )
     .expect("construct an output to P's payment destination");
@@ -193,9 +188,12 @@ fn p_source_secrets_bundle_byte_identical_against_scan_chain() {
                 .output_positions(usize::try_from(output_index).unwrap() + 1)
                 .at(output_index)
                 .unwrap(),
-            &keys.custody.x25519_pk,
-            &keys.custody.ml_kem_ek,
-            keys.custody.spend_pk.as_canonical_bytes(),
+            shekyl_crypto_pq::recipient::SoloRecipient::mapped(
+                keys.custody.spend_pk.as_canonical_bytes(),
+                &keys.custody.x25519_pk,
+                &keys.custody.ml_kem_ek,
+                *keys.payment_destination().anchor(),
+            ),
             50_000u64.wrapping_add(output_index),
         )
         .expect("construct_output succeeds for a P-paid synthetic output");
@@ -290,12 +288,12 @@ async fn idle_actor_has_no_active_persona() {
 #[tokio::test]
 async fn serve_returns_genesis_frozen_identity() {
     let handle = spawn_over(&[0], &[], None);
-    let oracle0 = oracle_bond_id(0);
+    let oracle0 = canonical_id(0);
 
     let identity = serve(&handle, 0).await.expect("serving a held persona");
     assert_eq!(identity.p_slot, PSlot::from_raw(0));
     assert_eq!(
-        bond_id_bytes(&identity),
+        id_of(&handle, &identity).await,
         oracle0,
         "actor projects the genesis-frozen bond identity"
     );
@@ -306,7 +304,7 @@ async fn serve_returns_genesis_frozen_identity() {
         .expect("active query succeeds")
         .expect("a persona serves");
     assert_eq!(active.p_slot, PSlot::from_raw(0));
-    assert_eq!(bond_id_bytes(&active), oracle0);
+    assert_eq!(id_of(&handle, &active).await, oracle0);
 }
 
 // §10.1 robustness #3 — identity is deterministic across a respawn: a fresh
@@ -316,12 +314,14 @@ async fn serve_returns_genesis_frozen_identity() {
 async fn identity_is_deterministic_across_respawn() {
     let first = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
+        let identity = serve(&handle, 0).await.expect("serve 0");
+        id_of(&handle, &identity).await
         // handle (and its actor) drop here
     };
     let second = {
         let handle = spawn_over(&[0], &[], None);
-        bond_id_bytes(&serve(&handle, 0).await.expect("serve 0"))
+        let identity = serve(&handle, 0).await.expect("serve 0");
+        id_of(&handle, &identity).await
     };
     assert_eq!(
         first, second,
@@ -418,7 +418,7 @@ async fn one_persona_serves_at_a_time() {
         .await
         .expect("active query")
         .expect("slot 0 serves");
-    assert_eq!(bond_id_bytes(&serving), bond_id_bytes(&id0));
+    assert_eq!(id_of(&handle, &serving).await, id_of(&handle, &id0).await);
 
     handle
         .end_serving(PSlot::from_raw(0))
@@ -434,8 +434,8 @@ async fn one_persona_serves_at_a_time() {
     );
     let id1 = serve(&handle, 1).await.expect("serve 1 after 0 ended");
     assert_ne!(
-        bond_id_bytes(&id0),
-        bond_id_bytes(&id1),
+        id_of(&handle, &id0).await,
+        id_of(&handle, &id1).await,
         "distinct slots project distinct personas"
     );
     assert_eq!(
@@ -638,7 +638,7 @@ async fn serve_the_serving_slot_is_idempotent() {
     let handle = spawn_over(&[2], &[], Some(2));
     let a = serve(&handle, 2).await.expect("serve 2");
     let b = serve(&handle, 2).await.expect("re-serve 2");
-    assert_eq!(bond_id_bytes(&a), bond_id_bytes(&b));
+    assert_eq!(id_of(&handle, &a).await, id_of(&handle, &b).await);
 }
 
 // Require-ambient spawn contract: without an ambient Tokio runtime, `spawn`
@@ -652,7 +652,7 @@ fn spawn_without_ambient_runtime_panics() {
         BTreeSet::new(),
         None,
         ephemeral_body_store(),
-        shekyl_network::HARNESS_NETWORK_ID,
+        shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
     );
 }
@@ -992,7 +992,7 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             bundles,
             bonded: BTreeSet::from([PSlot::from_raw(0)]),
             active: None,
-            network: shekyl_network::HARNESS_NETWORK_ID,
+            network: shekyl_network::ChainNetwork::HARNESS,
             progress,
             prover: crate::engine::prover_owner::ProverHandle::spawn(),
             observer: Box::new(Recorder(Arc::clone(&recorded))),
@@ -1064,7 +1064,10 @@ use shekyl_wire::Holdings;
 
 /// The cleartext canonical id an on-chain bond-post carries for `slot`.
 fn canonical_id(slot: u32) -> PCanonicalId {
-    p_canonical_id_from_hybrid_pubkey(&oracle_bond_id(slot))
+    p_canonical_id_from_hybrid_pubkey(
+        &shekyl_network::Network::Mainnet.name_id(),
+        &oracle_bond_id(slot),
+    )
 }
 
 /// A block with one output addressed to persona `slot`.
@@ -1078,6 +1081,7 @@ fn block_funding(slot: u32) -> ScannableBlock {
         1,
         &kem,
         p.custody.spend_pk.as_canonical_bytes(),
+        p.payment_destination().anchor(),
         &fresh_tx_key(),
     )
 }
@@ -1564,6 +1568,7 @@ mod emission_claim_assembly {
 
         // (3) Id-equality: vin p_pubkey derives the claimant id...
         let expected_id = p_canonical_id_from_hybrid_pubkey(
+            &keys.net().name_id(),
             &keys
                 .custody
                 .hybrid_sign_pk
@@ -1571,7 +1576,7 @@ mod emission_claim_assembly {
                 .expect("identity encodes"),
         );
         assert_eq!(
-            p_canonical_id_from_hybrid_pubkey(&vin.p_pubkey),
+            p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &vin.p_pubkey),
             expected_id
         );
         // ...and the emission pqc_auths slot carries the SAME key (the
@@ -1618,14 +1623,14 @@ mod emission_claim_assembly {
         // (2) The erase rule: tx_signable is framed over the prefix with the
         // emission vin removed WHOLESALE (CEN-J22), hashed through the wire
         // crate's own path (independent of the builder's from-parts hasher).
-        let net = shekyl_network::HARNESS_NETWORK_ID;
-        let tx_signable = tx.tx_signable(&net);
+        let net = shekyl_network::ChainNetwork::HARNESS;
+        let tx_signable = tx.tx_signable(net.id());
         let full_prefix_hash = tx.prefix_hash();
-        let un_erased = shekyl_wire::tx_signable(&net, full_prefix_hash, tx.ct.base_hash());
+        let un_erased = shekyl_wire::tx_signable(net.id(), full_prefix_hash, tx.ct.base_hash());
         tx.prefix.inputs.remove(emission_index);
         assert_eq!(
             tx_signable,
-            shekyl_wire::tx_signable(&net, tx.prefix_hash(), tx.ct.base_hash()),
+            shekyl_wire::tx_signable(net.id(), tx.prefix_hash(), tx.ct.base_hash()),
             "tx_signable is framed over the vin-less prefix"
         );
 
@@ -1771,7 +1776,7 @@ mod emission_claim_assembly {
             },
             wire_fee(reply.bound_tx.bytes()),
             // The id the actor under test was spawned with (`test_fixtures`).
-            &shekyl_network::HARNESS_NETWORK_ID,
+            &shekyl_network::ChainNetwork::HARNESS,
             &shape.tree_ctx,
         );
 
@@ -1803,9 +1808,9 @@ mod emission_claim_assembly {
         let root = shape.tree_ctx.tree_root.as_bytes();
         let depth = shape.tree_ctx.tree_depth;
         let full = Transaction::from_bytes(&drivers.bytes).expect("parses");
-        let net = shekyl_network::HARNESS_NETWORK_ID;
+        let net = shekyl_network::ChainNetwork::HARNESS;
         assert_eq!(
-            full.tx_signable(&net),
+            full.tx_signable(net.id()),
             drivers.tx_signable,
             "the message every proof bound"
         );
@@ -1815,7 +1820,7 @@ mod emission_claim_assembly {
             .inputs
             .retain(|i| !matches!(i, Input::ArchivalRewardEmission { .. }));
         assert_eq!(
-            shekyl_wire::tx_signable(&net, erased.prefix_hash(), full.ct.base_hash()),
+            shekyl_wire::tx_signable(net.id(), erased.prefix_hash(), full.ct.base_hash()),
             drivers.tx_signable,
             "framed over the erase-rule prefix"
         );
@@ -1926,11 +1931,7 @@ mod drain_assembly_shape {
         // Principal = a different persona's public keys (valid points/encap
         // key), so the payment vout is genuinely NOT a P-space output.
         let principal = derive_bundle(9);
-        let dest = DrainDestination {
-            spend_pk: *principal.custody.spend_pk.as_canonical_bytes(),
-            x25519_pk: principal.custody.x25519_pk,
-            ml_kem_ek: principal.custody.ml_kem_ek.to_vec(),
-        };
+        let dest = DrainDestination::from_recipient(principal.payment_destination().recipient());
         (funding, tree_ctx, dest, 1_000_000)
     }
 

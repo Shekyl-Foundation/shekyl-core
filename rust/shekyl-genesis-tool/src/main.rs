@@ -19,7 +19,8 @@ use std::str::FromStr;
 use clap::{Parser, Subcommand};
 use shekyl_address::Network;
 use shekyl_genesis_tool::builder::build_genesis_tx;
-use shekyl_genesis_tool::recipients::load_and_validate;
+use shekyl_genesis_tool::recipients::{load_and_validate, RecipientsFile};
+use shekyl_genesis_tool::rederive::{read_custody, rederive};
 use shekyl_genesis_tool::table::{
     mint_time, recorded_timestamp, verify, write_pins, write_regtest_recipients, Rebuilt,
 };
@@ -89,6 +90,25 @@ enum Cmd {
     Verify,
     /// Write regtest's recipients file from its committed test seeds.
     RegtestRecipients,
+    /// Re-derive a network's recipients file from the custody files its
+    /// custodians hold (NI-R11): each row keeps its label and amount and
+    /// takes the address its seed derives today. A custody file names its
+    /// row by the address it was issued with, or by its header's label
+    /// where that row's string was re-encoded since. Every row needs one
+    /// file and every file one row. Prints each row's new address; no seed
+    /// is printed.
+    Rederive {
+        /// Target network: mainnet | testnet | stagenet | regtest.
+        #[arg(long, value_parser = parse_network)]
+        network: Network,
+        /// A custody file `gen-wallets` wrote; repeat for each row.
+        #[arg(long = "custody", required = true)]
+        custody: Vec<PathBuf>,
+        /// Recipients file, rewritten in place (default:
+        /// REPO/config/genesis_recipients.NET.json).
+        #[arg(long)]
+        recipients: Option<PathBuf>,
+    },
 }
 
 /// Clap value parser: delegates to [`Network::from_str`] (one spelling
@@ -214,6 +234,32 @@ fn run(cmd: Cmd) -> Result<(), GenesisToolError> {
         }
         Cmd::RegtestRecipients => {
             let path = write_regtest_recipients(&default_repo_root())?;
+            eprintln!("wrote {}", path.display());
+            Ok(())
+        }
+        Cmd::Rederive {
+            network,
+            custody,
+            recipients,
+        } => {
+            let path = default_recipients(recipients, network);
+            let body = std::fs::read_to_string(&path).map_err(|e| {
+                GenesisToolError::Invalid(format!("cannot read {}: {e}", path.display()))
+            })?;
+            let file: RecipientsFile = serde_json::from_str(&body)?;
+            let held = custody
+                .iter()
+                .map(|c| read_custody(c, network))
+                .collect::<Result<Vec<_>, _>>()?;
+            let rederived = rederive(network, &file, &held)?;
+            let mut out = serde_json::to_string_pretty(&rederived)?;
+            out.push('\n');
+            std::fs::write(&path, out)?;
+            // The written file must be one `build` accepts.
+            load_and_validate(&path, network)?;
+            for row in &rederived.recipients {
+                println!("{}: {}", row.label, row.address);
+            }
             eprintln!("wrote {}", path.display());
             Ok(())
         }

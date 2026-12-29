@@ -5,7 +5,7 @@
 
 //! Claim keys and their anchor (`PQ_OUTPUT_KEY_CUSTODY.md` §12, `OKC-D2`).
 //!
-//! An output's record will bind a 32-byte **anchor** of two claim keys that
+//! An output's record binds a 32-byte **anchor** of two claim keys that
 //! only its recipient holds, one ML-DSA-65 and one SLH-DSA-SHA2-192s, so that
 //! after a break of the classical curve a claim on the output needs a
 //! signature its creator cannot make (`OKC-Q1`, ruled 2026-12-23). V3 never
@@ -46,9 +46,10 @@
 //!                      [B_group, Y_group, m ‖ n, a_1 ‖ … ‖ a_n])   32 bytes
 //! ```
 //!
-//! **Staged** (rule 23): the consumer is the address's anchor field and the
-//! record's `-v2` preimage, the byte-moving slice of the `OKC-Q1` build
-//! (`PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.10).
+//! An address carries its account's or its group's anchor, and the record
+//! of an output paid to it binds that anchor and the amount
+//! (`shekyl/pqc-leaf-record-v2`, [`crate::leaf_commitment`];
+//! `PQ_OUTPUT_KEY_CUSTODY.md` §12.1, §12.10).
 
 use fips204::ml_dsa_65;
 use fips204::traits::{KeyGen as _, SerDes as _};
@@ -92,7 +93,17 @@ pub const CLAIM_ANCHOR_LEN: usize = 32;
 /// the wallet's cache of each persona slot's anchors (§12.8). A decoded
 /// anchor is as unverified as [`Self::from_wire_unverified`]'s.
 #[derive(
-    Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, postcard_schema::Schema,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    Serialize,
+    Deserialize,
+    postcard_schema::Schema,
 )]
 #[serde(transparent)]
 pub struct ClaimAnchor([u8; CLAIM_ANCHOR_LEN]);
@@ -108,7 +119,7 @@ impl ClaimAnchor {
     /// frame of any two keys. An anchor that is not can be written into a
     /// record but can never be claimed, since a claim's verifier
     /// recomputes the frame with the network's `name_id` (§12.2).
-    pub fn from_wire_unverified(bytes: [u8; CLAIM_ANCHOR_LEN]) -> Self {
+    pub const fn from_wire_unverified(bytes: [u8; CLAIM_ANCHOR_LEN]) -> Self {
         Self(bytes)
     }
 }

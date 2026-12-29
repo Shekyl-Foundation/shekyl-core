@@ -37,7 +37,7 @@ fn the_refill_requests_count_is_this_limit_at_the_maximum_block_weight() {
 
 /// An empty pool under `limits`. `_name` names the test's pool.
 fn pool(_name: &str, limits: Limits) -> Pool {
-    Pool::with_limits(limits, shekyl_chain_rules::HARNESS_NETWORK_ID)
+    Pool::with_limits(limits, shekyl_chain_rules::HARNESS_NETWORK)
 }
 
 const RECORD: PoolRecord = PoolRecord {

@@ -229,6 +229,7 @@ fn address_of(
         *blob.spend_pk.as_canonical_bytes(),
         *blob.view_pk.as_canonical_bytes(),
         [0; shekyl_address::MSG_SIGN_PK_LEN],
+        *blob.claim_anchor().as_bytes(),
         blob.ml_kem_ek.to_vec(),
     )
     .encode()
