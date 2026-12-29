@@ -41,8 +41,8 @@ mod wrapping;
 pub use block_store::{BlockStore, Removed, StoreError, StoredBlock};
 #[cfg(unix)]
 pub use wrapping::{
-    detect_host, install, Absent, CredentialBinding, Fetched, HalfAccount, Host, InstallError,
-    RecordError, Refusal, UnitName, WrappingStore, ACCOUNT_CREDENTIAL_FILE, CREDENTIAL_NAME,
-    FIRST_ACCOUNT_CREDENTIAL_SYSTEMD, FIRST_UNIT_CREDENTIAL_SYSTEMD, KEY_FILE, RECORD_FILE,
-    UNIT_CREDENTIAL_FILE,
+    detect_host, install, unit_credential_file, Absent, CredentialBinding, DetectError, Fetched,
+    HalfAccount, Host, InstallError, RecordError, Refusal, UnitName, WrappingStore,
+    ACCOUNT_CREDENTIAL_FILE, CREDENTIAL_NAME, FIRST_ACCOUNT_CREDENTIAL_SYSTEMD,
+    FIRST_UNIT_CREDENTIAL_SYSTEMD, KEY_FILE, RECORD_FILE, UNIT_CREDENTIAL_DIRECTORY,
 };

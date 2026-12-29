@@ -854,29 +854,55 @@ impl<K: Kind> StagedWrite<K> {
     ) -> Result<Self, CommitError> {
         let staged = staged_file::<K>(live);
         remove_leftover(&staged, live)?;
-        let failed = |step: Step| {
-            let path = staged.clone();
-            move |error| CommitError::Io { step, path, error }
-        };
         #[cfg(unix)]
         {
             // Unix has no sharing modes: any process this account runs may
             // open the staged file, as it may any of this account's files.
             let _: Sharing = sharing;
-            let mut file = create(&staged, access).map_err(failed(Step::Write))?;
-            file.write_all(bytes).map_err(failed(Step::Write))?;
-            file.sync_all().map_err(failed(Step::Write))?;
-            sync_dir(parent(&staged)).map_err(failed(Step::FolderSync))?;
+            write_staged_unix(&staged, bytes, access, None)?;
         }
         #[cfg(windows)]
-        let handle =
-            K::hold(write_staged(&staged, bytes, access, sharing).map_err(failed(Step::Write))?);
+        let handle = K::hold(
+            write_staged(&staged, bytes, access, sharing).map_err(|error| CommitError::Io {
+                step: Step::Write,
+                path: staged.clone(),
+                error,
+            })?,
+        );
         Ok(Self {
             staged,
             live: live.to_path_buf(),
             #[cfg(windows)]
             handle,
             #[cfg(not(windows))]
+            kind: PhantomData,
+        })
+    }
+
+    /// [`Self::create`], the staged file given to `owner` (Unix). The owner
+    /// and then the mode are set on the creating handle, before the bytes
+    /// are written, and the one sync makes all three durable: no call
+    /// names the staged file by its path after it is made, so a link put
+    /// at that name cannot turn the change onto another file. Changing a
+    /// file's owner needs the superuser, unless `owner` is this account.
+    ///
+    /// # Errors
+    ///
+    /// Exactly [`Self::create`]'s; an owner or mode refused is
+    /// [`CommitError::Io`] at [`Step::Write`].
+    #[cfg(unix)]
+    pub fn create_owned(
+        live: &Path,
+        bytes: &[u8],
+        access: Access,
+        owner: Owner,
+    ) -> Result<Self, CommitError> {
+        let staged = staged_file::<K>(live);
+        remove_leftover(&staged, live)?;
+        write_staged_unix(&staged, bytes, access, Some(owner))?;
+        Ok(Self {
+            staged,
+            live: live.to_path_buf(),
             kind: PhantomData,
         })
     }
@@ -1145,23 +1171,76 @@ fn parent(path: &Path) -> &Path {
     }
 }
 
+/// A Unix account and group a staged file is given to
+/// ([`StagedWrite::create_owned`]).
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Owner {
+    /// The user id.
+    pub uid: u32,
+    /// The group id.
+    pub gid: u32,
+}
+
+/// Create the staged file at `staged` with `access`, give it to `owner`
+/// through the creating handle when one is named, write `bytes`, and sync
+/// the file and its directory.
+#[cfg(unix)]
+fn write_staged_unix(
+    staged: &Path,
+    bytes: &[u8],
+    access: Access,
+    owner: Option<Owner>,
+) -> Result<(), CommitError> {
+    let failed = |step: Step| {
+        let path = staged.to_path_buf();
+        move |error| CommitError::Io { step, path, error }
+    };
+    let mut file = create(staged, access).map_err(failed(Step::Write))?;
+    if let Some(owner) = owner {
+        give(&file, access, owner).map_err(failed(Step::Write))?;
+    }
+    file.write_all(bytes).map_err(failed(Step::Write))?;
+    file.sync_all().map_err(failed(Step::Write))?;
+    sync_dir(parent(staged)).map_err(failed(Step::FolderSync))
+}
+
+/// Give the open `file` to `owner`, then set `access`'s mode on it again:
+/// a change of owner may clear mode bits, and the mode is the one the file
+/// was made with.
+#[cfg(unix)]
+fn give(file: &File, access: Access, owner: Owner) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::os::unix::fs::fchown(file, Some(owner.uid), Some(owner.gid))?;
+    match fixed_mode(access) {
+        Some(mode) => file.set_permissions(std::fs::Permissions::from_mode(mode)),
+        None => Ok(()),
+    }
+}
+
+/// The mode `access` fixes, or `None` where the umask decides.
+#[cfg(unix)]
+const fn fixed_mode(access: Access) -> Option<u32> {
+    match access {
+        Access::OwnerOnly | Access::Console | Access::Private => Some(OWNER_ONLY_MODE),
+        Access::WorldReadable => Some(WORLD_READABLE_MODE),
+        Access::Default => None,
+    }
+}
+
 /// `O_EXCL` with the mode in the creating call, so the file is never wider
 /// than `access`; then the mode set exactly, because the umask may have
 /// narrowed it.
 #[cfg(unix)]
 fn create(path: &Path, access: Access) -> std::io::Result<File> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mode = match access {
-        Access::OwnerOnly | Access::Console | Access::Private => OWNER_ONLY_MODE,
-        Access::WorldReadable => WORLD_READABLE_MODE,
+    let Some(mode) = fixed_mode(access) else {
         // The umask decides, as a plain create's does.
-        Access::Default => {
-            return std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(DEFAULT_CREATE_MODE)
-                .open(path);
-        }
+        return std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(DEFAULT_CREATE_MODE)
+            .open(path);
     };
     let file = std::fs::OpenOptions::new()
         .write(true)
