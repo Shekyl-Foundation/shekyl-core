@@ -44,7 +44,7 @@ use backoff::Backoff;
 pub use directories::{
     Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, OpenUploads,
 };
-pub use guards::GuardFault;
+pub use guards::{GuardExpiry, GuardFault};
 pub use onion_path::{
     OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, MISSED_CHECK_LONGEST, READING_WAIT,
 };
@@ -703,11 +703,11 @@ pub enum Input {
     /// Tor's sampled view of its network. Ignored unless Running.
     NetworkView(NetworkView),
     /// [`Action::PinGuards`] was confirmed. The set's earliest expiry, when
-    /// it has one, and the wall it was read beside, both in Unix seconds.
-    /// `None` is a set the clock does not rotate.
+    /// it has one, and the wall it was read beside, in Unix seconds rounded
+    /// down. `None` is a set the clock does not rotate.
     GuardsPinned {
         /// The earliest expiry of the pinned set.
-        next_expiry: Option<u64>,
+        next_expiry: Option<GuardExpiry>,
         /// The wall when the pin was confirmed.
         wall: u64,
     },

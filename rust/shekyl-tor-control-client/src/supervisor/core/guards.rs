@@ -51,10 +51,60 @@
 //! the wall with the expiry: a guard that expired in a sleep is replaced at
 //! the sample the wake asks for. The clock does not outlive the pin. A new
 //! Tor confirms its own.
+//!
+//! The expiry reaches this core as a [`GuardExpiry`]: whole seconds, rounded
+//! up. The guard manager rotates a guard once its expiry is not after the
+//! wall, to the nanosecond; a wall reading here is whole seconds, rounded
+//! down. So the expiry is never read as due before the manager would rotate
+//! it. An expiry rounded down came due up to a second early, and the pin it
+//! asked found nothing to rotate, pinned the same set, and reported the same
+//! expiry, due again at once: up to a second of pins back to back.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::super::posture::{Inbound, InboundCause};
 use super::{duration_ns, Action, Cadence, Core, Duty, Phase};
 use crate::vanguard_rotation::VanguardsMode;
+
+/// When a pinned set's earliest guard expires: whole Unix seconds of wall
+/// time, rounded up, so it is never read as due before that guard has
+/// expired. The one way to make one is from the expiry itself
+/// ([`Self::at`]). Its `Debug` is the seconds alone, as the `u64` it
+/// replaced printed, so a trace of the core's inputs reads the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct GuardExpiry(u64);
+
+impl std::fmt::Debug for GuardExpiry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl GuardExpiry {
+    /// The expiry at `at`, rounded up to the whole second. A time before the
+    /// Unix epoch is the epoch.
+    #[must_use]
+    pub fn at(at: SystemTime) -> Self {
+        let since = at.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+        let whole = since.as_secs();
+        if since.subsec_nanos() == 0 {
+            Self(whole)
+        } else {
+            Self(whole.saturating_add(1))
+        }
+    }
+
+    /// Whether the expiry has passed at `wall`, a wall reading in whole
+    /// Unix seconds rounded down.
+    const fn passed_at(self, wall: u64) -> bool {
+        wall >= self.0
+    }
+
+    /// The wall time left after `wall`, none once it has passed.
+    const fn left_after(self, wall: u64) -> Duration {
+        Duration::from_secs(self.0.saturating_sub(wall))
+    }
+}
 
 /// Why a pin did not take, where the core has a remedy for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +204,8 @@ enum Retry {
 /// cannot see the previous set's deadline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct GuardClock {
-    /// The earliest expiry, in Unix seconds of wall time.
-    wall_due: u64,
+    /// The earliest expiry.
+    wall_due: GuardExpiry,
     /// The same moment in this core's clock, as of the pin.
     awake_due: u64,
 }
@@ -238,16 +288,16 @@ impl Core {
     }
 
     /// The pin was confirmed at `now`. `next_expiry` is the set's earliest
-    /// expiry, read beside the wall `wall` (both Unix seconds). `None` is a
-    /// set the clock does not rotate.
+    /// expiry, read beside the wall `wall` (Unix seconds, rounded down).
+    /// `None` is a set the clock does not rotate.
     pub(super) fn guards_pinned(
         &mut self,
         now: u64,
-        next_expiry: Option<u64>,
+        next_expiry: Option<GuardExpiry>,
         wall: u64,
     ) -> Vec<Action> {
         let clock = next_expiry.map(|expiry| {
-            let left = std::time::Duration::from_secs(expiry.saturating_sub(wall));
+            let left = expiry.left_after(wall);
             GuardClock {
                 wall_due: expiry,
                 awake_due: now.saturating_add(duration_ns(left)),
@@ -339,7 +389,7 @@ impl Core {
             return Vec::new();
         }
         if let Guards::Pinned { fault: None, clock } = guards {
-            if clock.is_some_and(|due| wall >= due.wall_due) {
+            if clock.is_some_and(|due| due.wall_due.passed_at(wall)) {
                 *clock = None;
                 return vec![Action::PinGuards];
             }
