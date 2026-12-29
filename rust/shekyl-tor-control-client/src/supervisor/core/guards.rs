@@ -373,8 +373,8 @@ impl Core {
 
     /// The sample read the consensus's `valid-after` and the wall (Unix
     /// seconds, rounded down). A pin waiting for a new consensus is asked
-    /// when it has one; a set whose [`GuardExpiry`] that wall has reached
-    /// is rotated, however little awake time went by.
+    /// when it has one; a set is rotated once the wall has reached its
+    /// [`GuardExpiry`], however little awake time went by.
     pub(super) fn guards_on_consensus(&mut self, valid_after: u64, wall: u64) -> Vec<Action> {
         self.valid_after = Some(valid_after);
         let Some(guards) = self.guards_mut() else {
