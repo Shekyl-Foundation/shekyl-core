@@ -247,14 +247,10 @@ async fn claim_of(
     );
     let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
     let market = inputs.market().unwrap();
-    let served_shards = inputs.member_shards(&market, 0);
+    let served_shards = market.member_shards(0).expect("the server is a member");
     let work = persona_served_work(&inputs.work_inputs(&served_shards));
     let reward = reward_share_floor(budget.to_raw(), work.work_milli, result.sigma_work_milli);
-    assert!(
-        market.member[0] && reward > 0,
-        "a share is owed for {:?}",
-        claim.epoch
-    );
+    assert!(reward > 0, "a share is owed for {:?}", claim.epoch);
     let [scarcity] = work.shard_micro[..] else {
         panic!("expected one served shard")
     };

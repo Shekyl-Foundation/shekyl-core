@@ -210,10 +210,11 @@ fn source(fx: &Fixture) -> PersonaEpochView {
         close_height: BlockHeight::from_raw(inputs.close_block_height),
         sigma_work: shekyl_types::archival::SigmaWorkMilli::from_raw(fx.persisted_sigma()),
         budget: shekyl_units::AtomicUnits::from_raw(BUDGET),
-        shards: inputs.member_shards(
-            &inputs.market().unwrap(),
-            EMISSION_KAT_SHAPE.claimant_bond_idx,
-        ),
+        shards: inputs
+            .market()
+            .unwrap()
+            .member_shards(EMISSION_KAT_SHAPE.claimant_bond_idx)
+            .expect("claimant is a member"),
     }
 }
 
@@ -517,7 +518,7 @@ fn wrong_claimant_rejects() {
 
     let mut src = source(&fx);
     let inputs = fx.inputs();
-    src.shards = inputs.member_shards(&inputs.market().unwrap(), 1);
+    src.shards = inputs.market().unwrap().member_shards(1).unwrap();
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[&src]),
         Err(EmissionVerifyError::ServedShardsMismatch { epoch: E })

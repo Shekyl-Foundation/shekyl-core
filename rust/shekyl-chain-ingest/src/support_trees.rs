@@ -305,14 +305,14 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     assert_eq!(result.r_market_by_shard, vec![1], "one market member");
     assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
     let market = inputs.market().unwrap();
-    let served_shards = inputs.member_shards(&market, 0);
+    let served_shards = market.member_shards(0).expect("the server is a member");
     let work = persona_served_work(&inputs.work_inputs(&served_shards));
     let reward = reward_share_floor(
         close.budget().to_raw(),
         work.work_milli,
         result.sigma_work_milli,
     );
-    assert!(market.member[0] && reward > 0, "the server is owed a share");
+    assert!(reward > 0, "the server is owed a share");
     let [scarcity] = work.shard_micro[..] else {
         panic!("expected one served shard")
     };

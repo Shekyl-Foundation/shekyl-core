@@ -127,10 +127,16 @@ fn a_members_view_gives_the_work_the_whole_epoch_pass_gives_it() {
     ];
     let inputs = gather(&bonds, &shards, &pairs);
     let served = inputs.market().expect("a well-formed gather");
-    assert_eq!(served.member, [true, true, false, true]);
+    let member: Vec<_> = served
+        .served_by_bond()
+        .map(|shards| shards.is_some())
+        .collect();
+    assert_eq!(member, [true, true, false, true]);
+    assert_eq!(served.member_shards(2), None, "slashed bond");
+    assert_eq!(served.member_shards(bonds.len()), None, "unknown bond");
 
     let mut sigma = 0u64;
-    for bond in (0..bonds.len()).filter(|&b| served.member[b]) {
+    for bond in (0..bonds.len()).filter(|&b| member[b]) {
         let view = view_of(&inputs, &served.r_market_by_shard, bond);
         let work = persona_served_work(&PersonaServedInputs {
             close_block_height: BlockHeight::from_raw(CLOSE),

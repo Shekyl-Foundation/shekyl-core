@@ -475,22 +475,16 @@ fn fold_epoch<F>(
     closed: ClosedShardCount,
     mut close_of: impl FnMut(ShardId) -> Result<ShardClose, ViewRead<F>>,
 ) -> Result<EpochGather, ViewRead<F>> {
-    let market = epoch_market(
-        epoch.to_raw(),
-        &snapshot.bonds,
-        snapshot.shards.len(),
-        &snapshot.pairs,
-    )
-    .expect("the settling pass assigned each bond and shard index");
+    let market = epoch_market(epoch, &snapshot.bonds, &snapshot.shards, &snapshot.pairs)
+        .expect("the settling pass assigned each bond and shard index");
     let height = schedule
         .close_height(epoch.to_raw())
         .expect("the later slash deadline fits");
     let mut prices = BTreeMap::new();
     let mut terms = Vec::with_capacity(snapshot.shards.len());
-    for (&shard, &holders) in snapshot.shards.iter().zip(&market.r_market_by_shard) {
-        let r_market = RMarket::from_raw(holders);
+    for (&shard, r_market) in market.shard_counts() {
         prices.insert(shard, r_market);
-        terms.push(if holders == 0 {
+        terms.push(if r_market.to_raw() == 0 {
             None
         } else {
             Some(PersonaShard {
@@ -502,15 +496,10 @@ fn fold_epoch<F>(
     }
     let mut members = Vec::new();
     let mut sigma = 0u64;
-    for ((&persona, &member), indices) in snapshot
-        .personas
-        .iter()
-        .zip(&market.member)
-        .zip(&market.served_by_bond)
-    {
-        if !member {
+    for (&persona, served_indices) in snapshot.personas.iter().zip(market.served_by_bond()) {
+        let Some(indices) = served_indices else {
             continue;
-        }
+        };
         let served = indices.len() as u64;
         let count = ServedCount::new(served).map_err(|_| {
             ViewRead::Corrupt(Corrupt::SettlementIntegrity {

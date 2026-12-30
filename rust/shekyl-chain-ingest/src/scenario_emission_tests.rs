@@ -296,14 +296,13 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     );
     let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
     let market = inputs.market().unwrap();
-    let served_shards = inputs.member_shards(&market, 0);
+    let served_shards = market.member_shards(0).expect("the server is a member");
     let work = persona_served_work(&inputs.work_inputs(&served_shards));
     let reward = reward_share_floor(
         close.budget().to_raw(),
         work.work_milli,
         result.sigma_work_milli,
     );
-    assert!(market.member[0], "the one server is in the market");
     assert!(
         reward > 0,
         "the one server of the one shard is owed the epoch's budget share \

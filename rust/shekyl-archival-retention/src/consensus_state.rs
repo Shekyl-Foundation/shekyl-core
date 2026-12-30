@@ -11,8 +11,9 @@ use crate::constants::SETTLEMENT_EPOCH_BLOCKS;
 #[cfg(test)]
 use crate::reward_arithmetic::work_milli_from_micro;
 use crate::reward_arithmetic::{mul_div_floor, scarcity_micro, WORK_MILLI_SCALE};
+use shekyl_types::archival::RMarket;
 pub use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
+use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch, ShardId};
 
 mod settlement_schedule;
 pub use settlement_schedule::SettlementSchedule;
@@ -527,62 +528,92 @@ impl core::fmt::Display for CreditIndexOutOfRange {
 
 impl std::error::Error for CreditIndexOutOfRange {}
 
-/// The membership and scarcity counts fixed by the settling pass. A member's
-/// list contains exactly its Served shard indices; nonmembers have an empty list.
+/// The settling pass's membership and scarcity counts, bound to the shard
+/// catalog whose indices the credit pairs name.
 #[derive(Debug)]
-pub struct EpochMarket {
-    pub member: Vec<bool>,
-    pub r_market_by_shard: Vec<u64>,
-    pub served_by_bond: Vec<Vec<usize>>,
+pub struct EpochMarket<'a, S> {
+    shards: &'a [S],
+    r_market_by_shard: Vec<u64>,
+    served_by_bond: Vec<Option<Vec<usize>>>,
 }
 
-/// Classify the bonds once, then count each member credit in its shard's market.
-pub fn epoch_market(
-    epoch: u64,
+/// Classify the bonds once, then count each eligible bond's credits.
+pub fn epoch_market<'a, S>(
+    epoch: SettlementEpoch,
     bonds: &[EpochCloseBond<'_>],
-    shard_count: usize,
+    shards: &'a [S],
     pairs: &[CreditPair],
-) -> Result<EpochMarket, CreditIndexOutOfRange> {
-    let member: Vec<_> = bonds
+) -> Result<EpochMarket<'a, S>, CreditIndexOutOfRange> {
+    let mut served_by_bond: Vec<_> = bonds
         .iter()
-        .map(|bond| good_through(bond.join_settlement_epoch, epoch, bond.bad_intervals))
+        .map(|bond| {
+            good_through(
+                bond.join_settlement_epoch,
+                epoch.to_raw(),
+                bond.bad_intervals,
+            )
+            .then(Vec::new)
+        })
         .collect();
-    let mut r_market_by_shard = vec![0u64; shard_count];
-    let mut served_by_bond = vec![Vec::new(); bonds.len()];
+    let mut r_market_by_shard = vec![0u64; shards.len()];
     for (pair_index, pair) in pairs.iter().enumerate() {
-        if pair.bond_idx >= bonds.len() || pair.shard_idx >= shard_count {
+        let Some((served, holders)) = served_by_bond
+            .get_mut(pair.bond_idx)
+            .zip(r_market_by_shard.get_mut(pair.shard_idx))
+        else {
             return Err(CreditIndexOutOfRange { pair_index });
-        }
-        if member[pair.bond_idx] {
-            r_market_by_shard[pair.shard_idx] += 1;
-            served_by_bond[pair.bond_idx].push(pair.shard_idx);
+        };
+        if let Some(indices) = served {
+            *holders += 1;
+            indices.push(pair.shard_idx);
         }
     }
     Ok(EpochMarket {
-        member,
+        shards,
         r_market_by_shard,
         served_by_bond,
     })
 }
 
-impl EpochCloseInputs<'_> {
-    /// The settled work of a member over the slice of indices the market counted.
-    pub fn member_shards(&self, market: &EpochMarket, bond: usize) -> Vec<PersonaShard> {
-        market.served_by_bond[bond]
-            .iter()
-            .map(|&index| {
-                let shard = self.shards[index];
-                PersonaShard {
-                    shard: shekyl_types::ShardId::from_raw(shard.shard_id),
-                    close: shard.close,
-                    r_market: shekyl_types::archival::RMarket::from_raw(
-                        market.r_market_by_shard[index],
-                    ),
-                }
-            })
-            .collect()
+impl<S> EpochMarket<'_, S> {
+    /// Each shard and its member count, in the order of the supplied catalog.
+    pub fn shard_counts(&self) -> impl ExactSizeIterator<Item = (&S, RMarket)> {
+        self.shards.iter().zip(
+            self.r_market_by_shard
+                .iter()
+                .copied()
+                .map(RMarket::from_raw),
+        )
     }
 
+    /// One position per bond. Ineligible bonds have no served set.
+    pub fn served_by_bond(&self) -> impl ExactSizeIterator<Item = Option<&[usize]>> {
+        self.served_by_bond.iter().map(Option::as_deref)
+    }
+}
+
+impl EpochMarket<'_, EpochCloseShard> {
+    /// Price the eligible bond's served shards against this market's catalog.
+    /// An unknown or ineligible bond has no member view.
+    pub fn member_shards(&self, bond: usize) -> Option<Vec<PersonaShard>> {
+        let indices = self.served_by_bond.get(bond)?.as_ref()?;
+        Some(
+            indices
+                .iter()
+                .map(|&index| {
+                    let shard = self.shards[index];
+                    PersonaShard {
+                        shard: ShardId::from_raw(shard.shard_id),
+                        close: shard.close,
+                        r_market: RMarket::from_raw(self.r_market_by_shard[index]),
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+impl<'s> EpochCloseInputs<'s> {
     /// Parameters of this close with a single member's already classified shards.
     pub fn work_inputs<'a>(&self, shards: &'a [PersonaShard]) -> PersonaServedInputs<'a> {
         PersonaServedInputs {
@@ -594,11 +625,11 @@ impl EpochCloseInputs<'_> {
     }
 
     /// Resolve this close's member indices before pricing them.
-    pub fn market(&self) -> Result<EpochMarket, CreditIndexOutOfRange> {
+    pub fn market(&self) -> Result<EpochMarket<'s, EpochCloseShard>, CreditIndexOutOfRange> {
         epoch_market(
-            self.settlement_epoch,
+            SettlementEpoch::from_raw(self.settlement_epoch),
             self.bonds,
-            self.shards.len(),
+            self.shards,
             self.credit_pairs,
         )
     }
@@ -662,9 +693,8 @@ pub fn epoch_close_compute(
 ) -> Result<EpochCloseResult, CreditIndexOutOfRange> {
     let market = inputs.market()?;
     let mut sigma_work_milli = 0u64;
-    for (bond, &member) in market.member.iter().enumerate() {
-        if member {
-            let shards = inputs.member_shards(&market, bond);
+    for bond in 0..inputs.bonds.len() {
+        if let Some(shards) = market.member_shards(bond) {
             let work = persona_served_work(&inputs.work_inputs(&shards));
             sigma_work_milli = sigma_work_milli.saturating_add(work.work_milli);
         }
@@ -672,7 +702,7 @@ pub fn epoch_close_compute(
     Ok(EpochCloseResult {
         r_market_by_shard: market.r_market_by_shard,
         sigma_work_milli,
-        member: market.member,
+        member: market.served_by_bond.iter().map(Option::is_some).collect(),
     })
 }
 
@@ -887,8 +917,11 @@ mod tests {
         };
         let served = inputs.market().expect("crowded gather is well-formed");
         assert_eq!(served.r_market_by_shard[0], (crowd + 1) as u64);
-        assert!(served.member[0], "victim must be a market member");
-        persona_served_work(&inputs.work_inputs(&inputs.member_shards(&served, 0))).work_milli
+
+        persona_served_work(
+            &inputs.work_inputs(&served.member_shards(0).expect("victim is a member")),
+        )
+        .work_milli
     }
 
     /// The D1 fix (`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md` §7 acceptance
@@ -1126,8 +1159,10 @@ mod tests {
         let market = inputs.market().unwrap();
         let out: Vec<_> = (0..bonds.len())
             .map(|bond| {
-                persona_served_work(&inputs.work_inputs(&inputs.member_shards(&market, bond)))
-                    .work_milli
+                persona_served_work(
+                    &inputs.work_inputs(&market.member_shards(bond).expect("member")),
+                )
+                .work_milli
             })
             .collect();
         // j = 2 and j = 3 at 1000 milli per answered pair — and nothing from
@@ -1168,8 +1203,10 @@ mod tests {
         let market = inputs.market().unwrap();
         let out2: Vec<_> = (0..bonds.len())
             .map(|bond| {
-                persona_served_work(&inputs.work_inputs(&inputs.member_shards(&market, bond)))
-                    .work_milli
+                persona_served_work(
+                    &inputs.work_inputs(&market.member_shards(bond).expect("member")),
+                )
+                .work_milli
             })
             .collect();
         assert_eq!(out2, vec![2_500, 2_500]);
