@@ -11,6 +11,9 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
+  - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
+  - Target: pre-genesis
 - **Type the remaining raw heights and counts in `shekyl-engine-core`'s internal signatures (Rick, 2026-12-28).** #2130 typed the cadence path: `DaemonHealth::count` and `CadenceLeg::fire` take a `ChainCount`, and the connecting epoch is defined once over `ChainCount::next_height`. Elsewhere a raw `u64` still stands for both, and a count read as a tip is off by one block. Known: the body-store leg hands its runner the count, and `Engine::reconcile_bodies` names it `tip` and takes its epoch and its checked height from it; `EmissionClaimSource::chain_height` holds a `ChainCount`; the engine's callers of `settlement_epoch_at_height(u64)`. Falsify by: a sweep listing every `u64` parameter, field and return in the crate's internal signatures that holds a height or a count, each typed `BlockHeight` or `ChainCount` or named as a reason it stays raw.
   - Owner: wallet lane, [height semantics](design/HEIGHT_SEMANTICS.md)
   - Target: pre-genesis

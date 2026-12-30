@@ -339,6 +339,133 @@ async fn the_slow_drip_is_excluded_as_a_body_source_and_not_closed() {
     held.stop().await;
 }
 
+/// Release every body answer `frames` holds to session `id`.
+async fn release(node: &Node, id: shekyl_p2p_session::SocketId, frames: &Mutex<Vec<Vec<u8>>>) {
+    let held: Vec<Vec<u8>> = frames.lock().expect("held").drain(..).collect();
+    for frame in held {
+        assert!(node.inject(id, frame).await, "the session took no answer");
+    }
+}
+
+/// The seats the harness door offers a sync: its 64, less the one kept
+/// for a block this node mines.
+const SEATS: u64 = 63;
+
+/// **What a batch raises waits for it to drain** (Rick, 2026-12-28). The
+/// owner runs a batch of the model's commands in order, and the model
+/// planned each against the places the tables showed when it was called.
+/// A span's offer samples the door's room; a sample taken there, handed
+/// straight back to the model, planned the next span into the place a
+/// request later in the same batch was about to use, and that request
+/// was never sent: the node waited on it for good, its blocks unasked.
+///
+/// One peer, whose body answers the test releases by hand, holds
+/// `SEATS + 8` blocks. The node asks for the first `SEATS`, which fill
+/// the door, then, once they connect, the last seven. The peer's chain
+/// then grows to `2 * SEATS + 15` blocks, which it announces, and the
+/// node takes the headers. Released now, the seven are offered and the
+/// next span is planned in the same step; the offer leaves `SEATS - 7`
+/// seats, so a model asked again inside that batch plans another span
+/// into the place the first was to take.
+///
+/// Red edit: `Owner::raise` hands what a batch raises straight to the
+/// model, and runs the batch it asks for inside the one draining. The
+/// owner logs a body request planned with no place, and the node stands
+/// at `SEATS + 8` blocks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_span_offered_in_a_batch_leaves_the_next_request_its_place() {
+    logs();
+    let corpus = Corpus::open("median-full");
+    let steps = corpus.steps();
+    let first = usize::try_from(SEATS + 8).expect("small");
+    let total = usize::try_from(2 * SEATS + 15).expect("small");
+    assert!(
+        steps.len() >= total,
+        "the corpus is too short: {}",
+        steps.len()
+    );
+    let held = source("batch-src", &corpus, &steps[..first]).await;
+    let mut node = Node::start(
+        "batch",
+        corpus.rules(),
+        &steps[..1],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Hold(Arc::clone(&frames)));
+    let id = node.connect(Box::new(peer), Some(claim_of(&held))).await;
+    let held_answers = || frames.lock().expect("held").len();
+    assert!(
+        node.wait(LIMIT, |_| held_answers() == 1).await,
+        "no body was asked for"
+    );
+    release(&node, id, &frames).await;
+    let count = u64::try_from(first).expect("small");
+    assert!(
+        node.wait(LIMIT, |node| held_answers() == 1 || node.count() == count)
+            .await,
+        "count {}, asked {}",
+        node.count(),
+        seen.bodies()
+    );
+    assert!(
+        node.wait(LIMIT, |node| node.count() == SEATS + 1).await,
+        "the first span was not the door's seats: count {}, asked {}, held {}",
+        node.count(),
+        seen.bodies(),
+        held_answers()
+    );
+    assert_eq!(
+        (seen.bodies(), held_answers()),
+        (2, 1),
+        "the last seven are held"
+    );
+
+    held.apply(&steps[first..total]).await;
+    let top = u64::try_from(total - 1).expect("small");
+    assert!(
+        node.inject(id, announcement(&held.store, top)).await,
+        "the announcement was not taken"
+    );
+    let total = u64::try_from(total).expect("small");
+    assert!(
+        node.wait(LIMIT, |node| node.view().target.to_raw() == total)
+            .await,
+        "view {:?}",
+        node.view()
+    );
+    assert_eq!(
+        seen.bodies(),
+        2,
+        "a body was asked for before its place came back"
+    );
+
+    // The last seven are released, then each later answer as it comes.
+    let started = Instant::now();
+    while !(unplaced("batch") || (node.state() == SyncState::Synced && node.count() == total)) {
+        assert!(
+            started.elapsed() < LIMIT,
+            "count {}, view {:?}",
+            node.count(),
+            node.view()
+        );
+        release(&node, id, &frames).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !unplaced("batch"),
+        "a body request was planned with no place"
+    );
+    wait_synced(&node, total).await;
+    assert_eq!(node.closed(id), None);
+    node.stop().await;
+    held.stop().await;
+}
+
 /// A fork with less work than this node's chain is never asked for.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_low_work_fork_is_never_asked_for() {
