@@ -48,9 +48,9 @@
 //! fetches that block alone, its own 2013, from a session that holds it
 //! and has no 2009 out for it, while the 2009 stays out. One span a call:
 //! the batch when it has a source, and otherwise the holder's block. The
-//! fill ends when a full copy is kept on the entry's side. A skeleton, or
-//! a copy the entry's side does not keep, leaves the fill and its 2009s
-//! in place. A 2009 is not sent to a session that did not announce the
+//! fill ends when a full copy is kept on the entry's side. A skeleton, a
+//! copy the entry's side does not keep, or one that only joins a wait
+//! already under way, leaves the fill and its 2009s in place. A 2009 is not sent to a session that did not announce the
 //! block: one that does not hold it closes the asker
 //! (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back missed.
 
@@ -449,10 +449,11 @@ where
         self.fills.get(&hash).is_some_and(|fill| !fill.reserves())
     }
 
-    /// A full copy of `hash` was kept on the entry's side. A fill that had
+    /// A full copy of `hash` was stored for the entry. A fill that had
     /// widened to holders ends; its 2009s are left to expire, and a late
-    /// reply changes nothing. A fill still reserved to its announcers, and
-    /// a block no fill holds, are left as they are.
+    /// reply changes nothing. A copy that only joined a wait already under
+    /// way is not this: that copy was not stored. A fill still reserved to
+    /// its announcers, and a block no fill holds, are left as they are.
     pub(in crate::runs) fn kept_from_holder(&mut self, hash: BlockHash) {
         if self.open_to_holders(hash) {
             self.fills.remove(&hash);

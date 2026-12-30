@@ -21,6 +21,8 @@ use crate::model::{
     BODY_REQUESTS_IN_FLIGHT,
 };
 use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
+use crate::runs::awaiting::Hold;
+
 /// One body span ready to send.
 struct SpanToSend<K> {
     session: K,
@@ -140,7 +142,7 @@ where
             };
             let tag = self.next_tag;
             self.next_tag = self.next_tag.saturating_add(1);
-            let dropped = self.hold_or_await(
+            let place = self.hold_or_await(
                 BoundArrival {
                     tag,
                     session,
@@ -151,10 +153,12 @@ where
                 now,
                 out,
             );
-            if dropped.is_none() {
+            // Joining a wait already under way stores nothing: the older
+            // copy stays, and so does the fill.
+            if matches!(place, Hold::Kept) {
                 self.kept_from_holder(hash);
             }
-            self.bodies_dropped(dropped);
+            self.bodies_dropped(place.dropped());
         }
         self.flush_offers(out);
     }
