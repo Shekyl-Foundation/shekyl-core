@@ -28,7 +28,7 @@
 //! - **Wire record** is assembled by `assemble_transfer_wire` from the shared
 //!   [`SignedProofs`], so the `WireEncodeInput`
 //!   shape cannot drift from the transfer path.
-//! - **Outputs** are built by [`construct_hedged_vouts`](super::stake_engine::construct_hedged_vouts),
+//! - **Outputs** are built by [`construct_hedged_vouts`],
 //!   the same one-recipient list a bond credit and a claim hedge, so a drain
 //!   vout is bit-for-bit an ordinary transfer vout and its two outputs sit
 //!   where the key's order puts them (R-24).
