@@ -291,8 +291,9 @@ jobs:
           run_one "Unbounded /dev read" \
             scripts/ci/check_unbounded_device_read.sh
           # A forked child sees the locked arena as zeros or unmapped
-          # (SECRET_STORAGE.md §15): every fork and pre_exec site is in
-          # docs/ci/fork-sites.tsv with why its child touches no handle.
+          # (SECRET_STORAGE.md §15): every child call the fork-site gate
+          # reads is in docs/ci/fork-sites.tsv with why its child touches
+          # no handle.
           run_one "Fork sites: self-test" \
             scripts/ci/check_fork_sites.sh --selftest
           run_one "Fork sites" \

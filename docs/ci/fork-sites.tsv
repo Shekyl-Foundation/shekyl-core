@@ -1,4 +1,7 @@
-# Every first-party fork and pre_exec site (scripts/ci/check_fork_sites.sh).
+# Every first-party child call (scripts/ci/check_fork_sites.sh).
+# The calls are that script's lists: a bare fork, vfork, forkpty,
+# posix_spawn, posix_spawnp, rfork or pdfork; daemon and clone only through
+# libc or nix, or bare in a file that imports that path; and every pre_exec.
 # A forked child sees the locked arena as zeros (MADV_WIPEONFORK,
 # INHERIT_ZERO) or unmapped (VM_INHERIT_NONE), so code that runs in a forked
 # child must exec or exit without touching an arena handle

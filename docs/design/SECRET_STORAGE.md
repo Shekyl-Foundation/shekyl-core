@@ -760,14 +760,18 @@ Handles borrow the arena for `'static`. The process's arena is never
 dropped, so no handle outlives its pages. A forked child must exec or exit
 without touching a handle: its body is zeros or unmapped there, and
 all-zero bytes need not be a valid `T`. `scripts/ci/check_fork_sites.sh` holds
-every first-party `fork` and `pre_exec` site to
-`docs/ci/fork-sites.tsv`, which says why each child touches no handle; a
-new site fails it until its row is written, and the sites found must reach
-the gate's floor.
+every first-party child call to `docs/ci/fork-sites.tsv`, which says why
+each child touches no handle. The calls are the lists in that script: a
+bare `fork`, `vfork`, `forkpty`, `posix_spawn`, `posix_spawnp`, `rfork` or
+`pdfork`; `daemon` and `clone` only through `libc` or `nix`, or bare in a
+file that imports that path; and every `pre_exec`. A new site fails the
+gate until its row is written, and the sites found must reach the gate's
+floor.
 
-**Another backing (`LS-Q4`).** `os::Backing` names the kind of memory a
-mapping is made of, and has one kind, anonymous pages. Another kind is
-added there without changing a caller of the arena.
+**Another backing (`LS-Q4`).** The `os` module is the seam. It maps
+anonymous pages. Another kind of memory is added there, and a caller of
+the arena does not change. `memfd_secret` stays out until the reopen
+conditions in §6 hold.
 
 **Where `unsafe` is (rule 145).** The root denies it. The items that call
 the system (`os/unix.rs`, `os/windows.rs`) and the handles' reads and writes
