@@ -209,6 +209,60 @@ runs its high-input ladder, 1 to 22 inputs, on all four load hosts. **The
 daemon start on the run's builds. The warm-up runs the same builds; at
 the go every measuring node is started again, and the 48 hours count from
 that start.
+**Started 2026-12-30 00:00Z (Rick's go):** all seven conditions held at
+2026-12-29 23:30Z, over the `high` step's first 42 blocks: (1) received
+per block 0.14 to 0.18 of the block's transactions on each host, 0.09 to
+0.12 in the 4-9 group and 0.16 to 0.19 in the 10+ group, no block in the
+others; (2) seconds behind on blocks seen behind 1.8 to 3.8 in the 4-9
+group against 5.2 to 6.6, and 2.2 to 3.8 in the 10+ group against 5.4 to
+6.9, the all-blocks means the same; (3) 6 refusals in 435 sends, 1.4 %;
+(4) no node flagged; (5) 7 Tor sessions in and 7 out on each node, and
+128 to 167 stems passed along on each since 22:00Z; (6) 2,227 to 2,257
+SKL spendable on each sender, 125 to 127 outputs between 15 and 20 SKL;
+(7) no packet dropped, 21 to 164 GB free. Every node was started again at
+00:00:06Z and its send loop began 8 to 9 s later; no start was late.
+
+**Read 2026-12-30, after the start (Rick): the capture is whole.** On
+every measuring host `tcpdump` captures about 75 % of what its filter
+receives. On `-i any` the kernel hands libpcap both copies of a loopback
+packet; libpcap keeps one and "received by filter" counts both. (a) In
+the four hosts' finished warm-up captures, on the old chain and on this
+one, "received by filter" less "captured" against the captured loopback
+lines is 0 to 37 apart in 0.9 to 2.8 million (0 on three of the old
+chain's). (b) On the live run, both guard connections of each node's Tor
+over 12.2 minutes from 01:03:41Z: the TCP payload sent in the capture
+equals the change in the socket's `bytes_sent` to the byte on all eight,
+retransmissions included; received matches `bytes_received` exactly on
+four, is 116 and 3,288 bytes over on two, which is what the peer sent
+twice, and 2,896 bytes under on the two of one host, two segments that
+arrived between the window's end and the counters' read, inside the
+capture 0.5 s later. Nothing the link carried is missing. From
+`shekyl-dev` `5fd79b88` the capture's hourly note gives the loopback lines
+beside `tcpdump`'s counts; this run's capture started before that and the
+reducer gives the count from the raw lines. The same commit closes the
+last file on the stop: the warm-ups, ended by `tmux kill-session`, lost
+18 to 196 lines of their last hour. This run's capture is ended by
+stopping `tcpdump` first, so its writer closes the file.
+
+**Found 2026-12-30, after the start: the guard connections' kind.** At the
+go each node's Tor was started again with it. Its two guard connections
+opened at 00:00:10Z, and its guards were read at 00:01:07Z, so on all
+four hosts the socket log records them as `tor_other`; read again at
+01:02Z, the same two sockets are `tor_guard`. The swap starts Tor again
+and will do the same. No figure of the run's texture has been read. How
+the reduction counts them is put to Rick.
+
+**Corrected 2026-12-30, after the start (Rick): where the transactions no
+log shows came from.** A 2008 carries no transactions on this build. No
+block in the `high` step came whole by a 2013. Each block a node catches
+up on starts a pool refill when the node turns synchronised: 1.11 to 1.21
+refills per block in the `high` step, 25 an hour, a 2010 of about 3.2 KB
+and a 2018 of 34 to 70 KB at the median and up to 1.0 MB, 169 to 189 KB a
+block, about 0.6 of the blocks' own transaction bytes. A refill's
+transactions are not logged as received. So the 2009 figures' "never
+seen" holds what came by refill as well as what the 2009 asked for, and
+the logs cannot tell them apart. Passed to the lane that owns the relay;
+the build is unchanged.
 
 **The rehearsal, added 2026-12-28 in the warm-up, before any figure was
 read.** Each measuring host runs the capture and the send loop as at the
