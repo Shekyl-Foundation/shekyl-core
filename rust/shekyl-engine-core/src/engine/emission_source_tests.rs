@@ -294,7 +294,9 @@ fn an_open_shard_member_view_exists_first_at_its_settling_block() {
     let source = fixture_source();
     let settlement = source.epochs[0].clock().settling_height();
     let mut wire = source_json(&source);
-    wire["epoch"][0]["shard"][0]["closing_height"] = Value::Null;
+    for shard in wire["epoch"][0]["shard"].as_array_mut().unwrap() {
+        shard["closing_height"] = Value::Null;
+    }
     assert!(decode(&wire).is_ok());
     let before = settlement - shekyl_types::BlockCount::ONE;
     wire["height"] = json!(before.to_raw());
