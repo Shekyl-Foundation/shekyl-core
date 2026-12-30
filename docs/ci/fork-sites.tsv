@@ -1,0 +1,20 @@
+# Every first-party child call (scripts/ci/check_fork_sites.sh).
+# The calls are that script's lists: a bare fork, vfork, forkpty,
+# posix_spawn, posix_spawnp, rfork or pdfork; daemon and clone only through
+# libc or nix, or bare in a file that imports that path; and every pre_exec.
+# A forked child sees the locked arena as zeros (MADV_WIPEONFORK,
+# INHERIT_ZERO) or unmapped (VM_INHERIT_NONE), so code that runs in a forked
+# child must exec or exit without touching an arena handle
+# (SECRET_STORAGE.md §15). Each row is one file, the number of sites in it,
+# and why its child touches no handle. A new site, a changed count or a row
+# with no site fails the gate.
+#
+# path	sites	why the child touches no handle
+rust/shekyl-spawn/src/inherit.rs	4	the child runs StdioOnly's descriptor walk over inline values and execs (one production site, three in its tests)
+rust/shekyl-spawn/src/pair.rs	1	the child clears one descriptor's close-on-exec flag (ChildKeeps::apply) and execs
+rust/shekyl-tor-control-client/src/control/launch.rs	2	tor's child keeps its end of the control pair (ChildKeeps::apply), and the test sleeper clears one close-on-exec flag; each execs
+rust/shekyl-tor-control-client/src/outside_kill.rs	1	the child runs StdioOnly's descriptor walk and execs
+rust/shekyl-daemon/tests/interrupt_inherited_ignore.rs	1	a test child sets SIGINT's disposition and execs the daemon
+rust/shekyl-process/tests/dc_q21_a_fault_ends_by_signal.rs	1	a test child reads and sets RLIMIT_CORE and execs
+rust/shekyl-process/tests/stop_triggers.rs	1	a test child sets three signals' dispositions and execs
+rust/shekyl-wallet-rpc/tests/stops.rs	1	a test child sets its umask and makes one directory, and execs

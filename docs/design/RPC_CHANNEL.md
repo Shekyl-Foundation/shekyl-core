@@ -1579,6 +1579,17 @@ can contain either.
   The method table pins two armed levers (`DRS_X_STORE_FLIP.md` DX-Q3),
   and the daemon answers any other name as a method it does not know,
   armed or not.
+  `dev_block_generate`'s first block is mined on a job built after every
+  admission made before the call (Rick, 2026-12-29). Before it starts the
+  miner, it asks the follower for a pass and waits until a pass begun
+  after the ask has posted its job. The post carries that ask
+  (`JobPost`, `JobAsks`, `MiningFacts::fresh_job`).
+  The pass reaches the pool through the pool's owner after every message
+  sent to it before the call, so a spend the pool showed is selectable on
+  that job. The wait ends on a withdrawal and on a stop, as the wait for
+  the tip does, and uses no timer. A miner already running is left on its
+  job. `mine_start` and `block_template` are unchanged
+  (`a_generated_block_lists_a_spend_shown_before_the_call`).
   The switch is regtest's alone (`NETWORK_IDENTITY.md` NI-R8): a
   testnet or stagenet daemon given `dev-rpc` is refused at load
   (`dev_rpc_is_refused_on_every_network_but_regtest`), and on regtest

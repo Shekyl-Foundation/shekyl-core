@@ -781,7 +781,11 @@ jobs:
       # integration test has them. Counted on a Windows host at #2111's
       # 0e7f45269a (2026-12-28): 11. shekyl-win-sec is not in this list:
       # its library is the DC-F39 step's and its integration tests the
-      # probes step's.
+      # probes step's. shekyl-locked-pages (SECRET_STORAGE.md LS-Q1, LS-Q5):
+      # the arena's Windows calls (VirtualLock after the working-set raise,
+      # the guard pages, the dump step's error mode) are read back only
+      # here. Counted on a Windows host at #2149's a030e96a66 (2026-12-29):
+      # 18.
       - name: "The wallet stack's tests (Windows)"
         shell: pwsh
         working-directory: rust
@@ -793,7 +797,8 @@ jobs:
             @{ Name = 'engine-file'; Argv = @('test', '--locked', '-p', 'shekyl-engine-file'); Floor = 114 },
             @{ Name = 'wallet-rpc-e2e'; Argv = @('test', '--locked', '-p', 'shekyl-wallet-rpc', '--test', 'http_get_version'); Floor = 23 },
             @{ Name = 'cli-e2e'; Argv = @('test', '--locked', '-p', 'shekyl-cli', '--test', 'rpc_session_e2e'); Floor = 6 },
-            @{ Name = 'persona-keystore'; Argv = @('test', '--locked', '-p', 'shekyl-persona-keystore'); Floor = 11 }
+            @{ Name = 'persona-keystore'; Argv = @('test', '--locked', '-p', 'shekyl-persona-keystore'); Floor = 11 },
+            @{ Name = 'locked-pages'; Argv = @('test', '--locked', '-p', 'shekyl-locked-pages'); Floor = 18 }
           )) {
             $shown = 'cargo ' + ($run.Argv -join ' ')
             $out = "$($run.Name).out"

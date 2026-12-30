@@ -1,0 +1,82 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+#
+# Miri over the locked arena (docs/design/SECRET_STORAGE.md, LS-Q2: "Miri
+# in CI", Rick, 2026-12-29).
+#
+# shekyl-locked-pages is the one crate whose own code reads and writes a
+# secret's bytes through raw addresses: a slot's address inside the arena,
+# handed out as LockedBytes and Locked. Miri runs the crate's tests in an
+# interpreter that stops at undefined behaviour: a read or write outside an
+# allocation, a write through a shared borrow, a value dropped twice, a
+# leak. Under Miri the arena's mapping is heap memory and every lock call
+# succeeds (src/os/heap.rs), because Miri cannot run mmap or VirtualLock;
+# what it checks is the arena's pointer work, not the system calls, which
+# the crate's own tests read back from the system on Linux and Windows.
+#
+# Miri ships only with nightly Rust, so this job runs a dated nightly,
+# pinned here and nowhere else. It builds nothing that ships; every other
+# job builds with rust/rust-toolchain.toml's stable pin. A new date is a
+# change to this file, read like any other toolchain bump.
+#
+# It runs when the crate or this file changes. Nothing else can change
+# what Miri sees: the crate depends on zeroize and the system's bindings
+# only, and the bindings are not compiled under Miri's heap backing.
+# Measured on a build VM at #2149's 4d25d8d519: the tests take 74 s under
+# Miri, with the build.
+
+name: ci/miri
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "rust/shekyl-locked-pages/**"
+      - ".github/workflows/miri.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: miri-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The dated nightly Miri runs on. Its Miri reports `2026-12-19`.
+  MIRI_NIGHTLY: nightly-2026-12-20
+
+jobs:
+  locked-pages:
+    name: "Miri: shekyl-locked-pages"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned nightly with Miri
+        run: |
+          rustup toolchain install "$MIRI_NIGHTLY" --profile minimal --component miri,rust-src
+          cargo "+$MIRI_NIGHTLY" miri setup
+
+      - name: Run the crate's tests under Miri
+        working-directory: rust
+        run: |
+          # The step's shell stops at the first failure; the exit is kept
+          # so the log prints before the step ends (rule 46: no pipe).
+          code=0
+          cargo "+$MIRI_NIGHTLY" miri test --locked -p shekyl-locked-pages > miri.out 2>&1 || code=$?
+          cat miri.out
+          # A run whose tests were filtered or cfg'd away passes as nothing
+          # run (rule 47): sixteen tests run under Miri at e3a8f1245e.
+          passed=$(awk '/^test result: ok\./ { for (i = 2; i <= NF; i++) if ($i == "passed;") s += $(i - 1) } END { print s + 0 }' miri.out)
+          echo "Miri: exit $code, $passed tests passed"
+          if [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+          if [ "$passed" -lt 16 ]; then
+            echo "::error::$passed tests passed under Miri; the floor is 16"
+            exit 1
+          fi
