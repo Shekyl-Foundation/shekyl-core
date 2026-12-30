@@ -61,17 +61,15 @@ impl SealBasis {
         self.pscan.as_ref()
     }
 
-    /// Whether `persona` owes no exit, so its drain may empty it: its
-    /// terminal `Release` is confirmed in the pscan seal, its whole bond was
-    /// found slashed at the wallet's reorg depth, or its planned stake ended
-    /// without a bond. The dispatch seam's authoritative re-resolution of
-    /// [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed).
+    /// Whether `persona` owes no exit, so its drain may empty it: its whole
+    /// bond was found slashed at the wallet's reorg depth, or its planned
+    /// stake ended without a bond. The dispatch seam's authoritative
+    /// re-resolution of
+    /// [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed). A
+    /// released persona is not one: its release paid the exit keys and left
+    /// it nothing to drain.
     pub(crate) fn owes_no_exit(&self, persona: &PCanonicalId) -> bool {
         self.no_release_owed.contains(persona)
-            || self
-                .pscan
-                .as_ref()
-                .is_some_and(|s| s.pending_releases().contains_key(persona))
     }
 }
 

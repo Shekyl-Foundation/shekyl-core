@@ -437,6 +437,7 @@ impl Node {
                         sync: state.subscribe(),
                     },
                     posting: posting_tx,
+                    asks: Arc::default(),
                     witness: Arc::new(WitnessRing::new(rules.trust().network_id())),
                 };
                 let follow = Follow {

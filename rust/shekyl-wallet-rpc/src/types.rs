@@ -866,6 +866,8 @@ pub enum AlarmConditionView {
     ServeStart,
     /// This computer has stayed awake while its persona served.
     ServeAwake,
+    /// The serving host could make the socket its onion serves from.
+    ServeSocket,
 }
 
 /// Why a condition is not being checked right now (`operator_alarm`).
@@ -1123,6 +1125,14 @@ pub enum AlarmView {
         /// wallet has read its node again.
         epoch: Nullable<u64>,
     },
+    /// The serving host did not start: it could not make the socket its
+    /// onion serves from, so the staking address is down. Stands until a
+    /// later start makes it, or the wallet is opened again.
+    ServeSocketRefused {
+        /// What kept the socket from being made. No path, socket name or
+        /// directory: the name is derived from the onion.
+        cause: ServeSocketCauseView,
+    },
 }
 wire_names!(["operator alarm"] enum AlarmView {
     TransportDegraded { cause },
@@ -1150,6 +1160,44 @@ wire_names!(["operator alarm"] enum AlarmView {
     ServePersonaAmbiguous { persona_count },
     ServeHeld { cause },
     ServeSlept { epoch },
+    ServeSocketRefused { cause },
+});
+
+/// Why the serving host could not make its socket (`operator_alarm`,
+/// `serve-socket-refused`): one key, its value `null`. `exposed`,
+/// `held-elsewhere`, `unusable` and `internal` are the persona's Tor's
+/// words (`transport-degraded`), each for the same fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServeSocketCauseView {
+    /// The account has no session directory, and no directory for the
+    /// socket was named.
+    SessionMissing(()),
+    /// The socket's path is longer than this system's socket address holds.
+    PathLong(()),
+    /// The socket's path has a byte the onion's port line cannot carry.
+    PathByte(()),
+    /// Other accounts can enter the socket's directory.
+    Exposed(()),
+    /// Another program on this computer serves at the socket's path.
+    HeldElsewhere(()),
+    /// Something the wallet does not remove is at the socket's path.
+    PathTaken(()),
+    /// The socket's directory cannot be used, or the socket could not be
+    /// made in it.
+    Unusable(()),
+    /// A fault in the wallet.
+    Internal(()),
+}
+wire_names!(["operator alarm"] enum ServeSocketCauseView {
+    SessionMissing(held),
+    PathLong(held),
+    PathByte(held),
+    Exposed(held),
+    HeldElsewhere(held),
+    PathTaken(held),
+    Unusable(held),
+    Internal(held),
 });
 
 /// Why the serving host's start is held (`operator_alarm`, `serve-held`):
@@ -1655,20 +1703,22 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
     Self::Withdrawn,
 });
 
-/// One pass of `collect_unstaked`, as its `swept` and `queued` arms carry it.
-///
-/// A pass spends every coin that persona holds, so the persona is empty
-/// when this value exists. [`Self::another_pool_remains`] is the completion
-/// fact.
+/// One pass of `collect_unstaked`, as its `swept` and `queued` arms carry it:
+/// the drain of one slot's exit keys. [`Self::another_pool_remains`] is the
+/// completion fact.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
-    /// What this pass moves to the principal.
+    /// What this pass pays the wallet's own address: everything this sweep
+    /// could spend, less the fee.
     pub swept: AtomicUnitsString,
-    /// Whether any OTHER exited persona still holds an uncollected pool
-    /// (dust-skipped slots count). `false` means the exit lane is fully
-    /// collected; `true` means call `collect_unstaked` again.
+    /// Whether anything is left to collect: another slot's exit keys, or
+    /// this slot's outputs the sweep did not take (still maturing, waiting
+    /// on the tree, in an earlier send, past the input limit, or too small
+    /// to move).
+    /// `false` means the collection is complete; `true` means call
+    /// `collect_unstaked` again later.
     pub another_pool_remains: bool,
 }
 wire_names!(["stake"] struct SweepPassView {
@@ -1678,19 +1728,19 @@ wire_names!(["stake"] struct SweepPassView {
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: the `swept` and `queued` arms
 /// *require* `tx_hash`, `swept` and `another_pool_remains`. A pass spends
-/// every coin that persona holds, so there is no residue field. Omitting
-/// `another_pool_remains` would let one persona's collection read as the
-/// lane being done.
+/// every output the slot's exit keys can spend, so there is no residue
+/// field. Omitting `another_pool_remains` would let one slot's collection
+/// read as the whole collection being done.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum CollectUnstakedResult {
-    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    /// The drain was sent: the daemon admitted it, or already had it.
     Swept(SweepPassView),
-    /// One sweep pass was delivered, and the daemon has not judged it yet.
-    /// The wallet offers the same bytes again until it has.
+    /// The drain was delivered, and the daemon has not judged it yet. The
+    /// wallet offers the same bytes again until it has.
     Queued(SweepPassView),
-    /// The exited pool is already empty — collection is complete and the
-    /// funded-gated retirement proceeds on its own.
+    /// The exit keys were paid and every output on them is spent:
+    /// collection is complete.
     NothingLeft,
 }
 /// A pass with nothing in it. The tag witness encodes it; the server never sends it.

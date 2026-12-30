@@ -1,0 +1,11 @@
+label before-sc-7000
+utc_ms 1798477578128
+conns 12
+served 12
+stall_cuts 0
+whole_response_cuts 0
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 13090
+end

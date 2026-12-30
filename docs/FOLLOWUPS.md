@@ -11,6 +11,22 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **A challenge read after the holder's Tor restarts, `SF-D14`; it gates alpha.14 (Rick, 2026-12-28 and 2026-12-29).** A requester whose Tor still holds the descriptor the holder's earlier Tor published is refused at its introduction points until it fetches the descriptor again. A challenge read's dials can all go to that old descriptor, so an honest holder can lose a challenge read after a restart. The design item is PROPOSED: re-fetch the descriptor after a failed dial on the managed Tor, space the redials, or both, and what applies on an operator's own Tor. It waits for Rick's ruling, and its text lands in [`ARCHIVAL_SHARD_FETCH.md`](design/ARCHIVAL_SHARD_FETCH.md) with its build once the merge freeze lifts.
+  - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
+  - Target: pre-genesis (due: before alpha.14)
+
+- **The GUI says nothing when the serving socket is refused (Rick, 2026-12-29).** A host that cannot make its socket raises `serve-socket-refused {cause}` on the wallet's alarm board ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6), and the GUI shows no alarm for it. The refusal's advice, in `shekyl-cli`'s alarm words (`serve_socket_cause`) and the host's start error, names `rpc-socket-file`, which a GUI user cannot set.
+  - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
+  - Target: pre-genesis
+
+- **Run the e2e tests on Windows (Rick, 2026-12-29).** The regtest harness (`shekyl-engine-core`'s `regtest_e2e`) gives each daemon its own owner's socket directory with `--rpc-socket-dir`, which `shekyld` refuses on Windows, where the owner's leg is a pipe named in the one rendezvous directory (`shekyl-daemon-config`'s `owner_socket.rs`; Rick, 2026-11-14). So no e2e test runs on Windows, and CI runs the live-daemon gates on Ubuntu only. Give the harness a way to start a test daemon on Windows that keeps one daemon's owner leg from meeting another's, so the e2e tests run on a Windows host. *Falsifier:* at the alpha.14 cut, the harness still passes `--rpc-socket-dir` on Windows, or `e2e_fcmp_spend_reorg_restores_pool_and_fee` cannot start its daemon there.
+  - Owner: RPC lane; [RPC channel](design/RPC_CHANNEL.md) §7.1
+  - Target: pre-genesis (trigger: before the alpha.14 cut)
+
+- **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
+  - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
+  - Target: pre-genesis
+
 - **Type the remaining raw heights and counts in `shekyl-engine-core`'s internal signatures (Rick, 2026-12-28).** #2130 typed the cadence path: `DaemonHealth::count` and `CadenceLeg::fire` take a `ChainCount`, and the connecting epoch is defined once over `ChainCount::next_height`. Elsewhere a raw `u64` still stands for both, and a count read as a tip is off by one block. Known: the body-store leg hands its runner the count, and `Engine::reconcile_bodies` names it `tip` and takes its epoch and its checked height from it; `EmissionClaimSource::chain_height` holds a `ChainCount`; the engine's callers of `settlement_epoch_at_height(u64)`. Falsify by: a sweep listing every `u64` parameter, field and return in the crate's internal signatures that holds a height or a count, each typed `BlockHeight` or `ChainCount` or named as a reason it stays raw.
   - Owner: wallet lane, [height semantics](design/HEIGHT_SEMANTICS.md)
   - Target: pre-genesis
@@ -481,7 +497,7 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md)
   - Target: pre-genesis
 
-- **The single-stake walk's tail has no test yet: unstake, the cooldown, the Release, the drain — blocker: two production epochs of the alpha.13 testnet chain.** Ruled 2026-12-14 ([`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md) §5): it runs on the alpha.13 testnet, where block producers read the persona and it serves, so the CEN-J16 cooldown runs from a served epoch. The run checks that the wallet posts the Release itself, never before the cooldown's end and within one dispatch tick after it, then that the pool is swept back and `collect_unstaked` reads it empty, through `shekyl-wallet-rpc` and the desktop wallet. A stake that serves the new chain's first epoch is released from block 20 000, about 28 days after genesis. Falsify by §5's tail bullet giving the run's Release height beside the cooldown's end, (L+2)·SEB.
+- **The single-stake walk's tail has no test yet: unstake, the cooldown, the Release, the drain — blocker: two production epochs of the alpha.13 testnet chain.** Ruled 2026-12-14 ([`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md) §5): it runs on the alpha.13 testnet, where block producers read the persona and it serves, so the CEN-J16 cooldown runs from a served epoch. The run checks that the wallet posts the Release itself, never before the cooldown's end and within one dispatch tick after it, then that the exit keys are drained back to the wallet and `collect_unstaked` answers that nothing is left, through `shekyl-wallet-rpc` and the desktop wallet. A stake that serves the new chain's first epoch is released from block 20 000, about 28 days after genesis. Falsify by §5's tail bullet giving the run's Release height beside the cooldown's end, (L+2)·SEB.
   - Owner: [`SINGLE_STAKE_ENTRY.md`](design/SINGLE_STAKE_ENTRY.md)
   - Target: pre-genesis (due: before alpha.14)
 

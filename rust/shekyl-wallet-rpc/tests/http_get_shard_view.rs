@@ -87,7 +87,10 @@ fn state(dir: &TempDir, node: &FakeOwner) -> Arc<AppState> {
             dir.path().to_path_buf(),
             SERVED,
             node.daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: KdfParams {

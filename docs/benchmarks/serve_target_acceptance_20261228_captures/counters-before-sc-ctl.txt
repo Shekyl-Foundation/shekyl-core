@@ -1,0 +1,11 @@
+label before-sc-ctl
+utc_ms 1798476782877
+conns 0
+served 0
+stall_cuts 0
+whole_response_cuts 0
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 0
+end

@@ -149,10 +149,10 @@ impl std::fmt::Debug for SelfHostedPipe {
 /// ([`shekyl_engine_core::TorFile`]).
 pub const TOR_FILE_OPTION: &str = "tor-file";
 
-/// The resolved `tor-file` option a host passes in ([`ServerConfig::tor_file`],
-/// [`spawn_in_process`]), and its refusal, re-exported so a host reaches them
-/// through this crate.
-pub use shekyl_engine_core::{TorFile, TorFileRefused};
+/// The resolved `tor-file` option a host passes in ([`ServerConfig::serving`],
+/// [`spawn_in_process`]), its refusal, and the serving options it is one of,
+/// re-exported so a host reaches them through this crate.
+pub use shekyl_engine_core::{ServeSocketPlace, ServingOptions, TorFile, TorFileRefused};
 
 /// Server configuration.
 #[derive(Clone)]
@@ -171,10 +171,13 @@ pub struct ServerConfig {
     /// Argon2id cost for `create_wallet` / password rotation.
     /// Production uses [`KdfParams::default`]; tests may clamp.
     pub kdf: KdfParams,
-    /// The `tor-file` option, resolved: the Tor binary a serving wallet
-    /// runs. Machine-scoped, so an option of the process, never stored with
-    /// a wallet.
-    pub tor_file: shekyl_engine_core::TorFile,
+    /// The serving host's options, resolved: the Tor binary a serving
+    /// wallet runs (`tor-file`), and the directory its serving socket goes
+    /// in, which is this server's own socket's directory when the operator
+    /// named one (`rpc-socket-file`), and otherwise the account's session
+    /// directory (`SERVE_TARGET_SOCKET.md` §4.3). Machine-scoped, so options
+    /// of the process, never stored with a wallet.
+    pub serving: ServingOptions,
 }
 
 /// Manual (not derived): the daemon address may carry digest credentials in
@@ -189,7 +192,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("daemon", &self.daemon)
             .field("auth", &self.auth)
             .field("kdf", &self.kdf)
-            .field("tor_file", &self.tor_file)
+            .field("serving", &self.serving)
             .finish()
     }
 }
@@ -226,7 +229,7 @@ impl AppState {
                 config.wallet_dir,
                 config.network,
                 config.daemon,
-                config.tor_file,
+                config.serving,
             )),
             auth: Arc::new(config.auth),
             kdf: config.kdf,
@@ -334,23 +337,58 @@ async fn json_rpc_handler(
     }
 }
 
-/// Removes a UDS path on drop so serve errors cannot leave a stale socket.
-/// A removal that fails for any reason but the path being gone is logged:
-/// it leaves a socket behind, and nothing else would say so (rule 82).
+/// The wallet RPC's socket at its path, and the socket its bind made
+/// ([`shekyl_owner_socket::BoundSocket`]). It is removed only while the path
+/// is still that socket, so a server that bound the same path after this
+/// one's socket was removed keeps its own. Removed before the listener
+/// closes: an open listener keeps the socket's inode, so no socket bound
+/// at the path since can carry the same device and inode.
 #[cfg(unix)]
-struct UdsCleanup(PathBuf);
+struct UdsSocket {
+    path: PathBuf,
+    socket: shekyl_owner_socket::BoundSocket,
+}
 
 #[cfg(unix)]
-impl Drop for UdsCleanup {
-    fn drop(&mut self) {
-        match std::fs::remove_file(&self.0) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!(
-                path = %self.0.display(),
+impl UdsSocket {
+    /// Remove the socket if it is still this bind's. A removal that leaves
+    /// it behind is logged: nothing else would say so (rule 82). A socket
+    /// gone, or replaced by another, is not this server's to remove.
+    fn remove(&self) {
+        if let shekyl_owner_socket::Removal::NotRemoved(e) = self.socket.remove() {
+            tracing::warn!(
+                path = %self.path.display(),
                 error = %e,
                 "the wallet RPC socket could not be removed"
-            ),
+            );
+        }
+    }
+}
+
+/// A [`UdsSocket`] removed when it drops, from the bind to the serve, so a
+/// start refused in between still removes its socket. The listener is
+/// declared after it ([`BoundListener::Uds`]), so it is still open then.
+#[cfg(unix)]
+struct UdsRemoval {
+    socket: UdsSocket,
+    on_drop: bool,
+}
+
+#[cfg(unix)]
+impl UdsRemoval {
+    /// This removal, no longer run on drop: the serve removes the socket
+    /// itself, at the point it knows the listener is still open.
+    fn disarmed(mut self) -> Self {
+        self.on_drop = false;
+        self
+    }
+}
+
+#[cfg(unix)]
+impl Drop for UdsRemoval {
+    fn drop(&mut self) {
+        if self.on_drop {
+            self.socket.remove();
         }
     }
 }
@@ -580,11 +618,18 @@ async fn serve_then_close(
 /// job is the serve loop (`WINDOWS_WALLET_SUPPORT.md` §8.1).
 enum BoundListener {
     Tcp(TcpListener),
-    /// The socket and the guard that unlinks its path. Owned here so a
-    /// failure between `bind` and serve still unlinks the bound socket,
-    /// rather than leaving a path that blocks the next bind.
+    /// The socket and its removal. Owned here so a failure between `bind`
+    /// and serve still removes the bound socket. Fields drop in the order
+    /// they are declared: the removal is declared first, so it runs while
+    /// the listener is open.
     #[cfg(unix)]
-    Uds(UnixListener, UdsCleanup),
+    Uds {
+        /// This bind's socket, removed on drop. Boxed: the socket's recorded
+        /// file status is larger than every other variant.
+        removal: Box<UdsRemoval>,
+        /// The socket's listener.
+        listener: UnixListener,
+    },
     #[cfg(windows)]
     Pipe(PipeListener),
     /// This account's pipe and its record. The record goes when the
@@ -608,11 +653,17 @@ impl BoundListener {
             ListenAddr::Tcp(addr) => Ok(Self::Tcp(TcpListener::bind(addr).await?)),
             #[cfg(unix)]
             ListenAddr::Uds(path) => {
-                let bound = bind_uds(path)?;
-                // Own the socket path for cleanup BEFORE the runtime takes
-                // it, so a refusal there still unlinks the bound socket.
-                let cleanup = UdsCleanup(path.clone());
-                Ok(Self::Uds(bound.into_tokio()?, cleanup))
+                let (listener, socket) = bind_uds(path)?.into_tokio_bound()?;
+                Ok(Self::Uds {
+                    removal: Box::new(UdsRemoval {
+                        socket: UdsSocket {
+                            path: path.clone(),
+                            socket,
+                        },
+                        on_drop: true,
+                    }),
+                    listener,
+                })
             }
             #[cfg(windows)]
             ListenAddr::SelfHostedPipe(pipe) => {
@@ -637,7 +688,7 @@ impl BoundListener {
         match self {
             Self::Tcp(listener) => Ok(InProcessListen::Tcp(listener.local_addr()?)),
             #[cfg(unix)]
-            Self::Uds(_, cleanup) => Ok(InProcessListen::Uds(cleanup.0.clone())),
+            Self::Uds { removal, .. } => Ok(InProcessListen::Uds(removal.socket.path.clone())),
             #[cfg(windows)]
             Self::Pipe(listener) | Self::AccountPipe { listener, .. } => {
                 Ok(InProcessListen::NamedPipe(listener.0.name().to_owned()))
@@ -652,7 +703,9 @@ impl BoundListener {
         Ok(match self {
             Self::Tcp(listener) => format!("{what} (TCP) on {}", listener.local_addr()?),
             #[cfg(unix)]
-            Self::Uds(_, cleanup) => format!("{what} (UDS) at {}", cleanup.0.display()),
+            Self::Uds { removal, .. } => {
+                format!("{what} (UDS) at {}", removal.socket.path.display())
+            }
             #[cfg(windows)]
             Self::Pipe(_) => format!("{what} (named pipe)"),
             #[cfg(windows)]
@@ -690,10 +743,17 @@ impl BoundListener {
                     .await
             }
             #[cfg(unix)]
-            Self::Uds(listener, cleanup) => {
-                // Owned by the serve future so the socket is unlinked on any
-                // exit path, success or error.
-                let _cleanup = cleanup;
+            Self::Uds { removal, listener } => {
+                // The socket is the graceful future's: it is removed as the
+                // stop begins, before axum drops the listener. A serve that
+                // ends any other way leaves it, as a stopped server's
+                // socket, which the next start replaces: its listener may be
+                // closed by then.
+                let removal = (*removal).disarmed();
+                let graceful = async move {
+                    graceful.await;
+                    removal.socket.remove();
+                };
                 axum::serve(listener, app)
                     .with_graceful_shutdown(graceful)
                     .await
@@ -1061,7 +1121,9 @@ fn private_config(
         daemon,
         auth: AuthConfig::Disabled,
         kdf: KdfParams::default(),
-        tor_file,
+        // The in-process directory is this server's to delete; a serving
+        // socket goes in the session directory.
+        serving: ServingOptions::new(tor_file, ServeSocketPlace::Session),
     }
 }
 
@@ -1176,7 +1238,7 @@ mod tests {
                 crate::auth::BasicCredential::new("rpcuser", "opensesame").expect("a credential"),
             ),
             kdf: KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: ServingOptions::new(TorFile::discover(), ServeSocketPlace::Session),
         };
 
         for rendered in [format!("{config:?}"), format!("{:?}", config.auth)] {
@@ -1224,12 +1286,47 @@ mod tests {
             },
             auth,
             kdf: KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: ServingOptions::new(TorFile::discover(), ServeSocketPlace::Session),
         }
     }
 
     fn basic() -> AuthConfig {
         AuthConfig::Basic(crate::auth::BasicCredential::new("user", "pass").expect("a credential"))
+    }
+
+    /// **A stopping server removes only the socket it bound** (Rick,
+    /// 2026-12-28). The first server's socket is removed under it, a second
+    /// server binds the same path, and the first stops: the second's socket
+    /// is still there and answers, and the second removes it when it stops.
+    /// Red edit: remove the path in `UdsSocket::remove` with
+    /// `std::fs::remove_file`, and the second's socket is gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopping_server_leaves_a_socket_bound_since() {
+        // A directory only this account can enter: the socket is bound
+        // nowhere else.
+        let dir = shekyl_os_account::test_fixture::tempdir().expect("a test directory");
+        // `s`: a socket path must fit `sun_path` (104 bytes on macOS).
+        let path = dir.path().join("s");
+        let mut config = listen_config("127.0.0.1:0", AuthConfig::Disabled);
+        config.listen = ListenAddr::Uds(path.clone());
+        let first = spawn_in_process_with(config.clone())
+            .await
+            .expect("the first server");
+        std::fs::remove_file(&path).expect("the first's socket, removed under it");
+        let second = spawn_in_process_with(config)
+            .await
+            .expect("the second server binds the path");
+        first.shutdown().await.expect("the first stops");
+        assert!(
+            std::os::unix::net::UnixStream::connect(&path).is_ok(),
+            "the second's socket is still there and answers"
+        );
+        second.shutdown().await.expect("the second stops");
+        assert!(
+            std::fs::symlink_metadata(&path).is_err(),
+            "the second removes its own socket"
+        );
     }
 
     /// RT-1: every wildcard spelling is refused, with auth *enabled* so the

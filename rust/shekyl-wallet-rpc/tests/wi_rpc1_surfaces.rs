@@ -52,7 +52,10 @@ fn state_on(dir: &TempDir, node: &shekyl_rpc_transport::fake_owner::FakeOwner) -
             dir.path().to_path_buf(),
             Network::Stagenet,
             node.daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),

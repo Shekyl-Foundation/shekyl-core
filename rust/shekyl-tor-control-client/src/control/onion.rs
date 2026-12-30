@@ -416,22 +416,91 @@ impl AddOnion {
     /// non-empty, space-free and control-byte-free by its own type. The line
     /// lands in a [`Zeroizing<String>`] because it embeds the base64 key.
     pub(super) fn to_wire_line(&self) -> Zeroizing<String> {
-        let blob = self.key.to_base64();
-        let mut line = Zeroizing::new(format!("ADD_ONION ED25519-V3:{}", blob.as_str()));
-        // Argument order is the grammar's: Flags, then MaxStreams, then Port(s).
-        line.push(' ');
-        line.push_str(&self.flags.to_arg());
-        line.push_str(&format!(" MaxStreams={}", self.max_streams));
-        for arg in self.pow.to_args() {
-            line.push(' ');
-            line.push_str(&arg);
-        }
-        for port in &self.ports {
-            line.push(' ');
-            line.push_str(&port.to_arg());
-        }
-        line
+        let ports: Vec<String> = self.ports.iter().copied().map(OnionPort::to_arg).collect();
+        render_line(&self.key, self.flags, self.max_streams, self.pow, &ports)
     }
+}
+
+/// An `ADD_ONION` whose one port is a Unix socket (`SERVE_TARGET_SOCKET.md`
+/// `SH-4`): `Port=<virtual>,unix:<path>`.
+///
+/// A serving onion has one port. This type has no [`AddOnion::with_port`]:
+/// a TCP target cannot be added to it.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct UnixAddOnion {
+    key: OnionKey,
+    virtual_port: u16,
+    path: super::port_line::PortLinePath,
+    flags: OnionFlags,
+    max_streams: u16,
+    pow: OnionPow,
+}
+
+#[cfg(unix)]
+impl UnixAddOnion {
+    /// The onion's one port, mapped to the socket at `path`.
+    #[must_use]
+    pub fn new(
+        key: OnionKey,
+        virtual_port: u16,
+        path: super::port_line::PortLinePath,
+        max_streams: u16,
+    ) -> Self {
+        Self {
+            key,
+            virtual_port,
+            path,
+            flags: OnionFlags::default(),
+            max_streams,
+            pow: OnionPow::default(),
+        }
+    }
+
+    /// Set onion-service proof-of-work defenses (see [`OnionPow`]).
+    #[must_use]
+    pub fn with_pow(mut self, pow: OnionPow) -> Self {
+        self.pow = pow;
+        self
+    }
+
+    /// Set the flags (see [`OnionFlags`] — `Detach` is not expressible).
+    #[must_use]
+    pub fn with_flags(mut self, flags: OnionFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// Render the control line (without the trailing CRLF).
+    pub(super) fn to_wire_line(&self) -> Zeroizing<String> {
+        let port = format!("Port={},unix:{}", self.virtual_port, self.path.as_str());
+        render_line(&self.key, self.flags, self.max_streams, self.pow, &[port])
+    }
+}
+
+/// The `ADD_ONION` line for `ports`, in the grammar's argument order:
+/// Flags, then MaxStreams, then each `Port=`.
+fn render_line(
+    key: &OnionKey,
+    flags: OnionFlags,
+    max_streams: u16,
+    pow: OnionPow,
+    ports: &[String],
+) -> Zeroizing<String> {
+    let blob = key.to_base64();
+    let mut line = Zeroizing::new(format!("ADD_ONION ED25519-V3:{}", blob.as_str()));
+    line.push(' ');
+    line.push_str(&flags.to_arg());
+    line.push_str(&format!(" MaxStreams={max_streams}"));
+    for arg in pow.to_args() {
+        line.push(' ');
+        line.push_str(&arg);
+    }
+    for port in ports {
+        line.push(' ');
+        line.push_str(port);
+    }
+    line
 }
 
 /// Parse the `ServiceID=` value out of an `ADD_ONION` reply's payload lines.
@@ -512,6 +581,32 @@ mod tests {
     fn loopback_port() -> OnionPort {
         OnionPort::loopback(80, SocketAddr::from((Ipv4Addr::LOCALHOST, 40001)))
             .expect("127.0.0.1 is loopback")
+    }
+
+    /// The serving host's line on Unix: the one port, `unix:` and the path
+    /// unquoted, in the grammar's place. Red edit: render the path quoted,
+    /// or drop `unix:`, and the pinned line fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_target_renders_one_unquoted_port_line() {
+        use super::super::port_line::PortLinePath;
+
+        let path = PortLinePath::new(std::path::Path::new(
+            "/run/user/1000/shekyl-serve-0123456789abcdef01234567.sock",
+        ))
+        .expect("an absolute path of carried bytes");
+        let request =
+            UnixAddOnion::new(key(), 80, path, 4).with_flags(OnionFlags { discard_pk: true });
+        let line = request.to_wire_line();
+        assert!(
+            line.ends_with(
+                "Flags=MaxStreamsCloseCircuit,DiscardPK MaxStreams=4 PoWDefensesEnabled=1 \
+                 Port=80,unix:/run/user/1000/shekyl-serve-0123456789abcdef01234567.sock"
+            ),
+            "{}",
+            line.as_str()
+        );
+        assert_eq!(line.matches("Port=").count(), 1);
     }
 
     #[test]

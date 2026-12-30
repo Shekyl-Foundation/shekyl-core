@@ -24,6 +24,8 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # depends on this crate (`check_p_fetch_dep_cut.py` follows shipped edges).
 shekyl-p-fetch = { path = "../shekyl-p-fetch" }
 # The server half. No `test-signer`: the caller brings the `PassSigner`.
+# No `test-support`: the caller binds the endpoint, and the shim connects
+# to its target as the host's Tor does.
 shekyl-p-serve = { path = "../shekyl-p-serve" }
 # The greeting `Isolation::Persona` sends. The shim is its other half.
 shekyl-socks = { path = "../shekyl-socks" }
@@ -35,6 +37,9 @@ shekyl-wire = { path = "../shekyl-wire" }
 tokio = { version = "1", default-features = false, features = ["net", "io-util", "rt"] }
 
 [dev-dependencies]
+# The network's name the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The serve-pace probe (`tests/serve_pace/`, `REQUESTER_PROGRESS.md`
 # §8 item 1). Hand-run measurements, ignored by default. The holder is the
 # production serving host, `PersonaServingHost`, launching the pinned Tor;

@@ -25,7 +25,7 @@ function is shimmed with a serial implementation.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-multiexp` as the workspace crate `shekyl-multiexp`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/multiexp` to this crate. Every commit on serai's `next` from `b26ac40677` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/multiexp` to this crate. Every commit on serai's `next` from `b26ac40677` to `37161c1146` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -113,8 +113,9 @@ In serai, from the audited commit to `b26ac40677`, newest first (47 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/multiexp` to this crate from `b26ac40677`. These are the
-commits on serai's `next` up to `bcb6d2003e` that touch it, each ported or recorded here.
+commits on serai's `next` up to `37161c1146` that touch it, each ported or recorded here.
 
 | Upstream commit | What it changes | Taken? |
 |---|---|---|
 | `c1913f2` | Bounds `BatchVerifier` by `PrimeGroup` in place of `Group`. `group` requires a prime-field scalar, so a group with a cofactor (curve25519-dalek's `EdwardsPoint`) has points the scalars cannot fully reach: a torsion term in an invalid statement vanishes under a weight that is a multiple of its order, and a batch can accept what a single verification refuses. Reported through Immunefi. | Yes: ported (the `PrimeGroup` bound on `BatchVerifier`, its two impl blocks, `flat` and the batch test). Every Shekyl instantiation is already over a `PrimeGroup` type, so no caller changes. |
+| `1ca770f` | Serai issue 1290, zeroes need not be a valid value: `BatchVerifier` holds a plain `Vec` with a hand-written `Zeroize` that clears it, in place of a derive over `Zeroizing<Vec<_>>`, and its `Id` no longer needs `Zeroize`; `flat` drops the bound; a `subtle` import is feature-gated. | No: Shekyl's `BatchVerifier` zeroizes to an empty verifier, which is a valid one, and it wipes on drop through `Zeroizing`, which upstream's `Vec` no longer does. Its statements are public: proof and signature verification. |

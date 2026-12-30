@@ -306,8 +306,10 @@ pub fn threshold_keys(
         }
     }
 
-    // Both constructors refuse only shapes and participant sets this function
-    // already checked. A refusal is dkg disagreeing with those checks.
+    // Both constructors refuse only what this function already checked: the
+    // shape, the participant set, the share against its verification share,
+    // and the verification shares on one polynomial. A refusal is dkg
+    // disagreeing with those checks.
     let params = ThresholdParams::new(u16::from(m), u16::from(n), participant(member_index))
         .expect("dkg accepts a member of a group check_group_shape accepts");
     let by_participant = points

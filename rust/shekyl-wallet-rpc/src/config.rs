@@ -17,7 +17,7 @@ use std::io::IsTerminal as _;
 use shekyl_daemon_config::announce::effective_configuration;
 use shekyl_daemon_config::secret_text::{PasswordSource, PASSWORD_STDIN};
 use shekyl_daemon_config::{load_table, logging_to_named_file, paths, Platform, Resolved, RunMode};
-use shekyl_engine_core::{Network, TorFile};
+use shekyl_engine_core::{Network, ServeSocketPlace, ServingOptions, TorFile};
 use shekyl_options::{read_cli, Code, Diagnostic, Source, Value};
 use shekyl_rpc_transport::channel::{socks5h_url, PeerRoute, RemoteNode};
 
@@ -187,13 +187,13 @@ fn build(
             Some(logging),
         ) if faults.is_empty() => Ok(Loaded {
             server: ServerConfig {
+                serving: ServingOptions::new(tor_file, serve_socket_place(&listen)),
                 listen,
                 wallet_dir,
                 network,
                 daemon,
                 auth,
                 kdf: KdfParams::default(),
-                tor_file,
             },
             logging,
             effective,
@@ -296,6 +296,20 @@ fn derive_listen(resolved: &mut Resolved) {
 /// `rpc-pipe`, given as a switch.
 fn pipe_set(resolved: &Resolved) -> bool {
     matches!(resolved.get("rpc-pipe"), Some(Value::Switch(true)))
+}
+
+/// Where a serving wallet's socket goes (`SERVE_TARGET_SOCKET.md` §4.3): in
+/// the directory of the socket the operator named for this server
+/// (`rpc-socket-file`), which has to be this account's alone as well, and
+/// otherwise in the account's session directory.
+fn serve_socket_place(listen: &ListenAddr) -> ServeSocketPlace {
+    match listen {
+        #[cfg(unix)]
+        ListenAddr::Uds(socket) => socket.parent().map_or(ServeSocketPlace::Session, |dir| {
+            ServeSocketPlace::Named(dir.to_path_buf())
+        }),
+        _ => ServeSocketPlace::Session,
+    }
 }
 
 /// `rpc-listen`, `rpc-socket-file` or `rpc-pipe`: one of them. `rpc-listen`

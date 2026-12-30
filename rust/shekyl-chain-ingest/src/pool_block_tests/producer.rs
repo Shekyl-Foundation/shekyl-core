@@ -343,6 +343,133 @@ async fn pop_blocks_refuses_genesis_and_returns_two_blocks_bodies_to_the_pool() 
     scenario.close().await;
 }
 
+/// A pop's returned spend survives a template still on the popped block
+/// (`e2e_fcmp_spend_reorg_restores_pool_and_fee`'s `:1647` failure). The
+/// pool is judged at the tip block, which mined the spend; the block is
+/// popped, and the spend comes back to the pool at the tip the pop left. A
+/// template whose snapshot was opened before the pop still names the popped
+/// block as its parent: there the spend's image is spent, so its selection
+/// refuses the spend and asks the pool to evict it. The spend is valid at
+/// the chain's tip and stays held; the template is on another tip.
+///
+/// The connector and the attendant take no part: the pool's owner is told
+/// what they tell it, in their order (the pop's `Rewound`, then its bodies),
+/// so no reconcile at the new tip runs between, as none does while the
+/// attendant is still in its pass for the popped block. Red edit: in
+/// `Pool::note_committed`, leave the judged tip on a `Rewound`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spend_a_pop_returns_is_kept_from_a_template_still_on_the_popped_block() {
+    use crate::service::{Follow, Service};
+    use crate::template::{produce, NoTemplate, Producer};
+    use shekyl_mempool::owner::ShownAnswer;
+    use shekyl_mempool::TipChange;
+    use shekyl_types::BlockHeight;
+    use std::sync::Arc;
+    let (mut scenario, mined) = matured("pop-stale-template").await;
+    let spend = paying_the_floor(&mut scenario, &mined, 0).await;
+    let txid = spend.txid_parts().hash;
+    let popped = scenario
+        .mine_listing(vec![spend.clone()])
+        .await
+        .unwrap_or_else(|o| panic!("the spend lands: {o}"));
+    let live = tmp("pop-stale-template-live");
+    let stale = tmp("pop-stale-template-stale");
+    scenario
+        .reopen(|path| {
+            std::fs::copy(path, &live).expect("a copy of the chain");
+            std::fs::copy(path, &stale).expect("a second copy of the chain");
+        })
+        .await;
+    let rules = crate::scenario::RULES.in_force(BlockHeight::ZERO);
+    let policy = shekyl_chain_store::apply_policy::ApplyPolicy::Full;
+    let store = Arc::new(crate::test_support::open_store_under(&live, &rules, policy));
+    let owner = crate::pool_owner_support::pool_owner(&store, UnixSeconds::from_raw(1));
+    let node = owner.node();
+    // The pool judged at the block that mined the spend.
+    node.tip_moved()
+        .expect("the owner is up")
+        .recv()
+        .expect("an answer")
+        .expect("the reconcile at the tip");
+    assert!(
+        matches!(
+            node.take_shown(popped.hash)
+                .expect("the owner is up")
+                .recv(),
+            Ok(ShownAnswer::Bodies(_))
+        ),
+        "the pool is judged at the block the pop takes"
+    );
+    // The writer, with no pool wired: the test tells the owner itself.
+    let service = Service::start(
+        Arc::clone(&store),
+        crate::scenario::RULES,
+        Arc::new(crate::service::service_tests::Gated::new()),
+        crate::service::ServiceConfig::default(),
+        Follow::default(),
+    )
+    .expect("the service starts");
+    let crate::connector::Rewound::Popped { bodies, .. } =
+        service.rewinder().pop_blocks(1).await.expect("it pops")
+    else {
+        panic!("the block pops");
+    };
+    node.committed(TipChange::Rewound);
+    let answer = node
+        .carried(bodies)
+        .expect("the owner is up")
+        .await
+        .expect("an answer");
+    assert!(
+        answer.offers.faults.is_empty() && answer.parked.is_empty(),
+        "the returned spend is judged at the tip the pop left: {:?}",
+        answer.offers.admissions
+    );
+    let returned = |owner: &shekyl_mempool::owner::OwnerThread| {
+        crate::pool_owner_support::held(&owner.operator())
+            .iter()
+            .any(|row| row.id == txid)
+    };
+    assert!(returned(&owner), "the pop returned the spend to the pool");
+    // A template on a snapshot opened before the pop.
+    let older = crate::test_support::open_store_under(&stale, &rules, policy);
+    let keys = crate::test_support::harness_keys();
+    let params = shekyl_economics::EconomicParams::default();
+    let produced = {
+        let snap = older.begin_read().expect("a snapshot");
+        let facts = crate::connector::chain_facts_on(&snap).expect("the facts");
+        assert_eq!(
+            facts.previous, popped.hash,
+            "its parent is the popped block"
+        );
+        let now = facts
+            .median_timestamp
+            .map_or(crate::scenario::CLOCK_START, |median| {
+                shekyl_types::Timestamp::from_raw(median.to_raw() + 1)
+            });
+        let producer = Producer {
+            rules: crate::scenario::RULES,
+            keys: &keys,
+            params: &params,
+            now,
+            witness: &shekyl_bundle_producer::WitnessRing::new(shekyl_network::HARNESS_NETWORK_ID),
+            #[cfg(test)]
+            between_locks: None,
+        };
+        produce(&snap, &producer, Some(&node), |_| true).map(|produced| produced.transactions.len())
+    };
+    let held = returned(&owner);
+    drop(older);
+    service.stop().await.expect("stops");
+    owner.stop();
+    scenario.close().await;
+    assert!(held, "the spend the pop returned is still held");
+    assert!(
+        matches!(produced, Err(NoTemplate::PoolOnAnotherTip)),
+        "no template on the popped block: {produced:?}"
+    );
+}
+
 /// Template selection (b6) as a pure function of the pool and the parent:
 /// most fee per weight first, a candidate too heavy for what is left
 /// skipped; each candidate judged again by `tx_against` against the

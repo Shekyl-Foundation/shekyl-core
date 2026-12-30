@@ -22,7 +22,7 @@ Before being smashed, this crate was [audited by Cypher Stack in March 2023](
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-dkg-recovery` as the workspace crate `shekyl-dkg-recovery`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/recovery` to this crate. Every commit on serai's `next` from `cc662cb591` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/dkg/recovery` to this crate. Every commit on serai's `next` from `cc662cb591` to `37161c1146` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -56,7 +56,7 @@ In serai, from the audited commit to `cc662cb591`, newest first (4 commits touch
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/dkg/recovery` to this crate from `cc662cb591`. These are
-the commits on serai's `next` up to `bcb6d2003e` that touch it, each ported here or recorded with
+the commits on serai's `next` up to `37161c1146` that touch it, each ported here or recorded with
 its reason. The watch reads `next`'s first-parent line, so the commits a merge brought onto it are
 read too, each listed just before its merge.
 
@@ -79,3 +79,6 @@ read too, each listed just before its merge.
 | `e509c4f` | Denies `missing_docs` and documents `NotEnoughKeysProvided`'s fields. | No: docs and a lint attribute; the crate is under the workspace's lints. |
 | `99a7210` | `recover_key`'s bound drops `Id`. | No: Shekyl keeps its own `Ciphersuite` trait. |
 | `bc1bf4f` (#1255) | Edition 2024 and version requirements without `^`. | No: packaging; the crate keeps edition 2021. |
+| `7a351c1` | `RecoveryError` drops its `PartialEq` and `Eq` derives, as `DkgError` loses them upstream. | No: Shekyl's `DkgError` keeps them. |
+| `d826b5a` | `recover_key` reconstructs the secret-sharing polynomial and refuses keys whose verification shares do not lie on it, or whose secret shares do not give its constant term; `recover_singular_key`, the factorial search, is removed; `NotEnoughKeysProvided` goes. | No: only `shekyl-frost`'s `tests` feature reaches this crate, and only dev-dependencies enable that feature, so no shipped program recovers a key. `recover_singular_key` is not here. The consistency check reaches Shekyl through `shekyl-dkg` (`dc4b35a`): every key `recover_key` is given has passed it in `ThresholdKeys::new`. Revisit if a shipped program recovers a key. |
+| `dc4b35a` | Moves the consistency checks `d826b5a` added here into `dkg`'s `ThresholdKeys::new`, leaving `recover_key` to sum the shares and check the group key. | Already here, in `shekyl-dkg` (its README). |
