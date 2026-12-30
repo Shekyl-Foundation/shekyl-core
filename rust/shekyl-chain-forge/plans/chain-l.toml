@@ -95,9 +95,11 @@ event = "reorg-shallow"
 do = "reorg"
 depth = 2
 
+# Let the spend returned by reorg-shallow age out on extensions before the
+# deep switch. The two-pool replay observes its CEN-I11 expiry on lookup.
 [[step]]
 do = "mine"
-blocks = 12
+blocks = 128
 
 [[step]]
 event = "reorg-at-cap"
@@ -131,10 +133,11 @@ what = "reorg-crosses-prune"
 do = "fill-shards"
 count = 1
 
-# Shard 0 final before shard 1 closes: its close a reorg cap behind.
+# The fill itself takes blocks. Space the closes so shard 0 is final at
+# the cut and the wallet can scan shard 1 as final before the epoch turns.
 [[step]]
 do = "mine"
-blocks = 128
+blocks = 120
 
 [[step]]
 do = "fill-shards"
