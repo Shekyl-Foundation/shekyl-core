@@ -743,7 +743,7 @@ def selftest(doc: str, rule: str, schema: str, surfaces: dict[str, str], old_tex
          doc.replace("| C — the RPC wire's names | §16–§20 |", "| C — the RPC wire's names | §16–§19 |", 1),
          schema, "the Part is §16–§20"),
         ("status: Part C's row drops IG-Q126…IG-Q128",
-         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q143 |", "| IG-Q42…IG-Q57, IG-Q140…IG-Q143 |", 1), schema, "omits [126, 127, 128]"),
+         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q144 |", "| IG-Q42…IG-Q57, IG-Q140…IG-Q144 |", 1), schema, "omits [126, 127, 128]"),
         ("status: Part C's Open list drops IG-Q128",
          doc.replace("Open: IG-Q127, IG-Q128.", "Open: IG-Q127.", 1), schema, "omits [128]"),
         ("status: IG-Q127's line ruled while the Open list still names it",
