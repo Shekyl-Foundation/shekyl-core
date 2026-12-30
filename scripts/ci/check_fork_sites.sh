@@ -20,10 +20,15 @@
 # that differs from the row's, and on a row whose file has no site left.
 #
 # What is a site:
-#   * a `pre_exec` call: `.pre_exec(`;
+#   * a `pre_exec` call, as a method (`.pre_exec(`) or through its path
+#     (`CommandExt::pre_exec(`), not a definition (`fn pre_exec(`);
 #   * a raw fork: `fork(` or `vfork(` called as a free function or through a
 #     path (`libc::fork()`, `nix::unistd::fork()`), not a method (`.fork()`,
-#     the chain store's fork view) and not a definition (`fn fork(`).
+#     the chain store's fork view) and not a definition (`fn fork(`);
+#   * `forkpty` and `daemon` through their crate paths (`libc::`,
+#     `nix::unistd::`, `nix::pty::`): each returns in a child that runs on.
+#     A bare `daemon(` is not read, since first-party code calls functions
+#     of that name (`Plan::daemon(`).
 # A line whose code starts with `//` is prose, not a site.
 #
 # Rule 47: the corpus is the Rust sources git tracks under rust/, asserted
@@ -41,9 +46,9 @@ INVENTORY="docs/ci/fork-sites.tsv"
 # raw fork). Raise it with the inventory; never lower it to pass.
 FLOOR=12
 
-PRE_EXEC='\.pre_exec\s*\('
-FORK='(^|[^.[:alnum:]_])v?fork\s*\('
-NOT_A_SITE='^[^:]*:[0-9]+:\s*//|fn\s+v?fork\s*\('
+PRE_EXEC='(^|[^[:alnum:]_])pre_exec\s*\('
+FORK='(^|[^.[:alnum:]_])v?fork\s*\(|(libc|nix::unistd|nix::pty)::(forkpty|daemon)\s*\('
+NOT_A_SITE='^[^:]*:[0-9]+:\s*//|fn\s+(v?fork|pre_exec)\s*\('
 
 if ! command -v rg >/dev/null 2>&1; then
   echo "FAIL: ripgrep (rg) is required by this gate and is not installed." >&2
@@ -74,6 +79,9 @@ selftest() {
     let pid = libc::fork();
     match nix::unistd::fork() {
     let pid = unsafe { vfork() };
+        std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || Ok(()));
+    let pid = libc::forkpty(&mut leader, ptr::null_mut(), ptr::null(), ptr::null());
+    if libc::daemon(0, 0) != 0 {
 RS
   cat >"$dir/not_sites.rs" <<'RS'
         if chain.fork().pops() > reach {
@@ -82,12 +90,14 @@ RS
     // tokio's command keeps the std command's `pre_exec` hook.
     /// `fork()` and the header reads answer from one snapshot
     let forked = chain.forked_at(3);
+    let plan = Plan::daemon(3);
+    fn pre_exec<F>(&mut self, f: F) -> &mut Self
 RS
   local found missed
   found="$(sites "$dir/sites.rs" | wc -l)" || return 1
   missed="$(sites "$dir/not_sites.rs")" || return 1
-  if [ "$found" -ne 4 ]; then
-    echo "FAIL (selftest): read ${found} of the 4 planted sites." >&2
+  if [ "$found" -ne 7 ]; then
+    echo "FAIL (selftest): read ${found} of the 7 planted sites." >&2
     sites "$dir/sites.rs" >&2 || true
     return 1
   fi
@@ -96,7 +106,7 @@ RS
     echo "$missed" >&2
     return 1
   fi
-  echo "fork-site gate selftest: 4 planted sites read, 6 non-sites passed over"
+  echo "fork-site gate selftest: 7 planted sites read, 8 non-sites passed over"
 }
 
 if [ "${1:-}" = "--selftest" ]; then

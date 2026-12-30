@@ -523,8 +523,9 @@ key 17,536, the ML-KEM key 2,400. `shekyl-crypto-pq`'s `MlKemDecapsKey`
 wraps `fips203`'s key, so it is inline too. So the receipt signer is held
 decoded. Each of these types is built by value: its constructor returns
 it, so a key passes through the stack once on its way into its slot, and
-that copy is outside the arena. It is covered as a one-computation secret
-is (below). `shekyl-dkg`'s `ThresholdKeys` keeps
+that copy is outside the arena and is not wiped: a move leaves its bytes on
+the stack until the stack is reused. `harden_process` keeps it out of a
+dump, and a service's `MemorySwapMax=0` out of swap. `shekyl-dkg`'s `ThresholdKeys` keeps
 its core behind an `Arc` of its own; it is first-party, and the build moves
 that allocation into the arena.
 
