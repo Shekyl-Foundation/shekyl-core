@@ -544,30 +544,24 @@ wallet_rpc_error_codes! {
     /// Collect: the released collateral is not spendable yet — wait for
     /// maturity and retry.
     CollectImmature = -29524 => "COLLECT_IMMATURE",
-    /// Collect: the exited persona may still be owed a claim, which spends
-    /// the coins the collection would. The wallet claims, then returns the
-    /// funds on its own.
-    CollectClaimsOwed = -29557 => "COLLECT_CLAIMS_OWED",
-    /// Collect: the remaining residue cannot fund the fee plus a payable
-    /// amount (the 2-atomic-unit two-output split floor) — the named dust
-    /// residual; it stays in the persona's pool.
+    /// Collect: what the exit keys hold cannot pay the drain's fee — the
+    /// named dust residual; it stays on the exit keys until the fee falls.
     CollectDustRemainder = -29525 => "COLLECT_DUST_REMAINDER",
-    /// Collect: a sweep pass is already in flight for this persona (or a
-    /// concurrent operation raced this pass's inputs — `data.cause`).
+    /// Collect: a drain this wallet sent is in flight and holds the exit
+    /// keys' outputs — wait for it to settle.
     CollectPassInFlight = -29526 => "COLLECT_PASS_IN_FLIGHT",
-    /// Collect: no submittable curve-tree reference can be anchored yet —
-    /// transient; sync and retry.
-    CollectSyncing = -29527 => "COLLECT_SYNCING",
+    // -29527 COLLECT_SYNCING, -29529 COLLECT_DAEMON_UNREACHABLE and -29557
+    // COLLECT_CLAIMS_OWED are RETIRED (never reuse): they answered the
+    // collection that drained a released persona's own keys. A release now
+    // pays the stake's exit keys (`STAKING_SERVICE.md` §7) and the collection
+    // drains those on the ordinary send path, whose refusals answer with the
+    // send path's own codes; no claim is owed after a release (STS-Q14). The
+    // numbers stay recorded in wallet_rpc.yaml so they are never reallocated.
     // -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
     // refused a plaintext daemon address on another computer. RT-W12
     // deleted the plaintext target (a wallet's node is this computer or an
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
-    /// Collect: a daemon query needed to prepare the sweep failed (the
-    /// dispatch-tip clock read) before anything was sealed — the daemon is
-    /// unreachable, not the wallet out of sync (`-29527`) nor an internal
-    /// fault (`-32603`). Check the daemon and retry.
-    CollectDaemonUnreachable = -29529 => "COLLECT_DAEMON_UNREACHABLE",
     /// Open (staker): the sealed staking-scan state could not be loaded;
     /// the wallet refuses to open without its scan.
     StakeStateUnreadable = -29530 => "STAKE_STATE_UNREADABLE",
@@ -1480,42 +1474,15 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     CollectImmature,
-    /// `collect_unstaked` (`-29557`): the last claims come first.
-    #[error(
-        "the last rewards are still being claimed — the wallet returns them \
-         with the collateral once they confirm"
-    )]
-    CollectClaimsOwed,
     /// `collect_unstaked` (`-29525`): the dust residual, named (scalar-free).
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
-         plus a payable amount); it stays in the persona's pool"
+         plus a payable amount); it stays on the stake's exit keys"
     )]
     CollectDustRemainder,
-    /// `collect_unstaked` (`-29526`): one live pass per persona (or the
-    /// pass's inputs raced; `data.cause` tells them apart).
-    #[error("a sweep pass is already in flight for this persona; wait for it to settle")]
+    /// `collect_unstaked` (`-29526`): a drain is already in flight.
+    #[error("a sweep pass is already in flight for this stake; wait for it to settle")]
     CollectPassInFlight,
-    /// `collect_unstaked` (`-29526`, retry remedy): inputs raced — retry.
-    #[error(
-        "a concurrent staking operation changed this pass's inputs; nothing \
-         was sent — retry"
-    )]
-    CollectInputRaced,
-    /// `collect_unstaked` (`-29527`): reference view syncing — retry later.
-    #[error("no submittable reference can be anchored yet — sync and retry")]
-    CollectSyncing {
-        /// The anchoring helper's own (scalar-free) reason.
-        detail: String,
-    },
-    /// `collect_unstaked` (`-29529`): a daemon query needed to prepare the
-    /// sweep failed before sealing — the daemon is unreachable; check it and
-    /// retry.
-    #[error("the daemon could not be reached to prepare the sweep — check the daemon and retry")]
-    CollectDaemonUnreachable {
-        /// Which daemon query failed, and the transport's own reason.
-        detail: String,
-    },
     /// `-29530`: a staker's sealed scan state would not load, and a staker
     /// does not open without its scan (privacy is not a degraded mode).
     #[error(
@@ -1815,13 +1782,8 @@ impl WalletRpcError {
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
             Self::CollectExitMissing => WalletRpcErrorCode::CollectExitMissing,
             Self::CollectImmature => WalletRpcErrorCode::CollectImmature,
-            Self::CollectClaimsOwed => WalletRpcErrorCode::CollectClaimsOwed,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
-            Self::CollectPassInFlight | Self::CollectInputRaced => {
-                WalletRpcErrorCode::CollectPassInFlight
-            }
-            Self::CollectSyncing { .. } => WalletRpcErrorCode::CollectSyncing,
-            Self::CollectDaemonUnreachable { .. } => WalletRpcErrorCode::CollectDaemonUnreachable,
+            Self::CollectPassInFlight => WalletRpcErrorCode::CollectPassInFlight,
             Self::StakeStateUnreadable | Self::StakeStateVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakeStateUnreadable
             }
@@ -1873,8 +1835,6 @@ impl WalletRpcError {
                 Some(data)
             }
             Self::RescanBlocked { detail }
-            | Self::CollectSyncing { detail }
-            | Self::CollectDaemonUnreachable { detail }
             | Self::ShardViewBusy { detail }
             | Self::ShardNodeTorDown { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
@@ -1943,11 +1903,9 @@ impl WalletRpcError {
                 found,
                 expected,
             } => Some(json!({ "file": file, "found": found, "expected": expected })),
-            // The `-29526` pair shares one code with two remedies; the
-            // structured discriminant is what lets automation branch
-            // wait-vs-retry without parsing prose (F-2).
+            // `-29526`'s structured cause (F-2): one cause remains, `pending`;
+            // `raced` is retired with the persona-key drain.
             Self::CollectPassInFlight => Some(json!({ "cause": CollectRefusal::Pending })),
-            Self::CollectInputRaced => Some(json!({ "cause": CollectRefusal::Raced })),
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -3187,11 +3145,10 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
 }
 
 impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
-    /// The `collect_unstaked` code table (PR-C): `-29513` + `-29523..-29527` +
-    /// `-29529` (a pre-seal daemon outage);
-    /// the fee arms reuse the send path's `-29102`/`-29109` split and a
-    /// post-seal transport failure is `-29107` (the sealed pass's fate is the
-    /// driver's; the client must not re-fire blindly).
+    /// The `collect_unstaked` code table: `-29513` and `-29523..-29526` for
+    /// the collection's own judgement of the exit keys; the drain is an
+    /// ordinary send, so a refused build or submit answers with the send
+    /// path's own code, as a transfer's does.
     fn from(err: shekyl_engine_core::CollectUnstakedError) -> Self {
         use shekyl_engine_core::CollectUnstakedError as E;
         match err {
@@ -3200,36 +3157,10 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             E::NotStaker => Self::StakeEngineAbsent,
             E::NoExitToCollect => Self::CollectExitMissing,
             E::NothingSpendableYet => Self::CollectImmature,
-            E::ClaimsOwed => Self::CollectClaimsOwed,
             E::DustRemainder => Self::CollectDustRemainder,
             E::PassInFlight => Self::CollectPassInFlight,
-            E::InputRaced => Self::CollectInputRaced,
-            E::Unanchorable { detail } => Self::CollectSyncing { detail },
-            // A pre-seal daemon outage is retryable, but its remedy ("check the
-            // daemon") is not `CollectSyncing`'s ("wait for sync"), so it gets
-            // its own code rather than borrowing one with the wrong text
-            // NOT -32603.
-            E::Daemon(fault) => from_daemon_fault(fault, "collect"),
-            E::DaemonUnreachable { detail } => Self::CollectDaemonUnreachable { detail },
-            E::FeeEstimate(e) => e.into(),
-            E::FeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            } => Self::DaemonFeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            },
-            E::Submit { detail } => {
-                tracing::warn!(detail = %detail, "collect_unstaked dispatch failed at the choke point");
-                Self::SubmitAmbiguous
-            }
-            // The seal's save was not confirmed: nothing was sent and the
-            // seal was removed. The save's cause answers (Rick, 2026-11-19).
-            E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
-            E::Signer(fault) => fault.into(),
-            E::Engine { context, detail } => internal_detail(context, detail),
+            E::Send(refused) => refused.into(),
+            E::NotSent(refused) => refused.into(),
         }
     }
 }
@@ -3615,12 +3546,12 @@ crate::keyword_set! {
 
 crate::keyword_set! {
     /// Why a collect pass was refused (`-29526`'s `data.cause`): wait for
-    /// the pass in flight, or retry after an input raced.
+    /// the drain in flight. `raced` is RETIRED (never reuse): it answered an
+    /// input raced in the persona-key drain, which the collection no longer
+    /// runs.
     pub enum CollectRefusal {
-        /// A pass is already in flight.
+        /// A drain is already in flight.
         Pending = "pending",
-        /// An input was spent between the plan and the pass.
-        Raced = "raced",
     }
 }
 
@@ -4481,10 +4412,11 @@ mod tests {
         }
     }
 
-    /// The `collect_unstaked` table: named codes for the exit-collection
-    /// states, the send path's shared fee/ambiguous codes for the shared
-    /// machinery, and a scalar-free dust rendering (the sweep IS the
-    /// P→principal value-out leg, so its refusals carry no amounts).
+    /// The `collect_unstaked` table: named codes for the collection's own
+    /// judgement of the exit keys, the send path's own codes for a refused
+    /// build or submit, and a scalar-free dust rendering. Red edit: map
+    /// `Send` to an internal fault, and a fee the node will not quote
+    /// answers `-32603`.
     #[test]
     fn collect_unstaked_codes_and_scalar_free_dust() {
         use shekyl_engine_core::CollectUnstakedError as E;
@@ -4492,50 +4424,27 @@ mod tests {
             (E::NotStaker.into(), -29513),
             (E::NoExitToCollect.into(), -29523),
             (E::NothingSpendableYet.into(), -29524),
-            (E::ClaimsOwed.into(), -29557),
             (E::DustRemainder.into(), -29525),
             (E::PassInFlight.into(), -29526),
-            (E::InputRaced.into(), -29526),
             (
-                E::Unanchorable {
-                    detail: "tree behind tip".into(),
-                }
+                E::Send(SendError::Fee(FeeEstimatorError::Daemon(
+                    DaemonFault::Unreachable,
+                )))
                 .into(),
-                -29527,
-            ),
-            (
-                E::DaemonUnreachable {
-                    detail: "connection refused".into(),
-                }
-                .into(),
-                -29529,
-            ),
-            (
-                E::FeeEstimate(FeeEstimatorError::Daemon(DaemonFault::Unreachable)).into(),
                 -29102,
             ),
             (
-                E::Submit {
-                    detail: "transport".into(),
-                }
+                E::NotSent(SubmitError::ReanchorUnavailable {
+                    reservation_id: shekyl_engine_core::ReservationId::from_raw(7),
+                })
                 .into(),
-                -29107,
+                WalletRpcErrorCode::ReanchorUnavailable.as_i32(),
             ),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");
             assert_ne!(err.code().as_i32(), -32603, "no fall-through: {err}");
         }
-        // A pre-seal daemon outage is its own retryable code, not the
-        // sync-remedy `-29527` nor an opaque internal fault.
-        let unreachable: WalletRpcError = E::DaemonUnreachable {
-            detail: "connection refused".into(),
-        }
-        .into();
-        assert_eq!(
-            unreachable.data().expect("data")["detail"],
-            "connection refused"
-        );
         let dust: WalletRpcError = E::DustRemainder.into();
         assert!(
             !dust.to_string().chars().any(|c| c.is_ascii_digit()),
@@ -4543,8 +4452,6 @@ mod tests {
         );
         let pending: WalletRpcError = E::PassInFlight.into();
         assert_eq!(pending.data().expect("data")["cause"], "pending");
-        let raced: WalletRpcError = E::InputRaced.into();
-        assert_eq!(raced.data().expect("data")["cause"], "raced");
     }
 
     // ---------------------------------------------------------------------
@@ -5149,14 +5056,13 @@ mod tests {
     /// differ.
     #[test]
     fn an_unconfirmed_staking_seal_answers_its_save_code() {
-        use shekyl_engine_core::{CollectUnstakedError, UnstakeError};
+        use shekyl_engine_core::UnstakeError;
         use shekyl_engine_file::Unconfirmed;
         let unconfirmed =
             || PersistenceError::DurabilityUnconfirmed(Unconfirmed::FileSystem("FAT32".to_owned()));
-        let answers = [
-            WalletRpcError::from(UnstakeError::SealNotSaved(unconfirmed())),
-            WalletRpcError::from(CollectUnstakedError::SealNotSaved(unconfirmed())),
-        ];
+        let answers = [WalletRpcError::from(UnstakeError::SealNotSaved(
+            unconfirmed(),
+        ))];
         for err in answers {
             assert_eq!(err.code().as_i32(), -29128, "{err:?}");
             assert_eq!(err.data(), Some(json!({ "file_system": "FAT32" })));
@@ -5740,7 +5646,10 @@ mod tests {
             let fee = FeeEstimatorError::Daemon(fault);
             let lanes: [(&str, WalletRpcError); 2] = [
                 ("send", SendError::Fee(fee).into()),
-                ("collect", CollectUnstakedError::FeeEstimate(fee).into()),
+                (
+                    "collect",
+                    CollectUnstakedError::Send(SendError::Fee(fee)).into(),
+                ),
             ];
             for (lane, err) in lanes {
                 assert_eq!(err.code(), code, "{lane}: {fault:?}");
@@ -5784,7 +5693,10 @@ mod tests {
         ] {
             let lanes: [(&str, WalletRpcError); 2] = [
                 ("send", SendError::Sign(fault).into()),
-                ("collect", CollectUnstakedError::Signer(fault).into()),
+                (
+                    "collect",
+                    CollectUnstakedError::Send(SendError::Sign(fault)).into(),
+                ),
             ];
             for (lane, err) in lanes {
                 assert_eq!(err.code(), code, "{lane}: {fault:?}");

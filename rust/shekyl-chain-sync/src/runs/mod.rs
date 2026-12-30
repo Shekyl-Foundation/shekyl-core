@@ -54,17 +54,19 @@ where
     K: Copy + Ord + std::hash::Hash + std::fmt::Debug,
     R: Fn(BlockHeight) -> RuleSet,
 {
-    /// A body request the owner did not send ([`Event::Unsent`]): its
-    /// answer's cap did not read (§18.5). The span leaves the session,
-    /// which is not blamed and stays a body source. A store that did not
-    /// read stops body planning, as [`Outcome::StoreUnreadable`] does. A
-    /// branch whose claims or sizes did not read is marked at the state
-    /// its span was planned at, and is not asked again until that moves.
-    /// A request id the session no longer holds changes nothing.
+    /// A body request the owner did not send ([`Event::Unsent`]). The
+    /// span leaves the session, which is not blamed and stays a body
+    /// source. A store that did not read stops body planning, as
+    /// [`Outcome::StoreUnreadable`] does. A branch whose claims or sizes
+    /// did not read (§18.5) is marked at the state its span was planned
+    /// at, and is not asked again until that moves. A request the table
+    /// had no place for marks nothing: its span is free, and is planned
+    /// again as any free span is. A request id the session no longer
+    /// holds changes nothing.
     ///
     /// [`Event::Unsent`]: crate::Event::Unsent
     /// [`Outcome::StoreUnreadable`]: crate::Outcome::StoreUnreadable
-    pub(crate) fn on_unsent(&mut self, session: K, request: u64, cause: crate::CapUnread) {
+    pub(crate) fn on_unsent(&mut self, session: K, request: u64, cause: crate::UnsentCause) {
         let Some(peer) = self.peers.get_mut(&session) else {
             return;
         };
@@ -72,10 +74,11 @@ where
             return;
         };
         match (cause, span.branch) {
-            (crate::CapUnread::Branch, Some(branch)) => self.uncapped = Some(branch),
+            (crate::UnsentCause::NoPlace, _) => {}
+            (crate::UnsentCause::Branch, Some(branch)) => self.uncapped = Some(branch),
             // A span on the local chain has no branch to wait on: a cap
             // there that does not read is this node's store.
-            (crate::CapUnread::Store | crate::CapUnread::Branch, _) => self.unreadable = true,
+            (crate::UnsentCause::Store | crate::UnsentCause::Branch, _) => self.unreadable = true,
         }
     }
 

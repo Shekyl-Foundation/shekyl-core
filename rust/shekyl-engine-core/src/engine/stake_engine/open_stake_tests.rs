@@ -60,7 +60,7 @@ struct Wallet {
     build_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     /// When set, the send waits for this before it returns.
     send_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-    stopped: Mutex<Option<(u32, PScanState)>>,
+    stopped: Mutex<Option<(u32, PScanState, PendingPostBlock)>>,
     gate: Arc<PendingPostGate>,
 }
 
@@ -201,10 +201,10 @@ impl StakeServices for Wallet {
                 .lock()
                 .expect("stopped")
                 .clone()
-                .map(|(slot, pscan)| StoppedRecords {
+                .map(|(slot, pscan, pending)| StoppedRecords {
                     slots: BTreeSet::from([slot]),
                     pscan,
-                    pending: PendingPostBlock::empty(),
+                    pending,
                 }))
         })
     }
@@ -843,7 +843,9 @@ async fn a_stopped_stake_engine_leaves_no_gather_behind() {
 
 /// No funding overlaps the drain of a stopped persona's funds
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6): with its shards held the stake waits
-/// for them, says so, and is funded once they are gone.
+/// for a persona slashed to zero that still holds its pair, says so, and is
+/// funded once they are gone. A released persona holds none: its release paid
+/// the exit keys.
 /// Red edit: take `Ok(true)` as `Ok(false)` in `order_funding`.
 #[tokio::test(start_paused = true)]
 async fn a_funding_waits_for_an_earlier_stakes_funds() {
@@ -853,10 +855,10 @@ async fn a_funding_waits_for_an_earlier_stakes_funds() {
         .persona_canonical_id(PSlot::from_raw(1))
         .await
         .expect("held");
-    let exited = PScanState::new(
+    let slashed = PScanState::new(
         PScanCursor::genesis(),
         BTreeMap::new(),
-        BTreeMap::from([(stopped, shekyl_types::SettlementEpoch::from_raw(1))]),
+        BTreeMap::new(),
         Vec::new(),
         vec![funding_record(
             1,
@@ -868,7 +870,13 @@ async fn a_funding_waits_for_an_earlier_stakes_funds() {
         Vec::new(),
         BTreeMap::new(),
     );
-    *wallet.stopped.lock().expect("stopped") = Some((1, exited));
+    let mut found = PendingPostBlock::empty();
+    assert!(found.note_slashed_exit(shekyl_engine_state::SlashedExit {
+        p_slot: PSlot::from_raw(1),
+        persona: stopped,
+        noted_at: BlockHeight::from_raw(4_000),
+    }));
+    *wallet.stopped.lock().expect("stopped") = Some((1, slashed, found));
     request(&stake, &wallet).await.expect("saved");
     let waiting = until(&stake, "it waits for the funds", |p| {
         p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Gathering { wait: Some(_) }))

@@ -23,7 +23,7 @@
 use std::collections::BTreeSet;
 
 use shekyl_curve_tree::AssembleInput;
-use shekyl_engine_state::pscan_state::{PFundingOutputRecord, PScanState};
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::{with_spend_rule, PendingPostBlock, Rule, SpendHorizon};
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId};
@@ -55,27 +55,21 @@ pub(crate) enum DrainError {
     AmountOverflow,
     /// An ended plan's funding is not all spendable at the reference height:
     /// not landed, not matured, or held by a pending transaction. The remedy
-    /// is to wait, distinct from the dust arm. An exited persona's pair waits
+    /// is to wait, distinct from the dust arm. A slashed persona's pair waits
     /// as [`DrainOrchestrationError::Pair`] instead.
     #[error("the ended stake's funding is not spendable yet — wait for maturity")]
     SweepNothingSpendable,
     /// What is owed back does not cover the drain's fee plus the
     /// 2-atomic-unit minimum its two outputs can pay (T-DS-6). The named dust
-    /// residual (`collect_unstaked` docs): it stays in `P`, and the funded
+    /// residual: it stays in `P`, and the funded
     /// retirement gate stays held by it, until the fee falls.
     #[error("what the persona owes back is too small to move")]
     SweepDustPool,
 }
 
-/// Witness that a persona **owes no exit**, so its drain may empty it. Three
+/// Witness that a persona **owes no exit**, so its drain may empty it. Two
 /// facts make that true, each with its own constructor:
 ///
-/// - its terminal `Release` is public on-chain: the confirmed exit sits in
-///   the sealed P-scan state's
-///   [`pending_releases`](PScanState::pending_releases), and no claim is owed
-///   it, since a claim after the exit spends the coins the drain would
-///   ([`Self::for_released`]; `MARKET_STAKE_ENTRY.md` SL-D13, build
-///   condition 1);
 /// - its whole bond was slashed, and the slash is as deep as the wallet
 ///   needs before it treats a transfer as final (`max_reorg_depth`): the
 ///   finding is saved in the pending block
@@ -86,6 +80,10 @@ pub(crate) enum DrainError {
 ///   BD-Q3 as ruled 2026-11-26): it never bonded, so no `Release` can ever be
 ///   owed, and its funding is drained to the principal
 ///   ([`Self::for_ended_plan`]).
+///
+/// A released persona needs no drain: its `Release` spent its two coins with
+/// the bond and paid the slot's exit keys (`STAKING_SERVICE.md` §7), which
+/// the exit-key drain empties (`cadence/exit_drain.rs`).
 ///
 /// Private fields + fallible constructors, and the witness is the drain's only
 /// request ([`DrainCtx::witness`]), so a drain is **unconstructable for a live
@@ -98,7 +96,7 @@ pub(crate) enum DrainError {
 /// (`submit_drain`).
 ///
 /// The witness also says which coins the drain may move ([`Self::covers`]):
-/// what the persona's own transactions paid an exited one, or the funding of
+/// what the persona's own transactions paid a slashed one, or the funding of
 /// a plan that ended. A coin anyone else sent to the persona's address is in
 /// neither, so no drain spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
 /// condition 3).
@@ -120,29 +118,10 @@ enum OwedCoins {
 }
 
 impl NoExitOwed {
-    /// Mint the witness iff `p_canonical_id`'s terminal `Release` has been
-    /// observed confirmed on-chain. `None` for a live persona — the caller
-    /// has no sweep to request. `claims` is the evidence that the same
-    /// persona is owed no claim; a slot other than the drained one's is
-    /// refused at the seam ([`Self::names`]).
-    pub(crate) fn for_released(
-        pscan: &PScanState,
-        p_canonical_id: PCanonicalId,
-        claims: NoClaimOwed,
-    ) -> Option<Self> {
-        pscan
-            .pending_releases()
-            .contains_key(&p_canonical_id)
-            .then_some(Self {
-                p_canonical_id,
-                owed: OwedCoins::PersonasOwn { claims },
-            })
-    }
-
     /// Mint the witness iff `p_canonical_id`'s whole bond was found slashed,
     /// final at the wallet's reorg depth ([`PendingPostBlock::slashed_exits`]).
-    /// `None` otherwise. Its coins are the persona's own, as an exited
-    /// persona's are: the change and the last reward, its pair, so the drain
+    /// `None` otherwise. Its coins are the persona's own: the change and the
+    /// last reward, its pair, so the drain
     /// spends exactly two inputs (SL-D13, "The exit drain spends exactly two
     /// inputs"). `claims` is the evidence that no claim is owed it.
     pub(crate) fn for_slashed(
@@ -177,7 +156,7 @@ impl NoExitOwed {
     /// The coins the drain under this witness spends: all of what the persona
     /// owes back, never a selection among it.
     ///
-    /// An exited persona's are its pair, the two outputs of the last
+    /// A slashed persona's are its pair, the two outputs of the last
     /// transaction that paid it, through the one designation its claim and
     /// its release use ([`BackingSet::designate_pair`]). So every exit drain
     /// spends exactly two inputs, whatever anyone else has sent to the
@@ -312,7 +291,7 @@ pub(crate) enum DrainOrchestrationError {
     /// wraps names the drain-specific reason).
     #[error(transparent)]
     Stake(#[from] StakeEngineError),
-    /// The exited persona's own coins are not a pair the exit drain can
+    /// The slashed persona's own coins are not a pair the drain can
     /// spend now: a pending transaction holds them, or they have not matured
     /// (both lift on their own), or it holds a number of them other than two
     /// (a wallet state no persona transaction makes).
@@ -392,15 +371,10 @@ pub(crate) struct DrainCtx<'a> {
     pub reorg_depth: shekyl_types::BlockCount,
 }
 
-/// One orchestrated drain: the actor's assembled reply plus what the
-/// principal was paid.
+/// One orchestrated drain: the actor's assembled reply.
 pub(crate) struct OrchestratedDrain {
     /// The actor's assembled, unbroadcast reply.
     pub assembled: AssembledDrain,
-    /// What the principal was paid: what the spent coins hold less the fee.
-    /// The drain spends every coin the witness covers, or it refuses, so a
-    /// successful reply has emptied the persona.
-    pub payment: AtomicUnits,
     /// The FCMP++ reference height every input's membership path was proved
     /// against; the seam seals it on the pending record, whose end date it
     /// sets (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3).
@@ -537,7 +511,9 @@ pub(crate) async fn orchestrate_drain(
     let priced = PLaneShape::new(PLaneLeg::Drain, InputCount::clamped(coins.len()), layers)
         .price(ctx.fee_estimates)
         .map_err(DrainOrchestrationError::Fee)?;
-    let payment = sweep_payment(total, priced.fee())?;
+    // What is left past the fee must pay both outputs; the actor builds the
+    // payment itself, so only the dust refusal is read here.
+    sweep_payment(total, priced.fee())?;
 
     // 3. Assemble every membership path against ONE reference snapshot, then
     //    zip records↔paths into the funding contexts (the exact
@@ -591,7 +567,6 @@ pub(crate) async fn orchestrate_drain(
         })?;
     Ok(OrchestratedDrain {
         assembled,
-        payment,
         reference_height,
     })
 }

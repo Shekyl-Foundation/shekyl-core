@@ -7954,10 +7954,11 @@ async fn e2e_release_accepted_and_connected() {
 
 /// The **composed-arc walk** (PR-C): the retire-on-a-real-chain arm the
 /// PR-B ruling deferred here by its recorded conditional, driven through
-/// the PRODUCT façades — [`StakeFacade::unstake`] posts the exit,
-/// [`StakeFacade::collect_unstaked`]'s terminal sweep empties the slot, and
-/// the pscan task's funded-gated retirement fires on **real-chain
-/// evidence**. Until PR-C that gate had passing coverage and zero
+/// the PRODUCT façades — [`StakeFacade::unstake`] stops the persona and the
+/// release leg posts the exit, which spends the persona's coins and pays the
+/// slot's exit keys, so the slot is empty; [`StakeFacade::collect_unstaked`]
+/// drains the exit keys; and the pscan task's funded-gated retirement fires
+/// on **real-chain evidence**. Until PR-C that gate had passing coverage and zero
 /// production reach (the engine walk #575 constructed its trigger states
 /// synthetically; no user path could produce the exact-zero pool) — this
 /// walk is the reachability check the synthetic one structurally could not
@@ -7990,13 +7991,14 @@ async fn e2e_release_accepted_and_connected() {
 /// 1. `unstake` → Broadcast; an immediate second `unstake` refuses
 ///    `ExitInProgress` (the one-live-exit lane, through the public verb).
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
-/// 3. The production P-scan observes the exit (`pending_releases`) and the
-///    payout pair as slot funding.
-/// 4. `collect_unstaked` → `Swept` with a nonzero `swept` and
-///    `another_pool_remains == false` (the pool is exactly the payout pair,
-///    and one pass empties it).
-/// 5. After the pass confirms and its spent rows prune, `collect_unstaked`
-///    again → `NothingLeft` (the completion contract, end-to-end).
+/// 3. The production P-scan observes the exit (`pending_releases`) with the
+///    persona's slot already empty, and the exit-key scan holds the payout
+///    on the slot's exit keys.
+/// 4. `collect_unstaked` → `Swept` with everything the stake sent but the
+///    three fees, and `another_pool_remains == false` (one drain empties
+///    the slot's exit keys).
+/// 5. After the drain confirms, `collect_unstaked` again → `NothingLeft`
+///    (the completion contract, end-to-end).
 /// 6. Active moves away (slot 1 activation — retirement skips the active
 ///    slot by design), the claim window expires on-chain, and the sweep
 ///    retires the persona: `pending_releases` empties into
@@ -8244,43 +8246,49 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         "block-connect must zero the bonded total"
     );
 
-    // 3. The production P-scan observes the exit and the payout pair.
+    // 3. The production P-scan observes the exit, and the persona's slot is
+    //    already empty: the release spent its two coins with the bond and
+    //    paid the slot's exit keys (`STAKING_SERVICE.md` §7), which the
+    //    exit-key scan holds.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    let state = pscan_until(
+    pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
-        "the observed exit + payout funding",
+        "the observed exit, with the persona's slot empty",
         |s| {
             s.pending_releases().contains_key(&fixture.persona_id)
-                && s.funding_outputs().iter().any(|r| r.p_slot == slot)
+                && !s.funding_outputs().iter().any(|r| r.p_slot == slot)
         },
     )
     .await;
-    let payout_rows = state
-        .funding_outputs()
-        .iter()
-        .filter(|r| r.p_slot == slot)
-        .count();
-    eprintln!("exit observed by pscan; {payout_rows} payout funding row(s) on the slot");
+    let exit_slot = slot.index();
+    let paid = {
+        let g = fixture.arc.read().await;
+        let readiness = g.curve_tree.published_readiness();
+        g.ledger
+            .exit_holdings(readiness)
+            .await
+            .expect("the ledger owner runs")
+    };
+    assert!(
+        paid.get(&exit_slot)
+            .is_some_and(|holding| holding.holds_any()),
+        "the release's payout is on the slot's exit keys: {paid:?}"
+    );
+    eprintln!("exit observed by pscan; the payout is on the exit keys of slot {exit_slot}");
 
-    // 4. The terminal sweep, through the product verb, with its own
-    //    maturity ladder (payouts must enter the reference tree). It waits
-    //    for the claim leg as the exit does; the release leg stays still, so
-    //    the sweep is the verb's.
+    // 4. The collection, through the product verb: the exit-key drain,
+    //    asked for (IG-Q135). The payout must mature first. The cadence's own
+    //    exit-drain leg is not fired here, so the drain is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
-        claim_leg.fire(daemon.chain_count().await).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);
                 break;
             }
-            Err(
-                e @ (CollectUnstakedError::NothingSpendableYet
-                | CollectUnstakedError::ClaimsOwed
-                | CollectUnstakedError::Unanchorable { .. }),
-            ) => {
+            Err(e @ CollectUnstakedError::NothingSpendableYet) => {
                 eprintln!("collect attempt {attempt}: {e}; mining more");
                 daemon.generate_blocks(3).await;
                 refresh(&fixture.arc).await;
@@ -8294,17 +8302,18 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         another_pool_remains,
     }) = swept_outcome.expect("collect must sweep within the ladder")
     else {
-        panic!("the first collection over a funded exited pool must be Swept");
+        panic!("the first collection of a paid exit must be Swept");
     };
-    let collect_fee = fee_paid(
-        &pending_block(&fixture.arc)
-            .await
-            .drains()
-            .iter()
-            .find(|d| d.persona == fixture.persona_id)
-            .expect("the sweep is in flight")
-            .tx_bytes,
-    );
+    let collect_fee = {
+        let g = fixture.arc.read().await;
+        fee_paid(
+            &g.ledger
+                .held_bytes(sweep_hash)
+                .await
+                .expect("the ledger owner runs")
+                .expect("the send journal holds the drain's bytes"),
+        )
+    };
     // The whole life of a stake that earned nothing (Rick, 2026-12-19):
     // everything the stake sent comes back except the three fees the persona
     // paid, the bond and the padding included.
@@ -8347,25 +8356,19 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     );
     assert!(
         !another_pool_remains,
-        "one persona exited: the completion fact must say no other exited \
-         pool remains"
+        "one stake exited: the completion fact must say no other slot's exit \
+         keys hold anything"
     );
     eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?})");
 
-    // 5. Pass confirms; spent rows prune; the completion arm answers.
-    mine_until_pool_drains(&daemon, "sweep pass", 1).await;
+    // 5. The drain confirms; the exit keys hold nothing more; the
+    //    completion arm answers.
+    mine_until_pool_drains(&daemon, "exit-key drain", 1).await;
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the swept rows pruned (empty slot)",
-        |s| !s.funding_outputs().iter().any(|r| r.p_slot == slot),
-    )
-    .await;
     match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
         Ok(CollectOutcome::NothingLeft) => {}
-        other => panic!("an emptied exited pool must answer NothingLeft, got {other:?}"),
+        other => panic!("a fully drained exit must answer NothingLeft, got {other:?}"),
     }
 
     // 6. Stop serving the persona (retirement skips the serving slot by

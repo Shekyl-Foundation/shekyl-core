@@ -49,6 +49,8 @@ pub(super) struct PricedSelection {
     pub(super) needed: u64,
     /// The fee directive sized against the real tree depth.
     pub(super) fee_directive: FeeDirective,
+    /// Candidates a sweep did not take. A payment leaves none.
+    pub(super) candidates_left: usize,
 }
 
 #[allow(private_bounds)]
@@ -80,6 +82,7 @@ where
             fee,
             needed,
             fee_directive,
+            candidates_left,
         } = priced;
         let candidate_indices: HashSet<usize> = partition
             .candidates
@@ -138,6 +141,7 @@ where
                 source: view.source,
             },
             funds,
+            candidates_left,
         })
     }
 }
