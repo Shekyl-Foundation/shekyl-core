@@ -39,12 +39,14 @@
 //! (`WALLET_SEND_RECORD.md` P3-1a); PR-SJ-1b deleted the field, and the
 //! invariant retired with it — consumers now derive the lock set from
 //! the journal directly, so there are no longer two representations to
-//! keep equal. The closed set:
+//! keep equal. A second, `tx-keys-no-orphans` (I-2), held every retained
+//! transaction key to a live reference; the keys left the ledger for the
+//! key actor's own file, which never drops a record (Rick, 2026-12-29),
+//! and the invariant retired with them. The closed set:
 //!
 //! | Stable name                          | Cross-block relationship                                                              |
 //! |--------------------------------------|---------------------------------------------------------------------------------------|
 //! | `tip-height-not-below-transfer`      | `ledger.tip.synced_height >= max(ledger.transfers[*].block_height)`                   |
-//! | `tx-keys-no-orphans`                 | Every tx-hash in `tx_meta.tx_keys` appears in a live reference (transfer tx_hash / spending_tx_hash, pool, pending, or a non-terminal-or-abandoned send-journal row) |
 //! | `reorg-trail-monotonic`              | `ledger.reorg_blocks.blocks` is strictly ascending and capped by `tip.synced_height`  |
 //! | `spent-state-consistent`             | Within `ledger.transfers`: spend-triple self-consistency + key-image uniqueness       |
 //! | `group-payees-stored`                | Within `send_journal`: every group a row pays has its address stored, and every stored address parses and hashes to the fingerprint it is kept under (R-37) |
@@ -56,8 +58,8 @@
 //! # Cost
 //!
 //! Every check is O(n) in the number of transfers (or map keys), with
-//! a single `HashSet<[u8; 32]>` allocated for `spent-state-consistent`
-//! and `tx-keys-no-orphans`. For a 10 k-transfer wallet the combined
+//! a single `HashSet<[u8; 32]>` allocated for `spent-state-consistent`.
+//! For a 10 k-transfer wallet the combined
 //! pass is comfortably under 100 µs on the hardware used by the
 //! commit-3.2 benchmark — far below the Argon2id cost already paid on
 //! the open path, and not a concern for any `crypto_bench_*` threshold.
@@ -68,16 +70,12 @@ use shekyl_crypto_pq::key_image::KeyImage;
 
 use crate::{
     error::WalletLedgerError, group_payee::GroupFingerprint, ledger_block::LedgerBlock,
-    send_journal_block::SendJournalBlock, sync_state_block::SyncStateBlock,
-    transfer::TransferDetails, tx_meta_block::TxMetaBlock, wallet_ledger::WalletLedger,
+    send_journal_block::SendJournalBlock, transfer::TransferDetails, wallet_ledger::WalletLedger,
 };
 use shekyl_types::BlockHeight;
 
 /// Stable machine-readable name for invariant I-1.
 pub const INV_TIP_NOT_BELOW_TRANSFER: &str = "tip-height-not-below-transfer";
-
-/// Stable machine-readable name for invariant I-2.
-pub const INV_TX_KEYS_NO_ORPHANS: &str = "tx-keys-no-orphans";
 
 /// Stable machine-readable name for invariant I-3.
 pub const INV_REORG_TRAIL_MONOTONIC: &str = "reorg-trail-monotonic";
@@ -100,12 +98,6 @@ impl WalletLedger {
     /// ledger they assembled in-process can invoke it directly.
     pub fn check_invariants(&self) -> Result<(), WalletLedgerError> {
         check_tip_not_below_transfer(&self.ledger)?;
-        check_tx_keys_no_orphans(
-            &self.ledger,
-            &self.tx_meta,
-            &self.sync_state,
-            &self.send_journal,
-        )?;
         check_reorg_trail_monotonic(&self.ledger)?;
         check_spent_state_consistent(&self.ledger)?;
         check_group_payees_stored(&self.send_journal)?;
@@ -172,94 +164,6 @@ fn check_tip_not_below_transfer(ledger: &LedgerBlock) -> Result<(), WalletLedger
             format!(
                 "tip.synced_height = {tip} is below max(transfers[*].block_height) = \
                  {max_block_height}; the scanner has regressed past a recorded transfer"
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// I-2. Every tx-hash in `tx_meta.tx_keys` must still be referenced
-/// by *something* the wallet actively tracks: a live
-/// [`TransferDetails`] (the scanner observed it — as the receiving
-/// txid, as a confirmed `spending_tx_hash` (WI-RPC-3 F-9
-/// spend-quadruple), a scanned pool entry (we saw it in mempool), the
-/// user-submitted pending list (we originated it and it has not yet
-/// been mined), or a send-journal row in a non-terminal-or-`Abandoned`
-/// state (`WALLET_SEND_RECORD.md` P3-4 — after `abandon_send` migrates
-/// the pending entry, the journal row is the reference the retained
-/// secret lives by; PR-SJ-1b also covers the broadcast-accept →
-/// confirmation window that the retired F14 field once pinned). A
-/// tx-hash in `tx_keys` with no live reference is
-/// an orphan — the secret scalar for a transaction the wallet has
-/// forgotten exists, which is both a secret-handling leak and a sign
-/// that the garbage-collection logic is broken.
-///
-/// The `spending_tx_hash` leg is what keeps retention alive for a
-/// no-change outbound tx: such a tx produces no owned output, so once
-/// it confirms (leaving `pending_tx_hashes`) the *only* live
-/// references to its txid are the spent rows it consumed.
-///
-/// `tx_notes` is deliberately *not* part of this check. A note is set only
-/// on a transaction the wallet knows ([`WalletLedger::set_note`] refuses an
-/// unknown txid), so notes do not create orphans at write time — but a tx
-/// that was known when annotated can leave the live set later (a reorg drops
-/// a confirmed transfer), and stripping the note on load would lose user
-/// data. So notes ride along on load regardless; the membership rule lives at
-/// the write door, not in this load-time invariant.
-fn check_tx_keys_no_orphans(
-    ledger: &LedgerBlock,
-    tx_meta: &TxMetaBlock,
-    sync_state: &SyncStateBlock,
-    send_journal: &crate::send_journal_block::SendJournalBlock,
-) -> Result<(), WalletLedgerError> {
-    if tx_meta.tx_keys.is_empty() {
-        return Ok(());
-    }
-
-    let mut live: HashSet<[u8; 32]> = HashSet::with_capacity(
-        ledger.transfers.len()
-            + tx_meta.scanned_pool_txs.len()
-            + sync_state.pending_tx_hashes.len()
-            + send_journal.rows.len(),
-    );
-    for (_, t) in ledger.held_outputs() {
-        // `live` unifies typed transfer hashes with the still-raw `tx_meta` /
-        // `pending_tx_hashes` keys; convert at this boundary.
-        live.insert(t.tx_hash.to_bytes());
-        // Spend-quadruple leg (F-9): the confirmed tx that spent this
-        // output keeps its retained secret live even when it produced
-        // no owned output of its own.
-        if let Some(spending) = &t.spending_tx_hash {
-            live.insert(spending.to_bytes());
-        }
-        // (The former F14-lock leg retired with the field at PR-SJ-1b:
-        // a lock's owning journal row is Dispatched or Abandoned, both
-        // covered by the journal leg below — the broadcast-accept →
-        // confirmation window keeps its secret through that leg.)
-    }
-    for h in tx_meta.scanned_pool_txs.keys() {
-        live.insert(*h);
-    }
-    for h in &sync_state.pending_tx_hashes {
-        live.insert(*h);
-    }
-    // P3-4 journal leg: a retention-holding row is itself a live
-    // reference (mirrored by `reconcile_tx_key_retention`).
-    for (h, row) in &send_journal.rows {
-        if row.state.holds_tx_key_retention() {
-            live.insert(*h);
-        }
-    }
-
-    if let Some(orphan) = tx_meta.tx_keys.keys().find(|k| !live.contains(*k)) {
-        return Err(invariant_error(
-            INV_TX_KEYS_NO_ORPHANS,
-            format!(
-                "tx_meta.tx_keys contains an entry for tx_hash = {} that does not appear in \
-                 ledger.transfers (tx_hash / spending_tx_hash), \
-                 tx_meta.scanned_pool_txs, sync_state.pending_tx_hashes, or a send-journal \
-                 row in a non-terminal-or-abandoned state",
-                hex::encode(orphan)
             ),
         ));
     }

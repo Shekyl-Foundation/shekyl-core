@@ -58,6 +58,7 @@ pub mod overrides;
 pub mod paths;
 pub mod payload;
 pub mod secrets_transitional;
+pub mod tx_key_store;
 
 pub use atomic::{Durability, Unconfirmed};
 pub use capability::Capability;

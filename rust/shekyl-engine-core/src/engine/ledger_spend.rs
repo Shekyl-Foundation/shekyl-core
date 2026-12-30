@@ -30,7 +30,7 @@ use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::{
     with_spend_rule, DispatchHeights, InFlightSpendLocks, JournalRecipient, KeySet, OutputState,
-    Rule, SendInputRef, SpendHorizon, TransferDetails, TxSecretKey, WalletLedger,
+    Rule, SendInputRef, SpendHorizon, TransferDetails, WalletLedger,
 };
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
@@ -155,8 +155,6 @@ pub(crate) enum DispatchSaveRefusal {
 pub(crate) struct DispatchEntry {
     /// Canonical transaction id.
     pub(crate) txid: [u8; 32],
-    /// Retained per-transaction secret (the OUTBOUND proof).
-    pub(crate) retained: TxSecretKey,
     /// Realized fee, read from the bytes.
     pub(crate) fee: u64,
     /// Realized recipients, in transaction order.
@@ -610,7 +608,6 @@ impl Message<RecordDispatch> for LedgerActor {
         };
         let DispatchEntry {
             txid,
-            retained,
             fee,
             recipients,
             inputs,
@@ -623,7 +620,6 @@ impl Message<RecordDispatch> for LedgerActor {
             &*self.store,
             DispatchRecord {
                 txid,
-                retained,
                 fee,
                 recipients,
                 inputs,

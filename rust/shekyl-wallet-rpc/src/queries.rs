@@ -28,7 +28,7 @@ use crate::tenant::{require_open_engine, AtTip, TenantState};
 use crate::types::{
     CapabilityMode, GetHeightResult, GetPrimaryAddressResult, GetTransferByIdResult,
     GetTransfersResult, GetWalletInfoResult, ReceiveAttributionFilter, TransferDirection,
-    TransferState, TransferView,
+    TransferState, TransferView, TxKeysInfo,
 };
 
 /// Optional filters for `get_transfers`.
@@ -249,7 +249,7 @@ pub(crate) async fn get_wallet_info(
         (name, engine, state.tenant.serving_status())
     };
 
-    let (identity, balance, staking, wallet_height, restore_height, daemon) = {
+    let (identity, balance, staking, wallet_height, restore_height, daemon, tx_keys) = {
         let engine = shared.read().await;
 
         // The engine reads the balance and the heights from ONE question to
@@ -280,6 +280,14 @@ pub(crate) async fn get_wallet_info(
             .map(|staking_view| crate::staking::staking_info_result(&staking_view, serving));
 
         let daemon = engine.daemon().clone();
+        // The transaction-key store's state and the sends it cannot prove
+        // (IG-Q143): the ledger names the sends, the key owner reads its
+        // file once.
+        let keys_status = engine.tx_keys_status().await?;
+        let tx_keys = TxKeysInfo {
+            state: keys_status.state.into(),
+            unprovable_count: keys_status.unprovable_count,
+        };
 
         (
             (name, capability, network, address),
@@ -288,6 +296,7 @@ pub(crate) async fn get_wallet_info(
             wallet_height,
             restore_height,
             daemon,
+            tx_keys,
         )
     };
 
@@ -308,6 +317,7 @@ pub(crate) async fn get_wallet_info(
         restore_height,
         balance,
         staking,
+        tx_keys,
     };
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize get_wallet_info: {e}")))

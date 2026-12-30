@@ -43,10 +43,6 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
   - Target: pre-genesis
 
-- **Derive the transaction key in the key owner and remove the stored copy (2026-12-26).** The ledger stores each send's transaction key (`TxMetaBlock.tx_keys`). Until a derivation exists, the key owner's outbound-proof operation reads it from the ledger owner inside its own handler. That read is the one wait edge in the wallet's wait graph ([`OW-R4`](design/OWNERSHIP_ROUND.md#ow-r4-every-inbox-states-its-bound-what-a-full-inbox-does-and-no-wait-cycle--ruled-2026-12-12)). Define the label, its vectors and the spec for deriving the key from the key owner's secret and the send's journal row; then delete the stored keys and the edge.
-  - Owner: crypto lane, [ownership round](design/OWNERSHIP_ROUND.md) package 3 (Rick, 2026-12-25 and 2026-12-26)
-  - Target: pre-genesis
-
 - **Page `shard_coverage`, and select from it as it streams (Rick, 2026-12-26).** Its lists (`shard`, `unfinal`) grow with chain state, not with anything the request names. Until it is paged, the wallet reads it under the shards its own scans allow ([OWNERSHIP_ROUND](design/OWNERSHIP_ROUND.md) package 3), which for a wallet that has not staked grows with the chain's length. Page it, and choose a stake's shards from the pages as they arrive.
   - Owner: DRS chain lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis (trigger: before mainnet genesis)

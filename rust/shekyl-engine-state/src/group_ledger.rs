@@ -72,8 +72,9 @@ pub const GROUP_LEDGER_BLOCK_VERSION: u32 = 3;
 
 /// Version of [`GroupWalletLedger`]'s layout. Bumps with
 /// `schemas/group_wallet_ledger.snap`. Version 3 carries version 3 of
-/// [`GroupLedgerBlock`].
-pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 3;
+/// [`GroupLedgerBlock`]. Version 4 carries version 4 of [`TxMetaBlock`],
+/// which holds no transaction keys (Rick, 2026-12-29).
+pub const GROUP_WALLET_LEDGER_FORMAT_VERSION: u32 = 4;
 
 /// Stable name of the load-time check that a group ledger's outputs are a
 /// set: one output key, and one key image, each.
