@@ -81,7 +81,7 @@ use super::types::*;
 ///
 /// The message carries no transaction key: the actor makes the claim's
 /// key from the persona's hedge key and the claim's own spend
-/// ([`TxKey::hedged`]), once its key images are known.
+/// ([`shekyl_crypto_pq::TxKey::hedged`]), once its key images are known.
 pub(crate) struct AssembleEmissionClaim {
     /// The persona claiming. The handler refuses a slot it does not hold.
     pub p_slot: PSlot,
