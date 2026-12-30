@@ -49,6 +49,7 @@ use shekyl_crypto_pq::output::construct_output_with_label_plaintext;
 use shekyl_crypto_pq::output_mask::OutputMask;
 use shekyl_crypto_pq::output_order::{OutputOrder, OutputPosition};
 use shekyl_crypto_pq::recipient::SoloRecipient;
+use shekyl_crypto_pq::tx_seed_hedge::{IntentOutput, SpendIntent};
 use shekyl_crypto_pq::{CryptoError, TxKey};
 use shekyl_network::NetworkId;
 use shekyl_units::AtomicUnits;
@@ -351,6 +352,63 @@ fn build_tx_extra(tx_key: &TxKey, outputs: &[BuiltOutput]) -> Result<Vec<u8>, Tx
         fields.push(TxExtraField::PqcMultisig(entries));
     }
     tx_extra::serialize(&fields).map_err(|e| TxBuilderError::WireError(e.to_string()))
+}
+
+impl Payee<'_> {
+    /// Who this payee is, as a spend's intent names it
+    /// ([`shekyl_crypto_pq::tx_seed_hedge::SpendIntent`]): a tag, then every
+    /// public value the output is built from. A single signer is `0x00 ‖`
+    /// spend key `‖` X25519 view key `‖` claim anchor `‖` label plaintext
+    /// `‖` ML-KEM encapsulation key; a group is `0x01 ‖` its address
+    /// payload's canonical bytes. The network is the intent's binding, so a
+    /// group's own network id is not repeated here.
+    #[must_use]
+    pub fn intent_bytes(&self) -> Vec<u8> {
+        match self {
+            Payee::Single {
+                recipient,
+                label_plaintext,
+            } => {
+                let ek = recipient.ml_kem_ek();
+                let mut out = Vec::with_capacity(1 + 32 + 32 + 32 + 8 + ek.len());
+                out.push(0x00);
+                out.extend_from_slice(recipient.spend_key());
+                out.extend_from_slice(&recipient.view_x25519());
+                out.extend_from_slice(recipient.claim_anchor().as_bytes());
+                out.extend_from_slice(*label_plaintext);
+                out.extend_from_slice(ek);
+                out
+            }
+            Payee::Group { address, .. } => {
+                let mut out = vec![0x01];
+                out.extend_from_slice(&address.to_canonical_bytes());
+                out
+            }
+        }
+    }
+}
+
+/// The intent of a spend on the chain `network` of `key_images` (in the
+/// transaction's order), paying `recipients` in the order
+/// [`BuiltSpend::build`] is handed them, at `fee`: what
+/// [`shekyl_crypto_pq::TxKey::hedged`] hedges a spend's seed on.
+#[must_use]
+pub fn spend_intent(
+    network: &NetworkId,
+    key_images: &[[u8; 32]],
+    recipients: &[Recipient<'_>],
+    fee: u64,
+) -> SpendIntent {
+    let payees: Vec<Vec<u8>> = recipients.iter().map(|r| r.payee.intent_bytes()).collect();
+    let outputs: Vec<IntentOutput<'_>> = payees
+        .iter()
+        .zip(recipients)
+        .map(|(payee, r)| IntentOutput {
+            payee,
+            amount: r.amount,
+        })
+        .collect();
+    SpendIntent::new(network, key_images, &outputs, fee)
 }
 
 /// One output a spend pays: who, and how much.
@@ -760,5 +818,111 @@ mod tests {
         assert_eq!(a.commitment, b.commitment);
         assert_eq!(a.kem_blob, b.kem_blob);
         assert_eq!(a.pqc_leaf, b.pqc_leaf);
+    }
+
+    /// A spend's intent names every public value its outputs are built
+    /// from, and their order: a change to any one is another intent, so a
+    /// rebuilt send hedges its seed afresh.
+    #[test]
+    fn an_intent_names_every_payee_value_and_the_order() {
+        let (pk, _) = HybridX25519MlKem.keypair_generate().unwrap();
+        let (other_pk, _) = HybridX25519MlKem.keypair_generate().unwrap();
+        let spend_key = ED25519_BASEPOINT_POINT.compress().to_bytes();
+        let other_spend = (ED25519_BASEPOINT_POINT * Scalar::from(2u8))
+            .compress()
+            .to_bytes();
+        let label = sentinel_plaintext();
+        let other_label = [0x55; 8];
+        let address = group(2, 2);
+        let single =
+            |spend: &[u8; 32], x: &[u8; 32], ek: &[u8], anchor, label: &[u8; 8], amount| {
+                (
+                    Payee::solo(SoloRecipient::mapped(spend, x, ek, anchor), label).intent_bytes(),
+                    amount,
+                )
+            };
+        let base = single(
+            &spend_key,
+            &pk.x25519,
+            &pk.ml_kem,
+            TEST_CLAIM_ANCHOR,
+            &label,
+            5,
+        );
+        let other_anchor = ClaimAnchor::from_wire_unverified([0xa6; 32]);
+        let variants = [
+            single(
+                &other_spend,
+                &pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+                &label,
+                5,
+            ),
+            single(
+                &spend_key,
+                &other_pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+                &label,
+                5,
+            ),
+            single(
+                &spend_key,
+                &pk.x25519,
+                &other_pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+                &label,
+                5,
+            ),
+            single(&spend_key, &pk.x25519, &pk.ml_kem, other_anchor, &label, 5),
+            single(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+                &other_label,
+                5,
+            ),
+            single(
+                &spend_key,
+                &pk.x25519,
+                &pk.ml_kem,
+                TEST_CLAIM_ANCHOR,
+                &label,
+                6,
+            ),
+            (
+                Payee::Group {
+                    address: &address,
+                    network: &NET,
+                }
+                .intent_bytes(),
+                5,
+            ),
+        ];
+        let change = single(
+            &spend_key,
+            &pk.x25519,
+            &pk.ml_kem,
+            TEST_CLAIM_ANCHOR,
+            &label,
+            1,
+        );
+        let intent = |outputs: &[&(Vec<u8>, u64)]| {
+            let outputs: Vec<IntentOutput<'_>> = outputs
+                .iter()
+                .map(|(payee, amount)| IntentOutput {
+                    payee,
+                    amount: *amount,
+                })
+                .collect();
+            SpendIntent::new(&NET, &[[7; 32]], &outputs, 9)
+        };
+        let base_intent = intent(&[&base, &change]);
+        for (n, variant) in variants.iter().enumerate() {
+            assert_ne!(intent(&[variant, &change]), base_intent, "variant {n}");
+        }
+        assert_ne!(intent(&[&change, &base]), base_intent, "the order");
     }
 }

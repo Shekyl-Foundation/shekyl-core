@@ -539,6 +539,7 @@ mod tests {
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
             crate::engine::prover_owner::ProverHandle::spawn(),
+            crate::engine::key_actor::test_hedge_key(),
         );
         let signer = LocalSigner::new(engine_handle.clone());
 
@@ -565,6 +566,7 @@ mod tests {
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
             crate::engine::prover_owner::ProverHandle::spawn(),
+            crate::engine::key_actor::test_hedge_key(),
         ));
         let context = TransferSigningContext::from_tx(empty_tx_to_sign());
         let err = signer

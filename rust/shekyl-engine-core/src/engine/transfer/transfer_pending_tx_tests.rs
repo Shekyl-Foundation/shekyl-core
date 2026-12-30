@@ -108,6 +108,7 @@ fn test_signer_handle() -> KeyEngineHandle {
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
+        crate::engine::key_actor::test_hedge_key(),
     )
 }
 

@@ -78,6 +78,7 @@ use kameo::error::{ActorStopReason, Infallible, PanicError, SendError};
 use kameo::message::{Context, Message};
 
 use shekyl_crypto_pq::handle::OutputHandle;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
 use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Timelocked, TxToScan};
 use shekyl_tx_builder::{PqcAuth, WireEncodeInput};
 use tokio_util::sync::CancellationToken;
@@ -115,6 +116,10 @@ pub(crate) struct KeyActor {
     /// The exit keys of the slots the bond watch covers, moved in at start
     /// ([`ExitKeySets`]).
     exit: ExitKeySets,
+    /// The key every send's transaction seed is hedged under
+    /// ([`TxSeedHedgeKey`]), derived from the master seed at open and moved
+    /// in at start.
+    hedge: TxSeedHedgeKey,
     /// How many scan steps this owner has taken, for the test that a
     /// signing waits for one step at most.
     #[cfg(test)]
@@ -124,11 +129,13 @@ pub(crate) struct KeyActor {
 /// OS thread name and ledger label of the key owner's runtime.
 const KEY_THREAD_NAME: &str = "sk-keys";
 
-/// What the key owner is started with: the wallet's checked keys and its
-/// exit keys. Both are moved in, and neither is ever sent again.
+/// What the key owner is started with: the wallet's checked keys, its
+/// exit keys and its hedge key. Each is moved in, and none is ever sent
+/// again.
 pub(crate) struct KeyActorArgs {
     pub(crate) keys: CheckedKeys,
     pub(crate) exit: ExitKeySets,
+    pub(crate) hedge: TxSeedHedgeKey,
     #[cfg(test)]
     pub(crate) scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -142,6 +149,7 @@ impl Actor for KeyActor {
         Ok(Self {
             local: LocalKeys::from_keys_blob(args.keys),
             exit: args.exit,
+            hedge: args.hedge,
             #[cfg(test)]
             scanned: args.scanned,
         })
@@ -279,7 +287,7 @@ impl Message<PrepareSend> for KeyActor {
         msg: PrepareSend,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let prepared = sign_bridge::prepare_tx(&self.local, &self.exit, &msg.tx)?;
+        let prepared = sign_bridge::prepare_tx(&self.local, &self.exit, &self.hedge, &msg.tx)?;
         Ok((prepared, msg.tx))
     }
 }
@@ -468,6 +476,16 @@ pub(crate) struct KeyEngineHandle {
     scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// A hedge key for a test's or a bench's key owner: any key will do, since
+/// neither pins a hedged seed's bytes.
+#[cfg(any(test, feature = "bench-internals"))]
+pub(crate) fn test_hedge_key() -> TxSeedHedgeKey {
+    TxSeedHedgeKey::derive(
+        &[0x48; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+        shekyl_crypto_pq::account::Network::Regtest,
+    )
+}
+
 impl KeyEngineHandle {
     /// Derive the handle's projections from `&keys`, then spawn the actor
     /// (consuming `keys` so no `&AllKeysBlob` escapes the actor task) on an
@@ -480,7 +498,12 @@ impl KeyEngineHandle {
     /// the last handle goes; the wallet's close stops the owner first and
     /// waits for its wipe ([`Self::shutdown`]), and a home dropped without a
     /// close drops the owner's state, whose key material wipes on drop.
-    pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets, prover: ProverHandle) -> Self {
+    pub(crate) fn spawn(
+        keys: CheckedKeys,
+        exit: ExitKeySets,
+        prover: ProverHandle,
+        hedge: TxSeedHedgeKey,
+    ) -> Self {
         // Derive the public projection from `&keys` BEFORE moving it into the actor.
         let blob = keys.keys();
         let public = Arc::new(KeyPublicProjection {
@@ -503,6 +526,7 @@ impl KeyEngineHandle {
                 .send(KeyActor::spawn(KeyActorArgs {
                     keys,
                     exit,
+                    hedge,
                     #[cfg(test)]
                     scanned: scanned_steps,
                 }))
@@ -654,6 +678,7 @@ impl KeyEngineHandle {
             CheckedKeys::check(keys).expect("a derived key set passes the open-time check"),
             ExitKeySets::none(),
             ProverHandle::spawn(),
+            crate::engine::key_actor::test_hedge_key(),
         )
     }
 

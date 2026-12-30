@@ -403,8 +403,18 @@ impl Engine<SoloSigner> {
         //
         // The wallet's one prover: the key owner's sends and the stake
         // engine's proofs are made on it (`OWNERSHIP_ROUND.md` package 3).
+        //
+        // The hedge key is derived here, from the still-borrowed master seed,
+        // once, and moves into the owner with the keys: every send's
+        // transaction seed is hedged under it (`TxKey::hedged`).
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
-        let key = crate::engine::key_actor::KeyEngineHandle::spawn(keys, exit_keys, prover.clone());
+        let hedge = shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey::derive(master_seed, network);
+        let key = crate::engine::key_actor::KeyEngineHandle::spawn(
+            keys,
+            exit_keys,
+            prover.clone(),
+            hedge,
+        );
         let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
             ledger.sync_state.restore_from_height,
             file.effective_skip_to_height(),

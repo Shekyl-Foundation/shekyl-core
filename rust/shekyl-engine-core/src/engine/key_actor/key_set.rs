@@ -494,6 +494,7 @@ mod tests {
             })
             .expect("a seed derives exit keys"),
             crate::engine::prover_owner::ProverHandle::spawn(),
+            crate::engine::key_actor::test_hedge_key(),
         )
     }
 
