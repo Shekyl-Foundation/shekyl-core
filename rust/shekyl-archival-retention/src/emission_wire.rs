@@ -252,6 +252,7 @@ pub enum WireError {
     ShardEntriesExceeded {
         got: usize,
     },
+    ShardsNotStrictlyIncreasing,
     InvalidServeCreditBit(u8),
     ScarcityOverflow(u64),
     ProofSizeInvalid {
@@ -313,6 +314,9 @@ impl fmt::Display for WireError {
             Self::ShardEntriesExceeded { got } => {
                 write!(f, "shard work entry count {got} exceeds bound")
             }
+            Self::ShardsNotStrictlyIncreasing => {
+                f.write_str("claim shard ids must be strictly increasing")
+            }
             Self::InvalidServeCreditBit(b) => write!(f, "invalid serve_credit bit {b}"),
             Self::ScarcityOverflow(v) => write!(f, "scarcity_micro {v} exceeds u32"),
             Self::ProofSizeInvalid { got } => {
@@ -350,6 +354,20 @@ impl From<BondWireError> for WireError {
             other => Self::Holdings(other),
         }
     }
+}
+
+fn check_shard_entry(
+    previous: Option<&ShardWorkEntry>,
+    shard: u64,
+    credit: u8,
+) -> Result<(), WireError> {
+    if credit != 1 {
+        return Err(WireError::InvalidServeCreditBit(credit));
+    }
+    if previous.is_some_and(|entry| entry.shard_id >= shard) {
+        return Err(WireError::ShardsNotStrictlyIncreasing);
+    }
+    Ok(())
 }
 
 fn strictly_increasing(epochs: &[u64]) -> bool {
@@ -450,6 +468,11 @@ impl ArchivalRewardEmissionVin {
                 return Err(WireError::ShardEntriesExceeded {
                     got: claim.shard_entries.len(),
                 });
+            }
+            let mut previous = None;
+            for entry in &claim.shard_entries {
+                check_shard_entry(previous, entry.shard_id, u8::from(entry.serve_credit_bit))?;
+                previous = Some(entry);
             }
         }
         if self.holdings.kind == HoldingsKind::ShardSetCompact
@@ -580,17 +603,13 @@ impl ArchivalRewardEmissionVin {
             let mut shard_entries = Vec::with_capacity(entry_count);
             for _ in 0..entry_count {
                 let shard_id = read_varint(r)?;
-                let serve_credit_bit = match read_byte(r)? {
-                    0 => false,
-                    1 => true,
-                    other => return Err(WireError::InvalidServeCreditBit(other)),
-                };
+                check_shard_entry(shard_entries.last(), shard_id, read_byte(r)?)?;
                 let scarcity: u64 = read_varint(r)?;
                 let scarcity_micro =
                     u32::try_from(scarcity).map_err(|_| WireError::ScarcityOverflow(scarcity))?;
                 shard_entries.push(ShardWorkEntry {
                     shard_id,
-                    serve_credit_bit,
+                    serve_credit_bit: true,
                     scarcity_micro,
                 });
             }
@@ -686,7 +705,7 @@ mod tests {
                         },
                         ShardWorkEntry {
                             shard_id: 42,
-                            serve_credit_bit: false,
+                            serve_credit_bit: true,
                             scarcity_micro: 0,
                         },
                     ],
@@ -900,12 +919,30 @@ mod tests {
         write_varint(&vin.work_claim[0].shard_entries.len(), &mut prefix).unwrap();
         write_varint(&vin.work_claim[0].shard_entries[0].shard_id, &mut prefix).unwrap();
         let bit_pos = 1 + prefix.len(); // +1 for the tag byte in `wire`
-        let mut tampered = wire.clone();
-        tampered[bit_pos] = 2;
-        assert!(matches!(
-            ArchivalRewardEmissionVin::read(&mut tampered.as_slice()),
-            Err(WireError::InvalidServeCreditBit(2))
-        ));
+        for invalid in [0, 2] {
+            let mut tampered = wire.clone();
+            tampered[bit_pos] = invalid;
+            assert!(matches!(
+                ArchivalRewardEmissionVin::read(&mut tampered.as_slice()),
+                Err(WireError::InvalidServeCreditBit(bit)) if bit == invalid
+            ));
+        }
+        // The next id follows this entry's canonical scarcity varint.
+        let mut scarcity = Vec::new();
+        write_varint(
+            &vin.work_claim[0].shard_entries[0].scarcity_micro,
+            &mut scarcity,
+        )
+        .unwrap();
+        let next_id = bit_pos + 1 + scarcity.len();
+        for invalid in [6, 7] {
+            let mut tampered = wire.clone();
+            tampered[next_id] = invalid;
+            assert!(matches!(
+                ArchivalRewardEmissionVin::read(&mut tampered.as_slice()),
+                Err(WireError::ShardsNotStrictlyIncreasing)
+            ));
+        }
     }
 
     #[test]

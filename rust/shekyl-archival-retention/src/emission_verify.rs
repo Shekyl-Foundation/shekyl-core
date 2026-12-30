@@ -129,10 +129,6 @@ pub enum EmissionVerifyError {
         bonds_len: usize,
     },
 
-    /// Step 4: a work-claim entry repeats a `shard_id` within one epoch.
-    #[error("epoch {epoch}: duplicate shard {shard_id} in work claim")]
-    WorkClaimDuplicateShard { epoch: u64, shard_id: u64 },
-
     /// Step 4: an entry's `serve_credit_bit` contradicts the frozen
     /// serve-credit ledger (claims a credit that does not exist, or denies
     /// one that does — §5.4 "must match the challenge state at `E`").
@@ -588,16 +584,7 @@ pub fn emission_vin_verify_claims_under(
         // inside `as_of_e_served_work`, so the aggregate compare below runs in
         // micro-space before any truncation (F-E, wargame W3).
         let mut entry_sum: u64 = 0;
-        let mut seen_shards: Vec<u64> = Vec::with_capacity(claim.shard_entries.len());
         for entry in &claim.shard_entries {
-            if seen_shards.contains(&entry.shard_id) {
-                return Err(EmissionVerifyError::WorkClaimDuplicateShard {
-                    epoch,
-                    shard_id: entry.shard_id,
-                });
-            }
-            seen_shards.push(entry.shard_id);
-
             let credited = source.claimant_bond_idx.is_some_and(|claimant| {
                 source.inputs.credit_pairs.iter().any(|pair| {
                     pair.bond_idx == claimant

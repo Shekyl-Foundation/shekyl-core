@@ -581,11 +581,9 @@ fn work_claim_entry_polarity() {
     vin.work_claim[0].shard_entries[0].serve_credit_bit = false;
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::ServeCreditBitMismatch {
-            shard_id: SHARD_A,
-            claimed: false,
-            ..
-        }
+        EmissionVerifyError::Structural(
+            shekyl_archival_retention::emission_wire::WireError::InvalidServeCreditBit(0)
+        )
     ));
 
     // A truthful bit=false entry must carry zero scarcity — nonzero is
@@ -598,12 +596,9 @@ fn work_claim_entry_polarity() {
     });
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::ScarcityMismatch {
-            shard_id: SHARD_B,
-            claimed: 250,
-            recomputed: 0,
-            ..
-        }
+        EmissionVerifyError::Structural(
+            shekyl_archival_retention::emission_wire::WireError::InvalidServeCreditBit(0)
+        )
     ));
 
     // Omitting the credited shard leaves the entry sum short of the
@@ -621,10 +616,9 @@ fn work_claim_entry_polarity() {
     vin.work_claim[0].shard_entries.push(dup);
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::WorkClaimDuplicateShard {
-            shard_id: SHARD_A,
-            ..
-        }
+        EmissionVerifyError::Structural(
+            shekyl_archival_retention::emission_wire::WireError::ShardsNotStrictlyIncreasing
+        )
     ));
 }
 
@@ -652,11 +646,7 @@ fn no_credit_claimant_rejects() {
 
     // Truthful zero-work claim, positive reward → step 5 (recompute is 0).
     let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries[0] = ShardWorkEntry {
-        shard_id: SHARD_A,
-        serve_credit_bit: false,
-        scarcity_micro: 0,
-    };
+    vin.work_claim[0].shard_entries.clear();
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[src]).unwrap_err(),
         EmissionVerifyError::RewardMismatch { recomputed: 0, .. }
