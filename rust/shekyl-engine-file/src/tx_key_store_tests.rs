@@ -7,6 +7,8 @@
 //! refuses, that a record written in one session opens in the next, and
 //! what a create finds left under its name.
 
+#![cfg(test)]
+
 use std::fs;
 use std::path::Path;
 

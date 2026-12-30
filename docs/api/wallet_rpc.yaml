@@ -1122,9 +1122,9 @@ info:
   # are in its own file, <name>.wallet.txkeys, written only by its key
   # actor (INPUT_GRAMMAR.md IG-Q141 to IG-Q143, ruled 2026-12-29).
   # get_tx_proof (outbound) gains -29307 PROOF_TX_KEYS_UNAVAILABLE,
-  # data.cause one of missing, damaged, unrecorded: the wallet sent the
-  # transaction and cannot read its key. -29301 stays for a transaction
-  # this wallet did not send. get_wallet_info gains tx_keys, {state,
+  # data.cause one of missing, damaged, unrecorded: the key the proof
+  # needs cannot be read. -29301 stays for a transaction this wallet did
+  # not send, once its .txkeys file opens. get_wallet_info gains tx_keys, {state,
   # unprovable_count}. -29023's data.file gains tx-keys. -29002
   # WALLET_FILE_EXISTS carries data.file, the file in the way; at create,
   # a leftover .txkeys that is not the new wallet's is tx-keys. A send
@@ -1798,7 +1798,8 @@ components:
                                           that other accounts can merely
                                           read is not refused: every open
                                           makes it mode 0600. Unix only.
-                                          transfer, at submit: tx-keys,
+                                          transfer, at submit (provisional,
+                                          waiting on Rick's ruling): tx-keys,
                                           the .txkeys file did not open
                                           when the wallet did, so the
                                           wallet sends nothing until it
@@ -2319,10 +2320,10 @@ components:
                                           error
           -29301 PROOF_TX_SECRET_UNAVAILABLE
                                           get_tx_proof (outbound): this
-                                          wallet did not send the tx:
-                                          neither its send record nor its
-                                          .txkeys file knows it (or another
-                                          copy sent it)
+                                          wallet did not send the tx: its
+                                          .txkeys file opens and neither it
+                                          nor the send record knows the tx
+                                          (or another copy sent it)
           -29302 PROOF_OUTPUTS_EMPTY
                                           get_tx_proof (inbound): no owned
                                           outputs in this tx (the scan path
@@ -2367,9 +2368,16 @@ components:
                                           from -29300, a string that was
                                           never a proof
           -29307 PROOF_TX_KEYS_UNAVAILABLE
-                                          get_tx_proof (outbound): the
-                                          wallet sent the tx and cannot
-                                          read its key. data: {"cause":
+                                          get_tx_proof (outbound): the key
+                                          the proof needs cannot be read.
+                                          With the .txkeys file missing or
+                                          damaged the wallet cannot tell
+                                          whether it sent the tx, and
+                                          answers this, not -29301; with
+                                          the file open and no record,
+                                          unrecorded when its send record
+                                          holds the tx, else -29301.
+                                          data: {"cause":
                                           "..."}, one of missing (no
                                           .txkeys file), damaged (the file
                                           does not open, or the send's

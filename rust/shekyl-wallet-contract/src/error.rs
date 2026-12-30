@@ -3114,13 +3114,14 @@ fn tx_keys_unavailable_message(cause: TxKeysCause) -> String {
             "the wallet has no transaction-key file (.txkeys, beside the wallet file)"
         }
         TxKeysCause::Damaged => {
-            "its record in the wallet's transaction-key file (.txkeys) cannot be read"
+            "the wallet's transaction-key file (.txkeys) or its record for this payment \
+             cannot be read"
         }
         TxKeysCause::Unrecorded => {
-            "the wallet's transaction-key file (.txkeys) holds no record of it"
+            "the wallet sent it, and its transaction-key file (.txkeys) holds no record of it"
         }
     };
-    format!("this payment cannot be proven: the wallet sent it, and {why}")
+    format!("this payment cannot be proven: {why}")
 }
 
 /// `-29002`'s message, by the file in the way.
