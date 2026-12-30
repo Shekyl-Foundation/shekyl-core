@@ -373,6 +373,10 @@ wallet_rpc_error_codes! {
     /// A complete address written entirely in capitals, valid once
     /// lowercased: write it in lowercase. Mixed case is -29137.
     AddressUppercase = -29142 => "ADDRESS_UPPERCASE",
+    /// Submit: the send's key was not stored, so nothing was sent.
+    /// `data.cause` names which repair (IG-Q144). The disk's own refusals
+    /// stay the save codes.
+    TxKeyUnstored = -29143 => "TX_KEY_UNSTORED",
     // -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused a
     // refresh while another scan ran. The sync leg is the wallet's only
     // scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, ruled 2026-12-16): a
@@ -1306,6 +1310,14 @@ pub enum WalletRpcError {
         /// What the save was of.
         of: SaveOf,
     },
+    /// `-29143`: the send's key was not stored, so nothing was sent
+    /// (IG-Q144). `cause` names the repair. A disk error at the write is a
+    /// save code, not this one.
+    #[error("{}", tx_key_unstored_message(*cause))]
+    TxKeyUnstored {
+        /// Why the key was not stored.
+        cause: TxKeyUnstoredCause,
+    },
     /// `-29121`: `tx_resend` named a transaction that is not a held send.
     /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
     /// the journal holds, and what to do.
@@ -1771,6 +1783,7 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
+            Self::TxKeyUnstored { .. } => WalletRpcErrorCode::TxKeyUnstored,
             Self::TxUnheld { .. } => WalletRpcErrorCode::TxUnheld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
             Self::ReservationUnknown => WalletRpcErrorCode::ReservationUnknown,
@@ -1942,6 +1955,7 @@ impl WalletRpcError {
                 Some(json!({ "file": crate::wire_words::WalletFileWord::from(*file) }))
             }
             Self::ProofTxKeysUnavailable { cause } => Some(json!({ "cause": cause })),
+            Self::TxKeyUnstored { cause } => Some(json!({ "cause": cause })),
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
@@ -3138,9 +3152,50 @@ fn wallet_file_exists_message(file: FamilyFile) -> String {
     }
 }
 
-/// A send whose key was not stored, by cause: the save codes the send's
-/// record answers, since it is the same send, the same disk and the same
-/// remedy. Nothing was sent.
+crate::keyword_set! {
+    /// Why a send's key was not stored: `-29143`'s `data.cause` (IG-Q144).
+    /// One word for each repair.
+    pub enum TxKeyUnstoredCause {
+        /// The file did not open, or no longer verifies as this wallet's.
+        Damaged = "damaged",
+        /// A write could not be undone. The next open drops the torn tail.
+        Torn = "torn",
+        /// The system's random source did not answer, so nothing was sealed.
+        Undrawn = "undrawn",
+        /// The file holds as many records as it may.
+        Capped = "capped",
+    }
+}
+
+/// `-29143`'s message, by cause. Nothing was sent.
+fn tx_key_unstored_message(cause: TxKeyUnstoredCause) -> String {
+    let why = match cause {
+        TxKeyUnstoredCause::Damaged => {
+            "the transaction-key file (.txkeys, beside the wallet file) did not open. Make it \
+             a file this wallet can read, then open the wallet again"
+        }
+        TxKeyUnstoredCause::Torn => {
+            "a write to the transaction-key file (.txkeys) could not be undone. Open the wallet \
+             again"
+        }
+        TxKeyUnstoredCause::Undrawn => {
+            "the system could not draw a random value, so the key was not sealed. Try the send \
+             again"
+        }
+        TxKeyUnstoredCause::Capped => {
+            "the transaction-key file (.txkeys) holds as many records as it may"
+        }
+    };
+    format!("nothing was sent — {why}")
+}
+
+fn tx_key_unstored(cause: TxKeyUnstoredCause) -> WalletRpcError {
+    WalletRpcError::TxKeyUnstored { cause }
+}
+
+/// A send whose key was not stored. The disk's own refusals are the save
+/// codes: the same send, the same disk, the same remedy. Everything else
+/// names its repair (IG-Q144). Nothing was sent.
 fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> WalletRpcError {
     use shekyl_engine_core::engine::TxKeyNotStored as N;
     use shekyl_engine_file::tx_key_store::TxKeyStoreError as T;
@@ -3148,18 +3203,15 @@ fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> Wal
     let of = SaveOf::Send;
     match err {
         N::OwnerStopped => WalletRpcError::WalletSessionEnded,
-        // The file did not open when the wallet did. Pending Rick's ruling
-        // on its wire answer (2026-12-30).
-        N::Damaged => WalletRpcError::WalletFileUnusable {
-            file: FamilyFile::TxKeys,
-        },
+        N::Damaged => tx_key_unstored(TxKeyUnstoredCause::Damaged),
         N::Store(store) => match store {
             T::Io { source, .. } => from_save_io(SaveStep::Write, source, of),
             T::Write(file) => from_unsaved_file(file, of),
             T::Unconfirmed(why) => from_unconfirmed_save(why, of),
-            // A file the walk refuses, a key the system's random source
-            // could not seal, a store full or poisoned by a write it could
-            // not undo: none is the disk's, and the log has the detail.
+            T::Randomness(_) => tx_key_unstored(TxKeyUnstoredCause::Undrawn),
+            T::Poisoned => tx_key_unstored(TxKeyUnstoredCause::Torn),
+            T::Full => tx_key_unstored(TxKeyUnstoredCause::Capped),
+            // The file on disk is no longer one this wallet can extend.
             T::HeaderShort
             | T::NotAStore
             | T::UnknownFileVersion(_)
@@ -3167,10 +3219,7 @@ fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> Wal
             | T::TooManyRecords(_)
             | T::DamagedRecord { .. }
             | T::UnknownRecordVersion { .. }
-            | T::RecordRefused { .. }
-            | T::Full
-            | T::Randomness(_)
-            | T::Poisoned => WalletRpcError::SaveInternalFault { of },
+            | T::RecordRefused { .. } => tx_key_unstored(TxKeyUnstoredCause::Damaged),
         },
     }
 }
@@ -3739,6 +3788,7 @@ impl WalletRpcError {
         SaveStep::collect(names);
         FinalityBreachWord::collect(names);
         TxKeysCause::collect(names);
+        TxKeyUnstoredCause::collect(names);
     }
 }
 
@@ -6003,6 +6053,39 @@ mod tests {
         );
         let listed: BTreeSet<&str> = sentence.split('`').skip(1).step_by(2).collect();
         assert_eq!(listed, emitted, "INPUT_GRAMMAR.md's -29119 keywords");
+    }
+
+    /// A send whose key was not stored names the repair. The file that did
+    /// not open is not `-29023`, and a torn write is not an internal fault.
+    #[test]
+    fn a_send_whose_key_was_not_stored_names_the_repair() {
+        use shekyl_engine_core::engine::TxKeyNotStored as N;
+        use shekyl_engine_file::tx_key_store::TxKeyStoreError as T;
+
+        let cases = [
+            (N::Damaged, "damaged", "did not open"),
+            (N::Store(T::Poisoned), "torn", "could not be undone"),
+            (N::Store(T::Full), "capped", "as many records"),
+            (
+                N::Store(T::Randomness(
+                    shekyl_crypto_pq::tx_key::RandomnessUnavailable("source".into()),
+                )),
+                "undrawn",
+                "random value",
+            ),
+            (N::Store(T::HeaderShort), "damaged", "did not open"),
+            (N::Store(T::NotAStore), "damaged", "did not open"),
+        ];
+        for (err, cause, sentence) in cases {
+            let mapped = from_unstored_tx_key(&err);
+            assert_eq!(mapped.code(), WalletRpcErrorCode::TxKeyUnstored, "{cause}");
+            assert_eq!(mapped.data(), Some(json!({ "cause": cause })));
+            let message = mapped.message();
+            assert!(message.starts_with("nothing was sent"), "{message}");
+            assert!(message.contains(sentence), "{message}");
+            assert!(!message.contains("another account"), "{message}");
+            assert!(!message.contains("fault in the wallet"), "{message}");
+        }
     }
 }
 

@@ -363,6 +363,9 @@ fn samples() -> Vec<WalletRpcError> {
         ProofTxKeysUnavailable => TxKeysCause::MEMBERS
             .iter()
             .map(|&cause| E::ProofTxKeysUnavailable { cause }),
+        TxKeyUnstored => TxKeyUnstoredCause::MEMBERS
+            .iter()
+            .map(|&cause| E::TxKeyUnstored { cause }),
         ProofOutputsEmpty => [E::ProofOutputsEmpty],
         ProofTxUnknown => [E::ProofTxUnknown],
         ProofTxUnconfirmed => [E::ProofTxUnconfirmed],

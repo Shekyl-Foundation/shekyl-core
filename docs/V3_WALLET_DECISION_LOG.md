@@ -8214,7 +8214,9 @@ leaves the wallet open: its status says so (`get_wallet_info`'s
 proof scans the file for its record's keyed tag, opens the key, checks it
 makes the transaction's public key, and drops it; there is no resident
 index. The format is `WALLET_FILE_FORMAT_V1.md` §3.1, its names
-`INPUT_GRAMMAR.md` IG-Q141 to IG-Q143.
+`INPUT_GRAMMAR.md` IG-Q141 to IG-Q144. A send whose key is not stored
+answers `-29143 TX_KEY_UNSTORED`, and the cause names the repair; a disk
+error at that write stays a save code.
 
 **Why.** `shekyl-wallet-rpc` is a service and refuses to run without its
 locked memory (`SECRET_STORAGE.md` `LS-Q3`); a key per send held resident

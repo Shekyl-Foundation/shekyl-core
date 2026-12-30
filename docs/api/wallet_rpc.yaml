@@ -1140,8 +1140,10 @@ info:
   # unprovable_count}. -29023's data.file gains tx-keys. -29002
   # WALLET_FILE_EXISTS carries data.file, the file in the way; at create,
   # a leftover .txkeys that is not the new wallet's is tx-keys. A send
-  # whose key cannot be written ends before anything leaves, with the
-  # send's save codes. api_version stays 1.
+  # whose key cannot be written ends before anything leaves: the disk's
+  # refusals are the save codes, and every other cause is -29143
+  # TX_KEY_UNSTORED (data.cause damaged, torn, undrawn or capped;
+  # INPUT_GRAMMAR.md IG-Q144). api_version stays 1.
   version: 0.67.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
@@ -1515,6 +1517,7 @@ components:
         - -29140   # ADDRESS_LATER_VERSION
         - -29141   # ADDRESS_FOREIGN
         - -29142   # ADDRESS_UPPERCASE
+        - -29143   # TX_KEY_UNSTORED
         # -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused
         # a refresh or rescan while another scan ran. The sync leg is the
         # wallet's only scanner and a refresh is a request to it, so there
@@ -1810,12 +1813,6 @@ components:
                                           that other accounts can merely
                                           read is not refused: every open
                                           makes it mode 0600. Unix only.
-                                          transfer, at submit (provisional,
-                                          waiting on Rick's ruling): tx-keys,
-                                          the .txkeys file did not open
-                                          when the wallet did, so the
-                                          wallet sends nothing until it
-                                          opens
 
           -29100 INVALID_RECIPIENT        build: the request cannot be paid
                                           for a reason other than how an
@@ -2106,6 +2103,20 @@ components:
                                           wallet sent nothing — move the
                                           wallet to a local drive and
                                           submit again, or discard
+          -29143 TX_KEY_UNSTORED          submit: the send's key was not
+                                          stored, so nothing was sent.
+                                          data: {"cause": "..."}, one of
+                                          damaged (the .txkeys file did not
+                                          open, or no longer verifies: make
+                                          it a file this wallet can read,
+                                          then open the wallet again), torn
+                                          (a write could not be undone:
+                                          open the wallet again), undrawn
+                                          (the system drew no random value:
+                                          try the send again) or capped
+                                          (the file holds as many records
+                                          as it may). A disk error at the
+                                          write is a save code, not this
           -29135 ADDRESS_EARLIER_VERSION  build/proofs/verify_message: the
                                           address was written by an earlier
                                           Shekyl version (it decodes whole
@@ -3464,10 +3475,12 @@ components:
       type: object
       required: [tx_hash, verdict, verdict_saved]
       description: >
-        Also tx_resend's result. The send was saved before its bytes left
-        (A19): its record — the signed bytes, the retained tx secret, the
-        inputs its lock holds — is on disk before the daemon sees it, and a
-        save that fails, or whose durability is not confirmed, sends nothing
+        Also tx_resend's result. The send's key is stored in the wallet's
+        .txkeys file, and its record — the signed bytes and the inputs its
+        lock holds — is on disk, before the daemon sees it (A19). A key
+        that cannot be stored sends nothing (-29143, or a save code when
+        the disk refused the write). A save of the record that fails, or
+        whose durability is not confirmed, sends nothing
         (-29120, -29128..-29134, one code per cause). What the daemon's verdict
         changed is saved before this reply; verdict_saved says whether that
         second save succeeded.

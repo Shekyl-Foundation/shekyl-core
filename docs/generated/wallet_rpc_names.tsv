@@ -766,6 +766,9 @@ error	keyword		measured
 error	keyword		record-ended
 error	keyword		damaged
 error	keyword		unrecorded
+error	keyword		torn
+error	keyword		undrawn
+error	keyword		capped
 error	code		PARSE_ERROR
 error	code		INVALID_REQUEST
 error	code		METHOD_UNKNOWN
@@ -836,6 +839,7 @@ error	code		ADDRESS_DISPLAY_ONLY
 error	code		ADDRESS_LATER_VERSION
 error	code		ADDRESS_FOREIGN
 error	code		ADDRESS_UPPERCASE
+error	code		TX_KEY_UNSTORED
 error	code		DAEMON_UNREACHABLE
 error	code		RESCAN_BLOCKED
 error	code		RESCAN_INCOMPLETE
