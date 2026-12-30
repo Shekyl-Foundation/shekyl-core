@@ -21,6 +21,7 @@ use crate::model::{
     BODY_REQUESTS_IN_FLIGHT,
 };
 use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
+use crate::runs::fill::Fill;
 
 impl<K, R> Sync<K, R>
 where
@@ -93,13 +94,16 @@ where
                 self.close(session, CloseCause::Bind(refused.rule), out);
                 return;
             }
-            // A block an announce is filling, or whose body is on the
-            // entry's side already, was reached first by another copy:
-            // this one, bound, is dropped without fault, and the fill and
-            // the body there are left as they are.
-            if self.fills.contains_key(&hash) || self.body_taken(hash) {
+            // A block whose body is on the entry's side already, or that
+            // an announce is filling from its announcers alone, was reached
+            // first by another copy: this one, bound, is dropped without
+            // fault, and the fill and the body there are left as they are.
+            // A fill whose reach has widened to the block's holders ends
+            // here: this copy is the first to bind (`runs::fill`).
+            if self.body_taken(hash) || self.fills.get(&hash).is_some_and(Fill::reserves) {
                 continue;
             }
+            self.fills.remove(&hash);
             // Until the discard rule lands, every byte is kept, so a
             // skeleton is wanted again in full. It is not a fault, and it
             // is not an offer.
@@ -415,8 +419,15 @@ where
         tables: &impl CommandTables<K>,
     ) -> Option<K> {
         let end_height = self.tree.connecting(end)?;
+        // A session with a 2009 out for a block being filled is not asked
+        // for it again in a 2013: its silence is why the fill's reach
+        // widened (`runs::fill`).
+        let asked = self.fills.get(&end);
         self.peers.iter().find_map(|(key, state)| {
             if state.bodies.excluded() || state.inventory.skeleton.contains(&end) {
+                return None;
+            }
+            if asked.is_some_and(|fill| fill.asks(*key)) {
                 return None;
             }
             // The session's table is the one bound on its body requests.
@@ -462,7 +473,7 @@ where
             || self.span_has(hash)
             || self.held.contains(hash)
             || self.outstanding.contains(hash)
-            || self.fills.contains_key(&hash)
+            || self.fills.get(&hash).is_some_and(Fill::reserves)
     }
 
     fn span_has(&self, hash: BlockHash) -> bool {

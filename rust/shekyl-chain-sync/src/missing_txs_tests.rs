@@ -753,15 +753,25 @@ fn a_silent_first_announcer_has_the_next_asked_after_ten_seconds() {
 /// (`MissingTxsRefused::UnknownBlock`); nobody is closed; and its answer
 /// is the copy offered.
 ///
-/// Red edit: keep the block reserved from the body planner for as long as
-/// its fill lasts (`fills` in `body_accounted`). Nothing is fetched until
-/// the 2009's deadline.
+/// Red edits, each run red:
+/// - keep the block reserved from the body planner for as long as its fill
+///   lasts (`fills` in `body_accounted`): nothing is fetched until the
+///   2009's deadline;
+/// - arm no wake for a fill with no announcer left to ask: the wake that
+///   widens the reach is not armed when the 2009 goes out;
+/// - in `find_source`, ask a session with a 2009 out as well: the 2013
+///   goes to the silent announcer.
 #[test]
 fn a_silent_lone_announcer_leaves_the_block_to_a_session_that_holds_it() {
     let mut world = World::new();
     let hash = world.hash;
     let out = world.found_short(vec![1]);
     assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert_eq!(
+        armed_fill(&out),
+        Some(world.now + ASK_ANOTHER_AFTER),
+        "the wake that widens the reach: {out:?}"
+    );
     world.open(2);
     let tip = world.records.last().expect("eight records").clone();
     let mut out = world.claim_as(
