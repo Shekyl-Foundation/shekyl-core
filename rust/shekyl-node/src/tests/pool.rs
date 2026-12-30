@@ -459,6 +459,10 @@ fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
     );
 }
 
+/// One `dev_block_generate` call, the same bound as
+/// `dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node`.
+const GENERATE_DEADLINE: Duration = Duration::from_secs(120);
+
 /// **A generated block is mined on a job built after every admission
 /// before the call** (Rick 2026-12-29, the reorg e2e's second failure).
 /// The node stands on Chain L ([`ChainL`]) with its job posted. A spend
@@ -501,15 +505,22 @@ fn a_generated_block_lists_a_spend_shown_before_the_call() {
     let generate = || {
         let armed =
             admit_armed(wire::Id::DevBlockGenerate.row(), node.armed_levers()).expect("armed");
-        a_runtime().block_on(dev_block_generate(
-            &handles.mining,
-            &lanes.mining,
-            &*handles.door,
-            &*handles.chain,
-            armed,
-            block::GenerateCount { count: Count(1) },
-            &CallWatch::default(),
-        ))
+        a_runtime().block_on(async {
+            tokio::time::timeout(
+                GENERATE_DEADLINE,
+                dev_block_generate(
+                    &handles.mining,
+                    &lanes.mining,
+                    &*handles.door,
+                    &*handles.chain,
+                    armed,
+                    block::GenerateCount { count: Count(1) },
+                    &CallWatch::default(),
+                ),
+            )
+            .await
+            .expect("dev_block_generate answered within its deadline")
+        })
     };
     let first = generate();
     let second = generate();
