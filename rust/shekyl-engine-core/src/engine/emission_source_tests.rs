@@ -343,10 +343,18 @@ async fn a_refusal_is_an_error_not_an_empty_source() {
     #[derive(Clone)]
     struct NotReady;
     impl Rpc for NotReady {
-        fn post(
+        async fn post(&self, _body: Vec<u8>) -> Result<Vec<u8>, RpcError> {
+            panic!("the wallet must fetch the claim source under its method's reply bound")
+        }
+        async fn post_bounded(
             &self,
             _body: Vec<u8>,
-        ) -> impl Send + std::future::Future<Output = Result<Vec<u8>, RpcError>> {
+            bound: shekyl_rpc_client::ReplyBound,
+        ) -> Result<Vec<u8>, RpcError> {
+            assert_eq!(
+                Some(bound),
+                shekyl_rpc_client::ReplyBound::of::<wire::ArchivalClaimShow>()
+            );
             let reply = serde_json::to_vec(&json!({
                 "jsonrpc": "2.0", "id": 0,
                 "error": {
@@ -355,7 +363,7 @@ async fn a_refusal_is_an_error_not_an_empty_source() {
                 },
             }))
             .expect("encodes");
-            async move { Ok(reply) }
+            Ok(reply)
         }
     }
     let err = fetch_emission_claim_source(&NotReady, &[7; 32])
