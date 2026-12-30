@@ -445,3 +445,74 @@ fn a_poisoned_store_refuses_writes_and_reads_to_its_last_confirmed_record() {
     ));
     expect_key(&store, 1);
 }
+
+// The per-send key write and a proof's walk, for the figures the PR and
+// `WALLET_FILE_FORMAT_V1.md` §3.1 state. Run on the floor device, from a
+// checkout on its own disk:
+//
+//   cargo test --release -p shekyl-engine-file --lib \
+//       a_send_s_key_write_on_this_machine -- --ignored --nocapture
+//
+// It asserts only that the last key is found; the times are read.
+#[test]
+#[ignore = "a wall-clock measurement for the floor device, read by a person"]
+fn a_send_s_key_write_on_this_machine() {
+    /// Sends timed one by one: each is one record and one sync.
+    const SENDS: usize = 200;
+    /// Copies of those records behind the last send, for the walk: a
+    /// wallet of about this many sends.
+    const COPIES: usize = 500;
+
+    // On the checkout's disk, as a wallet's directory is, never a memory
+    // file system.
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("tempdir");
+    let path = store_path(dir.path());
+    let mut store = open(&path).expect("open").store;
+    let txid_of = |i: usize| {
+        let mut id = [0u8; 32];
+        id[..8].copy_from_slice(&u64::try_from(i).expect("small").to_le_bytes());
+        id
+    };
+    let mut micros = Vec::with_capacity(SENDS);
+    for i in 0..SENDS {
+        let started = std::time::Instant::now();
+        store.append(&keys(), &txid_of(i), &key(7)).expect("append");
+        micros.push(started.elapsed().as_micros());
+    }
+    micros.sort_unstable();
+    println!(
+        "key write, one record and one sync: sends={SENDS} min={}us median={}us p99={}us max={}us",
+        micros[0],
+        micros[SENDS / 2],
+        micros[SENDS * 99 / 100],
+        micros[SENDS - 1],
+    );
+    drop(store);
+
+    // A large file: the records above, copied behind themselves, then one
+    // more send whose key a proof looks for, last.
+    let bytes = fs::read(&path).expect("read");
+    let records = bytes[TX_KEY_STORE_HEADER_LEN..].to_vec();
+    let mut grown = bytes;
+    for _ in 0..COPIES {
+        grown.extend_from_slice(&records);
+    }
+    fs::write(&path, &grown).expect("write");
+    let mut store = open(&path).expect("open").store;
+    let last = txid_of(SENDS);
+    store.append(&keys(), &last, &key(9)).expect("append");
+    drop(store);
+    let total = SENDS * (COPIES + 1) + 1;
+
+    let started = std::time::Instant::now();
+    let store = open(&path).expect("open").store;
+    let open_ms = started.elapsed().as_millis();
+    let started = std::time::Instant::now();
+    let found = store.find(&keys(), &last).expect("find").expect("stored");
+    let find_ms = started.elapsed().as_millis();
+    assert!(found == key(9));
+    println!(
+        "a store of {total} records ({} bytes): open {open_ms}ms, a proof's walk to the last {find_ms}ms",
+        grown.len() + TX_KEY_RECORD_LEN,
+    );
+}
