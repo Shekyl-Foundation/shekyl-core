@@ -274,13 +274,16 @@ pub(crate) fn show_release(val: &Value) {
 }
 
 /// `stake collect` — move one released stake back to this wallet's
-/// balance (PR-C).
+/// balance now. The wallet does the same by itself while it is open
+/// (`INPUT_GRAMMAR.md` IG-Q135).
 ///
-/// The amount is not asked for. A pass spends every coin that stake holds,
-/// or it refuses. **A success is not always the end of the lane** —
-/// `another_pool_remains` says whether another released stake still has
-/// funds to collect, and this command says so rather than letting "sent"
-/// read as "done".
+/// The amount is not asked for. A pass spends everything the release paid
+/// that can be spent now, or it refuses. **A success is not always the end
+/// of the lane** —
+/// `another_pool_remains` says whether released funds are still left to
+/// collect, on another slot or on this one (still maturing, waiting on the
+/// tree, or past one drain's input limit), and this command says so rather
+/// than letting "sent" read as "done".
 pub fn cmd_collect_unstaked(
     rpc: &RpcSession,
     presentation: &Presentation,
@@ -288,8 +291,8 @@ pub fn cmd_collect_unstaked(
 ) -> CommandResult {
     require_open(rpc)?;
     presentation.say("This collects your released staking funds back into this wallet's");
-    presentation.say("balance. The network fee is set automatically and paid from the");
-    presentation.say("collected funds.");
+    presentation.say("balance now. The wallet also does this by itself while it is open.");
+    presentation.say("The network fee is set automatically and paid from the collected funds.");
 
     super::confirm_money(
         presentation,
@@ -341,10 +344,10 @@ pub(crate) fn show_collect(val: &Value) {
 fn show_what_remains(pass: &SweepPassView) {
     if pass.another_pool_remains {
         crate::out_line!(
-            "This collection is complete, but released funds from \
-             another release still remain."
+            "Some released funds are not collected yet. The wallet \
+             collects them by itself while it is open."
         );
-        crate::out_line!("Run \"stake collect\" again once this pass confirms.");
+        crate::out_line!("Or run \"stake collect\" again once this pass confirms.");
     } else {
         crate::out_line!(
             "Nothing further remains: once this confirms, the \

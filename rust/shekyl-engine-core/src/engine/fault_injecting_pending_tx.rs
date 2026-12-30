@@ -21,6 +21,7 @@ use std::sync::Mutex;
 use super::error::{PendingTxError, SendError, SubmitError};
 use super::pending::{OutstandingReservations, PendingTx, ReservationId, TxHash, TxRequest};
 use super::traits::pending_tx::PendingTxEngine;
+use super::transfer::BuiltSweep;
 
 /// Composable failure-injection wrapper over any
 /// [`PendingTxEngine`] implementor.
@@ -125,7 +126,7 @@ impl<P: PendingTxEngine> PendingTxEngine for FaultInjecting<P> {
         source: shekyl_engine_state::KeySet,
         to: super::pending::TxDestination,
         priority: super::pending::FeePriority,
-    ) -> impl std::future::Future<Output = Result<PendingTx, SendError>> + Send {
+    ) -> impl std::future::Future<Output = Result<BuiltSweep, SendError>> + Send {
         self.inner.build_sweep(source, to, priority)
     }
 
@@ -243,7 +244,7 @@ mod tests {
             _source: shekyl_engine_state::KeySet,
             _to: crate::engine::pending::TxDestination,
             _priority: crate::engine::pending::FeePriority,
-        ) -> impl std::future::Future<Output = Result<PendingTx, SendError>> + Send {
+        ) -> impl std::future::Future<Output = Result<BuiltSweep, SendError>> + Send {
             async {
                 Err(SendError::BuildInvariant {
                     reason: "the stub sweeps nothing",

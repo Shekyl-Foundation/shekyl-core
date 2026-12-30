@@ -29,6 +29,7 @@ use super::super::traits::{PendingTxEngine, WipeMark};
 use super::super::transaction_submitter::TransactionSubmitter;
 use super::engine::LocalPendingTx;
 use super::sweep::BuildPlan;
+use super::sweep::BuiltSweep;
 use super::types::RescanRequest;
 
 // ============================================================================
@@ -196,7 +197,9 @@ where
     TS: TransactionSubmitter,
 {
     async fn build(&self, request: TxRequest) -> Result<PendingTx, SendError> {
-        self.build_planned(BuildPlan::Payment(request)).await
+        self.build_planned(BuildPlan::Payment(request))
+            .await
+            .map(|planned| planned.pending)
     }
 
     async fn build_sweep(
@@ -204,13 +207,17 @@ where
         source: shekyl_engine_state::KeySet,
         to: super::super::pending::TxDestination,
         priority: super::super::pending::FeePriority,
-    ) -> Result<PendingTx, SendError> {
+    ) -> Result<BuiltSweep, SendError> {
         self.build_planned(BuildPlan::Sweep {
             source,
             to,
             priority,
         })
         .await
+        .map(|planned| BuiltSweep {
+            pending: planned.pending,
+            candidates_left: planned.candidates_left,
+        })
     }
 
     fn submit(
