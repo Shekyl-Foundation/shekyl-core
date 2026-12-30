@@ -19,6 +19,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
   - Target: pre-genesis
 
+- **Type the remaining raw heights and counts in `shekyl-engine-core`'s internal signatures (Rick, 2026-12-28).** #2130 typed the cadence path: `DaemonHealth::count` and `CadenceLeg::fire` take a `ChainCount`, and the connecting epoch is defined once over `ChainCount::next_height`. Elsewhere a raw `u64` still stands for both, and a count read as a tip is off by one block. Known: the body-store leg hands its runner the count, and `Engine::reconcile_bodies` names it `tip` and takes its epoch and its checked height from it; `EmissionClaimSource::chain_height` holds a `ChainCount`; the engine's callers of `settlement_epoch_at_height(u64)`. Falsify by: a sweep listing every `u64` parameter, field and return in the crate's internal signatures that holds a height or a count, each typed `BlockHeight` or `ChainCount` or named as a reason it stays raw.
+  - Owner: wallet lane, [height semantics](design/HEIGHT_SEMANTICS.md)
+  - Target: pre-genesis
+
 - **A rustdoc failure must not hide the test results (Rick, 2026-12-28).** In `rust-audit-test.yml`'s "Rust: audit, test, determinism" job, the rustdoc step (and the lint steps before it) runs before the test steps, so a failure there skips them. On #2118 a broken doc link stopped the job, and two failing `shekyl-harness-wallet` tests went unseen until the link was fixed. Run the test steps whatever the docs and lint steps decide: the job still fails on either, and no step is added or run twice. Falsify by: one run of a PR with a broken doc link and a failing test reports both.
   - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R30`: where each check runs, and its cost)
   - Target: pre-genesis

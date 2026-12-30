@@ -425,7 +425,7 @@ mod end_to_end {
             let nothing_to_claim = matches!(
                 err,
                 ClaimOrchestrationError::Shape(
-                    super::super::super::emission_claim::EmissionClaimError::NoClaimableEpochs
+                    super::super::super::emission_claim::EmissionClaimError::NoClaimableEpochs { .. }
                 )
             );
             let no_backing = matches!(

@@ -110,12 +110,14 @@ impl CadenceLeg for RecordingLeg {
         let log = Arc::clone(&self.log);
         self.follows_top.then(|| {
             Box::pin(async move {
-                log.lock().expect("test log lock").push(("top", top.count));
+                log.lock()
+                    .expect("test log lock")
+                    .push(("top", top.count.to_raw()));
             }) as Pin<Box<dyn Future<Output = ()> + Send + 'static>>
         })
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let log = Arc::clone(&self.log);
         let name = self.name;
         let panic_on_fire = self.panic_on_fire;
@@ -123,7 +125,9 @@ impl CadenceLeg for RecordingLeg {
             if panic_on_fire {
                 panic!("scripted leg panic");
             }
-            log.lock().expect("test log lock").push((name, tip));
+            log.lock()
+                .expect("test log lock")
+                .push((name, count.to_raw()));
         })
     }
 }
@@ -152,12 +156,12 @@ impl CadenceLeg for Witness {
         self.inner.follow_top(top)
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         self.log
             .lock()
             .expect("test log lock")
-            .push((self.inner.name(), tip));
-        self.inner.fire(tip)
+            .push((self.inner.name(), count.to_raw()));
+        self.inner.fire(count)
     }
 }
 
@@ -217,7 +221,7 @@ async fn fires_only_on_height_advance_first_reading_included() {
 async fn a_poll_that_does_not_advance_reaches_only_the_legs_that_follow_the_top() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let other_top = ObservedTop {
-        count: 10,
+        count: shekyl_types::ChainCount::from_raw(10),
         top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
     };
     let mut handle = drive(
@@ -268,37 +272,37 @@ async fn a_poll_that_does_not_advance_reaches_only_the_legs_that_follow_the_top(
 fn a_shorter_synchronized_count_replaces_the_accepted_one() {
     let hash = shekyl_types::BlockHash::from_bytes([0x11; 32]);
     let top = |count| ObservedTop {
-        count,
+        count: shekyl_types::ChainCount::from_raw(count),
         top_hash: hash,
     };
     assert_eq!(
         step_accepted_count(None, top(4), false),
-        AcceptedCountStep::Advance(4),
+        AcceptedCountStep::Advance(shekyl_types::ChainCount::from_raw(4)),
         "the first poll is an advance"
     );
     assert_eq!(
-        step_accepted_count(Some(12), top(13), false),
-        AcceptedCountStep::Advance(13),
+        step_accepted_count(Some(shekyl_types::ChainCount::from_raw(12)), top(13), false),
+        AcceptedCountStep::Advance(shekyl_types::ChainCount::from_raw(13)),
         "a taller count is an advance"
     );
     assert_eq!(
-        step_accepted_count(Some(12), top(9), true),
+        step_accepted_count(Some(shekyl_types::ChainCount::from_raw(12)), top(9), true),
         AcceptedCountStep::Follow {
             top: top(9),
-            accepted: 9,
+            accepted: shekyl_types::ChainCount::from_raw(9),
         },
         "a synchronized shrink replaces the accepted length"
     );
     assert_eq!(
-        step_accepted_count(Some(12), top(12), true),
+        step_accepted_count(Some(shekyl_types::ChainCount::from_raw(12)), top(12), true),
         AcceptedCountStep::Follow {
             top: top(12),
-            accepted: 12,
+            accepted: shekyl_types::ChainCount::from_raw(12),
         },
         "an equal count leaves the length and still follows the top"
     );
     assert_eq!(
-        step_accepted_count(Some(12), top(9), false),
+        step_accepted_count(Some(shekyl_types::ChainCount::from_raw(12)), top(9), false),
         AcceptedCountStep::Quiet,
         "an unsynchronized shorter count is not the chain shrinking"
     );
@@ -346,7 +350,7 @@ async fn an_unsynchronized_shorter_poll_keeps_the_accepted_count() {
     const STILL_BELOW: u64 = 10;
     let log = Arc::new(Mutex::new(Vec::new()));
     let shorter = ObservedTop {
-        count: SHORTER,
+        count: shekyl_types::ChainCount::from_raw(SHORTER),
         top_hash: shekyl_types::BlockHash::from_bytes([0x5a; 32]),
     };
     let mut handle = drive(
@@ -712,7 +716,7 @@ async fn only_the_production_sync_leg_follows_the_top() {
         &crate::engine::body_reconcile::ShardAlarms::default(),
     );
     let top = ObservedTop {
-        count: 1,
+        count: shekyl_types::ChainCount::from_raw(1),
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
     let following: Vec<&'static str> = legs
@@ -775,7 +779,7 @@ impl CadenceLeg for TeardownProbe {
         WatchedRows::NONE
     }
 
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, _count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         Box::pin(async {})
     }
 
