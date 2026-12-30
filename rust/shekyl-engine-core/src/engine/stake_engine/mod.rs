@@ -129,7 +129,10 @@ pub(crate) use bond::AssembledBondPost;
 pub(crate) use claim::AssembleEmissionClaimKeyed;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 pub(crate) use handle::StakeEngineHandle;
-pub(crate) use helpers::{prepare_funding_inputs, split_across_minimum_outputs};
+pub(crate) use helpers::{
+    construct_hedged_vouts, prepare_funding_inputs, split_across_minimum_outputs, ConstructedVouts,
+    UniformSpend,
+};
 pub(crate) use open_stake::{
     ConfirmStake, OpenStakePhase, RequestStake, StakeProgress, WithdrawPlan,
 };

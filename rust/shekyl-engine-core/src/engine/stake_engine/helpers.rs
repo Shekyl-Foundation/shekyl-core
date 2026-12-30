@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Shared funding-input preparation and vout construction (bond / claim).
+//! Shared funding-input preparation and vout construction (bond, claim, drain).
 
 use curve25519_dalek::Scalar;
 use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
@@ -11,6 +11,7 @@ use shekyl_crypto_pq::derivation::{derive_output_secrets, derive_pqc_public_key}
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::output::{recover_combined_ss, spend_key_image};
+use shekyl_crypto_pq::recipient::SoloRecipient;
 use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_standoff::draw::{draw_entry_gap, GapRng};
@@ -102,7 +103,7 @@ impl<'a> VoutPayee<'a> {
     }
 
     /// This destination as the recipient each output is built to.
-    fn recipient(&self) -> shekyl_crypto_pq::recipient::SoloRecipient<'_> {
+    pub(crate) fn recipient(&self) -> SoloRecipient<'_> {
         match self {
             Self::Base(destination) => destination.recipient(),
             Self::Exit(destination) => destination.recipient(),
@@ -139,7 +140,7 @@ pub(crate) fn construct_vouts_to(
     capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
-    let recipients = vout_recipients(payee, &label, amounts);
+    let recipients = vout_recipients(payee.recipient(), &label, amounts);
     let built = BuiltSpend::build(tx_key, &recipients)
         .map_err(|e| BondAssemblyError::build(error_site, e))?;
     Ok(pack_vouts(&built, amounts.len(), capture))
@@ -147,18 +148,17 @@ pub(crate) fn construct_vouts_to(
 
 /// `amounts` as the recipient list the builder is handed, each paying
 /// `payee` under `label`. [`construct_vouts_to`] and
-/// [`construct_hedged_vouts`] both build this list, so a release and a
-/// hedged spend encode a payee the same way.
+/// [`construct_hedged_vouts`] both build this list, so a release, a hedged
+/// persona spend and a drain encode a payee the same way.
 fn vout_recipients<'a>(
-    payee: &'a VoutPayee<'_>,
+    payee: SoloRecipient<'a>,
     label: &'a [u8; 8],
-    amounts: &[u64],
+    amounts: &'a [u64],
 ) -> Vec<Recipient<'a>> {
-    let recipient = payee.recipient();
     amounts
         .iter()
         .map(|&amount| Recipient {
-            payee: Payee::solo(recipient, label),
+            payee: Payee::solo(payee, label),
             amount,
         })
         .collect()
@@ -191,17 +191,19 @@ fn pack_vouts(
     }
 }
 
-/// A persona spend whose outputs all pay one destination. [`construct_hedged_vouts`]
-/// frames this and builds it as one recipient list.
+/// A spend whose outputs all pay one recipient. [`construct_hedged_vouts`]
+/// frames this and builds it as one recipient list. A bond credit, an
+/// emission claim and a drain are this shape; a wallet send is not, because
+/// its recipients differ.
 pub(crate) struct UniformSpend<'a> {
-    /// The persona's hedge key.
+    /// The signer's hedge key.
     pub(crate) hedge: &'a TxSeedHedgeKey,
     /// The chain the intent is framed under.
     pub(crate) network: &'a NetworkId,
     /// The spends' key images, in the transaction's order.
     pub(crate) key_images: &'a [[u8; 32]],
     /// Who every output pays.
-    pub(crate) payee: &'a VoutPayee<'a>,
+    pub(crate) payee: SoloRecipient<'a>,
     /// What each output pays, in the order the builder is handed them.
     pub(crate) amounts: &'a [u64],
     /// The fee, in atomic units.

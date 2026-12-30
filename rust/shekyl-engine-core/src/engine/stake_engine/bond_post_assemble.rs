@@ -202,7 +202,7 @@ pub(crate) fn prepare_bond_post(
                     hedge: args.keys.custody.hedge_key(),
                     network: &args.network,
                     key_images: &key_images,
-                    payee: &payee,
+                    payee: payee.recipient(),
                     amounts: &args.amounts,
                     fee: args.fee,
                 },

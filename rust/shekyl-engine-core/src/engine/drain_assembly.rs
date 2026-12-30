@@ -28,9 +28,10 @@
 //! - **Wire record** is assembled by `assemble_transfer_wire` from the shared
 //!   [`SignedProofs`], so the `WireEncodeInput`
 //!   shape cannot drift from the transfer path.
-//! - **Outputs** are built by [`BuiltSpend::build`] (the exact transfer
-//!   output builder), so a drain vout is bit-for-bit an ordinary transfer vout
-//!   and its two outputs sit where the key's order puts them (R-24).
+//! - **Outputs** are built by [`construct_hedged_vouts`](super::stake_engine::construct_hedged_vouts),
+//!   the same one-recipient list a bond credit and a claim hedge, so a drain
+//!   vout is bit-for-bit an ordinary transfer vout and its two outputs sit
+//!   where the key's order puts them (R-24).
 //! - **Spend inputs** come from [`prepare_funding_inputs`] (the exact bond/claim
 //!   fee-sweep leg): persona-keyed derivation, key images, strict-descending
 //!   order.
@@ -62,10 +63,9 @@
 
 use shekyl_archival_retention::id::p_canonical_id_from_hybrid_pubkey;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
-use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_tx_builder::{
     phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
-    OutputInfo, SignedProofs, SpendInput, SpendProofRequest, TreeContext,
+    SignedProofs, SpendInput, SpendProofRequest, TreeContext,
 };
 use shekyl_types::GlobalOutputIndex;
 use shekyl_units::AtomicUnits;
@@ -74,9 +74,9 @@ use super::bond_assembly::{finalize_bond_tx, FundingInputContext, PBoundBytes};
 use super::p_lane_fee::{BuiltWeightFault, PricedShape};
 use super::sign_bridge::assemble_transfer_wire;
 use super::stake_engine::{
-    prepare_funding_inputs, split_across_minimum_outputs, PSlot, StakeEngineError,
+    construct_hedged_vouts, prepare_funding_inputs, split_across_minimum_outputs, ConstructedVouts,
+    PSlot, StakeEngineError, UniformSpend,
 };
-use shekyl_tx_builder::outputs::{BuiltSpend, HedgedSpendError, Payee, Recipient};
 
 use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 
@@ -274,7 +274,7 @@ pub(super) struct DrainRest {
 
 /// The key owner's half of a **transfer-shaped** drain from persona `keys`,
 /// the resolved principal `dest`, and the `funding` it spends: its outputs,
-/// its spends and their SAL proofs (steps 1 to 6). The membership and range
+/// its spends and their SAL proofs (steps 1 to 5). The membership and range
 /// proofs are the prover's; [`finish_drain_tx`] completes it. See the module
 /// doc for the composite wire-shape arm the two realize.
 ///
@@ -313,48 +313,39 @@ pub(super) fn prepare_drain(
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
     let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
 
-    // ── Step 3: both outputs built by the transfer path's builder, so a drain vout is
-    // bit-for-bit an ordinary transfer vout. One recipient list is hedged and
-    // built under the persona's hedge key (`BuiltSpend::hedged`). ──
-    let sentinel = sentinel_plaintext();
-    let recipient = dest.recipient();
-    let recipients = [first, second].map(|amount| Recipient {
-        payee: Payee::solo(recipient, &sentinel),
-        amount,
-    });
-    // The key's secret drops with the binding. Its public half is in the
-    // built `tx_extra`.
-    let (_, built) = BuiltSpend::hedged(
-        keys.custody.hedge_key(),
-        network,
-        &key_images,
-        &recipients,
-        fee,
+    // ── Step 3: both outputs, the same one-recipient hedge a bond credit and
+    // a claim use. The key's secret drops inside the helper. Its public half
+    // is in `tx_extra`. A bond error is remapped so a drain failure stays in
+    // the drain taxonomy (`?` would report it as bond assembly). ──
+    let ConstructedVouts {
+        output_infos,
+        output_keys,
+        view_tags,
+        tx_extra,
+        positions: _,
+    } = construct_hedged_vouts(
+        &UniformSpend {
+            hedge: keys.custody.hedge_key(),
+            network,
+            key_images: &key_images,
+            payee: dest.recipient(),
+            amounts: &[first, second],
+            fee,
+        },
+        "drain transaction key",
+        "drain output construction",
+        |_, _| {},
     )
-    .map_err(|err| match err {
-        HedgedSpendError::Randomness(source) => {
-            DrainAssemblyError::build("drain transaction key", source)
-        }
-        HedgedSpendError::Build(source) => {
-            DrainAssemblyError::build("drain output construction", source)
-        }
-    })?;
-    let built_outputs = built.outputs();
-    let output_infos: Vec<OutputInfo> = built_outputs.iter().map(|b| b.info.clone()).collect();
-    let output_keys: Vec<[u8; 32]> = built_outputs.iter().map(|b| b.output_key).collect();
-    let view_tags: Vec<Option<u8>> = built_outputs.iter().map(|b| Some(b.view_tag)).collect();
+    .map_err(|err| DrainAssemblyError::build("drain outputs", err))?;
 
-    // ── Step 4: tx_extra, the builder's. ──
-    let tx_extra = built.extra().to_vec();
-
-    // ── Step 5: prefix hash from PUBLIC parts — the plain transfer variant
+    // ── Step 4: prefix hash from PUBLIC parts — the plain transfer variant
     // (`tx_prefix_hash_from_parts`, NO `extra_inputs`): a drain carries no bond
     // `Input`, so its prefix is exactly a transfer's. Confidential amounts
     // (wire 0) are derived from the output count, same as the wire encode
     // below, so the two sites cannot disagree on arity. ──
     let prefix_hash = tx_prefix_hash_from_parts(&key_images, &output_keys, &view_tags, &tx_extra);
 
-    // ── Step 6: the key owner's half of the proofs: each spend's SAL proof
+    // ── Step 5: the key owner's half of the proofs: each spend's SAL proof
     // over the prefix. The membership and range proofs are the prover's. ──
     let mut spend_inputs = Vec::with_capacity(prepared.len());
     let mut pqc_pubkeys = Vec::with_capacity(prepared.len());
@@ -409,7 +400,7 @@ pub(super) fn finish_drain_tx(
         funding_gindexes,
         priced,
     } = rest;
-    // ── Step 7: assemble the wire input through the SHARED transfer-wire
+    // ── Step 6: assemble the wire input through the SHARED transfer-wire
     // constructor (`sign_bridge::assemble_transfer_wire`) — the exact same
     // constructor a transfer's `SendLayout::wire` uses. Empty `extra_inputs`, all-zero
     // (confidential) `output_amounts`, one placeholder `pqc_auth` per spend (no
@@ -431,7 +422,7 @@ pub(super) fn finish_drain_tx(
     )
     .map_err(|e| DrainAssemblyError::build("drain wire assembly", e))?;
 
-    // ── Step 8: PQC auth completion (fast; inline). One payload hash per spend
+    // ── Step 7: PQC auth completion (fast; inline). One payload hash per spend
     // slot — no `+1` bond slot (the byte-shape difference between a drain and a
     // bond is exactly this: a drain has no identity auth). ──
     let payload_hashes = phase1_payload_hashes(&wire, network)
@@ -451,7 +442,7 @@ pub(super) fn finish_drain_tx(
         .map_err(|e| DrainAssemblyError::build("pqc auth signing", e))?;
     drop(spend_inputs); // secrets end here; nothing below needs them
 
-    // ── Step 9: encode + mint at the P-1 site. The drain is a P-spend, so its
+    // ── Step 8: encode + mint at the P-1 site. The drain is a P-spend, so its
     // bytes are persona-bound exactly like a bond/claim. ──
     let hybrid_pk_bytes = keys
         .custody
@@ -465,7 +456,7 @@ pub(super) fn finish_drain_tx(
     let bound_tx = finalize_bond_tx(persona, &wire)
         .map_err(|e| DrainAssemblyError::build("drain finalize", e))?;
 
-    // ── Step 10: the built drain weighs what its fee was priced on. ──
+    // ── Step 9: the built drain weighs what its fee was priced on. ──
     priced
         .confirm(bound_tx.bytes())
         .map_err(DrainAssemblyError::from)?;

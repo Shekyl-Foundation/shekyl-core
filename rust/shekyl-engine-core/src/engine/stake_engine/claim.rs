@@ -494,7 +494,7 @@ impl StakeEngine {
                 hedge: opened.keys.custody.hedge_key(),
                 network: self.network.id(),
                 key_images: &opened.key_images,
-                payee: &payee,
+                payee: payee.recipient(),
                 amounts: &opened.vout_amounts,
                 fee: opened.fee,
             },
