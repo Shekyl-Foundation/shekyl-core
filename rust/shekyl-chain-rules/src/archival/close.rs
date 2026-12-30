@@ -9,9 +9,7 @@
 use core::marker::PhantomData;
 use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_archival_retention::{
-    good_through, settle_epoch, EpochClock, SettleError, ShardClose, ValidArchivalParams,
-};
+use shekyl_archival_retention::{good_through, settle_epoch, EpochClock, SettleError, ShardClose};
 use shekyl_economics::ClosedShardCount;
 use shekyl_types::archival::{RMarket, SettlementOutcome, SettlementRow};
 use shekyl_types::{BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
@@ -176,9 +174,9 @@ impl ClosedUniverse<'_> {
 /// so this is `SHT-Q1`'s falsifier (i) on the Rust reward path.
 /// `ARCHIVAL_SHARD_COUNT_CUTOVER.md` §F's `g(age)` row.
 ///
-/// The close below is the caller that exists today. The producer still in
-/// flight reads the operand here, with a universe from [`ClosedUniverse::before`],
-/// rather than a second copy of the comparison.
+/// The slash pass and the claimant's pricer use the epoch's final universe.
+/// RPC shard coverage uses the universe at its snapshot. Each reads placement
+/// against the parent carried by that universe.
 ///
 /// # Errors
 ///
@@ -376,7 +374,7 @@ impl super::Transition {
         view: &V,
         epoch: SettlementEpoch,
     ) -> Result<(), ViewRead<V::Fault>> {
-        let clock = EpochClock::new(epoch, self.schedule, ValidArchivalParams::SHIPPED)
+        let clock = EpochClock::for_schedule(epoch, self.schedule)
             .expect("the settling block reached this epoch's deadline");
         let universe = gather_universe(view, clock, self.reorg_cap)?;
         let mut service = EpochService::default();

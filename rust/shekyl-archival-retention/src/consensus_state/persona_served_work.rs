@@ -13,7 +13,9 @@ use shekyl_units::AtomicUnits;
 
 use super::{SettlementSchedule, ShardClose};
 use crate::reward_arithmetic::work_milli_from_micro;
-use crate::{reward_share_floor, scarcity_micro, ShardWorkEntry, ValidArchivalParams};
+use crate::{
+    reward_share_floor, scarcity_micro, ParamSet, ShardWorkEntry, Shipped, ValidArchivalParams,
+};
 
 /// An epoch's pricing height, settlement horizon and validated price parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,11 @@ pub struct EpochClock {
 }
 
 impl EpochClock {
+    /// Price this epoch under the active settlement schedule and shipped archival parameters.
+    pub fn for_schedule(epoch: SettlementEpoch, schedule: SettlementSchedule) -> Option<Self> {
+        Self::new(epoch, schedule, Shipped::SET)
+    }
+
     /// Construct the pricing clock, or return `None` if the epoch cannot close.
     pub fn new(
         epoch: SettlementEpoch,

@@ -464,7 +464,7 @@ pub struct ValidArchivalParams(ArchivalParams);
 
 impl ValidArchivalParams {
     /// The shipped set, valid at compile time.
-    pub const SHIPPED: Self = match Self::new(ArchivalParams::SHIPPED) {
+    pub const SHIPPED: Self = match Self::new(*archival_params()) {
         Ok(valid) => valid,
         Err(_) => panic!("config/consensus_constants.json's archival set fails validate"),
     };

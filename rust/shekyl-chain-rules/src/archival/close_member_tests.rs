@@ -10,17 +10,12 @@
 
 use super::{fold_epoch, EpochService};
 use crate::fault::{Corrupt, SettlementCheck};
-use shekyl_archival_retention::{EpochClock, SettlementSchedule, ShardClose, ValidArchivalParams};
+use shekyl_archival_retention::{EpochClock, SettlementSchedule, ShardClose};
 use shekyl_economics::ClosedShardCount;
 use shekyl_types::{archival::MAX_HOLDINGS_SHARDS, PCanonicalId, SettlementEpoch, ShardId};
 
 fn clock() -> EpochClock {
-    EpochClock::new(
-        SettlementEpoch::from_raw(5),
-        SettlementSchedule::GENESIS,
-        ValidArchivalParams::SHIPPED,
-    )
-    .unwrap()
+    EpochClock::for_schedule(SettlementEpoch::from_raw(5), SettlementSchedule::GENESIS).unwrap()
 }
 
 #[test]

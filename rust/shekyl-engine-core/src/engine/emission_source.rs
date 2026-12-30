@@ -235,17 +235,13 @@ fn member_view(
     epoch: &reply::EpochView,
     tip: BlockHeight,
 ) -> Result<PersonaEpochView, EmissionSourceError> {
-    use shekyl_archival_retention::{EpochClock, SettlementSchedule, ValidArchivalParams};
+    use shekyl_archival_retention::{EpochClock, SettlementSchedule};
     let id = shekyl_types::SettlementEpoch::from_raw(epoch.id.0);
-    let clock = EpochClock::new(
-        id,
-        SettlementSchedule::effective(),
-        ValidArchivalParams::SHIPPED,
-    )
-    .filter(|clock| clock.close_height().to_raw() == epoch.closing_height.0)
-    .ok_or_else(|| {
-        EmissionSourceError::Malformed(format!("epoch {id} has inconsistent closing height"))
-    })?;
+    let clock = EpochClock::for_schedule(id, SettlementSchedule::effective())
+        .filter(|clock| clock.close_height().to_raw() == epoch.closing_height.0)
+        .ok_or_else(|| {
+            EmissionSourceError::Malformed(format!("epoch {id} has inconsistent closing height"))
+        })?;
     if clock.settling_height() > tip {
         return Err(EmissionSourceError::Malformed(format!(
             "epoch {id} settles at {} beyond the snapshot tip {tip}",

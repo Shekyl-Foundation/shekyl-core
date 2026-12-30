@@ -11,7 +11,6 @@ use std::{collections::BTreeSet, num::NonZeroU64};
 
 use shekyl_archival_retention::{
     claim_window_floor, emission_wire::WorkEpochClaim, EpochClock, PersonaEpochView, PersonaShard,
-    ValidArchivalParams,
 };
 use shekyl_types::archival::{BondRecord, ServedCount, SettlementOutcome, SigmaWorkMilli};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
@@ -59,12 +58,8 @@ impl Membership {
             (None, Some(_), _) => Err(corrupt(SettlementCheck::SettledWithoutBudget)),
             (Some(_), Some(_), None) => Ok(Self::Nonmember),
             (Some(budget), Some(sigma_work), Some(count)) => {
-                let clock = EpochClock::new(
-                    epoch,
-                    rules.settlement_schedule(),
-                    ValidArchivalParams::SHIPPED,
-                )
-                .ok_or_else(|| corrupt(SettlementCheck::UnplaceableMemberEpoch))?;
+                let clock = EpochClock::for_schedule(epoch, rules.settlement_schedule())
+                    .ok_or_else(|| corrupt(SettlementCheck::UnplaceableMemberEpoch))?;
                 Ok(Self::Member(FrozenEpoch {
                     clock,
                     budget,

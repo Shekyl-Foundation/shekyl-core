@@ -6,8 +6,7 @@
 use crate::engine::emission_source::{BondContext, EmissionClaimSource, ServeAnchor};
 use shekyl_archival_retention::{
     epoch_close_height, settlement_epoch_at_height, EpochClock, HoldingsDescriptor, HoldingsKind,
-    PersonaEpochView, PersonaShard, SettlementSchedule, ShardClose, ShardSet, ValidArchivalParams,
-    EMISSION_KAT_SHAPE,
+    PersonaEpochView, PersonaShard, SettlementSchedule, ShardClose, ShardSet, EMISSION_KAT_SHAPE,
 };
 use shekyl_rpc_types::wire::archival as reply;
 use shekyl_types::{BlockHeight, ChainCount};
@@ -21,10 +20,9 @@ pub(crate) const SHARD_B: u64 = EMISSION_KAT_SHAPE.shard_b;
 /// fixture's denominator is exactly what a real close would have stored.
 pub(crate) fn snapshot(epoch: u64) -> PersonaEpochView {
     let shape = EMISSION_KAT_SHAPE;
-    let clock = EpochClock::new(
+    let clock = EpochClock::for_schedule(
         shekyl_types::SettlementEpoch::from_raw(epoch),
         SettlementSchedule::effective(),
-        ValidArchivalParams::SHIPPED,
     )
     .unwrap();
     let shard = |id, offset, count| {
