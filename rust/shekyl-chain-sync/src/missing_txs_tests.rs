@@ -842,8 +842,13 @@ fn a_silent_lone_announcer_leaves_the_block_to_a_session_that_holds_it() {
 /// seconds apart, and the third place stays empty for an outbound
 /// session. One that announces later is asked at once.
 ///
-/// Red edit: set `ASKED_INBOUND_MOST` to `ASKED_MOST`. The third inbound
-/// announcer is asked at twenty seconds.
+/// Full places do not widen the fill to the block's holders while an
+/// announcer is still to be asked: that is for when every announcer has
+/// been asked (#2140's follow-up).
+///
+/// Red edits: set `ASKED_INBOUND_MOST` to `ASKED_MOST`: the third inbound
+/// announcer is asked at twenty seconds. In `ask_for`, widen whenever
+/// nobody can be asked now: the fill's reach widens with session 3 unasked.
 #[test]
 fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     let mut world = World::with_first(crate::Direction::Inbound);
@@ -856,6 +861,14 @@ fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     }
     let sessions: Vec<u8> = sent.iter().map(|(session, _, _)| *session).collect();
     assert_eq!(sessions, vec![1, 2], "two inbound places only");
+    assert!(
+        world
+            .sync
+            .fills
+            .get(&world.hash)
+            .is_some_and(crate::runs::fill::Fill::reserves),
+        "session 3 is an announcer not yet asked: the block stays the announcers'"
+    );
     let body = world.body(0);
     let out = world.announce_as(4, body);
     let next = asked_any(&out);
