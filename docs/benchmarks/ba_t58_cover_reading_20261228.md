@@ -251,6 +251,35 @@ four hosts the socket log records them as `tor_other`; read again at
 01:02Z, the same two sockets are `tor_guard`. The swap starts Tor again
 and will do the same. No figure of the run's texture has been read. How
 the reduction counts them is put to Rick.
+**Ruled 2026-12-30, before any figure of the run's texture was read
+(Rick):** in the reduction, an outside socket of the node's Tor is
+`tor_guard` when its peer is in the guard set read on that host during
+the run: the union of reads taken after the start (2026-12-30 02:42Z), at
+each cycle's end, just before the swap, a few minutes after it, and at
+the run's end, so that a guard that leaves the consensus before the
+reduction keeps its address. Every other socket is as logged. The reads
+hold addresses and stay on the host with the raw capture. The rule and
+its reads are `shekyl-dev` `6e4685e8` (`watcher.py`,
+`ba_t58/guard_read.py`); its test judges a guard socket logged before its
+guards were read as `tor_guard`, and its red edit, the rule dropped, was
+run red. The `tor_other` share of each host's bytes is reported after the
+rule, with what those sockets are where it is above 1 %.
+
+**Added 2026-12-30, before any figure of the run's texture was read
+(Rick): the watcher's result without the refills.** A 2018 after most
+blocks is a large received burst and can lower `order_any` for a send
+that follows it; the fix for the one-block "behind" will remove most of
+them. The size tap tells a 2018 apart: it is the only reply of class
+`tx_relay`, logged when it is received. A received burst of 13,198 bytes
+or more is a refill's when a received 2018 overlaps its span, widened by
+1 s each side, on the same connector; a burst that also holds another
+message counts as the refill's. The results give how many received
+bursts were refills, and the watcher's result again with them left out of
+`order_any`'s arrivals (`watcher.py --without-refills`), as a second
+reading beside the registered one. Its test turns
+`test_order_across_links`' arrivals into refills: they are counted, and
+left out, `order_any` tells nothing; its red edit, a 2018 matched on the
+other connector, was run red.
 
 **Corrected 2026-12-30, after the start (Rick): where the transactions no
 log shows came from.** A 2008 carries no transactions on this build. No
