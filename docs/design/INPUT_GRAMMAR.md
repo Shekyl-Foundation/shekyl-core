@@ -6,7 +6,7 @@
 |---|---|---|---|
 | A — the daemon's names | §0–§9 | IG-Q1…IG-Q20 | RULED 2026-10-13 (Rick). IG-Q12's default DERIVED 2026-12-24. |
 | B — the wallet binaries, the console and the tools | §10–§15 | IG-Q21…IG-Q41 | RULED 2026-10-14 (Rick); IG-Q40, the inbound cap, 2026-10-14; IG-Q41, the Tor binary, 2026-10-15. |
-| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q143 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128, IG-Q141, IG-Q142, IG-Q143. |
+| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q143 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19; IG-Q141 to IG-Q143, the transaction-key store's names, 2026-12-29. Open: IG-Q127, IG-Q128. |
 | D — checking a configuration, and the file an install ships | §21–§22 | IG-Q58…IG-Q65 | RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157. |
 | E — the Tor status fields | §23–§24 | IG-Q66…IG-Q72 | RULED 2026-10-24 (Rick), with amendments. |
 | F — the wire at the rename | §25–§26 | IG-Q73…IG-Q94, IG-Q102, IG-Q136 | RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, 2026-11-11, as posed; IG-Q102, a block's bundle section, 2026-11-12; IG-Q136, a block read's section asked for, 2026-12-26. |
@@ -973,6 +973,16 @@ An address string that does not decode as one the wallet uses is refused with on
 
 The wallets write the sentence for each class; the GUI and CLI lanes bring theirs to Rick. Its question is IG-Q140, in §20.
 
+### 16.16 The transaction-key store
+
+The keys of the transactions a wallet sends are in `<name>.wallet.txkeys`, beside the wallet, written only by its key actor (Rick, 2026-12-29). A wallet opens without it, and says so. Its names are IG-Q141 to IG-Q143, in §20.
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| every method that refuses `-29023 WALLET_FILE_UNUSABLE` | `data.file` | value added: `tx-keys` | the `.txkeys` file (IG-Q141) |
+| `get_tx_proof` | — | refusal `PROOF_TX_KEYS_UNAVAILABLE` added (`data.cause`: `missing`, `damaged`, `unrecorded`) | an outbound proof of a send whose key the wallet cannot read (IG-Q142); `-29301` stays for a transaction this wallet did not send |
+| `get_wallet_info` | `tx_keys` | added: `{state, unprovable_count}` | `state` one keyword, `present`, `missing` or `damaged`; `unprovable_count` how many of the wallet's own sends have no key it can read (IG-Q143) |
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
@@ -1320,6 +1330,11 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cuts | serving | connections the serving endpoint ended because the requester read too slowly, a count since its host started (`REQUESTER_PROGRESS.md` §3.6) | |
 | stall | cuts | ended because the requester made no progress for 30 seconds | |
 | overrun | cuts | ended because the response was not finished within 600 seconds | |
+| keys | tx | the keys of the transactions this wallet sent, in its `.txkeys` file (IG-Q141); the keys file's `data.file` value `keys` is a keyword, not this term | |
+| present | state | the store is there and opens (IG-Q143) | |
+| damaged | state, cause | under `state`, the store's file is there and does not open; under `cause`, the record a proof needs fails its authentication (IG-Q142, IG-Q143) | |
+| unrecorded | cause | the store opens and holds no record for this send (IG-Q142) | |
+| unprovable | keys | the wallet's own sends whose key it cannot read, with `count`: the payments it cannot prove (IG-Q143) | |
 
 `serving`, `cuts`, `stall` and `overrun`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8): RULED 2026-12-25 (Rick). `serving` and `cuts` as proposed; `stall`'s meaning is stated by what the requester did, so the row holds once the requester-progress round is built (`REQUESTER_PROGRESS.md`); `overrun` names the second total.
 
@@ -1372,6 +1387,9 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cause | stake | why there is nothing to bond: what every shard still is | |
 | expected | file | beside `found`, the format version this binary reads | |
 | height | stake | beside `cause`, the block that ends it | |
+| state | keys | the store's state: one-of `present`, `missing`, `damaged` (IG-Q143) | |
+| count | unprovable | how many | |
+| missing | state, cause | under `state`, the store's file is not there; under `cause`, the same, for a proof (IG-Q142, IG-Q143) | |
 
 Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86. The wallet RPC's `UNWATCHED` (a transfer's state, §16.12) is `unwatched` at the wallet's rename.
 
@@ -1465,21 +1483,22 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - **`spliced` keeps the word the address crate already uses** for the ek-binding failure (`AddressError::EkBindMismatch`'s message), so one fault has one name (IG-5).
 - **`display-only`** is the address crate's word for the classical display form (`AddressError::DisplayOnly`).
 
-**IG-Q141 — the transaction-key store's file word — RECOMMENDED 2026-12-29; the name is Rick's to rule.** `tx-keys`: the `data.file` value, at `-29023 WALLET_FILE_UNUSABLE` and every other `data.file` site, for `<name>.wallet.txkeys`, the file beside the wallet that holds the keys of the transactions it sent (Rick, 2026-12-29: written only by the key actor, sealed, and kept private as the wallet's other files are).
+**IG-Q141 — the transaction-key store's file word — RULED 2026-12-29 (Rick), as recommended.** `tx-keys`: the `data.file` value, at `-29023 WALLET_FILE_UNUSABLE` and every other `data.file` site, for `<name>.wallet.txkeys`, the file beside the wallet that holds the keys of the transactions it sent (Rick, 2026-12-29: written only by the key actor, sealed, and kept private as the wallet's other files are).
 
 - **One vocabulary (IG-2).** The glossary's word for a transaction is the subject `tx` (§11; `tx alarm`, `tx_resend`); `transaction` is no term. `keys` is already a `data.file` value, the keys file.
 - **A role, not the suffix (IG-Q128).** As `curve-tree` and `persona-store` are. The message names the file as it is on disk (`its .txkeys file`).
 
-**IG-Q142 — a proof whose key is not stored — RECOMMENDED 2026-12-29; the name and the shape are Rick's to rule.** When the store is missing, or refuses the record a proof needs, and the wallet's ledger holds the send, the wallet opens and the proof is refused with a typed error (Rick, 2026-12-29). Two shapes:
+**IG-Q142 — a proof whose key is not stored — RULED 2026-12-29 (Rick): a new code; the third cause named by the grammar lane on Rick's word.** `PROOF_TX_KEYS_UNAVAILABLE`: the wallet sent the transaction and cannot read its key, so an outbound proof of it is refused. `data.cause` is one keyword: `missing` (the store's file is not there), `damaged` (the record fails its authentication) or `unrecorded` (the store opens and holds no record for this send). `-29301 PROOF_TX_SECRET_UNAVAILABLE` keeps its meaning: this wallet did not send the transaction.
 
-- **A new code (recommended): `PROOF_TX_KEYS_UNAVAILABLE`.** One code for each thing the holder should do (IG-Q140). `-29301 PROOF_TX_SECRET_UNAVAILABLE` keeps its meaning: this wallet did not send the transaction, and there is nothing to do. The new code means the wallet sent it and cannot read its key: restore the `.txkeys` file from a backup. If a missing store and a refused record are told apart, `data.cause` is `missing` (§19's slot state under `tx`) or `damaged` (a record that fails its authentication).
-- **A cause on `-29301`.** `data.cause` carries one keyword for each case. A client that matched `-29301` still matches, and must read the cause to know whether to act.
+- **One code for each thing the holder should do (IG-Q140).** A send this wallet never made needs nothing; a send whose key it cannot read needs the `.txkeys` file restored, from a backup made after the send.
+- **`unrecorded`, not a second `missing`.** `missing` names the file, and one word keeps one meaning (IG-2). `un-` forms a keyword of its own (IG-Q127), and it says what the store lacks: a record for this send.
 - **No negation (IG-4).** `not-sent` is refused, as is any keyword or code with the segment `not` (IG-Q86).
 
-**IG-Q143 — the alarm for a missing store — RECOMMENDED 2026-12-29; the names are Rick's to rule.** "The status says so once" (Rick, 2026-12-29) is a row on the wallet's alarm board (Part M, §34): condition `tx-keys-integrity`, checked once when the wallet opens, and alarm `tx-keys-missing`, payload `null`. The fault stands while the store is missing, so it is live and cannot be acknowledged away.
+**IG-Q143 — the store's state — RULED 2026-12-29 (Rick): a wallet-status fact, no alarm-board row; its names by the grammar lane on Rick's word.** `get_wallet_info` gains `tx_keys`, `{state, unprovable_count}`, which the GUI's proofs screen shows. `state` is one keyword: `present` (the store is there and opens), `missing` (no file) or `damaged` (the file is there and does not open). `unprovable_count` is how many of the wallet's own sends have no key it can read: the payments it cannot prove.
 
-- **The board's spelling.** `-integrity` as in `serve-set-integrity`, `pending-funds-integrity` and `vanguard-integrity`; `missing` is §19's term.
-- **Every new segment has a §19 row before it is used** (IG-Q122), in the building PR.
+- **The names walk (IG-Q42).** `tx_keys` is a reference: `tx` is a subject and `keys` its child. The object's names are under `tx keys`.
+- **The same words as the refusal (IG-5).** `missing` and `damaged` are `PROOF_TX_KEYS_UNAVAILABLE`'s causes for the same faults.
+- **What the reader can do.** A user knows a payment proof, not a per-transaction key (rule 81): the count names what the missing keys cost.
 
 ## 21. Part D — checking a configuration, and the file an install ships
 
