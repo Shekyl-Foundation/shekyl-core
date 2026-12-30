@@ -21,7 +21,35 @@ use crate::model::{
     BODY_REQUESTS_IN_FLIGHT,
 };
 use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
-use crate::runs::fill::Fill;
+/// One body span ready to send.
+struct SpanToSend<K> {
+    session: K,
+    /// The blocks the request names.
+    hashes: Vec<BlockHash>,
+    /// The heights the answer's cap is read from.
+    blocks: IncludingBlocks,
+}
+
+/// The chain a span lies on. `state` is `None` when the span extends the
+/// local tip; `held` is the highest branch block the entry has taken.
+#[derive(Clone, Copy)]
+struct SpanPlace {
+    state: Option<BranchState>,
+    held: Option<BlockHash>,
+}
+
+/// Which sessions one body request passes over.
+///
+/// The batched span passes over nobody for a 2009: a block being filled
+/// is not in it. A holder's one-block fetch passes over a session that
+/// fill already asked.
+#[derive(Clone, Copy)]
+enum RequestKind {
+    /// The blocks the walk gathered, none of them a fill.
+    Batch,
+    /// One block a fill has widened to holders.
+    Holder,
+}
 
 impl<K, R> Sync<K, R>
 where
@@ -95,18 +123,15 @@ where
                 return;
             }
             // A block whose body is on the entry's side already, or that
-            // an announce is filling from its announcers alone, was reached
+            // an announce is still filling from its announcers, was reached
             // first by another copy: this one, bound, is dropped without
             // fault, and the fill and the body there are left as they are.
-            // A fill whose reach has widened to the block's holders ends
-            // here: this copy is the first to bind (`runs::fill`).
-            if self.body_taken(hash) || self.fills.get(&hash).is_some_and(Fill::reserves) {
+            // A fill open to holders ends only once a full copy is kept
+            // (`Sync::kept_from_holder`). A skeleton is wanted again in
+            // full, and it is not that copy.
+            if self.body_taken(hash) || self.fill_reserves(hash) {
                 continue;
             }
-            self.fills.remove(&hash);
-            // Until the discard rule lands, every byte is kept, so a
-            // skeleton is wanted again in full. It is not a fault, and it
-            // is not an offer.
             let Some(offered) = OfferedBody::from_full(body) else {
                 if let Some(state) = self.peers.get_mut(&session) {
                     state.inventory.skeleton.insert(hash);
@@ -126,6 +151,9 @@ where
                 now,
                 out,
             );
+            if dropped.is_none() {
+                self.kept_from_holder(hash);
+            }
             self.bodies_dropped(dropped);
         }
         self.flush_offers(out);
@@ -135,6 +163,11 @@ where
     /// it. `tables` is asked at the choice of the session and nowhere
     /// else: a session with no room is not a source now, and is one again
     /// when its table says so.
+    ///
+    /// A block being filled stays out of the batched span for as long as
+    /// the fill lasts. One whose reach has widened is its own span, one
+    /// block, sent when the batch has nothing to send this call. The
+    /// planner sends one span a call either way.
     pub(crate) fn plan_bodies(
         &mut self,
         tables: &impl CommandTables<K>,
@@ -199,6 +232,9 @@ where
         let mut hashes = Vec::new();
         let mut first = None;
         let mut last = None;
+        // Widened fills the walk passes. Each is one block, asked on its
+        // own when the batch has nothing to send.
+        let mut holders: Vec<(BlockHeight, BlockHash)> = Vec::new();
         // At most the free seats, this node's own figure, and at most what
         // the wire lets one request name.
         let most = seats.min(MAX_BODIES_REQUESTED);
@@ -212,6 +248,18 @@ where
             let Some(hash) = self.tree.ancestor_at(self.star.hash, height) else {
                 break;
             };
+            // A widened fill is not a member of the batch: its source is
+            // its own, and it cannot hold the blocks below it unsent.
+            if self.open_to_holders(hash) {
+                if !self.span_has(hash)
+                    && !self.body_taken(hash)
+                    && !self.awaiting.contains_key(&hash)
+                {
+                    holders.push((height, hash));
+                }
+                height = height + BlockCount::ONE;
+                continue;
+            }
             // A waiting block's body is here and its bundle bodies are
             // asked for. Asked for again, the same body would come back
             // without them on every plan while the wait lasts.
@@ -225,11 +273,59 @@ where
             }
             height = height + BlockCount::ONE;
         }
-        let (Some(first), Some(last)) = (first, last) else {
+        if let (Some(first), Some(last)) = (first, last) {
+            let end = *hashes.last().expect("the span names a hash");
+            if let Some(session) = self.body_source(end, tables) {
+                let blocks =
+                    IncludingBlocks::new(first, last).expect("a span walks heights upward");
+                self.send_span(
+                    SpanToSend {
+                        session,
+                        hashes,
+                        blocks,
+                    },
+                    SpanPlace { state, held },
+                    now,
+                    out,
+                );
+                return;
+            }
+        }
+        // The batch had nothing to send. One widened block, from a session
+        // that holds it and was not already asked a 2009 for it.
+        let place = SpanPlace { state, held };
+        for (at, hash) in holders {
+            let Some(session) = self.holder_source(hash, tables) else {
+                continue;
+            };
+            self.send_span(
+                SpanToSend {
+                    session,
+                    hashes: vec![hash],
+                    blocks: IncludingBlocks::one(at),
+                },
+                place,
+                now,
+                out,
+            );
             return;
-        };
-        // The walk emits heights upward, so the ends are ordered.
-        let blocks = IncludingBlocks::new(first, last).expect("a span walks heights upward");
+        }
+    }
+
+    /// Send one body span.
+    fn send_span(
+        &mut self,
+        span: SpanToSend<K>,
+        place: SpanPlace,
+        now: Instant,
+        out: &mut Vec<Command<K>>,
+    ) {
+        let SpanToSend {
+            session,
+            hashes,
+            blocks,
+        } = span;
+        let SpanPlace { state, held } = place;
         let end = *hashes.last().expect("the span names a hash");
         let (on, branch) = match state {
             None => (SpanOn::LocalChain { blocks }, None),
@@ -253,9 +349,6 @@ where
                     }),
                 )
             }
-        };
-        let Some(session) = self.body_source(end, tables) else {
-            return;
         };
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -407,9 +500,30 @@ where
     fn body_source(&self, end: BlockHash, tables: &impl CommandTables<K>) -> Option<K> {
         // Unavailable is asked of another session first. A deferred block
         // is asked of any session that covers it, including the one that
-        // deferred it. A skeleton is asked of another session.
-        self.find_source(end, true, tables)
-            .or_else(|| self.find_source(end, false, tables))
+        // deferred it. A skeleton is asked of another session. The batch
+        // passes over nobody for a 2009: a block being filled is not in it.
+        let kind = RequestKind::Batch;
+        self.find_source(end, true, tables, kind)
+            .or_else(|| self.find_source(end, false, tables, kind))
+    }
+
+    /// A session that holds `hash` and has no 2009 out for it.
+    fn holder_source(&self, hash: BlockHash, tables: &impl CommandTables<K>) -> Option<K> {
+        if !self.open_to_holders(hash) {
+            return None;
+        }
+        let kind = RequestKind::Holder;
+        self.find_source(hash, true, tables, kind)
+            .or_else(|| self.find_source(hash, false, tables, kind))
+    }
+
+    /// Whether `session` already has a 2009 out for the block this
+    /// request is fetching. A batch has no such block.
+    fn passes_over(&self, kind: RequestKind, end: BlockHash, session: K) -> bool {
+        match kind {
+            RequestKind::Batch => false,
+            RequestKind::Holder => self.fills.get(&end).is_some_and(|fill| fill.asks(session)),
+        }
     }
 
     fn find_source(
@@ -417,17 +531,14 @@ where
         end: BlockHash,
         skip_unavailable: bool,
         tables: &impl CommandTables<K>,
+        kind: RequestKind,
     ) -> Option<K> {
         let end_height = self.tree.connecting(end)?;
-        // A session with a 2009 out for a block being filled is not asked
-        // for it again in a 2013: its silence is why the fill's reach
-        // widened (`runs::fill`).
-        let asked = self.fills.get(&end);
         self.peers.iter().find_map(|(key, state)| {
             if state.bodies.excluded() || state.inventory.skeleton.contains(&end) {
                 return None;
             }
-            if asked.is_some_and(|fill| fill.asks(*key)) {
+            if self.passes_over(kind, end, *key) {
                 return None;
             }
             // The session's table is the one bound on its body requests.
@@ -465,6 +576,10 @@ where
 
     /// Held, in flight, offered, or already accepted by the entry.
     ///
+    /// A block being filled is counted for as long as the fill lasts, so
+    /// the batched span leaves it out. A fill whose reach has widened is
+    /// fetched by its own span, not by joining this one (`plan_bodies`).
+    ///
     /// A block waiting for its bundle bodies is not counted: a copy that
     /// carries them, announced by another session, completes it at once
     /// (`runs::awaiting`). Only the span planner leaves it out as well.
@@ -473,7 +588,7 @@ where
             || self.span_has(hash)
             || self.held.contains(hash)
             || self.outstanding.contains(hash)
-            || self.fills.get(&hash).is_some_and(Fill::reserves)
+            || self.fills.contains_key(&hash)
     }
 
     fn span_has(&self, hash: BlockHash) -> bool {

@@ -39,14 +39,19 @@
 //! body this node does not hold.
 //!
 //! **A silent announcer does not keep the block from its holders** (#2140's
-//! follow-up, Rick 2026-12-29). While a fill lasts, the body planner leaves
-//! its block alone ([`Reach::Announcers`]). When the last 2009 has gone
-//! unanswered for [`ASK_ANOTHER_AFTER`] and every announcer left has been
-//! asked (full places alone do not count), the fill's reach widens to [`Reach::Holders`] for as long as it lasts:
-//! the body planner may then fetch the block in a 2013 from a session that
-//! holds it, one with no 2009 out for it, while the 2009 stays out. The
-//! first copy that binds is used. A 2009 is not sent to a session that did
-//! not announce the block: one that does not hold it closes the asker
+//! follow-up, Rick 2026-12-29). While a fill lasts, its block stays out of
+//! the batched body span ([`Reach::Announcers`] and [`Reach::Holders`]
+//! alike), so the blocks below it are sourced as they were. When the last
+//! 2009 has gone unanswered for [`ASK_ANOTHER_AFTER`] and every announcer
+//! left has been asked (full places alone do not count), the reach widens
+//! to [`Reach::Holders`] for as long as the fill lasts. The planner then
+//! fetches that block alone, its own 2013, from a session that holds it
+//! and has no 2009 out for it, while the 2009 stays out. One span a call:
+//! the batch when it has a source, and otherwise the holder's block. The
+//! fill ends when a full copy is kept on the entry's side. A skeleton, or
+//! a copy the entry's side does not keep, leaves the fill and its 2009s
+//! in place. A 2009 is not sent to a session that did not announce the
+//! block: one that does not hold it closes the asker
 //! (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back missed.
 
 use std::collections::BTreeMap;
@@ -84,10 +89,11 @@ pub(crate) enum Reach {
     /// Its announcers, by 2009. The body planner leaves the block alone,
     /// and a 2013 answer for it is dropped without fault.
     Announcers,
-    /// Its announcers, and any session that holds it, by 2013: the last
-    /// 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and every announcer
-    /// left had been asked. The first copy that binds is used, and the fill ends
-    /// when a 2013's copy reaches the entry's side.
+    /// Its announcers, and any session that holds it, by its own 2013: the
+    /// last 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and every
+    /// announcer left had been asked. The block stays out of the batched
+    /// span. The fill ends when a full copy of that 2013 is kept on the
+    /// entry's side.
     Holders,
 }
 
@@ -157,7 +163,8 @@ impl<K: Copy + Ord> Fill<K> {
         }
     }
 
-    /// Whether the body planner leaves the block alone.
+    /// Whether the body planner leaves the block to its announcers: a 2013
+    /// answer is dropped, and no holder is asked.
     pub(crate) const fn reserves(&self) -> bool {
         matches!(self.reach, Reach::Announcers)
     }
@@ -429,6 +436,27 @@ where
             id,
             deadline: body_deadline(now, transit),
         });
+    }
+
+    /// Whether `hash` is a fill the body planner still leaves to its
+    /// announcers. A block no fill holds is not.
+    pub(in crate::runs) fn fill_reserves(&self, hash: BlockHash) -> bool {
+        self.fills.get(&hash).is_some_and(Fill::reserves)
+    }
+
+    /// Whether `hash` is a fill a holder may deliver, on its own 2013.
+    pub(in crate::runs) fn open_to_holders(&self, hash: BlockHash) -> bool {
+        self.fills.get(&hash).is_some_and(|fill| !fill.reserves())
+    }
+
+    /// A full copy of `hash` was kept on the entry's side. A fill that had
+    /// widened to holders ends; its 2009s are left to expire, and a late
+    /// reply changes nothing. A fill still reserved to its announcers, and
+    /// a block no fill holds, are left as they are.
+    pub(in crate::runs) fn kept_from_holder(&mut self, hash: BlockHash) {
+        if self.open_to_holders(hash) {
+            self.fills.remove(&hash);
+        }
     }
 
     /// Arm a wake at the earliest time an asked fill may ask another
