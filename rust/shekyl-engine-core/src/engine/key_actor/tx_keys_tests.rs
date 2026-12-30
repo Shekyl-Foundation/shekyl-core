@@ -11,6 +11,7 @@
 use std::path::Path;
 
 use shekyl_crypto_pq::tx_key::TxKey;
+#[cfg(unix)]
 use shekyl_engine_file::tx_key_store::{TxKeyStoreError, TxKeyStoreFile};
 use shekyl_engine_file::Network;
 
