@@ -118,6 +118,14 @@ pub(crate) const DEFAULT_TEST_SEED: [u8; 32] = [0u8; 32];
 /// Role tag for the [`TestDaemon`] slot in §6.2 master-seed derivation.
 pub(crate) const ROLE_DAEMON: &[u8] = b"role/daemon";
 
+/// The count of a chain whose tip is `tip`, built as production builds it
+/// from the daemon's reported tip ([`ChainCount::with_tip`],
+/// `health_from_daemon_status`). What a cadence leg is fired with.
+pub(crate) fn chain_with_tip(tip: u64) -> ChainCount {
+    ChainCount::with_tip(shekyl_types::BlockHeight::from_raw(tip))
+        .expect("a tip below the last height")
+}
+
 /// Derive a per-component 32-byte seed from a master seed and a role
 /// tag via HKDF-SHA256, per `docs/V3_ENGINE_TRAIT_BOUNDARIES.md` §6.2's
 /// master-seed-derivation contract.
@@ -577,7 +585,7 @@ pub(crate) fn method_name<M: shekyl_rpc_client::RpcMethod>() -> &'static str {
 fn default_health() -> DaemonHealth {
     DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 0,
+        count: shekyl_types::ChainCount::from_raw(0),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     }
@@ -1391,6 +1399,38 @@ pub(crate) fn fixed_seed(multiplier: u8) -> [u8; SEED_BYTES] {
 /// The staking suites' shared credentials.
 pub(crate) fn test_creds() -> Credentials<'static> {
     Credentials::password_only(b"correct horse battery staple")
+}
+
+/// Serving options for a test's engine: discovery for Tor, and the serving
+/// socket in an owner-only fixture directory of the test's own under the
+/// account's home, as the host asserts (`SERVE_TARGET_SOCKET.md` §4.3). Two
+/// tests that serve the same fixture persona do not meet at one name, and
+/// the path fits the port line on every system (a temporary directory on
+/// macOS does not leave room for the name). Hold it for as long as the
+/// engine serves; the directory is removed when it drops. A restart takes
+/// [`Self::options`] again and binds where the first start did.
+pub(crate) struct TestServing {
+    #[cfg(unix)]
+    dir: shekyl_os_account::test_fixture::FixtureDir,
+}
+
+impl TestServing {
+    pub(crate) fn new() -> Self {
+        Self {
+            #[cfg(unix)]
+            dir: shekyl_os_account::test_fixture::tempdir().expect("the socket directory"),
+        }
+    }
+
+    // On Windows there is no directory to hold, and the place is fixed.
+    #[cfg_attr(windows, allow(clippy::unused_self))]
+    pub(crate) fn options(&self) -> crate::ServingOptions {
+        #[cfg(unix)]
+        let place = crate::ServeSocketPlace::Named(self.dir.path().to_owned());
+        #[cfg(windows)]
+        let place = crate::ServeSocketPlace::Session;
+        crate::ServingOptions::new(crate::TorFile::discover(), place)
+    }
 }
 
 /// A fresh **non-staker** full engine (no bond record → `stake_handle()` is

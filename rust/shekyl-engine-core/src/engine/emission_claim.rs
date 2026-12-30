@@ -225,8 +225,15 @@ pub enum EmissionClaimError {
     /// refusal carries no per-epoch reasons (the [`EpochSkip`] diagnostics
     /// ride the `Ok` path only, and `ZeroShare` is itself one verdict for
     /// all zero causes).
+    ///
+    /// `read_in` is the settlement epoch of the chain state the source was
+    /// read at (its `current_settled_epoch`): the claims-first evidence an
+    /// idle evaluation records is of that state, not of the wallet's tip.
     #[error("no claimable epochs")]
-    NoClaimableEpochs,
+    NoClaimableEpochs {
+        /// The source's `current_settled_epoch`.
+        read_in: u64,
+    },
     /// The daemon's gather rows are internally inconsistent (a credit
     /// pair or the claimant index references outside the bond/shard
     /// arrays; duplicate credited shards; an id-resolved recompute that
@@ -276,6 +283,9 @@ pub enum EmissionClaimError {
         /// The claim's own fee at the current rate, which the reward did not
         /// exceed.
         fee: u64,
+        /// The settlement epoch of the chain state the source was read at
+        /// (its `current_settled_epoch`).
+        read_in: u64,
     },
     /// A single epoch's claim alone exceeds the claims-leg size budget —
     /// nothing further to split (§2 step 5 bound-or-split's terminal
@@ -413,6 +423,9 @@ pub struct ClaimableEpochs<'src> {
     /// Local diagnostics for every window epoch **not** selected, in
     /// window order. See [`EpochSkip`]'s observability caveat.
     pub skipped: Vec<(u64, EpochSkip)>,
+    /// The source's `current_settled_epoch`: the settlement epoch of the
+    /// chain state the batch was derived from.
+    pub read_in: u64,
 }
 
 /// §2 step 1 — derive the claimable-epoch batch from a decoded claim
@@ -455,8 +468,9 @@ pub struct ClaimableEpochs<'src> {
 pub fn derive_claimable_epochs(
     source: &EmissionClaimSource,
 ) -> Result<ClaimableEpochs<'_>, EmissionClaimError> {
+    let read_in = source.current_settled_epoch;
     let Some(bond) = source.bond.as_ref() else {
-        return Err(EmissionClaimError::NoClaimableEpochs);
+        return Err(EmissionClaimError::NoClaimableEpochs { read_in });
     };
 
     let mut claimable: Vec<ClaimableEpoch> = Vec::new();
@@ -565,12 +579,13 @@ pub fn derive_claimable_epochs(
     }
 
     if claimable.is_empty() {
-        return Err(EmissionClaimError::NoClaimableEpochs);
+        return Err(EmissionClaimError::NoClaimableEpochs { read_in });
     }
     Ok(ClaimableEpochs {
         bond,
         claimable,
         skipped,
+        read_in,
     })
 }
 
@@ -724,6 +739,7 @@ pub fn hold_below_own_fee(
                 .collect(),
             total_reward: claims.total_reward,
             fee,
+            read_in: derived.read_in,
         });
     }
     Ok(())

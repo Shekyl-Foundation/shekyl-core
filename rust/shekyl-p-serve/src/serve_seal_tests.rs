@@ -16,8 +16,8 @@ use shekyl_types::BlockHeight;
 
 use super::{
     bind, fetch, filler, head_of, is_refusal_trailer, render_not_found, render_unavailable,
-    FixtureProvider, PServeEndpoint, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT,
-    RECEIPT_ENVELOPE_LEN, REFUSAL_TRAILER_BYTE,
+    FixtureProvider, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN,
+    REFUSAL_TRAILER_BYTE,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused};
 
@@ -29,7 +29,7 @@ async fn the_countersignature_is_released_only_after_the_whole_body() {
     // can have, is without it.
     let payload = filler(9 * 128, 0x40);
     let (ep, signer) = bind(FixtureProvider::new([(0, payload.clone())])).await;
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let r = fetch(ep.target(), "/shard/0").await;
 
     let end = r
         .windows(4)
@@ -95,10 +95,8 @@ async fn a_signer_that_fails_after_the_body_closes_it_with_the_refusal_trailer()
     // from a response that stopped.
     let payload = filler(9 * 128, 0x40);
     let signer: Arc<dyn PassSigner> = Arc::new(RefusesLate);
-    let ep = PServeEndpoint::bind(FixtureProvider::new([(0, payload.clone())]), signer)
-        .await
-        .expect("bind");
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let ep = crate::test_support::bind(FixtureProvider::new([(0, payload.clone())]), signer).await;
+    let r = fetch(ep.target(), "/shard/0").await;
 
     assert!(head_of(&r).starts_with("HTTP/1.1 200 OK"));
     let end = r
@@ -175,11 +173,10 @@ async fn a_persona_with_no_key_answers_503_and_sends_no_shard() {
     // bare 503. An unheld shard is still the 404, and an invalid request
     // still the 400 — the key is not what decides either.
     let signer: Arc<dyn PassSigner> = Arc::new(Keyless);
-    let ep = PServeEndpoint::bind(FixtureProvider::new([(0, filler(9 * 128, 0x40))]), signer)
-        .await
-        .expect("bind");
+    let ep =
+        crate::test_support::bind(FixtureProvider::new([(0, filler(9 * 128, 0x40))]), signer).await;
     assert_eq!(
-        fetch(ep.addr(), "/shard/0").await,
+        fetch(ep.target(), "/shard/0").await,
         render_unavailable().as_bytes()
     );
     assert_eq!(ep.sign_failure_count(), 1);
@@ -193,7 +190,7 @@ async fn a_persona_with_no_key_answers_503_and_sends_no_shard() {
     );
 
     assert_eq!(
-        fetch(ep.addr(), "/shard/9").await,
+        fetch(ep.target(), "/shard/9").await,
         render_not_found().as_bytes()
     );
     assert_eq!(ep.sign_failure_count(), 1, "an unheld shard asks no key");

@@ -63,7 +63,7 @@ use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, HeaderSelect};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::shared::Selector;
-use shekyl_types::{BlockCount, BlockHeight, ShardId, TxHash};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId, TxHash};
 use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
 /// `cargo test` runs tests in parallel; spawning multiple daemons concurrently
@@ -1297,6 +1297,14 @@ impl RegtestDaemon {
             ]),
             None => cmd.args(["--tor", "off"]),
         };
+        // This build's regtest daemon logs `sync` at `debug`: the follower's
+        // "posted the template" line is there, with the height and the
+        // bodies each job lists, so a block mined without a transaction
+        // can be read against the jobs posted before it (Rick 2026-12-29).
+        // The released binary is left at its own levels.
+        if matches!(network, SpawnNetwork::Regtest) && !released {
+            cmd.args(["--log-category", "sync=debug"]);
+        }
         if released {
             // The mixed-version peer (alpha.11) predates the owner's
             // rendezvous: its own plaintext admin listener is the only door
@@ -1549,6 +1557,14 @@ impl RegtestDaemon {
     /// The chain's block **count**: the tip's height plus one.
     pub(super) async fn height(&self) -> u64 {
         self.status().await.height.0 + 1
+    }
+
+    /// The daemon's chain as a count, built from its tip as production
+    /// builds it (`health_from_daemon_status`): what a cadence leg is fired
+    /// with.
+    pub(super) async fn chain_count(&self) -> ChainCount {
+        ChainCount::with_tip(BlockHeight::from_raw(self.status().await.height.0))
+            .expect("a tip below the last height")
     }
 
     /// The tip's hash, from `daemon_status`: what the chain holds, read
@@ -2390,7 +2406,8 @@ async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
     assert!(
         carried.iter().any(|h| h.as_bytes() == txid.as_bytes()),
         "the accepted spend {txid} must be carried by the block that \
-         connected at height {after}; that block carries {carried:?}"
+         connected at height {after}; that block carries {carried:?}; daemon log tail:\n{}",
+        daemon.log_tail()
     );
 
     // The mined spend leaves the pool at the reconcile that follows its
@@ -6202,9 +6219,13 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // A post goes out only while its persona's onion is up, and the onion
     // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
     // serving leg starts it, on the pinned Tor, as in the wallet server.
-    let tor_file = crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
-        .expect("the pinned Tor is a file");
-    let cadence = super::Engine::start_cadence(&arc, &tor_file).await;
+    // The socket goes where a wallet run as a person puts it.
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
+            .expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let cadence = super::Engine::start_cadence(&arc, &options).await;
 
     // Mine toward the due block a few blocks at a time, letting the wallet
     // catch up and the driver tick between batches, until the driver has
@@ -6378,7 +6399,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         &daemon,
         &mut partner,
         &arc,
-        &tor_file,
+        &options,
         p_slot,
     )
     .await;
@@ -7162,9 +7183,11 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Tor, from the bond on: its endpoint is the bond record's.
     // The binary reaches serving as the wallet server's does: the host's
     // `tor-file` option, resolved once, handed to the start.
-    let tor_file =
-        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file");
-    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &tor_file)
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &options)
         .await
         .unwrap_or_else(|e| daemon.panic_with_log("start_serving_if_staker", format!("{e:?}")))
         .expect("a staker with a confirmed bond starts a serving host");
@@ -7788,11 +7811,23 @@ async fn e2e_release_accepted_and_connected() {
     // the seam posts nothing, and with one it waits `L + W₂` blocks past the
     // tip the persona's serving ended at, so a pass still in flight is
     // recorded before the cooldown is read. The live daemon answers each.
+    // Claims-first evidence read now, in the epoch of the daemon's next
+    // block, the epoch the exit's own record read reports: the persona never
+    // serves, so it is owed no claim.
+    let claims_now = || async {
+        let count = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
+            .await
+            .expect("a synchronized daemon");
+        super::pending_post_gate::NoClaimOwed::for_test(
+            slot,
+            shekyl_archival_retention::settlement_epoch_at_height(count.to_raw()),
+        )
+    };
     let exit_refusal = || async {
         super::Engine::submit_release(
             fixture.arc.clone(),
             &release_rpc,
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await
@@ -7853,7 +7888,7 @@ async fn e2e_release_accepted_and_connected() {
             fixture.arc.clone(),
             &release_rpc,
             // The persona never serves, so it is owed no claim.
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await
@@ -7934,10 +7969,11 @@ async fn e2e_release_accepted_and_connected() {
 
 /// The **composed-arc walk** (PR-C): the retire-on-a-real-chain arm the
 /// PR-B ruling deferred here by its recorded conditional, driven through
-/// the PRODUCT façades — [`StakeFacade::unstake`] posts the exit,
-/// [`StakeFacade::collect_unstaked`]'s terminal sweep empties the slot, and
-/// the pscan task's funded-gated retirement fires on **real-chain
-/// evidence**. Until PR-C that gate had passing coverage and zero
+/// the PRODUCT façades — [`StakeFacade::unstake`] stops the persona and the
+/// release leg posts the exit, which spends the persona's coins and pays the
+/// slot's exit keys, so the slot is empty; [`StakeFacade::collect_unstaked`]
+/// drains the exit keys; and the pscan task's funded-gated retirement fires
+/// on **real-chain evidence**. Until PR-C that gate had passing coverage and zero
 /// production reach (the engine walk #575 constructed its trigger states
 /// synthetically; no user path could produce the exact-zero pool) — this
 /// walk is the reachability check the synthetic one structurally could not
@@ -7970,13 +8006,14 @@ async fn e2e_release_accepted_and_connected() {
 /// 1. `unstake` → Broadcast; an immediate second `unstake` refuses
 ///    `ExitInProgress` (the one-live-exit lane, through the public verb).
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
-/// 3. The production P-scan observes the exit (`pending_releases`) and the
-///    payout pair as slot funding.
-/// 4. `collect_unstaked` → `Swept` with a nonzero `swept` and
-///    `another_pool_remains == false` (the pool is exactly the payout pair,
-///    and one pass empties it).
-/// 5. After the pass confirms and its spent rows prune, `collect_unstaked`
-///    again → `NothingLeft` (the completion contract, end-to-end).
+/// 3. The production P-scan observes the exit (`pending_releases`) with the
+///    persona's slot already empty, and the exit-key scan holds the payout
+///    on the slot's exit keys.
+/// 4. `collect_unstaked` → `Swept` with everything the stake sent but the
+///    three fees, and `another_pool_remains == false` (one drain empties
+///    the slot's exit keys).
+/// 5. After the drain confirms, `collect_unstaked` again → `NothingLeft`
+///    (the completion contract, end-to-end).
 /// 6. Active moves away (slot 1 activation — retirement skips the active
 ///    slot by design), the claim window expires on-chain, and the sweep
 ///    retires the persona: `pending_releases` empties into
@@ -8171,9 +8208,11 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
     let mut release_fee = None;
     for attempt in 0..24 {
-        let tip = daemon.status().await.height.0;
-        claim_leg.fire(tip).await;
-        release_leg.fire(tip).await;
+        // Fired as the driver fires them: with the daemon's count, built
+        // from its tip.
+        let count = daemon.chain_count().await;
+        claim_leg.fire(count).await;
+        release_leg.fire(count).await;
         let (_, pending) = fixture
             .arc
             .read()
@@ -8222,43 +8261,49 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         "block-connect must zero the bonded total"
     );
 
-    // 3. The production P-scan observes the exit and the payout pair.
+    // 3. The production P-scan observes the exit, and the persona's slot is
+    //    already empty: the release spent its two coins with the bond and
+    //    paid the slot's exit keys (`STAKING_SERVICE.md` §7), which the
+    //    exit-key scan holds.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    let state = pscan_until(
+    pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
-        "the observed exit + payout funding",
+        "the observed exit, with the persona's slot empty",
         |s| {
             s.pending_releases().contains_key(&fixture.persona_id)
-                && s.funding_outputs().iter().any(|r| r.p_slot == slot)
+                && !s.funding_outputs().iter().any(|r| r.p_slot == slot)
         },
     )
     .await;
-    let payout_rows = state
-        .funding_outputs()
-        .iter()
-        .filter(|r| r.p_slot == slot)
-        .count();
-    eprintln!("exit observed by pscan; {payout_rows} payout funding row(s) on the slot");
+    let exit_slot = slot.index();
+    let paid = {
+        let g = fixture.arc.read().await;
+        let readiness = g.curve_tree.published_readiness();
+        g.ledger
+            .exit_holdings(readiness)
+            .await
+            .expect("the ledger owner runs")
+    };
+    assert!(
+        paid.get(&exit_slot)
+            .is_some_and(|holding| holding.holds_any()),
+        "the release's payout is on the slot's exit keys: {paid:?}"
+    );
+    eprintln!("exit observed by pscan; the payout is on the exit keys of slot {exit_slot}");
 
-    // 4. The terminal sweep, through the product verb, with its own
-    //    maturity ladder (payouts must enter the reference tree). It waits
-    //    for the claim leg as the exit does; the release leg stays still, so
-    //    the sweep is the verb's.
+    // 4. The collection, through the product verb: the exit-key drain,
+    //    asked for (IG-Q135). The payout must mature first. The cadence's own
+    //    exit-drain leg is not fired here, so the drain is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
-        claim_leg.fire(daemon.status().await.height.0).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);
                 break;
             }
-            Err(
-                e @ (CollectUnstakedError::NothingSpendableYet
-                | CollectUnstakedError::ClaimsOwed
-                | CollectUnstakedError::Unanchorable { .. }),
-            ) => {
+            Err(e @ CollectUnstakedError::NothingSpendableYet) => {
                 eprintln!("collect attempt {attempt}: {e}; mining more");
                 daemon.generate_blocks(3).await;
                 refresh(&fixture.arc).await;
@@ -8272,17 +8317,18 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         another_pool_remains,
     }) = swept_outcome.expect("collect must sweep within the ladder")
     else {
-        panic!("the first collection over a funded exited pool must be Swept");
+        panic!("the first collection of a paid exit must be Swept");
     };
-    let collect_fee = fee_paid(
-        &pending_block(&fixture.arc)
-            .await
-            .drains()
-            .iter()
-            .find(|d| d.persona == fixture.persona_id)
-            .expect("the sweep is in flight")
-            .tx_bytes,
-    );
+    let collect_fee = {
+        let g = fixture.arc.read().await;
+        fee_paid(
+            &g.ledger
+                .held_bytes(sweep_hash)
+                .await
+                .expect("the ledger owner runs")
+                .expect("the send journal holds the drain's bytes"),
+        )
+    };
     // The whole life of a stake that earned nothing (Rick, 2026-12-19):
     // everything the stake sent comes back except the three fees the persona
     // paid, the bond and the padding included.
@@ -8325,25 +8371,19 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     );
     assert!(
         !another_pool_remains,
-        "one persona exited: the completion fact must say no other exited \
-         pool remains"
+        "one stake exited: the completion fact must say no other slot's exit \
+         keys hold anything"
     );
     eprintln!("collect SWEPT {swept:?} to principal ({sweep_hash:?})");
 
-    // 5. Pass confirms; spent rows prune; the completion arm answers.
-    mine_until_pool_drains(&daemon, "sweep pass", 1).await;
+    // 5. The drain confirms; the exit keys hold nothing more; the
+    //    completion arm answers.
+    mine_until_pool_drains(&daemon, "exit-key drain", 1).await;
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the swept rows pruned (empty slot)",
-        |s| !s.funding_outputs().iter().any(|r| r.p_slot == slot),
-    )
-    .await;
     match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
         Ok(CollectOutcome::NothingLeft) => {}
-        other => panic!("an emptied exited pool must answer NothingLeft, got {other:?}"),
+        other => panic!("a fully drained exit must answer NothingLeft, got {other:?}"),
     }
 
     // 6. Stop serving the persona (retirement skips the serving slot by
@@ -9325,6 +9365,11 @@ mod tip_gate;
 #[cfg(unix)]
 #[path = "regtest_e2e_sv_walk.rs"]
 mod sv_walk;
+
+// The walk's second Tor, which the persona's live test reads through too.
+#[cfg(unix)]
+#[path = "regtest_e2e_outside_tor.rs"]
+pub(crate) mod outside_tor;
 
 #[path = "regtest_e2e_tor.rs"]
 mod tor;

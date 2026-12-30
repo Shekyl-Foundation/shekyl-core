@@ -35,7 +35,7 @@ use shekyl_timing_engine::{Clock, MonotonicClock};
 use shekyl_tor_control_client::awake;
 use shekyl_tor_control_client::control::ControlError;
 use shekyl_tor_control_client::directory_cache::GuardState;
-use shekyl_tor_control_client::supervisor::{GuardFault, Input, REPLY_BOUND};
+use shekyl_tor_control_client::supervisor::{GuardExpiry, GuardFault, Input, REPLY_BOUND};
 use shekyl_tor_control_client::vanguard_rotation::{
     RotationError, VanguardManager, VanguardsAbort, VanguardsActive, VanguardsError, VanguardsMode,
     VanguardsWarning,
@@ -112,7 +112,9 @@ impl GuardSlot {
     }
 }
 
-/// Unix seconds of `at`; a time before the epoch is the epoch.
+/// Unix seconds of the wall reading `at`, rounded down; a time before the
+/// epoch is the epoch. An expiry is not a reading: it goes to the core as a
+/// [`GuardExpiry`], rounded up.
 fn unix_seconds(at: SystemTime) -> u64 {
     at.duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -223,7 +225,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                 self.say(Said::GuardsPinned);
                 vec![Input::GuardsPinned {
                     // No expiry is a set the clock does not rotate.
-                    next_expiry: next_expiry.map(unix_seconds),
+                    next_expiry: next_expiry.map(GuardExpiry::at),
                     wall: unix_seconds(SystemTime::now()),
                 }]
             }
@@ -498,7 +500,10 @@ mod tests {
     fn a_persistent_onion_is_not_published_without_its_pin() {
         on_the_loops_runtime(|dir| async move {
             let (mut drive, _recorded, engine) = persistent(dir.path());
-            drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
+            drive.forward = Some(crate::Forward::Loopback(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                18_022,
+            ))));
             assert_eq!(drive.send_add(1), Err(InstanceEnd::UnpinnedPublish));
             tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await

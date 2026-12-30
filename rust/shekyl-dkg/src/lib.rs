@@ -9,16 +9,16 @@
 
 use core::{
     fmt::{self, Debug},
-    ops::Deref,
+    ops::{Deref, Index},
 };
 use std_shims::{collections::HashMap, io, sync::Arc, vec, vec::Vec};
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use ciphersuite::{
     group::{
         ff::{Field, PrimeField},
-        GroupEncoding,
+        Group, GroupEncoding,
     },
     Ciphersuite,
 };
@@ -93,6 +93,15 @@ pub enum DkgError {
         /// The amount of shares provided.
         shares: usize,
     },
+
+    /// The secret share is not the discrete logarithm of the participant's own
+    /// verification share.
+    #[error("secret share inconsistent with the participant's verification share")]
+    IncorrectSecretShare,
+
+    /// The verification shares do not lie on one polynomial of degree `t - 1`.
+    #[error("verification shares do not lie on one polynomial of degree t - 1")]
+    VerificationSharesOffPolynomial,
 
     /// An inapplicable method of interpolation was specified.
     #[error("inapplicable method of interpolation ({0})")]
@@ -235,16 +244,119 @@ impl<F: Zeroize + PrimeField> Interpolation<F> {
     }
 }
 
+/// The Lagrange group key: the constant term of the one polynomial of degree
+/// `t - 1` through `verification_shares`.
+///
+/// `verification_shares` holds one point for every participant `1..=n`. The
+/// first `t` fix the polynomial. Its coefficients, in the exponent, come from
+/// interpolating to the constant term, subtracting it, and dividing each
+/// evaluation by its participant, once per coefficient. Every share must then
+/// be the polynomial at its participant. That constant term is the group key,
+/// so the caller does not interpolate it again.
+///
+/// `ThresholdParams::new` refuses a threshold of zero, so the coefficient
+/// list has a constant term. Each participant `1..=t` is non-zero in the
+/// scalar field.
+fn lagrange_group_key<C: Ciphersuite>(
+    params: ThresholdParams,
+    verification_shares: &HashMap<Participant, C::G>,
+) -> Result<C::G, DkgError> {
+    let included = (1..=params.t()).map(Participant).collect::<Vec<_>>();
+    let x = |i: Participant| C::F::from(u64::from(u16::from(i)));
+    let lagrange = included
+        .iter()
+        .map(|i| Interpolation::<C::F>::Lagrange.interpolation_factor(*i, &included))
+        .collect::<Vec<_>>();
+    let inverses = included
+        .iter()
+        .map(|i| {
+            x(*i)
+                .invert()
+                .expect("a participant from 1 through the threshold is non-zero")
+        })
+        .collect::<Vec<_>>();
+
+    let mut evaluations = included
+        .iter()
+        .map(|i| verification_shares[i])
+        .collect::<Vec<_>>();
+    let mut coefficients = vec![C::G::identity(); included.len()];
+    for coefficient in &mut coefficients {
+        for (factor, evaluation) in lagrange.iter().zip(&evaluations) {
+            *coefficient += *evaluation * factor;
+        }
+        for (inverse, evaluation) in inverses.iter().zip(&mut evaluations) {
+            *evaluation -= *coefficient;
+            *evaluation *= inverse;
+        }
+    }
+    let constant_term = coefficients
+        .first()
+        .copied()
+        .expect("a threshold is at least one participant");
+
+    for i in (1..=params.n()).map(Participant) {
+        let mut power = C::F::ONE;
+        let mut evaluation = C::G::identity();
+        for coefficient in &coefficients {
+            evaluation += *coefficient * power;
+            power *= x(i);
+        }
+        if evaluation != verification_shares[&i] {
+            return Err(DkgError::VerificationSharesOffPolynomial);
+        }
+    }
+    Ok(constant_term)
+}
+
+/// One verification share per participant.
+///
+/// `HashMap` does not implement `Zeroize`. The stored shares are this table,
+/// which wipes each point, so the key types can derive `Zeroize`. A caller
+/// indexes a participant. The map stays inside the table: after `new` the
+/// keys are exactly the participants `1..=n`, and a missing one is a bug in
+/// that check.
+#[derive(Clone, PartialEq, Eq)]
+struct SharesByParticipant<G>(HashMap<Participant, G>);
+
+impl<G> From<HashMap<Participant, G>> for SharesByParticipant<G> {
+    fn from(shares: HashMap<Participant, G>) -> Self {
+        Self(shares)
+    }
+}
+
+impl<G> Index<Participant> for SharesByParticipant<G> {
+    type Output = G;
+
+    fn index(&self, participant: Participant) -> &Self::Output {
+        &self.0[&participant]
+    }
+}
+
+impl<G: Debug> Debug for SharesByParticipant<G> {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.0, fmt)
+    }
+}
+
+impl<G: Zeroize> Zeroize for SharesByParticipant<G> {
+    fn zeroize(&mut self) {
+        for share in self.0.values_mut() {
+            share.zeroize();
+        }
+    }
+}
+
 /// A key share for a thresholdized secret key.
 ///
 /// This is the 'core' structure containing all relevant data, expected to be wrapped into an
 /// heap-allocated pointer to minimize copies on the stack (`ThresholdKeys`, the publicly exposed
 /// type).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Zeroize)]
 struct ThresholdCore<C: Ciphersuite> {
     params: ThresholdParams,
     group_key: C::G,
-    verification_shares: HashMap<Participant, C::G>,
+    verification_shares: SharesByParticipant<C::G>,
     interpolation: Interpolation<C::F>,
     secret_share: Zeroizing<C::F>,
 }
@@ -260,30 +372,11 @@ impl<C: Ciphersuite> fmt::Debug for ThresholdCore<C> {
     }
 }
 
-/// Every field is named, so a field added later must be wiped here or the
-/// crate does not build.
-impl<C: Ciphersuite> Zeroize for ThresholdCore<C> {
-    fn zeroize(&mut self) {
-        let Self {
-            params,
-            group_key,
-            verification_shares,
-            interpolation,
-            secret_share,
-        } = self;
-
-        params.zeroize();
-        group_key.zeroize();
-        for share in verification_shares.values_mut() {
-            share.zeroize();
-        }
-        interpolation.zeroize();
-        secret_share.zeroize();
-    }
-}
-
 /// Threshold keys usable for signing.
-#[derive(Clone, Debug, Zeroize)]
+///
+/// The scalar and the offset wipe on drop. An offset can be secret: the SAL's
+/// `y_kem - o_blind` is one. `Debug` omits both.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct ThresholdKeys<C: Ciphersuite> {
     // Core keys.
     #[zeroize(skip)]
@@ -295,8 +388,19 @@ pub struct ThresholdKeys<C: Ciphersuite> {
     offset: C::F,
 }
 
-/// View of keys, interpolated and with the expected linear combination taken for usage.
-#[derive(Clone)]
+impl<C: Ciphersuite> fmt::Debug for ThresholdKeys<C> {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt.debug_struct("ThresholdKeys")
+            .field("core", &**self.core)
+            .finish_non_exhaustive()
+    }
+}
+
+/// View of keys, interpolated and with the linear combination taken.
+///
+/// The view wipes on drop. Its scalar and offset are the keys', and `Debug`
+/// omits both.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct ThresholdView<C: Ciphersuite> {
     interpolation: Interpolation<C::F>,
     scalar: C::F,
@@ -304,16 +408,14 @@ pub struct ThresholdView<C: Ciphersuite> {
     group_key: C::G,
     included: Vec<Participant>,
     secret_share: Zeroizing<C::F>,
-    original_verification_shares: HashMap<Participant, C::G>,
-    verification_shares: HashMap<Participant, C::G>,
+    original_verification_shares: SharesByParticipant<C::G>,
+    verification_shares: SharesByParticipant<C::G>,
 }
 
 impl<C: Ciphersuite> fmt::Debug for ThresholdView<C> {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt.debug_struct("ThresholdView")
             .field("interpolation", &self.interpolation)
-            .field("scalar", &self.scalar)
-            .field("offset", &self.offset)
             .field("group_key", &self.group_key)
             .field("included", &self.included)
             .field(
@@ -322,36 +424,6 @@ impl<C: Ciphersuite> fmt::Debug for ThresholdView<C> {
             )
             .field("verification_shares", &self.verification_shares)
             .finish_non_exhaustive()
-    }
-}
-
-/// Every field is named, so a field added later must be wiped here or the
-/// crate does not build.
-impl<C: Ciphersuite> Zeroize for ThresholdView<C> {
-    fn zeroize(&mut self) {
-        let Self {
-            interpolation,
-            scalar,
-            offset,
-            group_key,
-            included,
-            secret_share,
-            original_verification_shares,
-            verification_shares,
-        } = self;
-
-        interpolation.zeroize();
-        scalar.zeroize();
-        offset.zeroize();
-        group_key.zeroize();
-        included.zeroize();
-        secret_share.zeroize();
-        for share in original_verification_shares.values_mut() {
-            share.zeroize();
-        }
-        for share in verification_shares.values_mut() {
-            share.zeroize();
-        }
     }
 }
 
@@ -378,7 +450,13 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
             }
         }
 
-        match &interpolation {
+        // Every participant `1..=n` holds a verification share: `n` distinct
+        // non-zero keys, none above `n`. So `params.i` indexes.
+        if C::generator() * secret_share.deref() != verification_shares[&params.i] {
+            Err(DkgError::IncorrectSecretShare)?;
+        }
+
+        let group_key = match &interpolation {
             Interpolation::Constant(factors) => {
                 if params.t() != params.n() {
                     Err(DkgError::InapplicableInterpolation(
@@ -390,15 +468,17 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
                         "constant interpolation for a different amount of participants than present",
                     ))?;
                 }
+                let participants = (1..=params.n()).map(Participant).collect::<Vec<_>>();
+                participants
+                    .iter()
+                    .map(|i| {
+                        verification_shares[i]
+                            * interpolation.interpolation_factor(*i, &participants)
+                    })
+                    .sum()
             }
-            Interpolation::Lagrange => {}
-        }
-
-        let t = (1..=params.t()).map(Participant).collect::<Vec<_>>();
-        let group_key = t
-            .iter()
-            .map(|i| verification_shares[i] * interpolation.interpolation_factor(*i, &t))
-            .sum();
+            Interpolation::Lagrange => lagrange_group_key::<C>(params, &verification_shares)?,
+        };
 
         Ok(ThresholdKeys {
             core: Arc::new(Zeroizing::new(ThresholdCore {
@@ -406,7 +486,7 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
                 interpolation,
                 secret_share,
                 group_key,
-                verification_shares,
+                verification_shares: verification_shares.into(),
             })),
             scalar: C::F::ONE,
             offset: C::F::ZERO,
@@ -478,7 +558,7 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
     ///
     /// This will panic if the participant index is invalid for these keys.
     pub fn original_verification_share(&self, l: Participant) -> C::G {
-        self.core.verification_shares[&l]
+        self.core.verification_shares[l]
     }
 
     /// Obtain a view of these keys, interpolated for the specified signing set, with the specified
@@ -528,7 +608,7 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
 
         let mut verification_shares = HashMap::with_capacity(included.len());
         for i in &included {
-            let verification_share = self.core.verification_shares[i];
+            let verification_share = self.core.verification_shares[*i];
             let verification_share = verification_share
                 * self.scalar
                 * self.core.interpolation.interpolation_factor(*i, &included);
@@ -556,7 +636,7 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
             group_key: self.group_key(),
             secret_share,
             original_verification_shares: self.core.verification_shares.clone(),
-            verification_shares,
+            verification_shares: verification_shares.into(),
             included,
         })
     }
@@ -584,21 +664,12 @@ impl<C: Ciphersuite> ThresholdKeys<C> {
         share_bytes.as_mut().zeroize();
         for l in 1..=self.core.params.n {
             writer.write_all(
-                self.core.verification_shares[&Participant::new(l).unwrap()]
+                self.core.verification_shares[Participant::new(l).unwrap()]
                     .to_bytes()
                     .as_ref(),
             )?;
         }
         Ok(())
-    }
-
-    /// Serialize these keys to a `Vec<u8>`.
-    ///
-    /// This will not include the ephemeral scalar/offset.
-    pub fn serialize(&self) -> Zeroizing<Vec<u8>> {
-        let mut serialized = Zeroizing::new(vec![]);
-        self.write::<Vec<u8>>(serialized.as_mut()).unwrap();
-        serialized
     }
 
     /// Read keys from a type satisfying `std::io::Read`.
@@ -705,7 +776,7 @@ impl<C: Ciphersuite> ThresholdView<C> {
     ///
     /// This will panic if the participant index is invalid for these keys.
     pub fn original_verification_share(&self, l: Participant) -> C::G {
-        self.original_verification_shares[&l]
+        self.original_verification_shares[l]
     }
 
     /// Return the interpolated verification share, with the expected linear combination taken,
@@ -713,7 +784,7 @@ impl<C: Ciphersuite> ThresholdView<C> {
     ///
     /// This will panic if the participant was not included in the signing set.
     pub fn verification_share(&self, l: Participant) -> C::G {
-        self.verification_shares[&l]
+        self.verification_shares[l]
     }
 }
 
@@ -764,5 +835,127 @@ mod tests {
                 "{factors} factors for two participants"
             );
         }
+    }
+
+    type F = <Ed25519 as Ciphersuite>::F;
+
+    /// Constant term and linear coefficient of the test polynomial.
+    const LAGRANGE_CONSTANT: u64 = 5;
+    const LAGRANGE_LINEAR: u64 = 7;
+
+    /// `LAGRANGE_CONSTANT + LAGRANGE_LINEAR·participant`.
+    fn share_at(participant: u16) -> u64 {
+        LAGRANGE_CONSTANT + LAGRANGE_LINEAR * u64::from(participant)
+    }
+
+    /// Keys for 2 of 3 held by participant `i`, from `share_at`, with
+    /// `shares` replacing the verification shares the polynomial gives where
+    /// it names one, and `share` the secret share.
+    fn lagrange_keys(
+        i: u16,
+        share: F,
+        shares: &[(u16, F)],
+    ) -> Result<ThresholdKeys<Ed25519>, DkgError> {
+        let params = ThresholdParams::new(2, 3, Participant::new(i).expect("non-zero"))?;
+        let verification_shares = (1..=3u16)
+            .map(|l| {
+                let at = shares
+                    .iter()
+                    .find(|(m, _)| *m == l)
+                    .map_or(F::from(share_at(l)), |(_, f)| *f);
+                (
+                    Participant::new(l).expect("non-zero"),
+                    Ed25519::generator() * at,
+                )
+            })
+            .collect();
+        ThresholdKeys::new(
+            params,
+            Interpolation::Lagrange,
+            Zeroizing::new(share),
+            verification_shares,
+        )
+    }
+
+    /// Upstream `dc4b35a`: the secret share must be the discrete logarithm of
+    /// the holder's own verification share. The group key is the polynomial's
+    /// constant term.
+    ///
+    /// Red edit: drop the share check from `ThresholdKeys::new`: a secret
+    /// share one above participant 1's verification share builds.
+    #[test]
+    fn a_secret_share_off_its_verification_share_is_refused() {
+        let keys = lagrange_keys(1, F::from(share_at(1)), &[]).expect("on the polynomial");
+        assert_eq!(
+            keys.group_key(),
+            Ed25519::generator() * F::from(LAGRANGE_CONSTANT)
+        );
+        assert!(matches!(
+            lagrange_keys(1, F::from(share_at(1) + 1), &[]),
+            Err(DkgError::IncorrectSecretShare)
+        ));
+    }
+
+    /// Upstream `dc4b35a` (from `d826b5a`): every verification share lies on
+    /// the one polynomial of degree `t - 1` the first `t` fix. The group key
+    /// is that polynomial's constant term, and a share past those `t` is
+    /// refused too.
+    ///
+    /// Red edit: return the constant term from `lagrange_group_key` without
+    /// comparing the shares: participant 3's verification share, one above
+    /// the polynomial, builds.
+    #[test]
+    fn a_verification_share_off_the_polynomial_is_refused() {
+        for holder in [1u16, 2] {
+            assert!(
+                matches!(
+                    lagrange_keys(
+                        holder,
+                        F::from(share_at(holder)),
+                        &[(3, F::from(share_at(3) + 1))]
+                    ),
+                    Err(DkgError::VerificationSharesOffPolynomial)
+                ),
+                "held by {holder}"
+            );
+        }
+    }
+
+    /// The keys and a view of them wipe on drop, so an offset (the SAL's
+    /// `y_kem - o_blind`) does not outlive them.
+    ///
+    /// Red edit: drop `ZeroizeOnDrop` from the derive on `ThresholdKeys` or
+    /// `ThresholdView`: this does not build.
+    #[test]
+    fn the_keys_and_their_view_wipe_on_drop() {
+        fn wipes_on_drop<T: ZeroizeOnDrop>() {}
+        wipes_on_drop::<ThresholdKeys<Ed25519>>();
+        wipes_on_drop::<ThresholdView<Ed25519>>();
+    }
+
+    /// `Debug` shows the group key and omits the scalar and the offset.
+    ///
+    /// Red edit: format `scalar` or `offset` from `ThresholdKeys` or
+    /// `ThresholdView`: the name appears.
+    #[test]
+    fn debug_omits_the_scalar_and_the_offset() {
+        let keys = lagrange_keys(1, F::from(share_at(1)), &[])
+            .expect("on the polynomial")
+            .offset(F::from(LAGRANGE_CONSTANT));
+        let shown = format!("{keys:?}");
+        assert!(shown.contains("group_key"), "{shown}");
+        assert!(!shown.contains("scalar"), "{shown}");
+        assert!(!shown.contains("offset"), "{shown}");
+
+        let view = keys
+            .view(vec![
+                Participant::new(1).expect("non-zero"),
+                Participant::new(2).expect("non-zero"),
+            ])
+            .expect("the holder is included");
+        let shown = format!("{view:?}");
+        assert!(shown.contains("group_key"), "{shown}");
+        assert!(!shown.contains("scalar"), "{shown}");
+        assert!(!shown.contains("offset"), "{shown}");
     }
 }

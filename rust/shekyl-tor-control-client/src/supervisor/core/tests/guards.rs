@@ -8,10 +8,10 @@
 //! An onion that keeps its second-layer guards is not published until they
 //! are pinned on its Tor. Each test names the edit that breaks it.
 
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use super::super::super::posture::{Inbound, InboundCause, Shown};
-use super::super::{duration_ns, Action, Core, GuardFault, Input, Policy, Step};
+use super::super::{duration_ns, Action, Core, GuardExpiry, GuardFault, Input, Policy, Step};
 use super::{announces, bring_up, policy, replied, spawns};
 use crate::vanguard_rotation::VanguardsMode;
 
@@ -31,6 +31,11 @@ fn guarded() -> Policy {
 
 fn secs(seconds: u64) -> u64 {
     duration_ns(Duration::from_secs(seconds))
+}
+
+/// The expiry at whole Unix second `seconds`.
+fn expiry_at(seconds: u64) -> GuardExpiry {
+    GuardExpiry::at(UNIX_EPOCH + Duration::from_secs(seconds))
 }
 
 /// Whether `step` sends a publish: a republish's `DEL_ONION` goes out as
@@ -95,7 +100,7 @@ fn published(core: &mut Core) -> u64 {
     let pinned = answer(
         core,
         Input::GuardsPinned {
-            next_expiry: Some(WALL + LIFETIME),
+            next_expiry: Some(expiry_at(WALL + LIFETIME)),
             wall: WALL,
         },
         0,
@@ -171,7 +176,7 @@ fn a_pin_that_fails_before_the_first_publish_withholds_the_onion() {
     let pinned = answer(
         &mut core,
         Input::GuardsPinned {
-            next_expiry: Some(WALL + LIFETIME),
+            next_expiry: Some(expiry_at(WALL + LIFETIME)),
             wall: WALL,
         },
         retry,
@@ -285,6 +290,79 @@ fn an_expiry_without_a_sleep_is_rotated_on_time() {
     assert!(
         run_until_pin(&mut core, secs(LIFETIME)),
         "the rotation is asked at the expiry"
+    );
+}
+
+/// An expiry is rounded up to the whole second; a whole second stays as it
+/// is. Red edit: round down in `GuardExpiry::at`, and an expiry a fraction
+/// past a second reads as that second.
+#[test]
+fn an_expiry_rounds_up_to_the_whole_second() {
+    let second = UNIX_EPOCH + Duration::from_secs(WALL);
+    assert_eq!(GuardExpiry::at(second), expiry_at(WALL));
+    assert_eq!(
+        GuardExpiry::at(second + Duration::from_nanos(1)),
+        expiry_at(WALL + 1)
+    );
+    assert_eq!(
+        GuardExpiry::at(second + Duration::from_millis(999)),
+        expiry_at(WALL + 1)
+    );
+    assert_eq!(
+        GuardExpiry::at(UNIX_EPOCH - Duration::from_secs(1)),
+        expiry_at(0),
+        "a time before the epoch is the epoch"
+    );
+}
+
+/// A rotation whose new set expires inside the second it was pinned in is
+/// not asked again in that second. The manager rotates a guard once its
+/// expiry is not after the wall, to the nanosecond; read early, the clock
+/// would ask a pin that finds nothing to rotate, reports the same expiry,
+/// and is asked again at once (the alpha.13 acceptance soak saw up to 30
+/// pins in a second at a rotation on macOS). Red edit: round down in
+/// `GuardExpiry::at`, and the awake deadline is the pin's own time and the
+/// sample's wall reads it as passed.
+#[test]
+fn an_expiry_inside_the_pins_second_is_not_asked_again_in_that_second() {
+    let (mut core, _) = Core::start(guarded(), 0);
+    published(&mut core);
+    let at = secs(LIFETIME);
+    assert!(run_until_pin(&mut core, at), "the rotation is asked");
+
+    let expiry = UNIX_EPOCH + Duration::from_secs(WALL + LIFETIME) + Duration::from_millis(300);
+    answer(
+        &mut core,
+        Input::GuardsPinned {
+            next_expiry: Some(GuardExpiry::at(expiry)),
+            wall: WALL + LIFETIME,
+        },
+        at,
+    );
+    assert_eq!(
+        core.guards_due(),
+        Some(at + secs(1)),
+        "the deadline is the next whole second, not the pin's own time"
+    );
+    assert!(
+        !run_until_pin(&mut core, at),
+        "no pin is asked again in the second of the last"
+    );
+    let sampled = core.on(
+        Input::ConsensusClock {
+            valid_after: WALL + LIFETIME,
+            wall: WALL + LIFETIME,
+        },
+        at,
+    );
+    let sampled = super::and_then(sampled, replied(&mut core, at));
+    assert!(
+        !pins(&sampled),
+        "the sample's wall, rounded down, does not read the expiry as passed: {sampled:?}"
+    );
+    assert!(
+        run_until_pin(&mut core, at + secs(1)),
+        "the next rotation is asked once the second has passed"
     );
 }
 

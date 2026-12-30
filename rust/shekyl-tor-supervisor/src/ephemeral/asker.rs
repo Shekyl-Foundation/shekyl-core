@@ -27,6 +27,8 @@ use shekyl_tor_control_client::control::{
     evaluate_add_onion_reply, AddOnion, AddOnionReplyError, Command, ControlError, ControlReply,
     DiskWrites, OnionFlags, OnionPort, OnionPow, ServiceId, TorControlClient,
 };
+#[cfg(unix)]
+use shekyl_tor_control_client::control::{PortLinePath, UnixAddOnion};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::vanguard_rotation::VanguardsActive;
 
@@ -151,10 +153,45 @@ impl ControlAsker {
         let request = AddOnion::new(identity.mint_onion_key(), port, max_streams)
             .with_flags(OnionFlags { discard_pk: true })
             .with_pow(pow);
-        let reply = self
-            .send(Command::AddOnion(request))
+        self.publish(Command::AddOnion(request), pow, expected)
             .await
-            .map_err(publish_error)?;
+    }
+
+    /// [`Self::add_onion`], with the onion's port forwarded to the Unix
+    /// socket at `path` (`SERVE_TARGET_SOCKET.md` `SH-4`, §4.7). The line is
+    /// rendered in the control client from the path; no [`OnionPort`]
+    /// carries it.
+    ///
+    /// # Errors
+    /// A refusal, a control error, or [`DaemonTorPublishError::Died`].
+    #[cfg(unix)]
+    pub async fn add_onion_unix(
+        &self,
+        identity: &OnionIdentity,
+        virtual_port: u16,
+        path: PortLinePath,
+        max_streams: u16,
+        pow: OnionPow,
+    ) -> Result<ServiceId, DaemonTorPublishError> {
+        let expected = identity.service_id().clone();
+        let request = UnixAddOnion::new(identity.mint_onion_key(), virtual_port, path, max_streams)
+            .with_flags(OnionFlags { discard_pk: true })
+            .with_pow(pow);
+        self.publish(Command::AddOnionUnix(request), pow, expected)
+            .await
+    }
+}
+
+impl ControlAsker {
+    /// Send one `ADD_ONION` and read its reply. Loopback and Unix publish
+    /// the same way once the request is built.
+    async fn publish(
+        &self,
+        command: Command,
+        pow: OnionPow,
+        expected: ServiceId,
+    ) -> Result<ServiceId, DaemonTorPublishError> {
+        let reply = self.send(command).await.map_err(publish_error)?;
         if let Some(refused) = pow_refusal(pow, reply.status(), reply.lines()) {
             return Err(refused);
         }

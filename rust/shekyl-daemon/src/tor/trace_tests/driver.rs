@@ -9,13 +9,14 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
 
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_control_client::control::{
     DescriptorKey, RoundUpload, ServiceDescriptor, UploadEnd,
 };
 use shekyl_tor_control_client::supervisor::{
-    Action, Core, DirectoryAnswer, DirectoryFetch, Input, OpenUploads, RoundTally,
+    Action, Core, DirectoryAnswer, DirectoryFetch, GuardExpiry, Input, OpenUploads, RoundTally,
 };
 use shekyl_tor_status::render;
 
@@ -282,7 +283,9 @@ impl World {
                 } else {
                     let wall = Self::wall(now);
                     vec![Input::GuardsPinned {
-                        next_expiry: Some(wall + 24 * 3_600),
+                        next_expiry: Some(GuardExpiry::at(
+                            UNIX_EPOCH + Duration::from_secs(wall + 24 * 3_600),
+                        )),
                         wall,
                     }]
                 }

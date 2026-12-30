@@ -93,7 +93,10 @@ async fn no_log_line_names_a_shard_of_the_set() {
             dir.path().to_path_buf(),
             Network::Stagenet,
             node.daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: KdfParams {

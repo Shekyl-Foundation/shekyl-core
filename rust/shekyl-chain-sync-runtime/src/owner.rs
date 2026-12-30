@@ -79,17 +79,19 @@
 //!   saying what it asked; the reply comes back with that key and the
 //!   place, and is matched by nothing else (`LO-2`). A notice's place comes
 //!   back when its last cell is cut. The model does not emit a header or
-//!   body request with no place, and a request it did emit that finds none
-//!   is forgotten here: the link does not have it. A 2009 or a 2016 with no
-//!   place is not sent, and the model is told. A reply to a header place
-//!   the model is not judging frees that place. A reply to any other
+//!   body request with no place. One it did emit that finds none was not
+//!   sent: a body request is told back as unsent and its span leaves, and a
+//!   header request's deadline is armed, which ends the wait and closes
+//!   nobody. A 2009 or a 2016 with no place is not sent, and the model is
+//!   told. A reply to a header place the model is not judging frees that
+//!   place. A reply to any other
 //!   request the model does not await is dropped, with no fault to the
 //!   peer. A place dropped unspent closes its session, so every place is
 //!   spent, held, or dropped with the session's seat once it has closed.
 //!   When this task ends its seats drop, and each session it still held
 //!   closes as this node's own close.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -138,8 +140,9 @@ use crate::session::Session;
 use crate::transit::{micros, Transit};
 use crate::warning::Warnings;
 use shekyl_chain_sync::{
-    AheadOfClock, BoundArrival, CapUnread, ClaimError, Command, CommandTables, Declaration, Event,
-    Job, Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    AheadOfClock, BoundArrival, ClaimError, Command, CommandTables, Declaration, Event, Job,
+    Outcome, PeerClaim, Proved, Requesting, SpanOn, Sync as Model, SyncState, SyncView,
+    UnsentCause,
 };
 
 /// The owner row's name in the thread ledger.
@@ -558,37 +561,117 @@ fn encode_notice<C: NoticeKind>(notice: &C::Payload) -> Result<Encoded<C>, Strin
 }
 
 /// A body request the owner did not send, told to the model after the
-/// batch that planned it. The fault stays with the notice until the model
-/// has applied it, so a stall published from that application names this
-/// read and not a later one in the same batch.
-struct UnsentNotice {
-    session: Session,
-    request: u64,
-    on: SpanOn,
-    disposition: CapDisposition,
-    fault: CapNotRead,
+/// batch that planned it.
+enum UnsentNotice {
+    /// Its answer's cap did not read. The fault stays with the notice
+    /// until the model has applied it, and is bound to the fork the model
+    /// marks then ([`Owner::note_branch_stall`]), so the stall line names
+    /// the read of the branch it stalls.
+    Cap {
+        session: Session,
+        request: u64,
+        on: SpanOn,
+        disposition: CapDisposition,
+        fault: Box<CapNotRead>,
+    },
+    /// The session had no body place when the batch reached it. The
+    /// model plans one span a call, into a place the table showed, and a
+    /// batch defers every call back into the model until it has run
+    /// ([`Owner::event`]), so this is a broken invariant, logged as an
+    /// error. The model drops the span and blames nobody.
+    NoPlace { session: Session, request: u64 },
 }
 
 impl UnsentNotice {
     fn event(&self) -> Event<Session> {
-        match self.disposition {
-            CapDisposition::Store => Event::Unsent {
-                session: self.session,
-                request: self.request,
-                cause: CapUnread::Store,
+        match *self {
+            Self::Cap {
+                session,
+                request,
+                disposition,
+                ..
+            } => match disposition {
+                CapDisposition::Store => Event::Unsent {
+                    session,
+                    request,
+                    cause: UnsentCause::Store,
+                },
+                CapDisposition::Branch => Event::Unsent {
+                    session,
+                    request,
+                    cause: UnsentCause::Branch,
+                },
+                CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
+                    session,
+                    request,
+                    block,
+                    verdict,
+                },
             },
-            CapDisposition::Branch => Event::Unsent {
-                session: self.session,
-                request: self.request,
-                cause: CapUnread::Branch,
-            },
-            CapDisposition::Refused { block, verdict } => Event::ClaimRefused {
-                session: self.session,
-                request: self.request,
-                block,
-                verdict,
+            Self::NoPlace { session, request } => Event::Unsent {
+                session,
+                request,
+                cause: UnsentCause::NoPlace,
             },
         }
+    }
+}
+
+/// Where the owner is in handing the model its events.
+///
+/// [`Batch::Open`]: nothing is being delivered. [`Owner::event`] and
+/// [`Owner::room`] start the delivery loop ([`Owner::drain`]).
+/// [`Batch::Delivering`]: the loop is between batches, handing the model
+/// the next thing raised. [`Batch::Draining`]: [`Owner::commands`] is
+/// running one batch and keeps what it raises. The queue exists only while
+/// the batch runs, and it leaves with the batch, as the loop's next frame:
+/// there is no batch that has run and still holds what it raised, and no
+/// call back into the model from inside a batch.
+enum Batch {
+    /// Nothing is being delivered.
+    Open,
+    /// The delivery loop is running, between batches.
+    Delivering,
+    /// [`Owner::commands`] is running one batch, and this is what it has
+    /// raised.
+    Draining(Raised),
+}
+
+/// What one draining batch raised for the model, in the order it was raised.
+struct Raised {
+    items: Vec<RaisedItem>,
+}
+
+/// One thing a batch raised for the model.
+enum RaisedItem {
+    /// An event, delivered as it was raised.
+    Event(Event<Session>),
+    /// A body request the batch did not send, told to the model with the
+    /// read that refused it ([`UnsentNotice`]).
+    Unsent(UnsentNotice),
+    /// A sample of the door's room. Taken when the loop reaches it, not
+    /// when the sample was asked for: the door can still seat or return a
+    /// span while the rest of the batch runs.
+    Room,
+}
+
+impl Raised {
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    /// Queue `item` behind what the batch raised before it.
+    ///
+    /// A room sample reads the door when the loop reaches it. Two asks
+    /// with nothing raised between them read that same door, so the
+    /// second ask, sitting beside the first, is the same sample. A sample
+    /// a later batch asks for, while this batch's items are delivered, is
+    /// in that batch's own queue.
+    fn push(&mut self, item: RaisedItem) {
+        if matches!(item, RaisedItem::Room) && matches!(self.items.last(), Some(RaisedItem::Room)) {
+            return;
+        }
+        self.items.push(item);
     }
 }
 
@@ -707,14 +790,30 @@ impl CommandTables<Session> for Tables<'_> {
 enum Unasked {
     /// The session is held and had no place for it: nothing was sent,
     /// and the session keeps its standing. Only a request the model does
-    /// not plan against the tables (a 2016, a 2009) meets this: the
-    /// header and body planners ask for a place first ([`Tables`]).
+    /// not plan against the tables (a 2016, a 2009) should meet this: the
+    /// header and body planners ask for a place first ([`Tables`]). A
+    /// header or body request that meets it is logged as an error, and
+    /// its wait is still ended ([`Sent::NoPlace`]).
     NoRoom,
     /// Its payload did not encode: no bytes were built, nothing was sent,
     /// and the place stays with this owner.
     DoesNotEncode,
     /// The session is not held: the session layer said it closed.
     Gone,
+}
+
+/// What came of sending one of the model's requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    /// It went out.
+    Out,
+    /// The session's table had no place for it ([`Unasked::NoRoom`]):
+    /// nothing went out, the session is still held, and the model is
+    /// still waiting on it.
+    NoPlace,
+    /// It did not go out and the model waits on nothing: the payload did
+    /// not encode, and the model has forgotten it, or the session is gone.
+    Not,
 }
 
 /// What the owner keeps beside the model.
@@ -747,6 +846,10 @@ struct Owner<C: Clock + Clone, R> {
     /// there is no place on a session whose handshake has not completed.
     sessions: BTreeMap<Session, Seat>,
     seats: Option<usize>,
+    /// [`Batch::Open`] outside the delivery loop, [`Batch::Delivering`]
+    /// inside it between batches, and [`Batch::Draining`] while
+    /// [`Self::commands`] runs one, holding what the batch raises.
+    batch: Batch,
     /// The header frontier, published for the ingest's ranked list after
     /// each batch of commands (`RANDOMX_CACHE_ACTOR.md` §5.1). The ingest
     /// holds the receiver; neither service calls the other.
@@ -1026,6 +1129,7 @@ where
         transit: Transit::default(),
         sessions: BTreeMap::new(),
         seats: None,
+        batch: Batch::Open,
         frontier,
         state_tx,
         published,
@@ -1258,7 +1362,7 @@ where
     fn alarm_refused(&mut self) {
         let mut out = Vec::new();
         self.sync.alarm_refused(self.now(), &mut out);
-        self.commands(out);
+        self.run(out);
     }
 
     /// The retry of a refused latch write, without a store snapshot. See
@@ -1266,7 +1370,7 @@ where
     fn alarm_retry(&mut self) {
         let mut out = Vec::new();
         self.sync.alarm_retry(&mut out);
-        self.commands(out);
+        self.run(out);
     }
 
     /// Hand one event to the model. The commands it asks for are not run:
@@ -1294,21 +1398,112 @@ where
     }
 
     /// Hand one event to the model and run what it asks for.
+    ///
+    /// An event raised while a batch is draining waits on that batch
+    /// ([`Batch`]). The model plans each request against the command
+    /// tables as they stood when it was called, and its commands run in
+    /// order after it returns, so nothing may take a place between: a
+    /// call back into the model from inside the batch would plan against
+    /// tables in which the batch's own requests have not taken theirs,
+    /// and could send one into a place the batch is about to use.
+    /// [`Self::drain`] delivers what the batch raised after those places
+    /// are taken, and publishes once, when nothing is left.
     fn event(&mut self, event: Event<Session>) {
-        let out = self.apply(event);
-        self.commands(out);
+        self.raise(RaisedItem::Event(event));
     }
 
-    /// Tell the model a body request was not sent, then run what that
-    /// tells it to do. A branch whose cap did not read is marked by the
-    /// model inside `apply`; the fault is bound to that fork before
-    /// `commands` publishes the stall, so the line names this read.
-    fn tell_unsent(&mut self, notice: UnsentNotice) {
-        let out = self.apply(notice.event());
-        if let CapDisposition::Branch = notice.disposition {
-            self.note_branch_stall(notice.on, notice.fault);
+    /// Queue `item` on the batch that is draining, or deliver it now.
+    fn raise(&mut self, item: RaisedItem) {
+        match &mut self.batch {
+            Batch::Draining(raised) => raised.push(item),
+            Batch::Open => self.deliver([item]),
+            Batch::Delivering => {
+                unreachable!("the delivery loop raises only from inside a batch")
+            }
         }
-        self.commands(out);
+    }
+
+    /// Deliver `items` in order, and everything their batches raise.
+    fn deliver<const N: usize>(&mut self, items: [RaisedItem; N]) {
+        self.drain(Vec::new(), VecDeque::from(items));
+    }
+
+    /// Run `out`, a batch the model asked for outside an event, and
+    /// everything it raises.
+    fn run(&mut self, out: Vec<Command<Session>>) {
+        self.drain(out, VecDeque::new());
+    }
+
+    /// The delivery loop. Runs the batch `out`, then hands the model each
+    /// item of `first` and what that batch raised, runs the batch each
+    /// delivery returns, and publishes the frontier and the stall line
+    /// once, when nothing is left.
+    ///
+    /// The order is the order of the calls it replaces: depth first. What
+    /// a batch raised is delivered before the rest of the queue that
+    /// delivered it, so the queues are a stack, and a batch's own queue is
+    /// its frame. Within a frame the unsent notices come first, then the
+    /// unasked missing-transaction requests, then the held bundle bodies,
+    /// then the rest in the order it was raised ([`Self::commands`]).
+    ///
+    /// Only the loop publishes. A refused offer raises the refusal and a
+    /// room sample, and the model holds the refused body until the sample
+    /// lets it offer again; a line published between the two would read a
+    /// model that has heard one and not the other.
+    fn drain(&mut self, out: Vec<Command<Session>>, first: VecDeque<RaisedItem>) {
+        assert!(
+            matches!(self.batch, Batch::Open),
+            "a delivery loop runs inside another"
+        );
+        self.batch = Batch::Delivering;
+        let mut frames = vec![first];
+        let raised = self.commands(out);
+        if !raised.is_empty() {
+            frames.push(raised);
+        }
+        while let Some(frame) = frames.last_mut() {
+            let Some(item) = frame.pop_front() else {
+                frames.pop();
+                continue;
+            };
+            let out = match item {
+                RaisedItem::Event(event) => self.apply(event),
+                RaisedItem::Unsent(notice) => self.apply_unsent(notice),
+                RaisedItem::Room => match self.sample_room() {
+                    Some(seats) => self.apply(Event::Room { seats }),
+                    None => continue,
+                },
+            };
+            let raised = self.commands(out);
+            if !raised.is_empty() {
+                frames.push(raised);
+            }
+        }
+        self.batch = Batch::Open;
+        self.publish_frontier();
+        self.publish_warnings();
+    }
+
+    /// Tell the model a body request was not sent. A branch whose cap did
+    /// not read is marked by the model inside `apply`, and the fault is
+    /// bound to that fork at once, before anything else is delivered: the
+    /// stall line names this read. A batch carries at most one notice: the
+    /// model plans one body span a call. A later batch's notice for the
+    /// fork still marked replaces the fault, and the line, published when
+    /// the loop ends, keeps a fault only while its fork is the one marked
+    /// ([`Self::live_stall_fault`]).
+    fn apply_unsent(&mut self, notice: UnsentNotice) -> Vec<Command<Session>> {
+        let out = self.apply(notice.event());
+        if let UnsentNotice::Cap {
+            on,
+            disposition: CapDisposition::Branch,
+            fault,
+            ..
+        } = notice
+        {
+            self.note_branch_stall(on, *fault);
+        }
+        out
     }
 
     /// Keep `fault` for the stall line when the model marked `on`'s fork.
@@ -1369,7 +1564,7 @@ where
                 tracing::error!(%err, "the store could not be read: the claim is dropped");
             }
         }
-        self.commands(out);
+        self.run(out);
     }
 
     /// A session the layer established, with this owner's places on it.
@@ -1856,48 +2051,50 @@ where
         Ok(())
     }
 
-    /// Send the model's header request `id`. `true` when it went out.
+    /// Send the model's header request `id`.
     ///
     /// The model plans one only on a session whose table had a 2011 place
     /// when it was called ([`Tables`]), and counts what it planned in that
-    /// call against them; the commands run in order after it returns and
-    /// nothing else takes a place between, so a place is there. A payload
-    /// that does not encode was not sent, and the model forgets it.
-    fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> bool {
+    /// call against them; the commands run in order after it returns, and
+    /// an event raised while they run waits until they have all run
+    /// ([`Self::event`]), so a place is there. A payload that does not
+    /// encode was not sent, and the model forgets it.
+    fn ask_headers(&mut self, session: Session, id: u64, request: &RequestHeaders) -> Sent {
         match self.ask::<Headers>(session, request, Out::Headers(id), |places| {
             &mut places.headers
         }) {
             Ok(()) => {
                 self.transit.note_headers(session, Instant::now());
-                true
+                Sent::Out
             }
             Err(Unasked::DoesNotEncode) => {
                 self.sync.not_encoded(session, id);
-                false
+                Sent::Not
             }
             Err(Unasked::NoRoom) => {
                 tracing::error!(%session, id, "a header request was planned with no place: not sent");
-                false
+                Sent::NoPlace
             }
-            Err(Unasked::Gone) => false,
+            Err(Unasked::Gone) => Sent::Not,
         }
     }
 
     /// Send the model's body request `id`, whose answer may be
-    /// `answer_cap` bytes. `true` when it went out.
+    /// `answer_cap` bytes.
     ///
     /// The planner asked whether the session had a place before it planned
     /// this request, one span a call, and the commands run in order after
-    /// it returns: a place is there. A payload that does not encode was
-    /// not sent: the span leaves, and the session is not excluded for a
-    /// request it was not sent.
+    /// it returns, an event raised while they run waiting until they have
+    /// all run ([`Self::event`]): a place is there. A payload that does not
+    /// encode was not sent: the span leaves, and the session is not
+    /// excluded for a request it was not sent.
     fn ask_bodies(
         &mut self,
         session: Session,
         id: u64,
         request: RequestBodies,
         answer_cap: u64,
-    ) -> bool {
+    ) -> Sent {
         let hashes = request.hashes.len();
         let asking = BodiesAsk {
             request,
@@ -1908,17 +2105,17 @@ where
         }) {
             Ok(()) => {
                 self.transit.note_bodies(session, Instant::now(), hashes);
-                true
+                Sent::Out
             }
             Err(Unasked::DoesNotEncode) => {
                 self.sync.not_encoded(session, id);
-                false
+                Sent::Not
             }
             Err(Unasked::NoRoom) => {
                 tracing::error!(%session, id, "a body request was planned with no place: not sent");
-                false
+                Sent::NoPlace
             }
-            Err(Unasked::Gone) => false,
+            Err(Unasked::Gone) => Sent::Not,
         }
     }
 
@@ -2118,11 +2315,15 @@ where
                 // then cannot be the arrival, so it is noted.
                 let solicited = offered.as_ref().is_none_or(|offered| offered.solicited);
                 let arrival = offered.map(|offered| offered.hash);
-                self.event(Event::Entry {
-                    tag,
-                    outcome: outcome::of_reply(reply, solicited, arrival),
-                });
-                self.room();
+                // The reply and the room it may have freed are one
+                // delivery: the line is published after both.
+                self.deliver([
+                    RaisedItem::Event(Event::Entry {
+                        tag,
+                        outcome: outcome::of_reply(reply, solicited, arrival),
+                    }),
+                    RaisedItem::Room,
+                ]);
             }
             // The latch retry does not read the chain. Going through
             // `event` would drop it when the store cannot be read, and
@@ -2312,7 +2513,7 @@ where
                 self.sync.latch_reported(set);
             }
         }
-        self.commands(out);
+        self.run(out);
         self.published.alarm_tx.send_replace(self.sync.alarm());
     }
 
@@ -2333,14 +2534,21 @@ where
         });
     }
 
-    /// Report the door's room when it moved.
+    /// Report the door's room when it moved. Inside a batch the sample is
+    /// asked of the batch and taken when the loop reaches it
+    /// ([`Raised::push`]).
     fn room(&mut self) {
+        self.raise(RaisedItem::Room);
+    }
+
+    /// The door's room, when it is not the count last reported.
+    fn sample_room(&mut self) -> Option<usize> {
         let room = self.door.room();
         if self.seats == Some(room) {
-            return;
+            return None;
         }
         self.seats = Some(room);
-        self.event(Event::Room { seats: room });
+        Some(room)
     }
 
     /// Close `session` for a fault of the peer's. The session layer
@@ -2529,7 +2737,15 @@ where
         });
     }
 
-    fn commands(&mut self, out: Vec<Command<Session>>) {
+    /// Run one batch of the model's commands, in order, and return what it
+    /// raised for the model: the delivery loop's next frame
+    /// ([`Self::drain`]). Nothing here calls back into the model.
+    fn commands(&mut self, out: Vec<Command<Session>>) -> VecDeque<RaisedItem> {
+        assert!(
+            matches!(self.batch, Batch::Delivering),
+            "a batch runs only in the delivery loop, and never inside another"
+        );
+        self.batch = Batch::Draining(Raised::new());
         // Bundle bodies the store held for a waiting block: told to the
         // model after this batch, so its handling never runs while this
         // batch is being drained.
@@ -2557,10 +2773,14 @@ where
                         "a header request"
                     );
                     // The deadline starts when the request is sent. It
-                    // ends the model's wait and closes nobody. A request
-                    // the table refused was not sent, and has no deadline.
-                    if self.ask_headers(session, id, &request) {
-                        self.arm(deadline, session, id);
+                    // ends the model's wait and closes nobody, so a
+                    // request the table had no place for arms it too:
+                    // nothing else would end that wait. One that did not
+                    // encode the model has forgotten, and one to a
+                    // session gone ends with the session.
+                    match self.ask_headers(session, id, &request) {
+                        Sent::Out | Sent::NoPlace => self.arm(deadline, session, id),
+                        Sent::Not => {}
                     }
                 }
                 Command::ArmOpening {
@@ -2588,10 +2808,20 @@ where
                     match read_bodies_cap(&self.store, &self.rules, &mut self.memo, on) {
                         Ok(cap) => {
                             // The deadline starts when the request is sent.
-                            // A cap that did not read, above, arms none: no
-                            // answer is coming.
-                            if self.ask_bodies(session, id, request, cap) {
-                                self.arm(deadline, session, id);
+                            // A cap that did not read, below, arms none: no
+                            // answer is coming. Nor does a request the table
+                            // had no place for: a body deadline excludes its
+                            // session, which was never asked. The model is
+                            // told, and frees the span.
+                            match self.ask_bodies(session, id, request, cap) {
+                                Sent::Out => self.arm(deadline, session, id),
+                                Sent::NoPlace => {
+                                    unsent.push(UnsentNotice::NoPlace {
+                                        session,
+                                        request: id,
+                                    });
+                                }
+                                Sent::Not => {}
                             }
                         }
                         Err(fault) => {
@@ -2610,12 +2840,12 @@ where
                                     "a body request's answer cap did not read: not sent"
                                 ),
                             }
-                            unsent.push(UnsentNotice {
+                            unsent.push(UnsentNotice::Cap {
                                 session,
                                 request: id,
                                 on,
                                 disposition,
-                                fault,
+                                fault: Box::new(fault),
                             });
                         }
                     }
@@ -2717,17 +2947,18 @@ where
                 }
             }
         }
-        for notice in unsent {
-            self.tell_unsent(notice);
-        }
-        for (session, block) in unasked_txs {
-            self.event(Event::MissingTxsUnasked { session, block });
-        }
-        for held in held_bodies {
-            self.event(held);
-        }
-        self.publish_frontier();
-        self.publish_warnings();
+        let Batch::Draining(raised) = std::mem::replace(&mut self.batch, Batch::Delivering) else {
+            unreachable!("this batch was draining");
+        };
+        unsent
+            .into_iter()
+            .map(RaisedItem::Unsent)
+            .chain(unasked_txs.into_iter().map(|(session, block)| {
+                RaisedItem::Event(Event::MissingTxsUnasked { session, block })
+            }))
+            .chain(held_bodies.into_iter().map(RaisedItem::Event))
+            .chain(raised.items)
+            .collect()
     }
 
     /// Offer bound arrivals to the entry. A refused span answers every

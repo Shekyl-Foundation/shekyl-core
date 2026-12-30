@@ -497,7 +497,7 @@ impl Live {
         match producer {
             Producer::Owner => {
                 if let Some(owner) = &self.owner {
-                    owner.forward(forward());
+                    owner.forward(crate::Forward::Loopback(forward()));
                     self.node.post(Arrival::View(oneshot::channel().0));
                     self.fed += 2;
                 }
@@ -692,7 +692,7 @@ async fn the_loop_wakes_for_deadlines_and_what_it_is_fed_not_for_time() {
     ));
     boot.send(BootstrapState::Ready).expect("held");
     drop(boot);
-    owner.forward(forward());
+    owner.forward(crate::Forward::Loopback(forward()));
     let feed_at = [secs(45), secs(200), secs(410)];
     let mut fed_events = 0;
     let (mut deadlines, mut seen_events, mut ready, mut rings, mut passes) = (0, 0, 0, 0, 0);

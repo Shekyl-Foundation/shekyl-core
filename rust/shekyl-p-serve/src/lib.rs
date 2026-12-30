@@ -26,7 +26,7 @@
 //! | **PR-A (here)** | Loopback serve + store serving read | owns |
 //! | **PR-B** | The persona's onion (`shekyl-p-host` on the shared Tor supervisor) + derived-bundle custody (§7.2(iii)) | the probe table ([`probe`]) |
 //! | **VG-1…VG-3** | Native full-vanguards path selection | no surface here |
-//! | **SH-1** | The composition: endpoint + onion + record-derived serve-set, one lifetime | consumer of [`PServeEndpoint::addr`] + [`StoreShardProvider`] |
+//! | **SH-1** | The composition: endpoint + onion + record-derived serve-set, one lifetime | consumer of [`PServeEndpoint::target`] + [`StoreShardProvider`] |
 //!
 //! Dropping [`PServeEndpoint`] aborts the accept loop (test-friendly);
 //! `shekyl-p-host` owns coordinated persona lifecycle (pin serve-set →
@@ -56,10 +56,12 @@
 //!
 //! # What this crate is, and is not
 //!
-//! **Is:** the loopback listener ([`PServeEndpoint`]) and the store-backed
-//! shard lookup ([`StoreShardProvider`]) — pure transport plus a read,
-//! plus the [`PassSigner`] seam through which the host countersigns. The
-//! endpoint binds `127.0.0.1:0` only; reachability comes from the
+//! **Is:** the owner-only listener ([`PServeEndpoint`]) and the
+//! store-backed shard lookup ([`StoreShardProvider`]) — pure transport
+//! plus a read, plus the [`PassSigner`] seam through which the host
+//! countersigns. The endpoint listens on a Unix socket in a directory this
+//! account alone can enter, and on Windows on `127.0.0.1:0` ([`listen`],
+//! `SERVE_TARGET_SOCKET.md` `SH-4`, `SH-5`); reachability comes from the
 //! `ADD_ONION` mapping `shekyl-p-host` wires in. This crate holds no key
 //! material — the signer is the host's object, and the serve loop sees
 //! only the signature it returns — and, since [`StoreShardProvider`] reads
@@ -77,8 +79,11 @@
 //!
 //! # Privacy invariants (carried from the SP-T3 spike as tests, not memories)
 //!
-//! - loopback-only bind, enforced at bind and again at the `ADD_ONION`
-//!   target (`shekyl-p-host` refuses a bound address that is not loopback);
+//! - only the owner reaches the endpoint (hard invariant 4): the bind is
+//!   the only constructor of its [`ServeTarget`], a socket in an
+//!   owner-only directory on a Unix system and a loopback port on Windows,
+//!   and on Windows `OnionPort::loopback` refuses any other target again
+//!   at the publish;
 //! - two personas served from one wallet are byte-identical at the header
 //!   level ([`serve::RESPONSE_HEADER_NAMES`] is the complete set);
 //! - every **complete-head** request that is not valid — wrong path,
@@ -110,7 +115,7 @@
 //! **Timing.** Byte identity is the invariant for complete-head misses.
 //! Micro-timing differences between a wrong path (no store read) and a
 //! valid-route miss (store read via `spawn_blocking`) are out of scope for
-//! this loopback listener: the serving host places it behind onion RTT
+//! this local listener: the serving host places it behind onion RTT
 //! noise, and
 //! holdings/freeze progress are already chain-public. Do not invent
 //! equalising delays here — they would not survive the onion path and
@@ -119,10 +124,14 @@
 #![forbid(unsafe_code)]
 
 pub mod countersign;
+pub mod listen;
 pub mod probe;
 pub mod provider;
 pub mod serve;
 pub mod serve_counters;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 #[cfg(any(test, feature = "test-signer"))]
 pub use countersign::TestReceiptKeySigner;
@@ -130,16 +139,22 @@ pub use countersign::{
     anchor_within_gate, sign_receipt_transcript, PassKey, PassSigner, SignRefused,
     RECEIPT_ENVELOPE_LEN,
 };
+pub use listen::{
+    BindRefused, ServeTarget, SERVE_SOCKET_FILE_NAME_LEN, SERVE_SOCKET_NAME,
+    SERVE_SOCKET_ONION_KEY_LEN,
+};
+#[cfg(unix)]
+pub use listen::{ServeSocketDir, ServeSocketName, SocketRefusalWords};
 pub use probe::{probe_request, ProbeHold, ProbeNonce, ProbeSink, ProbeTable, Probes, PROBE_SLOTS};
 pub use provider::{HeldShardSource, ProviderError, ShardBody, ShardProvider, StoreShardProvider};
 #[cfg(any(test, feature = "bench-internals"))]
 pub use serve::{
     prehead_in_memory, read_and_fold_in_memory, serve_accepted, serve_one_in_memory,
-    CompletedResponse, ConnectionDone, EffectiveSendBuffer, EffectiveSendBufferError, HeadMiss,
-    InMemoryServe, InstalledSendBuffer, InstalledSendBufferError, ACCEPT_ERROR_BACKOFF,
+    CompletedResponse, ConnectionDone, HeadMiss, InMemoryServe, ACCEPT_ERROR_BACKOFF,
 };
 pub use serve::{
-    PServeEndpoint, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, REQUEST_HEADER_NAME,
+    EffectiveSendBuffer, EffectiveSendBufferError, InstalledSendBuffer, InstalledSendBufferError,
+    PServeEndpoint, ServePlace, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, REQUEST_HEADER_NAME,
     RESPONSE_HEADER_NAMES, ROUTE_PREFIX,
 };
 pub use serve_counters::ServeCounterReader;

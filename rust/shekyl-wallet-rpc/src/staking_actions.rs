@@ -79,7 +79,7 @@ fn collect_result(outcome: CollectOutcome) -> CollectUnstakedResult {
 }
 
 /// Params for `unstake` and `collect_unstaked`: none. The wire never names
-/// a slot, a fee, or a destination — both verbs resolve their persona
+/// a slot, a fee, or a destination — both verbs resolve their slot
 /// engine-side (the `first_stake` precedent) — and `deny_unknown_fields`
 /// is what makes those absences enforced rather than prose (F-1): a client
 /// steering with `p_slot` / `amount` / `fee` gets `-32602`.
@@ -108,12 +108,13 @@ pub(crate) async fn unstake(params: &Value, at_tip: AtTip<'_>) -> Result<Value, 
         .map_err(|e| WalletRpcError::InternalError(format!("serialize unstake: {e}")))
 }
 
-/// `collect_unstaked` — sweep one pass of the released exit collateral to
-/// this wallet's principal. A pass spends every coin that persona holds.
-/// [`CollectUnstakedResult`] carries `another_pool_remains`: another
-/// released stake can still have funds to collect. `nothing-left` means
-/// the collection is already complete and the funded-gated retirement
-/// proceeds on its own.
+/// `collect_unstaked` — drain one slot's exit keys, where a release paid the
+/// stake back, to this wallet's own address: the drain the wallet runs by
+/// itself at each chain advance, asked for now (`INPUT_GRAMMAR.md`
+/// IG-Q135). [`CollectUnstakedResult`] carries `another_pool_remains`:
+/// another slot's exit keys, or this slot's outputs the sweep did not take,
+/// can still be left to collect. `nothing-left` means
+/// the collection is already complete.
 pub(crate) async fn collect_unstaked(
     params: &Value,
     at_tip: AtTip<'_>,
@@ -163,11 +164,12 @@ mod tests {
     }
 
     /// `CollectUnstakedResult` is internally tagged: swept and queued carry
-    /// the same three required fields. A pass spends every coin that
-    /// persona holds, so there is no residue field. A missing
-    /// `another_pool_remains` cannot deserialize: omitting the lane fact
-    /// would let one persona's collection read as the whole lane being
-    /// done. nothing-left carries only the tag.
+    /// the same three required fields. A pass sweeps one slot's exit keys.
+    /// `another_pool_remains` is what that sweep did not finish: another
+    /// slot, or outputs this sweep left. A missing `another_pool_remains`
+    /// cannot deserialize: omitting it would let one slot's collection
+    /// read as the whole collection being done. nothing-left carries only
+    /// the tag.
     #[test]
     fn collect_unstaked_result_arms_match_the_contract_shapes() {
         let pass = SweepPass {

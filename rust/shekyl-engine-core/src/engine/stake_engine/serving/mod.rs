@@ -62,6 +62,7 @@
 //!
 //! Split the way `pscan/` already is: [`task`] is the running loop,
 //! [`tor_config`] is where the wallet's Tor lives and which binary it runs,
+//! [`options`] is what the hosting process tells serving about this machine,
 //! [`admission`] is what admits a host's start in this process,
 //! [`lane`] is the wallet's one host at a time,
 //! [`tip_gate`] is what holds a start until the daemon gives a tip, and
@@ -72,6 +73,7 @@ pub(crate) mod daemon_tip;
 pub(crate) mod disk;
 pub(crate) mod health;
 pub(crate) mod lane;
+pub(crate) mod options;
 pub(crate) mod receipt_key;
 #[cfg(test)]
 mod receipt_round_trip_tests;
@@ -80,6 +82,8 @@ pub(crate) mod task;
 pub(crate) mod tip_gate;
 pub(crate) mod tor_config;
 
+pub use options::ServingOptions;
+pub use shekyl_p_host::ServeSocketPlace;
 pub use start::ServingStartError;
 pub use task::{ServingCuts, ServingHandle, ServingPosture, ServingStatus};
 pub use tor_config::{TorConfigError, TorFile, TorFileRefused};

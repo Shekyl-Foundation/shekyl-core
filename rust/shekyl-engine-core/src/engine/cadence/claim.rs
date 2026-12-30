@@ -33,7 +33,7 @@ use super::{CadenceLeg, WeakEngine};
 use shekyl_engine_state::pending_post_block::RecordKind;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::PCanonicalId;
+use shekyl_types::{ChainCount, PCanonicalId};
 
 /// Consecutive claim-leg faults before
 /// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
@@ -130,9 +130,11 @@ pub(crate) struct ClaimLegState {
 /// 2. **Staker, and its claimants:** a non-staker produces no claim
 ///    observations at all (the board reads "not watched", honestly). The
 ///    claimants are the serving persona and every stopped persona still
-///    bonded (`SINGLE_STAKE_ENTRY.md` SV-Q5) or exited and not yet drained
-///    (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1: a claim after the
-///    exit spends the exit's two outputs), each claimed by its own slot;
+///    bonded (`SINGLE_STAKE_ENTRY.md` SV-Q5) or slashed to zero and not yet
+///    drained (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1: its pair is
+///    still on its keys), each claimed by its own slot. A released persona
+///    claims no more: its release spent its pair and paid the exit keys, and
+///    every claim owed came first (`STAKING_SERVICE.md` STS-Q14);
 ///    one that already completed this close is not evaluated again. An
 ///    evaluation that finds a stopped persona owed nothing is recorded on
 ///    the engine's gate, which its exit and its drain wait for. A
@@ -202,10 +204,10 @@ pub(crate) fn claimant_complete(
 /// the claim, including when that admission arrives on an offer after the
 /// one that was only queued.
 /// Whether the stopped persona `id` at `slot` still claims: it is bonded and
-/// was not found slashed to zero (SV-Q5), or it has exited, by its release or
-/// a final full slash, and its drain is still owed (`MARKET_STAKE_ENTRY.md`
-/// SL-D13, build condition 1). A persona found slashed has left as a released
-/// one has, though the scan still holds its bond post.
+/// was not found slashed to zero (SV-Q5), or it was found slashed to zero,
+/// final, and its drain is still owed (`MARKET_STAKE_ENTRY.md` SL-D13, build
+/// condition 1), though the scan still holds its bond post. A released one
+/// does not: its release spent its pair.
 pub(super) fn stopped_claimant(
     live: &BTreeSet<PCanonicalId>,
     pscan: &PScanState,
@@ -431,12 +433,15 @@ where
         WatchedRows::parked_by(CadencePark::Claim)
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let alarms = Arc::clone(&self.alarms);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // The epoch of the next block on this chain: the one a claim
+            // source reports as settled, and the one a release built now
+            // connects in (`connecting_epoch`, defined once).
+            let settled = shekyl_archival_retention::connecting_epoch(count).to_raw();
             // A sleep while serving stands until the epoch the machine woke
             // in has settled, and this leg is what sees epochs close. Before
             // the once-per-close return, and with no engine: the alarm's
@@ -482,7 +487,8 @@ where
 
             // The claimants: the serving persona, and every stopped persona
             // that still has coins of its own to claim with — bonded (SV-Q5),
-            // or exited with no drain sent (SL-D13, build condition 1).
+            // or slashed to zero with no drain sent (SL-D13, build
+            // condition 1).
             let mut claimants = BTreeSet::new();
             let mut persona_ids: BTreeMap<PSlot, PCanonicalId> = BTreeMap::new();
             match stake.active_persona().await {
@@ -648,11 +654,15 @@ where
                     Err(e) => e,
                 };
                 match e.tick_outcome() {
-                    ClaimTickOutcome::Idle => {
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                    // The evidence is of the chain state the claim read, in
+                    // its own epoch, not of this fire's tip: the exit
+                    // compares it with the epoch it would connect in
+                    // (`STAKE_LIFECYCLE.md` §4, claims first).
+                    ClaimTickOutcome::Idle { read_in } => {
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], Vec::new());
                     }
-                    ClaimTickOutcome::Deferred(held) => {
+                    ClaimTickOutcome::Deferred { held, read_in } => {
                         tracing::debug!(
                             p_slot = p_slot.index(),
                             held = ?held,
@@ -661,7 +671,7 @@ where
                         );
                         // Not owed: a claim is sent only when its reward
                         // exceeds its fee, so an exit does not wait for this.
-                        pending_gate.record_no_claim_owed(p_slot, settled);
+                        pending_gate.record_no_claim_owed(p_slot, read_in);
                         claimant_complete(&state, &alarms, settled, p_slot, &[], held);
                     }
                     ClaimTickOutcome::Yield => every_one_completed = false,

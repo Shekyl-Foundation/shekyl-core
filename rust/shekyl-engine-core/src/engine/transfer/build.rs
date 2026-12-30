@@ -40,8 +40,9 @@ where
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
 {
-    /// Build what `plan` asks for.
-    pub(super) async fn build_planned(&self, plan: BuildPlan) -> Result<PendingTx, SendError> {
+    /// Build what `plan` asks for. `candidates_left` is meaningful for a
+    /// sweep and zero for a payment.
+    pub(super) async fn build_planned(&self, plan: BuildPlan) -> Result<PlannedBuild, SendError> {
         // The key set the build spends from. Every question about its
         // inputs names it from here on.
         let source = plan.source();
@@ -203,6 +204,7 @@ where
             fee_directive,
             meta,
             funds,
+            candidates_left,
         } = self.build_select_sync(
             &request,
             sweep,
@@ -326,6 +328,17 @@ where
             .commit_built(&request, &meta, held_inputs, reference, signed)
             .await?;
         reservation_cleanup.disarm();
-        Ok(pending)
+        Ok(PlannedBuild {
+            pending,
+            candidates_left,
+        })
     }
+}
+
+/// [`LocalPendingTx::build_planned`]'s answer.
+pub(super) struct PlannedBuild {
+    /// The reservation.
+    pub(super) pending: PendingTx,
+    /// Candidates a sweep left. Zero for a payment.
+    pub(super) candidates_left: usize,
 }

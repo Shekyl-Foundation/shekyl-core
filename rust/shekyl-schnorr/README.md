@@ -27,7 +27,7 @@ disabled.
 - **First-party since 2026-12-04** (the first-party round, Part B; Rick's brief of that date). It lives
   at `rust/shekyl-schnorr` as the workspace crate `shekyl-schnorr`, under the workspace lints. Upstream changes are read and
   ported by review; nothing syncs it automatically.
-- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/schnorr` to this crate. Every commit on serai's `next` from `8a1b56a928` to `bcb6d2003e` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
+- **The upstream watch.** `rust/UPSTREAM_WATCH.toml` maps serai's `crypto/schnorr` to this crate. Every commit on serai's `next` from `8a1b56a928` to `37161c1146` that touches it is read below ("Upstream commits read"); every later one is listed for reading.
 - Each source file starts with a provenance comment saying the same.
 
 ### The audit
@@ -92,7 +92,7 @@ In serai, from the audited commit to `8a1b56a928`, newest first (31 commits touc
 ### Upstream commits read
 
 The upstream watch maps serai's `crypto/schnorr` to this crate from `8a1b56a928`. These are the
-commits on serai's `next` up to `bcb6d2003e` that touch it, each ported or recorded here. The watch
+commits on serai's `next` up to `37161c1146` that touch it, each ported or recorded here. The watch
 lists `next`'s own (first-parent) commits; the commits a merge brought that touch the path after
 `8a1b56a928` are read as well, each in a row above its merge.
 
@@ -126,3 +126,4 @@ lists `next`'s own (first-parent) commits; the commits a merge brought that touc
 | `99a7210` | On this path, a doc comment on `SchnorrAggregator::aggregate`: the challenge must bind the key, the nonce and the message. | No: the same contract is stated on `SchnorrAggregate::verify`. |
 | `bc1bf4f` (#1255) | Edition 2024, a `zeroize_derive` floor of 1.4.1 (its generic-struct derive fix), `sha2` 0.11 in the tests, and test formatting. | No: upstream's packaging. The lockfile has `zeroize_derive` 1.5.0, past the fix. |
 | `5170e5e` (#1276) | On this path, `SchnorrAggregate` drops its u32 count prefix: `read` takes the count from the caller, and `write` no longer writes it. `verify`, and its check that the count matches the keys, are unchanged. | No: a wire change for upstream's Tributary, which knows the count from context. No Shekyl crate enables `aggregate`. |
+| `1ca770f` | Serai issue 1290, zeroes need not be a valid value: `SchnorrSignature` and `SchnorrAggregate` drop their `Zeroize` derives (and some `Debug`, `PartialEq` and `Eq`); `batch_verify`'s `Id` no longer needs `Zeroize`. | No: any nonce and response make a `SchnorrSignature`, so its zeroes are a value of the type, and it holds nothing secret. The aggregate is deleted here. `batch_verify`'s bound follows `shekyl-multiexp`'s, which keeps it. |

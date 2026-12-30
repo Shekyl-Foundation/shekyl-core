@@ -11,9 +11,18 @@
 //! arrive. The handshake is not paced and its gaps are not the body
 //! gap: [`crate::socks_reply::SocksReplyCursor`] names the first
 //! response byte, and [`ResponseGap`] starts there.
+//!
+//! Given a timeline path, the relay also writes the response's arrival:
+//! one line per response read, `ms bytes`, the milliseconds since the
+//! first response byte and the response bytes received so far, then one
+//! line `end ms kind`. It is the cutover's acceptance replay (`BA-T67`):
+//! a stall cut counts against the bar when the bytes received were below
+//! `SH-15`'s pace line at the cut. The holder keeps nothing per request.
 
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -239,7 +248,11 @@ impl RelayRun {
 /// # Panics
 ///
 /// Panics if the relay cannot bind a loopback port.
-pub(crate) async fn open_relay(socks: SocketAddr, pace: Pace) -> RelayRun {
+pub(crate) async fn open_relay(
+    socks: SocketAddr,
+    pace: Pace,
+    timeline: Option<PathBuf>,
+) -> RelayRun {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the relay");
@@ -251,7 +264,7 @@ pub(crate) async fn open_relay(socks: SocketAddr, pace: Pace) -> RelayRun {
             live.lock().expect("the relay observation").end_kind = Some(RelayEnd::AcceptEnded);
             return;
         };
-        relay(client, socks, pace, &live).await;
+        relay(client, socks, pace, &live, timeline).await;
     });
     RelayRun {
         addr,
@@ -286,7 +299,40 @@ fn store(slot: &Mutex<RelayObservation>, observation: RelayObservation) {
     *slot.lock().expect("the relay observation") = observation;
 }
 
-async fn relay(client: TcpStream, socks: SocketAddr, pace: Pace, slot: &Mutex<RelayObservation>) {
+/// The response's arrival, one line per read, for [`relay`]'s timeline.
+#[derive(Default)]
+struct Arrival {
+    first: Option<Instant>,
+    bytes: u64,
+    lines: String,
+}
+
+impl Arrival {
+    fn read(&mut self, at: Instant, response_bytes: usize) {
+        let first = *self.first.get_or_insert(at);
+        self.bytes += u64::try_from(response_bytes).expect("a read fits u64");
+        let ms = at.saturating_duration_since(first).as_millis();
+        writeln!(self.lines, "{ms}\t{}", self.bytes).expect("a String takes the line");
+    }
+
+    /// The lines, ended with the relay's end at `at`.
+    fn lines(mut self, at: Instant, end: RelayEnd) -> String {
+        let ms = self.first.map_or_else(
+            || "-".to_owned(),
+            |first| at.saturating_duration_since(first).as_millis().to_string(),
+        );
+        writeln!(self.lines, "end\t{ms}\t{}", end.row()).expect("a String takes the line");
+        self.lines
+    }
+}
+
+async fn relay(
+    client: TcpStream,
+    socks: SocketAddr,
+    pace: Pace,
+    slot: &Mutex<RelayObservation>,
+    timeline: Option<PathBuf>,
+) {
     let started = Instant::now();
     let mut observation = RelayObservation {
         started: Some(started),
@@ -316,6 +362,7 @@ async fn relay(client: TcpStream, socks: SocketAddr, pace: Pace, slot: &Mutex<Re
     let mut buf = vec![0u8; pace.read_len()];
     let mut cursor = SocksReplyCursor::new();
     let mut gap = ResponseGap::default();
+    let mut arrival = Arrival::default();
     let end_kind = loop {
         let n = match tor_read.read(&mut buf).await {
             Ok(0) => break RelayEnd::TorEof,
@@ -333,6 +380,7 @@ async fn relay(client: TcpStream, socks: SocketAddr, pace: Pace, slot: &Mutex<Re
         if opens_response {
             gap.observe(at);
             observation.longest_gap = gap.longest;
+            arrival.read(at, n - socks_len);
         }
         if client_write.write_all(&buf[..n]).await.is_err() {
             break RelayEnd::ClientGone;
@@ -347,9 +395,13 @@ async fn relay(client: TcpStream, socks: SocketAddr, pace: Pace, slot: &Mutex<Re
         }
     };
     upstream.abort();
-    observation.end = Some(started.elapsed());
+    let ended = Instant::now();
+    observation.end = Some(ended.saturating_duration_since(started));
     observation.end_kind = Some(end_kind);
     store(slot, observation);
+    if let Some(path) = timeline {
+        std::fs::write(&path, arrival.lines(ended, end_kind)).expect("write the relay's timeline");
+    }
 }
 
 #[test]
@@ -406,4 +458,14 @@ fn the_first_response_read_is_not_a_gap() {
     assert_eq!(gap.longest, Duration::from_millis(40));
     gap.observe(start + Duration::from_millis(50));
     assert_eq!(gap.longest, Duration::from_millis(40));
+}
+
+#[test]
+fn the_timeline_counts_response_bytes_from_the_first_response_byte() {
+    let mut arrival = Arrival::default();
+    let start = Instant::now();
+    arrival.read(start, 100);
+    arrival.read(start + Duration::from_millis(1_500), 50);
+    let lines = arrival.lines(start + Duration::from_millis(31_500), RelayEnd::TorEof);
+    assert_eq!(lines, "0\t100\n1500\t150\nend\t31500\ttor-eof\n");
 }

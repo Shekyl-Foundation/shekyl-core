@@ -72,8 +72,8 @@ pub use engine::cadence::CadenceHandle;
 /// on close. Re-exported here rather than through `engine`'s own list because
 /// that module sits at its decomposition ceiling.
 pub use engine::stake_engine::serving::{
-    ServingCuts, ServingHandle, ServingPosture, ServingStartError, ServingStatus, TorConfigError,
-    TorFile, TorFileRefused,
+    ServeSocketPlace, ServingCuts, ServingHandle, ServingOptions, ServingPosture,
+    ServingStartError, ServingStatus, TorConfigError, TorFile, TorFileRefused,
 };
 pub use engine::stake_facade::StakeFacade;
 pub use scan::{DetectedTransfer, KeyImageObserved, ReorgRewind, ScanResult};
@@ -118,7 +118,7 @@ pub use shekyl_operator_alarm::tor_posture;
 pub use shekyl_operator_alarm::{
     AlarmBoard, AlarmCondition, AlarmLifetime, Arming, ConditionState, DegradedCause,
     DisarmedReason, HoldCause, IncidentId, InstanceFault, OperatorAlarm, OperatorAlarms,
-    RaisedAlarm, TransportFault,
+    RaisedAlarm, ServeSocketFault, TransportFault,
 };
 
 /// **Not part of the public API.** Re-exports otherwise-`pub(crate)`

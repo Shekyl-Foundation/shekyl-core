@@ -10,7 +10,6 @@
 //! A missing shard is an ordinary 404. Erase is how a released pin
 //! becomes a miss — not a 503.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use shekyl_archival_retention::pass_anchor::{pass_request_header_bytes, PASS_ANCHOR_DEPTH_BLOCKS};
@@ -19,13 +18,13 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
 use shekyl_curve_tree::serving_route::encode_request_header;
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::{
-    PServeEndpoint, PassSigner, ShardProvider, StoreShardProvider, TestReceiptKeySigner,
+    test_support::{self, TestEndpoint},
+    PassSigner, ServeTarget, ShardProvider, StoreShardProvider, TestReceiptKeySigner,
     RECEIPT_ENVELOPE_LEN, REQUEST_HEADER_NAME,
 };
 use shekyl_p_store::{BodyStore, StoreKey};
 use shekyl_types::ShardId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 /// The test persona's height and the in-gate anchor a requester at the
 /// same tip attaches (`tip − 720`).
@@ -45,18 +44,16 @@ fn shard(n: u64) -> ShardId {
     ShardId::from_raw(n)
 }
 
-async fn bind(provider: Arc<dyn ShardProvider>) -> (PServeEndpoint, Arc<TestReceiptKeySigner>) {
+async fn bind(provider: Arc<dyn ShardProvider>) -> (TestEndpoint, Arc<TestReceiptKeySigner>) {
     let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
         OWN_HEIGHT,
     )));
-    let ep = PServeEndpoint::bind(provider, Arc::clone(&signer) as Arc<dyn PassSigner>)
-        .await
-        .expect("bind endpoint");
+    let ep = test_support::bind(provider, Arc::clone(&signer) as Arc<dyn PassSigner>).await;
     (ep, signer)
 }
 
-async fn fetch(addr: SocketAddr, path: &str) -> Vec<u8> {
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+async fn fetch(target: &ServeTarget, path: &str) -> Vec<u8> {
+    let mut s = test_support::connect(target).await.expect("connect");
     let header = encode_request_header(&pass_request_header_bytes(
         shekyl_archival_retention::PassStream::Economy,
         &NONCE,
@@ -95,7 +92,7 @@ async fn served_shard_is_the_put_frame() {
     let provider = StoreShardProvider::new(Arc::new(store));
     let (ep, signer) = bind(Arc::new(provider)).await;
 
-    let response = fetch(ep.addr(), "/shard/0").await;
+    let response = fetch(ep.target(), "/shard/0").await;
     let (signature, body) = envelope_of(&response);
 
     verify_receipt_transcript(
@@ -125,11 +122,11 @@ async fn missing_shards_are_indistinguishable_404s() {
     store.put_shard(shard(0), FRAME).expect("put");
     let (ep, _) = bind(Arc::new(StoreShardProvider::new(Arc::new(store)))).await;
 
-    let never_held = fetch(ep.addr(), "/shard/1").await;
-    let unknown = fetch(ep.addr(), "/shard/77").await;
+    let never_held = fetch(ep.target(), "/shard/1").await;
+    let unknown = fetch(ep.target(), "/shard/77").await;
     assert_eq!(never_held, unknown);
     assert!(unknown.starts_with(b"HTTP/1.1 404 "), "not held is the 404");
-    let bad_route = fetch(ep.addr(), "/nope").await;
+    let bad_route = fetch(ep.target(), "/nope").await;
     assert!(bad_route.starts_with(b"HTTP/1.1 400 "));
     assert_eq!(ep.served_count(), 0);
     assert_eq!(ep.lookup_failure_count(), 0, "a refusal is not a failure");
@@ -142,7 +139,7 @@ async fn erase_makes_a_held_shard_an_ordinary_404() {
     store.erase_shard(shard(0)).expect("erase");
 
     let (ep, _) = bind(Arc::new(StoreShardProvider::new(Arc::new(store)))).await;
-    let gone = fetch(ep.addr(), "/shard/0").await;
+    let gone = fetch(ep.target(), "/shard/0").await;
     assert!(
         gone.starts_with(b"HTTP/1.1 404 "),
         "erase is a miss, not a store fault"
