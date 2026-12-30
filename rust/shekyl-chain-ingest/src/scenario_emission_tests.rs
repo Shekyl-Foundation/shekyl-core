@@ -176,7 +176,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     // (index 1) its fee — with the persona's join riding it.
     let persona = Persona::on(Network::Regtest, 1);
     let recipient = Recipient::persona(persona.keys());
-    let join = persona.join(shard_set(vec![0]), ENDPOINT);
+    let join = persona.join(shard_set(vec![0]), ENDPOINT, spender.network());
     let funding = spender.spend_coinbase_to(
         scenario.wallet(),
         BlockHeight::from_raw(FIRST_POST_COINBASE),

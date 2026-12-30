@@ -643,6 +643,7 @@ impl ChainReadFacts for StoreFacts {
                     bonded_total: record.bonded_total,
                     bad_interval_count: record.bad_intervals.len(),
                     last_served: whole_record_last_served(&maxima),
+                    exit_outputs: record.exit_outputs,
                 })
             }
         };

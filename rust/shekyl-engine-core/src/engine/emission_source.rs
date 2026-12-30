@@ -36,7 +36,7 @@
 use std::fmt;
 
 use shekyl_archival_retention::{
-    settlement_epoch_at_height, BadInterval, ClaimantBondRecord, CreditPair, EmissionEpochSource,
+    connecting_epoch, BadInterval, ClaimantBondRecord, CreditPair, EmissionEpochSource,
     EpochCloseBond, EpochCloseInputs, EpochCloseShard, HoldingsDescriptor, HoldingsKind,
     ShardClose, ShardCloseWire, ShardSet,
 };
@@ -187,6 +187,12 @@ pub struct BondContext {
     /// The release-cooldown anchor. See [`ServeAnchor`] for why this is not an
     /// `Option<u64>`.
     pub last_served: ServeAnchor,
+    /// The hash of the release outputs the join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if its
+    /// outputs hash to it (CEN-J38). A record always has one, so a bond the
+    /// reply gives without it is refused at decode, never read as a zero
+    /// hash.
+    pub exit_outputs: shekyl_types::ExitOutputsHash,
 }
 
 impl BondContext {
@@ -221,12 +227,12 @@ pub struct EmissionClaimSource {
     /// from the same read (IG-Q84): which chain the record describes.
     pub tip_hash: BlockHash,
     /// The daemon's settled-epoch operand (same helper consensus uses),
-    /// **decode-enforced** equal to `settlement_epoch_at_height(chain_height)`
-    /// — so the step-1 window boundaries (which consume this field) and the
+    /// **decode-enforced** equal to [`connecting_epoch`] of the chain's count,
+    /// the epoch of the next block. The step-1 window boundaries (which consume this field) and the
     /// step-7 self-check / on-chain verify (which recompute settled from
-    /// `chain_height`) provably share one boundary basis. Step 1's window
-    /// bounds derive from this via the landed predicate functions — never
-    /// inline boundary arithmetic (§2 step 1).
+    /// `chain_height`) share that one basis. Step 1's window bounds derive
+    /// from this via the landed predicate functions — never inline boundary
+    /// arithmetic (§2 step 1).
     pub current_settled_epoch: u64,
     /// `None` when the daemon has no bond record for `p_id` — the builder
     /// refuses idle (`NoClaimableEpochs`), not an error.
@@ -415,9 +421,23 @@ impl EmissionClaimSource {
                         .map_or(ServeAnchor::OutsideWindow, |epoch| {
                             ServeAnchor::ServedAt(epoch.0)
                         }),
+                    exit_outputs: reply
+                        .exit_outputs
+                        .0
+                        .map(|hash| shekyl_types::ExitOutputsHash::from_bytes(hash.to_bytes()))
+                        .ok_or_else(|| {
+                            EmissionSourceError::Malformed(
+                                "a bond record without `exit_outputs`".into(),
+                            )
+                        })?,
                 })
             }
         };
+        if bond.is_none() && reply.exit_outputs.0.is_some() {
+            return Err(EmissionSourceError::Malformed(
+                "`exit_outputs` without a bond record".into(),
+            ));
+        }
         let epochs = reply
             .epoch
             .iter()
@@ -427,9 +447,10 @@ impl EmissionClaimSource {
         require_strictly_increasing(&epoch_ids, "epoch.id")?;
         // The wire carries the tip's height, an ordinal (IG-Q45); the record
         // keeps the chain's count, one more, computed here once.
-        let chain_height = reply.height.0.checked_add(1).ok_or_else(|| {
-            EmissionSourceError::Malformed("`height` is the last representable block".into())
-        })?;
+        let chain_count =
+            ChainCount::with_tip(BlockHeight::from_raw(reply.height.0)).ok_or_else(|| {
+                EmissionSourceError::Malformed("`height` is the last representable block".into())
+            })?;
         let current_settled_epoch = reply.settled_epoch.0;
         // The daemon derives both from one read, so the pair is redundant on
         // the wire — and the two boundary systems downstream split it: the
@@ -439,7 +460,9 @@ impl EmissionClaimSource {
         // loud `Malformed` refusal at the untrusted boundary, never a
         // cause-blind whole-batch `SelfCheckFailed` (deflated settled) or a
         // silently-forfeited claimable epoch (inflated settled).
-        let derived_settled = settlement_epoch_at_height(chain_height);
+        // The epoch of the next block on this chain, the one function the
+        // claim leg and the release leg use.
+        let derived_settled = connecting_epoch(chain_count).to_raw();
         if current_settled_epoch != derived_settled {
             return Err(EmissionSourceError::Malformed(format!(
                 "`settled_epoch` {current_settled_epoch} inconsistent with `height` {} \
@@ -451,7 +474,7 @@ impl EmissionClaimSource {
             // The typed-domain edge (rule 118): the count becomes a
             // ChainCount here, so no consumer can launder it into a
             // BlockHeight without naming which chain fact it means.
-            chain_height: ChainCount::from_raw(chain_height),
+            chain_height: chain_count,
             tip_hash: BlockHash::from_bytes(reply.hash.to_bytes()),
             current_settled_epoch,
             bond,

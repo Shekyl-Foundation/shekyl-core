@@ -190,11 +190,7 @@ argon2 = { version = "0.5", default-features = false, features = ["alloc", "zero
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 shekyl-curve-generators = { path = "../shekyl-curve-generators" }
-# `keccak256_to_scalar` for the classical Edwards-curve component of Shekyl
-# primary output-claim offset (`crate::output_claim`), relocated from
-# `shekyl-scanner` per `STAGE_1_PR_3_KEY_ENGINE.md` Commit 4a. V3.0
-# hardcodes index `0` for signing (`output_spend_offset_scalar`); see
-# `docs/completed/PRIMARY_CLAIM_DERIVATION_RENAME.md`.
+# `Commitment`, the Pedersen commitment the output masks open.
 shekyl-curve-primitives = { path = "../shekyl-curve-primitives" }
 # The onion keypair a persona bundle holds. Expansion and the public key
 # live in `shekyl-onion-key`, so the Tor control client can mint one

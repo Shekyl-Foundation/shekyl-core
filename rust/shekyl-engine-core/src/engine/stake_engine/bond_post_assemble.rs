@@ -42,7 +42,7 @@ use kameo::reply::ReplySender;
 
 use super::actor::StakeEngine;
 use super::bond::AssembledBondPost;
-use super::helpers::{construct_vouts_to_base, prepare_funding_inputs, ConstructedVouts};
+use super::helpers::{construct_vouts_to, prepare_funding_inputs, ConstructedVouts, VoutPayee};
 use super::proving::{answer, prove_spend, Proving, SpendFinish};
 use super::release::AssembledReleasePost;
 use super::types::StakeEngineError;
@@ -98,6 +98,12 @@ pub(crate) enum BondSlotKey {
     /// A debit (Release): the bond's cold key, `bond_spend_sk`, which
     /// consensus requires (`archival_cold_authority_pin`) and which a
     /// serving host does not hold.
+    ///
+    /// A release's outputs are the ones its join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D4): built under the custody keys'
+    /// release key, both to their exit destination. So the key the caller
+    /// cannot leave out is this one, and [`prepare_bond_post`] reads the
+    /// rest from the custody half.
     BondSpend,
 }
 
@@ -168,24 +174,30 @@ pub(crate) fn prepare_bond_post(
     args: BondPostAssembleArgs<'_>,
 ) -> Result<(SpendProofRequest, BondPostRest), BondAssemblyError> {
     require_funding_inputs(args.funding.len())?;
-    let tx_key = shekyl_crypto_pq::TxKey::random()
-        .map_err(|e| BondAssemblyError::build("bond-post transaction key", e))?;
+    // A credit's vouts are confidential change to `P`, under a fresh key. A
+    // release's are its two registered outputs: the custody keys' release
+    // key, to their exit destination (`BondSlotKey::BondSpend`).
+    let (tx_key, payee) = match args.slot_key {
+        BondSlotKey::Identity => (
+            shekyl_crypto_pq::TxKey::random()
+                .map_err(|e| BondAssemblyError::build("bond-post transaction key", e))?,
+            VoutPayee::base(args.keys),
+        ),
+        BondSlotKey::BondSpend => (
+            args.keys.custody.release_tx_key(),
+            VoutPayee::exit(args.keys.custody.exit_destination()),
+        ),
+    };
 
     let ConstructedVouts {
         output_infos,
         output_keys,
         view_tags,
         tx_extra,
-        // Every bond-post vout is confidential change to `P`: their places
-        // name nothing.
+        // Every bond-post vout pays one recipient: their places name
+        // nothing.
         positions: _,
-    } = construct_vouts_to_base(
-        args.keys,
-        &tx_key,
-        &args.amounts,
-        args.output_site,
-        |_, _| {},
-    )?;
+    } = construct_vouts_to(&payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?;
 
     let prepared = prepare_funding_inputs(args.keys, args.funding)?;
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();

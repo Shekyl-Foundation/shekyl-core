@@ -51,6 +51,7 @@
 #![deny(unsafe_code)]
 
 pub mod block;
+pub mod exit_outputs;
 pub mod shard_frame;
 pub mod sync_body;
 pub mod transaction;

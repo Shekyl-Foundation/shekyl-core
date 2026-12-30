@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **Type the remaining raw heights and counts in `shekyl-engine-core`'s internal signatures (Rick, 2026-12-28).** #2130 typed the cadence path: `DaemonHealth::count` and `CadenceLeg::fire` take a `ChainCount`, and the connecting epoch is defined once over `ChainCount::next_height`. Elsewhere a raw `u64` still stands for both, and a count read as a tip is off by one block. Known: the body-store leg hands its runner the count, and `Engine::reconcile_bodies` names it `tip` and takes its epoch and its checked height from it; `EmissionClaimSource::chain_height` holds a `ChainCount`; the engine's callers of `settlement_epoch_at_height(u64)`. Falsify by: a sweep listing every `u64` parameter, field and return in the crate's internal signatures that holds a height or a count, each typed `BlockHeight` or `ChainCount` or named as a reason it stays raw.
+  - Owner: wallet lane, [height semantics](design/HEIGHT_SEMANTICS.md)
+  - Target: pre-genesis
+
 - **A rustdoc failure must not hide the test results (Rick, 2026-12-28).** In `rust-audit-test.yml`'s "Rust: audit, test, determinism" job, the rustdoc step (and the lint steps before it) runs before the test steps, so a failure there skips them. On #2118 a broken doc link stopped the job, and two failing `shekyl-harness-wallet` tests went unseen until the link was fixed. Run the test steps whatever the docs and lint steps decide: the job still fails on either, and no step is added or run twice. Falsify by: one run of a PR with a broken doc link and a failing test reports both.
   - Owner: the CI lane — [`CHAIN_FORGE.md`](design/CHAIN_FORGE.md) (`CF-R30`: where each check runs, and its cost)
   - Target: pre-genesis
@@ -569,6 +573,13 @@ Default. Lands before genesis if it should exist at launch.
 
 - **A release output's record binds the exit keys' anchor once the release pays the exit keys.** A release pays the persona's own base today (`construct_vouts_to_base`), so OKC-Q1 slice 2 binds the persona destination's anchor in its records (ruled 2026-12-26). Whichever of the registered exit outputs build (REO-D4) and OKC-Q1 slice 2 lands second makes each release output's record bind the exit keys' anchor (`derive_exit_claim_public_keys`, `PQ_OUTPUT_KEY_CUSTODY.md` §12.4). Falsify by a release on `dev` whose outputs pay the exit keys and whose records bind their anchor.
   - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) §3
+  - Target: pre-genesis
+
+- **A join that registered other outputs raises an alarm the person sees (STS-F26).** The wallet detects such a join at each sighting and at every open, logs it at warn with the slot, and sends no release for it (`REGISTERED_EXIT_OUTPUTS.md` REO-D4, #2097); the person is not yet told. The next PR builds the alarm condition, its wallet RPC view and the GUI half, before the alpha.14 cut (Rick, 2026-12-28). The condition does not clear by itself: the record is permanent, so it stays until the person acknowledges it or the bond is gone. Its text says the bond will pay keys this wallet does not hold and the machine that posted it is not to be trusted. Its name is `ExitRegistration` (Rick, 2026-12-28); the grammar lane confirms its wire keyword. Falsify by a wallet RPC reply on `dev` that names the slot of such a join.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) REO-D4
+  - Target: pre-genesis
+- **The open derives the expected exit-outputs hashes only for the slots the sighting watch covers.** `ExpectedExitOutputs::derive` runs over every slot of the probe-id cache, which is filled once per slot and never pruned, so the open's cost grows with every slot the wallet has ever watched: 7.9 ms a slot on a Pi 4, 261 ms at 33 slots (`REGISTERED_EXIT_OUTPUTS.md` REO-D4, #2097). Derive the hashes only for the slots the sighting watch covers, and state what bounds that set. To do after the open PRs land (Rick, 2026-12-28). Falsify by an open whose derived set is the watch's, with its bound stated in the design.
+  - Owner: `REO-` — [`REGISTERED_EXIT_OUTPUTS.md`](design/REGISTERED_EXIT_OUTPUTS.md) REO-D4
   - Target: pre-genesis
 
 - **Workspace-wide `deny_unknown_fields` on the remaining wallet-RPC params structs — the F-1 out-of-scope half.**

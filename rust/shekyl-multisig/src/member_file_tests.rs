@@ -2,6 +2,7 @@ use super::*;
 use rand::rngs::OsRng;
 use shekyl_address::multisig_address::HYBRID_KEM_PUBKEY_LEN;
 use shekyl_address::Network;
+use shekyl_crypto_pq::derivation::derive_group_transport_secret;
 use shekyl_crypto_pq::member_file_layout::{
     group_member_content_len_for, MemberFileLayout, MEMBER_FILE_LAYOUTS,
 };
@@ -57,7 +58,7 @@ fn secrets(envelope_secret: MultisigEnvelopeSecret) -> MemberSecrets {
             .unwrap(),
         member_kem_secret: HybridKemSecretKey::from_canonical_bytes(&[0x6B; HYBRID_KEM_SECRET_LEN])
             .unwrap(),
-        transport_secret: Zeroizing::new([0x5E; 32]),
+        transport_secret: derive_group_transport_secret(Network::Testnet, &[0x5E; 32]),
         envelope_secret,
     }
 }
@@ -112,7 +113,10 @@ fn member_file_round_trips() {
                 *original.to_canonical_bytes().unwrap()
             );
         }
-        assert_eq!(read.transport_secret(), original.transport_secret());
+        assert_eq!(
+            read.transport_secret().as_bytes(),
+            original.transport_secret().as_bytes()
+        );
         assert_eq!(
             read.envelope_secret().as_bytes(),
             original.envelope_secret().as_bytes()

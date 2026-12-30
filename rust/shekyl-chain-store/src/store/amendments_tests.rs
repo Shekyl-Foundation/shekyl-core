@@ -427,7 +427,7 @@ fn the_rust_only_tables_are_catalogued_last_and_named() {
     // that, `SO-D12`'s two draw-state tables after those, then the switch
     // PR's recorded proof-of-work, DRS-E5 PR-b's alternative bodies,
     // `SO-D12`'s Release journal, the support stream's three tables, and `SO-D12` increment 4c's bundle
-    // queue and body store, layout 37's own-bundle marks, and layout 38's
+    // queue and body store, layout 37's own-bundle marks, and layout 39's
     // member rows and shard closes last, so they hold the final slots in
     // that order.
     assert_eq!(ordinal.index() + 1, archival_len.index());

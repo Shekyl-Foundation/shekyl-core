@@ -13,7 +13,7 @@ use core::num::NonZeroU64;
 
 use crate::constants::{effective_settlement_epoch_blocks, SLASH_GRACE_EPOCHS, W2_EPOCH_DIVISOR};
 use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::{BlockHeight, SettlementEpoch};
+use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
 
 /// The epoch geometry over one [`SettlementEpochBlocks`]: which epoch a
 /// height sits in, where an epoch opens, closes and is slash-final, and
@@ -94,6 +94,19 @@ impl SettlementSchedule {
     #[must_use]
     pub const fn epoch_at_height(self, block_height: u64) -> u64 {
         block_height / self.seb()
+    }
+
+    /// The settlement epoch of the next block on a chain of `count` blocks:
+    /// [`Self::epoch_at`] of [`ChainCount::next_height`]. The connecting
+    /// epoch is defined here and nowhere else.
+    ///
+    /// A claim source gathered on that chain reports it as its settled
+    /// epoch, and a release built on it connects in it (`STAKE_LIFECYCLE.md`
+    /// §4, claims first). On the last block of an epoch the tip's own epoch
+    /// is one lower; a count names the next block, so it never is.
+    #[must_use]
+    pub const fn connecting_epoch(self, count: ChainCount) -> SettlementEpoch {
+        self.epoch_at(count.next_height())
     }
 
     /// [`Self::epoch_at_height`] in the typed domain: the settlement epoch

@@ -346,7 +346,8 @@ impl From<BuiltWeightFault> for BondAssemblyError {
 /// for the fee to price a bond post before it is built — before the persona
 /// is funded, in the stake's bond gate. The vin is `build_join_market_vin`'s
 /// over placeholder keys of their canonical lengths (the writer reads only
-/// their lengths) and a zero endpoint, bonded at `holdings`'s floor; the
+/// their lengths), a zero endpoint and a zero exit-outputs hash (fixed
+/// width), bonded at `holdings`'s floor; the
 /// floor's varint and the shard ids are the parts that vary.
 ///
 /// # Errors
@@ -364,11 +365,14 @@ pub(crate) fn join_market_input_len(
     let vin = shekyl_archival_retention::bond_wire::ArchivalBondPostVin::join_market(
         key(),
         [0; 32],
-        key(),
-        shekyl_types::archival::ReceiptSignPk::from_bytes(
-            [0; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
-        ),
-        [0; shekyl_archival_retention::ENDPOINT_BYTES],
+        shekyl_archival_retention::bond_wire::JoinMarketTerms {
+            bond_spend_pk: key(),
+            receipt_sign_pk: shekyl_types::archival::ReceiptSignPk::from_bytes(
+                [0; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
+            ),
+            endpoint: [0; shekyl_archival_retention::ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0; 32]),
+        },
         holdings.clone(),
         floor,
     );

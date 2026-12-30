@@ -351,7 +351,9 @@ mod tests {
     use rand::rngs::OsRng;
     use shekyl_address::multisig_address::{MultisigAddressPayload, HYBRID_KEM_PUBKEY_LEN};
     use shekyl_address::Network;
+    use shekyl_crypto_pq::account::SaltForKey;
     use shekyl_crypto_pq::claim_key::MemberClaimSeed;
+    use shekyl_crypto_pq::derivation::derive_group_transport_secret;
     use shekyl_crypto_pq::kem::{HybridKemSecretKey, HYBRID_KEM_SECRET_LEN};
     use shekyl_crypto_pq::multisig_blob::BLOB_VERSION_LEN;
     use shekyl_crypto_pq::multisig_envelope::{
@@ -413,7 +415,10 @@ mod tests {
                             &[0x6B; HYBRID_KEM_SECRET_LEN],
                         )
                         .unwrap(),
-                        transport_secret: Zeroizing::new([tag; 32]),
+                        transport_secret: derive_group_transport_secret(
+                            Network::Testnet,
+                            &[tag; 32],
+                        ),
                         envelope_secret,
                     },
                 )
@@ -431,7 +436,7 @@ mod tests {
     /// A file sealed under `transport` from arbitrary fields, signed by
     /// `signer`: what an insider holding the transport secret can write.
     fn craft(
-        transport: &[u8; 32],
+        transport: &SaltForKey<32>,
         fields: &EnvelopeFields<'_>,
         signer: &MultisigEnvelopeSecret,
     ) -> Vec<u8> {

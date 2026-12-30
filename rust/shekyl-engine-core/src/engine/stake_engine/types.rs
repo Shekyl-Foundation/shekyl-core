@@ -557,6 +557,31 @@ pub(crate) enum ReleaseNotReady {
         current_settlement_epoch: u64,
     },
 
+    /// The bond record registered the hash of other release outputs than
+    /// this release pays (CEN-J38, `REGISTERED_EXIT_OUTPUTS.md` REO-D3): the
+    /// chain would refuse it. Checked where consensus checks it, after the
+    /// cooldown, so a refusal here and a rejection there name one cause.
+    /// No block lifts it: the record keeps the hash until its bond is gone.
+    #[error(
+        "the bond record registered other release outputs than this persona's release pays; \
+         the release would be refused, so it is not sent"
+    )]
+    PaysUnregisteredOutputs,
+
+    /// The wallet's own check (`STAKING_SERVICE.md` STS-F26): the join the
+    /// bond watch sighted for this persona registered other release outputs
+    /// than the wallet's seed gives it. Decided by
+    /// [`ExitRegistration::sighting_matches`](crate::engine::bond_watch::ExitRegistration::sighting_matches),
+    /// which compares the sighted hash with the seed's, never with the hash
+    /// the custody keys pay. Its bond returns to keys this wallet does not
+    /// hold, so the release is not sent. Not consensus's: it reads the
+    /// wallet's own scan, never the node's record. No block lifts it.
+    #[error(
+        "this persona's join registered release outputs this wallet's seed does not give it, \
+         so its release is not sent"
+    )]
+    JoinRegisteredOtherOutputs,
+
     /// The persona's serving has no recorded end: it is not stopped, or its
     /// node's tip has not been read since its host stopped answering. An
     /// exit measures its last wait from that tip, so without it there is
@@ -582,6 +607,28 @@ pub(crate) enum ReleaseNotReady {
         served_until: BlockHeight,
         /// The block the bond record was read at.
         read_at: BlockHeight,
+    },
+
+    /// The claims-first evidence was read in an earlier settlement epoch than
+    /// the one this release would connect in. A release is first legal in the
+    /// block right after the fold that makes its last served epoch claimable
+    /// (the cooldown is the slash grace plus one), so evidence read before
+    /// that fold can have missed that epoch's claim. The exit waits for the
+    /// claim leg to read the chain again (`STAKE_LIFECYCLE.md` §4, claims
+    /// first).
+    ///
+    /// Not a consensus cause: the chain would admit the exit, and the persona
+    /// would then hold no coins to claim its last reward with.
+    #[error(
+        "the claims were read in settlement epoch {claims_read_in}, before epoch \
+         {release_epoch} the release would connect in, so the release waits"
+    )]
+    ClaimsReadInAnEarlierEpoch {
+        /// The settlement epoch of the chain state the claim leg read.
+        claims_read_in: u64,
+        /// The settlement epoch of the block the release would connect in,
+        /// read with the bond record.
+        release_epoch: u64,
     },
 }
 

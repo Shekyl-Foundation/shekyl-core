@@ -25,16 +25,20 @@
 //! `ReleaseRecordState::ensure_exit_ready`). From there the cooldown counts
 //! every pass the persona earned.
 //!
-//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1). The
-//! claim, the exit and the drain spend the same two coins, so each step waits
-//! for the claims the persona is owed: the cooldown runs at least one
-//! settlement close past its last served epoch, and with the wait above that
-//! epoch is the last one it earned in, so every epoch it earned is
-//! claimable by the time its `Release` can be legal, and the epoch-claim leg
-//! fires before this one. What this leg waits for is that leg's finding that
-//! nothing is owed ([`NoClaimOwed`]), not only for a claim already sent: a
-//! claim the node refused is owed again. After the exit the order holds once
-//! more, for a wallet whose claim could not be sent before it.
+//! **Claims first** (`MARKET_STAKE_ENTRY.md` SL-D13, build condition 1;
+//! `STAKE_LIFECYCLE.md` §4). The claim, the exit and the drain spend the same
+//! two coins, so each step waits for the claims the persona is owed. The
+//! cooldown is the slash grace plus one epoch, so the first block a `Release`
+//! can connect in is the block right after the fold that makes the persona's
+//! last served epoch claimable, and with the wait above that epoch is the
+//! last one it earned in. What this leg waits for is the epoch-claim leg's
+//! finding that nothing is owed ([`NoClaimOwed`]), not only for a claim
+//! already sent: a claim the node refused is owed again. The finding carries
+//! the epoch of the chain state it read, and the exit takes it only when that
+//! epoch is the one the exit would connect in or later
+//! (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`): read earlier, it was read
+//! before that fold. After the exit the order holds once more, for a wallet
+//! whose claim could not be sent before it.
 //!
 //! **A fully slashed persona** (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
 //! slashed persona exits with no release") has no release: its record's
@@ -59,14 +63,14 @@ use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, SlashedExit};
 use shekyl_operator_alarm::WatchedRows;
-use shekyl_types::{BlockCount, BlockHeight, PCanonicalId};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId};
 
 use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
 use super::super::daemon::synced_chain_facts::ChainAnchor;
 use super::super::drain_dispatch::DrainRequestError;
 use super::super::drain_orchestrator::NoExitOwed;
-use super::super::error::AmbiguousErrorKind;
+use super::super::error::{AmbiguousErrorKind, TerminalErrorKind};
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
@@ -96,17 +100,39 @@ enum NextLook {
     NextClose,
     /// A refusal that can lift at any block: a confirming bond post, a claim
     /// that holds the persona's coins, a pair not yet mature, a sealed exit, a syncing daemon, a race with another record, a user
-    /// operation in flight, or the persona's last passes still able to be
-    /// recorded.
+    /// operation in flight, the persona's last passes still able to be
+    /// recorded, or its claims read in an earlier epoch than the exit's.
     NextAdvance,
     /// A fault: a refusal no wait lifts by itself. Logged, and tried again on
     /// the next advance.
     Fault,
+    /// The release is not sent again this session: no block lifts the
+    /// refusal. The persona's join registered other outputs than the seed
+    /// gives (the record's, the wallet's own sighting, or the node's CEN-J38
+    /// rejection of what was sent). Logged at warn once. The next open checks
+    /// again: a node's refusal is no chain fact, so a wallet that changes
+    /// node is not held to one node's word.
+    Ended,
 }
+
+/// The consensus row that refuses a release whose outputs do not hash to
+/// its record's (`REGISTERED_EXIT_OUTPUTS.md` REO-D3). The census names it;
+/// the wallet does not link the rules crate, so the name is held equal to
+/// `shekyl_chain_rules::CenRow::J38` by `release_tests`.
+pub(super) const RELEASE_OUTPUTS_ROW: &str = "CEN-J38";
 
 /// When a refusal lifts, read off the seam's own arms.
 fn next_look(err: &ReleaseRequestError) -> NextLook {
     match err {
+        ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
+            ReleaseNotReady::PaysUnregisteredOutputs | ReleaseNotReady::JoinRegisteredOtherOutputs,
+        ))
+        | ReleaseRequestError::NoExpectedExitOutputs => NextLook::Ended,
+        ReleaseRequestError::Submit(BroadcastSubmitError::Submit(
+            SubmitterError::RejectedTerminal {
+                kind: TerminalErrorKind::ConsensusRule { row },
+            },
+        )) if row.as_str() == RELEASE_OUTPUTS_ROW => NextLook::Ended,
         ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
             ReleaseNotReady::CooldownNotElapsed { .. },
         )) => NextLook::NextClose,
@@ -114,7 +140,11 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
         // the tip its serving ended at, and that tip is read on an advance.
         ReleaseRequestError::Stake(
             StakeEngineError::ReleaseNotReady(
-                ReleaseNotReady::ServingEndNotRecorded | ReleaseNotReady::LastPassesInFlight { .. },
+                ReleaseNotReady::ServingEndNotRecorded
+                | ReleaseNotReady::LastPassesInFlight { .. }
+                // The claims were read in an earlier epoch: the claim leg
+                // reads the chain again on the next advance.
+                | ReleaseNotReady::ClaimsReadInAnEarlierEpoch { .. },
             )
             | StakeEngineError::Assembly(
                 BondAssemblyError::ReferenceResyncing { .. }
@@ -427,6 +457,11 @@ pub(super) struct ReleaseLegState {
     /// least that deep. Session-scoped: a reopened wallet reads it again and
     /// waits the depth from there.
     sightings: BTreeMap<PSlot, ChainAnchor>,
+    /// The stopped personas whose release ended this session
+    /// ([`NextLook::Ended`]): no block lifts the refusal, so the leg sends
+    /// nothing more for them. Session-scoped: a reopened wallet checks
+    /// again.
+    ended: BTreeSet<PSlot>,
 }
 
 /// Posts the exit of every persona the user stopped, once consensus admits
@@ -499,11 +534,14 @@ where
         WatchedRows::NONE
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let state = Arc::clone(&self.state);
         Box::pin(async move {
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(tip);
+            // The epoch of the next block on this chain: the one a claim
+            // source reports as settled, and the one a release built now
+            // connects in (`connecting_epoch`, defined once).
+            let settled = shekyl_archival_retention::connecting_epoch(count).to_raw();
             let Some(engine) = weak.upgrade() else {
                 return;
             };
@@ -578,6 +616,14 @@ where
                 found
             };
             for slot in candidates.owed {
+                if state
+                    .lock()
+                    .expect("release leg state lock")
+                    .ended
+                    .contains(&slot)
+                {
+                    continue;
+                }
                 let Some(claims) = claims_settled(slot) else {
                     only_close_waits = false;
                     continue;
@@ -623,7 +669,10 @@ where
                     }
                     Err(e) => e,
                 };
-                let look = next_look(&err);
+                let look = judge_exit_refusal(&state, slot, &err);
+                if look == NextLook::Ended {
+                    continue;
+                }
                 if look != NextLook::NextClose {
                     only_close_waits = false;
                 }
@@ -790,6 +839,31 @@ async fn note_if_final<S, D, L, E, R, P>(
 
 /// Log a fault at warn the first time a slot is refused with this wording, and
 /// at debug while it repeats.
+/// When `slot`'s refused exit is looked at again ([`next_look`]). A refusal
+/// no block lifts ends the release for the session: the slot joins
+/// [`ReleaseLegState::ended`], which the leg skips, and the refusal is logged
+/// at warn once.
+fn judge_exit_refusal(
+    state: &std::sync::Mutex<ReleaseLegState>,
+    slot: PSlot,
+    err: &ReleaseRequestError,
+) -> NextLook {
+    let look = next_look(err);
+    if look == NextLook::Ended {
+        state
+            .lock()
+            .expect("release leg state lock")
+            .ended
+            .insert(slot);
+        tracing::warn!(
+            p_slot = slot.index(),
+            error = %err,
+            "staking: a stopped persona's release is not sent again this session"
+        );
+    }
+    look
+}
+
 fn log_fault(
     state: &std::sync::Mutex<ReleaseLegState>,
     slot: PSlot,

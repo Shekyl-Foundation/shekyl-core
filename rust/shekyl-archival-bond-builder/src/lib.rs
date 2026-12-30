@@ -72,6 +72,7 @@ use shekyl_archival_retention::{
 };
 use shekyl_crypto_pq::archival_p::BondPostKeys;
 use shekyl_ct_balance::{InputTerm, OutputTerm};
+use shekyl_types::ExitOutputsHash;
 use shekyl_units::AtomicUnits;
 
 /// A constructed JoinMarket bond-post `vin`.
@@ -165,6 +166,12 @@ impl ReleaseVin {
 /// canonical Ed25519 + FN-DSA-1024 public key. A derived key does, by
 /// construction of its type.
 ///
+/// The post registers `exit_outputs`, the hash of the release's two outputs
+/// built ahead (`REGISTERED_EXIT_OUTPUTS.md` REO-D1, REO-D4). The caller
+/// computes it from the slot's exit keys and release key; the release that
+/// returns this bond must pay outputs that hash to it (CEN-J38), so a wrong
+/// value here leaves the bond unreleasable.
+///
 /// The constructed `vin` is accepted by
 /// [`shekyl_archival_retention::verify_join_market_bond_post`] with
 /// `record_exists == false` by construction. On-chain authorization is the
@@ -180,6 +187,7 @@ pub fn build_join_market_vin(
     keys: BondPostKeys<'_>,
     holdings: HoldingsDescriptor,
     endpoint: [u8; ENDPOINT_BYTES],
+    exit_outputs: ExitOutputsHash,
 ) -> Result<JoinMarketVin, BondBuildError> {
     let floor = bond_floor(&holdings, shekyl_archival_retention::archival_params());
     if floor == 0 {
@@ -230,9 +238,12 @@ pub fn build_join_market_vin(
     let vin = ArchivalBondPostVin::join_market(
         hybrid_public_key,
         p_canonical_id,
-        bond_spend_pk,
-        receipt_sign_pk,
-        endpoint,
+        shekyl_archival_retention::bond_wire::JoinMarketTerms {
+            bond_spend_pk,
+            receipt_sign_pk,
+            endpoint,
+            exit_outputs,
+        },
         holdings,
         floor,
     );

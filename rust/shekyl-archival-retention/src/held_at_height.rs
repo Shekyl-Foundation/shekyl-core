@@ -193,6 +193,7 @@ mod tests {
                 [0x0c; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
             join_settlement_epoch: epoch(2),
             bonded_total: AtomicUnits::from_raw(2),
             holdings,

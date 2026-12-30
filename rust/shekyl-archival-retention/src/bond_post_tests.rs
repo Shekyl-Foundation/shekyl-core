@@ -13,9 +13,12 @@ fn valid_join_vin() -> ArchivalBondPostVin {
     ArchivalBondPostVin::join_market(
         vec![0xAB; 64],
         [0x11; 32],
-        vec![0xE5; 64],
-        crate::ReceiptSignPk::from_bytes([0x5C; crate::RECEIPT_SIGN_PK_LEN]),
-        [0xEE; ENDPOINT_BYTES],
+        crate::bond_wire::JoinMarketTerms {
+            bond_spend_pk: vec![0xE5; 64],
+            receipt_sign_pk: crate::ReceiptSignPk::from_bytes([0x5C; crate::RECEIPT_SIGN_PK_LEN]),
+            endpoint: [0xEE; ENDPOINT_BYTES],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
+        },
         HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::new(vec![7, 42]).unwrap(),

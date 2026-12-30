@@ -25,7 +25,9 @@ use shekyl_chain_rules::harness::fixture;
 use shekyl_chain_rules::{Candidate, ChainValid, Corrupt, RuleSet};
 use shekyl_crypto_pq::held_key_image::HeldKeyImage;
 use shekyl_crypto_pq::CryptoError;
-use shekyl_harness_spender::{complete_tree, first_spending_height, Linked, PostedBond, Spender};
+use shekyl_harness_spender::{
+    complete_tree, first_spending_height, Linked, MinerWallet, PostedBond, Spender,
+};
 use shekyl_harness_wallet::coinbase::repay;
 use shekyl_types::{BlockHash, BlockHeight, KeyImage};
 use shekyl_units::AtomicUnits;
@@ -365,7 +367,7 @@ impl Grown {
     pub(in super::super) fn join(&mut self, slot: u32) -> Transaction {
         let coinbase = self.next_coinbase();
         let persona = self.identity.persona(slot);
-        let bond = persona.join(complete_tree(), JOIN_ENDPOINT);
+        let bond = persona.join(complete_tree(), JOIN_ENDPOINT, self.spender.network());
         self.spend_posting(coinbase, 0, Some(&bond))
     }
 
@@ -378,6 +380,7 @@ impl Grown {
         let bond = persona.join(
             shekyl_harness_spender::shard_set(shards.to_vec()),
             JOIN_ENDPOINT,
+            self.spender.network(),
         );
         self.spend_posting(coinbase, 0, Some(&bond))
     }
@@ -490,7 +493,7 @@ impl Grown {
         let tx = proved
             .entry(key)
             .or_insert_with(|| {
-                let miner = self.identity.miner();
+                let miner = MinerWallet::harness();
                 let connecting = BlockHeight::from_raw(connecting);
                 match (coinbases, bond) {
                     (&[coinbase], bond) => self.spender.spend_coinbase_posting(
@@ -772,7 +775,7 @@ impl Grown {
             return;
         };
         let through = BlockHeight::from_raw(through);
-        let wallet = self.identity.miner();
+        let wallet = MinerWallet::harness();
         while self.held_coinbases.next() <= through {
             let height = self.held_coinbases.next();
             let opened = self.spender.coinbase_key_image(wallet, height);
@@ -825,7 +828,7 @@ pub(in super::super) fn endow_genesis(genesis: &mut Candidate) {
     assert!(
         repay(
             &mut genesis.block.miner_transaction,
-            Identity::Harness.miner().recipient(),
+            MinerWallet::harness().recipient(),
             genesis_endowment(),
         ),
         "the fixture's genesis coinbase is one `repay` prices"

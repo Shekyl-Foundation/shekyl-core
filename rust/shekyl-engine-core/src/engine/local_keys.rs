@@ -37,10 +37,8 @@
 //! `D = b*G` (`AllKeysBlob::spend_pk`). Signing uses the matching witness
 //! `x = ho + b` — the **base** spend key, **no claim offset** — via
 //! [`SignerSecrets::source_secrets_bundle`]. (A witness of
-//! `x = ho + b + m₀` has no matching `m₀·G` in the on-chain output key and
-//! breaks the SAL open; see `output_claim` module docs. The `m₀`
-//! derivation is retained genesis-locked only as the future multi-account
-//! substrate, with no V3.0 production caller.)
+//! `x = ho + b + m` for any offset `m` has no matching `m·G` in the
+//! on-chain output key and breaks the SAL open.)
 //!
 //! # Output handles
 //!

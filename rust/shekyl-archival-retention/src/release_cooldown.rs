@@ -375,6 +375,129 @@ mod tests {
         assert!(last_passes_recorded(stopped, stopped, short));
     }
 
+    /// The first block above `after` that a `Release` with cooldown anchor
+    /// `anchor` can connect in, by [`release_cooldown_elapsed`] on each
+    /// connecting height's epoch (CEN-J16 judges the block it connects in).
+    fn first_release_block(
+        anchor: u64,
+        after: u64,
+        schedule: SettlementSchedule,
+        params: &crate::ArchivalParams,
+    ) -> u64 {
+        let mut h = after + 1;
+        let boundary = schedule.open_height(anchor + params.release_cooldown_epochs);
+        if h < boundary {
+            assert!(!release_cooldown_elapsed(
+                Some(anchor),
+                schedule.epoch_at_height(boundary - 1),
+                params
+            ));
+            h = boundary;
+        }
+        assert!(release_cooldown_elapsed(
+            Some(anchor),
+            schedule.epoch_at_height(h),
+            params
+        ));
+        h
+    }
+
+    /// **Every epoch a stopped persona served is claimable by the first block
+    /// its `Release` can connect in** (`STAKE_LIFECYCLE.md` §4, claims first).
+    /// So claims first need not count an epoch served and not yet settled.
+    ///
+    /// On the shipped schedule, at both ends of the band the W₂ pin admits,
+    /// and on levered regtest epochs with and without a response window: the
+    /// persona's last pass is drawn at `d`, any block of its last epoch `A`,
+    /// and its host goes down at `d` (the worst case is `d = last_block(A)`).
+    ///
+    /// 1. The pass is recorded by `d + L + W₂`, at or before the block that
+    ///    folds `A`, so `Σwork(A)` counts it. That row is CEN-J23's citing
+    ///    gate: `A` is claimable from the block after the fold.
+    /// 2. The producer reads the record from [`last_passes_recorded_from`],
+    ///    where the cooldown anchor counts that pass: it is `A`.
+    /// 3. The first block a `Release` can connect in after that read is at
+    ///    or after the first block a claim of `A` can.
+    /// 4. The pins leave one cooldown, the slash grace plus one, and at it
+    ///    the two first blocks are the same block: no slack.
+    ///
+    /// Red edit: read the record at `d`, dropping the producer's wait. The
+    /// read misses the late pass and anchors on the persona's previous epoch,
+    /// and at `d = last_block(A)` the `Release` is legal in the next block,
+    /// a whole epoch before `A` is claimable.
+    #[test]
+    fn every_served_epoch_is_claimable_by_the_first_block_a_release_can_join() {
+        let shipped = crate::ArchivalParams::SHIPPED;
+        assert_eq!(shipped.validate(), Ok(()));
+        assert_eq!(
+            shipped.release_cooldown_epochs,
+            crate::constants::SLASH_GRACE_EPOCHS + 1,
+            "the two cooldown pins leave exactly the slash grace plus one"
+        );
+        let band_ends = [
+            crate::constants::W2_MIN_DEFENSIBLE_BLOCKS * crate::constants::W2_EPOCH_DIVISOR,
+            crate::constants::W2_MAX_DEFENSIBLE_BLOCKS * crate::constants::W2_EPOCH_DIVISOR,
+        ];
+        for seb in band_ends {
+            let params = crate::ArchivalParams {
+                settlement_epoch_blocks: seb,
+                ..shipped
+            };
+            assert_eq!(params.validate(), Ok(()), "{seb} is inside the pins");
+        }
+        // The epoch the persona served last; it also served the one before.
+        let served = 3;
+        for seb in [
+            2,
+            crate::constants::W2_EPOCH_DIVISOR - 1,
+            crate::constants::W2_EPOCH_DIVISOR,
+            100,
+            band_ends[0],
+            band_ends[1],
+            shipped.settlement_epoch_blocks,
+        ] {
+            let params = crate::ArchivalParams {
+                settlement_epoch_blocks: seb,
+                ..shipped
+            };
+            let schedule = params.schedule();
+            let reach = match late_pass_reach(schedule) {
+                LatePassReach::NoWindow => 0,
+                LatePassReach::Blocks(blocks) => blocks,
+                LatePassReach::Unrepresentable => panic!("{seb}: the reach fits"),
+            };
+            let fold = schedule.slash_deadline_height(served);
+            let first_claimable = fold + 1;
+            assert_eq!(
+                schedule.open_height(served + params.release_cooldown_epochs),
+                first_claimable,
+                "{seb}: a Release is first legal in the block a claim of `A` is"
+            );
+            for d in schedule.open_height(served)..=schedule.last_block(served) {
+                let recorded_by = d + reach;
+                assert!(
+                    recorded_by <= fold,
+                    "{seb}, stop {d}: the last pass is recorded by {recorded_by}, after the fold \
+                     at {fold}"
+                );
+                let read_at = last_passes_recorded_from(BlockHeight::from_raw(d), schedule)
+                    .expect("the reach fits")
+                    .to_raw();
+                let anchor = if read_at >= recorded_by {
+                    served
+                } else {
+                    served - 1
+                };
+                let release = first_release_block(anchor, read_at, schedule, &params);
+                assert!(
+                    release >= first_claimable,
+                    "{seb}, stop {d}: a Release connects at {release}, and `A` is claimable from \
+                     {first_claimable}"
+                );
+            }
+        }
+    }
+
     /// A stop so high the reach does not fit refuses; it never wraps to an
     /// early height.
     #[test]

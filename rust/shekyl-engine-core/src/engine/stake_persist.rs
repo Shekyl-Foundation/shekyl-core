@@ -307,7 +307,7 @@ pub(crate) fn reconcile_phantom_bonded_slots<E>(
         // with it. `Present` supersedes the sighting: the P-scan's own
         // evidence now carries the match, so the bridge is pruned.
         let verdict = match staking.bond_sightings.get(&slot) {
-            Some(&sighted_at) => evidence.reconcile(id, sighted_at),
+            Some(sighted) => evidence.reconcile(id, sighted.height),
             None => evidence.reconcile_full_scan(id),
         };
         match verdict {

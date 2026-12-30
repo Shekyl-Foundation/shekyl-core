@@ -20,8 +20,11 @@ use shekyl_archival_retention::{
     ArchivalBondPostVin, BondKind, BondPostKind as RetentionKind, HoldingsDescriptor, HoldingsKind,
     ParentStateHoldings, ShardClose, ShardSet,
 };
+use shekyl_crypto_pq::exit_outputs::exit_outputs_hash;
+use shekyl_network::ChainNetwork;
 use shekyl_types::archival::{BondRecord, Holdings};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
+use shekyl_wire::exit_outputs::release_exit_outputs;
 use shekyl_wire::transaction::{BondPost, Holdings as WireHoldings, PqcAuth};
 use shekyl_wire::{Ct, Input};
 
@@ -214,6 +217,25 @@ impl Rule for J16 {
     const ROW: CenRow = CenRow::J16;
 }
 
+/// CEN-J38: a Release pays the outputs its join registered
+/// (`REGISTERED_EXIT_OUTPUTS.md` REO-D3; `STAKING_SERVICE.md` STS-Q12). The
+/// hash of the release's two outputs' amount-free parts
+/// ([`release_exit_outputs`], [`exit_outputs_hash`] under the chain's
+/// network id) equals the record's `exit_outputs`, which the join wrote
+/// and no post writes again. A release whose outputs are missing a field
+/// refuses here, never indexes (rule 44), though CEN-H21 and CEN-I19 have
+/// held the shape before this runs.
+///
+/// After J13 and J16, so their refusals keep their names: a release that
+/// is on time and pays the wrong outputs is a different failure from one
+/// that is early. A pure check over the record J16 already read: no state
+/// of its own and no second copy of the record (REO-D4 point 5).
+pub(crate) struct J38;
+
+impl Rule for J38 {
+    const ROW: CenRow = CenRow::J38;
+}
+
 /// CEN-J18: a Reinstate post against the record — the retention crate's
 /// [`verify_reinstate_bond_post`], the function the C++ called through
 /// its FFI, deleted by `DEL-008` (`blockchain.cpp:4576–4591` at the cut).
@@ -230,13 +252,13 @@ impl Rule for J18 {
     const ROW: CenRow = CenRow::J18;
 }
 
-const POST_ROWS: [CenRow; 5] = [J13::ROW, J14::ROW, J15::ROW, J16::ROW, J18::ROW];
+const POST_ROWS: [CenRow; 6] = [J13::ROW, J14::ROW, J15::ROW, J16::ROW, J38::ROW, J18::ROW];
 
-/// CEN-J13, J14, J15, J16 and J18 as one sequence over the one bond post
-/// of a [`TxClass::BondPost`] transaction, in the C++'s **per-kind order**
-/// (`blockchain.cpp`, the three arms of its bond-post check): a JoinMarket
-/// is J14, J15, then J13; a Release is J13 then J16; a Reinstate is J18
-/// then J13. The order is the row a post failing two of them refuses on,
+/// CEN-J13, J14, J15, J16, J38 and J18 as one sequence over the one bond
+/// post of a [`TxClass::BondPost`] transaction, in the C++'s **per-kind
+/// order** (`blockchain.cpp`, the three arms of its bond-post check): a
+/// JoinMarket is J14, J15, then J13; a Release is J13, J16, then J38 (which
+/// has no C++ ancestor); a Reinstate is J18 then J13. The order is the row a post failing two of them refuses on,
 /// and the C++'s is the one a conformance trip reproduces. Every other
 /// class records the five rows vacuous. A refusal names the post's vin
 /// ([`Locus::Input`]).
@@ -272,8 +294,8 @@ const POST_ROWS: [CenRow; 5] = [J13::ROW, J14::ROW, J15::ROW, J16::ROW, J18::ROW
 /// J16's serving reads; [`ViewRead::Corrupt`] from J15's predicate when
 /// the fold counts a shard closed that no height closed
 /// ([`crate::Corrupt::ShardCloseUnplaced`]).
-pub(crate) fn judge_bond_post<'id, N, V: ChainView<'id>>(
-    cx: &TxContext<'_, N>,
+pub(crate) fn judge_bond_post<'id, V: ChainView<'id>>(
+    cx: &TxContext<'_, ChainNetwork>,
     view: &V,
     rule_set: &RuleSet,
     coverage: &mut RuleCoverage,
@@ -299,7 +321,7 @@ pub(crate) fn judge_bond_post<'id, N, V: ChainView<'id>>(
                     judge_join_market(view, rule_set, &arm, pqc_auths, input, locus)?
                 }
                 BondArm::Release { .. } => {
-                    judge_release(view, rule_set, &arm, pqc_auths, input, locus)
+                    judge_release(cx, view, rule_set, &arm, pqc_auths, input, locus)
                         .map_err(ViewRead::View)?
                 }
                 BondArm::Reinstate { .. } => {
@@ -414,10 +436,12 @@ fn holding_admissible<'id, V: ChainView<'id>>(
     Ok(check_admission(holdings, &parent_state(&gathered)).is_ok())
 }
 
-/// Release, J13 then J16 (`blockchain.cpp:4515`, `:4542`). The pin is gated
-/// on the record, as the C++ gates it on `have_record`: with no record J13
-/// does not run, missing slot included, and J16 refuses `RecordMissing`.
+/// Release, J13, J16, then J38 (`blockchain.cpp:4515`, `:4542`; J38 has no
+/// C++ ancestor). The pin is gated on the record, as the C++ gates it on
+/// `have_record`: with no record J13 does not run, missing slot included,
+/// and J16 refuses `RecordMissing`. J38 reads the record J16 read.
 fn judge_release<'id, V: ChainView<'id>>(
+    cx: &TxContext<'_, ChainNetwork>,
     view: &V,
     rule_set: &RuleSet,
     arm: &BondArm<'_>,
@@ -448,7 +472,25 @@ fn judge_release<'id, V: ChainView<'id>>(
     if !release_terms_hold(view, rule_set, &vin, record.as_ref())? {
         return Ok(Err(InvalidBlock::new(J16::ROW, locus)));
     }
+    // J16 refuses a release with no record (`RecordMissing`); a record
+    // absent here would be J16 passing one, and refuses under J16 rather
+    // than letting J38 pass by having nothing to compare.
+    let Some(record) = record else {
+        return Ok(Err(InvalidBlock::new(J16::ROW, locus)));
+    };
+    if !pays_registered_outputs(cx, &record) {
+        return Ok(Err(InvalidBlock::new(J38::ROW, locus)));
+    }
     Ok(Ok(()))
+}
+
+/// J38's body: the release's two outputs hash, under the chain's network
+/// id, to the hash its join registered. A release whose outputs cannot be
+/// read is not paying them.
+fn pays_registered_outputs(cx: &TxContext<'_, ChainNetwork>, record: &BondRecord) -> bool {
+    release_exit_outputs(cx.tx).is_some_and(|outputs| {
+        exit_outputs_hash(cx.network().id(), &outputs) == record.exit_outputs
+    })
 }
 
 /// Reinstate, J18 then J13 (`blockchain.cpp:4581`, `:4607`). The terms do
@@ -642,15 +684,11 @@ pub(crate) fn retention_vin(arm: &BondArm<'_>) -> Option<ArchivalBondPostVin> {
         WireHoldings::CompleteTree => (HoldingsKind::CompleteTree, ShardSet::empty()),
     };
     let kind = match arm {
-        BondArm::JoinMarket {
-            bond_spend_pk,
-            receipt_sign_pk,
-            endpoint,
-            ..
-        } => BondKind::JoinMarket {
-            bond_spend_pk: bond_spend_pk.to_vec(),
-            receipt_sign_pk: (*receipt_sign_pk).clone(),
-            endpoint: *endpoint,
+        BondArm::JoinMarket { terms, .. } => BondKind::JoinMarket {
+            bond_spend_pk: terms.bond_spend_pk.to_vec(),
+            receipt_sign_pk: terms.receipt_sign_pk.clone(),
+            endpoint: terms.endpoint,
+            exit_outputs: *terms.exit_outputs,
         },
         BondArm::Release { .. } => BondKind::Release,
         BondArm::Reinstate { .. } => BondKind::Reinstate,

@@ -5,12 +5,10 @@
 
 //! Whose output it is, through the scanner: a solo wallet finds an output
 //! paid to its primary address, and does not find one paid to another
-//! wallet's keys or to a spend point derived from its own (FA-2: V3.0
+//! wallet's keys or to a spend point offset from its own (FA-2: V3.0
 //! claims the primary address only).
 
-use curve25519_dalek::constants::ED25519_BASEPOINT_TABLE;
-use curve25519_dalek::Scalar;
-use shekyl_crypto_pq::output_claim::output_spend_offset_scalar;
+use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 
 use crate::bench_fixtures::{
     fresh_tx_key, make_bench_wallet, scannable_block_for_recipient, BenchWalletKeys,
@@ -18,10 +16,6 @@ use crate::bench_fixtures::{
 };
 use crate::scan::ScannableBlock;
 use crate::Scanner;
-
-/// First claim index past the primary. V3.0 claims only index 0
-/// (`PRIMARY_CLAIM_INDEX_LE` in `shekyl_crypto_pq::output_claim`).
-const NON_PRIMARY_CLAIM_INDEX: u32 = 1;
 
 /// How many outputs `wallet`'s scanner finds in each block, in order.
 /// Consumes the wallet: `ViewPair` is wipe-on-drop and not `Clone`, and the
@@ -45,20 +39,14 @@ fn found_in(wallet: BenchWalletKeys, blocks: Vec<ScannableBlock>) -> Vec<usize> 
         .collect()
 }
 
-/// An output paid to `D + m_1·G` is not the wallet's, while one paid to
-/// bare `D` in the same scan is: the wallet's own KEM key opens both, and
-/// the recovered spend key decides.
+/// An output paid to `D + G` is not the wallet's, while one paid to bare
+/// `D` in the same scan is: the wallet's own KEM key opens both, and the
+/// recovered spend key decides.
 #[test]
-fn an_output_paid_to_a_derived_spend_point_is_not_this_wallets() {
+fn an_output_paid_to_an_offset_spend_point_is_not_this_wallets() {
     let wallet = make_bench_wallet();
     let primary = wallet.view_pair.spend();
-    // `make_bench_wallet` fixes the view scalar at these bytes; the offset
-    // is the one that scalar gives for the first non-primary claim index.
-    let view_scalar = Scalar::from_bytes_mod_order([0x07u8; 32]);
-    let offset = output_spend_offset_scalar(&view_scalar, &NON_PRIMARY_CLAIM_INDEX.to_le_bytes());
-    let derived = (primary + (&offset * ED25519_BASEPOINT_TABLE))
-        .compress()
-        .to_bytes();
+    let derived = (primary + ED25519_BASEPOINT_POINT).compress().to_bytes();
     assert_ne!(derived, primary.compress().to_bytes());
 
     let to_primary = scannable_block_for_recipient(

@@ -1022,7 +1022,7 @@ mod tests {
             ("archival_bundle_body", 46),
             // Layout 37: which queued bundles this node filed.
             ("archival_bundle_filed", 47),
-            // Layout 38 (CVP-D2, CVP-D4): the claim's persona view.
+            // Layout 39 (CVP-D2, CVP-D4): the claim's persona view.
             ("archival_market_member", 48),
             ("archival_shard_close", 49),
         ];

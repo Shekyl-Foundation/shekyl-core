@@ -2535,7 +2535,7 @@ async fn submit_already_in_chain_absurd_height_leaves_the_watchdog_horizon_reach
     let config = WatchdogConfig::production();
     let healthy = DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 20,
+        count: shekyl_types::ChainCount::from_raw(20),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     };
@@ -3289,8 +3289,16 @@ async fn real_tree_bond_post_proofs() -> RealTreeBondProofs {
     }];
 
     // ── Build the bond vin + the two change outputs ──────────────────
-    let built = build_join_market_vin(p_keys.bond_post_keys(), holdings.clone(), [0xEE; 32])
-        .expect("build JoinMarket vin");
+    let built = build_join_market_vin(
+        p_keys.bond_post_keys(),
+        holdings.clone(),
+        [0xEE; 32],
+        p_keys
+            .custody
+            .exit_outputs_hash()
+            .expect("the custody keys hash their release"),
+    )
+    .expect("build JoinMarket vin");
     assert_eq!(built.vin().bond_credit, floor);
     assert_eq!(built.vin().bond_debit, 0);
 

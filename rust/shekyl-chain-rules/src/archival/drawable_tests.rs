@@ -73,6 +73,7 @@ fn compact(persona: PCanonicalId, shards: &[u64], join: u64) -> (PCanonicalId, B
             bond_spend_pk: vec![0xb5; 4],
             receipt_sign_pk: key(persona),
             endpoint: [0xe0; 32],
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0u8; 32]),
             join_settlement_epoch: SettlementEpoch::from_raw(join),
             bonded_total: AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC * shards.len() as u64),
             holdings: held(shards, join),

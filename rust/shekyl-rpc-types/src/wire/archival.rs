@@ -155,6 +155,10 @@ crate::wire_object! {
         /// `null`: it never passed one, or its last pass is older than the
         /// window — for a release the two are one fact (CEN-J16).
         pub served_epoch: Nullable<Integer>,
+        /// The hash of the release's two outputs the join registered
+        /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if
+        /// its outputs hash to it (CEN-J38). `null`: no bond record.
+        pub exit_outputs: Nullable<HashHex>,
         pub epoch: Vec<Epoch>,
     }
 }

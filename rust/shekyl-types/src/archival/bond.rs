@@ -356,6 +356,12 @@ pub struct BondRecord {
     /// The 32-byte serving endpoint, written once at JoinMarket connect. Any
     /// 32 bytes — zero is a value the vin carried, not an absence.
     pub endpoint: [u8; 32],
+    /// The hash of the release's two outputs the join registered
+    /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): written once, at JoinMarket
+    /// connect, from the post the identity key signed, and never changed.
+    /// Release and Reinstate do not name it. The release that returns this
+    /// bond must pay outputs that hash to it (CEN-J38).
+    pub exit_outputs: crate::ExitOutputsHash,
     /// The settlement epoch the bond joined in.
     pub join_settlement_epoch: SettlementEpoch,
     /// Per-`P` bonded balance (gate-4 §4.1); equals `bond_floor(holdings)`

@@ -615,6 +615,8 @@ impl Fixtures for BondRecord {
                 [0x44; shekyl_types::archival::RECEIPT_SIGN_PK_LEN],
             ),
             endpoint: [0x33; 32],
+            // One fill of its own, after the endpoint (REO-D2).
+            exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x55; 32]),
             join_settlement_epoch: SettlementEpoch::from_raw(3),
             bonded_total: AtomicUnits::from_raw(1_000_000),
             holdings: Holdings::CompleteTree,

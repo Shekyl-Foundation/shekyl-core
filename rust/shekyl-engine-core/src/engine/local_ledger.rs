@@ -51,21 +51,29 @@ pub(crate) struct LedgerState {
     /// end step and by the watchdog's answer to a refusal, so both apply one
     /// rule.
     pub(crate) send_end: shekyl_engine_state::SendEndRule,
+    /// The hash of the release outputs each watched slot's join must
+    /// register, derived from the seed at open and never stored
+    /// ([`ExpectedExitOutputs`](super::bond_watch::ExpectedExitOutputs)).
+    /// The merge compares each sighting with it, and the release reads it.
+    pub(crate) expected_exit_outputs: super::bond_watch::ExpectedExitOutputs,
 }
 
 impl LedgerState {
     /// The opened wallet's state, with the session's send end rule
-    /// ([`Self::send_end`]). Nothing adopted yet this session.
+    /// ([`Self::send_end`]) and the hashes its seed gives its watched slots
+    /// ([`Self::expected_exit_outputs`]). Nothing adopted yet this session.
     pub(crate) fn new(
         ledger: WalletLedger,
         indexes: LedgerIndexes,
         send_end: shekyl_engine_state::SendEndRule,
+        expected_exit_outputs: super::bond_watch::ExpectedExitOutputs,
     ) -> Self {
         Self {
             ledger,
             indexes,
             slots_adopted_this_session: std::collections::BTreeSet::new(),
             send_end,
+            expected_exit_outputs,
         }
     }
 
@@ -78,6 +86,7 @@ impl LedgerState {
             super::pscan::end_date::send_end_rule(
                 shekyl_engine_state::WalletSafetyConstants::DEFAULTS.max_reorg_depth,
             ),
+            super::bond_watch::ExpectedExitOutputs::default(),
         )
     }
 

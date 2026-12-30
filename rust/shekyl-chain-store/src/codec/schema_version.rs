@@ -435,7 +435,15 @@ use super::{Canonical, CodecError};
 ///   never drop a mark, so the bump refuses it at open. `tables.snap`
 ///   gains the row. Rebuild from the block corpus, as at every bump.
 ///
-/// - `38` — the claim reads one persona's view
+/// - `38` — a bond records the hash of its release's two outputs
+///   (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): `bond_record` gains
+///   `exit_outputs`, 32 fixed-width bytes after `endpoint`, written once at
+///   JoinMarket connect. The record's length moves, so a `37` record does
+///   not decode under `38`; the bump refuses the file at open.
+///   `bond_record.snap` re-pins. Rebuild from the block corpus, as at every
+///   bump.
+///
+/// - `39` — the claim reads one persona's view
 ///   (`CLAIM_VERIFY_PERSONA_VIEW.md`, ruled 2026-12-27). Two Rust-only
 ///   tables are appended, `Excluded` from the audit digest like every
 ///   table LMDB never had: `archival_market_member`
@@ -444,14 +452,14 @@ use super::{Canonical, CodecError};
 ///   `archival_sigma_work` (CVP-D2); and `archival_shard_close`
 ///   (`shard → block height`, ordinal 49), the height of the block whose
 ///   archival fold closed the shard, written beside its `block_info` row
-///   (CVP-D4). No earlier row's bytes move, but a `37` file holds no member
+///   (CVP-D4). No earlier row's bytes move, but a `38` file holds no member
 ///   row or close row for what it connected, and a claim or a gather would
 ///   read those absences as faults, so the bump refuses it at open.
 ///   `tables.snap` gains the rows and `served_count.snap` is new. Rebuild
 ///   from the block corpus, as at every bump.
 ///
 /// [`FamilySet`]: crate::family_set::FamilySet
-pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(38);
+pub const SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(39);
 
 /// A layout version as stored in the `schema_version` cell.
 ///
@@ -508,10 +516,10 @@ mod tests {
         // Moves with every layout bump, on purpose: the history list above
         // this constant is the record, and this line is what makes a bump
         // without a history entry visible in review.
-        assert_eq!(SCHEMA_VERSION, SchemaVersion::new(37));
-        assert_eq!(SCHEMA_VERSION.encode(), [37, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(SCHEMA_VERSION, SchemaVersion::new(39));
+        assert_eq!(SCHEMA_VERSION.encode(), [39, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
-            SchemaVersion::decode(&[37, 0, 0, 0, 0, 0, 0, 0]),
+            SchemaVersion::decode(&[39, 0, 0, 0, 0, 0, 0, 0]),
             Ok(SCHEMA_VERSION)
         );
     }
