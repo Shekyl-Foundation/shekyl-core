@@ -523,6 +523,12 @@ members = [
     # crate to do it.
     "shekyl-heap-secret",
 
+    # The locked arena (SECRET_STORAGE.md LS-Q1, LS-Q2): the one crate that
+    # makes the operating system's calls to lock a secret's pages and keep
+    # them out of a core dump. Nothing links it yet; `shekyl-heap-secret`
+    # is built on it in the next change.
+    "shekyl-locked-pages",
+
     # Capability families (PWD-E9): the client speaks the protocol for any
     # owner. Archival-P's Tor and the daemon's are each an instance of the
     # shared supervisor (`shekyl-tor-supervisor`), with their own hosts —
