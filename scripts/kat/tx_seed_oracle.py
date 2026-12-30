@@ -52,6 +52,12 @@ hedge on a wallet's seed (`tx_seed_hedge.rs`):
     seed      = HKDF-SHA-512(salt = hedge_key, ikm = fresh)
                   .expand("shekyl/tx-seed-hedge-v1" ‖ intent, 32)
 
+A persona's hedge key comes from its custody seeds' wide spend seed, the
+`archival_out("spend_wide", ...)` of `address_derivation_v3_oracle.py`:
+
+    persona_hedge_key = HKDF-SHA-512(salt = salt_for(network), ikm = spend_wide)
+                          .expand("shekyl/persona-tx-seed-hedge-key-v1", 32)
+
 `frame` is `stdlib_cshake.py`'s, anchored there.
 
 Modes: with no flag it checks the pinned file (exit 0, 1 on a mismatch, 2
@@ -86,6 +92,7 @@ LABEL_TX_SEED_KEM_ROOT = b"shekyl/tx-seed-kem-root-v1"
 SALT_KEM_DERIVE = b"shekyl-output-kem-v1"
 LABEL_TX_SEED_HEDGE_KEY = b"shekyl/tx-seed-hedge-key-v1"
 LABEL_TX_SEED_HEDGE = b"shekyl/tx-seed-hedge-v1"
+LABEL_PERSONA_TX_SEED_HEDGE_KEY = b"shekyl/persona-tx-seed-hedge-key-v1"
 SPEND_INTENT = b"shekyl/tx-spend-intent-v1"
 SPEND_INTENT_OUTPUT = b"shekyl/tx-spend-intent-output-v1"
 MASTER_SEED_LEN = 64
@@ -199,6 +206,34 @@ HEDGE_CASES = [
 ]
 
 
+# Persona hedge keys: one master seed at two slots on one network (two
+# keys), and one slot on another network.
+PERSONA_CASES = [
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), 0),
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), 1),
+    ("mainnet", pattern(MASTER_SEED_LEN, 77, 11), 4294967295),
+]
+
+
+def persona_vectors() -> list:
+    out = []
+    for network, master, slot in PERSONA_CASES:
+        spend_wide = ad.archival_out("spend_wide", master, network, slot)
+        key = ad.hkdf512(ad.salt_for(network), spend_wide, LABEL_PERSONA_TX_SEED_HEDGE_KEY, 32)
+        out.append(
+            {
+                "network": network,
+                "master_seed_hex": master.hex(),
+                "p_slot": slot,
+                "spend_wide_hex": spend_wide.hex(),
+                "hedge_key_hex": key.hex(),
+            }
+        )
+    if out[0]["hedge_key_hex"] == out[1]["hedge_key_hex"]:
+        raise SystemExit("FAIL: two slots give one persona hedge key")
+    return out
+
+
 def hedge_vectors() -> dict:
     out = []
     for network, master, images, outputs, fee, fresh in HEDGE_CASES:
@@ -228,9 +263,12 @@ def hedge_vectors() -> dict:
             "a spend's intent, and the seed the hedge gives from the OS's draw. The first "
             "two vectors share a draw and differ in one key image. Written by "
             "scripts/kat/tx_seed_oracle.py; checked by shekyl-crypto-pq's tx_seed_hedge.rs "
-            "(the_hedge_matches_the_oracle)."
+            "(the_hedge_matches_the_oracle). persona_vectors are a persona's hedge key from "
+            "its custody seeds' wide spend seed, checked by archival_p_halves_tests.rs "
+            "(a_persona_hedge_key_matches_the_oracle)."
         ),
         "vectors": out,
+        "persona_vectors": persona_vectors(),
     }
 
 

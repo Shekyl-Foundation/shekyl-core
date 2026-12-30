@@ -27,10 +27,13 @@
 //! - **`fresh`** is 32 bytes from the OS. A failed draw is an error and
 //!   no key ([`crate::rng`]: a transaction seed is key material, so it
 //!   never falls back to zeros).
-//! - **`hedge_key`** ([`TxSeedHedgeKey`]) is derived once from the master
-//!   seed under the network's `salt_for`, and held by the key owner. An
-//!   observer who can predict `fresh` still does not hold it, so cannot
-//!   predict the seed.
+//! - **`hedge_key`** ([`TxSeedHedgeKey`]) is derived once under the
+//!   network's `salt_for` and held by whoever signs: the key owner's from
+//!   the master seed ([`LABEL_TX_SEED_HEDGE_KEY`]), a persona's from its
+//!   custody block's wide spend seed ([`LABEL_PERSONA_TX_SEED_HEDGE_KEY`]),
+//!   so the staking service, which holds the block and not the master
+//!   seed, holds it too. An observer who can predict `fresh` still does not
+//!   hold it, so cannot predict the seed.
 //! - **`intent`** ([`SpendIntent`]) is the spend's public statement: its key
 //!   images in the order the transaction carries them, each output's payee
 //!   and amount in the order the builder was handed them, and the fee. Two
@@ -55,6 +58,11 @@ use crate::tx_key::TX_KEY_LEN;
 /// HKDF-SHA-512 info for the hedge key, under `salt_for(network)` with
 /// the master seed as IKM (module docs).
 pub const LABEL_TX_SEED_HEDGE_KEY: &[u8] = b"shekyl/tx-seed-hedge-key-v1";
+
+/// HKDF-SHA-512 info for a persona's hedge key, under `salt_for(network)`
+/// with the persona's 64-byte wide spend seed as IKM (module docs). The
+/// slot is bound through the seed.
+pub const LABEL_PERSONA_TX_SEED_HEDGE_KEY: &[u8] = b"shekyl/persona-tx-seed-hedge-key-v1";
 
 /// HKDF-SHA-512 info prefix of a hedged seed: `info = label ‖ intent`
 /// (module docs).
@@ -90,6 +98,18 @@ impl TxSeedHedgeKey {
             master_seed,
             network,
             LABEL_TX_SEED_HEDGE_KEY,
+        ))
+    }
+
+    /// A persona's hedge key, from its custody seeds' 64-byte wide spend
+    /// seed (never the reduced scalar), once, where its custody keys are
+    /// built: the wallet's derivation and a loaded custody block give the
+    /// same key (Rick, 2026-12-29).
+    pub(crate) fn of_persona_spend_seed(spend_wide: &[u8; 64], network: Network) -> Self {
+        Self(SaltForKey::derive(
+            spend_wide,
+            network,
+            LABEL_PERSONA_TX_SEED_HEDGE_KEY,
         ))
     }
 
