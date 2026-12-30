@@ -1,0 +1,58 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-locked-pages"
+description = "The locked arena: a long-lived secret's bytes in pages locked out of swap and kept out of core dumps (SECRET_STORAGE.md LS-Q1, LS-Q2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# A slot is wiped through `zeroize`, whose writes the compiler keeps.
+zeroize = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# `mmap`, `mprotect`, `mlock`, `madvise`, `minherit`, `munmap`, `getrlimit`
+# and `sysconf`: the arena's mappings and what is asked of them.
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# `VirtualAlloc`, `VirtualProtect`, `VirtualLock`, `VirtualFree`, the
+# working-set calls and `GetSystemInfo` (Memory, Threading,
+# SystemInformation); `WerRegisterExcludedMemoryBlock` (ErrorReporting);
+# the dump step's reads of the error mode (Diagnostics_Debug) and the
+# `LocalDumps` policy (Registry).
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_ErrorReporting",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# A test child hardens itself as a shipped program does, then reads the
+# dump step back (`LS-Q5`).
+shekyl-process = { path = "../shekyl-process" }
+# The tests read a page's lock back with `QueryWorkingSetEx` (ProcessStatus)
+# and clear the error mode (Diagnostics_Debug).
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_ErrorReporting",
+  "Win32_System_Memory",
+  "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true
