@@ -56,4 +56,5 @@ mod transfer_pending_tx_tests;
 
 pub use engine::LocalPendingTx;
 pub(crate) use support::TreeSpendGate;
+pub(crate) use sweep::BuiltSweep;
 pub(crate) use types::{ConsumerHeldEntry, RescanRequest};
