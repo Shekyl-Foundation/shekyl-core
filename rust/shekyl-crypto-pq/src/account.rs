@@ -197,8 +197,10 @@ pub fn salt_for(net: Network) -> Vec<u8> {
 /// construction (`rust/shekyl-crypto-pq/tests/domain_binding.rs`).
 ///
 /// Only the `salt_for` derivations make one: [`derive_kem_d_z`], a persona's
-/// and a slot's exit `d_z` ([`crate::archival_p`]), and
-/// [`crate::derivation::derive_group_transport_secret`]. Two loaders read
+/// and a slot's exit `d_z` ([`crate::archival_p`]),
+/// [`crate::derivation::derive_group_transport_secret`], and the
+/// transaction-key store's seal and lookup keys
+/// ([`crate::tx_key_store::TxKeyStoreKeys::derive`]). Two loaders read
 /// back a key one of them made: [`SaltForKey::from_stored`], the multisig
 /// member file's 32-byte transport secret, and a loader private to this
 /// crate for the persona custody block's 64-byte ML-KEM `d_z`. A 64-byte key

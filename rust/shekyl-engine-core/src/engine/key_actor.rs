@@ -83,8 +83,8 @@ use shekyl_tx_builder::{PqcAuth, WireEncodeInput};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod key_set;
+pub(crate) mod tx_keys;
 use super::error::{KeyEngineError, KeyOwnerStopped};
-use super::ledger_owner::LedgerHandle;
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::owner_home::OwnerHome;
 use super::proof_bridge::{self, InboundProofRequest, OutboundProofRequest, ReserveProofRequest};
@@ -97,6 +97,7 @@ use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputPositions, TxSignatures, TxToSign,
 };
 use key_set::{ExitKeySets, KeySet, OutputCandidates, RecognizeOutputs, RecognizedOutput};
+use tx_keys::TxKeysHeld;
 
 // ---------------------------------------------------------------------------
 // Actor
@@ -115,6 +116,12 @@ pub(crate) struct KeyActor {
     /// The exit keys of the slots the bond watch covers, moved in at start
     /// ([`ExitKeySets`]).
     exit: ExitKeySets,
+    /// The keys of the transactions the wallet sent: its own file, written
+    /// and read only here (Rick, 2026-12-29; [`TxKeysHeld`]).
+    tx_keys: TxKeysHeld,
+    /// A test owner's store folder, removed with the owner.
+    #[cfg(test)]
+    _tx_keys_dir: Option<tempfile::TempDir>,
     /// How many scan steps this owner has taken, for the test that a
     /// signing waits for one step at most.
     #[cfg(test)]
@@ -124,11 +131,15 @@ pub(crate) struct KeyActor {
 /// OS thread name and ledger label of the key owner's runtime.
 const KEY_THREAD_NAME: &str = "sk-keys";
 
-/// What the key owner is started with: the wallet's checked keys and its
-/// exit keys. Both are moved in, and neither is ever sent again.
+/// What the key owner is started with: the wallet's checked keys, its
+/// exit keys and its transaction-key store. Each is moved in, and none is
+/// ever sent again.
 pub(crate) struct KeyActorArgs {
     pub(crate) keys: CheckedKeys,
     pub(crate) exit: ExitKeySets,
+    pub(crate) tx_keys: TxKeysHeld,
+    #[cfg(test)]
+    pub(crate) tx_keys_dir: Option<tempfile::TempDir>,
     #[cfg(test)]
     pub(crate) scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -142,6 +153,9 @@ impl Actor for KeyActor {
         Ok(Self {
             local: LocalKeys::from_keys_blob(args.keys),
             exit: args.exit,
+            tx_keys: args.tx_keys,
+            #[cfg(test)]
+            _tx_keys_dir: args.tx_keys_dir,
             #[cfg(test)]
             scanned: args.scanned,
         })
@@ -377,33 +391,25 @@ impl Message<GenerateReserveProof> for KeyActor {
 
 /// Actor message for OUTBOUND tx-proof generation: the key owner's
 /// transaction-key operation. Sent only by
-/// [`KeyEngineHandle::generate_outbound_proof`], which takes the send's
-/// journal row. See [`proof_bridge::generate_outbound_proof`].
+/// [`KeyEngineHandle::generate_outbound_proof`]. See
+/// [`proof_bridge::generate_outbound_proof`].
 pub(crate) struct GenerateOutboundProof {
     req: OutboundProofRequest,
-    ledger: LedgerHandle,
 }
 
 impl Message<GenerateOutboundProof> for KeyActor {
     type Reply = Result<Vec<u8>, ProofsError>;
 
-    /// Ask the ledger owner for the send's stored key, then sign.
-    ///
-    /// **Interim wait edge** (`OWNERSHIP_ROUND.md` `OW-R4`): this handler
-    /// waits on the ledger owner, which holds no handle to the key owner, so
-    /// there is no wait cycle. The key owner's other work waits behind that
-    /// one read, at most the ledger owner's longest step. The crypto lane's
-    /// derivation round ends the edge: the key owner then derives the key
-    /// from its own secret and the row, and asks the ledger nothing
-    /// (`docs/FOLLOWUPS.md`, the transaction key's derivation).
+    /// Read the send's key from the key owner's own file, then sign; the
+    /// key is checked against the transaction's public key and dropped. The
+    /// owner asks no other owner anything.
     async fn handle(
         &mut self,
         msg: GenerateOutboundProof,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let Some(tx_key) = msg.ledger.stored_tx_key(&msg.req.row).await? else {
-            return Err(ProofsError::TxSecretUnavailable);
-        };
+        let tx_key =
+            tx_keys::key_for_proof(self.tx_keys.read(&msg.req.txid.to_bytes()), msg.req.sent)?;
         proof_bridge::generate_outbound_proof(&tx_key, &msg.req)
     }
 }
@@ -480,7 +486,31 @@ impl KeyEngineHandle {
     /// the last handle goes; the wallet's close stops the owner first and
     /// waits for its wipe ([`Self::shutdown`]), and a home dropped without a
     /// close drops the owner's state, whose key material wipes on drop.
-    pub(crate) fn spawn(keys: CheckedKeys, exit: ExitKeySets, prover: ProverHandle) -> Self {
+    pub(crate) fn spawn(
+        keys: CheckedKeys,
+        exit: ExitKeySets,
+        tx_keys: TxKeysHeld,
+        prover: ProverHandle,
+    ) -> Self {
+        Self::spawn_with(
+            keys,
+            exit,
+            tx_keys,
+            prover,
+            #[cfg(test)]
+            None,
+        )
+    }
+
+    /// [`Self::spawn`], and under test the folder a test owner's store is
+    /// in, removed with the owner.
+    fn spawn_with(
+        keys: CheckedKeys,
+        exit: ExitKeySets,
+        tx_keys: TxKeysHeld,
+        prover: ProverHandle,
+        #[cfg(test)] tx_keys_dir: Option<tempfile::TempDir>,
+    ) -> Self {
         // Derive the public projection from `&keys` BEFORE moving it into the actor.
         let blob = keys.keys();
         let public = Arc::new(KeyPublicProjection {
@@ -503,6 +533,9 @@ impl KeyEngineHandle {
                 .send(KeyActor::spawn(KeyActorArgs {
                     keys,
                     exit,
+                    tx_keys,
+                    #[cfg(test)]
+                    tx_keys_dir,
                     #[cfg(test)]
                     scanned: scanned_steps,
                 }))
@@ -645,15 +678,64 @@ impl KeyEngineHandle {
         self.prover.shutdown().await;
     }
 
-    /// A key owner over a test's derived keys, with no exit keys: what a
-    /// test that scans through the key owner starts. Panics on keys open
+    /// A key owner over a test's derived keys, with no exit keys and an
+    /// empty transaction-key store in a folder of its own: what a test that
+    /// scans or sends through the key owner starts. Panics on keys open
     /// would refuse.
     #[cfg(test)]
     pub(crate) fn spawn_for_test(keys: shekyl_crypto_pq::account::AllKeysBlob) -> Self {
-        Self::spawn(
+        Self::spawn_test_store(
             CheckedKeys::check(keys).expect("a derived key set passes the open-time check"),
             ExitKeySets::none(),
             ProverHandle::spawn(),
+        )
+    }
+
+    /// [`Self::spawn`] over an empty transaction-key store in a folder of
+    /// its own, which lives as long as the key owner: what a test that
+    /// gives the key owner its own exit keys or prover starts.
+    #[cfg(test)]
+    pub(crate) fn spawn_test_store(
+        keys: CheckedKeys,
+        exit: ExitKeySets,
+        prover: ProverHandle,
+    ) -> Self {
+        let dir = tempfile::tempdir().expect("a test store's folder");
+        let tx_keys = TxKeysHeld::open(
+            dir.path().join("test.wallet.txkeys"),
+            shekyl_crypto_pq::tx_key_store::TxKeyStoreKeys::derive(
+                &[0x5a; 64],
+                shekyl_engine_file::Network::Testnet,
+            ),
+            false,
+        );
+        Self::spawn_with(keys, exit, tx_keys, prover, Some(dir))
+    }
+
+    /// A key owner over a test's derived keys whose transaction-key file
+    /// does not open (a folder stands at its path): the store is damaged,
+    /// and every key write is refused.
+    #[cfg(test)]
+    pub(crate) fn spawn_damaged_store_for_test(
+        keys: shekyl_crypto_pq::account::AllKeysBlob,
+    ) -> Self {
+        let dir = tempfile::tempdir().expect("a test store's folder");
+        let path = dir.path().join("test.wallet.txkeys");
+        std::fs::create_dir(&path).expect("a folder at the store's path");
+        let tx_keys = TxKeysHeld::open(
+            path,
+            shekyl_crypto_pq::tx_key_store::TxKeyStoreKeys::derive(
+                &[0x5a; 64],
+                shekyl_engine_file::Network::Testnet,
+            ),
+            false,
+        );
+        Self::spawn_with(
+            CheckedKeys::check(keys).expect("a derived key set passes the open-time check"),
+            ExitKeySets::none(),
+            tx_keys,
+            ProverHandle::spawn(),
+            Some(dir),
         )
     }
 
@@ -695,42 +777,26 @@ impl KeyEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Generate an OUTBOUND tx proof for the send `req.row` names: the
+    /// Generate an OUTBOUND tx proof for the send `req.txid`: the
     /// transaction-key operation (`OWNERSHIP_ROUND.md` package 3). Every use
-    /// of a send's transaction key is this operation, and it takes the send's
-    /// journal row ([`super::ledger_owner::SendRow`]).
+    /// of a send's transaction key is this operation.
     ///
-    /// The key owner fetches the key the ledger stored at dispatch
-    /// ([`LedgerHandle::stored_tx_key`]) inside its own handler and signs
-    /// with it: the key goes from the ledger owner to the key owner and
-    /// reaches no other task. A ledger that no longer holds it answers
-    /// [`ProofsError::TxSecretUnavailable`].
-    ///
-    /// **Open, interim: the crypto lane's derivation round** (a label, its
-    /// vectors and a spec). It derives the transaction key from the key
-    /// owner's own secret and the journal row, so the ledger stores no
-    /// transaction key, and the key owner's wait on the ledger owner
-    /// ([`GenerateOutboundProof`]'s handler, an `OW-R4` edge) ends.
+    /// The key owner reads the key from its own file
+    /// ([`tx_keys::TxKeysHeld::read`]) and signs with it: the key reaches no other
+    /// task, and the owner waits on no other owner. A file with no record
+    /// of the send answers by whether the journal holds it (`req.sent`):
+    /// `unrecorded` when it does, [`ProofsError::TxSecretUnavailable`] when
+    /// it does not ([`tx_keys::key_for_proof`]).
     ///
     /// Same inherent-method disposition as [`Self::generate_inbound_proof`].
     pub(crate) async fn generate_outbound_proof(
         &self,
         req: OutboundProofRequest,
-        ledger: &LedgerHandle,
     ) -> Result<Vec<u8>, ProofsError> {
         self.actor
-            .ask(GenerateOutboundProof {
-                req,
-                ledger: ledger.clone(),
-            })
+            .ask(GenerateOutboundProof { req })
             .await
-            .map_err(|err| match err {
-                SendError::HandlerError(refused) => refused,
-                SendError::ActorNotRunning(_)
-                | SendError::ActorStopped
-                | SendError::MailboxFull(_)
-                | SendError::Timeout(_) => KeyEngineError::KeyActorUnavailable.into(),
-            })
+            .map_err(|err| tx_keys::transport(err, KeyEngineError::KeyActorUnavailable.into()))
     }
 
     /// Sign the classical half of a wallet message signature (PR-SM-1).

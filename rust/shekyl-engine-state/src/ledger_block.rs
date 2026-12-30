@@ -73,9 +73,8 @@ use crate::{error::WalletLedgerError, transfer::TransferDetails};
 ///   F14 persisted awaiting-confirmation lock
 ///   (`DAEMON_SUBMIT_VERDICT.md` §2.6).
 /// - Version `9` adds `TransferDetails::spending_tx_hash` — the WI-RPC-3
-///   spend-quadruple leg (F-9): the confirmed spending txid recorded so
-///   `tx_meta.tx_keys` retention stays I-2-live for no-change outbound
-///   transactions.
+///   spend-quadruple leg (F-9): the confirmed spending txid of a
+///   no-change outbound transaction.
 /// - Version `10` removes
 ///   `TransferDetails::awaiting_confirmation` (PR-SJ-1b,
 ///   `WALLET_SEND_RECORD.md` P3-1a): the F14 lock is a journal-derived

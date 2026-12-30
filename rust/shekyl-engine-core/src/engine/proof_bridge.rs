@@ -16,13 +16,10 @@
 //! §3.2).
 //!
 //! The OUTBOUND tx proof signs with the transaction's own secret key, which
-//! the ledger stores today (`TxMetaBlock.tx_keys`). It also runs inside the
-//! key actor ([`generate_outbound_proof`]): the key owner's handler asks the
-//! ledger owner for the stored key, whose answer opens it into a wiped cell
-//! and moves it to the key owner without copying the seed, and no other
-//! task holds it. The crypto lane's derivation round removes it: the key
-//! owner then derives the key from its own secret and the send's journal
-//! row, and asks the ledger nothing.
+//! the key actor keeps in its own sealed file, `.wallet.txkeys` (Rick,
+//! 2026-12-29). It also runs inside the key actor
+//! ([`generate_outbound_proof`]): the key owner reads the one key from its
+//! file into a wiped cell, and no other task holds it.
 //!
 //! These bodies are shared free functions: tests exercise the same body
 //! directly against a `LocalKeys::from_test_seed` fixture and through the
@@ -37,8 +34,8 @@ use shekyl_proofs::reserve_proof::{self, ReserveOutputEntry};
 use shekyl_proofs::tx_proof::{self, OnChainOutput};
 
 use super::error::KeyEngineError;
-use super::ledger_owner::SendRow;
 use super::local_keys::LocalKeys;
+use super::pending::TxHash;
 use super::proofs::ProofsError;
 use super::proofs_chain_facts::ChainTx;
 
@@ -110,14 +107,18 @@ pub(crate) struct ReserveProofRequest {
 
 /// Actor request for an OUTBOUND tx proof: "this wallet's send paid the
 /// named address". The proof signs with the send's own transaction key,
-/// which the key owner asks the ledger owner for
+/// which the key owner reads from its own file
 /// ([`KeyEngineHandle::generate_outbound_proof`](super::key_actor::KeyEngineHandle::generate_outbound_proof)).
 pub(crate) struct OutboundProofRequest {
     /// The id of the network the proof is valid on (the signing envelope
     /// §2.3).
     pub network_id: NetworkId,
-    /// The send being proven: its journal row, as the ledger owner answered.
-    pub row: SendRow,
+    /// The transaction being proven.
+    pub txid: TxHash,
+    /// Whether the journal holds the send, as the ledger owner answered. A
+    /// wallet restored from its seed has no journal for the sends its key
+    /// file holds.
+    pub sent: bool,
     /// The transaction as the daemon serves it: its outputs and its public
     /// key.
     pub chain: ChainTx,
@@ -162,7 +163,7 @@ pub(crate) fn generate_outbound_proof(
     Ok(tx_proof::generate_outbound_proof_with_secrets(
         &req.network_id,
         tx_key,
-        &req.row.txid().to_bytes(),
+        &req.txid.to_bytes(),
         &req.address_bytes,
         &req.message,
         &recipient_outputs,

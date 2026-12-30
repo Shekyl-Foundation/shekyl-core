@@ -24,7 +24,7 @@ use shekyl_engine_core::{
     StakeFacade, StakeRequest,
 };
 use shekyl_engine_file::paths::keys_path_from;
-use shekyl_engine_file::SafetyOverrides;
+use shekyl_engine_file::{FamilyFile, SafetyOverrides};
 use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
 use shekyl_wallet_contract::wire_names;
 use shekyl_wallet_contract::StakingRecordState;
@@ -109,7 +109,9 @@ pub(crate) async fn create_wallet(
         }
         let base = wallet_base(&state.wallet_dir, &p.name);
         if keys_path_from(&base).exists() {
-            return Err(WalletRpcError::WalletFileExists);
+            return Err(WalletRpcError::WalletFileExists {
+                file: FamilyFile::Keys,
+            });
         }
         state.tenant.begin_opening();
         (
@@ -243,7 +245,9 @@ pub(crate) async fn restore_wallet(
         }
         let base = wallet_base(&state.wallet_dir, &p.name);
         if keys_path_from(&base).exists() {
-            return Err(WalletRpcError::WalletFileExists);
+            return Err(WalletRpcError::WalletFileExists {
+                file: FamilyFile::Keys,
+            });
         }
         state.tenant.begin_opening();
         (
@@ -2039,7 +2043,12 @@ mod tests {
         )
         .await
         .expect_err("file exists");
-        assert!(matches!(collision, WalletRpcError::WalletFileExists));
+        assert!(matches!(
+            collision,
+            WalletRpcError::WalletFileExists {
+                file: shekyl_engine_file::FamilyFile::Keys
+            }
+        ));
 
         // Every network takes the same 24 words: a testnet tenant refuses
         // garbage as typed InvalidParams, and does not echo it (the positive

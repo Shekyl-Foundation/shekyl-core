@@ -40,6 +40,31 @@ impl From<FinalityBreach> for FinalityBreachWord {
 }
 
 crate::keyword_set! {
+    /// The transaction-key store's state (`get_wallet_info`'s
+    /// `tx_keys.state`, IG-Q143).
+    pub enum TxKeysStateWord {
+        /// The file opened when the wallet did, or the wallet has sent
+        /// nothing and has no file yet.
+        Present = "present",
+        /// The wallet has sent and has no file.
+        Missing = "missing",
+        /// The file is there and does not open.
+        Damaged = "damaged",
+    }
+}
+
+impl From<shekyl_engine_core::engine::TxKeysState> for TxKeysStateWord {
+    fn from(state: shekyl_engine_core::engine::TxKeysState) -> Self {
+        use shekyl_engine_core::engine::TxKeysState as S;
+        match state {
+            S::Present => Self::Present,
+            S::Missing => Self::Missing,
+            S::Damaged => Self::Damaged,
+        }
+    }
+}
+
+crate::keyword_set! {
     /// What the serving host is obligated to serve (`staking_info`'s
     /// `posture`).
     pub enum ServingPostureWord {
@@ -139,6 +164,8 @@ crate::keyword_set! {
         Outcomes = "outcomes",
         /// The multisig state.
         Multisig = "multisig",
+        /// The transaction-key store (IG-Q141).
+        TxKeys = "tx-keys",
     }
 }
 
@@ -153,6 +180,7 @@ impl From<FamilyFile> for WalletFileWord {
             FamilyFile::Pending => Self::Pending,
             FamilyFile::Outcomes => Self::Outcomes,
             FamilyFile::Multisig => Self::Multisig,
+            FamilyFile::TxKeys => Self::TxKeys,
         }
     }
 }
@@ -356,9 +384,10 @@ mod tests {
             (FamilyFile::Pending, "pending"),
             (FamilyFile::Outcomes, "outcomes"),
             (FamilyFile::Multisig, "multisig"),
+            (FamilyFile::TxKeys, "tx-keys"),
         ] {
             assert_eq!(WalletFileWord::from(file).word(), word, "{file:?}");
         }
-        assert_eq!(WalletFileWord::MEMBERS.len(), 8);
+        assert_eq!(WalletFileWord::MEMBERS.len(), 9);
     }
 }

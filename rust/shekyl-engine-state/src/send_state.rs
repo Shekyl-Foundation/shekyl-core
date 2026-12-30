@@ -76,8 +76,7 @@ pub enum SendState {
     /// spent a carried input, and the end step once the send's end date is
     /// final. A send the wallet has no evidence about is [`Self::OutOfView`],
     /// never this.
-    /// **Display state** (P3-1/P3-4): keys and the I-2 reference are
-    /// retained; a late confirmation flips this to [`Self::Confirmed`]
+    /// **Display state** (P3-1/P3-4): a late confirmation flips this to [`Self::Confirmed`]
     /// loudly.
     PresumedDead,
     /// The user abandoned the send (`abandon_tx`, P3-4). Terminal for
@@ -87,9 +86,8 @@ pub enum SendState {
     /// than staying wrong), and carried input locks stay re-derivable
     /// across a rescan wipe while the row's `lock_baseline` is
     /// `Some` (P3-1: an abandoned-but-still-landable send keeps its
-    /// self-link defence). Keys are retained (C2); after the abandon
-    /// migrates the `pending_tx_hashes` entry, this row **is** the I-2
-    /// live reference for the retained tx secret.
+    /// self-link defence). The send's key stays in the key actor's
+    /// file (C2), which never drops a record.
     ///
     /// When the coins then leave the ledger, the row becomes
     /// [`Self::OutOfView`] with [`WatchOrigin::Abandoned`]. The user's
@@ -109,7 +107,8 @@ pub enum SendState {
     ///
     /// Not [`Self::PresumedDead`]: that state is evidence the send cannot
     /// confirm, and this one is the absence of evidence. The row locks
-    /// nothing and keeps its keys, its saved bytes and its I-2 reference.
+    /// nothing and keeps its saved bytes; its key stays in the key actor's
+    /// file.
     /// A confirmation the scan later sees still flips it to
     /// [`Self::Confirmed`]. While the coins stay absent, the end date is
     /// not evidence and does not move the row.
@@ -120,24 +119,6 @@ pub enum SendState {
 }
 
 impl SendState {
-    /// Whether a journal row in this state is itself an I-2 live
-    /// reference for a retained `tx_keys` entry (P3-4): after
-    /// `abandon_send` migrates the pending set, the journal row is what
-    /// keeps the secret from being collected as an orphan.
-    ///
-    /// Distinct from [`Self::locks_carried_inputs`]: `PresumedDead` and
-    /// `OutOfView` still hold retention (keys / I-2) but never lock
-    /// inputs — their baseline was cleared by the release.
-    #[must_use]
-    pub const fn holds_tx_key_retention(self) -> bool {
-        match self {
-            Self::Dispatched | Self::PresumedDead | Self::Abandoned | Self::OutOfView { .. } => {
-                true
-            }
-            Self::Confirmed { .. } | Self::TerminalRejected => false,
-        }
-    }
-
     /// Whether a row in this state locks the inputs it carried, given a
     /// stamped `lock_baseline` — i.e. whether its spend is still on the
     /// wire and unsettled, so re-selecting those inputs would build a
