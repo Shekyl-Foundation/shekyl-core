@@ -304,10 +304,10 @@ async fn a_node_posts_no_template_while_it_is_behind() {
             loop {
                 let now = posting.borrow_and_update().clone();
                 let entry = match now {
-                    Posting::Posted(generation) => Heard::Posted(
+                    Posting::Posted(post) => Heard::Posted(
                         board
                             .posted()
-                            .filter(|(at, _)| *at == generation)
+                            .filter(|(at, _)| *at == post.generation)
                             .map(|(_, job)| job.height.to_raw()),
                     ),
                     Posting::Withdrawn(why) => Heard::Withdrawn(why),
