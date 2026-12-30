@@ -487,14 +487,13 @@ mod tests {
     fn key_owner() -> KeyEngineHandle {
         let (_master, blob) = shekyl_crypto_pq::account::account_from_seed(&[5u8; 32], NETWORK)
             .expect("a test seed derives an account");
-        KeyEngineHandle::spawn(
+        KeyEngineHandle::spawn_test_store(
             CheckedKeys::check(blob).expect("a seed derives a valid spend key"),
             ExitKeySets::derive(&SEED, NETWORK, [SLOT, OTHER_SLOT], |slot| {
                 derive_slot_claim_anchors(&SEED, NETWORK, slot).exit()
             })
             .expect("a seed derives exit keys"),
             crate::engine::prover_owner::ProverHandle::spawn(),
-            crate::engine::key_actor::test_hedge_key(),
         )
     }
 

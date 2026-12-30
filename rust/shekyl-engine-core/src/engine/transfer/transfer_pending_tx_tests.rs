@@ -103,12 +103,11 @@ fn test_payment_address() -> String {
 
 /// Spawn a `KeyActor` over the pending-tx test blob.
 fn test_signer_handle() -> KeyEngineHandle {
-    KeyEngineHandle::spawn(
+    KeyEngineHandle::spawn_test_store(
         crate::engine::local_keys::CheckedKeys::check(test_account_blob())
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     )
 }
 
@@ -1936,12 +1935,11 @@ async fn build_then_submit_places_awaiting_confirmation_lock() {
     }
 }
 
-/// WI-RPC-3 retention (`docs/api/wallet_rpc.yaml` OUTBOUND
-/// PREREQUISITE pin 1, dispatch form): submit persists the per-tx
-/// secret into `tx_meta.tx_keys` keyed by the canonical txid — at
-/// dispatch, before the bytes can reach the daemon — and records the
-/// txid in `sync_state.pending_tx_hashes` so I-2 holds from the moment
-/// of the write.
+/// WI-RPC-3 (`docs/api/wallet_rpc.yaml` OUTBOUND PREREQUISITE pin 1,
+/// dispatch form): submit writes the per-tx secret to the key owner's
+/// own file keyed by the canonical txid — at dispatch, before the bytes
+/// can reach the daemon (Rick, 2026-12-29) — and records the txid in
+/// `sync_state.pending_tx_hashes`.
 #[tokio::test]
 async fn submit_persists_tx_key_and_pending_hash() {
     let (ledger, _tree_dir, tree) =
@@ -1957,11 +1955,13 @@ async fn submit_persists_tx_key_and_pending_hash() {
     // entry in the persistent store — the secret rides the runtime
     // `consumer_held` entry only.
     {
-        let guard = pending.ledger.state_copy();
-        assert!(
-            guard.ledger.tx_meta.tx_keys.is_empty(),
-            "no tx_keys write at build time"
+        let txid = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
+        assert_eq!(
+            pending.signer.key.stored_tx_public_key(txid).await,
+            None,
+            "no key written at build time"
         );
+        let guard = pending.ledger.state_copy();
         assert!(
             guard.ledger.sync_state.pending_tx_hashes.is_empty(),
             "no pending_tx_hashes write at build time"
@@ -1974,14 +1974,14 @@ async fn submit_persists_tx_key_and_pending_hash() {
         .expect("submit ok")
         .hash();
 
+    let stored = pending
+        .signer
+        .key
+        .stored_tx_public_key(tx_hash)
+        .await
+        .expect("dispatch writes the per-tx secret keyed by canonical txid");
     let guard = pending.ledger.state_copy();
-    let stored = guard
-        .ledger
-        .tx_meta
-        .tx_keys
-        .get(&tx_hash.to_bytes())
-        .expect("dispatch persists the per-tx secret keyed by canonical txid");
-    // The persisted record is this transaction's key: opened, it makes the
+    // The written record is this transaction's key: opened, it makes the
     // public key the transaction carries, which is what an OUTBOUND proof's
     // verifier checks the disclosed seed against.
     assert_eq!(
@@ -1995,10 +1995,8 @@ async fn submit_persists_tx_key_and_pending_hash() {
         crate::engine::proofs_chain_facts::chain_tx_of(&tx)
             .expect("the extra parses")
             .tx_public_key,
-        crate::engine::proofs_chain_facts::TxPublicKey::Sole(
-            shekyl_crypto_pq::TxKey::open(stored.primary.stored()).public_bytes(),
-        ),
-        "the persisted secret makes the transaction's public key"
+        crate::engine::proofs_chain_facts::TxPublicKey::Sole(stored),
+        "the written secret makes the transaction's public key"
     );
     assert!(
         guard
@@ -2006,13 +2004,13 @@ async fn submit_persists_tx_key_and_pending_hash() {
             .sync_state
             .pending_tx_hashes
             .contains(&tx_hash.to_bytes()),
-        "dispatch records the txid as pending (I-2 live reference)"
+        "dispatch records the txid as pending"
     );
 }
 
-/// WI-RPC-3 retention pin 1's discard side: a discarded reservation's
-/// per-tx secret dies with the runtime entry (structural zeroize on
-/// drop) and never reaches the persistent store.
+/// Pin 1's discard side: a discarded reservation's per-tx secret dies
+/// with the runtime entry (structural zeroize on drop) and never reaches
+/// the key owner's file.
 #[tokio::test]
 async fn discard_never_persists_tx_key() {
     let (ledger, _tree_dir, tree) =
@@ -2027,19 +2025,21 @@ async fn discard_never_persists_tx_key() {
         .discard(built.id, DiscardReason::ConsumerExplicit)
         .expect("discard ok");
 
-    let guard = pending.ledger.state_copy();
-    assert!(
-        guard.ledger.tx_meta.tx_keys.is_empty(),
-        "a discarded build leaves no orphan secret in tx_keys"
+    let txid = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
+    assert_eq!(
+        pending.signer.key.stored_tx_public_key(txid).await,
+        None,
+        "a discarded build writes no secret"
     );
+    let guard = pending.ledger.state_copy();
     assert!(
         guard.ledger.sync_state.pending_tx_hashes.is_empty(),
         "a discarded build leaves no pending-tx record"
     );
 }
 
-/// WI-RPC-3 retention death rule: the watchdog's confirmed-absent
-/// release clears the F14 locks but KEEPS the retention record. Its
+/// The watchdog's confirmed-absent release clears the F14 locks but keeps
+/// the send pending and its key in the key owner's file. Its
 /// trigger is a terminal reject when the held bytes are re-offered to
 /// the wallet's own daemon — a local relay verdict, not a proof of
 /// network-wide absence — and a tx that late-settles from a remote
@@ -2047,7 +2047,7 @@ async fn discard_never_persists_tx_key() {
 /// `WatchdogHost::release_awaiting_confirmation` seam the §2.6 release
 /// path 2 drives.
 #[tokio::test]
-async fn confirmed_absent_release_keeps_retention_record() {
+async fn confirmed_absent_release_keeps_the_send_and_its_key() {
     use crate::engine::submit_lifecycle::{ReleasePersistence, WatchdogHost};
 
     let (ledger, _tree_dir, tree) =
@@ -2073,33 +2073,38 @@ async fn confirmed_absent_release_keeps_retention_record() {
         "the F14 lock is released"
     );
 
-    let guard = pending.ledger.state_copy();
     assert!(
-        guard
-            .ledger
-            .tx_meta
-            .tx_keys
-            .contains_key(&tx_hash.to_bytes()),
-        "the retained secret survives a local confirmed-absent verdict"
+        pending
+            .signer
+            .key
+            .stored_tx_public_key(tx_hash)
+            .await
+            .is_some(),
+        "the secret survives a local confirmed-absent verdict"
     );
+    let guard = pending.ledger.state_copy();
     assert!(
         guard
             .ledger
             .sync_state
             .pending_tx_hashes
             .contains(&tx_hash.to_bytes()),
-        "the pending record stays as the secret's I-2 live reference"
+        "the send stays pending"
     );
     assert!(
         guard.ledger.spend_locks().is_empty(),
         "all derived F14 locks for the confirmed-absent tx are cleared"
     );
-    guard.ledger.check_invariants().expect("I-2 after release");
+    guard
+        .ledger
+        .check_invariants()
+        .expect("invariants hold after release");
 }
 
-/// WI-RPC-3 retention pin 1's refusal side: a terminal submit verdict
-/// is a definite, provably-unrelayed refusal — the dispatch-persisted
-/// record is retired, so a refused build leaves no residue.
+/// Pin 1's refusal side: a terminal submit verdict is a definite,
+/// provably-unrelayed refusal — the send leaves the pending set. Its key
+/// stays in the key owner's file, which never drops a record (Rick,
+/// 2026-12-29).
 #[tokio::test]
 async fn terminal_reject_retires_dispatch_persisted_record() {
     let (ledger, _tree_dir, tree) =
@@ -2118,20 +2123,26 @@ async fn terminal_reject_retires_dispatch_persisted_record() {
         .await
         .expect_err("terminal reject");
 
-    let guard = pending.ledger.state_copy();
+    let txid = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
     assert!(
-        guard.ledger.tx_meta.tx_keys.is_empty(),
-        "a daemon-refused build leaves no retained secret"
+        pending
+            .signer
+            .key
+            .stored_tx_public_key(txid)
+            .await
+            .is_some(),
+        "the key written before the send stays"
     );
+    let guard = pending.ledger.state_copy();
     assert!(
         guard.ledger.sync_state.pending_tx_hashes.is_empty(),
         "a daemon-refused build leaves no pending record"
     );
 }
 
-/// The §2.5 retryable arm retires the record the same way — the next
-/// submit re-persists at its own dispatch (possibly under a new
-/// canonical txid after a re-anchor rebuild).
+/// The §2.5 retryable arm takes the send out of the pending set the same
+/// way — the next submit writes again at its own dispatch (possibly under
+/// a new canonical txid after a re-anchor rebuild).
 #[tokio::test]
 async fn retryable_reject_retires_dispatch_persisted_record() {
     let (ledger, _tree_dir, tree) =
@@ -2152,10 +2163,6 @@ async fn retryable_reject_retires_dispatch_persisted_record() {
 
     let guard = pending.ledger.state_copy();
     assert!(
-        guard.ledger.tx_meta.tx_keys.is_empty(),
-        "a provably-unrelayed build leaves no retained secret"
-    );
-    assert!(
         guard.ledger.sync_state.pending_tx_hashes.is_empty(),
         "a provably-unrelayed build leaves no pending record"
     );
@@ -2163,9 +2170,9 @@ async fn retryable_reject_retires_dispatch_persisted_record() {
 
 /// The crash-window shape pin 1's dispatch form exists for: an
 /// ambiguous verdict (daemon timeout — the tx may or may not be
-/// relayed) keeps the dispatch-persisted record, exactly as a crash
-/// between dispatch and verdict would. The secret must outlive every
-/// state where the network might still mine the tx.
+/// relayed) keeps the send pending, exactly as a crash between dispatch
+/// and verdict would, and its secret is in the key owner's file: it must
+/// outlive every state where the network might still mine the tx.
 #[tokio::test]
 async fn ambiguous_verdict_keeps_dispatch_persisted_record() {
     let (ledger, _tree_dir, tree) =
@@ -2184,12 +2191,17 @@ async fn ambiguous_verdict_keeps_dispatch_persisted_record() {
         .await
         .expect_err("ambiguous verdict");
 
-    let guard = pending.ledger.state_copy();
-    assert_eq!(
-        guard.ledger.tx_meta.tx_keys.len(),
-        1,
-        "the maybe-exposed tx keeps its retained secret"
+    let txid = crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes);
+    assert!(
+        pending
+            .signer
+            .key
+            .stored_tx_public_key(txid)
+            .await
+            .is_some(),
+        "the maybe-exposed tx keeps its secret"
     );
+    let guard = pending.ledger.state_copy();
     assert_eq!(
         guard.ledger.sync_state.pending_tx_hashes.len(),
         1,
@@ -2198,7 +2210,7 @@ async fn ambiguous_verdict_keeps_dispatch_persisted_record() {
     guard
         .ledger
         .check_invariants()
-        .expect("I-2 across the ambiguity window");
+        .expect("invariants hold across the ambiguity window");
 }
 
 /// F40 §2.5 case (a) — `AlreadyInChain { height }` with the confirming
@@ -2640,6 +2652,14 @@ impl crate::engine::signer::Signer for HookedSigner {
         (self.before_sign)();
         self.inner.sign_transfer(context).await
     }
+
+    async fn store_tx_key(
+        &self,
+        txid: crate::engine::pending::TxHash,
+        key: shekyl_crypto_pq::tx_key::StoredTxKey,
+    ) -> Result<(), crate::engine::TxKeyNotStored> {
+        self.inner.store_tx_key(txid, key).await
+    }
 }
 
 /// Mark every ledger transfer spent — the effect a refresh merge has
@@ -2900,10 +2920,9 @@ async fn dispatch_writes_the_send_journal_row() {
 }
 
 /// PR-SJ-1: a terminal refusal keeps the row as failed-send history
-/// (SJ-DQ-3, rule 82) while the retention secret retires; a retryable
+/// (SJ-DQ-3, rule 82) while the send leaves the pending set; a retryable
 /// refusal removes the row entirely — the dispatch is undone and the
-/// row is re-born at the next dispatch (mirroring the retention
-/// record's lifecycle).
+/// row is re-born at the next dispatch.
 #[tokio::test]
 async fn terminal_keeps_the_journal_row_retryable_removes_it() {
     // Terminal: row survives in TerminalRejected.
@@ -2926,15 +2945,19 @@ async fn terminal_keeps_the_journal_row_retryable_removes_it() {
         assert_eq!(
             row.state,
             shekyl_engine_state::SendState::TerminalRejected,
-            "failed-send history survives the secret's retirement"
+            "failed-send history survives the refusal"
         );
         assert!(
-            !guard.ledger.tx_meta.tx_keys.contains_key(&txid.to_bytes()),
-            "the retention secret retired"
+            !guard
+                .ledger
+                .sync_state
+                .pending_tx_hashes
+                .contains(&txid.to_bytes()),
+            "the send left the pending set"
         );
     }
 
-    // Retryable: row removed with the retention record.
+    // Retryable: row removed with the pending mark.
     let (pending, _ledger, _tree_dir) = funded_pending_tx().await;
     let built = pending
         .build(standard_request(7_000))
@@ -3874,7 +3897,7 @@ async fn an_ambiguous_submit_hands_the_send_to_the_watchdog() {
         guard
             .ledger
             .check_invariants()
-            .expect("I-2 across the handover");
+            .expect("invariants hold across the handover");
     }
     let held = WatchdogHost::held_submits(&pending)
         .await
@@ -4989,7 +5012,8 @@ async fn a_round_trip_that_outlasts_the_end_date_ends_the_send_when_it_ends() {
 /// A19, the crash between the dispatch save and the send. The submitter
 /// never answers and the submit is dropped (the process died with the
 /// bytes in hand); the wallet reopens from what the dispatch save wrote.
-/// The record is there with its signed bytes and its secret, open locks its
+/// The record is there with its signed bytes, its secret is in the key
+/// owner's file, open locks its
 /// inputs, and on the production host the send is held, has bytes to
 /// resend, and is not this session's — the three facts that make the
 /// watchdog alarm `DispatchedBeforeThisSession` instead of resending
@@ -5008,8 +5032,9 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
     );
     let (ledger, _tree_dir, tree) =
         funded_ledger_and_tree_on(owner, &[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let key = test_signer_handle();
     let pending = LocalPendingTx::new(
-        Arc::new(LocalSigner::new(test_signer_handle())),
+        Arc::new(LocalSigner::new(key.clone())),
         WalletGreedyOutputSelector,
         DaemonFeeEstimator,
         test_fee_snapshot_source(),
@@ -5054,8 +5079,10 @@ async fn a_crash_between_the_dispatch_save_and_the_send_reopens_held() {
     );
     assert_eq!(row.lock_baseline, None, "no verdict was recorded");
     assert!(
-        reopened.tx_meta.tx_keys.contains_key(&txid),
-        "the tx secret was saved with the record"
+        key.stored_tx_public_key(shekyl_types::TxHash::from_bytes(txid))
+            .await
+            .is_some(),
+        "the tx secret was written before the record"
     );
 
     // Open: the send whose verdict never arrived is locked and held.
@@ -5413,5 +5440,124 @@ async fn a_reference_the_ring_has_evicted_leaves_the_balance_agreeing_with_selec
         (balance.spendable.to_raw(), balance.syncing.to_raw()),
         (partition.spendable_now, partition.pending_rebuild),
         "and the balance says so"
+    );
+}
+
+/// A submitter that counts what reaches it: a test that the bytes never
+/// left reads zero.
+#[derive(Default)]
+struct CountsSends {
+    sent: std::sync::atomic::AtomicUsize,
+}
+
+impl TransactionSubmitter for CountsSends {
+    async fn submit(&self, _tx: DurableTxBytes) -> Result<SubmitSuccess, SubmitterError> {
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+/// The order a send keeps (Rick, 2026-12-29): the key record is durable,
+/// then the journal row, then the broadcast. A key the key owner cannot
+/// write ends the submit before the row and before any byte leaves: the
+/// journal holds no row, nothing is pending, the submitter is never
+/// asked, and the reservation is the consumer's again. Red edit: write
+/// the key after `record_dispatch` in `save_dispatch`.
+#[tokio::test]
+async fn a_key_the_key_owner_cannot_write_ends_the_send_before_the_row_and_the_bytes() {
+    let (ledger, _tree_dir, tree) =
+        funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let submitter = Arc::new(CountsSends::default());
+    let pending = LocalPendingTx::new(
+        Arc::new(LocalSigner::new(
+            KeyEngineHandle::spawn_damaged_store_for_test(test_account_blob()),
+        )),
+        WalletGreedyOutputSelector,
+        DaemonFeeEstimator,
+        test_fee_snapshot_source(),
+        Arc::clone(&submitter),
+        (*ledger).clone(),
+        &ledger.snapshot_now(),
+        Some(tree),
+        Arc::new(TracingDiagnosticSink),
+        ReservationTTLConfig::default(),
+        Network::Mainnet,
+    );
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    let refused = pending
+        .submit(built.id, built.content_gen)
+        .await
+        .expect_err("a key that is not stored ends the send");
+    assert!(
+        matches!(
+            refused,
+            SubmitError::TxKeyNotStored {
+                source: crate::engine::TxKeyNotStored::Damaged,
+                ..
+            }
+        ),
+        "expected TxKeyNotStored(Damaged), got {refused:?}"
+    );
+    assert_eq!(
+        submitter.sent.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no byte left"
+    );
+    let guard = pending.ledger.state_copy();
+    assert!(guard.ledger.send_journal.rows.is_empty(), "no journal row");
+    assert!(
+        guard.ledger.sync_state.pending_tx_hashes.is_empty(),
+        "nothing pending"
+    );
+    assert_eq!(pending.outstanding(), 1, "the reservation is held again");
+}
+
+/// A send the daemon refused as retryable is submitted again, and its key
+/// is written a second time: the file never drops a record, and the proof
+/// opens the first record that opens, so the second write is the same key
+/// and the send still proves.
+#[tokio::test]
+async fn a_retried_send_writes_its_key_again_and_still_proves() {
+    let (ledger, _tree_dir, tree) =
+        funded_ledger_and_tree(&[(1, 50_000), (2, 30_000)], 1, 20).await;
+    let pending = test_pending_tx_with_tree(Arc::clone(&ledger), tree);
+    let built = pending
+        .build(standard_request(7_000))
+        .await
+        .expect("build ok");
+    pending.queue_submit_daemon_outcome(Err(SubmitterError::RejectedRetryable {
+        cause: RetryableRejectCause::StaleRoot,
+    }));
+    pending
+        .submit(built.id, built.content_gen)
+        .await
+        .expect_err("retryable reject");
+    let tx_hash = pending
+        .submit(built.id, built.content_gen)
+        .await
+        .expect("the retry is accepted")
+        .hash();
+    let tx = shekyl_wire::transaction::Transaction::from_bytes(&built.tx_bytes)
+        .expect("the built transaction decodes");
+    assert_eq!(
+        tx_hash,
+        crate::engine::transaction_submitter::canonical_tx_id(&built.tx_bytes)
+    );
+    assert_eq!(
+        crate::engine::proofs_chain_facts::chain_tx_of(&tx)
+            .expect("the extra parses")
+            .tx_public_key,
+        crate::engine::proofs_chain_facts::TxPublicKey::Sole(
+            pending
+                .signer
+                .key
+                .stored_tx_public_key(tx_hash)
+                .await
+                .expect("the key is stored"),
+        ),
+        "the stored key makes the transaction's public key"
     );
 }

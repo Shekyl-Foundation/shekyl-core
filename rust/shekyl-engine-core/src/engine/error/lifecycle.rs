@@ -102,6 +102,19 @@ pub enum OpenError {
         platform: String,
     },
 
+    /// Create or restore found a transaction-key file (`.wallet.txkeys`)
+    /// under the new wallet's name that is not the new wallet's: its header
+    /// does not verify under the new wallet's seal key, it is no store, or
+    /// it is a version this build does not read. Nothing was written. The
+    /// file is never deleted or renamed (Rick, 2026-12-29); it is the
+    /// user's to move.
+    #[error("a transaction-key file under this wallet's name is not this wallet's: {cause}")]
+    TxKeysLeftover {
+        /// What the file's header is.
+        #[source]
+        cause: shekyl_engine_file::tx_key_store::TxKeyStoreError,
+    },
+
     /// The wallet holds stakes in progress that another version of the
     /// wallet wrote, which this one cannot read. Raised before anything is
     /// started. The file exists only while something in it is unfinished, so

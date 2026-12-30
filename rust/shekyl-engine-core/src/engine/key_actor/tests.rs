@@ -184,11 +184,10 @@ async fn the_key_owners_handles_are_the_derivations_in_order() {
     let local = LocalKeys::from_keys_blob(checked(make_blob(TEST_SEED)));
     assert_eq!(local.output_handles(&one_batch(&asked)), expected);
 
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let answered = handle
         .output_handles(one_batch(&asked))
@@ -215,11 +214,10 @@ async fn a_handle_is_one_wallets_for_one_position() {
         (tx, OutputIndexInTx::from_raw(1)),
         (TxHash::from_bytes([4u8; 32]), OutputIndexInTx::from_raw(0)),
     ];
-    let mine = KeyEngineHandle::spawn(
+    let mine = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     )
     .output_handles(one_batch(&asked))
     .await
@@ -227,11 +225,10 @@ async fn a_handle_is_one_wallets_for_one_position() {
     assert_ne!(mine[0], mine[1], "another index, another handle");
     assert_ne!(mine[0], mine[2], "another transaction, another handle");
 
-    let strangers = KeyEngineHandle::spawn(
+    let strangers = KeyEngineHandle::spawn_test_store(
         checked(make_blob(STRANGER_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     )
     .output_handles(one_batch(&asked))
     .await
@@ -280,11 +277,10 @@ fn positions_are_cut_at_the_bound_in_order() {
 #[ignore = "a wall-clock measurement for the floor device, read by a person"]
 async fn the_largest_handle_batch_on_this_machine() {
     const ROUNDS: usize = 200;
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let asked = positions(MAX_OUTPUT_POSITIONS);
     let mut micros = Vec::with_capacity(ROUNDS);
@@ -331,11 +327,10 @@ fn zeroize_on_drop_contract() {
 // (no actor interaction; served from the public projection).
 #[tokio::test]
 async fn account_public_address_resolves_after_stop() {
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let oracle = LocalKeys::from_test_seed(TEST_SEED);
     let oracle_addr = oracle.account_public_address().clone();
@@ -405,11 +400,10 @@ fn the_key_owner_runs_on_its_own_thread() {
         tokio::runtime::Handle::try_current().is_err(),
         "no runtime here"
     );
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let asker = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -424,11 +418,10 @@ fn the_key_owner_runs_on_its_own_thread() {
 // every later ask is refused as a stopped owner.
 #[tokio::test]
 async fn shutdown_stops_the_owner_and_later_asks_are_refused() {
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     handle.shutdown().await;
     assert!(!handle.actor.is_alive(), "the owner has stopped");
@@ -561,11 +554,10 @@ impl Message<ProbeReply> for KeyActor {
 #[tokio::test]
 async fn reply_path_wipes_on_drop() {
     PROBE_REPLY_WIPED.store(false, Ordering::SeqCst);
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
 
     let reply = handle
@@ -591,11 +583,10 @@ async fn reply_path_wipes_on_drop() {
 // recovers on retry (§2.6).
 #[tokio::test]
 async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let asked = positions(3);
 
@@ -637,11 +628,10 @@ async fn panic_fail_stops_and_asks_are_terminally_unavailable() {
 // empty input list before touching secrets.
 #[tokio::test]
 async fn sign_transaction_live_rejects_empty_inputs() {
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(make_blob(TEST_SEED)),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let err = handle
         .sign_transaction(dummy_tx_to_sign())
@@ -682,11 +672,10 @@ async fn inbound_proof_via_actor_round_trips() {
         ml_kem_ct: input.ciphertext.ml_kem.clone(),
     };
 
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(blob),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let proof = handle
         .generate_inbound_proof(InboundProofRequest {
@@ -733,11 +722,10 @@ async fn reserve_proof_via_actor_round_trips_and_binds_message() {
         enc_amount: input.enc_amount,
     };
 
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         checked(blob),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
     let proof = handle
         .generate_reserve_proof(ReserveProofRequest {

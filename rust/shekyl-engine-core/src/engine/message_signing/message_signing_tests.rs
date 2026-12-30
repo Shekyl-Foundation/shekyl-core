@@ -236,12 +236,11 @@ async fn sign_message_outer_with_real_keys() {
     let spend_pk = *blob.spend_pk.as_canonical_bytes();
     let classical = blob.classical_address_bytes;
     let ml_kem_ek = blob.ml_kem_ek;
-    let handle = KeyEngineHandle::spawn(
+    let handle = KeyEngineHandle::spawn_test_store(
         crate::engine::local_keys::CheckedKeys::check(blob)
             .expect("a seed derives a valid spend key"),
         crate::engine::key_actor::key_set::ExitKeySets::none(),
         crate::engine::prover_owner::ProverHandle::spawn(),
-        crate::engine::key_actor::test_hedge_key(),
     );
 
     let segment =

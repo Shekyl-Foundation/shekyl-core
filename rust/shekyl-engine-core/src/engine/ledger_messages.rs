@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kameo::message::{Context, Message};
-use shekyl_crypto_pq::TxKey;
 use shekyl_engine_state::{
     ExitTransfer, FundingFate, PaymentRequest, PaymentRequestId, TransferDetails,
 };
@@ -259,61 +258,43 @@ impl Message<InboundProofOutputs> for LedgerActor {
     }
 }
 
-/// A send this wallet dispatched, as its send journal holds it: the subject
-/// of the key owner's transaction-key operation
-/// ([`KeyEngineHandle::generate_outbound_proof`](super::super::key_actor::KeyEngineHandle::generate_outbound_proof)).
-///
-/// Only the ledger owner's answer to [`super::LedgerHandle::send_row`] makes
-/// one, so that operation is never asked about a transaction the journal
-/// does not hold. It names the row; it holds none of the row's state, and
-/// whoever reads the send again asks the ledger owner.
-#[derive(Debug)]
-pub(crate) struct SendRow {
+/// [`super::LedgerHandle::journal_holds`].
+pub(crate) struct JournalHolds {
     txid: TxHash,
 }
 
-impl SendRow {
-    /// The transaction the row records.
-    pub(crate) fn txid(&self) -> TxHash {
-        self.txid
-    }
-}
+impl Message<JournalHolds> for LedgerActor {
+    type Reply = Answer<bool>;
 
-/// [`super::LedgerHandle::send_row`].
-pub(crate) struct SendRowOf {
-    txid: TxHash,
-}
-
-impl Message<SendRowOf> for LedgerActor {
-    type Reply = Answer<Option<SendRow>>;
-
-    async fn handle(&mut self, msg: SendRowOf, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+    async fn handle(
+        &mut self,
+        msg: JournalHolds,
+        _: &mut Context<Self, Self::Reply>,
+    ) -> Self::Reply {
         Ok(self
             .state
             .ledger
             .send_journal
             .rows
-            .contains_key(msg.txid.as_bytes())
-            .then_some(SendRow { txid: msg.txid }))
+            .contains_key(msg.txid.as_bytes()))
     }
 }
 
-/// [`super::LedgerHandle::stored_tx_key`].
-pub(crate) struct OpenTxKey {
-    txid: TxHash,
-}
+/// [`super::LedgerHandle::journal_sends`].
+pub(crate) struct JournalSends;
 
-impl Message<OpenTxKey> for LedgerActor {
-    type Reply = Answer<Option<TxKey>>;
+impl Message<JournalSends> for LedgerActor {
+    type Reply = Answer<Vec<[u8; 32]>>;
 
-    async fn handle(&mut self, msg: OpenTxKey, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
+    async fn handle(&mut self, _: JournalSends, _: &mut Context<Self, Self::Reply>) -> Self::Reply {
         Ok(self
             .state
             .ledger
-            .tx_meta
-            .tx_keys
-            .get(msg.txid.as_bytes())
-            .map(|keys| TxKey::open(keys.primary.stored())))
+            .send_journal
+            .rows
+            .keys()
+            .copied()
+            .collect())
     }
 }
 
@@ -738,26 +719,17 @@ impl LedgerHandle {
         self.ask(InboundProofOutputs { txid }).await
     }
 
-    /// The send journal's row for `txid`, or `None` when this wallet did not
-    /// send it.
-    pub(crate) async fn send_row(&self, txid: TxHash) -> Result<Option<SendRow>, LedgerStopped> {
-        self.ask(SendRowOf { txid }).await
+    /// Whether the send journal holds a row for `txid`: this wallet sent it,
+    /// as its journal records. A wallet restored from its seed has no row
+    /// for the sends before the restore.
+    pub(crate) async fn journal_holds(&self, txid: TxHash) -> Result<bool, LedgerStopped> {
+        self.ask(JournalHolds { txid }).await
     }
 
-    /// The stored secret key of `row`'s transaction, opened, or `None` when
-    /// the ledger no longer holds it (its retention ended). The key is wiped
-    /// on drop and moves without copying its seed ([`TxKey`]).
-    ///
-    /// The one read of a stored transaction key, and its one caller is the
-    /// key owner's transaction-key operation
-    /// ([`KeyEngineHandle::generate_outbound_proof`](super::super::key_actor::KeyEngineHandle::generate_outbound_proof)),
-    /// which takes the row. The crypto lane's derivation round removes the
-    /// stored key, and this read with it.
-    pub(crate) async fn stored_tx_key(
-        &self,
-        row: &SendRow,
-    ) -> Result<Option<TxKey>, LedgerStopped> {
-        self.ask(OpenTxKey { txid: row.txid() }).await
+    /// The transaction id of every send the journal holds: the wallet's own
+    /// sends, whose keys its status counts (IG-Q143).
+    pub(crate) async fn journal_sends(&self) -> Result<Vec<[u8; 32]>, LedgerStopped> {
+        self.ask(JournalSends).await
     }
 
     /// The outputs a reserve proof may select from.

@@ -80,6 +80,7 @@ impl Engine<SoloSigner> {
         mut file: WalletFile,
         keys: CheckedKeys,
         master_seed: &[u8; MASTER_SEED_BYTES],
+        tx_key_store: shekyl_crypto_pq::tx_key_store::TxKeyStoreKeys,
         mut ledger: WalletLedger,
         indexes: LedgerIndexes,
         daemon: DaemonClient,
@@ -409,11 +410,20 @@ impl Engine<SoloSigner> {
         // transaction seed is hedged under it (`TxKey::hedged`).
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let hedge = shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey::derive(master_seed, network);
+        // The keys of the wallet's sends, in the key owner's own file (Rick,
+        // 2026-12-29), opened once and moved in with the keys that seal it. A
+        // file that does not open leaves the wallet open and says so.
+        let tx_keys = crate::engine::key_actor::tx_keys::TxKeysHeld::open(
+            shekyl_engine_file::paths::txkeys_path_from(file.base_path()),
+            tx_key_store,
+            !ledger.send_journal.rows.is_empty(),
+        );
         let key = crate::engine::key_actor::KeyEngineHandle::spawn(
             keys,
             exit_keys,
-            prover.clone(),
+            tx_keys,
             hedge,
+            prover.clone(),
         );
         let scan_start_floor = crate::engine::scan_floor::effective_scan_floor(
             ledger.sync_state.restore_from_height,

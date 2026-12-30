@@ -298,6 +298,32 @@ pub fn multisig_state_path_from(base: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Extension suffix appended to the base path to derive the transaction-key
+/// store's path (`.wallet.txkeys`): the keys of the transactions the wallet
+/// sent, sealed, one record per send, written only by the key actor (Rick,
+/// 2026-12-29; [`crate::tx_key_store`]). Appended as raw bytes (same rule as
+/// [`KEYS_FILE_SUFFIX`]) so a base like `primary.wallet` becomes
+/// `primary.wallet.txkeys`.
+pub const TX_KEYS_SUFFIX: &str = ".txkeys";
+
+/// Derive the `.wallet.txkeys` path from a user-provided base, the same way
+/// [`pscan_state_path_from`] does (append to the full base, never replace an
+/// extension).
+///
+/// ```
+/// use std::path::Path;
+/// use shekyl_engine_file::paths::txkeys_path_from;
+/// assert_eq!(
+///     txkeys_path_from(Path::new("/tmp/primary.wallet")),
+///     Path::new("/tmp/primary.wallet.txkeys"),
+/// );
+/// ```
+pub fn txkeys_path_from(base: &Path) -> PathBuf {
+    let mut os: OsString = base.as_os_str().to_owned();
+    os.push(TX_KEYS_SUFFIX);
+    PathBuf::from(os)
+}
+
 /// The wallet directory's name inside the per-account root (rule 83 IG-13).
 pub const WALLET_DIR_NAME: &str = "wallets";
 

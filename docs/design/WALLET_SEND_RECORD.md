@@ -77,12 +77,13 @@ Both inputs this round needs landed in the last two merges:
 
 - **The must-preserve partition exists in code** (#401,
   `engine/rescan.rs::reset_scan_derived_state`): rescan preserves
-  `tx_meta.tx_keys`, payment-request rows, restore height, and bond
-  records. A send record is chain-unrebuildable (see §1) and joins that
+  payment-request rows, restore height, and bond records; the send keys
+  are in the key actor's own `.wallet.txkeys` file, which a rescan does
+  not touch. A send record is chain-unrebuildable (see §1) and joins that
   set — the wiring point is now a named function, not a design sketch.
 - **The dispatch-side vocabulary exists** (#403): the dispatch-time
-  persistence seam (`record_retained_tx_key`, pin-1 "before the bytes
-  can reach the daemon"), the identity-bearing `SubmitOutcome`, the F14
+  persistence seam (the key actor's `store_tx_key`, then
+  `record_pending_tx`, pin-1 "before the bytes can reach the daemon"), the identity-bearing `SubmitOutcome`, the F14
   awaiting-confirmation lock lifecycle, and the watchdog's
   confirmed-absent horizon — the states a journal row transitions
   through are already produced; today they are simply not recorded.
@@ -98,10 +99,11 @@ layer; that waits on engine-side transaction journaling"
   a history row could want — `request` (recipients + amounts), `fee`
   (via meta), `tx_bytes`, the content `fingerprint`, heights — and drops
   it all when the reservation resolves.
-- Retention (WI-RPC-3): `tx_meta.tx_keys` + `sync_state.
-  pending_tx_hashes` are dispatch-authored and preserved across rescan;
-  `reconcile_tx_key_retention` retires entries only against a *chain*
-  reference (I-2).
+- Retention (WI-RPC-3; Rick, 2026-12-29): the send's key is in the key
+  actor's own `.wallet.txkeys` file, which never drops a record
+  (`WALLET_FILE_FORMAT_V1.md` §3.1). `sync_state.pending_tx_hashes` is
+  dispatch-authored; a send leaves it when the chain confirms it
+  (`retire_confirmed_pending`), on a definite refusal, or on abandon.
 - **The envelope** (`../WALLET_FILE_FORMAT_V1.md` §1): every persistent
   wallet mutation outside the keys file lives in the AEAD-sealed
   `.wallet` container (Argon2id → wrap key → random file KEK → HKDF
@@ -224,10 +226,9 @@ only, never the read path.
   set, the realized recipients/fee, the dispatch height. Everything
   else it **references**: the F14 awaiting-confirmation state is
   *derived from* the journal's dispatch facts, never stored a second
-  time; the `tx_keys` lifecycle stays where WI-RPC-3 put it; and
-  `PresumedDead` **never** deletes a retained `TxSecretKey` (the
-  FOLLOWUP's named hazard: deleting proof material for a tx that later
-  confirms).
+  time; the send key's lifecycle is the key actor's file, which never
+  drops a record, so `PresumedDead` never deletes proof material for a
+  tx that later confirms (the FOLLOWUP's named hazard).
 - **C3 — inform-never-drive** (`DAEMON_SUBMIT_VERDICT.md` §5). Journal
   states inform users and gate *user-initiated* actions (abandon,
   rescan); no journal state drives lock release or settlement. Refresh
@@ -308,9 +309,8 @@ only, never the read path.
   on-chain fee, and the journal records what happened, not what was
   predicted — durable wrong data being worse than a display bug.
 - **SJ-DQ-2 — write point and crash window.** Dispatch-time beside
-  `record_retained_tx_key` under the same guard (extending the I-2
-  atomic-write pattern: record exists before the bytes can reach the
-  daemon), vs. finalize-accept. What does a crash between dispatch and
+  `record_pending_tx` under the same guard (record exists before the
+  bytes can reach the daemon), vs. finalize-accept. What does a crash between dispatch and
   verdict leave, and is the residue reconciled by the same paths that
   reconcile retention?
   **Answered (A19, 2026-11-12):** at dispatch, **saved**, with the signed
@@ -448,12 +448,13 @@ only, never the read path.
   two-tier deletion, `tx_keys` lifetime **independent**. Tier 1
   (default): delete journal row(s) — one row, all rows for a
   counterparty (a filter over the same operation), or the whole
-  journal. Never touches `tx_meta.tx_keys` (C2: proof material has
-  its own lifecycle; a deleted row's OUTBOUND proof still works,
-  stated plainly in the UX). Tier 2 (explicit, rule-82 warned):
-  full scrub — row plus retirement of the retained `TxSecretKey`,
-  destroying the OUTBOUND-proof capability for that txid; requires
-  the same class of explicit confirmation as seed display. Honest
+  journal. Never touches the key actor's `.wallet.txkeys` (C2: proof
+  material has its own lifecycle; a deleted row's OUTBOUND proof still
+  works, stated plainly in the UX). Tier 2 (explicit, rule-82 warned):
+  full scrub — row plus the send's key, destroying the OUTBOUND-proof
+  capability for that txid; requires the same class of explicit
+  confirmation as seed display. The key file never drops a record
+  (Rick, 2026-12-29), so tier 2 is not built. Honest
   boundary line in both tiers: a seized file after tier-1 deletion
   still shows `tx_keys` membership (txid-was-ours), only tier 2
   removes that — and neither reaches copies the user made outside
@@ -649,17 +650,15 @@ only, never the read path.
   (the reservations half of `-29202` still refuses, with
   discard-then-rescan as the in-session remedy): reopen if a blocked
   flow emerges **that discard cannot clear**. *Abandon's remaining real job* —
-  the retention wedge: `reconcile_tx_key_retention` retires entries
-  only against a chain reference, so a dead tx's
-  `pending_tx_hashes` entry lives forever. `abandon_tx` becomes: the
+  the pending wedge: a send leaves `pending_tx_hashes` only when the
+  chain confirms it, so a dead tx's entry lives forever. `abandon_tx` becomes: the
   journal edge `Dispatched|PresumedDead → Abandoned` (user-authored,
-  C3-clean) **plus migrating the I-2 live reference from
-  `sync_state.pending_tx_hashes` to the journal row itself** — keys
-  retained per C2, the pending set stays a true live-work set, and
-  the I-2 invariant extends its reference list with "journal row in
-  a non-terminal-or-abandoned state". The crash-ordering test the
-  FOLLOWUPS entry names (drop-then-confirm) pins the reference
-  migration + the late-confirmation flip `Abandoned → Confirmed`
+  C3-clean) **plus taking the txid out of
+  `sync_state.pending_tx_hashes`** — keys kept per C2 (in the key
+  actor's file, which never drops a record; Rick, 2026-12-29), and the
+  pending set stays a true live-work set. The crash-ordering test the
+  FOLLOWUPS entry names (drop-then-confirm) pins the pending exit + the
+  late-confirmation flip `Abandoned → Confirmed`
   (which un-abandons loudly rather than staying wrong).
 
 ## 4. Shape of the work (decomposition RATIFIED at R1 pass 1)

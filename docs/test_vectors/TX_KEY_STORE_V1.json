@@ -1,0 +1,57 @@
+{
+  "description": "The sealing of the sent transactions' keys (WALLET_FILE_FORMAT_V1.md section 3.1): the two held keys, a record's lookup tag and sealed key, and the header check. Checked by scripts/kat/tx_key_store_oracle.py and rust/shekyl-crypto-pq/tests/kat_tx_key_store_v1.rs.",
+  "vectors": [
+    {
+      "network": "mainnet",
+      "master_seed_hex": "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243444546",
+      "txid_hex": "0b0e1114171a1d202326292c2f3235383b3e4144474a4d505356595c5f626568",
+      "seed_hex": "11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3ea",
+      "nonce_hex": "131c252e374049525b646d767f88919aa3acb5bec7d0d9e2",
+      "header_nonce_hex": "17222d38434e59646f7a85909ba6b1bcc7d2dde8f3fe0914",
+      "seal_key_hex": "9e9a3dd41fbc3d5a3c842e56d07a349bf637765d1c3653b88fea85566a3ed5fa",
+      "lookup_key_hex": "515111a9e9af52268145761b57d045b0631c58eae81af903652c363c73b30825",
+      "lookup_tag_hex": "a38db11774591044e740c750b3c4b2e697611dce99b6237861aa293928726469",
+      "sealed_hex": "d34ca05024ea487e61902e82a52404ab1b028ab75e56bc6298a33bc9933baae01ccea92f3809c44683007ad54cd55c96",
+      "header_tag_hex": "457a8e07be4ea8ac05dcb0fc034693c6"
+    },
+    {
+      "network": "testnet",
+      "master_seed_hex": "0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d",
+      "txid_hex": "16191c1f2225282b2e3134373a3d404346494c4f5255585b5e6164676a6d7073",
+      "seed_hex": "222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb",
+      "nonce_hex": "262f38414a535c656e778089929ba4adb6bfc8d1dae3ecf5",
+      "header_nonce_hex": "2e39444f5a65707b86919ca7b2bdc8d3dee9f4ff0a15202b",
+      "seal_key_hex": "8d61a1c40d9b2d487a925bfa8836aa928f2330ac5a470e5c00c81c50b168096e",
+      "lookup_key_hex": "91f01b677087085b13823ba0cc712f5f0dd655356efcd610762a41d99642ddef",
+      "lookup_tag_hex": "95a56b99fe5ab401d688fa6d83cc0321ce060faa359eb4bf0a9b20931ffb00ca",
+      "sealed_hex": "01621b876b9b32b1a0f78df3daa5f8d0da7110c0a91e1afdbad94bc27acd3cc5c92f586ee4a8175b23ac4e894f72e724",
+      "header_tag_hex": "7dab9ef25e3ed2a4724d640a13324adb"
+    },
+    {
+      "network": "stagenet",
+      "master_seed_hex": "15161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f5051525354",
+      "txid_hex": "2124272a2d303336393c3f4245484b4e5154575a5d606366696c6f7275787b7e",
+      "seed_hex": "333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c",
+      "nonce_hex": "39424b545d666f78818a939ca5aeb7c0c9d2dbe4edf6ff08",
+      "header_nonce_hex": "45505b66717c87929da8b3bec9d4dfeaf5000b16212c3742",
+      "seal_key_hex": "ebf5f3527ffc5bc882744688a5413b971a7dc29e87b244403b45276bbec267e8",
+      "lookup_key_hex": "37399c6dd25eadcef8545d2e0ff9bbaa1c9683fba4c79df76adb99c314402148",
+      "lookup_tag_hex": "92db8188f25b78dfe9b59503856de7ce45f2e12a8d08a329b1d4b7b1612bfb66",
+      "sealed_hex": "3e1f0e3e8f1f648d357d885d860e11e8ece32873433d3698ddc807f14211b049c24d8c4b8b023662ab9fb1499bb4ff53",
+      "header_tag_hex": "aba082efca6af7fb90cceb3f9726025c"
+    },
+    {
+      "network": "regtest",
+      "master_seed_hex": "1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b",
+      "txid_hex": "2c2f3235383b3e4144474a4d505356595c5f6265686b6e7174777a7d80838689",
+      "seed_hex": "444b525960676e757c838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d",
+      "nonce_hex": "4c555e677079828b949da6afb8c1cad3dce5eef70009121b",
+      "header_nonce_hex": "5c67727d88939ea9b4bfcad5e0ebf6010c17222d38434e59",
+      "seal_key_hex": "879d63a524cca4500875875a1a08b26c6d096f1e8aa444362e4b301c2b01c53e",
+      "lookup_key_hex": "b4a11599a0003a79840c25edbbe46494cc62fde882cc96b50501df5b6ada5863",
+      "lookup_tag_hex": "00c592c083ebe0d19b3e4171722fcdb0b805946da0afdae90867ea7165e664ef",
+      "sealed_hex": "deaccde767f5c67a79ea5e5ef40d54b02830fc3d8ebcf00ac3e16550fc08b099ceb8c973d55763bfdfc8494650a4f429",
+      "header_tag_hex": "90d66e2df9a53659b09780114c38adc8"
+    }
+  ]
+}

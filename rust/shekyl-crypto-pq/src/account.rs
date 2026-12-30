@@ -198,7 +198,9 @@ pub fn salt_for(net: Network) -> Vec<u8> {
 ///
 /// Only the `salt_for` derivations make one: [`derive_kem_d_z`], a persona's
 /// and a slot's exit `d_z` ([`crate::archival_p`]),
-/// [`crate::derivation::derive_group_transport_secret`], and the two
+/// [`crate::derivation::derive_group_transport_secret`], the
+/// transaction-key store's seal and lookup keys
+/// ([`crate::tx_key_store::TxKeyStoreKeys::derive`]), and the two
 /// transaction-seed hedge keys, a wallet's from its master seed
 /// ([`crate::tx_seed_hedge::TxSeedHedgeKey::derive`]) and a persona's from
 /// its custody block's wide spend seed, made where the custody keys are
