@@ -743,6 +743,91 @@ fn a_silent_first_announcer_has_the_next_asked_after_ten_seconds() {
     assert!(closes(&out).is_empty(), "{out:?}");
 }
 
+/// The block's only announcer goes silent on its 2009, and another
+/// session's claim names the block as its tip, so that session holds it
+/// (CS-F8). At [`ASK_ANOTHER_AFTER`] the block is fetched from that
+/// session in a 2013, not at the 2009's deadline about 1,024 s on (#2140's
+/// follow-up, Rick 2026-12-29: a silent announcer must not keep a block
+/// from peers that would deliver it). That session is not asked a 2009,
+/// which closes the asker when its peer does not hold the block
+/// (`MissingTxsRefused::UnknownBlock`); nobody is closed; and its answer
+/// is the copy offered.
+///
+/// Red edit: keep the block reserved from the body planner for as long as
+/// its fill lasts (`fills` in `body_accounted`). Nothing is fetched until
+/// the 2009's deadline.
+#[test]
+fn a_silent_lone_announcer_leaves_the_block_to_a_session_that_holds_it() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    world.open(2);
+    let tip = world.records.last().expect("eight records").clone();
+    let mut out = world.claim_as(
+        2,
+        9,
+        tip.cumulative_difficulty.to_raw().saturating_add(64),
+        hash,
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(!fetched(&out, hash), "the 2009 is young: {out:?}");
+    let mut out = world.advance(
+        ASK_ANOTHER_AFTER
+            .checked_sub(Duration::from_secs(1))
+            .expect("over a second"),
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(!fetched(&out, hash), "not yet: {out:?}");
+    let mut out = world.advance(Duration::from_secs(1));
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    let request = out
+        .iter()
+        .find_map(|command| match command {
+            Command::RequestBodies {
+                session: 2,
+                id,
+                request,
+                ..
+            } if request.hashes.contains(hash.as_bytes()) => Some(*id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a 2013 to the session that holds the block: {out:?}"));
+    assert!(
+        asked_any(&out).is_empty(),
+        "no 2009 to a session that did not announce: {out:?}"
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let bytes = {
+        use shekyl_levin::PortableMap as _;
+        shekyl_levin::ResponseBodies {
+            bodies: vec![world.body(world.txs.len())],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        }
+        .store()
+        .expect("the response encodes")
+    };
+    let out = world.drive(Event::Bodies {
+        session: 2,
+        request,
+        bytes,
+    });
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let offered_now = world.offered_under(&out);
+    let offered_later = if offered_now.is_some() {
+        None
+    } else {
+        let room = world.drive(Event::Room { seats: 4 });
+        world.offered_under(&room)
+    };
+    assert_eq!(
+        offered_now.or(offered_later).map(|(_, session)| session),
+        Some(2),
+        "the 2013's copy is offered: {out:?}"
+    );
+}
+
 /// Inbound sessions announce first and go silent: two are asked, ten
 /// seconds apart, and the third place stays empty for an outbound
 /// session. One that announces later is asked at once.
