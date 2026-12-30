@@ -139,7 +139,7 @@ pub fn r_market_count(rows: &[ServeCreditRow], shard_id: u64, settlement_epoch: 
 
 /// Per-shard work in **micro-units** for one held shard with serve credit —
 /// summed per bond and floored to milli once at the aggregate
-/// ([`persona_served_work`]). Zero without serve credit or a market co-holder.
+/// ([`persona_served_work()`]). Zero without serve credit or a market co-holder.
 #[must_use]
 pub fn shard_work_micro(
     r_market: u64,
@@ -605,7 +605,7 @@ impl EpochCloseInputs<'_> {
 }
 
 /// The per-shard work term (**micro-units**) for a member-credited shard,
-/// exactly as [`persona_served_work`] accumulates it into `work_micro_by_bond`.
+/// exactly as [`persona_served_work()`] accumulates it into `work_micro_by_bond`.
 /// Single source for the per-shard math so the close's denominator and the
 /// verify body's per-shard `ScarcityMismatch` recompute cannot drift (WS-1
 /// §5.5): a shard's contribution is `shard_work_micro(r_market[s], age[s],
@@ -645,7 +645,7 @@ pub fn shard_contribution_micro(
 /// 3. **`work_P`** — Σ over credited shards of [`shard_work_micro`]
 ///    (scarcity × age weighting) in micro, floored to milli once at the
 ///    aggregate, saturating. The held-and-served set is the serve-credit ledger
-///    itself (WS-1 §5) via [`persona_served_work`], the single sourcing function
+///    itself (WS-1 §5) via [`persona_served_work()`], the single sourcing function
 ///    shared with the emission verify body.
 /// 4. **`Σwork(E)`** — [`sigma_work_milli`] over the per-bond credited term.
 ///

@@ -169,7 +169,7 @@ pub(crate) fn judge_emission_claim<'id, V: ChainView<'id>>(
     };
     let connecting = Tip::connecting_height(view.tip().map_err(ViewRead::View)?.as_ref());
     let schedule = rule_set.settlement_schedule();
-    let Ok(window) = verify_claim_window(schedule, &vin, connecting.to_raw()) else {
+    let Ok(window) = verify_claim_window(schedule, &vin, connecting) else {
         return Ok(Err(invalid(J25::ROW)));
     };
     let Some(reference) = reference else {

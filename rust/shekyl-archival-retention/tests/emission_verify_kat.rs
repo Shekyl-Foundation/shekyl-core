@@ -8,8 +8,8 @@
 //!
 //! Every rejection KAT is an armed trigger against a §7.1 step over a
 //! production-shaped fixture: the honest claim is **built from the same
-//! sourcing functions the verify recomputes with** (`as_of_e_served_work`,
-//! `sigma_work_milli`, `reward_share_floor`), so an accept asserts the
+//! sourcing functions the verify recomputes with** (`persona_served_work`,
+//! `epoch_close_compute`, `reward_share_floor`), so an accept asserts the
 //! numerator-is-a-denominator-term identity, and each single-field mutation
 //! must flip the verdict to its specific error. The positive membership-only
 //! proof path is pinned in `shekyl-fcmp`'s KATs and the FFI roundtrip — not

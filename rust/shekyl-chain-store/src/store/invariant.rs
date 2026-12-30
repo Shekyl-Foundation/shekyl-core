@@ -256,12 +256,7 @@ pub enum StoreInvariant {
     /// CVP-D4), and undone with it. A second insert for one shard is a fold
     /// that closed it twice, refused before any journal entry. Bound at the
     /// insert handle's open in `connect`.
-    ShardCloseRewritten,
-    /// SI-44. A shard in the closed prefix must have a close row at or before the parent.
-    ShardCloseUnplaced {
-        shard: shekyl_types::ShardId,
-        at: shekyl_types::BlockHeight,
-    },
+    ShardPlacement(ShardPlacementFault),
     /// **SI-22** — the slash log is dense per height, and every row is an
     /// applied slash. `archival_slash_log`'s rows at height `h` are
     /// `(h, 0) … (h, n−1)` and no other
@@ -547,6 +542,20 @@ pub enum StoreInvariant {
     },
 }
 
+/// The close row violated the unique placement of a shard (SI-44).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShardPlacementFault {
+    /// A second block tried to record the same close.
+    Rewritten,
+    /// A closed shard has no placement at or before the observed height.
+    Unplaced {
+        /// The shard in the closed prefix.
+        shard: shekyl_types::ShardId,
+        /// The parent height at which the prefix was observed.
+        at: shekyl_types::BlockHeight,
+    },
+}
+
 /// Which half of a half-held archival good is present (payload of
 /// [`StoreInvariant::ArchivalGoodHalfHeld`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -813,7 +822,7 @@ impl StoreInvariant {
             Self::BondRecordNotFresh => 19,
             Self::BondRecordAbsent => 20,
             Self::EpochCloseRewritten { .. } => 21,
-            Self::ShardCloseRewritten | Self::ShardCloseUnplaced { .. } => 44,
+            Self::ShardPlacement(_) => 44,
             Self::SlashLogNotDense { .. } => 22,
             Self::AccruingNotSingular { .. } => 23,
             Self::ArchivalLengthsDisagree { .. } => 24,
@@ -950,8 +959,8 @@ impl core::fmt::Display for StoreInvariant {
                 "an Update of archival_bond names a persona the table does not hold; the \
                  replace was refused before any journal entry",
             ),
-            Self::ShardCloseUnplaced { shard, at } => write!(f, "shard {shard} has no close row at or before {at} (SI-44)"),
-            Self::ShardCloseRewritten => f.write_str(
+            Self::ShardPlacement(ShardPlacementFault::Unplaced { shard, at }) => write!(f, "shard {shard} has no close row at or before {at} (SI-44)"),
+            Self::ShardPlacement(ShardPlacementFault::Rewritten) => f.write_str(
                 "archival_shard_close already holds a close for a shard this block's archival \
                  fold closed; a shard closes once, rebuild from the block corpus",
             ),
@@ -1212,8 +1221,7 @@ impl core::error::Error for StoreInvariant {
             | Self::BondRecordNotFresh
             | Self::BondRecordAbsent
             | Self::EpochCloseRewritten { .. }
-            | Self::ShardCloseRewritten
-            | Self::ShardCloseUnplaced { .. }
+            | Self::ShardPlacement(_)
             | Self::SlashLogNotDense { .. }
             | Self::AccruingNotSingular { .. }
             | Self::ArchivalLengthsDisagree { .. }

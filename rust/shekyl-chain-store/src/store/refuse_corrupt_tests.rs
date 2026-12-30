@@ -161,10 +161,10 @@ fn an_unplaced_shard_close_halts_the_writer() {
             })
             .into())
     });
-    let row = StoreInvariant::ShardCloseUnplaced {
+    let row = StoreInvariant::ShardPlacement(super::ShardPlacementFault::Unplaced {
         shard: ShardId::from_raw(0),
         at: BlockHeight::ZERO,
-    };
+    });
     expect_row(&out, row);
     assert_eq!(row.row(), 44);
     assert_eq!(

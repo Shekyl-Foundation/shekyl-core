@@ -1001,6 +1001,17 @@ impl ReadSnapshot<'_> {
             .map_err(chain_reads::ReadFault::into_plain)
     }
 
+    /// All stored member rows at one epoch, including any orphan a settlement audit must detect.
+    /// This diagnostic scans the retained member table. Claim verification uses point reads.
+    pub fn epoch_members(
+        &self,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<BTreeMap<PCanonicalId, ServedCount>, StoreError> {
+        archival_reads::epoch_members(&self.txn, epoch, floor)
+            .map_err(chain_reads::ReadFault::into_plain)
+    }
+
     /// **A8.** Frozen `budget(E)`. `None` is an epoch that never closed.
     pub fn budget(
         &self,

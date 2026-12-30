@@ -109,22 +109,35 @@ pub(crate) fn claimed_epoch_view<'id, V: ChainView<'id>>(
     else {
         return Ok(None);
     };
-    if claim.shard_entries.len() != usize::from(count.get()) {
-        return Ok(None);
-    }
     let shards = claim
         .shard_entries
         .iter()
         .map(|entry| ShardId::from_raw(entry.shard_id));
-    for shard in shards.clone() {
-        let row = view
-            .settlement_row(persona, shard, epoch, floor)
-            .map_err(ViewRead::View)?;
-        if !row.is_some_and(|row| row.outcome() == SettlementOutcome::Served) {
-            return Ok(None);
-        }
+    if !all_served(count, shards.clone(), |shard| {
+        view.settlement_row(persona, shard, epoch, floor)
+            .map(|row| row.is_some_and(|row| row.outcome() == SettlementOutcome::Served))
+            .map_err(ViewRead::View)
+    })? {
+        return Ok(None);
     }
     frozen.price(view, rules, floor, shards).map(Some)
+}
+
+/// The member count bounds settlement lookups even if a signed claim is padded.
+fn all_served<E>(
+    count: ServedCount,
+    shards: impl ExactSizeIterator<Item = ShardId>,
+    mut served: impl FnMut(ShardId) -> Result<bool, E>,
+) -> Result<bool, E> {
+    if shards.len() != usize::from(count.get()) {
+        return Ok(false);
+    }
+    for shard in shards {
+        if !served(shard)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Read one persona's unclaimed member epochs from the supplied claim window.
@@ -177,4 +190,38 @@ pub fn persona_epoch_views<'id, V: ChainView<'id>>(
         views.push(frozen.price(view, rules, floor, shards.into_iter())?);
     }
     Ok(views)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_member_count_bounds_settlement_reads() {
+        let count = ServedCount::new(2).unwrap();
+        let served = [ShardId::from_raw(3), ShardId::from_raw(5)];
+        for length in [1, 3] {
+            let padded = [served[0], served[1], ShardId::from_raw(7)];
+            assert_eq!(
+                all_served(
+                    count,
+                    padded[..length].iter().copied(),
+                    |_| -> Result<bool, ()> { panic!("wrong entry count reached settlement") }
+                ),
+                Ok(false)
+            );
+        }
+        for missing in [None, Some(served[0]), Some(served[1])] {
+            let mut reads = Vec::new();
+            let result = all_served(count, served.into_iter(), |shard| {
+                reads.push(shard);
+                Ok::<_, ()>(Some(shard) != missing)
+            });
+            assert_eq!(result, Ok(missing.is_none()));
+            assert_eq!(
+                reads,
+                &served[..if missing == Some(served[0]) { 1 } else { 2 }]
+            );
+        }
+    }
 }

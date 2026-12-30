@@ -97,13 +97,8 @@ fn boundary_verdicts_and_share_positivity_select_the_batch() {
          two zero causes must be indistinguishable (cause-blind)"
     );
 
-    // Share positivity is the wire-positivity predicate: every
-    // selected reward is strictly positive (encodable) and byte-exact
-    // against verify's step-4/5 recompute — composed here from the
-    // literal chain (`as_of_e_served_work` → `credited_work_milli` →
-    // `reward_share_floor`) so the shared evaluation head the
-    // derivation consumes is pinned against the chain, not against
-    // itself. The carried row is the admitting evaluation's.
+    // Recompute each payable share from its stored denominator and the
+    // persona's served work. Every selected reward must fit a positive vout.
     for c in &derived.claimable {
         assert!(c.reward > 0, "claimable ⇒ wire-encodable (> 0)");
         let snap = source

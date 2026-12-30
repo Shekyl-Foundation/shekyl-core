@@ -695,8 +695,7 @@ impl<P: Pow> Scenario<P> {
             let snapshot = store
                 .begin_read()
                 .expect("read the committed settling block");
-            let view = shekyl_chain_store::store::SnapshotView::new(&snapshot);
-            settlement_audit::check(&view, &self.rules.in_force(height), height, &archival);
+            settlement_audit::check(&snapshot, &self.rules.in_force(height), height, &archival);
         }
         Ok(Mined {
             height,

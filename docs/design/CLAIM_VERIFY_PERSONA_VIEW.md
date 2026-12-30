@@ -68,14 +68,14 @@ exactly a term the slash pass summed into the stored `Σwork(E)`.
 
 The verify reads `Σwork(E)` from the store as the denominator. It
 recomputes only the claimant's own work, over a whole-epoch re-gather:
-`claimant_reward_share` (`rust/shekyl-archival-retention/src/emission_verify.rs:398-430`)
+`claimant_reward_share` ([emission_verify.rs at c298372b64, lines 398–430](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L398-L430))
 runs `as_of_e_served_work` over every persona's credits and takes the
 claimant's entry. Nothing compares a recomputed `Σwork(E)` with the
 stored one. The only production caller of `epoch_close_compute` is the
-slash pass's `fold_epoch` (`rust/shekyl-chain-rules/src/archival/close.rs:654-684`).
+slash pass's `fold_epoch` ([close.rs at c298372b64, lines 654–684](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L654-L684)).
 
 There is no `SigmaWorkMismatch` error. The name appears in one doc
-comment (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:18-38`),
+comment ([tx_emission_against.rs at c298372b64, lines 18–38](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_emission_against.rs#L18-L38)),
 added with J23 and J25 on 2026-10-06, and `git log -S` finds it in no
 other commit. No verify error under any other name compares the two
 either: `EmissionVerifyError`'s variants are the window, posture,
@@ -84,8 +84,8 @@ production caller of `sigma_work_milli` is `epoch_close_compute`. The
 C++ emission arm, before it was deleted in `972118e456`, passed the
 stored `Σwork(E)` to the same Rust verify as its denominator and
 compared nothing either. Four more texts say a compare or a recompute
-of `Σwork(E)` happens: the doc on `EpochSnapshot` (`rust/shekyl-chain-rules/src/archival/close.rs:344-350`),
-the doc on `gather_universe` (`rust/shekyl-chain-rules/src/archival/close.rs:580-590`),
+of `Σwork(E)` happens: the doc on `EpochSnapshot` ([close.rs at c298372b64, lines 344–350](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L344-L350)),
+the doc on `gather_universe` ([close.rs at c298372b64, lines 580–590](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L580-L590)),
 `ARCHIVAL_SETTLEMENT_WRITER.md` §15's row "A claim's gate", and the
 CEN-J25 row of `CONSENSUS_RULE_CENSUS.md`. This round corrects the two
 docs. `REWARD_EMISSION_LEG.md` §4.4 states it correctly: the vins read
@@ -99,20 +99,20 @@ would agree on the wrong number.
 ### 2.2 The argument that stands in for a check
 
 What keeps the two readings equal is the argument in the module doc
-(`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:28-38`). The
+([tx_emission_against.rs at c298372b64, lines 28–38](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_emission_against.rs#L28-L38)). The
 slash pass gathers after `E`'s own slashes, and every later write to a
 record leaves `good_through(join, E, bad_intervals)` unchanged for `E`.
 Each leg was checked against the code at the ground commit:
 
 - A slash for a Missed epoch opens its interval at that epoch
-  (`rust/shekyl-archival-retention/src/bond_connect.rs:98-108`), in the
+  ([bond_connect.rs at c298372b64, lines 98–108](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/bond_connect.rs#L98-L108)), in the
   pass that settles it, before the gather.
 - A release appends an empty interval `[E_release, E_release)`
-  (`rust/shekyl-archival-retention/src/bond_connect.rs:62-67`), which
-  `good_through` (`rust/shekyl-archival-retention/src/consensus_state.rs:78-95`)
+  ([bond_connect.rs at c298372b64, lines 62–67](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/bond_connect.rs#L62-L67)), which
+  `good_through` ([consensus_state.rs at c298372b64, lines 78–95](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/consensus_state.rs#L78-L95))
   never matches.
 - A reinstate closes the open interval at `E_reinstate + 1`, after its
-  start (`rust/shekyl-archival-retention/src/bond_connect.rs:302-308`).
+  start ([bond_connect.rs at c298372b64, lines 302–308](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/bond_connect.rs#L302-L308)).
 - The join epoch never moves: a persona joins once (REO-D6).
 
 The argument holds today. It is an argument over four writers, though,
@@ -121,18 +121,18 @@ what `good_through` reads, breaks it with no test failing.
 
 ### 2.3 What one claim costs today
 
-For each cited epoch, J23 (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:178-251`):
+For each cited epoch, J23 ([tx_emission_against.rs at c298372b64, lines 178–251](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_emission_against.rs#L178-L251)):
 
 - reads every bond record (`view.bond_records()`);
 - reads every persona's settlement rows for the cited epochs
-  (`ServedAt::read`, `rust/shekyl-chain-rules/src/archival/close.rs:608-650`);
+  (`ServedAt::read`, [close.rs at c298372b64, lines 608–650](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L608-L650));
 - places every closed shard of the epoch's universe
-  (`gather_epoch_snapshot`, `rust/shekyl-chain-rules/src/archival/close.rs:394-455`),
+  (`gather_epoch_snapshot`, [close.rs at c298372b64, lines 394–455](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L394-L455)),
   each by a binary search over the per-height archival length
-  (`shard_close_height`, `rust/shekyl-chain-rules/src/archival/close.rs:56-93`).
+  (`shard_close_height`, [close.rs at c298372b64, lines 56–93](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L56-L93)).
 
 Then J25's repeat check scans the entries seen so far for each entry
-(`rust/shekyl-archival-retention/src/emission_verify.rs:591-598`), and
+([emission_verify.rs at c298372b64, lines 591–598](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L591-L598)), and
 its credit check scans every credit pair of the epoch for each entry.
 
 The placement grows with the chain, not the stakers. The escalation's
@@ -242,13 +242,13 @@ table:
 - no row for a persona that is not a member at `E`. Its reward at `E`
   is zero, and a zero reward cannot be encoded: the claim's parse
   refuses a zero amount (`RewardAmountZero`,
-  `rust/shekyl-archival-retention/src/emission_wire.rs:430-435`). So a
+  [emission_wire.rs at c298372b64, lines 430–435](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_wire.rs#L430-L435)). So a
   non-member epoch is not claimable today, and no claim reads its row;
 - a count the constructor refuses is corruption, and the pass aborts
   the connect as it does for a broken record invariant today;
 - written in the same block and transaction as `archival_r_market` and
   `archival_sigma_work` (`record_archival_epoch`,
-  `rust/shekyl-chain-store/src/store/archival_write.rs:262-300`),
+  [archival_write.rs at c298372b64, lines 262–300](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-store/src/store/archival_write.rs#L262-L300)),
   insert-once on `E`, each key recorded in the block's undo row as every
   archival insert is.
 
@@ -275,9 +275,9 @@ need `R_market` and the close for every entry.
 **CVP-D3: `R_market` lives as long as a claim can read it (R2's outcome;
 the two-floor mechanism is SUPERSEDED 2026-12-27).** The table is stored
 today in the `Pricing` family, and it is that family's only table
-(`rust/shekyl-chain-rules/src/epoch_floor.rs:139-144`). The family keeps
+([epoch_floor.rs at c298372b64, lines 139–144](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/epoch_floor.rs#L139-L144)). The family keeps
 it for `SLASH_GRACE_EPOCHS + 1 = 2` epochs, for CEN-J15's join price
-(`rust/shekyl-chain-rules/src/rules/tx_bond.rs:390-405`). A claim reaches
+([tx_bond.rs at c298372b64, lines 390–405](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_bond.rs#L390-L405)). A claim reaches
 back `max_claim_age_w = 26` epochs. The pass writes a row for every
 closed shard, zeros included (ARW-Q4), plus every credited open shard.
 
@@ -344,7 +344,7 @@ home). It takes the length before the block and the length through the
 block, both `ArchivalLength`, and returns `shard_of(before)..shard_of(through)`,
 or refuses when `through` is shorter than `before`. Each id in that
 range closes at the connecting block's `BlockHeight`. This is the range
-`prune.rs` already describes (`rust/shekyl-chain-store/src/store/prune.rs:46-62`).
+`prune.rs` already describes ([prune.rs at c298372b64, lines 46–62](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-store/src/store/prune.rs#L46-L62)).
 The writer and the rebuild test both call it (§5). A block closes at
 most `⌊L/W⌋ + 1` shards, where `L` is its own archival length, which
 the block weight limit bounds. No search runs. `shard_close_height` is
@@ -358,13 +358,13 @@ fault (rule 43), never an open shard.
 *The closed-shard count and the per-height length.* The count is one
 read of `block_info[h].cumulative_archival_len` at the epoch's slash
 deadline less the reorg cap (`gather_universe`,
-`rust/shekyl-chain-rules/src/archival/close.rs:591-600`). `block_info`
+[close.rs at c298372b64, lines 591–600](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L591-L600)). `block_info`
 is kept for the chain's life: `connect` writes a row per block
-(`rust/shekyl-chain-store/src/store/connect.rs:353`), `pop` removes the
-row above the new tip (`rust/shekyl-chain-store/src/store/pop.rs:86`),
+([connect.rs at c298372b64, line 353](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-store/src/store/connect.rs#L353)), `pop` removes the
+row above the new tip ([pop.rs at c298372b64, line 86](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-store/src/store/pop.rs#L86)),
 and no prune deletes a row. The boundary prune discards shard bodies,
 undo rows and slash-log rows, and reads `block_info` without writing it
-(`rust/shekyl-chain-store/src/store/prune.rs:745-750`). No store path
+([prune.rs at c298372b64, lines 745–750](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-store/src/store/prune.rs#L745-L750)). No store path
 starts the table above genesis. So the count for any epoch in the
 26-epoch claim window, and for every epoch before it, is one read the
 store always holds.
@@ -372,16 +372,16 @@ store always holds.
 *Every reader moves to the stored row.* One source per fact (rule 48):
 the build moves each caller of the search to the row and deletes
 `shard_close_height`. The callers are the slash pass's gather
-(`rust/shekyl-chain-rules/src/archival/close.rs:405` and `:433`),
-CEN-J15's `final_close_height` (`rust/shekyl-chain-rules/src/rules/tx_bond.rs:394`),
+([close.rs at c298372b64, line 405](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L405) and `:433`),
+CEN-J15's `final_close_height` ([tx_bond.rs at c298372b64, line 394](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_bond.rs#L394)),
 which searches once per held shard of a join today, and the
-`shard_coverage` reads (`rust/shekyl-daemon-rpc/src/store_read_facts.rs:694`
+`shard_coverage` reads ([store_read_facts.rs at c298372b64, line 694](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-daemon-rpc/src/store_read_facts.rs#L694)
 and `:714`). The same rows give `shard_coverage` its freeze heights,
 which the FOLLOWUPS row for paging `shard_coverage` needs.
 
 The `ClosedUniverse` doc argues the close is safe to read before it is
 final because it is recomputed and "nothing it returns is written down
-as a fact about the shard" (`rust/shekyl-chain-rules/src/archival/close.rs:112-137`).
+as a fact about the shard" ([close.rs at c298372b64, lines 112–137](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L112-L137)).
 After the change it is written down. The argument's conclusion still
 holds, for another reason: the row is written by the block that closes
 the shard and journaled, so a reorg that moves that block pops the row
@@ -420,7 +420,7 @@ device (rule 176), and none has been made.
 | Work in the settling block | Today | After |
 |---|---|---|
 | place each closed shard | `n` binary searches, about `23·n` = 11.5 million `block_info` reads | `d` reads of `archival_shard_close`, at most 500,000; a shard with no member needs no close |
-| find a credited shard's slot | a scan of the closed-shard list per pair (`rust/shekyl-chain-rules/src/archival/close.rs:430-445`), about `m·n/2` comparisons, 1.25 × 10¹¹ at `m = n` | the slot is the shard id (the list is in id order), so `m` index reads and no scan |
+| find a credited shard's slot | a scan of the closed-shard list per pair ([close.rs at c298372b64, lines 430–445](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L430-L445)), about `m·n/2` comparisons, 1.25 × 10¹¹ at `m = n` | the slot is the shard id (the list is in id order), so `m` index reads and no scan |
 | write `R_market` | `n` rows, 500,000, and the same number of keys in the block's undo row | unchanged |
 | write membership | nothing | `M` rows and `M` undo keys |
 | write `Σwork` | 1 row | 1 row |
@@ -452,7 +452,7 @@ step refuses before the next runs:
    hybrid signature over the claim-role message, which binds the
    persona id, the holdings, the epochs, the entries, the amounts, J24's
    reward commits and the transaction's signable bytes
-   (`rust/shekyl-archival-retention/src/emission_auth.rs:175-195`). It
+   ([emission_auth.rs at c298372b64, lines 175–195](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_auth.rs#L175-L195)). It
    reads no state.
 4. **The record** (CEN-J23): `bond_record(P)`, one read. Refused if
    absent (`BondMissing`), if the claim's holdings differ from the
@@ -479,11 +479,11 @@ step refuses before the next runs:
 
 Steps 3, 6, 7 and 8 are the order Rick set. The claim's signature is
 Auth-P alone. Today one function checks Auth-B and then Auth-P
-(`rust/shekyl-archival-retention/src/emission_verify.rs:775-800`); the
+([emission_verify.rs at c298372b64, lines 775–800](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L775-L800)); the
 build splits it, so Auth-B stays beside the proof that binds its key. The
 order is only where a bad claim stops. The verdict is the conjunction of
 all three checks, and the claim connects only with all three passed
-(`rust/shekyl-archival-retention/src/emission_verify.rs:828-843`), so
+([emission_verify.rs at c298372b64, lines 828–843](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L828-L843)), so
 checking a signature before the proof that binds its key admits nothing
 the other order refuses. The other steps go where they cost least: the parse and the window need no state; the record and the
 citing rows are a few reads that refuse most stale claims; the backing
@@ -493,10 +493,10 @@ step 3, and only a bonded persona's key gets past step 4, so no one else
 can make a node read a settlement row.
 
 Today both signatures run last, after the claims check and the backing
-proof (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:636-653`).
+proof ([tx_emission_against.rs at c298372b64, lines 636–653](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_emission_against.rs#L636-L653)).
 A claim whose proofs a node verified at admission is kept, and connect
 skips the backing proof and the signature for it
-(`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:639-642`).
+([tx_emission_against.rs at c298372b64, lines 639–642](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/rules/tx_emission_against.rs#L639-L642)).
 That return stays after the state reads. It does not move up with
 Auth-P. One `kept` value, the same `EmissionProofs` comparison, skips
 Auth-P at step 3 and skips the whole of step 10. Steps 4 to 9 run again
@@ -524,7 +524,7 @@ feeds the amount:
   by nature, so it stays live.
 - **The holdings descriptor** (`HoldingsMismatch`). The claim restates
   the record's current holdings, and the verify demands equality
-  (`rust/shekyl-archival-retention/src/emission_verify.rs:531-535`). It
+  ([emission_verify.rs at c298372b64, lines 531–535](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L531-L535)). It
   feeds no term of the reward. It stays in this build. Its removal is
   ruled in principle, as one round with STS-Q3 before genesis (§10).
 
@@ -655,18 +655,18 @@ release reads (`REGISTERED_EXIT_OUTPUTS.md` REO-D2). The decode:
 Two readers fetch the reply for its persona half alone and are
 unaffected: `rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs`
 reads a persona's holdings through `fetch_vouched_claim_source`
-(`rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs:51`
+([serve_set_source.rs at c298372b64, line 51](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/stake_engine/serve_set_source.rs#L51)
 and `:437-471`), and `rust/shekyl-engine-core/src/engine/body_reconcile.rs`
-does the same (`rust/shekyl-engine-core/src/engine/body_reconcile.rs:57`
+does the same ([body_reconcile.rs at c298372b64, line 57](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/body_reconcile.rs#L57)
 and `:314-317`).
 
 What goes from `emission_source.rs` is the epoch half: `EpochSnapshot`,
 `BondRow`, `decode_epoch`, `decode_bond_row`, `decode_failure`,
 `EpochSnapshot::bonds_view` and `EpochSnapshot::source`. The decode of
 each epoch's view takes their place. The wallet's join filter
-(`rust/shekyl-engine-core/src/engine/emission_claim.rs:490-495`) becomes
+([emission_claim.rs at c298372b64, lines 490–495](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/emission_claim.rs#L490-L495)) becomes
 "the reply carries a view for this epoch", and the builder's slot scan
-(`rust/shekyl-engine-core/src/engine/emission_claim.rs:795-817`) goes
+([emission_claim.rs at c298372b64, lines 795–817](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/emission_claim.rs#L795-L817)) goes
 with the universe it scanned. These are the Wallet lane's files; the
 build PR carries both halves, as #2097 does.
 
@@ -683,11 +683,11 @@ wallet's check of its reads covers this one too.
 - A claim cites 1 to 15 epochs (`max_settlement_epochs_per_emission`,
   refused at parse).
 - Each epoch lists at most `MAX_HOLDINGS_SHARDS` entries (4,096,
-  refused at parse, `rust/shekyl-archival-retention/src/emission_wire.rs:450-454`).
+  refused at parse, [emission_wire.rs at c298372b64, lines 450–454](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_wire.rs#L450-L454)).
 - A persona's Served rows at `E` are for shards it held at `E`. They are
   a subset of the set it joined with, because it joins once and no
   later arm adds a shard: the bond arms are the join, the release and
-  the reinstate (`rust/shekyl-chain-rules/src/archival/arm.rs:26-40`),
+  the reinstate ([arm.rs at c298372b64, lines 26–40](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/arm.rs#L26-L40)),
   the release empties the holdings, the slash removes shards, and the
   reinstate touches only the interval log. So `served ≤
   MAX_HOLDINGS_SHARDS`.
@@ -707,7 +707,7 @@ All but 61 of them are paid for by the claim's own entries.
 **CVP-D8: entries are strictly increasing, and every entry is
 credited.** The parse refuses a claim whose shard entries in any epoch
 are not strictly increasing by shard id. That replaces the repeat scan
-(`rust/shekyl-archival-retention/src/emission_verify.rs:591-598`), which
+([emission_verify.rs at c298372b64, lines 591–598](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_verify.rs#L591-L598)), which
 costs up to 4,096² / 2 comparisons an epoch. Because step 7 requires
 exactly `served` entries and each must be Served, an entry with a clear
 credit bit is always refused; the parse refuses it, so step 7's count is
@@ -715,17 +715,17 @@ the whole list. Every producer whose claims reach a chain already emits
 ascending entries with the bit set, so no forged chain's bytes change:
 
 - the wallet sorts and refuses repeats
-  (`rust/shekyl-engine-core/src/engine/emission_claim.rs:779-817`), and
+  ([emission_claim.rs at c298372b64, lines 779–817](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/emission_claim.rs#L779-L817)), and
   the stake engine takes the wallet's;
 - the chain forge sorts the Served shards it reads off the settling
-  block (`rust/shekyl-chain-forge/executor/claim.rs:180-190`), and a
+  block ([claim.rs at c298372b64, lines 180–190](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-forge/executor/claim.rs#L180-L190)), and a
   persona has one settlement row per shard and epoch;
 - the chain-ingest support trees and the chain-rules fixture write one
   entry an epoch.
 
 The staking sim's two claim models build entries in holdings order and
-in shard-index order (`rust/shekyl-staking-sim/src/coupled/fees/free_entry/market.rs:140-155`,
-`rust/shekyl-staking-sim/src/coupled/fees/cohort.rs:126-140`). No chain
+in shard-index order ([market.rs at c298372b64, lines 140–155](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-staking-sim/src/coupled/fees/free_entry/market.rs#L140-L155),
+[cohort.rs at c298372b64, lines 126–140](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-staking-sim/src/coupled/fees/cohort.rs#L126-L140)). No chain
 carries their bytes; the build sorts them. The bit is then
 constant on the wire. Taking it off is a change to the claim's shape;
 whether it joins the holdings round is CVP-Q5.
@@ -842,15 +842,15 @@ it joins the holdings and STS-Q3 round, and the FOLLOWUPS row names it.
    claim's shape, so they are one round, before genesis. This design
    does not open it. It is recorded as a FOLLOWUPS row, which confirms
    that nothing but the equality check decides on the claim's holdings:
-   the parse bounds it (`rust/shekyl-archival-retention/src/emission_wire.rs:456-465`),
+   the parse bounds it ([emission_wire.rs at c298372b64, lines 456–465](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_wire.rs#L456-L465)),
    the encoder writes it, and the hybrid auth signs its bytes
-   (`rust/shekyl-archival-retention/src/emission_auth.rs:188`). No other
+   ([emission_auth.rs at c298372b64, line 188](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_auth.rs#L188)). No other
    code reads it. Four builders write it, and the removal round touches
    all four: the wallet's claim builder and the stake engine's copy it
    from the record, chain-ingest's assembly copies it from its terms
-   (`rust/shekyl-chain-ingest/src/emission_assembly.rs:687`), and the
+   ([emission_assembly.rs at c298372b64, line 687](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-ingest/src/emission_assembly.rs#L687)), and the
    chain forge builds it from the persona's held shards
-   (`rust/shekyl-chain-forge/executor/claim.rs:126`).
+   ([claim.rs at c298372b64, line 126](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-forge/executor/claim.rs#L126)).
 2. **The persona half of the reply stays.** `serve_set_source.rs` reads
    it through `emission_source`'s fetch; §6 lists what stays, and the
    reply's persona fields keep their names.

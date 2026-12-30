@@ -969,9 +969,9 @@ async fn a_slash_waits_out_an_epoch_with_no_observation() {
             .unwrap();
         let sigma = snap.sigma_work(epoch, floor).unwrap();
         (
-            member.map(|c| c.get()),
-            price.map(|r| r.to_raw()),
-            sigma.map(|w| w.to_raw()),
+            member.map(shekyl_types::archival::ServedCount::get),
+            price.map(shekyl_types::archival::RMarket::to_raw),
+            sigma.map(shekyl_types::archival::SigmaWorkMilli::to_raw),
         )
     };
     assert_eq!(

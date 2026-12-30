@@ -366,8 +366,10 @@ impl<'id> WriteBatch<'_, 'id> {
                 })
             })?;
         if !closed.is_empty() {
-            let mut closes =
-                self.open_insert_table(ARCHIVAL_SHARD_CLOSE, StoreInvariant::ShardCloseRewritten)?;
+            let mut closes = self.open_insert_table(
+                ARCHIVAL_SHARD_CLOSE,
+                StoreInvariant::ShardPlacement(super::ShardPlacementFault::Rewritten),
+            )?;
             let at = BlockHeight::from_raw(height);
             for shard in closed.iter() {
                 closes.insert(shard.to_raw(), at.encoded().as_encoded())?;

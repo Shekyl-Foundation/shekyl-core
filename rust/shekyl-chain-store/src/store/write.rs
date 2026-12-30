@@ -210,7 +210,7 @@ pub fn invariant_of(corrupt: Corrupt) -> StoreInvariant {
             height: at.to_raw(),
         },
         Corrupt::ShardCloseUnplaced { shard, at } => {
-            StoreInvariant::ShardCloseUnplaced { shard, at }
+            StoreInvariant::ShardPlacement(super::ShardPlacementFault::Unplaced { shard, at })
         }
         // CEN-F17 read the `total_burned` register above the parent's
         // `coins_generated` (E6 slice 7 wave B). Burn destroys issued

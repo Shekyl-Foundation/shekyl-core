@@ -42,8 +42,8 @@
 //!   against.
 //! - **A17** [`served_at`] — the shards a persona's rows say were Served at
 //!   the epochs a caller names: one hop of that persona's shards, then a
-//!   point read of each epoch (`SO-D2`). What the claim's gather credits
-//!   (`SO-D11`).
+//!   point read of each epoch (`SO-D2`). The RPC uses this index to discover
+//!   the claimant's served shards (`CVP-D7`).
 //! - **A18** [`block_draws`] — what the draw's count rule recorded for one
 //!   block (`SO-D12`). `None` until a block writes it.
 //! - **A23** [`support_row`] — the complete trees that block seated and
@@ -381,6 +381,29 @@ pub(super) fn market_member<T: ReadTables>(
         (persona.to_bytes(), epoch.to_raw()),
         MARKET_MEMBER,
     )
+}
+
+/// Enumerate the complete stored member set for a post-commit settlement audit.
+pub(super) fn epoch_members<T: ReadTables>(
+    txn: &T,
+    epoch: SettlementEpoch,
+    floor: EpochFloor<Claimable>,
+) -> Result<BTreeMap<PCanonicalId, ServedCount>, ReadFault> {
+    kept(MARKET_MEMBER, epoch, floor)?;
+    let table = txn.table(ARCHIVAL_MARKET_MEMBER)?;
+    let mut members = BTreeMap::new();
+    for row in table.iter()? {
+        let (key, value) = row?;
+        let (persona, stored_epoch) = key.value();
+        if stored_epoch == epoch.to_raw() {
+            let count = value
+                .value()
+                .decode()
+                .map_err(|cause| undecodable(MARKET_MEMBER, cause))?;
+            members.insert(PCanonicalId::from_bytes(persona), count);
+        }
+    }
+    Ok(members)
 }
 
 /// **A8.** `archival_budget[epoch]` — the frozen `budget(E)` close row. The

@@ -48,7 +48,7 @@ use shekyl_fcmp::proof::{verify_membership_only, ShekylFcmpProof};
 use shekyl_fcmp::PqcKeyScalar;
 use shekyl_network::envelope::Framed64;
 use shekyl_network::ChainNetwork;
-use shekyl_types::{CurveTreeRoot, TxSignableHash};
+use shekyl_types::{BlockHeight, CurveTreeRoot, TxSignableHash};
 use thiserror::Error;
 
 /// Rejection reasons for the §7.1 verify body. Every variant is a consensus
@@ -293,9 +293,13 @@ pub fn emission_vin_verify_claims_under(
     ctx: &EmissionVerifyContext<'_>,
     epoch_sources: &[&PersonaEpochView],
 ) -> Result<ClaimsVerified, EmissionVerifyError> {
-    verify_claim_window(schedule, vin, ctx.current_block_height)?
-        .verify_record(ctx.bond.as_ref())?
-        .verify_amounts(ctx.vout_reward_sum, ctx.fee, epoch_sources.iter().copied())
+    verify_claim_window(
+        schedule,
+        vin,
+        BlockHeight::from_raw(ctx.current_block_height),
+    )?
+    .verify_record(ctx.bond.as_ref())?
+    .verify_amounts(ctx.vout_reward_sum, ctx.fee, epoch_sources.iter().copied())
 }
 
 /// A canonical claim within the schedule's finalized, unexpired window.
@@ -311,19 +315,19 @@ pub struct RecordedClaim<'vin>(ClaimWindow<'vin>);
 pub fn verify_claim_window(
     schedule: SettlementSchedule,
     vin: &ArchivalRewardEmissionVin,
-    height: u64,
+    height: BlockHeight,
 ) -> Result<ClaimWindow<'_>, EmissionVerifyError> {
     vin.validate()?;
-    let current_settled = schedule.epoch_at_height(height);
+    let current_settled = schedule.epoch_at_height(height.to_raw());
     let window_floor = claim_window_floor(current_settled, crate::archival_params());
     for &epoch in &vin.settlement_epochs {
         let finalized = schedule
             .close_height(epoch)
-            .is_some_and(|h_close| height > h_close);
+            .is_some_and(|h_close| height > BlockHeight::from_raw(h_close));
         if !finalized {
             return Err(EmissionVerifyError::EpochNotFinalized {
                 epoch,
-                current_block_height: height,
+                current_block_height: height.to_raw(),
             });
         }
         if epoch < window_floor {

@@ -759,10 +759,10 @@ shape, and the acceptance stands.
   - every reader of the public sum counts the fee with it: `CEN-J24`'s
     `reward_commits`
     (`rust/shekyl-chain-rules/src/rules/tx_emission.rs:228–258`), its
-    verify crossing (`tx_emission_against.rs:602–625`), step 5 in
-    `emission_verify.rs` (`rust/shekyl-archival-retention/src/emission_verify.rs:666–672`)
+    verify crossing (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:230`), step 5 in
+    `emission_verify.rs` (`rust/shekyl-archival-retention/src/emission_verify.rs:445–457`)
     and the wallet's `self_check_claims`
-    (`rust/shekyl-engine-core/src/engine/emission_claim.rs:905–958`).
+    (`rust/shekyl-engine-core/src/engine/emission_claim.rs:711`).
 - **Criterion (b), a `(P, E)` dedup bypass: none.** Dedup is bond-record
   state and does not read which coins a claim spends.
 - **Criterion (c), the backing publishing a key image: no.** The backing

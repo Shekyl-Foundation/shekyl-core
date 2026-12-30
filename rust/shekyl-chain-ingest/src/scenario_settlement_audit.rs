@@ -9,15 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_retention::{good_through, persona_served_work, reward_share_floor};
 use shekyl_chain_rules::{persona_epoch_views, ArchivalDelta, ChainView, EpochFloor, RuleSet};
-use shekyl_chain_store::store::SnapshotView;
+use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
 use shekyl_types::{BlockCount, BlockHeight};
 
 pub(super) fn check(
-    view: &SnapshotView<'_>,
+    snapshot: &ReadSnapshot<'_>,
     rules: &RuleSet,
     height: BlockHeight,
     delta: &ArchivalDelta,
 ) {
+    let view = SnapshotView::new(snapshot);
     let schedule = rules.settlement_schedule();
     let floor = EpochFloor::under(height + BlockCount::ONE, schedule);
     let records = view.bond_records().expect("read committed bonds");
@@ -57,7 +58,7 @@ pub(super) fn check(
             for &shard in &served {
                 *market.entry(shard).or_insert(0u64) += 1;
             }
-            let facts = persona_epoch_views(view, rules, persona, &epochs, floor).unwrap();
+            let facts = persona_epoch_views(&view, rules, persona, &epochs, floor).unwrap();
             let [facts] = facts.as_slice() else {
                 panic!("expected one member epoch")
             };
@@ -66,6 +67,7 @@ pub(super) fn check(
             total += u128::from(work);
             paid += u128::from(reward_share_floor(budget.to_raw(), work, sigma.to_raw()));
         }
+        assert_eq!(snapshot.epoch_members(epoch, floor).unwrap(), members);
         assert_eq!(members.into_iter().collect::<Vec<_>>(), gather.members());
         for (shard, price) in gather.r_market() {
             assert_eq!(price.to_raw(), market.remove(shard).unwrap_or(0));

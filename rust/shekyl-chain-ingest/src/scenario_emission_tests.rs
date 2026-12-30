@@ -11,9 +11,8 @@
 //! claims its reward with a transaction `emission_assembly` built the way
 //! the engine handler builds one. `validate` admits it on the block after
 //! the pass; the fold writes the claim onto the record; the store holds
-//! what the verdict derived. That is the one admitted claim the row pins,
-//! and the one place the pass's gather and the claim verify's re-gather
-//! are held to each other on a driven chain. Beside it, three refusals
+//! what the verdict derived. The paid amount ties the pass's whole-epoch
+//! result to the claimant's stored view on a driven chain. Beside it, three refusals
 //! with a pipeline witness nowhere else: the same claim in the pass block
 //! itself is CEN-J23's (closed, not yet settled), listed with a twin it is
 //! CEN-G9's (slice 8 row 9 retired the mutation family's `DuplicateClaim`
@@ -35,7 +34,7 @@
 //! paid. The reward is the close's own arithmetic re-run over the rows
 //! the test knows it fed: `epoch_close_compute` over the one bond, the
 //! one shard and the one Served pair must equal the close the fold wrote,
-//! and `claimant_reward_share` over the persisted `Σwork` and budget is
+//! and `reward_share_floor` over the persona's work, persisted `Σwork` and budget is
 //! the amount the claim names. A reward of zero would stop the test
 //! before the claim: a claim for nothing is not what the row admits.
 //!
@@ -410,8 +409,8 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
 
     // The store-backed RPC (DRS-X PR 3) over the chain as it now stands —
     // the pass connected, the claim not yet listed. The claim source lists
-    // `served` with the claim verify's own gather, which is the arithmetic
-    // above, and `served + 1`, whose pass has not run, without one. The
+    // the persona's member view for `served`. The next epoch has yet to
+    // settle and has no member view. The
     // coverage list holds the closed shard with its one bond and the
     // market the pass wrote.
     scenario
