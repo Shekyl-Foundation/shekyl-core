@@ -267,7 +267,7 @@ fn peered_is_healths_word_whatever_status_says() {
         .to_reply_status_withheld();
         let health = health_from_daemon_status(&reply);
         assert_eq!(health.p2p.has_peers(), Some(peered), "Status withheld");
-        assert_eq!(health.height, 77);
+        assert_eq!(health.count, shekyl_types::ChainCount::from_raw(77));
     }
 }
 
@@ -281,7 +281,10 @@ fn peered_is_healths_word_whatever_status_says() {
 fn the_wire_height_is_the_tip_and_the_count_is_one_more() {
     let reply: DaemonStatus =
         serde_json::from_value(info_json(&json!({ "height": 41 }))).expect("a whole reply decodes");
-    assert_eq!(health_from_daemon_status(&reply).height, 42);
+    assert_eq!(
+        health_from_daemon_status(&reply).count,
+        shekyl_types::ChainCount::from_raw(42)
+    );
 }
 
 /// An offline daemon is a state of its own, not a daemon with no peers:
