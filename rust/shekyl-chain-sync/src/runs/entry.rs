@@ -522,17 +522,19 @@ where
         };
         let tag = self.next_tag;
         self.next_tag = self.next_tag.saturating_add(1);
-        let dropped = self.hold_or_await(
-            BoundArrival {
-                tag,
-                session,
-                header: judged,
-                body: offered,
-                solicited: false,
-            },
-            now,
-            out,
-        );
+        let dropped = self
+            .hold_or_await(
+                BoundArrival {
+                    tag,
+                    session,
+                    header: judged,
+                    body: offered,
+                    solicited: false,
+                },
+                now,
+                out,
+            )
+            .dropped();
         self.flush_offers(out);
         dropped
     }
