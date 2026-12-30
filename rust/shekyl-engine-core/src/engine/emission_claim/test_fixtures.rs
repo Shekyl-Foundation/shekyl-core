@@ -3,12 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-use crate::engine::emission_source::{
-    BondContext, BondRow, EmissionClaimSource, EpochSnapshot, ServeAnchor,
-};
+use crate::engine::emission_source::{BondContext, EmissionClaimSource, ServeAnchor};
 use shekyl_archival_retention::{
-    as_of_e_served_work, epoch_close_height, settlement_epoch_at_height, sigma_work_milli,
-    CreditPair, EpochCloseShard, HoldingsDescriptor, HoldingsKind, ShardClose, ShardSet,
+    epoch_close_height, persona_served_work, settlement_epoch_at_height, HoldingsDescriptor,
+    HoldingsKind, PersonaEpochView, PersonaShard, SettlementSchedule, ShardClose, ShardSet,
     EMISSION_KAT_SHAPE,
 };
 use shekyl_rpc_types::wire::archival as reply;
@@ -21,82 +19,43 @@ pub(crate) const SHARD_B: u64 = EMISSION_KAT_SHAPE.shard_b;
 /// The canonical emission KAT snapshot. `sigma_work_milli` is derived
 /// through the same sourcing functions the close persists with, so the
 /// fixture's denominator is exactly what a real close would have stored.
-pub(crate) fn snapshot(epoch: u64) -> EpochSnapshot {
+pub(crate) fn snapshot(epoch: u64) -> PersonaEpochView {
     let shape = EMISSION_KAT_SHAPE;
     let close = epoch_close_height(epoch).expect("fixture epoch closes");
-    let mut snap = EpochSnapshot {
-        settlement_epoch: epoch,
-        close_block_height: close,
-        sigma_work_milli: 0,
-        budget_atomic: BUDGET,
-        has_budget_row: true,
-        bonds: vec![
-            BondRow {
-                join_settlement_epoch: shape.join_settlement_epoch,
-                bad_intervals: vec![],
-            },
-            BondRow {
-                join_settlement_epoch: shape.join_settlement_epoch,
-                bad_intervals: vec![],
-            },
-        ],
-        shards: vec![
-            EpochCloseShard {
-                shard_id: shape.shard_a,
-                close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                    close - shape.shard_a_freeze_offset,
-                )),
-            },
-            EpochCloseShard {
-                shard_id: shape.shard_b,
-                close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                    close - shape.shard_b_freeze_offset,
-                )),
-            },
-        ],
-        credit_pairs: shape
-            .credit_pairs
-            .iter()
-            .map(|&(bond_idx, shard_idx)| CreditPair {
-                bond_idx,
-                shard_idx,
-            })
-            .collect(),
-        claimant_bond_idx: Some(shape.claimant_bond_idx),
+    let shard = |id, offset, count| PersonaShard {
+        shard: shekyl_types::ShardId::from_raw(id),
+        close: ShardClose::ClosedAt(BlockHeight::from_raw(close - offset)),
+        r_market: shekyl_types::archival::RMarket::from_raw(count),
     };
-    resigma(&mut snap);
-    assert!(
-        snap.sigma_work_milli > 0,
-        "fixture must have a live denominator"
-    );
-    snap
+    let a = shard(shape.shard_a, shape.shard_a_freeze_offset, 2);
+    let b = shard(shape.shard_b, shape.shard_b_freeze_offset, 1);
+    let mut view = PersonaEpochView {
+        epoch: shekyl_types::SettlementEpoch::from_raw(epoch),
+        close_height: BlockHeight::from_raw(close),
+        sigma_work: shekyl_types::archival::SigmaWorkMilli::from_raw(0),
+        budget: shekyl_units::AtomicUnits::from_raw(BUDGET),
+        shards: vec![a, b],
+    };
+    let work = |v: &PersonaEpochView| {
+        persona_served_work(&v.work_inputs(SettlementSchedule::effective())).work_milli
+    };
+    let other_work = work(&view);
+    view.shards.pop();
+    view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(other_work + work(&view));
+    view
 }
 
-/// Recompute a (possibly mutated) fixture's denominator through the
-/// same sourcing functions the close persists with.
-pub(crate) fn resigma(snap: &mut EpochSnapshot) {
-    let sigma = {
-        let bonds = snap.bonds_view();
-        let view = snap.source(&bonds);
-        let served = as_of_e_served_work(&view.inputs).expect("well-formed fixture");
-        sigma_work_milli(&served.work_by_bond, &served.member)
-    };
-    snap.sigma_work_milli = sigma;
-}
-
-/// A zero-share snapshot in its two indistinguishable causes: gated
-/// (`sigma == 0`, the M1 zero-at-top outcome as persisted) or
-/// no-serve-credit (`claimant_bond_idx == None`). Both must classify
-/// identically ([`EpochSkip::ZeroShare`]) — the cause-blindness KAT
-/// drives both through this one constructor.
-pub(crate) fn zero_share_snapshot(epoch: u64, gated: bool) -> EpochSnapshot {
-    let mut snap = snapshot(epoch);
-    if gated {
-        snap.sigma_work_milli = 0;
+/// A member's share is zero for a zero denominator or a zero budget.
+pub(crate) fn zero_share_snapshot(epoch: u64, zero_sigma: bool) -> PersonaEpochView {
+    let mut view = snapshot(epoch);
+    if zero_sigma {
+        // With enough co-holders the member's shard term floors to zero.
+        view.shards[0].r_market = shekyl_types::archival::RMarket::from_raw(u64::MAX);
+        view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(0);
     } else {
-        snap.claimant_bond_idx = None;
+        view.budget = shekyl_units::AtomicUnits::from_raw(0);
     }
-    snap
+    view
 }
 
 /// A source at the smallest tip reporting `current_settled_epoch` —
@@ -107,7 +66,7 @@ pub(crate) fn zero_share_snapshot(epoch: u64, gated: bool) -> EpochSnapshot {
 pub(crate) fn source_with(
     current_settled_epoch: u64,
     claimed: Vec<u64>,
-    epochs: Vec<EpochSnapshot>,
+    epochs: Vec<PersonaEpochView>,
 ) -> EmissionClaimSource {
     let chain_height = match current_settled_epoch.checked_sub(1) {
         Some(prev) => epoch_close_height(prev).expect("fixture settled epoch maps") + 1,
@@ -144,7 +103,7 @@ pub(crate) fn source_with(
 pub(crate) fn source_at_count(
     chain_height: u64,
     claimed: Vec<u64>,
-    epochs: Vec<EpochSnapshot>,
+    epochs: Vec<PersonaEpochView>,
 ) -> EmissionClaimSource {
     let mut source = source_with(settlement_epoch_at_height(chain_height), claimed, epochs);
     source.chain_height = ChainCount::from_raw(chain_height);
@@ -168,50 +127,27 @@ fn amount(value: u64) -> shekyl_units::wire::AtomicUnitsString {
     shekyl_units::AtomicUnits::from_raw(value).into()
 }
 
-/// An [`EpochSnapshot`] as the daemon writes it.
-pub(crate) fn epoch_reply(e: &EpochSnapshot) -> reply::Epoch {
-    reply::Epoch {
-        id: integer(e.settlement_epoch),
-        closing_height: shekyl_rpc_types::kinds::Height(e.close_block_height),
-        work: shekyl_rpc_types::kinds::Milli(e.sigma_work_milli),
-        budget: e.has_budget_row.then(|| amount(e.budget_atomic)).into(),
-        bond: e
-            .bonds
-            .iter()
-            .map(|b| reply::ClaimBond {
-                joined_epoch: integer(b.join_settlement_epoch),
-                // Inclusive on the wire.
-                failure: b
-                    .bad_intervals
-                    .iter()
-                    .map(|i| reply::Failure {
-                        from: integer(i.start_epoch),
-                        to: integer(i.end_exclusive - 1),
-                    })
-                    .collect(),
-            })
-            .collect(),
+/// An [`PersonaEpochView`] as the daemon writes it.
+pub(crate) fn epoch_reply(e: &PersonaEpochView) -> reply::EpochView {
+    use shekyl_rpc_types::kinds::{Count, Height, Milli};
+    reply::EpochView {
+        id: integer(e.epoch.to_raw()),
+        closing_height: Height(e.close_height.to_raw()),
+        work: Milli(e.sigma_work.to_raw()),
+        budget: amount(e.budget.to_raw()),
         shard: e
             .shards
             .iter()
-            .map(|s| {
-                let wire = s.close.to_wire();
-                reply::ClaimShard {
-                    id: integer(s.shard_id),
-                    freeze_height: shekyl_rpc_types::kinds::Height(wire.freeze_height),
-                    segment: wire.has_segment,
+            .map(|s| reply::ServedShard {
+                id: integer(s.shard.to_raw()),
+                served_count: Count(s.r_market.to_raw()),
+                closing_height: match s.close {
+                    ShardClose::ClosedAt(h) => Some(Height(h.to_raw())),
+                    ShardClose::Open => None,
                 }
+                .into(),
             })
             .collect(),
-        credit: e
-            .credit_pairs
-            .iter()
-            .map(|p| reply::Credit {
-                bond: integer(p.bond_idx as u64),
-                shard: integer(p.shard_idx as u64),
-            })
-            .collect(),
-        claimant: e.claimant_bond_idx.map(|i| integer(i as u64)).into(),
     }
 }
 
@@ -229,16 +165,20 @@ pub(crate) fn source_reply(source: &EmissionClaimSource) -> reply::ClaimSource {
             Some(HoldingsKind::CompleteTree) => reply::Holding::CompleteTree,
             _ => reply::Holding::Shards,
         },
-        shard: bond.map_or_else(Vec::new, |b| {
-            b.holdings.shard_ids.iter().copied().map(integer).collect()
-        }),
-        claimed: bond.map_or_else(Vec::new, |b| {
-            b.claimed_settlement_epochs
-                .iter()
-                .copied()
-                .map(integer)
-                .collect()
-        }),
+        shard: bond
+            .map_or_else(Vec::new, |b| {
+                b.holdings.shard_ids.iter().copied().map(integer).collect()
+            })
+            .into(),
+        claimed: bond
+            .map_or_else(Vec::new, |b| {
+                b.claimed_settlement_epochs
+                    .iter()
+                    .copied()
+                    .map(integer)
+                    .collect()
+            })
+            .into(),
         bond_total: amount(bond.map_or(0, |b| b.bonded_total_atomic)),
         failure_count: shekyl_rpc_types::kinds::Count(
             bond.map_or(0, |b| b.bad_interval_count as u64),

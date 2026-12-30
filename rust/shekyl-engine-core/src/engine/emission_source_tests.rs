@@ -14,9 +14,7 @@
 use super::*;
 use crate::engine::emission_claim::test_fixtures::source_json;
 use serde_json::{json, Value};
-use shekyl_archival_retention::{
-    connecting_epoch, ARCHIVAL_REWARD_AGE_WEIGHT_MILLI, SETTLEMENT_EPOCH_BLOCKS,
-};
+use shekyl_archival_retention::connecting_epoch;
 use shekyl_types::BlockHeight;
 
 /// The two gates a reply passes, in order: the method table's type (a
@@ -221,43 +219,7 @@ fn fixture_source() -> EmissionClaimSource {
             last_served: ServeAnchor::OutsideWindow,
             exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x6e; 32]),
         }),
-        epochs: vec![
-            EpochSnapshot {
-                settlement_epoch: 1,
-                close_block_height: 20000,
-                sigma_work_milli: 5000,
-                budget_atomic: 777,
-                has_budget_row: true,
-                bonds: vec![BondRow {
-                    join_settlement_epoch: 0,
-                    bad_intervals: vec![BadInterval {
-                        start_epoch: 2,
-                        end_exclusive: 3,
-                    }],
-                }],
-                shards: vec![EpochCloseShard {
-                    shard_id: 4,
-                    close: ShardClose::ClosedAt(BlockHeight::from_raw(15)),
-                }],
-                credit_pairs: vec![CreditPair {
-                    bond_idx: 0,
-                    shard_idx: 0,
-                }],
-                claimant_bond_idx: Some(0),
-            },
-            // The empty-row epoch, with no budget row and no claimant.
-            EpochSnapshot {
-                settlement_epoch: 2,
-                close_block_height: 30000,
-                sigma_work_milli: 0,
-                budget_atomic: 0,
-                has_budget_row: false,
-                bonds: vec![],
-                shards: vec![],
-                credit_pairs: vec![],
-                claimant_bond_idx: None,
-            },
-        ],
+        epochs: vec![crate::engine::emission_claim::test_fixtures::snapshot(2)],
     }
 }
 
@@ -265,27 +227,14 @@ fn fixture() -> Value {
     source_json(&fixture_source())
 }
 
-/// **Empty lists are written, never omitted.** The reply is strict, so an
-/// epoch with no bonds carries `"bond": []`, and one missing the member is
-/// no reply rather than an empty list.
-///
-/// The edit that turns this red is a `#[serde(default)]` on a list.
 #[test]
-fn empty_lists_are_written_and_a_missing_one_is_refused() {
-    let v = fixture();
-    let e2 = &v["epoch"][1];
-    for field in ["bond", "shard", "credit"] {
-        assert_eq!(e2[field], json!([]), "`{field}` is written empty");
-        let mut missing = fixture();
-        missing["epoch"][1]
-            .as_object_mut()
-            .expect("an epoch is an object")
-            .remove(field);
-        assert!(
-            matches!(decode(&missing), Err(Refused::Shape)),
-            "`{field}` absent is no reply"
-        );
-    }
+fn missing_member_lists_are_refused() {
+    let mut missing = fixture();
+    missing["epoch"][0].as_object_mut().unwrap().remove("shard");
+    assert!(matches!(decode(&missing), Err(Refused::Shape)));
+    let mut empty = fixture();
+    empty["epoch"][0]["shard"] = json!([]);
+    assert!(matches!(decode(&empty), Err(Refused::Malformed)));
 }
 
 #[test]
@@ -309,83 +258,17 @@ fn decodes_fixture_field_for_field() {
     assert_eq!(bond.holdings.shard_ids, [4, 9]);
     assert_eq!(bond.claimed_settlement_epochs, [1]);
     let record = bond.record();
-    assert_eq!(record.join_settlement_epoch, 1);
     assert_eq!(record.claimed_settlement_epochs, [1]);
 
-    assert_eq!(src.epochs.len(), 2);
-    let e1 = &src.epochs[0];
-    assert_eq!(e1.settlement_epoch, 1);
-    assert_eq!(e1.close_block_height, 20000);
-    assert_eq!(e1.sigma_work_milli, 5000);
-    assert_eq!(e1.budget_atomic, 777);
-    assert!(e1.has_budget_row);
-    assert_eq!(e1.bonds.len(), 1);
-    assert_eq!(
-        e1.bonds[0].bad_intervals,
-        [BadInterval {
-            start_epoch: 2,
-            end_exclusive: 3
-        }]
-    );
-    assert_eq!(e1.shards.len(), 1);
-    assert_eq!(
-        e1.credit_pairs,
-        [CreditPair {
-            bond_idx: 0,
-            shard_idx: 0
-        }]
-    );
-    assert_eq!(e1.claimant_bond_idx, Some(0));
-
-    let e2 = &src.epochs[1];
-    assert!(!e2.has_budget_row);
-    assert!(e2.bonds.is_empty());
-    assert!(e2.shards.is_empty());
-    assert!(e2.credit_pairs.is_empty());
-    assert_eq!(e2.claimant_bond_idx, None);
-}
-
-/// **The failure interval is inclusive on the wire and end-exclusive in the
-/// record.** The fixture's `[2, 3)` travels as `{"from": 2, "to": 2}`.
-///
-/// The edit that turns this red is the decode taking `to` as the exclusive
-/// end: every interval would lose its last epoch.
-#[test]
-fn a_failure_interval_is_inclusive_on_the_wire() {
-    let v = fixture();
-    assert_eq!(
-        v["epoch"][0]["bond"][0]["failure"],
-        json!([{"from": 2, "to": 2}])
-    );
+    assert_eq!(src.epochs, fixture_source().epochs);
 }
 
 #[test]
-fn view_construction_matches_verify_shape() {
-    let src = decode(&fixture()).unwrap();
-    let e1 = &src.epochs[0];
-    let bonds = e1.bonds_view();
-    let source = e1.source(&bonds);
-    assert_eq!(source.inputs.settlement_epoch, 1);
-    assert_eq!(source.inputs.close_block_height, 20000);
-    assert_eq!(
-        source.inputs.settlement_epoch_blocks,
-        SETTLEMENT_EPOCH_BLOCKS
-    );
-    assert_eq!(
-        source.inputs.age_weight_milli,
-        ARCHIVAL_REWARD_AGE_WEIGHT_MILLI
-    );
-    assert_eq!(source.inputs.bonds.len(), 1);
-    assert_eq!(
-        source.inputs.bonds[0].bad_intervals,
-        [BadInterval {
-            start_epoch: 2,
-            end_exclusive: 3
-        }]
-    );
-    assert_eq!(source.persisted_sigma_work_milli, 5000);
-    assert_eq!(source.claimant_bond_idx, Some(0));
-    assert_eq!(source.budget, 777);
+fn shard_close_can_be_open() {
+    let mut v = fixture();
+    v["epoch"][0]["shard"][0]["closing_height"] = Value::Null;
+    let src = decode(&v).unwrap();
+    assert_eq!(src.epochs[0].shards[0].close, ShardClose::Open);
 }
 
 /// `joined_epoch: null` is "no bond record", and the record's other members
@@ -522,16 +405,23 @@ fn settled_epoch_inconsistent_with_height_is_loud() {
 #[test]
 fn unsorted_window_epochs_is_loud() {
     let mut v = fixture();
-    v["epoch"][0]["id"] = json!(2);
-    v["epoch"][1]["id"] = json!(1);
+    let epoch = v["epoch"][0].clone();
+    v["epoch"].as_array_mut().unwrap().push(epoch);
     assert!(matches!(decode(&v), Err(Refused::Malformed)));
 }
 
 #[test]
-fn an_inverted_failure_interval_is_loud() {
-    let mut v = fixture();
-    v["epoch"][0]["bond"][0]["failure"] = json!([{"from": 3, "to": 2}]);
-    assert!(matches!(decode(&v), Err(Refused::Malformed)));
+fn zero_market_and_duplicate_served_shards_are_refused() {
+    let mut zero = fixture();
+    zero["epoch"][0]["shard"][0]["served_count"] = json!(0);
+    assert!(matches!(decode(&zero), Err(Refused::Malformed)));
+    let mut repeated = fixture();
+    let shard = repeated["epoch"][0]["shard"][0].clone();
+    repeated["epoch"][0]["shard"]
+        .as_array_mut()
+        .unwrap()
+        .push(shard);
+    assert!(matches!(decode(&repeated), Err(Refused::Malformed)));
 }
 
 #[test]

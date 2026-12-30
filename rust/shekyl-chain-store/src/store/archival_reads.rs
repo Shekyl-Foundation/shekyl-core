@@ -322,6 +322,19 @@ pub(super) fn release_journal_after<T: ReadTables>(
     Ok(out)
 }
 
+/// Height of the block whose archival fold closed the shard (CVP-D4).
+pub(super) fn shard_close_row<T: ReadTables>(
+    txn: &T,
+    shard: ShardId,
+) -> Result<Option<BlockHeight>, ReadFault> {
+    chain_reads::cell(
+        txn,
+        crate::schema::ARCHIVAL_SHARD_CLOSE,
+        shard.to_raw(),
+        "archival_shard_close",
+    )
+}
+
 /// **A6.** `archival_r_market[(shard, epoch)]`. `None` is an epoch that never
 /// closed for this shard; a written `RMarket(0)` is a closed epoch with no
 /// co-holders (SAR-8 — the C++ returned `0` for both).

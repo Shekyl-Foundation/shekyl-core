@@ -27,61 +27,6 @@ crate::wire_keywords! {
     }
 }
 
-crate::wire_object! {
-    /// An interval of settlement epochs the bond failed, inclusive.
-    ["bond failure"]
-    pub struct Failure {
-        pub from: Integer,
-        pub to: Integer,
-    }
-}
-
-crate::wire_object! {
-    /// A bond in an epoch.
-    ["bond"]
-    pub struct ClaimBond {
-        pub joined_epoch: Integer,
-        pub failure: Vec<Failure>,
-    }
-}
-
-crate::wire_object! {
-    /// A shard in an epoch.
-    ["shard"]
-    pub struct ClaimShard {
-        pub id: Integer,
-        pub freeze_height: Height,
-        pub segment: bool,
-    }
-}
-
-crate::wire_object! {
-    /// A credit pair: indices into the epoch's bonds and shards.
-    ["credit"]
-    pub struct Credit {
-        pub bond: Integer,
-        pub shard: Integer,
-    }
-}
-
-crate::wire_object! {
-    /// One settlement epoch.
-    ["epoch"]
-    pub struct Epoch {
-        pub id: Integer,
-        pub closing_height: Height,
-        pub work: Milli,
-        /// The frozen close row's budget; `null` until the claim verify's
-        /// citing gate admits the epoch.
-        pub budget: Nullable<Amount>,
-        pub bond: Vec<ClaimBond>,
-        pub shard: Vec<ClaimShard>,
-        pub credit: Vec<Credit>,
-        /// The claiming bond's index; `null` for none.
-        pub claimant: Nullable<Integer>,
-    }
-}
-
 /// The most epochs a claim source names: the claim window, `W` epochs
 /// below the settled one (`shekyl_types`' `MAX_CLAIM_AGE_W_EPOCHS`).
 /// Derived; `shekyl-daemon-rpc` pins the two equal.
@@ -145,8 +90,8 @@ crate::wire_object! {
         /// `null`: no bond record.
         pub joined_epoch: Nullable<Integer>,
         pub holding: Holding,
-        pub shard: Vec<Integer>,
-        pub claimed: Vec<Integer>,
+        pub shard: BoundedList<Integer, CLAIM_SHARD_MAX>,
+        pub claimed: BoundedList<Integer, CLAIMED_EPOCH_MAX>,
         pub bond_total: Amount,
         pub failure_count: Count,
         /// The last epoch in which the record passed a draw, when that is
@@ -159,7 +104,7 @@ crate::wire_object! {
         /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if
         /// its outputs hash to it (CEN-J38). `null`: no bond record.
         pub exit_outputs: Nullable<HashHex>,
-        pub epoch: Vec<Epoch>,
+        pub epoch: BoundedList<EpochView, CLAIM_EPOCH_MAX>,
     }
 }
 

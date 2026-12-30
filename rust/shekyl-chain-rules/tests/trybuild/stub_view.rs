@@ -186,6 +186,9 @@ impl<'id, T> ChainView<'id> for Stub<T> {
     ) -> Result<Vec<SlashLogEntry>, Infallible> {
         Ok(Vec::new())
     }
+    fn shard_close_row(&self, _: ShardId) -> Result<Option<BlockHeight>, Infallible> { Ok(None) }
+    fn market_member(&self, _: &PCanonicalId, _: SettlementEpoch, _: EpochFloor<Claimable>)
+        -> Result<Option<shekyl_types::archival::ServedCount>, Infallible> { Ok(None) }
     fn r_market(
         &self,
         _: ShardId,

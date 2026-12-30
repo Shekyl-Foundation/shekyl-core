@@ -36,7 +36,7 @@ use shekyl_archival_retention::{
     claim_window_floor, whole_record_last_served, ShardClose, ShardCoverageIn,
 };
 use shekyl_chain_rules::{
-    emission_epoch_facts, final_from, release_last_served, seed_height, shard_close, AtHeight,
+    final_from, persona_epoch_views, release_last_served, seed_height, shard_close, AtHeight,
     ChainView, Claimable, ClosedUniverse, EpochFloor, SettlementSchedule,
 };
 use shekyl_chain_store::store::{
@@ -647,13 +647,31 @@ impl ChainReadFacts for StoreFacts {
                 })
             }
         };
-        let window: Vec<u64> = (claim_window_floor(
-            settled.to_raw(),
-            shekyl_archival_retention::archival_params(),
-        )..settled.to_raw())
-            .collect();
-        let epochs =
-            emission_epoch_facts(&view, &rule_set, persona, &window).map_err(derivation_fault)?;
+        let epochs = if let Some(record) = &bond {
+            let oldest = claim_window_floor(
+                settled.to_raw(),
+                shekyl_archival_retention::archival_params(),
+            );
+            let unclaimed = (oldest..settled.to_raw())
+                .map(SettlementEpoch::from_raw)
+                .filter(|epoch| {
+                    record
+                        .claimed_settlement_epochs
+                        .binary_search(epoch)
+                        .is_err()
+                })
+                .collect();
+            persona_epoch_views(
+                &view,
+                &rule_set,
+                persona,
+                &unclaimed,
+                EpochFloor::under(at, schedule),
+            )
+            .map_err(derivation_fault)?
+        } else {
+            Vec::new()
+        };
         Ok(ClaimSource {
             chain_height: count_at(tip),
             tip_hash,

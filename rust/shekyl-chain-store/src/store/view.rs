@@ -401,6 +401,20 @@ impl<'a, 'id> ChainView<'id> for BatchView<'a, 'id> {
             .map_err(|f| self.arm(f))
     }
 
+    fn shard_close_row(&self, shard: ShardId) -> Result<Option<BlockHeight>, StoreError> {
+        archival_reads::shard_close_row(self.batch.txn(), shard).map_err(|f| self.arm(f))
+    }
+
+    fn market_member(
+        &self,
+        persona: &PCanonicalId,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<Option<shekyl_types::archival::ServedCount>, StoreError> {
+        archival_reads::market_member(self.batch.txn(), persona, epoch, floor)
+            .map_err(|f| self.arm(f))
+    }
+
     fn r_market(
         &self,
         shard: ShardId,

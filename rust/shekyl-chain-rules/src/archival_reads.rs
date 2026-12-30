@@ -56,13 +56,14 @@ macro_rules! archival_reads {
     };
     (
         empty,
+        shard_close_row from $($closes:ident).+,
         r_market from $($price:ident).+,
         sigma_work from $($sigma:ident).+,
         budget from $($budget:ident).+,
         slash_watermark from $($mark:ident).+
     ) => {
         $crate::archival_reads!(
-            @methods {planted $($price).+ ; $($sigma).+ ; $($budget).+ ; $($mark).+}
+            @methods {planted $($closes).+ ; $($price).+ ; $($sigma).+ ; $($budget).+ ; $($mark).+}
         );
     };
     (fault $err:expr) => {
@@ -99,6 +100,17 @@ macro_rules! archival_reads {
             (::std::vec::Vec<shekyl_types::archival::SlashLogEntry>);
             (persona, height, floor);
             (::std::vec::Vec::new()));
+        $crate::archival_reads!(@emit $policy; shard_close_row;
+            (shard: shekyl_types::ShardId);
+            (::core::option::Option<shekyl_types::BlockHeight>);
+            (shard);
+            (::core::option::Option::None));
+        $crate::archival_reads!(@emit $policy; market_member;
+            (persona: &shekyl_types::PCanonicalId, epoch: shekyl_types::SettlementEpoch,
+             floor: $crate::EpochFloor<$crate::Claimable>);
+            (::core::option::Option<shekyl_types::archival::ServedCount>);
+            (persona, epoch, floor);
+            (::core::option::Option::None));
         $crate::archival_reads!(@emit $policy; r_market;
             (
                 shard: shekyl_types::ShardId,
@@ -258,30 +270,35 @@ macro_rules! archival_reads {
     // `sigma_work` and `budget` are those maps, and an absent key stays
     // `None`. `last_settled_slash_epoch` reads its field. Every other
     // archival read is `empty`'s.
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; r_market; ($($params:tt)*); ($ok:ty); ($shard:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; shard_close_row; ($($params:tt)*); ($ok:ty); ($shard:expr); ($empty:expr)) => {
+        fn shard_close_row(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            Ok(self.$($closes).+.get(&$shard).copied())
+        }
+    };
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; r_market; ($($params:tt)*); ($ok:ty); ($shard:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
         fn r_market(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($price).+.get(&($shard, $epoch)).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; sigma_work; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; sigma_work; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         fn sigma_work(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($sigma).+.get(&$epoch).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; budget; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; budget; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         fn budget(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($budget).+.get(&$epoch).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; last_settled_slash_epoch; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; last_settled_slash_epoch; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
         fn last_settled_slash_epoch(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             ::core::result::Result::Ok(self.$($mark).+)
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; drawable_digest; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; drawable_digest; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         $crate::archival_reads!(@empty_digest ($($params)*); $ok; $epoch; $floor);
     };
     (@empty_digest ($($params:tt)*); $ok:ty; $epoch:expr; $floor:expr) => {
@@ -292,7 +309,7 @@ macro_rules! archival_reads {
             ))
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
         fn $name(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $($arg),*);
             ::core::result::Result::Ok($empty)

@@ -146,13 +146,9 @@ fn a_decreasing_tx_count_is_the_fold_belt_observed_by_the_validator() {
     );
 }
 
-/// The close's age fault — the archival fold does not place a closed
-/// shard's end at one height (`Corrupt::ShardCloseUnplaced`, DRS-E4
-/// commit 4) — is SI-13 on the archival cell, the row the prune's descent
-/// arms for the same fold: observed by the validator, halting the writer
-/// at the connecting height.
+/// A missing close row for a closed shard halts the writer under SI-44.
 #[test]
-fn an_unplaced_shard_close_is_the_fold_monotone_belt_observed_by_the_validator() {
+fn an_unplaced_shard_close_halts_the_writer() {
     let path = tmp("connect-refuse-corrupt-shard-close");
     let store = ChainStore::create(&path, EPOCH).expect("create");
     connect_chain(&store, &[Vec::new()]);
@@ -165,12 +161,12 @@ fn an_unplaced_shard_close_is_the_fold_monotone_belt_observed_by_the_validator()
             })
             .into())
     });
-    let row = StoreInvariant::FoldNotMonotone {
-        cell: "block_info.cumulative_archival_len",
-        height: 0,
+    let row = StoreInvariant::ShardCloseUnplaced {
+        shard: ShardId::from_raw(0),
+        at: BlockHeight::ZERO,
     };
     expect_row(&out, row);
-    assert_eq!(row.row(), 13);
+    assert_eq!(row.row(), 44);
     assert_eq!(
         store.connect_state(),
         ConnectState::Halted {

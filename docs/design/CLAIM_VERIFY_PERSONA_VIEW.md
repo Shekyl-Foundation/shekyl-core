@@ -2,15 +2,10 @@
 
 **Status:** OPEN, Round 1 (revised 2026-12-27), being built (Rick,
 2026-12-28: the build starts now, both halves in one PR, from `dev`).
-Built so far: `ServedCount` (CVP-D2), the work function and its view
-(`persona_served_work`, `PersonaServedInputs`, `PersonaShard`, CVP-D1)
-and the claim source's per-epoch view on the wire (`EpochView`,
-`ServedShard`, with the CVP-D7 maximums); the stored tables
-(`archival_market_member`, written by the slash pass, CVP-D2;
-`archival_shard_close`, written at connect, CVP-D4, census CEN-L18) and
-`archival_r_market` on the Claimable floor with the Pricing family
-deleted (CVP-D3). Not yet: the readers of the stored close, the verify,
-the reply and the wallet half. Round 0's three
+The PR connects both the validator and wallet to the persona view, including the
+claim-source RPC, the store's branch-local member and shard-close rows, and the
+shared work calculation used by the settling pass and forge. The persisted-state
+audit, branch tests and trace publications are tracked on PR #2132. Round 0's three
 questions are ruled (§9). Rick approved the direction on 2026-12-26 with
 five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),

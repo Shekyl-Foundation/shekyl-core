@@ -26,9 +26,9 @@
 //! `chain-ingest-ignored` job.
 
 use shekyl_archival_retention::{
-    claim_window_floor, claimant_reward_share, epoch_close_compute, shard_contribution_micro,
-    CreditPair, EmissionEpochSource, EpochCloseBond, EpochCloseInputs, EpochCloseShard, ShardClose,
-    ShardWorkEntry, WorkEpochClaim, MAX_CLAIM_AGE_W,
+    claim_window_floor, epoch_close_compute, persona_served_work, reward_share_floor, CreditPair,
+    EpochCloseBond, EpochCloseInputs, EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim,
+    MAX_CLAIM_AGE_W,
 };
 use shekyl_chain_rules::{CenRow, Locus, TxSlot};
 use shekyl_types::archival::FirstPayingHeight;
@@ -246,19 +246,18 @@ async fn claim_of(
         shekyl_archival_retention::archival_params(),
     );
     let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: budget.to_raw(),
-    })
-    .expect("the claimant indexes its bond");
+    let market = inputs.market().unwrap();
+    let served_shards = inputs.member_shards(&market, 0);
+    let work = persona_served_work(&inputs.work_inputs(&served_shards));
+    let reward = reward_share_floor(budget.to_raw(), work.work_milli, result.sigma_work_milli);
     assert!(
-        share.is_member && share.reward > 0,
+        market.member[0] && reward > 0,
         "a share is owed for {:?}",
         claim.epoch
     );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
+    let [scarcity] = work.shard_micro[..] else {
+        panic!("expected one served shard")
+    };
     let owner = Owner::persona(claim.persona.keys());
     priced_emission_claim(
         scenario,
@@ -279,7 +278,7 @@ async fn claim_of(
                         scarcity_micro: u32::try_from(scarcity).expect("a per-entry term fits"),
                     }],
                 }],
-                reward_amount_plain: vec![share.reward],
+                reward_amount_plain: vec![reward],
             },
             connecting: claim.connecting,
             tx_key: claim.tx_key,

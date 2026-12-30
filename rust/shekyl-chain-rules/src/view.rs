@@ -237,7 +237,7 @@ pub struct RecordedBlock {
     /// (`shekyl_types::shard_of`), so the shards the chain through this
     /// block has closed are `0..shard_of(this)` — CEN-F17's `n`
     /// ([`closed_shards_before`](crate::closed_shards_before)) and the
-    /// close's age operand ([`shard_close_height`](crate::shard_close_height))
+    /// close's age operand ([`shard_close`](crate::shard_close))
     /// read it here.
     pub cumulative_archival_len: ArchivalLength,
 }
@@ -549,6 +549,17 @@ pub trait ChainView<'id>: HeaderView<'id> {
         height: BlockHeight,
         floor: crate::SlashLogFloor,
     ) -> Result<Vec<SlashLogEntry>, Self::Fault>;
+
+    /// Height written by the block that closed this shard. Absence means the shard is open.
+    fn shard_close_row(&self, shard: ShardId) -> Result<Option<BlockHeight>, Self::Fault>;
+
+    /// The claimant's Served count at a settled epoch, absent for a nonmember.
+    fn market_member(
+        &self,
+        persona: &PCanonicalId,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<Option<shekyl_types::archival::ServedCount>, Self::Fault>;
 
     /// **A6.** The market's co-holder count for `shard` at `epoch`, as the
     /// epoch's slash pass gathered it (`SO-D11`), or `None` for an epoch

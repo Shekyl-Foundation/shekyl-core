@@ -31,10 +31,9 @@
 
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
-    claim_window_floor, claimant_reward_share, epoch_close_compute, good_through,
-    shard_contribution_micro, CreditPair, EmissionEpochSource, EpochCloseBond, EpochCloseInputs,
-    EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim, MAX_CLAIM_AGE_W,
-    RELEASE_COOLDOWN_EPOCHS,
+    claim_window_floor, epoch_close_compute, good_through, persona_served_work, reward_share_floor,
+    CreditPair, EpochCloseBond, EpochCloseInputs, EpochCloseShard, ShardClose, ShardWorkEntry,
+    WorkEpochClaim, MAX_CLAIM_AGE_W, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_rules::{CenRow, EpochFloor};
@@ -305,18 +304,18 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     let result = epoch_close_compute(&inputs).expect("the pairs index their bonds and shard");
     assert_eq!(result.r_market_by_shard, vec![1], "one market member");
     assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: close.budget().to_raw(),
-    })
-    .expect("the claimant indexes its bond");
-    assert!(
-        share.is_member && share.reward > 0,
-        "the server is owed a share"
+    let market = inputs.market().unwrap();
+    let served_shards = inputs.member_shards(&market, 0);
+    let work = persona_served_work(&inputs.work_inputs(&served_shards));
+    let reward = reward_share_floor(
+        close.budget().to_raw(),
+        work.work_milli,
+        result.sigma_work_milli,
     );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
+    assert!(market.member[0] && reward > 0, "the server is owed a share");
+    let [scarcity] = work.shard_micro[..] else {
+        panic!("expected one served shard")
+    };
 
     // One block after `served`'s pass, A's last passed support draw is in
     // `served + 1`, the epoch before, so its cooldown has not run: the
@@ -441,6 +440,6 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         backing_key,
         other_key,
         scarcity,
-        reward: share.reward,
+        reward,
     }
 }

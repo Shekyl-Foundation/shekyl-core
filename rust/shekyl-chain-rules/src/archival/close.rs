@@ -7,89 +7,36 @@
 //! included, and freezes the accrual's post-image as `budget(E)`.
 
 use core::marker::PhantomData;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use shekyl_archival_retention::{
-    epoch_close_compute, CreditPair, EpochCloseBond, EpochCloseInputs, EpochCloseShard,
-    SettlementSchedule, ShardClose,
+    epoch_market, persona_served_work, CreditPair, EpochCloseBond, PersonaServedInputs,
+    PersonaShard, SettlementSchedule, ShardClose,
 };
 use shekyl_economics::ClosedShardCount;
 use shekyl_types::archival::{
     BondRecord, RMarket, ServedCount, SettlementOutcome, SettlementRow, SigmaWorkMilli,
 };
-use shekyl_types::{
-    shard_start, ArchivalLength, BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId,
-};
+use shekyl_types::{BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
 use crate::fault::{Corrupt, SettlementCheck, ViewRead};
 use crate::rules::miner::{closed_shards_before, closed_shards_through};
-use crate::rules::recorded;
 use crate::view::ChainView;
-use crate::{Claimable, EpochFloor};
 
 use super::{Accrual, EpochClose, EpochGather};
 
-/// The height at which closed shard `shard` closed, for a non-decreasing
-/// archival fold: the smallest `h ≤ parent` with
-/// `cumulative_archival_len(h) ≥ (shard + 1) · W`
-/// (`DRS_E4_ARCHIVAL_WRITER.md` §3.7, on `SHT-Q2`'s partition). The height
-/// inside `g(age)`'s operand, [`ShardClose::ClosedAt`]. [`shard_close`]
-/// decides which shards have one, and the height it searches is the parent
-/// [`ClosedUniverse`] carries — the height [`closed_shards_before`] read —
-/// not a count named beside it.
-///
-/// Public for the one reason [`closed_shards_before`] is: the producer
-/// composing a close reads the operand here, never from a second copy of
-/// the definition. That producer is in flight; the close below is the
-/// caller that exists today.
-///
-/// SI-13, enforced when the store connects each block, is the monotone
-/// belt. Under it the landing height is the first to reach the shard's
-/// end. [`Corrupt::ShardCloseUnplaced`] is that landing height failing to
-/// carry the end: the shard is still open through `parent`, or the fold
-/// fell below the end and stayed down.
-///
-/// # Errors
-///
-/// The view's fault, or [`Corrupt::ShardCloseUnplaced`].
-pub fn shard_close_height<'id, V: ChainView<'id>>(
+/// A shard inside the historical closed count must have a close on this branch
+/// at or before the block from which the count was read.
+fn required_close<'id, V: ChainView<'id>>(
     view: &V,
     shard: ShardId,
-    parent: BlockHeight,
+    at: BlockHeight,
 ) -> Result<BlockHeight, ViewRead<V::Fault>> {
-    let unplaced = |at: u64| {
-        ViewRead::Corrupt(Corrupt::ShardCloseUnplaced {
-            shard,
-            at: BlockHeight::from_raw(at),
-        })
-    };
-    // The shard's end, `(shard + 1) · W`. A closed shard's end is at most
-    // the parent's fold, so one that does not fit was never closed.
-    let target = shard
-        .to_raw()
-        .checked_add(1)
-        .and_then(|next| shard_start(ShardId::from_raw(next)))
-        .ok_or_else(|| unplaced(parent.to_raw()))?;
-    let fold_through = |h: u64| -> Result<ArchivalLength, ViewRead<V::Fault>> {
-        Ok(recorded(view, BlockHeight::from_raw(h))?.cumulative_archival_len)
-    };
-    let (mut lo, mut hi) = (0u64, parent.to_raw());
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if fold_through(mid)? >= target {
-            hi = mid;
-        } else {
-            lo = mid.saturating_add(1);
-        }
-    }
-    // Under a non-decreasing fold the landing height is the first to reach
-    // the end. A landing still short of it is an open shard, or a fold that
-    // fell below the end and stayed down.
-    if fold_through(lo)? < target {
-        return Err(unplaced(lo));
-    }
-    Ok(BlockHeight::from_raw(lo))
+    view.shard_close_row(shard)
+        .map_err(ViewRead::View)?
+        .filter(|height| *height <= at)
+        .ok_or(ViewRead::Corrupt(Corrupt::ShardCloseUnplaced { shard, at }))
 }
 
 /// Invariant in `'id`: neither shrinks nor grows, so a universe read
@@ -118,15 +65,9 @@ type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
 /// §7.4): **a recomputed operand may be bounded by closed; a persisted
 /// commitment must be bounded by closed and final.**
 ///
-/// `g(age)`'s operand is recomputed. [`shard_close`] is re-derived from
-/// the fold on every judgement, and nothing it returns is written down
-/// as a fact about the shard. If a reorg within `reorg_cap` moves the
-/// block that reached a shard's end, the next judgement reads the moved
-/// fold and derives the moved close — the operand follows the chain
-/// rather than having been committed against it, so a close that is not
-/// yet final costs nothing to have read. Bounding it by final would only
-/// delay a shard's age by `reorg_cap` blocks on every judgement, for a
-/// reorg that recomputation already absorbs.
+/// The closing block journals its height. Popping that block removes the row,
+/// so the close used by the age calculation follows the branch under judgement.
+/// The historical count keeps a shard open at epochs before its close.
 ///
 /// A bond's held set is the other kind: the admitting block writes the
 /// shard into a record that later blocks read back as settled. That is a
@@ -232,7 +173,7 @@ impl ClosedUniverse<'_> {
 /// `g(age)`'s operand for one shard against a [`ClosedUniverse`] (`SHT-Q2`).
 ///
 /// A shard below the universe's count is [`ShardClose::ClosedAt`] the
-/// height [`shard_close_height`] places at the universe's parent. A shard
+/// height the shard close row places at the universe's parent. A shard
 /// at or beyond the count is [`ShardClose::Open`] and ages nothing. No
 /// height closes a shard — only the fold reaching the shard's end does —
 /// so this is `SHT-Q1`'s falsifier (i) on the Rust reward path.
@@ -244,7 +185,7 @@ impl ClosedUniverse<'_> {
 ///
 /// # Errors
 ///
-/// Those of [`shard_close_height`] for a closed shard.
+/// Those of the shard close row for a closed shard.
 pub fn shard_close<'id, V: ChainView<'id>>(
     view: &V,
     shard: ShardId,
@@ -254,9 +195,7 @@ pub fn shard_close<'id, V: ChainView<'id>>(
         UniverseState::Genesis => Ok(ShardClose::Open),
         UniverseState::At { parent, count } => {
             if shard.to_raw() < count.get() {
-                Ok(ShardClose::ClosedAt(shard_close_height(
-                    view, shard, parent,
-                )?))
+                Ok(ShardClose::ClosedAt(required_close(view, shard, parent)?))
             } else {
                 Ok(ShardClose::Open)
             }
@@ -274,7 +213,7 @@ pub fn shard_close<'id, V: ChainView<'id>>(
 ///
 /// - *closed*: `shard < closed_shards_through(at)` — the fold through
 ///   `at` has reached the shard's end;
-/// - *final*: `shard_close_height(shard) + reorg_cap ≤ at` — the block
+/// - *final*: `required_close(shard) + reorg_cap ≤ at` — the block
 ///   that reached it is at least `reorg_cap` deep below `at`.
 ///
 /// `reorg_cap` is the in-force [`RuleSet::reorg_cap`](crate::RuleSet::reorg_cap),
@@ -322,7 +261,7 @@ pub fn final_close_height<'id, V: ChainView<'id>>(
     if shard.to_raw() >= closed_shards_through(view, at)?.get() {
         return Ok(None);
     }
-    let closed_at = shard_close_height(view, shard, at)?;
+    let closed_at = required_close(view, shard, at)?;
     Ok(final_from(closed_at, reorg_cap)
         .is_some_and(|final_from| final_from <= at)
         .then_some(closed_at))
@@ -338,124 +277,50 @@ pub fn final_from(closed_at: BlockHeight, reorg_cap: BlockCount) -> Option<Block
     closed_at.checked_add(reorg_cap)
 }
 
-/// The as-of-`E` snapshot: the operands [`epoch_close_compute`] folds
-/// `Σwork(E)` and every `R_market(E, shard)` from, assembled by
-/// [`gather_epoch_snapshot`].
-///
-/// One assembly for two readers. The slash pass (`Transition::gather`)
-/// freezes what it computes over this; the claim verify (CEN-J23's per-epoch
-/// gather, CEN-J25's `EmissionEpochSource`) recomputes `Σwork(E)` over the
-/// same shape and compares it to the frozen row. Both build it through this
-/// type's one constructor (WS-1 §5.5's one gather), so the two readers
-/// cannot fold different index orders or different `Open`/`ClosedAt`
-/// operands and only find out at the compare.
-pub(crate) struct EpochSnapshot<'r> {
-    /// Every record with a credit at `E`, in the order `records` gave them
-    /// (persona-key order from A11 or from the transition's merge).
-    pub(crate) bonds: Vec<EpochCloseBond<'r>>,
-    /// Each bond's persona, parallel to `bonds`.
-    pub(crate) personas: Vec<PCanonicalId>,
-    /// Every closed shard first, `0..count`, then each open shard some
-    /// bond holds a credit on, in first-encounter order.
-    pub(crate) shards: Vec<EpochCloseShard>,
-    /// One pair per `(bond, credited shard)`, bonds outer, shards ascending.
-    pub(crate) pairs: Vec<CreditPair>,
-    /// The claimant's index into `bonds`, when the gather was asked for
-    /// one and that persona has a credit at `E` — the verify's
-    /// `EmissionEpochSource::claimant_bond_idx` (the gather sets it where
-    /// the record's persona is the claimant). `None` for the
-    /// close, which names no claimant, and for a claimant with no credit
-    /// at `E`: it is not in the snapshot, and the verify says so.
-    pub(crate) claimant_bond_idx: Option<usize>,
+/// The settling pass's credited pairs. Shard slots exist only for shards
+/// named by a settlement; the closed prefix's zero price rows are emitted separately.
+struct EpochSnapshot<'r> {
+    bonds: Vec<EpochCloseBond<'r>>,
+    personas: Vec<PCanonicalId>,
+    shards: Vec<ShardId>,
+    pairs: Vec<CreditPair>,
 }
 
-/// Assemble the [`EpochSnapshot`] for the epoch whose close read
-/// `universe`.
-///
-/// `records` are the bond records the reader holds, borrowed and in
-/// persona-key order — the slash pass lends its post-images, the verify
-/// A11's rows — and `credited` names the shards each persona has a
-/// credit on at the epoch, ascending and distinct: its Served settlement
-/// rows (`SO-D11a`), pending in the pass and held by [`ServedAt`] in the
-/// verify. A persona whose credited set is empty is not in the snapshot:
-/// it earned nothing at `E`, and a bond with no pair would be a zero term
-/// `epoch_close_compute` never asked for.
-///
-/// `claimant` is the persona the verify is judging a claim for, whose
-/// index among the bonds it needs ([`EpochSnapshot::claimant_bond_idx`]);
-/// the close passes `None`.
-///
-/// The shards are every closed shard (`ARW-Q4`: zeros included, the close
-/// writes an `RMarket` for each) at the close height the universe places,
-/// then every open shard a credit names — it counts toward scarcity and
-/// has no age (`SHT-Q2`).
-///
-/// # Errors
-///
-/// The view's, from `credited` or from [`shard_close`].
-pub(crate) fn gather_epoch_snapshot<'id, 'r, V: ChainView<'id>>(
-    view: &V,
-    universe: &ClosedUniverse<'id>,
-    records: impl IntoIterator<Item = (&'r PCanonicalId, &'r BondRecord)>,
-    claimant: Option<&PCanonicalId>,
-    mut credited: impl FnMut(&PCanonicalId) -> Result<Vec<u64>, ViewRead<V::Fault>>,
-) -> Result<EpochSnapshot<'r>, ViewRead<V::Fault>> {
-    let mut shards = Vec::new();
-    for k in 0..universe.count().get() {
-        // Every id in the prefix is below the count, so this arm is
-        // `ClosedAt`. The assert is that fact, checked.
-        let close = shard_close(view, ShardId::from_raw(k), universe)?;
-        debug_assert!(matches!(close, ShardClose::ClosedAt(_)));
-        shards.push(EpochCloseShard { shard_id: k, close });
-    }
-
-    let mut bonds = Vec::new();
-    let mut personas = Vec::new();
-    let mut pairs = Vec::new();
-    let mut claimant_bond_idx = None;
+fn gather_epoch_snapshot<'r>(
+    records: impl Iterator<Item = (&'r PCanonicalId, &'r BondRecord)>,
+    mut served: impl FnMut(&PCanonicalId) -> Vec<ShardId>,
+) -> EpochSnapshot<'r> {
+    let mut snapshot = EpochSnapshot {
+        bonds: Vec::new(),
+        personas: Vec::new(),
+        shards: Vec::new(),
+        pairs: Vec::new(),
+    };
+    let mut shard_slots = BTreeMap::new();
     for (persona, record) in records {
-        let shards_credited = credited(persona)?;
-        if shards_credited.is_empty() {
+        let credits = served(persona);
+        if credits.is_empty() {
             continue;
         }
-        let bond_idx = bonds.len();
-        if claimant == Some(persona) {
-            claimant_bond_idx = Some(bond_idx);
-        }
-        bonds.push(EpochCloseBond {
+        let bond_idx = snapshot.bonds.len();
+        snapshot.bonds.push(EpochCloseBond {
             join_settlement_epoch: record.join_settlement_epoch.to_raw(),
             bad_intervals: &record.bad_intervals,
         });
-        personas.push(*persona);
-        for shard in shards_credited {
-            let shard_idx = match shards.iter().position(|s| s.shard_id == shard) {
-                Some(idx) => idx,
-                None => {
-                    // Absent from the prefix, so the id is at or beyond
-                    // the count and this arm is `Open`.
-                    debug_assert!(shard >= universe.count().get());
-                    let close = shard_close(view, ShardId::from_raw(shard), universe)?;
-                    debug_assert!(matches!(close, ShardClose::Open));
-                    shards.push(EpochCloseShard {
-                        shard_id: shard,
-                        close,
-                    });
-                    shards.len() - 1
-                }
-            };
-            pairs.push(CreditPair {
+        snapshot.personas.push(*persona);
+        for shard in credits {
+            let shard_idx = *shard_slots.entry(shard).or_insert_with(|| {
+                let index = snapshot.shards.len();
+                snapshot.shards.push(shard);
+                index
+            });
+            snapshot.pairs.push(CreditPair {
                 bond_idx,
                 shard_idx,
             });
         }
     }
-    Ok(EpochSnapshot {
-        bonds,
-        personas,
-        shards,
-        pairs,
-        claimant_bond_idx,
-    })
+    snapshot
 }
 
 /// The open epoch's accruing budget after adding this block's inflow
@@ -539,21 +404,20 @@ impl super::Transition {
     ) -> Result<(), ViewRead<V::Fault>> {
         let universe = gather_universe(view, self.schedule, self.reorg_cap, epoch)?;
         let settled = &self.settled;
-        let served = |persona: &PCanonicalId| -> Vec<u64> {
+        let served = |persona: &PCanonicalId| -> Vec<ShardId> {
             settled_for(settled, epoch, persona)
                 .filter(|(_, row)| row.outcome() == SettlementOutcome::Served)
-                .map(|(shard, _)| shard.to_raw())
+                .map(|(shard, _)| shard)
                 .collect()
         };
-        let records = || {
-            self.posts
-                .iter()
-                .map(|(persona, post)| (persona, &post.record))
-        };
-        let snapshot = gather_epoch_snapshot(view, &universe, records(), None, |persona| {
-            Ok(served(persona))
+        let records = self
+            .posts
+            .iter()
+            .map(|(persona, post)| (persona, &post.record));
+        let snapshot = gather_epoch_snapshot(records, served);
+        let gathered = fold_epoch(self.schedule, epoch, &snapshot, universe.count(), |shard| {
+            shard_close(view, shard, &universe)
         })?;
-        let gathered = fold_epoch(self.schedule, epoch, &snapshot).map_err(ViewRead::Corrupt)?;
         self.gathers.push(gathered);
         Ok(())
     }
@@ -583,8 +447,7 @@ pub(super) fn settled_for<'a>(
 /// ([`ClosedUniverse::final_before`]; `SO-D11f`).
 ///
 /// One function for the two readers of the gather. The pass freezes what
-/// it folds over this; the claim verify (CEN-J23) re-gathers over it and
-/// CEN-J25 compares. The height is the epoch's slash deadline — the
+/// it folds over this; the claim's reads use this same historical universe to price its shards. The height is the epoch's slash deadline — the
 /// connecting height of the first block whose count passes it, which is
 /// the block that settles the epoch — read off the schedule and not off
 /// whichever block the caller is in, so the two cannot name different
@@ -603,118 +466,86 @@ pub(crate) fn gather_universe<'id, V: ChainView<'id>>(
     ClosedUniverse::final_before(view, settling, reorg_cap)
 }
 
-/// The Served shards of the personas a claim gathers over, for every epoch
-/// the claim cites.
-///
-/// One [`ChainView::served_at`] per persona: the store hops that persona's
-/// shards once and point-reads every cited epoch. Each per-epoch snapshot
-/// then looks the persona up. The slash pass does not use this. Its rows
-/// are still pending, and it reads them from the transition's own map.
-pub(crate) struct ServedAt {
-    by_persona: BTreeMap<PCanonicalId, BTreeMap<SettlementEpoch, Vec<ShardId>>>,
-}
-
-impl ServedAt {
-    /// Read `epochs` for each persona, each at or above `floor` (the
-    /// claimable family's at the caller's connecting height; SI-32). An
-    /// empty `epochs` reads nothing.
-    ///
-    /// # Errors
-    ///
-    /// The view's, from [`ChainView::served_at`].
-    pub(crate) fn read<'id, V: ChainView<'id>>(
-        view: &V,
-        personas: impl IntoIterator<Item = PCanonicalId>,
-        epochs: &BTreeSet<SettlementEpoch>,
-        floor: EpochFloor<Claimable>,
-    ) -> Result<Self, ViewRead<V::Fault>> {
-        let mut by_persona = BTreeMap::new();
-        for persona in personas {
-            let served = view
-                .served_at(&persona, epochs, floor)
-                .map_err(ViewRead::View)?;
-            if served.is_empty() {
-                continue;
-            }
-            by_persona.insert(persona, served);
-        }
-        Ok(Self { by_persona })
-    }
-
-    /// Shards `persona` was Served on at `epoch`, ascending. Empty when
-    /// that persona has none at `epoch`.
-    #[must_use]
-    pub(crate) fn shards(&self, persona: &PCanonicalId, epoch: SettlementEpoch) -> &[ShardId] {
-        self.by_persona
-            .get(persona)
-            .and_then(|by_epoch| by_epoch.get(&epoch))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-}
-
-/// Fold an [`EpochSnapshot`] into the epoch's gather: each shard's
-/// co-holder count, `Σwork(E)`, and each member's count of Served rows,
-/// with ages read at the epoch's close height under `schedule`.
-///
-/// The members are the close's own membership verdicts, the ones that
-/// counted each bond into `R_market`, never a second `good_through`. A
-/// member's count is its credit pairs, one per Served row (CVP-D2).
-///
-/// # Errors
-///
-/// [`SettlementCheck::ServedPastHoldings`] when a member's count is more
-/// than a holdings descriptor names.
-fn fold_epoch(
+/// Freeze the same per-member terms a claim will read. Close heights are
+/// needed only for distinct shards with a positive market count.
+fn fold_epoch<F>(
     schedule: SettlementSchedule,
     epoch: SettlementEpoch,
     snapshot: &EpochSnapshot<'_>,
-) -> Result<EpochGather, Corrupt> {
-    let close_height = schedule
-        .close_height(epoch.to_raw())
-        .expect("a settled epoch's close height fits: its slash deadline, which is later, did");
-    let inputs = EpochCloseInputs::under_schedule(
-        schedule,
+    closed: ClosedShardCount,
+    mut close_of: impl FnMut(ShardId) -> Result<ShardClose, ViewRead<F>>,
+) -> Result<EpochGather, ViewRead<F>> {
+    let market = epoch_market(
         epoch.to_raw(),
-        close_height,
         &snapshot.bonds,
-        &snapshot.shards,
+        snapshot.shards.len(),
         &snapshot.pairs,
-        shekyl_archival_retention::archival_params(),
-    );
-    let result = epoch_close_compute(&inputs)
-        .expect("every credit pair indexes the bonds and shards it was built from");
-    let r_market = snapshot
-        .shards
-        .iter()
-        .zip(result.r_market_by_shard)
-        .map(|(shard, r)| (ShardId::from_raw(shard.shard_id), RMarket::from_raw(r)))
-        .collect();
-    let mut served = vec![0_u64; snapshot.bonds.len()];
-    for pair in &snapshot.pairs {
-        served[pair.bond_idx] += 1;
+    )
+    .expect("the settling pass assigned each bond and shard index");
+    let height = schedule
+        .close_height(epoch.to_raw())
+        .expect("the later slash deadline fits");
+    let mut prices = BTreeMap::new();
+    let mut terms = Vec::with_capacity(snapshot.shards.len());
+    for (&shard, &holders) in snapshot.shards.iter().zip(&market.r_market_by_shard) {
+        let r_market = RMarket::from_raw(holders);
+        prices.insert(shard, r_market);
+        terms.push(if holders == 0 {
+            None
+        } else {
+            Some(PersonaShard {
+                shard,
+                r_market,
+                close: close_of(shard)?,
+            })
+        });
     }
     let mut members = Vec::new();
-    for ((persona, member), served) in snapshot.personas.iter().zip(result.member).zip(served) {
+    let mut sigma = 0u64;
+    for ((&persona, &member), indices) in snapshot
+        .personas
+        .iter()
+        .zip(&market.member)
+        .zip(&market.served_by_bond)
+    {
         if !member {
             continue;
         }
-        // The snapshot holds a persona only with a Served row, so the count
-        // is at least one; above the holdings maximum it is corruption.
-        let count = ServedCount::new(served).map_err(|_| Corrupt::SettlementIntegrity {
-            epoch,
-            check: SettlementCheck::ServedPastHoldings {
-                persona: *persona,
-                served,
-            },
+        let served = indices.len() as u64;
+        let count = ServedCount::new(served).map_err(|_| {
+            ViewRead::Corrupt(Corrupt::SettlementIntegrity {
+                epoch,
+                check: SettlementCheck::ServedPastHoldings { persona, served },
+            })
         })?;
-        members.push((*persona, count));
+        let shards: Vec<_> = indices
+            .iter()
+            .map(|&index| terms[index].expect("a member counted in this shard's market"))
+            .collect();
+        let work = persona_served_work(&PersonaServedInputs {
+            close_block_height: BlockHeight::from_raw(height),
+            settlement_epoch_blocks: schedule.blocks(),
+            age_weight_milli: shekyl_archival_retention::archival_params().reward_age_weight_milli,
+            shards: &shards,
+        });
+        sigma = sigma.saturating_add(work.work_milli);
+        members.push((persona, count));
     }
     members.sort_unstable_by_key(|(persona, _)| *persona);
+    let mut prices = prices.into_iter().peekable();
+    let mut r_market: Vec<_> = (0..closed.get())
+        .map(ShardId::from_raw)
+        .map(|shard| {
+            prices
+                .next_if(|(id, _)| *id == shard)
+                .unwrap_or((shard, RMarket::from_raw(0)))
+        })
+        .collect();
+    r_market.extend(prices);
     Ok(EpochGather {
         epoch,
         r_market,
-        sigma_work: SigmaWorkMilli::from_raw(result.sigma_work_milli),
+        sigma_work: SigmaWorkMilli::from_raw(sigma),
         members,
     })
 }

@@ -94,6 +94,7 @@ type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MockChain {
     recorded: Vec<RecordedBlock>,
+    shard_closes: BTreeMap<ShardId, BlockHeight>,
     /// `trees[h]` = the tree state at height `h`; `trees.len() == recorded.len() + 1`.
     ///
     /// The mock is **told** its tree, never derives it: it records no
@@ -159,6 +160,7 @@ impl Default for MockChain {
     fn default() -> Self {
         Self {
             recorded: Vec::new(),
+            shard_closes: BTreeMap::new(),
             trees: vec![PlantedTree::EMPTY],
             weights: Vec::new(),
             key_images: BTreeSet::new(),
@@ -284,9 +286,30 @@ impl MockChain {
         tree_after: PlantedTree,
         weights: RecordedWeights,
     ) -> Self {
+        let before = self
+            .recorded
+            .last()
+            .map_or(shekyl_types::ArchivalLength::from_raw(0), |parent| {
+                parent.cumulative_archival_len
+            });
+        let closes = shekyl_types::shards_closed_by(before, block.cumulative_archival_len)
+            .expect("a mock block extends its parent's archival fold");
+        let height = BlockHeight::from_raw(self.recorded.len() as u64);
+        self.shard_closes
+            .extend(closes.iter().map(|shard| (shard, height)));
         self.recorded.push(block);
         self.trees.push(tree_after);
         self.weights.push(weights);
+        self
+    }
+
+    /// Plant a shard-close inconsistency in a fixture for the reader's corruption check.
+    #[cfg(test)]
+    pub(crate) fn with_shard_close(mut self, shard: ShardId, row: Option<BlockHeight>) -> Self {
+        match row {
+            Some(height) => self.shard_closes.insert(shard, height),
+            None => self.shard_closes.remove(&shard),
+        };
         self
     }
 
@@ -598,6 +621,7 @@ impl<'id> ChainView<'id> for MockView<'_, 'id> {
     // epoch not yet settled), and the slash watermark the price is read at.
     crate::archival_reads!(
         empty,
+        shard_close_row from chain.shard_closes,
         r_market from chain.r_market,
         sigma_work from chain.sigma_works,
         budget from chain.budgets,

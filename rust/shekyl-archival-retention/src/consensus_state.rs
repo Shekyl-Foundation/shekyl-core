@@ -8,9 +8,9 @@
 
 #[cfg(test)]
 use crate::constants::SETTLEMENT_EPOCH_BLOCKS;
-use crate::reward_arithmetic::{
-    mul_div_floor, scarcity_micro, work_milli_from_micro, WORK_MILLI_SCALE,
-};
+#[cfg(test)]
+use crate::reward_arithmetic::work_milli_from_micro;
+use crate::reward_arithmetic::{mul_div_floor, scarcity_micro, WORK_MILLI_SCALE};
 pub use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
 
@@ -19,7 +19,8 @@ pub use settlement_schedule::SettlementSchedule;
 
 mod persona_served_work;
 pub use persona_served_work::{
-    persona_served_work, PersonaServedInputs, PersonaServedWork, PersonaShard,
+    persona_served_work, PersonaEpochView, PersonaServedInputs, PersonaServedWork, PersonaShard,
+    WorkAboveTotal,
 };
 
 // The process-latched entry points — [`SettlementSchedule::effective`]'s
@@ -138,7 +139,7 @@ pub fn r_market_count(rows: &[ServeCreditRow], shard_id: u64, settlement_epoch: 
 
 /// Per-shard work in **micro-units** for one held shard with serve credit —
 /// summed per bond and floored to milli once at the aggregate
-/// ([`as_of_e_served_work`]). Zero without serve credit or a market co-holder.
+/// ([`persona_served_work`]). Zero without serve credit or a market co-holder.
 #[must_use]
 pub fn shard_work_micro(
     r_market: u64,
@@ -409,7 +410,7 @@ pub struct CreditPair {
 pub struct EpochCloseInputs<'a> {
     pub settlement_epoch: u64,
     pub close_block_height: u64,
-    pub settlement_epoch_blocks: u64,
+    pub settlement_epoch_blocks: SettlementEpochBlocks,
     pub age_weight_milli: u64,
     pub bonds: &'a [EpochCloseBond<'a>],
     pub shards: &'a [EpochCloseShard],
@@ -439,7 +440,7 @@ impl<'a> EpochCloseInputs<'a> {
         Self {
             settlement_epoch,
             close_block_height,
-            settlement_epoch_blocks: schedule.blocks().get(),
+            settlement_epoch_blocks: schedule.blocks(),
             age_weight_milli: params.reward_age_weight_milli,
             bonds,
             shards,
@@ -526,128 +527,85 @@ impl core::fmt::Display for CreditIndexOutOfRange {
 
 impl std::error::Error for CreditIndexOutOfRange {}
 
-/// Per-bond served-work derivation over the frozen serve-credit ledger — the
-/// **single sourcing function** for every consensus quantity built from
-/// "which shards did `P` hold-and-serve in `E`" (WS-1,
-/// `REWARD_EMISSION_E3_GATING_ROUND.md` §5).
-///
-/// Epoch close calls [`as_of_e_served_work`] to build the stored `Σwork(E)`
-/// denominator; the PR-E3 emission verify body calls it with the same frozen
-/// gather to build `P`'s credited numerator. Because both sides run this
-/// one function over the same as-of-`E` inputs, the numerator is `P`'s exact
-/// term in the denominator *by definition* — sourcing divergence (the M-2
-/// silent over/under-mint) is unrepresentable rather than tested-against.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServedWork {
-    /// Market membership per input bond (parallel to `EpochCloseInputs::bonds`).
+/// The membership and scarcity counts fixed by the settling pass. A member's
+/// list contains exactly its Served shard indices; nonmembers have an empty list.
+#[derive(Debug)]
+pub struct EpochMarket {
     pub member: Vec<bool>,
-    /// `R_market(shard, E)` per input shard (parallel to `EpochCloseInputs::shards`).
     pub r_market_by_shard: Vec<u64>,
-    /// `work_P(E)` in **micro-units** per input bond — the un-floored sum of
-    /// per-shard [`scarcity_micro`] terms (parallel to `EpochCloseInputs::bonds`).
-    /// This is the wire-compare quantity: the emission verify body sums the
-    /// claim's per-entry `scarcity_micro` and demands equality with this **before**
-    /// any floor, so an omitted or padded shard worth `< 1` milli cannot hide
-    /// under a milli-granular total (`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md`
-    /// F-E, wargame W3).
-    pub work_micro_by_bond: Vec<u64>,
-    /// `work_P(E)` in **milli** per input bond — `work_micro_by_bond` floored
-    /// once via [`work_milli_from_micro`] (the single floor-site). Curve-ready:
-    /// `Σwork(E)` ([`sigma_work_milli`]) and the emission numerator consume this.
-    pub work_by_bond: Vec<u64>,
+    pub served_by_bond: Vec<Vec<usize>>,
 }
 
-/// Reject a gather whose credit pairs index outside the bond/shard arrays —
-/// the single validation both [`as_of_e_served_work`] and the M1-gated
-/// early-return in [`epoch_close_compute`] share, so a malformed gather fails
-/// loudly on every path (gated or not) from one source of truth.
-fn validate_credit_pair_indices(
-    inputs: &EpochCloseInputs<'_>,
-) -> Result<(), CreditIndexOutOfRange> {
-    for (pair_index, pair) in inputs.credit_pairs.iter().enumerate() {
-        if pair.bond_idx >= inputs.bonds.len() || pair.shard_idx >= inputs.shards.len() {
+/// Classify the bonds once, then count each member credit in its shard's market.
+pub fn epoch_market(
+    epoch: u64,
+    bonds: &[EpochCloseBond<'_>],
+    shard_count: usize,
+    pairs: &[CreditPair],
+) -> Result<EpochMarket, CreditIndexOutOfRange> {
+    let member: Vec<_> = bonds
+        .iter()
+        .map(|bond| good_through(bond.join_settlement_epoch, epoch, bond.bad_intervals))
+        .collect();
+    let mut r_market_by_shard = vec![0u64; shard_count];
+    let mut served_by_bond = vec![Vec::new(); bonds.len()];
+    for (pair_index, pair) in pairs.iter().enumerate() {
+        if pair.bond_idx >= bonds.len() || pair.shard_idx >= shard_count {
             return Err(CreditIndexOutOfRange { pair_index });
         }
-    }
-    Ok(())
-}
-
-/// Derive [`ServedWork`] from the gathered as-of-`E` inputs.
-///
-/// The held-and-served set is sourced **solely** from `inputs.credit_pairs`
-/// (the serve-credit ledger rows for `E`): acceptance gates every credit on
-/// holding at the challenge fire height, so each pair is a proven
-/// held-and-served fact for `E`. No holdings descriptor participates — see
-/// the [`EpochCloseBond`] doc for the WS-1 rationale.
-///
-/// Errors on malformed gather indices; performs no reward-gate comparison
-/// (the M1 gate is [`epoch_close_compute`]'s zero-at-top concern).
-pub fn as_of_e_served_work(
-    inputs: &EpochCloseInputs<'_>,
-) -> Result<ServedWork, CreditIndexOutOfRange> {
-    let bonds = inputs.bonds;
-    let shards = inputs.shards;
-
-    validate_credit_pair_indices(inputs)?;
-
-    let member: Vec<bool> = bonds
-        .iter()
-        .map(|b| {
-            good_through(
-                b.join_settlement_epoch,
-                inputs.settlement_epoch,
-                b.bad_intervals,
-            )
-        })
-        .collect();
-
-    let mut r_market_by_shard = vec![0u64; shards.len()];
-    for pair in inputs.credit_pairs {
         if member[pair.bond_idx] {
-            r_market_by_shard[pair.shard_idx] = r_market_by_shard[pair.shard_idx].saturating_add(1);
+            r_market_by_shard[pair.shard_idx] += 1;
+            served_by_bond[pair.bond_idx].push(pair.shard_idx);
         }
     }
-
-    // A member-credited shard's contribution is a pure function of its index
-    // (its `r_market`, age, and the epoch's age-weight), so compute it via the
-    // single `shard_contribution_micro` source and memoize per shard index — a
-    // shard whose only credit comes from a non-member bond never pays the two
-    // `shard_age_milli` divisions. Accumulate in **micro** so no shard is
-    // floored before the sum (the D1 fix): the pre-fix per-shard milli floor
-    // zeroed every shard past the co-holder cliff.
-    let mut contribution_by_shard: Vec<Option<u64>> = vec![None; shards.len()];
-
-    let mut work_micro_by_bond = vec![0u64; bonds.len()];
-    for pair in inputs.credit_pairs {
-        if !member[pair.bond_idx] {
-            continue;
-        }
-        let contribution = *contribution_by_shard[pair.shard_idx].get_or_insert_with(|| {
-            shard_contribution_micro(inputs, &r_market_by_shard, pair.shard_idx)
-        });
-        work_micro_by_bond[pair.bond_idx] =
-            work_micro_by_bond[pair.bond_idx].saturating_add(contribution);
-    }
-
-    // The single floor-to-milli site (F-E): one `work_milli_from_micro` per
-    // bond, shared with the verify body because both reach here through this
-    // one function. Floors down (§11.5) — the dropped sub-milli favours the
-    // protocol.
-    let work_by_bond: Vec<u64> = work_micro_by_bond
-        .iter()
-        .map(|&micro| work_milli_from_micro(micro))
-        .collect();
-
-    Ok(ServedWork {
+    Ok(EpochMarket {
         member,
         r_market_by_shard,
-        work_micro_by_bond,
-        work_by_bond,
+        served_by_bond,
     })
 }
 
+impl EpochCloseInputs<'_> {
+    /// The settled work of a member over the slice of indices the market counted.
+    pub fn member_shards(&self, market: &EpochMarket, bond: usize) -> Vec<PersonaShard> {
+        market.served_by_bond[bond]
+            .iter()
+            .map(|&index| {
+                let shard = self.shards[index];
+                PersonaShard {
+                    shard: shekyl_types::ShardId::from_raw(shard.shard_id),
+                    close: shard.close,
+                    r_market: shekyl_types::archival::RMarket::from_raw(
+                        market.r_market_by_shard[index],
+                    ),
+                }
+            })
+            .collect()
+    }
+
+    /// Parameters of this close with a single member's already classified shards.
+    pub fn work_inputs<'a>(&self, shards: &'a [PersonaShard]) -> PersonaServedInputs<'a> {
+        PersonaServedInputs {
+            close_block_height: BlockHeight::from_raw(self.close_block_height),
+            settlement_epoch_blocks: self.settlement_epoch_blocks,
+            age_weight_milli: self.age_weight_milli,
+            shards,
+        }
+    }
+
+    /// Resolve this close's member indices before pricing them.
+    pub fn market(&self) -> Result<EpochMarket, CreditIndexOutOfRange> {
+        epoch_market(
+            self.settlement_epoch,
+            self.bonds,
+            self.shards.len(),
+            self.credit_pairs,
+        )
+    }
+}
+
 /// The per-shard work term (**micro-units**) for a member-credited shard,
-/// exactly as [`as_of_e_served_work`] accumulates it into `work_micro_by_bond`.
+/// exactly as [`persona_served_work`] accumulates it into `work_micro_by_bond`.
 /// Single source for the per-shard math so the close's denominator and the
 /// verify body's per-shard `ScarcityMismatch` recompute cannot drift (WS-1
 /// §5.5): a shard's contribution is `shard_work_micro(r_market[s], age[s],
@@ -667,7 +625,7 @@ pub fn shard_contribution_micro(
     // operand.
     let age_milli = shard.close.age_milli(
         BlockHeight::from_raw(inputs.close_block_height),
-        inputs.settlement_epoch_blocks,
+        inputs.settlement_epoch_blocks.get(),
     );
     shard_work_micro(
         r_market_by_shard[shard_idx],
@@ -687,7 +645,7 @@ pub fn shard_contribution_micro(
 /// 3. **`work_P`** — Σ over credited shards of [`shard_work_micro`]
 ///    (scarcity × age weighting) in micro, floored to milli once at the
 ///    aggregate, saturating. The held-and-served set is the serve-credit ledger
-///    itself (WS-1 §5) via [`as_of_e_served_work`], the single sourcing function
+///    itself (WS-1 §5) via [`persona_served_work`], the single sourcing function
 ///    shared with the emission verify body.
 /// 4. **`Σwork(E)`** — [`sigma_work_milli`] over the per-bond credited term.
 ///
@@ -702,14 +660,19 @@ pub fn shard_contribution_micro(
 pub fn epoch_close_compute(
     inputs: &EpochCloseInputs<'_>,
 ) -> Result<EpochCloseResult, CreditIndexOutOfRange> {
-    // `as_of_e_served_work` validates the gather indices internally.
-    let served = as_of_e_served_work(inputs)?;
-    let sigma = sigma_work_milli(&served.work_by_bond, &served.member);
-
+    let market = inputs.market()?;
+    let mut sigma_work_milli = 0u64;
+    for (bond, &member) in market.member.iter().enumerate() {
+        if member {
+            let shards = inputs.member_shards(&market, bond);
+            let work = persona_served_work(&inputs.work_inputs(&shards));
+            sigma_work_milli = sigma_work_milli.saturating_add(work.work_milli);
+        }
+    }
     Ok(EpochCloseResult {
-        r_market_by_shard: served.r_market_by_shard,
-        sigma_work_milli: sigma,
-        member: served.member,
+        r_market_by_shard: market.r_market_by_shard,
+        sigma_work_milli,
+        member: market.member,
     })
 }
 
@@ -774,7 +737,7 @@ mod tests {
         EpochCloseInputs {
             settlement_epoch: 5,
             close_block_height: 60_000,
-            settlement_epoch_blocks: 10_000,
+            settlement_epoch_blocks: SettlementEpochBlocks::new(10_000).unwrap(),
             age_weight_milli: 0,
             bonds,
             shards,
@@ -914,7 +877,7 @@ mod tests {
         let inputs = EpochCloseInputs {
             settlement_epoch: 5,
             close_block_height: 60_000,
-            settlement_epoch_blocks: 10_000,
+            settlement_epoch_blocks: SettlementEpochBlocks::new(10_000).unwrap(),
             // The real age weight; irrelevant here since fresh shards have age 0
             // (g_milli = 1000 regardless), but faithful to production params.
             age_weight_milli: ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
@@ -922,10 +885,10 @@ mod tests {
             shards: &shards,
             credit_pairs: &pairs,
         };
-        let served = as_of_e_served_work(&inputs).expect("crowded gather is well-formed");
+        let served = inputs.market().expect("crowded gather is well-formed");
         assert_eq!(served.r_market_by_shard[0], (crowd + 1) as u64);
         assert!(served.member[0], "victim must be a market member");
-        served.work_by_bond[0]
+        persona_served_work(&inputs.work_inputs(&inputs.member_shards(&served, 0))).work_milli
     }
 
     /// The D1 fix (`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md` §7 acceptance
@@ -991,7 +954,7 @@ mod tests {
         let inputs = EpochCloseInputs::close_view(5, 60_000, &bonds, &shards, &pairs);
 
         // Linear expectation through the same primitives consensus uses.
-        let age = shard_age_milli(bh(60_000), bh(0), inputs.settlement_epoch_blocks);
+        let age = shard_age_milli(bh(60_000), bh(0), inputs.settlement_epoch_blocks.get());
         let per_shard = scarcity_micro(1, age, inputs.age_weight_milli);
         let linear_milli = work_milli_from_micro(per_shard * N_SHARDS as u64);
 
@@ -1159,10 +1122,17 @@ mod tests {
                 shard_idx: 4,
             },
         ];
-        let out = as_of_e_served_work(&close_inputs(&bonds, &shards, &disjoint)).unwrap();
+        let inputs = close_inputs(&bonds, &shards, &disjoint);
+        let market = inputs.market().unwrap();
+        let out: Vec<_> = (0..bonds.len())
+            .map(|bond| {
+                persona_served_work(&inputs.work_inputs(&inputs.member_shards(&market, bond)))
+                    .work_milli
+            })
+            .collect();
         // j = 2 and j = 3 at 1000 milli per answered pair — and nothing from
         // the shards each bond did NOT answer.
-        assert_eq!(out.work_by_bond, vec![2_000, 3_000]);
+        assert_eq!(out, vec![2_000, 3_000]);
 
         // One more answered pair for A (shard 2, now shared with B): A gains
         // exactly shard 2's per-pair contribution at the SPLIT scarcity
@@ -1194,8 +1164,15 @@ mod tests {
                 shard_idx: 4,
             },
         ];
-        let out2 = as_of_e_served_work(&close_inputs(&bonds, &shards, &overlapping)).unwrap();
-        assert_eq!(out2.work_by_bond, vec![2_500, 2_500]);
+        let inputs = close_inputs(&bonds, &shards, &overlapping);
+        let market = inputs.market().unwrap();
+        let out2: Vec<_> = (0..bonds.len())
+            .map(|bond| {
+                persona_served_work(&inputs.work_inputs(&inputs.member_shards(&market, bond)))
+                    .work_milli
+            })
+            .collect();
+        assert_eq!(out2, vec![2_500, 2_500]);
     }
 
     // The close/verify shared-sourcing identity — that summing the emission

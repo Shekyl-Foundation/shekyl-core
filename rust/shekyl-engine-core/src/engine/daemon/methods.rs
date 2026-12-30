@@ -264,12 +264,6 @@ mod tests {
         "BlockShow",
     ];
 
-    /// The one read the engine makes without a bound: `archival_claim_show`,
-    /// whose reply carries every holder of every shard the persona's claim
-    /// names until the DRS lane's reshape states it over a persona-sized
-    /// view (Rick, 2026-12-26; `docs/FOLLOWUPS.md`).
-    const READ_WITHOUT_A_BOUND: [&str; 1] = ["ArchivalClaimShow"];
-
     /// Each method the engine's production code calls under `markers`, or
     /// through a client helper whose own call is one of them.
     fn called_with(markers: &[&str]) -> BTreeSet<String> {
@@ -301,14 +295,7 @@ mod tests {
     #[test]
     fn the_engine_reads_nothing_without_a_bound() {
         let whole = called_with(&UNBOUNDED_MARKERS);
-        let expected: BTreeSet<String> = READ_WITHOUT_A_BOUND
-            .iter()
-            .map(|m| (*m).to_owned())
-            .collect();
-        assert_eq!(
-            whole, expected,
-            "the engine reads only {READ_WITHOUT_A_BOUND:?} without a bound; read the rest with call_fixed or call_bounded"
-        );
+        assert!(whole.is_empty(), "unbounded wallet reads: {whole:?}");
         let bounded = called_with(&BOUNDED_MARKERS);
         assert!(
             bounded.len() >= READ_UNDER_A_BOUND.len(),

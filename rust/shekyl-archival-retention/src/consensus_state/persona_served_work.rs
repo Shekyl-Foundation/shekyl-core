@@ -35,6 +35,62 @@ pub struct PersonaShard {
     pub close: ShardClose,
 }
 
+/// The stored operands for one member's share at one settled epoch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonaEpochView {
+    /// The settlement epoch containing the credited work.
+    pub epoch: shekyl_types::SettlementEpoch,
+    /// The schedule height at which shard age is measured.
+    pub close_height: BlockHeight,
+    /// The total market work written by the settling pass.
+    pub sigma_work: shekyl_types::archival::SigmaWorkMilli,
+    /// The budget frozen at epoch close.
+    pub budget: shekyl_units::AtomicUnits,
+    /// The member's Served shards in increasing ID order.
+    pub shards: Vec<PersonaShard>,
+}
+
+/// Inconsistent frozen operands: one member's work exceeds the whole market.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("member work {work} exceeds stored total {total}")]
+pub struct WorkAboveTotal {
+    /// The recomputed member term.
+    pub work: u64,
+    /// The stored denominator.
+    pub total: u64,
+}
+
+impl PersonaEpochView {
+    /// Price a recomputed member term against the frozen budget and total.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkAboveTotal`] when the term cannot be part of this epoch's total.
+    pub fn reward_for(&self, work_milli: u64) -> Result<shekyl_units::AtomicUnits, WorkAboveTotal> {
+        let total = self.sigma_work.to_raw();
+        if work_milli > total {
+            return Err(WorkAboveTotal {
+                work: work_milli,
+                total,
+            });
+        }
+        Ok(shekyl_units::AtomicUnits::from_raw(
+            crate::reward_share_floor(self.budget.to_raw(), work_milli, total),
+        ))
+    }
+
+    /// Recompute work using the caller's consensus schedule.
+    #[must_use]
+    pub fn work_inputs(&self, schedule: super::SettlementSchedule) -> PersonaServedInputs<'_> {
+        PersonaServedInputs {
+            close_block_height: self.close_height,
+            settlement_epoch_blocks: schedule.blocks(),
+            age_weight_milli: crate::archival_params().reward_age_weight_milli,
+            shards: &self.shards,
+        }
+    }
+}
+
 /// What [`persona_served_work`] reads.
 #[derive(Debug, Clone, Copy)]
 pub struct PersonaServedInputs<'a> {

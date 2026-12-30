@@ -232,6 +232,20 @@ impl<'a, 'id> ChainView<'id> for SnapshotView<'a> {
             .map_err(ReadFault::into_plain)
     }
 
+    fn shard_close_row(&self, shard: ShardId) -> Result<Option<BlockHeight>, StoreError> {
+        archival_reads::shard_close_row(self.snapshot.txn(), shard).map_err(ReadFault::into_plain)
+    }
+
+    fn market_member(
+        &self,
+        persona: &PCanonicalId,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<Option<shekyl_types::archival::ServedCount>, StoreError> {
+        archival_reads::market_member(self.snapshot.txn(), persona, epoch, floor)
+            .map_err(ReadFault::into_plain)
+    }
+
     fn r_market(
         &self,
         shard: ShardId,

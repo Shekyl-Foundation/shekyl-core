@@ -257,6 +257,11 @@ pub enum StoreInvariant {
     /// that closed it twice, refused before any journal entry. Bound at the
     /// insert handle's open in `connect`.
     ShardCloseRewritten,
+    /// SI-44. A shard in the closed prefix must have a close row at or before the parent.
+    ShardCloseUnplaced {
+        shard: shekyl_types::ShardId,
+        at: shekyl_types::BlockHeight,
+    },
     /// **SI-22** — the slash log is dense per height, and every row is an
     /// applied slash. `archival_slash_log`'s rows at height `h` are
     /// `(h, 0) … (h, n−1)` and no other
@@ -663,6 +668,19 @@ pub enum SettlementFault {
         /// How many Served rows it has at the epoch.
         served: u64,
     },
+    /// A settled member's Served rows disagree with its recorded count.
+    MemberCountMismatch {
+        persona: shekyl_types::PCanonicalId,
+        expected: shekyl_types::archival::ServedCount,
+        actual: usize,
+    },
+    /// A member's settled shard must have a positive market count.
+    MemberMarketInvalid {
+        shard: shekyl_types::ShardId,
+        observed: Option<shekyl_types::archival::RMarket>,
+    },
+    /// A member row survived without its epoch's frozen budget and work.
+    MemberEpochUnsettled { persona: shekyl_types::PCanonicalId },
     /// The settlement beacon's block is not recorded strictly below the
     /// connecting height. The slash grace puts it there on every schedule
     /// that has a response window; a re-pin that does not is this halt,
@@ -795,7 +813,7 @@ impl StoreInvariant {
             Self::BondRecordNotFresh => 19,
             Self::BondRecordAbsent => 20,
             Self::EpochCloseRewritten { .. } => 21,
-            Self::ShardCloseRewritten => 44,
+            Self::ShardCloseRewritten | Self::ShardCloseUnplaced { .. } => 44,
             Self::SlashLogNotDense { .. } => 22,
             Self::AccruingNotSingular { .. } => 23,
             Self::ArchivalLengthsDisagree { .. } => 24,
@@ -932,6 +950,7 @@ impl core::fmt::Display for StoreInvariant {
                 "an Update of archival_bond names a persona the table does not hold; the \
                  replace was refused before any journal entry",
             ),
+            Self::ShardCloseUnplaced { shard, at } => write!(f, "shard {shard} has no close row at or before {at} (SI-44)"),
             Self::ShardCloseRewritten => f.write_str(
                 "archival_shard_close already holds a close for a shard this block's archival \
                  fold closed; a shard closes once, rebuild from the block corpus",
@@ -993,6 +1012,9 @@ impl core::fmt::Display for StoreInvariant {
                     "settling complete tree {persona} for epoch {epoch} counted more passes \
                      than support draws issued; the settlement fold is defective"
                 ),
+                SettlementFault::MemberCountMismatch { persona, expected, actual } => write!(f, "member {persona} at epoch {epoch} has {actual} Served rows, expected {}", expected.get()),
+                SettlementFault::MemberMarketInvalid { shard, observed } => write!(f, "member shard {shard} at epoch {epoch} has invalid market count {observed:?}"),
+                SettlementFault::MemberEpochUnsettled { persona } => write!(f, "member {persona} at epoch {epoch} has no frozen epoch facts"),
                 SettlementFault::ServedPastHoldings { persona, served } => write!(
                     f,
                     "member {persona} has {served} Served rows at epoch {epoch}, more than a \
@@ -1191,6 +1213,7 @@ impl core::error::Error for StoreInvariant {
             | Self::BondRecordAbsent
             | Self::EpochCloseRewritten { .. }
             | Self::ShardCloseRewritten
+            | Self::ShardCloseUnplaced { .. }
             | Self::SlashLogNotDense { .. }
             | Self::AccruingNotSingular { .. }
             | Self::ArchivalLengthsDisagree { .. }

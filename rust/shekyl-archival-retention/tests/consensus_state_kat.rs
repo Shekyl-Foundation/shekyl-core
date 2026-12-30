@@ -84,7 +84,10 @@ fn consensus_state_kat_v1() {
     let out = epoch_close_compute(&EpochCloseInputs {
         settlement_epoch: ec["settlement_epoch"].as_u64().expect("epoch"),
         close_block_height: ec["close_block_height"].as_u64().expect("close height"),
-        settlement_epoch_blocks: ec["settlement_epoch_blocks"].as_u64().expect("seb"),
+        settlement_epoch_blocks: shekyl_archival_retention::SettlementEpochBlocks::new(
+            ec["settlement_epoch_blocks"].as_u64().expect("seb"),
+        )
+        .expect("positive epoch length"),
         age_weight_milli: ec["age_weight_milli"].as_u64().expect("age weight"),
         bonds: &bonds,
         shards: &shards,

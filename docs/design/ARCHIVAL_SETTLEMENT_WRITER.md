@@ -1056,6 +1056,12 @@ change.
 
 ### 15.9 As built
 
+CVP-D5 supersedes the historical claim-side re-gather described in this round.
+The slash pass computes the denominator once. Claims read the stored total and
+recompute only the claimant's numerator. The post-commit test in §17.3 checks
+the sum of all member terms.
+
+
 - **The gather runs after the epoch's own slashes**, over the records as
   the pass left them. A record slashed for `E` carries the bad interval
   that opens at `E`, so it is out of `E`'s market, and that is also the
@@ -1875,23 +1881,16 @@ which `good_through` skips. A Reinstate closes the one open interval at
 `R + 1` (`bond_connect.rs`, `reinstate_connect`), and `R` is after every
 settled epoch. No Rust path removes a bond record.
 
-### 17.3 Why the pass and a claim gather the same market
+### 17.3 Frozen membership and work
 
-The slash pass for `E` gathers `Σwork(E)` over the bond records as it
-left them (`close.rs`, `Transition::gather`). A claim on `E` re-gathers
-with the records as they are at the claim (`tx_emission_against.rs`,
-`J23::gather`). Market membership is `good_through` alone, and neither
-gather reads a record's holdings. No gather credits a complete tree:
-
-- a complete tree lists no shard (CEN-J14, `CompleteTreeWithShardIds`),
-  so it is drawn on the support stream only and no economy settlement row
-  is ever Served for it;
-- a record is never removed, and CEN-J14 refuses a JoinMarket for a
-  persona with a record (`RecordExists`), so no persona credited in `D`
-  becomes a tree, even across a release and a rejoin.
-
-So a tree slashed or released after the pass changes neither gather, and
-the two gathers read the same records and the same credits.
+The slash pass evaluates `good_through` after applying the epoch's slashes.
+For each member with Served rows it writes their count, counts the member
+in each shard's market, and adds its work to the epoch total. A later release
+or slash cannot change these rows. CEN-J23 reads the live record for holdings
+and dedup, then the frozen facts for the named persona and shards. CEN-J25
+prices them using the same work function as settlement. The committed-state
+audit sums the member terms and compares the sum with the stored total.
+See [CLAIM_VERIFY_PERSONA_VIEW.md](CLAIM_VERIFY_PERSONA_VIEW.md).
 
 ### 17.4 Retiring the per-epoch tables
 

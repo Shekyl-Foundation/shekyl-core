@@ -9,8 +9,8 @@ use shekyl_types::{BlockHeight, ShardId};
 use super::{persona_served_work, PersonaServedInputs, PersonaShard};
 use crate::bond_floor::ARCHIVAL_REWARD_AGE_WEIGHT_MILLI;
 use crate::consensus_state::{
-    as_of_e_served_work, epoch_close_compute, shard_contribution_micro, BadInterval, CreditPair,
-    EpochCloseBond, EpochCloseInputs, EpochCloseShard, ShardClose,
+    epoch_close_compute, shard_contribution_micro, BadInterval, CreditPair, EpochCloseBond,
+    EpochCloseInputs, EpochCloseShard, ShardClose,
 };
 use crate::reward_arithmetic::work_milli_from_micro;
 
@@ -32,7 +32,7 @@ fn gather<'a>(
     EpochCloseInputs {
         settlement_epoch: 5,
         close_block_height: CLOSE,
-        settlement_epoch_blocks: EPOCH_BLOCKS,
+        settlement_epoch_blocks: blocks(),
         age_weight_milli: ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
         bonds,
         shards,
@@ -126,7 +126,7 @@ fn a_members_view_gives_the_work_the_whole_epoch_pass_gives_it() {
         pair(3, 3),
     ];
     let inputs = gather(&bonds, &shards, &pairs);
-    let served = as_of_e_served_work(&inputs).expect("a well-formed gather");
+    let served = inputs.market().expect("a well-formed gather");
     assert_eq!(served.member, [true, true, false, true]);
 
     let mut sigma = 0u64;
@@ -148,14 +148,8 @@ fn a_members_view_gives_the_work_the_whole_epoch_pass_gives_it() {
             .map(|&idx| shard_contribution_micro(&inputs, &served.r_market_by_shard, idx))
             .collect();
         assert_eq!(work.shard_micro, expected_terms, "bond {bond}'s terms");
-        assert_eq!(
-            work.work_micro, served.work_micro_by_bond[bond],
-            "bond {bond}'s micro work"
-        );
-        assert_eq!(
-            work.work_milli, served.work_by_bond[bond],
-            "bond {bond}'s work"
-        );
+        assert_eq!(work.work_micro, expected_terms.iter().sum::<u64>());
+        assert_eq!(work.work_milli, work_milli_from_micro(work.work_micro));
         sigma += work.work_milli;
     }
     let pass = epoch_close_compute(&inputs).expect("a well-formed gather");
@@ -211,4 +205,57 @@ fn no_shards_is_no_work() {
     });
     assert_eq!(work.shard_micro, Vec::<u64>::new());
     assert_eq!((work.work_micro, work.work_milli), (0, 0));
+}
+
+/// Exhaust all credit graphs for three personas and three shards under two eligibility patterns.
+#[test]
+fn all_small_credit_graphs_conserve_work_and_budget() {
+    const BONDS: usize = 3;
+    const SHARDS: usize = 3;
+    let shard_rows = the_gather_shards();
+    for failures in [&[][..], SLASHED.as_slice()] {
+        let bonds = [
+            EpochCloseBond {
+                join_settlement_epoch: 0,
+                bad_intervals: &[],
+            },
+            EpochCloseBond {
+                join_settlement_epoch: 0,
+                bad_intervals: failures,
+            },
+            EpochCloseBond {
+                join_settlement_epoch: 0,
+                bad_intervals: &[],
+            },
+        ];
+        for graph in 0..(1 << (BONDS * SHARDS)) {
+            let pairs: Vec<_> = (0..(BONDS * SHARDS))
+                .filter(|bit| graph & (1 << bit) != 0)
+                .map(|bit| pair(bit / SHARDS, bit % SHARDS))
+                .collect();
+            let inputs = gather(&bonds, &shard_rows[..SHARDS], &pairs);
+            let pass = epoch_close_compute(&inputs).unwrap();
+            let eligible = |bond| bond != 1 || failures.is_empty();
+            let counts: Vec<_> = (0..SHARDS)
+                .map(|shard| {
+                    pairs
+                        .iter()
+                        .filter(|pair| pair.shard_idx == shard && eligible(pair.bond_idx))
+                        .count() as u64
+                })
+                .collect();
+            assert_eq!(pass.r_market_by_shard, counts);
+            let mut total = 0;
+            let mut paid = 0;
+            const BUDGET: u64 = 1_000_003;
+            for bond in (0..BONDS).filter(|bond| eligible(*bond)) {
+                let view = view_of(&inputs, &counts, bond);
+                let work = persona_served_work(&inputs.work_inputs(&view)).work_milli;
+                total += work;
+                paid += crate::reward_share_floor(BUDGET, work, pass.sigma_work_milli);
+            }
+            assert_eq!(total, pass.sigma_work_milli);
+            assert!(paid <= BUDGET);
+        }
+    }
 }

@@ -44,6 +44,9 @@
 //! against, and the producer's ledger of what it priced (`Priced`, handed
 //! to `connect` through `Composed`) went with the last of them.
 
+#[path = "scenario_settlement_audit.rs"]
+mod settlement_audit;
+
 use shekyl_crypto_pq::TxKey;
 use std::future::Future;
 use std::sync::Arc;
@@ -687,6 +690,14 @@ impl<P: Pow> Scenario<P> {
             .into_iter()
             .next()
             .expect("one connected block carries one archival delta");
+        if !archival.gathers().is_empty() {
+            let store = self.store();
+            let snapshot = store
+                .begin_read()
+                .expect("read the committed settling block");
+            let view = shekyl_chain_store::store::SnapshotView::new(&snapshot);
+            settlement_audit::check(&view, &self.rules.in_force(height), height, &archival);
+        }
         Ok(Mined {
             height,
             hash,
@@ -1046,6 +1057,24 @@ impl<P: Pow> Scenario<P> {
     pub async fn reopen(&mut self, edit: impl FnOnce(&std::path::Path)) {
         self.stop_connector().await;
         edit(self.path.path());
+        self.start_connector();
+    }
+
+    /// Reopen a scenario with the supplied operator retention for a branch test.
+    #[cfg(test)]
+    pub(crate) async fn retain_undo(&mut self, retention: shekyl_types::BlockCount) {
+        let rules = self.rules.in_force(BlockHeight::ZERO);
+        let horizons = shekyl_chain_store::store::Horizons::new(
+            rules.settlement_schedule().blocks(),
+            retention,
+            rules.reorg_cap(),
+        )
+        .expect("the scenario's retention is inside its epoch");
+        self.stop_connector().await;
+        self.opener = Box::new(move |path| {
+            ChainStore::with_horizons(path, ApplyPolicy::Full, horizons)
+                .expect("reopen with test retention")
+        });
         self.start_connector();
     }
 

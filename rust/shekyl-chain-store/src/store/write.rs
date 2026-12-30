@@ -209,17 +209,9 @@ pub fn invariant_of(corrupt: Corrupt) -> StoreInvariant {
             cell: "block_info.cumulative_tx_count",
             height: at.to_raw(),
         },
-        // The close's age operand could not be placed: the archival
-        // fold `shard_close_height` searched does not cross a closed
-        // shard's end at one height (DRS-E4 commit 4, on `SHT-Q2`'s
-        // partition). The fold is non-decreasing on a conforming store,
-        // so this is SI-13 read from the rule side, on the archival
-        // cell — the same row the prune's descent arms when it finds
-        // the fold going backwards.
-        Corrupt::ShardCloseUnplaced { shard: _, at } => StoreInvariant::FoldNotMonotone {
-            cell: "block_info.cumulative_archival_len",
-            height: at.to_raw(),
-        },
+        Corrupt::ShardCloseUnplaced { shard, at } => {
+            StoreInvariant::ShardCloseUnplaced { shard, at }
+        }
         // CEN-F17 read the `total_burned` register above the parent's
         // `coins_generated` (E6 slice 7 wave B). Burn destroys issued
         // coins, so the fold is bounded by the accumulator on every
@@ -378,6 +370,21 @@ pub fn invariant_of(corrupt: Corrupt) -> StoreInvariant {
                 }
                 SettlementCheck::SupportPassesExceedCounted { persona } => {
                     settlement(SettlementFault::SupportPassesExceedCounted { persona })
+                }
+                SettlementCheck::MemberCountMismatch {
+                    persona,
+                    expected,
+                    actual,
+                } => settlement(SettlementFault::MemberCountMismatch {
+                    persona,
+                    expected,
+                    actual,
+                }),
+                SettlementCheck::MemberMarketInvalid { shard, observed } => {
+                    settlement(SettlementFault::MemberMarketInvalid { shard, observed })
+                }
+                SettlementCheck::MemberEpochUnsettled { persona } => {
+                    settlement(SettlementFault::MemberEpochUnsettled { persona })
                 }
                 SettlementCheck::ServedPastHoldings { persona, served } => {
                     settlement(SettlementFault::ServedPastHoldings { persona, served })

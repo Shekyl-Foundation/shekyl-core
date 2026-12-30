@@ -8,9 +8,7 @@
 //! `R_market`, with its credit pairs as the count, and refuses a count no
 //! holdings can name.
 
-use shekyl_archival_retention::{
-    CreditPair, EpochCloseBond, EpochCloseShard, SettlementSchedule, ShardClose,
-};
+use shekyl_archival_retention::{CreditPair, EpochCloseBond, SettlementSchedule, ShardClose};
 use shekyl_types::archival::{BadInterval, SettlementEpochBlocks, MAX_HOLDINGS_SHARDS};
 use shekyl_types::{PCanonicalId, SettlementEpoch};
 
@@ -27,13 +25,20 @@ fn persona(byte: u8) -> PCanonicalId {
     PCanonicalId::from_bytes([byte; 32])
 }
 
-fn open_shards(n: u64) -> Vec<EpochCloseShard> {
-    (0..n)
-        .map(|shard_id| EpochCloseShard {
-            shard_id,
-            close: ShardClose::Open,
-        })
-        .collect()
+fn open_shards(n: u64) -> Vec<shekyl_types::ShardId> {
+    (0..n).map(shekyl_types::ShardId::from_raw).collect()
+}
+
+fn fold(
+    snapshot: &EpochSnapshot<'_>,
+) -> Result<super::EpochGather, crate::ViewRead<core::convert::Infallible>> {
+    fold_epoch(
+        schedule(),
+        SettlementEpoch::from_raw(EPOCH),
+        snapshot,
+        shekyl_economics::ClosedShardCount::ZERO,
+        |_| Ok(ShardClose::Open),
+    )
 }
 
 /// Three personas with Served rows: `A` on two shards and `C` on one are
@@ -83,10 +88,8 @@ fn the_pass_keeps_each_member_with_its_served_rows_and_no_one_else() {
                 shard_idx: 2,
             },
         ],
-        claimant_bond_idx: None,
     };
-    let gather = fold_epoch(schedule(), SettlementEpoch::from_raw(EPOCH), &snapshot)
-        .expect("counts within the holdings maximum");
+    let gather = fold(&snapshot).expect("counts within the holdings maximum");
     let members: Vec<_> = gather
         .members()
         .iter()
@@ -115,16 +118,15 @@ fn a_member_served_past_the_holdings_maximum_halts_the_pass() {
                 shard_idx: usize::try_from(shard).expect("fits"),
             })
             .collect(),
-        claimant_bond_idx: None,
     };
     assert_eq!(
-        fold_epoch(schedule(), SettlementEpoch::from_raw(EPOCH), &snapshot),
-        Err(Corrupt::SettlementIntegrity {
+        fold(&snapshot),
+        Err(crate::ViewRead::Corrupt(Corrupt::SettlementIntegrity {
             epoch: SettlementEpoch::from_raw(EPOCH),
             check: SettlementCheck::ServedPastHoldings {
                 persona: member,
                 served: over,
             },
-        })
+        }))
     );
 }

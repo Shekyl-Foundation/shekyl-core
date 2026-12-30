@@ -66,10 +66,9 @@
 //! against the wallet-side root as a self-check, as the spend's FCMP does.
 
 use shekyl_archival_retention::{
-    claimant_reward_share, emission_vin_verify_auth, emission_vin_verify_backing,
-    epoch_close_compute, shard_contribution_micro, CreditPair, EmissionEpochSource, EpochCloseBond,
-    EpochCloseInputs, EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim,
-    RELEASE_COOLDOWN_EPOCHS,
+    emission_vin_verify_auth, emission_vin_verify_backing, epoch_close_compute,
+    persona_served_work, reward_share_floor, CreditPair, EpochCloseBond, EpochCloseInputs,
+    EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_chain_rules::{
     judge_lone_against, judge_lone_stateless, AdmissionPolicy, CenRow, ClaimProofs, EmissionProofs,
@@ -297,22 +296,25 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         shekyl_archival_retention::archival_params(),
     );
     let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: close.budget().to_raw(),
-    })
-    .expect("the claimant indexes its bond");
-    assert!(share.is_member, "the one server is in the market");
+    let market = inputs.market().unwrap();
+    let served_shards = inputs.member_shards(&market, 0);
+    let work = persona_served_work(&inputs.work_inputs(&served_shards));
+    let reward = reward_share_floor(
+        close.budget().to_raw(),
+        work.work_milli,
+        result.sigma_work_milli,
+    );
+    assert!(market.member[0], "the one server is in the market");
     assert!(
-        share.reward > 0,
+        reward > 0,
         "the one server of the one shard is owed the epoch's budget share \
          (budget {}, Σwork {})",
         close.budget().to_raw(),
         result.sigma_work_milli
     );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
+    let [scarcity] = work.shard_micro[..] else {
+        panic!("expected one served shard")
+    };
     let terms = ClaimTerms {
         holdings: shard_set(vec![0]),
         settlement_epochs: vec![served.to_raw()],
@@ -324,7 +326,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 scarcity_micro: u32::try_from(scarcity).expect("a per-entry term fits (F-C)"),
             }],
         }],
-        reward_amount_plain: vec![share.reward],
+        reward_amount_plain: vec![reward],
     };
 
     // The claim is assembled against the pass block's height and connects
@@ -417,7 +419,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             use shekyl_daemon_rpc::reads::{archival_claim_show, shard_coverage};
             use shekyl_rpc_types::kinds::{Count, Height, Integer};
             use shekyl_rpc_types::nullable::Nullable;
-            use shekyl_rpc_types::wire::archival::{ClaimBond, ClaimShard, Credit, PersonaQuery};
+            use shekyl_rpc_types::wire::archival::{PersonaQuery, ServedShard};
             let store = std::sync::Arc::new(crate::test_support::open_store_under(
                 path,
                 &rules.in_force(BlockHeight::ZERO),
@@ -459,7 +461,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 source.joined_epoch,
                 Nullable(Some(Integer(join_epoch.to_raw())))
             );
-            assert_eq!(source.shard, vec![Integer(0)]);
+            assert_eq!(&source.shard[..], &[Integer(0)]);
             // The next block is the first of `served + 2`, and the
             // persona's last pass is in `served`: outside the cooldown's
             // window (`served + 1` and `served + 2`), so the source names no
@@ -476,46 +478,21 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 .iter()
                 .find(|e| e.id.0 == served.to_raw())
                 .expect("the served epoch is in the window");
-            assert!(
-                row.budget.0.is_some(),
-                "Σwork(served) is a row: the epoch is claimable"
-            );
             assert_eq!(row.work.0, result.sigma_work_milli);
-            assert_eq!(
-                row.budget.0.map(|budget| budget.to_atomic_units().to_raw()),
-                Some(close.budget().to_raw())
-            );
+            assert_eq!(row.budget.to_atomic_units(), close.budget());
             assert_eq!(row.closing_height.0, count_at_close);
             assert_eq!(
-                row.bond,
-                vec![ClaimBond {
-                    joined_epoch: Integer(join_epoch.to_raw()),
-                    failure: vec![],
-                }]
-            );
-            assert_eq!(
-                row.shard,
-                vec![ClaimShard {
+                &row.shard[..],
+                &[ServedShard {
                     id: Integer(0),
-                    freeze_height: Height(closed.close_height.to_raw()),
-                    segment: true,
+                    closing_height: Nullable(Some(Height(closed.close_height.to_raw()))),
+                    served_count: Count(result.r_market_by_shard[0]),
                 }]
             );
-            assert_eq!(
-                row.credit,
-                vec![Credit {
-                    bond: Integer(0),
-                    shard: Integer(0),
-                }]
-            );
-            assert_eq!(row.claimant, Nullable(Some(Integer(0))));
-            let next = source
+            assert!(source
                 .epoch
                 .iter()
-                .find(|e| e.id.0 == served.to_raw() + 1)
-                .expect("the epoch after is in the window");
-            assert!(next.budget.0.is_none(), "its pass has not run");
-            assert!(next.bond.is_empty());
+                .all(|epoch| epoch.id.0 <= served.to_raw()));
 
             let coverage = shard_coverage(&facts).unwrap_or_else(|_| panic!("coverage"));
             assert_eq!(coverage.height.0, at_pass.to_raw());

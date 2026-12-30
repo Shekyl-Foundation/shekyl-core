@@ -939,6 +939,12 @@ async fn the_slash_chain_judges_each_row_on_one_record() {
 async fn a_slash_waits_out_an_epoch_with_no_observation() {
     let _lane = crate::test_support::lane_time!();
     let mut chain = SlashChain::open("slice-8-late-slash").await;
+    // Keep the first block of the observed epoch reachable from its slash deadline.
+    chain
+        .drive
+        .scenario
+        .retain_undo(BlockCount::from_raw(chain.schedule.blocks().get() - 1))
+        .await;
     let join = chain.join_two_shards().await;
     let rested = join.join_epoch + 3;
     let slashed = chain.slash_the_unserved_shard(&join, Some(rested)).await;
@@ -948,6 +954,60 @@ async fn a_slash_waits_out_an_epoch_with_no_observation() {
         slashed.slash_epoch,
         join.join_epoch
     );
+    // CVP-D6: change the history of service and settle the same epoch again.
+    let epoch = SettlementEpoch::from_raw(slashed.slash_epoch);
+    let deadline = chain.schedule.slash_deadline_height(slashed.slash_epoch);
+    let rows = |chain: &SlashChain| {
+        let store = chain.drive.scenario.store();
+        let snap = store.begin_read().unwrap();
+        let floor = EpochFloor::under(chain.height(), chain.schedule);
+        let member = snap
+            .market_member(&join.persona.id(), epoch, floor)
+            .unwrap();
+        let price = snap
+            .r_market(ShardId::from_raw(join.unserved), epoch, floor)
+            .unwrap();
+        let sigma = snap.sigma_work(epoch, floor).unwrap();
+        (
+            member.map(|c| c.get()),
+            price.map(|r| r.to_raw()),
+            sigma.map(|w| w.to_raw()),
+        )
+    };
+    assert_eq!(
+        rows(&chain),
+        (None, Some(0), Some(0)),
+        "the slash excludes the only persona"
+    );
+    let fork = BlockHeight::from_raw(chain.schedule.open_height(slashed.slash_epoch));
+    let pop = chain.drive.scenario.rewind_to(fork).await.unwrap();
+    assert_eq!(
+        pop.popped(),
+        deadline - fork.to_raw(),
+        "the old settlement popped"
+    );
+    chain.drive.chain.retain(|block| block.height <= fork);
+    assert_eq!(
+        rows(&chain),
+        (None, None, None),
+        "the epoch's rows went with the old branch"
+    );
+    chain
+        .serve_held(
+            &join,
+            slashed.slash_epoch,
+            BlockHeight::from_raw(deadline + 1),
+        )
+        .await;
+    let pass = &chain.drive.chain.last().unwrap().archival;
+    assert!(
+        pass.slashes().is_empty(),
+        "the alternative served both holdings"
+    );
+    let (member, price, sigma) = rows(&chain);
+    assert!(member.is_some());
+    assert_eq!(price, Some(1));
+    assert!(sigma.is_some_and(|work| work > 0));
     chain.drive.close().await;
 }
 

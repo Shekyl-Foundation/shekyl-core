@@ -17,9 +17,7 @@ use crate::harness::fixture::{
 use crate::harness::{assert_refused, defined, MockChain};
 use crate::rule_set::{CappedEpoch, RuleSet, SettlementEpochBlocks};
 use crate::rules::tx_against::{ReferenceContext, I15};
-use crate::rules::tx_emission_against::{
-    emission_epoch_facts, judge_emission_claim, EmissionEpochStanding,
-};
+use crate::rules::tx_emission_against::judge_emission_claim;
 use crate::rules::TxContext;
 use crate::verdict::{Locus, TxSlot};
 use shekyl_types::archival::SigmaWorkMilli;
@@ -128,26 +126,20 @@ fn i15_over_the_spend_subset_refuses_filler_and_requires_absence_over_nothing() 
     );
 }
 
-/// J23: a claimed epoch that is not closed and settled is refused at the
-/// transaction before anything is verified, whether or not the reference
-/// context was yielded; neither row is recorded. Two states refuse. The
-/// epoch never closed: no budget, no `Σwork`. And the epoch closed and its
-/// slash pass has not run: a budget and no `Σwork`, the ordinary state for
-/// one epoch after every close (`SO-D11d`: `Σwork`'s row is the citing
-/// gate).
+/// An unfinalized claim fails before authentication or epoch reads.
 #[test]
-fn j23_refuses_a_claimed_epoch_that_is_not_closed_and_settled() {
+fn window_precedes_reference_and_epoch_reads() {
     let never_closed = spendable_chain();
     let closed_not_settled = spendable_chain().with_close(
         SettlementEpoch::from_raw(CLAIMED),
         AtomicUnits::from_raw(1_000_000),
     );
     for chain in [never_closed, closed_not_settled] {
-        refuses_at_j23(&chain);
+        refuses_before_epoch_reads(&chain);
     }
 }
 
-fn refuses_at_j23(chain: &MockChain) {
+fn refuses_before_epoch_reads(chain: &MockChain) {
     let tx = anchored_on(chain, emission());
     chain.with_view(|view| {
         for reference in [Some(&REFERENCE), None] {
@@ -164,7 +156,7 @@ fn refuses_at_j23(chain: &MockChain) {
                     None,
                     &mut coverage,
                 )),
-                CenRow::J23,
+                CenRow::J25,
                 Locus::Tx { slot: TxSlot::Lone },
             );
             assert!(!coverage.contains(CenRow::J23));
@@ -173,10 +165,9 @@ fn refuses_at_j23(chain: &MockChain) {
     });
 }
 
-/// J23 is the first row that reads the vin: a vin the parse refuses — J19's
-/// in `tx_form` — is refused here when the sequence is asked alone.
+/// The sequence attributes an unreadable vin to its canonical parse rule.
 #[test]
-fn j23_refuses_a_vin_it_cannot_read_when_asked_alone() {
+fn j19_refuses_an_unreadable_vin_when_asked_alone() {
     let chain = spendable_chain();
     let tx = anchored_on(&chain, balanced_emission(KI, vec![0xff; 8], 5));
     chain.with_view(|view| {
@@ -193,18 +184,14 @@ fn j23_refuses_a_vin_it_cannot_read_when_asked_alone() {
                 None,
                 &mut coverage,
             )),
-            CenRow::J23,
+            CenRow::J19,
             Locus::Tx { slot: TxSlot::Lone },
         );
     });
 }
 
-/// J25: over a claimed epoch J23 admits — a planted close on a chain past
-/// its close height — the harness's filler claim fails the verify (no
-/// record for its persona, filler backing and auths) and is refused under
-/// J25 with J23 recorded; and an emission the caller reached without a
-/// reference context is refused under J25 rather than verified against
-/// nothing.
+/// Even with settled rows present, a missing reference or invalid Auth-P
+/// is refused before J23 reads the persona's record.
 #[test]
 fn j25_refuses_a_claim_the_verify_rejects_and_one_with_no_reference() {
     let rules = short_epochs();
@@ -242,94 +229,35 @@ fn j25_refuses_a_claim_the_verify_rejects_and_one_with_no_reference() {
                 CenRow::J25,
                 Locus::Tx { slot: TxSlot::Lone },
             );
-            assert!(coverage.contains(CenRow::J23), "the gathers were admitted");
+            assert!(!coverage.contains(CenRow::J23), "no authenticated persona");
             assert!(!coverage.contains(CenRow::J25));
         }
     });
 }
 
-/// `emission_epoch_facts` gathers only what CEN-J23's citing gate admits.
-/// A claimed epoch far past the tip has no budget and no `Σwork`, and its
-/// slash pass's universe lies above the tip: it is `Unsettled` with the
-/// absent rows — the facts the engine refuses a premature claim on — never
-/// a fault. The settled epoch beside it is gathered.
+/// Citing an unsettled epoch or an epoch without membership cannot supply a view.
 #[test]
-fn the_epoch_facts_of_an_unsettled_epoch_are_absent_rows_and_no_snapshot() {
+fn citing_rows_and_membership_are_required() {
+    use crate::archival::claimed_epoch_view;
+    use shekyl_archival_retention::WorkEpochClaim;
     let rules = short_epochs();
     let epoch = SettlementEpoch::from_raw(CLAIMED);
-    let settled_at = rules.settlement_schedule().slash_deadline_height(CLAIMED);
-    let chain = chain_of(settled_at + 6)
+    let height = rules.settlement_schedule().slash_deadline_height(CLAIMED) + 6;
+    let chain = chain_of(height)
         .with_close(epoch, AtomicUnits::from_raw(1_000_000))
         .with_gather(epoch, SigmaWorkMilli::from_raw(1_000));
-    let premature = 50;
-    assert!(
-        rules.settlement_schedule().slash_deadline_height(premature) > settled_at + 6,
-        "the premature epoch settles above the tip"
-    );
     let persona = shekyl_types::PCanonicalId::from_bytes([0x23; 32]);
-    let facts = chain.with_view(|view| {
-        emission_epoch_facts(&view, &rules, &persona, &[CLAIMED, premature])
-            .expect("a premature claim is a fact, not a fault")
-    });
-    assert_eq!(facts.len(), 2);
-    assert!(
-        matches!(
-            &facts[0].standing,
-            EmissionEpochStanding::Settled {
-                sigma_work_milli: 1_000,
-                budget: 1_000_000,
-                ..
-            }
-        ),
-        "the settled epoch is gathered: {:?}",
-        facts[0].standing
-    );
-    assert_eq!(facts[1].settlement_epoch, premature);
-    assert_eq!(
-        facts[1].standing,
-        EmissionEpochStanding::Unsettled {
-            sigma_work_milli: None,
-            budget: None,
-        },
-        "nothing is gathered for it"
-    );
-}
-
-/// An epoch below the claim window at the connecting height is `Expired`,
-/// its own state, and nothing is read for it: here its budget and `Σwork`
-/// are still planted, and the facts carry neither. Its rows may be retired
-/// on a real store, where a read below the claimable floor is SI-32; a
-/// caller that read them would turn an expired claim into a fault. The
-/// oldest epoch the window still admits is not expired. Red edit: drop the
-/// window check in `emission_epoch_facts` — the planted epoch then answers
-/// `Settled` with its rows.
-#[test]
-fn an_epoch_below_the_claim_window_is_expired_and_unread() {
-    let rules = short_epochs();
-    let schedule = rules.settlement_schedule();
-    let expired = SettlementEpoch::from_raw(CLAIMED);
-    // The first block at which `CLAIMED + 1` is the oldest claimable epoch.
-    let connecting = schedule.open_height(CLAIMED + 1 + shekyl_archival_retention::MAX_CLAIM_AGE_W);
-    let chain = chain_of(connecting)
-        .with_close(expired, AtomicUnits::from_raw(1_000_000))
-        .with_gather(expired, SigmaWorkMilli::from_raw(1_000));
-    let persona = shekyl_types::PCanonicalId::from_bytes([0x23; 32]);
-    let facts = chain.with_view(|view| {
-        emission_epoch_facts(&view, &rules, &persona, &[CLAIMED, CLAIMED + 1])
-            .expect("an expired epoch is a fact, not a fault")
-    });
-    assert_eq!(
-        facts[0].standing,
-        EmissionEpochStanding::Expired {
-            window_floor: SettlementEpoch::from_raw(CLAIMED + 1)
+    chain.with_view(|view| {
+        let floor =
+            crate::EpochFloor::under(BlockHeight::from_raw(height), rules.settlement_schedule());
+        for epoch in [CLAIMED, CLAIMED + 1] {
+            let claim = WorkEpochClaim {
+                epoch,
+                shard_entries: vec![],
+            };
+            assert!(claimed_epoch_view(&view, &rules, &persona, &claim, floor)
+                .unwrap()
+                .is_none());
         }
-    );
-    assert_eq!(
-        facts[1].standing,
-        EmissionEpochStanding::Unsettled {
-            sigma_work_milli: None,
-            budget: None,
-        },
-        "the oldest claimable epoch is read, and has no planted rows"
-    );
+    });
 }
