@@ -41,8 +41,8 @@
 //! **A silent announcer does not keep the block from its holders** (#2140's
 //! follow-up, Rick 2026-12-29). While a fill lasts, the body planner leaves
 //! its block alone ([`Reach::Announcers`]). When the last 2009 has gone
-//! unanswered for [`ASK_ANOTHER_AFTER`] and no announcer is left to ask,
-//! the fill's reach widens to [`Reach::Holders`] for as long as it lasts:
+//! unanswered for [`ASK_ANOTHER_AFTER`] and every announcer left has been
+//! asked (full places alone do not count), the fill's reach widens to [`Reach::Holders`] for as long as it lasts:
 //! the body planner may then fetch the block in a 2013 from a session that
 //! holds it, one with no 2009 out for it, while the 2009 stays out. The
 //! first copy that binds is used. A 2009 is not sent to a session that did
@@ -85,8 +85,8 @@ pub(crate) enum Reach {
     /// and a 2013 answer for it is dropped without fault.
     Announcers,
     /// Its announcers, and any session that holds it, by 2013: the last
-    /// 2009 went unanswered for [`ASK_ANOTHER_AFTER`] with no announcer
-    /// left to ask. The first copy that binds is used, and the fill ends
+    /// 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and every announcer
+    /// left had been asked. The first copy that binds is used, and the fill ends
     /// when a 2013's copy reaches the entry's side.
     Holders,
 }
@@ -165,6 +165,17 @@ impl<K: Copy + Ord> Fill<K> {
     /// Whether `session` has a 2009 out for the block, of any round.
     pub(crate) fn asks(&self, session: K) -> bool {
         self.out.iter().any(|request| request.session == session)
+    }
+
+    /// Whether the reach may widen: it has not, and every announcer left
+    /// has a 2009 out. An announcer the places keep waiting is still to be
+    /// asked, so full places do not widen it.
+    fn may_widen(&self) -> bool {
+        self.reserves()
+            && self
+                .announcers
+                .iter()
+                .all(|announcer| self.asks(*announcer))
     }
 
     /// `session` announced the block too.
@@ -387,10 +398,10 @@ where
                 } else {
                     self.fills.remove(&block);
                 }
-            } else if fill.reserves() {
-                // The last 2009 has gone unanswered for the stagger and no
-                // announcer is left to ask: a session that holds the block
-                // may deliver it, in a 2013 the planner sends this step.
+            } else if fill.may_widen() {
+                // The last 2009 has gone unanswered for the stagger and every
+                // announcer left has been asked: a session that holds the
+                // block may deliver it, in a 2013 the planner sends this step.
                 fill.reach = Reach::Holders;
             }
             return;
@@ -432,7 +443,7 @@ where
             .filter_map(|fill| match &fill.stage {
                 Stage::Asked { last, .. } => {
                     // Another announcer to ask, or the reach to widen.
-                    if fill.next_to_ask(peers).is_none() && !fill.reserves() {
+                    if fill.next_to_ask(peers).is_none() && !fill.may_widen() {
                         return None;
                     }
                     let session = fill.out.first()?.session;
