@@ -248,7 +248,7 @@ is [`docs/CLI_PARITY_MATRIX.md`](CLI_PARITY_MATRIX.md).
 | `stake outputs` | Unspent staking-side outputs |
 | `stake add <amount>\|--archival-size <size> [--archival-complete-tree] [--yes] [--archival-acknowledge <phrase>]` | Stake that amount, or offer that much storage (such as `500GiB`): the wallet draws the shards, prints the terms, confirms, funds a new persona and posts its bond automatically. `--archival-complete-tree` is the Foundation posture, unbounded disk and no reward; it requires the phrase `serve without reward`, typed or, in a script, as `--archival-acknowledge` ending the line |
 | `stake release [--yes]` | Post the permanent exit for the staked bond (irreversible; confirms first) |
-| `stake collect [--yes]` | Collect the released exit funds back into this wallet (one pass at a time) |
+| `stake collect [--yes]` | Drain a released stake's exit keys back into this wallet (one stake at a time); the wallet also does this by itself while it is open |
 | `stake join <shard-id>... [--amount <amount>] [--yes]` | Stake on exactly the shards you name, with the amount given or with what they need (prints the terms, then confirms; the line is not kept in the history file) |
 
 **Shards and the chain**

@@ -128,13 +128,13 @@
 #                                                   (SINGLE_STAKE_ENTRY.md
 #                                                   SV-Q5). No parameters —
 #                                                   see UnstakeParams)
-#     collect_unstaked                             (the terminal sweep of
-#                                                   the released collateral
-#                                                   to principal, one capped
-#                                                   pass per call; the
-#                                                   reply carries the
-#                                                   two-part completion
-#                                                   fact — see
+#     collect_unstaked                             (the drain of one
+#                                                   slot's exit keys, where
+#                                                   a release paid the
+#                                                   stake back, to this
+#                                                   wallet's own address;
+#                                                   the reply carries the
+#                                                   completion fact — see
 #                                                   CollectUnstakedResult)
 #
 #     RESERVED→SHIPPED RECONCILIATION (read before assuming drift): the
@@ -1103,7 +1103,24 @@ info:
   # -29100 INVALID_RECIPIENT stays for a request that cannot be paid for
   # another reason. A client that matched -29100 for a bad address adds
   # the eight arms. api_version stays 1.
-  version: 0.63.0
+  #
+  # 0.65.0 (follows 0.64.0): a release pays the stake's exit keys
+  # (STAKING_SERVICE.md §7), so collect_unstaked drains those to this
+  # wallet's own address: the drain the wallet runs by itself at each
+  # chain advance, asked for now (INPUT_GRAMMAR.md IG-Q135, ruled
+  # 2026-12-25). It no longer touches a persona's own keys, which the
+  # release has already emptied. Its reply keeps its shape; swept is what
+  # the drain pays this wallet, and another_pool_remains says whether
+  # anything is left to collect: another slot's exit keys, or outputs on
+  # this slot the drain did not take (still maturing, waiting on the tree,
+  # in an earlier send, or past the input limit). A drain that cannot be
+  # built or sent answers with the send path's own code, as a transfer's
+  # does. -29527 COLLECT_SYNCING, -29529 COLLECT_DAEMON_UNREACHABLE and
+  # -29557 COLLECT_CLAIMS_OWED are retired: nothing is claimed after a
+  # release (STS-Q14), and the send path's codes answer the rest. -29526's
+  # data.cause keeps one word, pending; raced is retired. api_version
+  # stays 1.
+  version: 0.65.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1548,11 +1565,14 @@ components:
         - -29524   # COLLECT_IMMATURE
         - -29525   # COLLECT_DUST_REMAINDER
         - -29526   # COLLECT_PASS_IN_FLIGHT
-        - -29527   # COLLECT_SYNCING
+        # -29527 COLLECT_SYNCING, -29529 COLLECT_DAEMON_UNREACHABLE and
+        # -29557 COLLECT_CLAIMS_OWED are RETIRED (never reuse): they answered
+        # the collection that drained a released persona's own keys. A
+        # release pays the exit keys, and the collection drains those on the
+        # send path, whose codes answer its refusals (0.65.0).
         # -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it refused a
         # plaintext daemon address on another computer, and RT-W12 deleted
         # the plaintext target. Recorded here so it is never reallocated.
-        - -29529   # COLLECT_DAEMON_UNREACHABLE
         - -29530   # STAKE_STATE_UNREADABLE
         - -29531   # SERVING_TOR_UNUSABLE
         - -29532   # SERVING_IDENTITY_UNAVAILABLE
@@ -1590,7 +1610,6 @@ components:
         - -29554   # STAKE_SUPERSEDED
         - -29555   # STAKE_STAGE_MISMATCH
         - -29556   # STAKE_PENDING_VERSION_UNSUPPORTED
-        - -29557   # COLLECT_CLAIMS_OWED
         - -29558   # SHARD_NODE_TOR_DOWN
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
@@ -2419,58 +2438,47 @@ components:
                                           consensus admits it
                                           (SINGLE_STAKE_ENTRY.md SV-Q5). The
                                           numbers are retired, not freed
-          -29523 COLLECT_EXIT_MISSING     collect_unstaked: no confirmed
-                                          exit awaits collection — unstake
-                                          first, or wait for the exit to
-                                          confirm and the wallet's own scan
-                                          to observe it (for a persona
-                                          slashed to zero, for the slash to
-                                          reach the wallet's
-                                          max_reorg_depth)
-          -29524 COLLECT_IMMATURE collect_unstaked: the exit is
-                                          observed but the persona's coins
-                                          are not spendable yet (not in the
-                                          tree at the reference height, or
-                                          held by a transaction still
-                                          settling) — wait and retry
-          -29525 COLLECT_DUST_REMAINDER   collect_unstaked: what the persona
-                                          holds is too small to move — it
-                                          cannot fund the fee plus the
+          -29523 COLLECT_EXIT_MISSING     collect_unstaked: no release has
+                                          paid this wallet's exit keys —
+                                          unstake first, or wait for the
+                                          release to confirm and the
+                                          wallet's own scan to observe it
+          -29524 COLLECT_IMMATURE collect_unstaked: the release's
+                                          outputs are on the exit keys and
+                                          not spendable yet (not mature at
+                                          the tip) — wait and retry
+          -29525 COLLECT_DUST_REMAINDER   collect_unstaked: what the exit
+                                          keys hold is too small to move —
+                                          it cannot fund the fee plus the
                                           2-atomic-unit minimum the
                                           two-output payment can carry.
-                                          The NAMED dust residual:
-                                          it stays in the persona's pool
-                                          (and holds the funded retirement
-                                          gate) until the fee falls.
-                                          Scalar-free: no amount is named
-          -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: one live pass
-                                          per persona — a previous pass is
-                                          still sealed
-                                          (data.cause "pending": wait for it
-                                          to settle) or this pass's inputs
-                                          raced (data.cause "raced": plain
-                                          retry). Automation MUST branch on
-                                          data.cause, never by parsing the
-                                          message prose
-          -29527 COLLECT_SYNCING          collect_unstaked: no submittable
-                                          reference can be anchored yet —
-                                          transient; sync and retry
+                                          The NAMED dust residual: it stays
+                                          on the exit keys until the fee
+                                          falls. Scalar-free: no amount is
+                                          named
+          -29526 COLLECT_PASS_IN_FLIGHT   collect_unstaked: a drain this
+                                          wallet sent is in flight and
+                                          holds the exit keys' outputs
+                                          (data.cause "pending": wait for
+                                          it to settle). "raced" is
+                                          retired (0.65.0)
+          -29527 (RETIRED — never reuse)  was COLLECT_SYNCING. The
+                                          collection drains the exit keys on
+                                          the send path, whose codes answer
+                                          a reference that cannot anchor
+                                          (0.65.0); the number is retired,
+                                          not freed
           -29528 (RETIRED — never reuse)  was UNSTAKE_LOCAL_NODE_REQUIRED. RT-W12
                                           deleted the plaintext daemon
                                           target, so the refusal is
                                           unreachable; the number is
                                           retired, not freed
-          -29529 COLLECT_DAEMON_UNREACHABLE collect_unstaked: a daemon query
-                                          needed to prepare the sweep (the
-                                          dispatch-tip clock read) failed
-                                          before anything was sealed — the
-                                          daemon is unreachable. Retryable
-                                          ("check the daemon"), distinct from
-                                          -29527 ("wait for sync") and NOT
-                                          -32603: a reachable daemon outage
-                                          is operator-diagnosable, not an
-                                          internal fault. data.detail
-                                          carries the transport's reason
+          -29529 (RETIRED — never reuse)  was COLLECT_DAEMON_UNREACHABLE.
+                                          The collection's daemon queries
+                                          are the send path's, whose codes
+                                          answer an unreachable daemon
+                                          (0.65.0); the number is retired,
+                                          not freed
           -29530 STAKE_STATE_UNREADABLE   open (staker): the sealed staking-scan
                                           state would not load; a staker does
                                           not open without its scan (privacy is
@@ -2651,12 +2659,12 @@ components:
                                           Unicode), the format version it
                                           carries, and the one this wallet
                                           reads
-          -29557 COLLECT_CLAIMS_OWED      collect_unstaked: the exited
-                                          persona may still be owed a claim,
-                                          and a claim spends the coins the
-                                          collection would. The wallet makes
-                                          the last claims, then returns the
-                                          funds itself; wait and retry
+          -29557 (RETIRED — never reuse)  was COLLECT_CLAIMS_OWED. Every
+                                          claim owed comes before the
+                                          release (STS-Q14), and the
+                                          collection spends the exit keys,
+                                          which no claim spends (0.65.0);
+                                          the number is retired, not freed
           -29558 SHARD_NODE_TOR_DOWN      get_shard_view: the
                                           daemon runs with Tor on and its own
                                           Tor was down, so it could not fetch
@@ -5168,36 +5176,29 @@ components:
       type: object
       additionalProperties: false
       description: >
-        Sweep one pass of the released exit collateral to this wallet's
-        own principal balance. NO parameters: the persona is
-        engine-resolved (first slot with an observed confirmed exit, or a
-        slash to zero at the wallet's max_reorg_depth, and a nonempty
-        pool), and the pass's payment is what its two coins hold
-        less the fee, with no change, because the funded
-        retirement gate needs the slot at zero and no caller-supplied
-        amount can express that (the fee is an internal quote; this is
-        the reachability finding recorded in the census above). One pass
-        returns everything the persona holds. A coin someone else sent to
-        the persona is not among them and is never spent. The pin against caller steering is
+        Drain one slot's exit keys, where a release paid the stake back, to
+        this wallet's own address: the drain the wallet runs by itself at
+        each chain advance, asked for now (INPUT_GRAMMAR.md IG-Q135). NO
+        parameters: the slot is engine-resolved (the lowest whose exit keys
+        hold an output spendable now; one whose outputs cannot pay the fee
+        is passed over), and the drain pays everything those outputs hold
+        less the fee. The pin against caller steering is
         deny_unknown_fields, as everywhere on this surface.
       properties: {}
 
     CollectUnstakedResult:
       description: >
-        Internally tagged (status). `swept` is a pass the daemon admitted.
-        `queued` is a pass the daemon holds and has not judged yet; it carries
-        the same fields, and the wallet, while it stays open, offers the same
-        bytes again until the daemon has judged them. A pass spends every
-        coin that persona holds, or it refuses, so the persona is empty
-        when either arm is returned. `another_pool_remains` is the
-        completion fact: true means another exited persona (a dust-skipped
-        slot included) still holds an uncollected pool — call
-        collect_unstaked again. The caller cannot infer it from the
-        payment (normally false: one persona stakes at a time, and true
-        only as rotation residue). `nothing-left` means no exited pool holds
-        anything: the collection is complete and the funded-gated
-        retirement proceeds engine-side on its own (an active persona
-        retires after its next rotation).
+        Internally tagged (status). `swept` is a drain the daemon admitted.
+        `queued` is a drain the daemon holds and has not judged yet; it
+        carries the same fields, and the wallet, while it stays open,
+        offers the same bytes again until the daemon has judged them.
+        `another_pool_remains` is the completion fact: true means something
+        is left to collect, on another slot's exit keys or on this one's
+        (maturing, waiting on the tree, in flight, past the input limit, or
+        too small to move) — call collect_unstaked again later. The
+        caller cannot infer it from the payment (normally false: one
+        persona stakes at a time). `nothing-left` means the exit keys were
+        paid and every output on them is spent: the collection is complete.
       oneOf:
         - type: object
           required: [status, tx_hash, swept, another_pool_remains]
@@ -5208,17 +5209,17 @@ components:
               enum: [swept, queued]
             tx_hash:
               $ref: "#/components/schemas/Hex32"
-              description: The pass's transaction hash.
+              description: The drain's transaction hash.
             swept:
               $ref: "#/components/schemas/AtomicUnits"
-              description: What this pass moves to principal.
+              description: What the drain pays this wallet's own address.
             another_pool_remains:
               type: boolean
               description: >
-                Whether any OTHER exited persona still holds an
-                uncollected pool (dust-skipped slots count). false means
-                the exit lane is fully collected; true means call
-                collect_unstaked again.
+                Whether anything is left to collect, on another slot's
+                exit keys or on this one's. false means the collection is
+                complete; true
+                means call collect_unstaked again later.
         - type: object
           required: [status]
           additionalProperties: false

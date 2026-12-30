@@ -504,14 +504,15 @@ async fn seal_scan(
 }
 
 /// A stopped persona keeps claiming, by its own slot, with no persona serving,
-/// for as long as it holds the coins a claim spends: while bonded (SV-Q5), and
-/// after its exit until its drain is sent (SL-D13, build condition 1).
-/// Observable on this rig as the fire reaching the unreachable daemon. Red
-/// edits: take only the serving persona as a claimant, and the first fire does
-/// nothing; take only bonded ones, and the second does nothing, so a reward
-/// the exit overtook is stranded by the drain.
+/// while it is bonded (SV-Q5). Once released it claims no more, though its
+/// keys hold coins: the release spent the pair a claim would spend and paid
+/// the exit keys, and every claim owed came before it (`STAKING_SERVICE.md`
+/// STS-Q14). Observable on this rig as the fire reaching the unreachable
+/// daemon. Red edits: take only the serving persona as a claimant, and the
+/// first fire does nothing; take a released persona with coins as a
+/// claimant, and the second fire reaches the daemon.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_persona_claims_until_its_drain_is_sent() {
+async fn a_stopped_persona_claims_while_bonded_and_not_after_its_release() {
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 61).await;
     let slot = PSlot::from_raw(3);
     let id = seal_scan(&engine, slot, |id| bonded(&[id], &[])).await;
@@ -542,8 +543,8 @@ async fn a_stopped_persona_claims_until_its_drain_is_sent() {
     seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[3])).await;
     assert_eq!(
         fire(&arc).await,
-        (1, None),
-        "exited with its coins still there: what it is owed is claimed first"
+        (0, None),
+        "released: nothing is claimed after the release"
     );
 
     seal_scan(&*arc.read().await, slot, |_| pooled(&[], &[id], &[])).await;
@@ -994,6 +995,10 @@ fn a_persona_found_slashed_claims_until_its_drain_is_sent() {
 
     let drained = pooled(&[id], &[], &[]);
     assert!(!stopped_claimant(&live, &drained, Some(&found), slot, &id));
+    assert!(
+        !stopped_claimant(&BTreeSet::new(), &pooled(&[], &[id], &[5]), None, slot, &id),
+        "a released persona claims no more: its release paid the exit keys"
+    );
     assert!(
         stopped_claimant(&live, &drained, None, slot, &id),
         "with no finding, a bonded persona still claims"

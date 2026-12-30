@@ -222,6 +222,9 @@ pub(super) struct BuildSelected {
     /// serve the spend ([`SelectionFunds::not_ready`],
     /// [`SelectionFunds::none_ready`]).
     pub(super) funds: SelectionFunds,
+    /// Candidates a sweep did not take. A payment leaves none: it is not
+    /// a sweep.
+    pub(super) candidates_left: usize,
 }
 
 #[allow(private_bounds)]
@@ -557,6 +560,7 @@ where
                 fee,
                 needed,
                 fee_directive,
+                candidates_left: 0,
             },
             view,
             &partition,
