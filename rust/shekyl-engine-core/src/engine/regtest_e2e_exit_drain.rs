@@ -455,13 +455,15 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the wallet's own keys hold everything the release paid but the drain's fee"
     );
     assert!(
-        arc.read()
-            .await
-            .ledger
-            .exit_slots_holding()
-            .await
-            .expect("the ledger owner runs")
-            .is_empty(),
+        {
+            let engine = arc.read().await;
+            let readiness = engine.curve_tree.published_readiness();
+            engine.ledger.clone().exit_holdings(readiness)
+        }
+        .await
+        .expect("the ledger owner runs")
+        .values()
+        .all(|holding| !holding.holds_any()),
         "the exit keys hold nothing more"
     );
     eprintln!(

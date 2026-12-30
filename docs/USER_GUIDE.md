@@ -738,8 +738,9 @@ The Monero-era sweep family (`sweep_all`, `sweep_below`, `sweep_single`,
 `sweep_unmixable`) does not exist: with a single primary address, no
 accounts, and no mixin rules there is nothing to consolidate toward. To
 move your funds, `send` the amount `balance` shows as spendable.
-(`stake collect` is staking-side: it returns a released stake to this
-wallet.)
+(`stake collect` is staking-side: it returns what a released stake paid
+to its exit keys to this wallet, the same drain the wallet sends by
+itself while it is open.)
 
 ### Transaction verification and proofs
 

@@ -174,7 +174,9 @@ and "implement." Status per method is the §4a row's.
   outputs only, once, after its exit ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md)
   SL-D13). LANDED as `submit_drain` (§4a PR-P5): a
   `StakeEngine` `P`-spend op (uses `view_sk`/per-output spend from the `ScanStep`
-  identification) feeding `PendingTxEngine`; the terminal sweep is `collect_unstaked`.
+  identification) feeding `PendingTxEngine`. It drains an ended plan and a fully
+  slashed persona; a release pays the slot's exit keys, and `collect_unstaked` is
+  that exit-key drain on request (`INPUT_GRAMMAR.md` IG-Q135).
 - **Query surface** — owner-grade, secret-free projections returning **View** structs:
   `principal_stakes()`, `bonded_holdings(P)`, `drainable_balance(P)`,
   `release_readiness(P)` (cooldown countdown). Report emission **receipts**, not claim
