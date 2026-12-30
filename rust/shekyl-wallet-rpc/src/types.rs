@@ -881,6 +881,8 @@ pub enum AlarmConditionView {
     ServeStart,
     /// This computer has stayed awake while its persona served.
     ServeAwake,
+    /// The serving host could make the socket its onion serves from.
+    ServeSocket,
 }
 
 /// Why a condition is not being checked right now (`operator_alarm`).
@@ -1138,6 +1140,14 @@ pub enum AlarmView {
         /// wallet has read its node again.
         epoch: Nullable<u64>,
     },
+    /// The serving host did not start: it could not make the socket its
+    /// onion serves from, so the staking address is down. Stands until a
+    /// later start makes it, or the wallet is opened again.
+    ServeSocketRefused {
+        /// What kept the socket from being made. No path, socket name or
+        /// directory: the name is derived from the onion.
+        cause: ServeSocketCauseView,
+    },
 }
 wire_names!(["operator alarm"] enum AlarmView {
     TransportDegraded { cause },
@@ -1165,6 +1175,44 @@ wire_names!(["operator alarm"] enum AlarmView {
     ServePersonaAmbiguous { persona_count },
     ServeHeld { cause },
     ServeSlept { epoch },
+    ServeSocketRefused { cause },
+});
+
+/// Why the serving host could not make its socket (`operator_alarm`,
+/// `serve-socket-refused`): one key, its value `null`. `exposed`,
+/// `held-elsewhere`, `unusable` and `internal` are the persona's Tor's
+/// words (`transport-degraded`), each for the same fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServeSocketCauseView {
+    /// The account has no session directory, and no directory for the
+    /// socket was named.
+    SessionMissing(()),
+    /// The socket's path is longer than this system's socket address holds.
+    PathLong(()),
+    /// The socket's path has a byte the onion's port line cannot carry.
+    PathByte(()),
+    /// Other accounts can enter the socket's directory.
+    Exposed(()),
+    /// Another program on this computer serves at the socket's path.
+    HeldElsewhere(()),
+    /// Something the wallet does not remove is at the socket's path.
+    PathTaken(()),
+    /// The socket's directory cannot be used, or the socket could not be
+    /// made in it.
+    Unusable(()),
+    /// A fault in the wallet.
+    Internal(()),
+}
+wire_names!(["operator alarm"] enum ServeSocketCauseView {
+    SessionMissing(held),
+    PathLong(held),
+    PathByte(held),
+    Exposed(held),
+    HeldElsewhere(held),
+    PathTaken(held),
+    Unusable(held),
+    Internal(held),
 });
 
 /// Why the serving host's start is held (`operator_alarm`, `serve-held`):

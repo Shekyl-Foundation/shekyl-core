@@ -321,7 +321,7 @@ impl PreparedTor {
         identity: OnionIdentity,
         slot: PSlot,
         ports: OnionPorts,
-        forward: SocketAddr,
+        forward: shekyl_tor_supervisor::Forward,
     ) -> Result<RunningTor, InstanceEnd> {
         let Self {
             owner,

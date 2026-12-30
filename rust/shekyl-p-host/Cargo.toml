@@ -23,6 +23,9 @@ shekyl-p-store = { path = "../shekyl-p-store" }
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # Inland daemon-tip cache is ordinal `BlockHeight` (WSS-24 top-block).
 shekyl-types = { path = "../shekyl-types" }
+# The network's name, which the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The persona's Tor is one instance of the shared supervisor
 # (`TOR_PERSONA_HOST_ROUND.md`): this crate is the host it reaches outside
 # itself through.
@@ -49,6 +52,13 @@ tokio = { version = "1", default-features = false, features = ["rt", "sync", "ti
 shekyl-runtime = { path = "../shekyl-runtime" }
 # Every thread of that runtime lowers its own CPU priority as it starts.
 shekyl-thread-priority = { path = "../shekyl-thread-priority" }
+
+# The serving socket (`SERVE_TARGET_SOCKET.md` SH-6, SH-9): the account's
+# session directory, and the owner-only socket's refusal, which a start
+# failure carries as the socket crate gives it.
+[target.'cfg(unix)'.dependencies]
+shekyl-os-account = { path = "../shekyl-os-account" }
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 
 [features]
 # Arms `shekyl-p-serve`'s ephemeral `TestReceiptKeySigner` as a `PassKey`, so a host
@@ -89,6 +99,15 @@ shekyl-timing-engine = { path = "../shekyl-timing-engine" }
 # Composition tests mint an ephemeral onion. Production takes an
 # `OnionIdentity` and does not name the keypair crate.
 shekyl-onion-key = { path = "../shekyl-onion-key" }
+# The tests reach the endpoint as the host's Tor does, through its socket
+# (`SERVE_TARGET_SOCKET.md` §4.3); the runtime test binds at a place of its
+# own.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-support"] }
+
+# The tests' serving sockets live in an owner-only fixture directory under
+# the account's home, short enough for the port line on every system.
+[target.'cfg(unix)'.dev-dependencies]
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 
 [lints]
 workspace = true

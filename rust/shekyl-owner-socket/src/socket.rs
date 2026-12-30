@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use rustix::fs::{chmodat, fstat, lstat, statat, unlinkat, AtFlags, FileType, Mode};
 use shekyl_os_account::directory::{account_alone, AccountAloneFault};
 
+use super::bound::BoundSocket;
 use super::SOCKET_PROBE_BOUND;
 
 /// The mode of every listener's socket from the first moment anything can
@@ -159,7 +160,7 @@ fn directory_is(dir: &File, path: &Path) -> bool {
     same_file(&held, &found)
 }
 
-fn same_file(left: &rustix::fs::Stat, right: &rustix::fs::Stat) -> bool {
+pub(crate) fn same_file(left: &rustix::fs::Stat, right: &rustix::fs::Stat) -> bool {
     left.st_dev == right.st_dev && left.st_ino == right.st_ino
 }
 
@@ -232,6 +233,7 @@ pub enum OwnerSocketRefusal {
 pub struct OwnerOnlyListener {
     listener: UnixListener,
     cleared: Cleared,
+    bound: BoundSocket,
 }
 
 impl OwnerOnlyListener {
@@ -249,6 +251,14 @@ impl OwnerOnlyListener {
         self.listener
     }
 
+    /// The listener, non-blocking, and the socket it made, for a start
+    /// that hands the listener to its runtime later and removes its own
+    /// socket when it stops ([`BoundSocket::remove`]).
+    #[must_use]
+    pub fn into_std_bound(self) -> (UnixListener, BoundSocket) {
+        (self.listener, self.bound)
+    }
+
     /// The listener in the current tokio runtime.
     ///
     /// # Errors
@@ -258,6 +268,38 @@ impl OwnerOnlyListener {
     /// Outside a tokio runtime with I/O enabled, as `from_std` does.
     pub fn into_tokio(self) -> io::Result<tokio::net::UnixListener> {
         tokio::net::UnixListener::from_std(self.listener)
+    }
+
+    /// The listener in the current tokio runtime, and the socket it made,
+    /// for a listener that removes its own socket when it stops
+    /// ([`BoundSocket::remove`]).
+    ///
+    /// The runtime closes a listener it refuses. A second descriptor on it
+    /// keeps the socket's inode until the socket is removed, so a refusal
+    /// removes this bind's socket and no other.
+    ///
+    /// # Errors
+    /// The runtime would not take it, or its descriptor could not be
+    /// copied. The socket is removed.
+    ///
+    /// # Panics
+    /// Outside a tokio runtime with I/O enabled, as `from_std` does.
+    pub fn into_tokio_bound(self) -> io::Result<(tokio::net::UnixListener, BoundSocket)> {
+        let held = match self.listener.try_clone() {
+            Ok(held) => held,
+            Err(error) => {
+                drop(self.bound.remove());
+                return Err(error);
+            }
+        };
+        match tokio::net::UnixListener::from_std(self.listener) {
+            Ok(listener) => Ok((listener, self.bound)),
+            Err(error) => {
+                drop(self.bound.remove());
+                drop(held);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -327,21 +369,28 @@ fn bind_owner_only_socket_observed(
     }
     // The name in the held directory must be a socket of this account. A
     // path bind that followed a swapped parent leaves no such name.
-    if let Err(error) = held_socket(&held, name) {
-        remove_stray(&held, path);
-        drop(remove_held_socket(&held, name));
-        return Err(OwnerSocketRefusal::Socket(error));
-    }
+    let made = match held_socket(&held, name) {
+        Ok(made) => made,
+        Err(error) => {
+            remove_stray(&held, path);
+            drop(remove_held_socket(&held, name));
+            return Err(OwnerSocketRefusal::Socket(error));
+        }
+    };
     let listening = narrow_name(&held, name)
         .and_then(|()| {
             bound(path);
             socket.listen(SOCKET_BACKLOG)
         })
-        .and_then(|()| socket.set_nonblocking(true));
+        .and_then(|()| socket.set_nonblocking(true))
+        // The directory stays open for the socket's removal, and its lock
+        // ends here, at the listen, as it did when the descriptor closed.
+        .and_then(|()| held.unlock());
     match listening {
         Ok(()) => Ok(OwnerOnlyListener {
             listener: socket.into(),
             cleared,
+            bound: BoundSocket::new(held, name.to_owned(), made),
         }),
         Err(error) => Err(OwnerSocketRefusal::Socket(
             match remove_held_socket(&held, name) {
@@ -418,11 +467,11 @@ fn bind_in_held(dir: &File, name: &OsStr, path: &Path) -> io::Result<socket2::So
     socket2::SockAddr::unix(at)
 }
 
-/// The name in `dir` is a socket this account owns.
-fn held_socket(dir: &File, name: &OsStr) -> io::Result<()> {
+/// The name in `dir` is a socket this account owns: the file it is.
+fn held_socket(dir: &File, name: &OsStr) -> io::Result<rustix::fs::Stat> {
     let found = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
     if our_socket(&found) {
-        Ok(())
+        Ok(found)
     } else {
         Err(io::Error::other(
             "the socket bound outside the directory this start is holding",
@@ -494,31 +543,46 @@ fn remove_stray(dir: &File, path: &Path) {
 /// lock this one already holds. Another process waits on every one of them.
 fn hold_the_directory(dir: &Path) -> Result<std::fs::File, OwnerSocketRefusal> {
     let held = std::fs::File::open(dir).map_err(OwnerSocketRefusal::Socket)?;
+    match lock_within_bound(&held) {
+        Ok(()) => Ok(held),
+        Err(LockWait::TimedOut) => Err(OwnerSocketRefusal::Socket(io::Error::new(
+            ErrorKind::WouldBlock,
+            format!(
+                "another start held {} for longer than {SOCKET_PROBE_BOUND:?}",
+                dir.display()
+            ),
+        ))),
+        Err(LockWait::Failed(error)) => Err(OwnerSocketRefusal::Socket(error)),
+    }
+}
+
+/// Why [`lock_within_bound`] did not take the lock.
+pub(crate) enum LockWait {
+    /// Another start held it for all of [`super::SOCKET_PROBE_BOUND`].
+    TimedOut,
+    /// The lock call failed.
+    Failed(io::Error),
+}
+
+/// Take `held`'s exclusive lock, waiting up to [`super::SOCKET_PROBE_BOUND`]
+/// for another start to reach its listen.
+pub(crate) fn lock_within_bound(held: &File) -> Result<(), LockWait> {
     let deadline = Instant::now() + SOCKET_PROBE_BOUND;
     loop {
         match held.try_lock() {
-            Ok(()) => return Ok(held),
+            Ok(()) => return Ok(()),
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(START_POLL);
             }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(OwnerSocketRefusal::Socket(io::Error::new(
-                    ErrorKind::WouldBlock,
-                    format!(
-                        "another start held {} for longer than {SOCKET_PROBE_BOUND:?}",
-                        dir.display()
-                    ),
-                )));
-            }
-            Err(std::fs::TryLockError::Error(error)) => {
-                return Err(OwnerSocketRefusal::Socket(error));
-            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(LockWait::TimedOut),
+            Err(std::fs::TryLockError::Error(error)) => return Err(LockWait::Failed(error)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::bound::Removal;
     use std::io::ErrorKind;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
@@ -814,6 +878,39 @@ mod tests {
             Err(OwnerSocketRefusal::Path(SocketRefusal::Answers))
         ));
         drop(replacing);
+    }
+
+    /// A listener removes only the socket it made. The first listener's
+    /// socket is removed under it and a second binds the same name; the
+    /// first one's removal then leaves the second's socket, which still
+    /// answers, and the second's own removal takes it. Red edit: compare
+    /// only the name in `BoundSocket::remove` (drop the device and inode
+    /// check), and the first removal takes the second's socket.
+    #[test]
+    fn a_listener_removes_only_the_socket_it_made() {
+        let dir = owner_only_dir();
+        let path = dir.path().join("s");
+        let first = bind_owner_only_socket(&path).expect("the first bind");
+        std::fs::remove_file(&path).expect("the first socket is removed under it");
+        let second = bind_owner_only_socket(&path).expect("the second bind");
+        assert_eq!(second.cleared(), Cleared::Empty);
+
+        assert!(matches!(first.bound.remove(), Removal::Replaced));
+        let second_meta = std::fs::symlink_metadata(&path).expect("the second socket");
+        assert!(
+            second.bound.file().is(&second_meta),
+            "the file recorded under the lock is the file now at the path"
+        );
+        assert!(
+            !first.bound.file().is(&second_meta),
+            "the first bind's file is not the second's"
+        );
+        std::os::unix::net::UnixStream::connect(&path)
+            .expect("the second listener's socket is still there and answers");
+
+        assert!(matches!(second.bound.remove(), Removal::Removed));
+        assert!(std::fs::symlink_metadata(&path).is_err());
+        assert!(matches!(second.bound.remove(), Removal::Absent));
     }
 
     /// **Another account's socket is never replaced** (the daemon's owner

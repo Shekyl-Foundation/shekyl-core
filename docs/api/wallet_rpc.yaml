@@ -1101,6 +1101,18 @@ info:
   # another reason. A client that matched -29100 for a bad address adds
   # the eight arms. api_version stays 1.
   #
+  # 0.64.0 (follows 0.63.0): operator_alarm gains the condition
+  # serve-socket and its alarm serve-socket-refused {cause}: the persona's
+  # host did not start because it could not make the socket its onion
+  # serves from (SERVE_TARGET_SOCKET.md §4.6). cause is one key with a null
+  # value: session-missing, path-long, path-byte, exposed, held-elsewhere,
+  # path-taken, unusable or internal (cause keywords ruled by Rick,
+  # 2026-12-28). The payload is the cause alone: no path, socket name or
+  # directory, since the name is derived from the onion. The row is the
+  # starter's: a refused start raises it, and only a later start that makes
+  # its socket clears it, or the wallet opened again; the host's task
+  # ending does not. Windows serves over loopback TCP and never raises it.
+  # api_version stays 1.
   # 0.65.0 (follows 0.64.0): a release pays the stake's exit keys
   # (STAKING_SERVICE.md §7), so collect_unstaked drains those to this
   # wallet's own address: the drain the wallet runs by itself at each
@@ -3761,7 +3773,7 @@ components:
              serve-set-integrity, serve-disk-headroom, serve-health,
              chain-progress, epoch-claim, claim-forfeiture,
              pending-funds-integrity, serve-persona, serve-start,
-             serve-awake]
+             serve-awake, serve-socket]
       description: >
         transport-liveness: the persona's Tor is up and staying up (the
         principal runs no Tor; its traffic goes through its daemon).
@@ -3778,7 +3790,9 @@ components:
         staking funds were spent only by their own records.
         serve-start: a start of the persona's host is not waiting for the
         daemon to follow the chain. serve-awake: the machine has not slept
-        while a persona owed reads.
+        while a persona owed reads. serve-socket: the last start of the
+        persona's host made the socket its onion serves from; unreported
+        until a start has been tried in this open.
         serve-persona: the wallet's record names at most one persona to
         serve (SINGLE_STAKE_ENTRY.md SV-Q4); read once at open, unreported
         in a wallet that does not stake.
@@ -3864,7 +3878,21 @@ components:
         serve-slept {epoch}: the machine slept while a persona owed reads;
         reads during the sleep and just after it are missed. epoch is the
         settlement epoch of the first reading after the wake, null until
-        that reading; the alarm clears once that epoch has settled. serve-capacity-full {count}:
+        that reading; the alarm clears once that epoch has settled.
+        serve-socket-refused {cause}: the persona's host did not start
+        because it could not make the socket its onion serves from, and
+        the onion stays down until a later start makes it. cause is one key
+        with a null value: session-missing (the account has no session
+        directory and none was named), path-long (the socket's path is
+        longer than this system's socket address holds), path-byte (the
+        path has a byte a Tor port line cannot carry), exposed (other
+        accounts can enter the socket's directory), held-elsewhere
+        (another program on this computer serves at the socket's path),
+        path-taken (something the wallet does not remove is at the path),
+        unusable (the directory cannot be used, or the socket could not be
+        made in it), internal (a fault in the wallet). A key this build
+        does not know is a cause to render as unknown. The object carries
+        no path, socket name or directory. serve-capacity-full {count}:
         connections turned away at the host's in-flight cap in the last
         window; a check that arrives
         then is turned away too. onion-unreachable {cause, age}: the

@@ -633,7 +633,10 @@ impl Regtest {
         .expect("create wallet");
         // Shared through the one wrap that starts the cadence driver: the
         // sync leg is the wallet's only scanner.
-        let (wallet, cadence) = wallet.into_shared(&shekyl_engine_core::TorFile::discover());
+        let (wallet, cadence) = wallet.into_shared(&shekyl_engine_core::ServingOptions::new(
+            shekyl_engine_core::TorFile::discover(),
+            shekyl_engine_core::ServeSocketPlace::Session,
+        ));
 
         let mut held = None;
         for _ in 0..5 {

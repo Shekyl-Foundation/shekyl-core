@@ -38,7 +38,10 @@ fn test_state(auth: AuthConfig) -> Arc<AppState> {
             std::env::temp_dir(),
             Network::Stagenet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(auth),
         kdf: test_kdf(),
@@ -64,7 +67,10 @@ fn lifecycle_state_on(
             dir.path().to_path_buf(),
             Network::Stagenet,
             node.daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),
@@ -879,7 +885,10 @@ async fn create_wallet_into_a_missing_directory_says_so() {
             missing,
             Network::Stagenet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
-            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServingOptions::new(
+                shekyl_wallet_rpc::server::TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         )),
         auth: Arc::new(AuthConfig::Disabled),
         kdf: test_kdf(),
@@ -978,7 +987,10 @@ async fn spawn_refuses_an_unreadable_bundle_at_startup() {
         },
         auth: AuthConfig::Disabled,
         kdf: test_kdf(),
-        tor_file: shekyl_wallet_rpc::server::TorFile::discover(),
+        serving: shekyl_wallet_rpc::server::ServingOptions::new(
+            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+        ),
     })
     .await
     .err()
@@ -1000,7 +1012,10 @@ async fn spawn_in_process_with_lifecycle() {
         daemon: shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
         auth: AuthConfig::Disabled,
         kdf: test_kdf(),
-        tor_file: shekyl_wallet_rpc::server::TorFile::discover(),
+        serving: shekyl_wallet_rpc::server::ServingOptions::new(
+            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+        ),
     })
     .await
     .expect("spawn");
