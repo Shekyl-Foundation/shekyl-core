@@ -967,6 +967,16 @@ jobs:
         if: '!cancelled()'
         run: python3 -I scripts/kat/multisig_claim_anchor_oracle.py
 
+      - name: Run the transaction-key store oracle
+        # A .txkeys record and header (WALLET_FILE_FORMAT_V1.md section
+        # 3.1): the seal and lookup keys under salt_for, the lookup tag,
+        # the sealed key and the header's binding tag, with a stdlib
+        # XChaCha20-Poly1305 anchored to RFC 8439 and the HChaCha20 draft;
+        # checks docs/test_vectors/TX_KEY_STORE_V1.json; exit 1 on a
+        # mismatch, 2 when the file pins nothing.
+        if: '!cancelled()'
+        run: python3 -I scripts/kat/tx_key_store_oracle.py
+
       - name: Run clatter production-graph gate
         # clatter is an independent implementation of the RPC channel's
         # handshake pattern, in the workspace as a test-only cross-check

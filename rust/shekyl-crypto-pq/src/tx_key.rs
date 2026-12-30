@@ -326,6 +326,35 @@ pub struct RandomnessUnavailable(pub String);
 /// time.
 pub struct StoredTxKey(HeapSecret<TX_KEY_LEN>);
 
+impl StoredTxKey {
+    /// The seed, for [`crate::tx_key_store`] to seal.
+    pub(crate) fn seed_bytes(&self) -> &[u8; TX_KEY_LEN] {
+        self.0.as_array()
+    }
+
+    /// A seed [`crate::tx_key_store`] opened from a sealed record.
+    pub(crate) fn from_opened(seed: HeapSecret<TX_KEY_LEN>) -> Self {
+        Self(seed)
+    }
+
+    /// A stored key holding `seed`, for the pinned vectors of
+    /// [`crate::tx_key_store`]. TEST_ONLY (`test-utils`): a wallet's stored
+    /// key is made only by [`TxKey::store`].
+    #[cfg(any(test, feature = "test-utils"))]
+    #[must_use]
+    pub fn from_seed_for_tests(seed: &[u8; TX_KEY_LEN]) -> Self {
+        Self(HeapSecret::copied_from(seed))
+    }
+
+    /// The seed's bytes, for a test that a sealed key opened to the key it
+    /// sealed. TEST_ONLY (`test-utils`).
+    #[cfg(any(test, feature = "test-utils"))]
+    #[must_use]
+    pub fn seed_for_tests(&self) -> [u8; TX_KEY_LEN] {
+        *self.0.as_array()
+    }
+}
+
 impl PartialEq for StoredTxKey {
     fn eq(&self, other: &Self) -> bool {
         self.0.as_array().ct_eq(other.0.as_array()).into()
