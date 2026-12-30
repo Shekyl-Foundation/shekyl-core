@@ -6,7 +6,7 @@
 |---|---|---|---|
 | A — the daemon's names | §0–§9 | IG-Q1…IG-Q20 | RULED 2026-10-13 (Rick). IG-Q12's default DERIVED 2026-12-24. |
 | B — the wallet binaries, the console and the tools | §10–§15 | IG-Q21…IG-Q41 | RULED 2026-10-14 (Rick); IG-Q40, the inbound cap, 2026-10-14; IG-Q41, the Tor binary, 2026-10-15. |
-| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128. |
+| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q143 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128, IG-Q141, IG-Q142, IG-Q143. |
 | D — checking a configuration, and the file an install ships | §21–§22 | IG-Q58…IG-Q65 | RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157. |
 | E — the Tor status fields | §23–§24 | IG-Q66…IG-Q72 | RULED 2026-10-24 (Rick), with amendments. |
 | F — the wire at the rename | §25–§26 | IG-Q73…IG-Q94, IG-Q102, IG-Q136 | RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, 2026-11-11, as posed; IG-Q102, a block's bundle section, 2026-11-12; IG-Q136, a block read's section asked for, 2026-12-26. |
@@ -1464,6 +1464,22 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - **`earlier` and `later` are one pair**, the address's version against the wallet's. `newer` and `unsupported` would be two words for the second.
 - **`spliced` keeps the word the address crate already uses** for the ek-binding failure (`AddressError::EkBindMismatch`'s message), so one fault has one name (IG-5).
 - **`display-only`** is the address crate's word for the classical display form (`AddressError::DisplayOnly`).
+
+**IG-Q141 — the transaction-key store's file word — RECOMMENDED 2026-12-29; the name is Rick's to rule.** `tx-keys`: the `data.file` value, at `-29023 WALLET_FILE_UNUSABLE` and every other `data.file` site, for `<name>.wallet.txkeys`, the file beside the wallet that holds the keys of the transactions it sent (Rick, 2026-12-29: written only by the key actor, sealed, and kept private as the wallet's other files are).
+
+- **One vocabulary (IG-2).** The glossary's word for a transaction is the subject `tx` (§11; `tx alarm`, `tx_resend`); `transaction` is no term. `keys` is already a `data.file` value, the keys file.
+- **A role, not the suffix (IG-Q128).** As `curve-tree` and `persona-store` are. The message names the file as it is on disk (`its .txkeys file`).
+
+**IG-Q142 — a proof whose key is not stored — RECOMMENDED 2026-12-29; the name and the shape are Rick's to rule.** When the store is missing, or refuses the record a proof needs, and the wallet's ledger holds the send, the wallet opens and the proof is refused with a typed error (Rick, 2026-12-29). Two shapes:
+
+- **A new code (recommended): `PROOF_TX_KEYS_UNAVAILABLE`.** One code for each thing the holder should do (IG-Q140). `-29301 PROOF_TX_SECRET_UNAVAILABLE` keeps its meaning: this wallet did not send the transaction, and there is nothing to do. The new code means the wallet sent it and cannot read its key: restore the `.txkeys` file from a backup. If a missing store and a refused record are told apart, `data.cause` is `missing` (§19's slot state under `tx`) or `damaged` (a record that fails its authentication).
+- **A cause on `-29301`.** `data.cause` carries one keyword for each case. A client that matched `-29301` still matches, and must read the cause to know whether to act.
+- **No negation (IG-4).** `not-sent` is refused, as is any keyword or code with the segment `not` (IG-Q86).
+
+**IG-Q143 — the alarm for a missing store — RECOMMENDED 2026-12-29; the names are Rick's to rule.** "The status says so once" (Rick, 2026-12-29) is a row on the wallet's alarm board (Part M, §34): condition `tx-keys-integrity`, checked once when the wallet opens, and alarm `tx-keys-missing`, payload `null`. The fault stands while the store is missing, so it is live and cannot be acknowledged away.
+
+- **The board's spelling.** `-integrity` as in `serve-set-integrity`, `pending-funds-integrity` and `vanguard-integrity`; `missing` is §19's term.
+- **Every new segment has a §19 row before it is used** (IG-Q122), in the building PR.
 
 ## 21. Part D — checking a configuration, and the file an install ships
 
