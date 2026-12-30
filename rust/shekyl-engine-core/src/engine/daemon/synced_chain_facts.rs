@@ -155,11 +155,7 @@ impl SyncedChainFacts {
     /// named for one property that silently carries another is how a consumer
     /// comes to read the wrong one.
     pub(crate) fn from_health(health: DaemonHealth) -> Option<Self> {
-        Self::new(
-            ChainCount::from_raw(health.height),
-            health.synchronized,
-            health.top_hash,
-        )
+        Self::new(health.count, health.synchronized, health.top_hash)
     }
 
     /// The hash of the newest block at the moment the daemon reported
@@ -636,7 +632,10 @@ pub(crate) fn health_from_daemon_status(status: &DaemonStatus) -> DaemonHealth {
                 has_peers: status.peered.0.unwrap_or(false),
             }
         },
-        height: status.height.0.saturating_add(1),
+        // A tip at the last representable height names no count; it reads
+        // as the largest one.
+        count: ChainCount::with_tip(BlockHeight::from_raw(status.height.0))
+            .unwrap_or(ChainCount::from_raw(u64::MAX)),
         synchronized: status.synchronized,
         top_hash: top_hash_from_daemon_status(status),
     }

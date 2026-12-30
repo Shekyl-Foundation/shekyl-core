@@ -44,7 +44,7 @@
 use shekyl_rpc_client::{FeeRate, RpcError};
 use shekyl_rpc_types::wire;
 use shekyl_scanner::ScannableBlock;
-use shekyl_types::{BlockHash, BlockHeight, ShardId};
+use shekyl_types::{BlockHash, BlockHeight, ChainCount, ShardId};
 use shekyl_units::AtomicUnits;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -367,8 +367,10 @@ pub(crate) struct DaemonHealth {
     /// a daemon may withhold. An offline daemon is a state of its own, not
     /// a daemon with no peers (Rick, 2026-10-14).
     pub p2p: DaemonP2p,
-    /// The daemon's current chain height.
-    pub height: u64,
+    /// How many blocks the daemon's chain holds: its tip's height plus one.
+    /// A count, never a height: the next block's height is
+    /// [`ChainCount::next_height`], the tip's is [`ChainCount::tip`].
+    pub count: ChainCount,
     /// The daemon's own `synchronized` flag: the protocol's predicate, as
     /// `daemon_status` reports it, and the wallet's one source for whether the
     /// daemon has caught up.

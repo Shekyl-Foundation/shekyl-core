@@ -63,7 +63,7 @@ use shekyl_rpc_types::kinds::{Count, NoParams};
 use shekyl_rpc_types::wire::block::{BlockSelect, BlockShowSelect, HeaderSelect};
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
 use shekyl_rpc_types::wire::shared::Selector;
-use shekyl_types::{BlockCount, BlockHeight, ShardId, TxHash};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId, TxHash};
 use tokio::sync::{Mutex, OwnedMutexGuard, RwLock};
 
 /// `cargo test` runs tests in parallel; spawning multiple daemons concurrently
@@ -1549,6 +1549,14 @@ impl RegtestDaemon {
     /// The chain's block **count**: the tip's height plus one.
     pub(super) async fn height(&self) -> u64 {
         self.status().await.height.0 + 1
+    }
+
+    /// The daemon's chain as a count, built from its tip as production
+    /// builds it (`health_from_daemon_status`): what a cadence leg is fired
+    /// with.
+    pub(super) async fn chain_count(&self) -> ChainCount {
+        ChainCount::with_tip(BlockHeight::from_raw(self.status().await.height.0))
+            .expect("a tip below the last height")
     }
 
     /// The tip's hash, from `daemon_status`: what the chain holds, read
@@ -7789,11 +7797,23 @@ async fn e2e_release_accepted_and_connected() {
     // the seam posts nothing, and with one it waits `L + W₂` blocks past the
     // tip the persona's serving ended at, so a pass still in flight is
     // recorded before the cooldown is read. The live daemon answers each.
+    // Claims-first evidence read now, in the epoch of the daemon's next
+    // block, the epoch the exit's own record read reports: the persona never
+    // serves, so it is owed no claim.
+    let claims_now = || async {
+        let count = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
+            .await
+            .expect("a synchronized daemon");
+        super::pending_post_gate::NoClaimOwed::for_test(
+            slot,
+            shekyl_archival_retention::settlement_epoch_at_height(count.to_raw()),
+        )
+    };
     let exit_refusal = || async {
         super::Engine::submit_release(
             fixture.arc.clone(),
             &release_rpc,
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await
@@ -7854,7 +7874,7 @@ async fn e2e_release_accepted_and_connected() {
             fixture.arc.clone(),
             &release_rpc,
             // The persona never serves, so it is owed no claim.
-            super::pending_post_gate::NoClaimOwed::for_test(slot),
+            claims_now().await,
             &pruning_landed,
         )
         .await
@@ -8172,9 +8192,11 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
     let mut release_fee = None;
     for attempt in 0..24 {
-        let tip = daemon.status().await.height.0;
-        claim_leg.fire(tip).await;
-        release_leg.fire(tip).await;
+        // Fired as the driver fires them: with the daemon's count, built
+        // from its tip.
+        let count = daemon.chain_count().await;
+        claim_leg.fire(count).await;
+        release_leg.fire(count).await;
         let (_, pending) = fixture
             .arc
             .read()
@@ -8249,7 +8271,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     //    the sweep is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
-        claim_leg.fire(daemon.status().await.height.0).await;
+        claim_leg.fire(daemon.chain_count().await).await;
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
             Ok(outcome) => {
                 swept_outcome = Some(outcome);
