@@ -230,8 +230,11 @@ fn amount(value: &shekyl_units::wire::AtomicUnitsString) -> u64 {
     value.to_atomic_units().to_raw()
 }
 
-/// The wire's failure interval is inclusive; the record's is end-exclusive.
-fn member_view(epoch: &reply::EpochView) -> Result<PersonaEpochView, EmissionSourceError> {
+/// Decode the epoch's stored facts as of the reply's named block.
+fn member_view(
+    epoch: &reply::EpochView,
+    tip: BlockHeight,
+) -> Result<PersonaEpochView, EmissionSourceError> {
     let id = epoch.id.0;
     if shekyl_archival_retention::epoch_close_height(id) != Some(epoch.closing_height.0) {
         return Err(EmissionSourceError::Malformed(format!(
@@ -257,12 +260,22 @@ fn member_view(epoch: &reply::EpochView) -> Result<PersonaEpochView, EmissionSou
                     "epoch {id} has a Served shard with zero market count"
                 )));
             }
+            let close = match row.closing_height.0 {
+                None => ShardClose::Open,
+                Some(height) if height.0 <= tip.to_raw() => {
+                    ShardClose::ClosedAt(BlockHeight::from_raw(height.0))
+                }
+                Some(height) => {
+                    return Err(EmissionSourceError::Malformed(format!(
+                        "epoch {id} shard {} closes at {} after the snapshot tip {tip}",
+                        row.id.0, height.0
+                    )))
+                }
+            };
             Ok(PersonaShard {
                 shard: shekyl_types::ShardId::from_raw(row.id.0),
                 r_market: shekyl_types::archival::RMarket::from_raw(row.served_count.0),
-                close: row.closing_height.0.map_or(ShardClose::Open, |height| {
-                    ShardClose::ClosedAt(BlockHeight::from_raw(height.0))
-                }),
+                close,
             })
         })
         .collect::<Result<_, _>>()?;
@@ -328,10 +341,11 @@ impl EmissionClaimSource {
                 "`exit_outputs` without a bond record".into(),
             ));
         }
+        let tip = BlockHeight::from_raw(reply.height.0);
         let epochs = reply
             .epoch
             .iter()
-            .map(member_view)
+            .map(|epoch| member_view(epoch, tip))
             .collect::<Result<Vec<_>, _>>()?;
         let epoch_ids: Vec<u64> = epochs.iter().map(|e| e.epoch.to_raw()).collect();
         require_strictly_increasing(&epoch_ids, "epoch.id")?;
@@ -347,10 +361,9 @@ impl EmissionClaimSource {
         }
         // The wire carries the tip's height, an ordinal (IG-Q45); the record
         // keeps the chain's count, one more, computed here once.
-        let chain_count =
-            ChainCount::with_tip(BlockHeight::from_raw(reply.height.0)).ok_or_else(|| {
-                EmissionSourceError::Malformed("`height` is the last representable block".into())
-            })?;
+        let chain_count = ChainCount::with_tip(tip).ok_or_else(|| {
+            EmissionSourceError::Malformed("`height` is the last representable block".into())
+        })?;
         let current_settled_epoch = reply.settled_epoch.0;
         // The daemon derives both from one read, so the pair is redundant on
         // the wire — and the two boundary systems downstream split it: the

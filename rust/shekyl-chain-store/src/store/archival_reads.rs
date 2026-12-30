@@ -335,6 +335,23 @@ pub(super) fn shard_close_row<T: ReadTables>(
     )
 }
 
+/// All placements in shard order, including an extra row beyond the closed prefix.
+pub(super) fn shard_close_rows<T: ReadTables>(
+    txn: &T,
+) -> Result<Vec<(ShardId, BlockHeight)>, ReadFault> {
+    let table = txn.table(crate::schema::ARCHIVAL_SHARD_CLOSE)?;
+    let mut placements = Vec::new();
+    for item in table.iter()? {
+        let (key, value) = item?;
+        let height = value
+            .value()
+            .decode()
+            .map_err(|cause| undecodable("archival_shard_close", cause))?;
+        placements.push((ShardId::from_raw(key.value()), height));
+    }
+    Ok(placements)
+}
+
 /// **A6.** `archival_r_market[(shard, epoch)]`. `None` is an epoch that never
 /// closed for this shard; a written `RMarket(0)` is a closed epoch with no
 /// co-holders (SAR-8 — the C++ returned `0` for both).

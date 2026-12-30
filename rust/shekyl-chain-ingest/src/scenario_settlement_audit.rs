@@ -8,9 +8,61 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_retention::{good_through, persona_served_work, reward_share_floor};
-use shekyl_chain_rules::{persona_epoch_views, ArchivalDelta, ChainView, EpochFloor, RuleSet};
+use shekyl_chain_rules::{
+    persona_epoch_views, ArchivalDelta, AtHeight, ChainView, EpochFloor, RuleSet,
+};
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
-use shekyl_types::{BlockCount, BlockHeight};
+use shekyl_types::{shards_closed_by, ArchivalLength, BlockCount, BlockHash, BlockHeight, ShardId};
+
+/// The independent fold from genesis through the last audited block. Reuse a
+/// prefix only while the same block hash still anchors it on this branch.
+#[derive(Default)]
+pub(super) struct ShardCloseWalk {
+    last: Option<(BlockHeight, BlockHash)>,
+    closes: Vec<(ShardId, BlockHeight)>,
+}
+
+impl ShardCloseWalk {
+    pub(super) fn check(&mut self, snapshot: &ReadSnapshot<'_>, height: BlockHeight) {
+        let prefix = self.last.and_then(|(at, hash)| {
+            match snapshot.block_info(at).expect("read audited block") {
+                AtHeight::Recorded(info) if info.hash == hash => {
+                    Some((at + BlockCount::ONE, info.cumulative_archival_len))
+                }
+                _ => None,
+            }
+        });
+        let (start, mut before) = prefix.unwrap_or_else(|| {
+            self.closes.clear();
+            (BlockHeight::ZERO, ArchivalLength::ZERO)
+        });
+        if start <= height {
+            let AtHeight::Recorded(infos) = snapshot
+                .block_infos(start..height + BlockCount::ONE)
+                .expect("read settling branch")
+            else {
+                panic!("settling block is recorded")
+            };
+            for row in infos {
+                let (at, info) = row.expect("read block_info");
+                let through = info.cumulative_archival_len;
+                self.closes.extend(
+                    shards_closed_by(before, through)
+                        .expect("archival length grows")
+                        .iter()
+                        .map(|shard| (shard, at)),
+                );
+                self.last = Some((at, info.hash));
+                before = through;
+            }
+        }
+        assert_eq!(
+            snapshot.shard_close_rows().expect("read shard placements"),
+            self.closes,
+            "stored shard placements through {height}"
+        );
+    }
+}
 
 pub(super) fn check(
     snapshot: &ReadSnapshot<'_>,

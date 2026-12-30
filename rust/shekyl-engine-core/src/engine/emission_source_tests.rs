@@ -271,6 +271,14 @@ fn shard_close_can_be_open() {
     assert_eq!(src.epochs[0].shards[0].close, ShardClose::Open);
 }
 
+#[test]
+fn a_shard_cannot_close_after_the_source_snapshot() {
+    let mut v = fixture();
+    let tip = v["height"].as_u64().expect("fixture tip");
+    v["epoch"][0]["shard"][0]["closing_height"] = json!(tip + 1);
+    assert!(matches!(decode(&v), Err(Refused::Malformed)));
+}
+
 /// `joined_epoch: null` is "no bond record", and the record's other members
 /// are not read as one.
 #[test]

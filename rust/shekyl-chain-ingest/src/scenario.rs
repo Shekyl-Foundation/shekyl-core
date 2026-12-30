@@ -113,6 +113,7 @@ pub struct Scenario<P> {
     task: Option<ConnectorTask>,
     /// How this driver's store is opened, again on [`reopen`](Self::reopen).
     opener: Box<dyn Fn(&std::path::Path) -> ChainStore + Send + Sync>,
+    shard_closes: settlement_audit::ShardCloseWalk,
     substrate: Clocked<P>,
     /// The harness miner (`shekyl-harness-wallet`): the one wallet the
     /// rules fixture, the store's tests and this driver all pay, so a
@@ -282,6 +283,7 @@ impl<P: Pow> Scenario<P> {
             ranked,
             task: Some(task),
             opener: Box::new(store),
+            shard_closes: settlement_audit::ShardCloseWalk::default(),
             substrate: Clocked::new(pow),
             wallet: MinerWallet::harness(),
             miner: {
@@ -695,6 +697,7 @@ impl<P: Pow> Scenario<P> {
             let snapshot = store
                 .begin_read()
                 .expect("read the committed settling block");
+            self.shard_closes.check(&snapshot, height);
             settlement_audit::check(&snapshot, &self.rules.in_force(height), height, &archival);
         }
         Ok(Mined {

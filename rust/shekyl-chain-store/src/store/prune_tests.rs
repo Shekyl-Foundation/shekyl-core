@@ -1105,16 +1105,13 @@ fn a_reorg_back_across_a_shard_boundary_is_the_new_branchs_partition() {
 
 /// `archival_shard_close`'s rows, `(shard, height)` ascending.
 fn close_rows(store: &ChainStore) -> Vec<(u64, u64)> {
-    let snap = store.begin_read().expect("read");
-    snap.open_table(crate::schema::ARCHIVAL_SHARD_CLOSE)
-        .expect("table")
-        .iter()
-        .expect("iter")
-        .map(|item| {
-            let (key, value) = item.expect("row");
-            let at: BlockHeight = value.value().decode().expect("decodes");
-            (key.value(), at.to_raw())
-        })
+    store
+        .begin_read()
+        .expect("read")
+        .shard_close_rows()
+        .expect("close rows")
+        .into_iter()
+        .map(|(shard, at)| (shard.to_raw(), at.to_raw()))
         .collect()
 }
 
@@ -1140,6 +1137,28 @@ fn walked_closes(store: &ChainStore) -> Vec<(u64, u64)> {
         before = through;
     }
     closes
+}
+
+/// A stray placement beyond the closed prefix must remain visible to the
+/// settlement audit even when no member ever claims that shard.
+#[test]
+fn a_sparse_extra_close_is_visible_to_the_settlement_audit() {
+    let path = tmp("orphan-close");
+    let open = || {
+        ChainStore::with_horizons(&path, ApplyPolicy::default(), short_horizons()).expect("open")
+    };
+    drop(open());
+    let shard = ShardId::from_raw(7);
+    let at = BlockHeight::from_raw(3);
+    plant(&path, |txn| {
+        txn.open_table(crate::schema::ARCHIVAL_SHARD_CLOSE)
+            .expect("close table")
+            .insert(shard.to_raw(), at.encoded().as_encoded())
+            .expect("plant orphan");
+    });
+    let store = open();
+    assert!(walked_closes(&store).is_empty());
+    assert_eq!(close_rows(&store), [(shard.to_raw(), at.to_raw())]);
 }
 
 /// Every `archival_shard_close` row is a pair the `shards_closed_by` walk

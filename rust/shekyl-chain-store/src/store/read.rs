@@ -1001,6 +1001,12 @@ impl ReadSnapshot<'_> {
             .map_err(chain_reads::ReadFault::into_plain)
     }
 
+    /// The entire shard-close table in shard order, for comparison with the
+    /// independent block-info fold in settlement audits (CVP-D6).
+    pub fn shard_close_rows(&self) -> Result<Vec<(ShardId, BlockHeight)>, StoreError> {
+        archival_reads::shard_close_rows(&self.txn).map_err(chain_reads::ReadFault::into_plain)
+    }
+
     /// All stored member rows at one epoch, including any orphan a settlement audit must detect.
     /// This diagnostic scans the retained member table. Claim verification uses point reads.
     pub fn epoch_members(
