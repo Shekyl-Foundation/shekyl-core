@@ -194,13 +194,16 @@ fn the_slash_wave_connect_against_its_epochs_ordinary_ones() {
         logged.iter().all(|row| row.height == wave.height),
         "every slash after `{SLASH_WAVE_EVE}` is at `{SLASH_WAVE}`"
     );
-    let trees = logged
-        .iter()
-        .filter(|row| row.entry.holding == SlashedHolding::CompleteTree)
-        .count();
     assert_eq!(
-        trees, size,
-        "the slashing connect demotes the wave's {size} trees"
+        logged.len(),
+        size,
+        "the slashing connect logs exactly the wave's {size} demotions"
+    );
+    assert!(
+        logged
+            .iter()
+            .all(|row| row.entry.holding == SlashedHolding::CompleteTree),
+        "every demotion in the wave is a complete tree"
     );
     assert_eq!(
         chain.tables_digest(),
