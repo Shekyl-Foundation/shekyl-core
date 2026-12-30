@@ -403,8 +403,9 @@ mod end_to_end {
         // A persona with no coin of its own. With its one settled epoch
         // already claimed there is nothing to claim, and it says so; with
         // that epoch open, the missing pair is the refusal.
-        for (claimed, open) in [(vec![2], false), (vec![], true)] {
-            let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
+        for (claimed, member_views) in [(vec![2], vec![]), (vec![], vec![snapshot(2)])] {
+            let open = !member_views.is_empty();
+            let source = source_at_count(chain_height, claimed, member_views);
             let err = orchestrate_emission_claim(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
                 PSlot::from_raw(0),
